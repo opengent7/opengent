@@ -11,6 +11,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // Pinger 用于健康检查。
@@ -33,11 +34,26 @@ type MeService interface {
 	Get(ctx context.Context, id auth.Identity) (*service.Me, error)
 }
 
+// TenantService 是租户接口依赖的用例；当前租户取自 context（租户中间件写入）。
+type TenantService interface {
+	Get(ctx context.Context) (sqlc.Tenant, error)
+	Update(ctx context.Context, in service.TenantUpdate) (sqlc.Tenant, error)
+}
+
+// ProjectService 是项目接口依赖的用例。
+type ProjectService interface {
+	List(ctx context.Context, pageSize int, pageToken string) (*service.ProjectPage, error)
+	Get(ctx context.Context, projectID string) (sqlc.Project, error)
+	Update(ctx context.Context, projectID string, in service.ProjectUpdate) (sqlc.Project, error)
+}
+
 // API 是平台 API 的实现。
 type API struct {
-	DB   Pinger
-	Auth AuthService
-	Me   MeService
+	DB       Pinger
+	Auth     AuthService
+	Me       MeService
+	Tenants  TenantService
+	Projects ProjectService
 	// Clock 用于计算令牌剩余有效期。
 	Clock interface{ Now() time.Time }
 }

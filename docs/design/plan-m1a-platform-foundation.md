@@ -14,7 +14,9 @@
 | T1 | 已完成 | 0dba609 | |
 | A1 | 已完成 | 见 git log | River 推迟到 B5（首次需要异步任务时接入）；`:action` 路径对外保留冒号，生成代码与运行时统一改写为 `/_actions/` |
 | A2 | 已完成 | 见 git log | 应用以 `opengent_app` 角色查询（超级用户会绕过 RLS）；审计日志靠撤销该角色的 UPDATE / DELETE 权限实现只追加 |
-| A3 | 已完成 | 见 git log | Access Token 用 Ed25519（D-014）；新增 `PUT /me/password`、`/me/sessions`；首次启动生成的初始密码输出到日志；顺带建立 `audit.Recorder`（A9 的写操作中间件仍待做） |
+| A3 | 已完成 | 见 git log | Access Token 用 Ed25519（D-014）；新增 `PUT /me/password`、`/me/sessions`；首次启动生成的初始密码输出到日志；顺带建立 `audit.Recorder` |
+| A4 | 已完成 | 见 git log | 认证、租户解析、审计三个中间件都从 openapi.yaml 读取规则（`security: []`、`X-OpenGent-Tenant` 头或 `{tenant}` 路径参数）；租户可用 ID 或 slug 指定；看不到的项目与跨租户一样返回 404；为验证授权提前提供了 `GET/PATCH /tenants/{tenant}`、`GET /projects`、`GET/PATCH /projects/{project}` |
+| A9 | 已完成 | 见 git log | 成功由 service 在业务事务内记录，失败由中间件补记；成功的写操作没有审计时记错误日志，集成测试据此失败；审计动作名即 operationId |
 
 ## 一、目标与完成标准
 

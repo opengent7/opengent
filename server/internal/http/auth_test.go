@@ -32,20 +32,35 @@ func (fakeMe) Get(_ context.Context, id auth.Identity) (*service.Me, error) {
 	return me, nil
 }
 
-func TestPublicOperationsFromSpec(t *testing.T) {
-	public, err := publicOperations()
+func TestOperationsFromSpec(t *testing.T) {
+	ops, err := loadOperations()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, op := range []string{"GetHealth", "Login", "RefreshToken", "Logout"} {
-		if !public[op] {
+		if !ops[op].public {
 			t.Errorf("%s must be public", op)
 		}
 	}
-	for _, op := range []string{"GetMe", "ChangeMyPassword", "ListMySessions", "RevokeMySession"} {
-		if public[op] {
+	for _, op := range []string{"GetMe", "ChangeMyPassword", "ListMySessions", "RevokeMySession", "GetTenant", "ListProjects"} {
+		if ops[op].public {
 			t.Errorf("%s must require authentication", op)
 		}
+	}
+	want := map[string]tenantSource{
+		"GetMe": tenantNone, "GetTenant": tenantFromPath, "UpdateTenant": tenantFromPath,
+		"ListProjects": tenantFromHeader, "GetProject": tenantFromHeader, "UpdateProject": tenantFromHeader,
+	}
+	for op, src := range want {
+		if ops[op].tenant != src {
+			t.Errorf("%s tenant source: got %d, want %d", op, ops[op].tenant, src)
+		}
+	}
+	if u := ops["UpdateProject"]; !u.write || u.id != "updateProject" || u.resourceType != "project" || u.resourceParam != "project" {
+		t.Errorf("UpdateProject metadata: %+v", u)
+	}
+	if ops["GetProject"].write {
+		t.Error("GET must not be a write operation")
 	}
 }
 

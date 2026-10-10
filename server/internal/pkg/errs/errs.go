@@ -33,6 +33,9 @@ const (
 	CodeAccountDisabled        Code = "ACCOUNT_DISABLED"
 	CodePasswordChangeRequired Code = "PASSWORD_CHANGE_REQUIRED"
 	CodeWeakPassword           Code = "WEAK_PASSWORD"
+
+	// 租户（需求文档 §6.8.2）。
+	CodeTenantSuspended Code = "TENANT_SUSPENDED"
 )
 
 var statusByCode = map[Code]int{
@@ -55,6 +58,7 @@ var statusByCode = map[Code]int{
 	CodeAccountDisabled:        http.StatusForbidden,
 	CodePasswordChangeRequired: http.StatusForbidden,
 	CodeWeakPassword:           http.StatusBadRequest,
+	CodeTenantSuspended:        http.StatusForbidden,
 }
 
 // Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。

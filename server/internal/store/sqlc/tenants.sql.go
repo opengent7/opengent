@@ -177,6 +177,50 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Ten
 	return items, nil
 }
 
+const updateTenant = `-- name: UpdateTenant :one
+UPDATE tenants
+SET name = coalesce($1, name),
+    default_locale = coalesce($2, default_locale),
+    default_timezone = coalesce($3, default_timezone),
+    updated_at = now()
+WHERE id = $4
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at
+`
+
+type UpdateTenantParams struct {
+	Name            pgtype.Text
+	DefaultLocale   pgtype.Text
+	DefaultTimezone pgtype.Text
+	ID              string
+}
+
+func (q *Queries) UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error) {
+	row := q.db.QueryRow(ctx, updateTenant,
+		arg.Name,
+		arg.DefaultLocale,
+		arg.DefaultTimezone,
+		arg.ID,
+	)
+	var i Tenant
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Status,
+		&i.PlanID,
+		&i.QuotaOverrides,
+		&i.Branding,
+		&i.DefaultLocale,
+		&i.DefaultTimezone,
+		&i.SecurityPolicy,
+		&i.Settings,
+		&i.DeleteAfter,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateTenantStatus = `-- name: UpdateTenantStatus :one
 UPDATE tenants SET status = $2, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at
 `

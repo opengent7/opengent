@@ -1,13 +1,17 @@
 // Package audit 记录审计日志（需求文档 §13，AGENTS.md §3.6）。
 //
-// 审计写入与业务写操作在同一个事务中完成；audit_logs 只追加，应用角色没有 UPDATE / DELETE 权限。
-// 参数摘要中不得出现密钥、令牌、密码等明文。
+// 约定：
+//   - 成功的写操作由 service 在业务事务内调用 Record，审计与业务数据一起提交；
+//   - 失败的写操作由 HTTP 层的审计中间件统一记录（业务事务已回滚）；
+//   - 动作名取 openapi.yaml 中的 operationId（如 updateTenant），失败与成功记录因此可以对应；
+//   - audit_logs 只追加，应用角色没有 UPDATE / DELETE 权限；参数摘要中不得出现密钥、令牌、密码等明文。
 package audit
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -16,6 +20,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 // 主体类型，与 audit_logs.actor_type 的 CHECK 约束一致。
@@ -36,7 +41,8 @@ type Writer interface {
 	InsertAuditLog(ctx context.Context, arg sqlc.InsertAuditLogParams) error
 }
 
-// Entry 是一条审计记录。ActorType / ActorID 为空时取 context 中的已认证用户。
+// Entry 是一条审计记录。ActorType / ActorID 为空时取 context 中的已认证用户；
+// TenantID / ActorRole 为空时取 context 中的租户作用域。
 type Entry struct {
 	TenantID     string
 	ActorType    string
@@ -69,6 +75,16 @@ func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
 	if e.Result == "" {
 		e.Result = ResultSuccess
 	}
+	if sc, ok := tenant.FromContext(ctx); ok {
+		if e.TenantID == "" {
+			e.TenantID = sc.TenantID
+		}
+		if e.ActorRole == "" && e.ActorType == ActorUser {
+			e.ActorRole = sc.ActorRole()
+		}
+	} else if id, ok := auth.FromContext(ctx); ok && id.IsSuperAdmin && e.ActorRole == "" && e.ActorType == ActorUser {
+		e.ActorRole = "super_admin"
+	}
 	params := []byte("{}")
 	if len(e.Params) > 0 {
 		var err error
@@ -95,5 +111,40 @@ func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
 	if err != nil {
 		return fmt.Errorf("insert audit log %s: %w", e.Action, err)
 	}
+	if t, ok := ctx.Value(trackerKey{}).(*Tracker); ok {
+		t.mark(e.Result)
+	}
 	return nil
+}
+
+// Tracker 记录一次请求中写入过哪些结果的审计，供审计中间件判断是否需要补记或漏记。
+type Tracker struct {
+	mu      sync.Mutex
+	success bool
+	failure bool
+}
+
+type trackerKey struct{}
+
+// WithTracker 返回携带新 Tracker 的 context。
+func WithTracker(ctx context.Context) (context.Context, *Tracker) {
+	t := &Tracker{}
+	return context.WithValue(ctx, trackerKey{}, t), t
+}
+
+func (t *Tracker) mark(result string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if result == ResultFailure {
+		t.failure = true
+	} else {
+		t.success = true
+	}
+}
+
+// Recorded 返回本次请求是否写过成功 / 失败的审计。
+func (t *Tracker) Recorded() (success, failure bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.success, t.failure
 }

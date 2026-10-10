@@ -20,6 +20,10 @@ tags:
     description: 登录与令牌
   - name: me
     description: 当前用户
+  - name: tenants
+    description: 租户
+  - name: projects
+    description: 项目
 paths:
   /healthz:
     get:
@@ -265,6 +269,180 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /tenants/{tenant}:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    get:
+      operationId: getTenant
+      tags: [tenants]
+      summary: 租户详情
+      description: 租户成员与超级管理员可读。不是成员时返回 404。错误码：`NOT_FOUND`、`TENANT_SUSPENDED`、`UNAUTHENTICATED`。
+      responses:
+        "200":
+          description: 租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+              example:
+                id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: acme
+                name: Acme
+                status: active
+                plan_id: pln_default
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                created_at: "2026-10-10T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateTenant
+      tags: [tenants]
+      summary: 修改租户
+      description: 租户管理员或超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`TENANT_SUSPENDED`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantUpdate"
+            example:
+              name: Acme Inc.
+              default_locale: en-US
+      responses:
+        "200":
+          description: 修改后的租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+              example:
+                id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: acme
+                name: Acme Inc.
+                status: active
+                plan_id: pln_default
+                default_locale: en-US
+                default_timezone: Asia/Shanghai
+                created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /projects:
+    get:
+      operationId: listProjects
+      tags: [projects]
+      summary: 项目列表
+      description: 租户管理员看到全部项目，其他成员只看到自己所属的项目。错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 项目
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectList"
+              example:
+                items:
+                  - id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    slug: default
+                    name: default
+                    description: ""
+                    status: active
+                    created_at: "2026-10-10T08:00:00Z"
+                next_page_token: eyJjIjoiMjAyNi0xMC0xMFQwODowMDowMFoiLCJpIjoicHJqXzAxIn0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /projects/{project}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: project
+        in: path
+        required: true
+        schema:
+          type: string
+          example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getProject
+      tags: [projects]
+      summary: 项目详情
+      description: 看不到该项目（不是项目成员且不是租户管理员）时返回 404。错误码：`NOT_FOUND`。
+      responses:
+        "200":
+          description: 项目
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+              example:
+                id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: default
+                name: default
+                description: ""
+                status: active
+                created_at: "2026-10-10T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateProject
+      tags: [projects]
+      summary: 修改项目
+      description: 项目管理员、租户管理员或超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectUpdate"
+            example:
+              description: 前端团队
+      responses:
+        "200":
+          description: 修改后的项目
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+              example:
+                id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: default
+                name: default
+                description: 前端团队
+                status: active
+                created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -273,6 +451,38 @@ components:
       bearerFormat: JWT
 
   parameters:
+    TenantHeader:
+      name: X-OpenGent-Tenant
+      in: header
+      required: true
+      description: 当前租户的 ID 或 slug（AGENTS.md §3.3）
+      schema:
+        type: string
+        example: acme
+    TenantPath:
+      name: tenant
+      in: path
+      required: true
+      description: 租户 ID 或 slug
+      schema:
+        type: string
+        example: acme
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    PageToken:
+      name: page_token
+      in: query
+      required: false
+      description: 上一页响应中的 `next_page_token`
+      schema:
+        type: string
     RefreshCookie:
       name: __Host-og_refresh
       in: cookie
@@ -449,3 +659,83 @@ components:
         current:
           type: boolean
           description: 是否为发起本请求的会话
+
+    Tenant:
+      type: object
+      required: [id, slug, name, status, plan_id, default_locale, default_timezone, created_at]
+      properties:
+        id:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [active, suspended, deleting]
+        plan_id:
+          type: string
+        default_locale:
+          type: string
+          enum: [zh-CN, en-US]
+        default_timezone:
+          type: string
+          description: IANA 时区名
+        created_at:
+          type: string
+          format: date-time
+
+    TenantUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        default_locale:
+          type: string
+          enum: [zh-CN, en-US]
+        default_timezone:
+          type: string
+          maxLength: 64
+
+    Project:
+      type: object
+      required: [id, slug, name, description, status, created_at]
+      properties:
+        id:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [active, archived]
+        created_at:
+          type: string
+          format: date-time
+
+    ProjectUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 1000
+
+    ProjectList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Project"
+        next_page_token:
+          type: string

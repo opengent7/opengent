@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,11 +96,36 @@ func newClient(t *testing.T, mutate func(*config.Server)) *client {
 	if mutate != nil {
 		mutate(cfg)
 	}
-	h, err := app.NewServerHandler(context.Background(), cfg, db, fastArgon, discard)
+	var logs syncBuffer
+	h, err := app.NewServerHandler(context.Background(), cfg, db, fastArgon, slog.New(slog.NewJSONHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 每个成功的写操作都必须写审计（AGENTS.md §3.6），审计中间件发现遗漏时记错误日志。
+	t.Cleanup(func() {
+		if out := logs.String(); strings.Contains(out, "without an audit record") || strings.Contains(out, "record failure audit") {
+			t.Errorf("audit problems logged:\n%s", out)
+		}
+	})
 	return &client{t: t, h: h}
+}
+
+// syncBuffer 是并发安全的日志缓冲。
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 type response struct {
@@ -137,6 +163,10 @@ func bearer(token string) opt {
 
 func cookie(value string) opt {
 	return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "__Host-og_refresh", Value: value}) }
+}
+
+func tenantHeader(ref string) opt {
+	return func(r *http.Request) { r.Header.Set("X-OpenGent-Tenant", ref) }
 }
 
 func fromIP(ip string) opt {
@@ -306,7 +336,7 @@ func TestRefreshRotationAndReuseDetection(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(first)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(second)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(access)), http.StatusUnauthorized, "UNAUTHENTICATED")
-	if n := auditCount(t, "auth.refresh_token_reuse", sessionIDOf(t, access, uid), "failure"); n != 1 {
+	if n := auditCount(t, "refreshTokenReuse", sessionIDOf(t, access, uid), "failure"); n != 1 {
 		t.Fatalf("expected one reuse audit record, got %d", n)
 	}
 }
@@ -381,7 +411,7 @@ func TestAccountLockout(t *testing.T) {
 	}
 	// 锁定期间即使密码正确也拒绝。
 	expect(t, c.login("lock@example.com", "lock-password-12"), http.StatusForbidden, "ACCOUNT_LOCKED")
-	if n := auditCount(t, "auth.login", uid, "failure"); n != 6 {
+	if n := auditCount(t, "login", uid, "failure"); n != 6 {
 		t.Fatalf("expected 6 failed login audit records, got %d", n)
 	}
 

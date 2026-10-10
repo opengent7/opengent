@@ -115,6 +115,23 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project
 	return i, err
 }
 
+const getProjectMemberRole = `-- name: GetProjectMemberRole :one
+SELECT role FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3
+`
+
+type GetProjectMemberRoleParams struct {
+	TenantID  string
+	ProjectID string
+	UserID    string
+}
+
+func (q *Queries) GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error) {
+	row := q.db.QueryRow(ctx, getProjectMemberRole, arg.TenantID, arg.ProjectID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const listProjects = `-- name: ListProjects :many
 SELECT id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at FROM projects WHERE tenant_id = $1 ORDER BY created_at, id
 `
@@ -149,4 +166,155 @@ func (q *Queries) ListProjects(ctx context.Context, tenantID string) ([]Project,
 		return nil, err
 	}
 	return items, nil
+}
+
+const listProjectsForMemberPage = `-- name: ListProjectsForMemberPage :many
+SELECT p.id, p.tenant_id, p.name, p.slug, p.description, p.status, p.quota_overrides, p.allowed_instance_classes, p.created_by, p.created_at, p.updated_at FROM projects p
+JOIN project_members pm ON pm.project_id = p.id AND pm.tenant_id = p.tenant_id
+WHERE p.tenant_id = $1 AND pm.user_id = $2
+  AND ($3::timestamptz IS NULL
+       OR (p.created_at, p.id) > ($3::timestamptz, $4::text))
+ORDER BY p.created_at, p.id
+LIMIT $5
+`
+
+type ListProjectsForMemberPageParams struct {
+	TenantID       string
+	UserID         string
+	AfterCreatedAt pgtype.Timestamptz
+	AfterID        pgtype.Text
+	PageLimit      int32
+}
+
+// 用户所属的项目（成员视图）。
+func (q *Queries) ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]Project, error) {
+	rows, err := q.db.Query(ctx, listProjectsForMemberPage,
+		arg.TenantID,
+		arg.UserID,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Project{}
+	for rows.Next() {
+		var i Project
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.Status,
+			&i.QuotaOverrides,
+			&i.AllowedInstanceClasses,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectsPage = `-- name: ListProjectsPage :many
+SELECT id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at FROM projects
+WHERE tenant_id = $1
+  AND ($2::timestamptz IS NULL
+       OR (created_at, id) > ($2::timestamptz, $3::text))
+ORDER BY created_at, id
+LIMIT $4
+`
+
+type ListProjectsPageParams struct {
+	TenantID       string
+	AfterCreatedAt pgtype.Timestamptz
+	AfterID        pgtype.Text
+	PageLimit      int32
+}
+
+// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
+func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]Project, error) {
+	rows, err := q.db.Query(ctx, listProjectsPage,
+		arg.TenantID,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Project{}
+	for rows.Next() {
+		var i Project
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.Status,
+			&i.QuotaOverrides,
+			&i.AllowedInstanceClasses,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateProject = `-- name: UpdateProject :one
+UPDATE projects
+SET name = coalesce($1, name),
+    description = coalesce($2, description),
+    updated_at = now()
+WHERE tenant_id = $3 AND id = $4
+RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at
+`
+
+type UpdateProjectParams struct {
+	Name        pgtype.Text
+	Description pgtype.Text
+	TenantID    string
+	ID          string
+}
+
+func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error) {
+	row := q.db.QueryRow(ctx, updateProject,
+		arg.Name,
+		arg.Description,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Slug,
+		&i.Description,
+		&i.Status,
+		&i.QuotaOverrides,
+		&i.AllowedInstanceClasses,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

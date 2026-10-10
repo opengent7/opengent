@@ -27,6 +27,7 @@ type Querier interface {
 	GetDefaultPlan(ctx context.Context) (Plan, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
+	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
@@ -37,6 +38,10 @@ type Querier interface {
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
+	// 用户所属的项目（成员视图）。
+	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]Project, error)
+	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
+	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]Project, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
@@ -44,6 +49,8 @@ type Querier interface {
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) error
 	RevokeAuthSessionFamily(ctx context.Context, arg RevokeAuthSessionFamilyParams) (int64, error)
 	RevokeOtherAuthSessionFamilies(ctx context.Context, arg RevokeOtherAuthSessionFamiliesParams) error
+	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
+	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)
 	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (Tenant, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error

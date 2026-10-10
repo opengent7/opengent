@@ -2,7 +2,6 @@ package http
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"strings"
 
@@ -24,28 +23,10 @@ var allowedBeforePasswordChange = map[string]bool{
 	"GetMe": true, "ChangeMyPassword": true, "Logout": true,
 }
 
-// publicOperations 从内嵌的 OpenAPI 文档中找出声明 `security: []` 的公开接口，
-// 使"哪些接口需要认证"只在 openapi.yaml 中定义一次。键为生成代码使用的操作名（operationId 首字母大写）。
-func publicOperations() (map[string]bool, error) {
-	spec, err := gen.GetSpec()
-	if err != nil {
-		return nil, fmt.Errorf("load embedded spec: %w", err)
-	}
-	public := map[string]bool{}
-	for _, item := range spec.Paths.Map() {
-		for _, op := range item.Operations() {
-			if op.Security != nil && len(*op.Security) == 0 {
-				public[strings.ToUpper(op.OperationID[:1])+op.OperationID[1:]] = true
-			}
-		}
-	}
-	return public, nil
-}
-
 // authenticate 对非公开接口校验 `Authorization: Bearer`，并把身份写入 request context。
-func authenticate(authn Authenticator, public map[string]bool) gen.StrictMiddlewareFunc {
+func authenticate(authn Authenticator, ops map[string]operation) gen.StrictMiddlewareFunc {
 	return func(next gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
-		if public[operationID] {
+		if ops[operationID].public {
 			return next
 		}
 		return func(c *gin.Context, req any) (any, error) {

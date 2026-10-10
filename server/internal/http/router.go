@@ -31,6 +31,10 @@ var validRequestID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 type Options struct {
 	// Authenticator 校验 Access Token；为 nil 时所有需要认证的接口返回 UNAUTHENTICATED。
 	Authenticator Authenticator
+	// Tenants 解析租户作用域接口的当前租户。
+	Tenants TenantResolver
+	// Audit 记录写操作的失败审计。
+	Audit FailureRecorder
 	// TrustedProxies 是可信反向代理的 IP 或 CIDR，只有来自它们的 X-Forwarded-For 才被采信；为空表示不信任任何代理。
 	TrustedProxies []string
 }
@@ -45,11 +49,16 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	}
 	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger))
 
-	public, err := publicOperations()
+	ops, err := loadOperations()
 	if err != nil {
 		return nil, err
 	}
-	middlewares := []gen.StrictMiddlewareFunc{authenticate(opts.Authenticator, public)}
+	// 生成代码按列表顺序逐层包裹，最后一个在最外层。执行顺序：认证 → 审计 → 租户解析 → handler。
+	middlewares := []gen.StrictMiddlewareFunc{
+		resolveTenant(opts.Tenants, ops),
+		auditWrites(opts.Audit, logger, ops),
+		authenticate(opts.Authenticator, ops),
+	}
 	strict := gen.NewStrictHandlerWithOptions(api, middlewares, gen.StrictGinServerOptions{
 		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
 			writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, "invalid request", err))

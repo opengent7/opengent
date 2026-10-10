@@ -86,9 +86,10 @@ func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, err
 	}
+	rec := audit.NewRecorder(clk)
 	authSvc := service.NewAuthService(db, hasher, signer,
 		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk),
-		audit.NewRecorder(clk), clk, service.AuthConfig{
+		rec, clk, service.AuthConfig{
 			RefreshTokenTTL:   cfg.Auth.RefreshTokenTTL,
 			LockoutThreshold:  cfg.Auth.LockoutThreshold,
 			LockoutDuration:   cfg.Auth.LockoutDuration,
@@ -110,8 +111,13 @@ func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
 		logger.WarnContext(ctx, "super admin created", attrs...)
 	}
 
-	api := &handler.API{DB: db, Auth: authSvc, Me: service.NewMeService(db), Clock: clk}
+	tenants := service.NewTenantService(db, rec)
+	api := &handler.API{
+		DB: db, Auth: authSvc, Me: service.NewMeService(db), Clock: clk,
+		Tenants: tenants, Projects: service.NewProjectService(db, rec),
+	}
 	return apphttp.NewHandler(logger, api, apphttp.Options{
-		Authenticator: authSvc, TrustedProxies: cfg.HTTP.TrustedProxies,
+		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec),
+		TrustedProxies: cfg.HTTP.TrustedProxies,
 	})
 }

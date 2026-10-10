@@ -85,7 +85,7 @@ var (
 	errAccountDisabled    = errs.New(errs.CodeAccountDisabled, "account is disabled")
 )
 
-const actionLogin = "auth.login"
+const actionLogin = "login"
 
 // Login 以邮箱与密码登录。密码校验在事务之外执行，避免 Argon2 计算期间占用连接与行锁。
 func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error) {
@@ -256,7 +256,7 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens
 			}
 			return s.audit.Record(ctx, q, audit.Entry{
 				ActorType: audit.ActorUser, ActorID: sess.UserID,
-				Action: "auth.refresh_token_reuse", ResourceType: "session", ResourceID: sess.FamilyID,
+				Action: "refreshTokenReuse", ResourceType: "session", ResourceID: sess.FamilyID,
 				Result: audit.ResultFailure,
 			})
 		}
@@ -311,7 +311,7 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorType: audit.ActorUser, ActorID: sess.UserID,
-			Action: "auth.logout", ResourceType: "session", ResourceID: sess.FamilyID,
+			Action: "logout", ResourceType: "session", ResourceID: sess.FamilyID,
 		})
 	})
 	if err != nil {
@@ -364,7 +364,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 	}
 	if !ok {
 		// 计入失败次数：防止持有被盗 Access Token 的人借此接口猜测密码。
-		return s.recordBadPassword(ctx, user.ID, user.Email, "user.change_password")
+		return s.recordBadPassword(ctx, user.ID, user.Email, "changeMyPassword")
 	}
 	hash, err := s.hasher.Hash(next)
 	if err != nil {
@@ -382,7 +382,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 		}); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{Action: "user.change_password", ResourceType: "user", ResourceID: user.ID})
+		return s.audit.Record(ctx, q, audit.Entry{Action: "changeMyPassword", ResourceType: "user", ResourceID: user.ID})
 	})
 	if err != nil {
 		return fmt.Errorf("change password for %s: %w", user.ID, err)
@@ -432,7 +432,7 @@ func (s *AuthService) RevokeSession(ctx context.Context, id auth.Identity, sessi
 			return err
 		}
 		found = true
-		return s.audit.Record(ctx, q, audit.Entry{Action: "auth.revoke_session", ResourceType: "session", ResourceID: sessionID})
+		return s.audit.Record(ctx, q, audit.Entry{Action: "revokeMySession", ResourceType: "session", ResourceID: sessionID})
 	})
 	if err != nil {
 		return fmt.Errorf("revoke session %s: %w", sessionID, err)
@@ -495,7 +495,7 @@ func (s *AuthService) EnsureSuperAdmin(ctx context.Context, in BootstrapInput) (
 			res.GeneratedPassword = password
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "user.bootstrap_super_admin", ResourceType: "user", ResourceID: user.ID,
+			Action: "bootstrapSuperAdmin", ResourceType: "user", ResourceID: user.ID,
 			Params: map[string]any{"email": user.Email},
 		})
 	})

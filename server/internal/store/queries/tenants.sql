@@ -21,3 +21,12 @@ LIMIT sqlc.arg('page_limit');
 
 -- name: GetDefaultPlan :one
 SELECT * FROM plans WHERE is_default;
+
+-- name: UpdateTenant :one
+UPDATE tenants
+SET name = coalesce(sqlc.narg('name'), name),
+    default_locale = coalesce(sqlc.narg('default_locale'), default_locale),
+    default_timezone = coalesce(sqlc.narg('default_timezone'), default_timezone),
+    updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING *;
