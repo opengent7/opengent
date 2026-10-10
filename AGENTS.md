@@ -16,6 +16,7 @@ OpenGent 是一个多租户的远程 Coding Agent 控制平台。层级为**平�
 | Node Agent | `server/cmd/node` | Go（Docker SDK、systemd） |
 | K8s / K3s Operator | `server/cmd/operator` | Go（controller-runtime） |
 | Runtime Agent | `server/cmd/runtime-agent` | Go |
+| 实例 init 进程 `og-init` | `server/cmd/og-init` | Go（容器内 PID 1 之后的极小 root 进程：启动进程、代签配对凭据，需求文档 §7.3） |
 | 出站代理 | `server/cmd/egress` | Go（DNS 过滤 + SNI / Host 匹配，需求文档 §8.6.7） |
 | Admin Web | `admin-web/` | 与 T3 Code 相同的前端技术栈（见 §4） |
 | 用户客户端 + 实例 Runtime | `t3code/`（submodule，T3 Code Fork） | 沿用上游：Effect 4 / React 19 / Electron / Node.js |
@@ -37,7 +38,8 @@ opengent/
 │   │   ├── gateway/            # Gateway + Tunnel Hub
 │   │   ├── node/               # Node Agent（Docker / SSH 主机）
 │   │   ├── operator/           # K8s / K3s Operator
-│   │   ├── runtime-agent/      # 实例内伴随进程
+│   │   ├── runtime-agent/      # 实例内伴随进程（mTLS 转发端口、密钥落地、Skill / MCP 同步）
+│   │   ├── og-init/            # 实例内 init：以对应用户启动进程，代签配对凭据
 │   │   └── egress/             # 出站代理 opengent-egress
 │   ├── api/openapi.yaml        # 对外 REST 契约（单一事实来源）
 │   ├── proto/                  # gRPC / 隧道协议（buf）

@@ -4,7 +4,7 @@
 > 最后核对：2026-10-10（基线提交：无，仓库未初始化）
 > 关联代码：无
 
-本文从需求设计文档 [prd-opengent.md](prd-opengent.md)（v1.9）拆出，已按 v1.15 核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。进入实施后，接口以 `server/api/openapi.yaml`、协议以 `server/proto/`、表结构以迁移 SQL 为准，本文只保留它们表达不了的设计说明。
+本文从需求设计文档 [prd-opengent.md](prd-opengent.md)（v1.9）拆出，已按 v1.17（含 M0 结论）核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。进入实施后，接口以 `server/api/openapi.yaml`、协议以 `server/proto/`、表结构以迁移 SQL 为准，本文只保留它们表达不了的设计说明。
 
 ## 1. 平台 API（原 PRD §15.2）
 
@@ -210,7 +210,7 @@ message ControlMessage {
 | `FetchSecrets` | 拉取绑定密钥（短期凭证认证，每次启动轮换） |
 | `ReportActivity` | 运行中的 run 与收尾工作数、终端前台进程、浏览器标签页、最后活动时间 |
 | `ReportReady` | 启动完成、实际版本、T3 环境 ID 与能力摘要 |
-| `IssueRuntimeSession`（控制面 → Runtime Agent） | 按指定权限范围创建 T3 一次性配对凭据，返回给控制面 |
+| `IssueRuntimeSession`（控制面 → Runtime Agent） | Runtime Agent 经 `og-init` 以 `agent` 身份执行 `t3 auth pairing create --scope …`，返回一次性配对凭据（默认 12 项成员权限，见 PRD 7.3）；凭据不写日志 |
 | `RevokeRuntimeSessions`（控制面 → Runtime Agent） | 吊销指定主体的 T3 会话 |
 | `Drain`（控制面 → Runtime Agent） | 让 T3 Runtime 进入排空状态，完成后回报 |
 | `SyncCapabilities`（控制面 → Runtime Agent） | Skill / MCP 条目、版本或成员开关变化时推送，Runtime Agent 重新同步并回报结果（9.8） |
