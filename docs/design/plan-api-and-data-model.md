@@ -1,0 +1,250 @@
+# OpenGent 实施设计：接口与数据模型
+
+> 状态：草稿
+> 最后核对：2026-10-10（基线提交：无，仓库未初始化）
+> 关联代码：无
+
+本文从需求设计文档 [prd-opengent.md](prd-opengent.md)（v1.9）拆出，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。进入实施后，接口以 `server/api/openapi.yaml`、协议以 `server/proto/`、表结构以迁移 SQL 为准，本文只保留它们表达不了的设计说明。
+
+## 1. 平台 API（原 PRD §15.2）
+
+**认证与用户**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/auth/login` | 账号密码登录 |
+| POST | `/auth/refresh` | 刷新令牌 |
+| POST | `/auth/logout` | 登出 |
+| GET | `/auth/oidc/{provider}/authorize` | 发起 SSO |
+| GET | `/auth/oidc/{provider}/callback` | SSO 回调 |
+| GET | `/me` | 当前用户、所属租户列表与角色、当前租户配额用量 |
+| PATCH | `/me/preferences` | 语言、时区、主题偏好 |
+| GET/DELETE | `/me/sessions[/{id}]` | 登录设备管理 |
+
+**租户与成员**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET/POST | `/tenants` | 超级管理员 |
+| GET/POST | `/tenants/{tenant}/members` | 成员列表 / 邀请 |
+| PATCH/DELETE | `/tenants/{tenant}/members/{user}` | 修改角色 / 停用 |
+| GET/PATCH | `/tenants/{tenant}` | 租户详情 / 修改（名称、品牌、默认语言与时区、安全策略） |
+| POST | `/tenants/{tenant}:suspend` / `:resume` | 停用 / 恢复（超级管理员） |
+| DELETE | `/tenants/{tenant}` | 删除，进入宽限期（超级管理员，P1） |
+| GET/PUT | `/tenants/{tenant}/sso` | 租户 OIDC 配置 |
+| POST | `/tenants/{tenant}/sso:test` | 测试租户 OIDC |
+| GET/POST/DELETE | `/tenants/{tenant}/domains[/{domain}]` | 域名验证（P1） |
+| GET | `/tenants/{tenant}/usage` | 租户用量（P1 报表） |
+| PUT | `/tenants/{tenant}/plan` | 绑定套餐与配额覆盖（超级管理员） |
+| CRUD | `/plans` | 套餐定义（超级管理员） |
+
+**项目**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET/POST | `/projects` | 当前租户的项目列表 / 创建（成员只能看到自己所属的项目） |
+| GET/PATCH/DELETE | `/projects/{project}` | 详情 / 修改（名称、配额、策略覆盖、可用规格） / 删除（要求无实例） |
+| POST | `/projects/{project}:archive` / `:unarchive` | 归档 / 恢复 |
+| GET/POST | `/projects/{project}/members` | 项目成员列表 / 添加 |
+| PATCH/DELETE | `/projects/{project}/members/{user}` | 修改项目内角色 / 移出 |
+
+**平台管理（超级管理员）**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/platform/projects` | 跨租户项目列表 |
+| GET | `/platform/users` | 跨租户用户列表 |
+
+**执行目标与节点**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET/POST | `/targets` | 列表 / 新建（成员只能看到所属项目可用的机器） |
+| PUT | `/targets/{id}/visibility` | 设置可见范围：`{ "mode": "tenant" }` 或 `{ "mode": "projects", "project_ids": [...] }` |
+| GET/PATCH/DELETE | `/targets/{id}` | 详情 / 修改 / 删除 |
+| POST | `/targets/{id}/registration-tokens` | 生成注册令牌与安装命令 |
+| GET | `/targets/{id}/nodes` | 节点列表 |
+| POST | `/targets/{id}/nodes/{node}:cordon` / `:uncordon` / `:drain` | 节点运维 |
+| POST | `/targets/{id}/ssh-hosts` | SSH 目标添加主机并远程安装（P1） |
+| POST | `/targets/{id}:upgrade-agent` | 升级 Node Agent / Operator |
+
+**实例**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/instances` | 成员看自己的；租户管理员可 `?scope=tenant`；支持 `?project_id=` 过滤 |
+| POST | `/instances` | 创建 |
+| GET/PATCH | `/instances/{id}` | 详情 / 修改（名称、策略覆盖、Agent 版本、密钥绑定） |
+| DELETE | `/instances/{id}` | 删除（进入宽限期；管理员 `?force=true`） |
+| POST | `/instances/{id}:start` / `:stop` / `:hibernate` / `:wake` / `:restart` | 生命周期 |
+| POST | `/instances/{id}:upgrade` | 升级到指定或推荐版本 |
+| POST | `/instances/{id}:keep-awake` | `{ "hours": 4 }` |
+| POST | `/instances/{id}:undelete` | 撤销删除 |
+| POST | `/instances/{id}:retry` | 重试 `Failed` 的实例（重新调度） |
+| POST | `/instances/{id}:pin` / `:unpin` | 豁免回收 |
+| POST | `/instances/{id}:restore` | 从归档恢复（P1） |
+| POST | `/instances/{id}:connect` | 取得 T3 一次性配对凭据与环境地址（见 7.3）；实例未运行时返回 `INSTANCE_WAKING` 并触发唤醒 |
+| POST | `/instances/{id}/gateway-tickets` | 签发 WebSocket 升级用的一次性 Gateway 票据（60 秒） |
+| POST | `/instances/{id}:revoke-sessions` | 吊销该实例内当前用户（或管理员指定用户）的全部 T3 会话 |
+| GET | `/instances/{id}/events` | 事件 |
+| GET | `/instances/{id}/logs` | Runtime 系统日志（SSE） |
+| GET/POST | `/instances/{id}/snapshots` | 快照列表 / 手动创建快照 |
+| DELETE | `/instances/{id}/snapshots/{snapshot}` | 删除快照 |
+| POST | `/instances/{id}:rebuild` | 销毁并重建实例，从快照恢复：`{ "snapshot_id": "snp_x", "target_id": "tgt_y" }`，两项都可以省略（默认最近一份快照、原机器） |
+| GET | `/instances/{id}/egress-denials` | 被拦截的出站连接记录 |
+| GET | `/operations/{id}` | 操作进度 |
+| GET | `/events/stream` | 当前用户的实例状态 SSE 推送 |
+
+创建实例请求示例：
+
+```json
+{
+  "name": "my-backend-dev",
+  "project_id": "prj_payments",
+  "instance_class": "standard-2c4g",
+  "target_id": "tgt_k8s_sh01",
+  "agents": [
+    { "agent": "claude-code", "channel": "stable" },
+    { "agent": "codex", "version": "0.150.2" }
+  ],
+  "workspaces": [
+    { "name": "api", "source": { "type": "git", "url": "https://git.example.com/team/api.git", "secret_id": "sec_git_xxx" } }
+  ],
+  "secret_bindings": ["sec_tnt_anthropic", "sec_usr_openai"],
+  "policy_overrides": { "idle_timeout_minutes": 120 }
+}
+```
+
+**Agent 与 Runtime**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET/POST | `/agents` | Agent 定义（本表写操作仅限超级管理员） |
+| GET/PATCH | `/agents/{agent}` | |
+| GET | `/agents/{agent}/versions` | 版本列表 |
+| POST | `/agents/{agent}/versions` | 手动添加版本 / 上传 Package |
+| POST | `/agents/{agent}/versions/{v}:fetch` / `:verify` / `:publish` / `:deprecate` / `:block` | 版本操作 |
+| POST | `/agents/{agent}/channels/{channel}:rollback` | 通道回滚 |
+| GET/POST | `/runtimes` | Runtime 版本 |
+| POST | `/runtimes/{v}:publish` / `:set-default` / `:block` | |
+| GET | `/compatibility` | 兼容矩阵 |
+| GET/PUT | `/tenant/agent-settings` | 本租户各 Agent 的默认通道或固定版本、租户内灰度（租户管理员） |
+
+**配置类**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| CRUD | `/instance-classes` | 实例规格 |
+| CRUD | `/lifecycle-policies` | 生命周期策略 |
+| GET | `/lifecycle-policies:effective?instance_id=` | 生效策略 |
+| CRUD | `/quotas` | 配额 |
+| CRUD | `/secrets` | 密钥（`scope` 取 `tenant`、`project` 或 `user`），GET 不返回明文 |
+| CRUD | `/model-providers` | 模型供应商 |
+| CRUD | `/egress-rules` | 出站规则（`scope` 取 `tenant` 或 `project`；项目管理员只能直接创建被租户白名单覆盖的放行规则和拒绝规则） |
+| GET/POST | `/egress-rule-requests` | 项目级放行申请列表 / 提交申请 |
+| POST | `/egress-rule-requests/{id}:approve` / `:reject` | 租户管理员审批；批准时可以修改范围或升级为租户级规则 |
+| GET/PATCH | `/egress-presets` | 内置预设及其启用状态 |
+| GET/PUT | `/desktop-releases` | 桌面端版本、各通道推荐版本与最低版本（超级管理员） |
+| POST | `/model-providers/{id}:test` | 连通性测试 |
+| GET | `/audit-logs` | 审计 |
+| GET/PUT | `/settings` | 系统设置 |
+
+## 2. Gateway 实例代理（原 PRD §15.3）
+
+| 方法 | 主机 / 路径 | 说明 |
+| --- | --- | --- |
+| ANY | `{instanceId}.env.{domain}/*` | 原样转发到实例内 T3 Runtime（HTTP RPC、环境描述符、签名资源 URL），不改写路径与 `Host` |
+| GET (Upgrade) | `{instanceId}.env.{domain}/*` | WebSocket 原样转发（T3 RPC、终端、浏览器标签页流），平台层凭据用 `og_ticket` |
+| GET | `{instanceId}.env.{domain}/_og/session` | Gateway 自有端点：建立 `og_gw` Cookie，不转发 |
+| OPTIONS | `{instanceId}.env.{domain}/*` | Gateway 处理 CORS 预检 |
+| ANY | `{instanceId}.env.{domain}/mcp` | 默认拒绝（P2 策略开启） |
+| ANY | `{port}-{instanceId}.preview.{domain}/*`（P2） | 端口预览 |
+
+## 3. 隧道与内部协议（原 PRD §15.4）
+
+```protobuf
+service TunnelService {
+  // Node Agent / Operator 发起，双向流
+  rpc Connect(stream AgentMessage) returns (stream ControlMessage);
+}
+
+message AgentMessage {
+  oneof payload {
+    Hello hello;                 // 身份、版本、能力
+    Heartbeat heartbeat;         // 资源用量
+    InstanceStatus status;       // 实例实际状态
+    OperationResult result;      // 指令执行结果
+    ActivityReport activity;     // 活跃度（来自 Runtime Agent 汇总）
+    ReconcileReport reconcile;   // 全量对账
+  }
+}
+
+message ControlMessage {
+  oneof payload {
+    EnsureInstance ensure;
+    StopInstance stop;
+    DeleteInstance delete;
+    SnapshotInstance snapshot;
+    RestoreInstance restore;     // 从快照恢复卷（:rebuild）
+    ApplyEgressPolicy egress;    // 下发出站规则（8.6.7）
+    OpenStream open_stream;      // 打开到实例端口的数据流（承载 HTTP/WS）
+    UpgradeSelf upgrade_self;
+  }
+}
+```
+
+**Runtime Agent ↔ 控制面（经节点隧道转发）**
+
+| 接口 | 说明 |
+| --- | --- |
+| `GetDesiredConfig` | 期望的 Agent 列表与版本、Runtime 设置（Provider 路径、MCP 开关等）、策略、受信签发方公钥（P1） |
+| `FetchSecrets` | 拉取绑定密钥（短期凭证认证，每次启动轮换） |
+| `ReportActivity` | 运行中的 run 与收尾工作数、终端前台进程、浏览器标签页、最后活动时间 |
+| `ReportReady` | 启动完成、实际版本、T3 环境 ID 与能力摘要 |
+| `IssueRuntimeSession`（控制面 → Runtime Agent） | 按指定权限范围创建 T3 一次性配对凭据，返回给控制面 |
+| `RevokeRuntimeSessions`（控制面 → Runtime Agent） | 吊销指定主体的 T3 会话 |
+| `Drain`（控制面 → Runtime Agent） | 让 T3 Runtime 进入排空状态，完成后回报 |
+
+## 4. 数据模型（原 PRD §16）
+
+| 表 | 关键字段 |
+| --- | --- |
+| `tenants` | id, name, slug, status(active/suspended/deleting), plan_id, quota_overrides(jsonb), branding(jsonb: logo/logo_dark/display_name/primary_color), default_locale, default_timezone, security_policy(jsonb), settings(jsonb), delete_after, created_at |
+| `plans` | id, key, name, default_quotas(jsonb), max_projects, allowed_instance_classes, features(jsonb), is_default |
+| `tenant_sso_providers` | id, tenant_id, issuer, client_id, client_secret_enc, claim_role_mapping(jsonb), enabled |
+| `tenant_domains`（P1） | id, tenant_id, domain, verification_token, verified_at, auto_join, enforce_sso |
+| `tenant_invitations` | id, tenant_id, email, role, token_hash, expires_at, accepted_at |
+| `users` | id, email, name, password_hash, status, is_super_admin, mfa_secret_enc, locale, timezone, preferences(jsonb: theme_mode/color_theme), last_tenant_id, last_login_at |
+| `memberships` | tenant_id, user_id, role(tenant_admin/member/auditor), status, last_active_at |
+| `projects` | id, tenant_id, name, slug, description, status(active/archived), quota_overrides(jsonb), allowed_instance_classes, created_by, created_at |
+| `project_members` | project_id, tenant_id, user_id, role(project_admin/project_member), added_by, created_at |
+| `auth_sessions` | id, user_id, refresh_token_hash, device, ip, expires_at, revoked_at |
+| `api_tokens` | id, user_id, name, token_hash, scopes, expires_at |
+| `execution_targets` | id, tenant_id（P2 平台资源池为空）, visibility(tenant/projects), class(self-managed/managed，P3), type(kubernetes/docker/ssh/e2b/daytona/…), name, min_sandbox_level, status, labels, config(jsonb), created_by |
+| `target_nodes` | id, target_id, hostname, status, agent_version, arch, capacity(jsonb), allocated(jsonb), capabilities(jsonb: form_factor/kvm/sandbox_runtimes/storage), cordoned, last_heartbeat_at, cert_serial |
+| `target_project_assignments` | target_id, project_id, tenant_id（visibility=projects 时生效） |
+| `registration_tokens` | id, target_id, token_hash, expires_at, used_at |
+| `agent_definitions` | id, key, display_name, t3_provider, source(jsonb), install_template, executable, env_requirements, auth_methods, enabled_by_default |
+| `agent_versions` | id, agent_id, version, status, channel, packages(jsonb: arch/url/sha256/size), compatible_runtime, verification(jsonb), released_at, blocked_reason |
+| `agent_channel_pointers` | agent_id, tenant_id(null=平台), channel, version_id, rollout(jsonb) |
+| `runtime_versions` | id, version, image_digest, tarball(jsonb), min_client_version, agent_constraints(jsonb), status, is_default |
+| `instance_classes` | id, tenant_id, name, cpu, memory_mb, disk_gb, gpu, sandbox_level(standard/gvisor/kata), allowed_target_types, allowed_project_ids（空 = 全部项目）, default |
+| `lifecycle_policies` | id, tenant_id, scope_type, scope_id, params(jsonb), member_adjustable(jsonb) |
+| `agent_instances` | id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, class_id, runtime_version_id, policy_overrides(jsonb), pinned, keep_awake_until, last_active_at, hibernated_at, delete_after, reclaim_after, status_detail(jsonb), created_at |
+| `instance_agents` | instance_id, agent_id, selector(channel/version), resolved_version_id, actual_version |
+| `instance_workspaces` | id, instance_id, name, source(jsonb), status |
+| `operations` | id, instance_id/target_id, type, status, requested_by, idempotency_key, attempts, error, started_at, finished_at |
+| `instance_events` | id, instance_id, type, message, data(jsonb), created_at |
+| `snapshots` | id, tenant_id, project_id, instance_id, type(manual/pre_rebuild/reclaim/scheduled), status, object_ref, size, encrypted_key_ref, runtime_version_id, created_by, expires_at |
+| `egress_rules` | id, tenant_id, project_id(项目级时), type(domain/cidr), value, ports, action(allow/deny), enabled, expires_at, source_request_id, created_by, updated_at |
+| `egress_rule_requests` | id, tenant_id, project_id, requested_by, type, value, ports, reason, expires_at, status(pending/approved/rejected/withdrawn), reviewed_by, review_note, reviewed_at, resulting_rule_id |
+| `egress_preset_settings` | tenant_id, preset_key, enabled |
+| `egress_denials` | id, tenant_id, instance_id, host, ip, port, occurred_at（保留 7 天） |
+| `secrets` | id, tenant_id, project_id(项目级时), owner_id(成员级时), name, type, ciphertext, data_key_enc, last4, allowed_project_ids（租户级时，空 = 全部项目）, updated_at |
+| `secret_bindings` | instance_id, secret_id, mount(jsonb: env/file) |
+| `model_providers` | id, tenant_id, type, name, base_url, secret_id, models, allowed_project_ids（空 = 全部项目） |
+| `quotas` | id, tenant_id, subject_type(tenant/project/user), subject_id, limits(jsonb) |
+| `usage_records` | id, tenant_id, project_id, user_id, instance_id, target_id, target_scope, instance_class_id, sandbox_level, metric, value, period_start, period_end（按小时汇总，见 6.9） |
+| `audit_logs` | id, tenant_id, actor_id, actor_role, ip, ua, action, resource_type, resource_id, params_digest, result, created_at（仅追加） |
+| `notifications` | id, user_id, type, title, body, read_at |
+| `break_glass_grants`（P1） | id, instance_id, admin_id, reason, expires_at, approved_by |
