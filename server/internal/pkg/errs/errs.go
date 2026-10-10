@@ -1,0 +1,114 @@
+// Package errs 定义对外错误码与统一错误格式（AGENTS.md §3.3）。
+//
+// 领域与服务层返回 *Error 或包装了 *Error 的错误；HTTP 层只在一个位置把错误
+// 映射为状态码与响应体。前端与 SDK 以 Code 判断错误，不解析 Message。
+package errs
+
+import (
+	"errors"
+	"net/http"
+)
+
+// Code 是对外错误码，大写下划线常量，永不翻译。
+type Code string
+
+// 通用错误码。业务错误码在各自领域中定义并在此处登记 HTTP 状态。
+const (
+	CodeInvalidArgument  Code = "INVALID_ARGUMENT"
+	CodeUnauthenticated  Code = "UNAUTHENTICATED"
+	CodePermissionDenied Code = "PERMISSION_DENIED"
+	CodeNotFound         Code = "NOT_FOUND"
+	CodeConflict         Code = "CONFLICT"
+	CodeInvalidState     Code = "INVALID_STATE"
+	CodeOperationPending Code = "OPERATION_IN_PROGRESS"
+	CodeQuotaExceeded    Code = "QUOTA_EXCEEDED"
+	CodeRateLimited      Code = "RATE_LIMITED"
+	CodeUnavailable      Code = "UNAVAILABLE"
+	CodeInternal         Code = "INTERNAL"
+)
+
+var statusByCode = map[Code]int{
+	CodeInvalidArgument:  http.StatusBadRequest,
+	CodeUnauthenticated:  http.StatusUnauthorized,
+	CodePermissionDenied: http.StatusForbidden,
+	CodeNotFound:         http.StatusNotFound,
+	CodeConflict:         http.StatusConflict,
+	CodeInvalidState:     http.StatusConflict,
+	CodeOperationPending: http.StatusConflict,
+	CodeQuotaExceeded:    http.StatusUnprocessableEntity,
+	CodeRateLimited:      http.StatusTooManyRequests,
+	CodeUnavailable:      http.StatusServiceUnavailable,
+	CodeInternal:         http.StatusInternalServerError,
+}
+
+// Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。
+type Error struct {
+	Code    Code
+	Message string
+	Details map[string]any
+	cause   error
+}
+
+func (e *Error) Error() string {
+	if e.cause != nil {
+		return string(e.Code) + ": " + e.Message + ": " + e.cause.Error()
+	}
+	return string(e.Code) + ": " + e.Message
+}
+
+func (e *Error) Unwrap() error { return e.cause }
+
+// Status 返回该错误对应的 HTTP 状态码；未登记的错误码按 500 处理。
+func (e *Error) Status() int {
+	if s, ok := statusByCode[e.Code]; ok {
+		return s
+	}
+	return http.StatusInternalServerError
+}
+
+// New 创建错误。
+func New(code Code, message string) *Error { return &Error{Code: code, Message: message} }
+
+// Wrap 创建包装了底层原因的错误；底层原因只用于日志，不出现在响应中。
+func Wrap(code Code, message string, cause error) *Error {
+	return &Error{Code: code, Message: message, cause: cause}
+}
+
+// WithDetails 返回附带结构化细节的副本。
+func (e *Error) WithDetails(details map[string]any) *Error {
+	c := *e
+	c.Details = details
+	return &c
+}
+
+// From 从任意错误中取出 *Error；不是 *Error 的错误视为内部错误。
+func From(err error) *Error {
+	var e *Error
+	if errors.As(err, &e) {
+		return e
+	}
+	return Wrap(CodeInternal, "internal error", err)
+}
+
+// NotFound 返回资源不存在错误。跨租户访问也使用它，不泄露资源是否存在。
+func NotFound(resource string) *Error {
+	return New(CodeNotFound, resource+" not found").WithDetails(map[string]any{"resource": resource})
+}
+
+// Body 是统一错误响应体：{"error": {...}}。
+type Body struct {
+	Error BodyError `json:"error"`
+}
+
+// BodyError 是统一错误响应体中的错误对象。
+type BodyError struct {
+	Code      Code           `json:"code"`
+	Message   string         `json:"message"`
+	Details   map[string]any `json:"details,omitempty"`
+	RequestID string         `json:"request_id,omitempty"`
+}
+
+// ToBody 生成响应体。
+func (e *Error) ToBody(requestID string) Body {
+	return Body{Error: BodyError{Code: e.Code, Message: e.Message, Details: e.Details, RequestID: requestID}}
+}

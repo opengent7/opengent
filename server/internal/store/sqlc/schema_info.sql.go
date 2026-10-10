@@ -19,3 +19,18 @@ func (q *Queries) GetSchemaInfo(ctx context.Context, key string) (string, error)
 	err := row.Scan(&value)
 	return value, err
 }
+
+const upsertSchemaInfo = `-- name: UpsertSchemaInfo :exec
+INSERT INTO schema_info (key, value) VALUES ($1, $2)
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+`
+
+type UpsertSchemaInfoParams struct {
+	Key   string
+	Value string
+}
+
+func (q *Queries) UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error {
+	_, err := q.db.Exec(ctx, upsertSchemaInfo, arg.Key, arg.Value)
+	return err
+}

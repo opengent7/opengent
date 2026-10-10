@@ -6,6 +6,14 @@
 
 本文把需求文档（`prd-opengent.md` v1.18）§17.1 中的 M1a 阶段拆成可执行的任务。需求与验收口径以 PRD 为准，工程约定以 `AGENTS.md` 为准；接口与数据模型的初版设计见 `plan-api-and-data-model.md`，执行层设计见 `plan-execution-runtime.md`；M0 结论见 `research-t3code-poc.md`。
 
+## 〇、进度
+
+| 任务 | 状态 | 提交 | 备注 |
+| --- | --- | --- | --- |
+| T3 | 已完成 | f572e3f | Fork 为公开仓库（GitHub 不允许私有 Fork），是否改为私有镜像待定 |
+| T1 | 已完成 | 0dba609 | |
+| A1 | 已完成 | 见 git log | River 推迟到 B5（首次需要异步任务时接入）；`:action` 路径对外保留冒号，生成代码与运行时统一改写为 `/_actions/` |
+
 ## 一、目标与完成标准
 
 **目标**：认证、租户、项目、Docker 实例端到端跑通。

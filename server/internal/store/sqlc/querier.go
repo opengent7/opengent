@@ -10,6 +10,7 @@ import (
 
 type Querier interface {
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
+	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 }
 
 var _ Querier = (*Queries)(nil)
