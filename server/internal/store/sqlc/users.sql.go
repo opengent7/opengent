@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acquireBootstrapLock = `-- name: AcquireBootstrapLock :exec
+SELECT pg_advisory_xact_lock(hashtext('opengent.bootstrap_super_admin'))
+`
+
+// 多副本同时首次启动时，只有一个副本创建超级管理员。
+func (q *Queries) AcquireBootstrapLock(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, acquireBootstrapLock)
+	return err
+}
+
 const countSuperAdmins = `-- name: CountSuperAdmins :one
 SELECT count(*) FROM users WHERE is_super_admin
 `
@@ -25,7 +35,7 @@ func (q *Queries) CountSuperAdmins(ctx context.Context) (int64, error) {
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (id, email, name, password_hash, is_super_admin, must_change_password)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at
+RETURNING id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at
 `
 
 type CreateUserParams struct {
@@ -62,12 +72,15 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FailedLoginCount,
+		&i.LockedUntil,
+		&i.PasswordChangedAt,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at FROM users WHERE id = $1
+SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id string) (User, error) {
@@ -88,12 +101,15 @@ func (q *Queries) GetUser(ctx context.Context, id string) (User, error) {
 		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FailedLoginCount,
+		&i.LockedUntil,
+		&i.PasswordChangedAt,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at FROM users WHERE lower(email) = lower($1)
+SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at FROM users WHERE lower(email) = lower($1)
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error) {
@@ -114,6 +130,65 @@ func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error
 		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FailedLoginCount,
+		&i.LockedUntil,
+		&i.PasswordChangedAt,
 	)
 	return i, err
+}
+
+const recordLoginFailure = `-- name: RecordLoginFailure :one
+UPDATE users
+SET failed_login_count = CASE WHEN failed_login_count + 1 >= $1::int THEN 0 ELSE failed_login_count + 1 END,
+    locked_until       = CASE WHEN failed_login_count + 1 >= $1::int THEN $2::timestamptz ELSE locked_until END,
+    updated_at         = now()
+WHERE id = $3
+RETURNING locked_until
+`
+
+type RecordLoginFailureParams struct {
+	Threshold   int32
+	LockedUntil pgtype.Timestamptz
+	ID          string
+}
+
+// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
+func (q *Queries) RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, recordLoginFailure, arg.Threshold, arg.LockedUntil, arg.ID)
+	var locked_until pgtype.Timestamptz
+	err := row.Scan(&locked_until)
+	return locked_until, err
+}
+
+const recordLoginSuccess = `-- name: RecordLoginSuccess :exec
+UPDATE users
+SET failed_login_count = 0, locked_until = NULL, last_login_at = $1::timestamptz, updated_at = now()
+WHERE id = $2
+`
+
+type RecordLoginSuccessParams struct {
+	Now pgtype.Timestamptz
+	ID  string
+}
+
+func (q *Queries) RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error {
+	_, err := q.db.Exec(ctx, recordLoginSuccess, arg.Now, arg.ID)
+	return err
+}
+
+const updateUserPassword = `-- name: UpdateUserPassword :exec
+UPDATE users
+SET password_hash = $2, must_change_password = false, password_changed_at = $3, updated_at = now()
+WHERE id = $1
+`
+
+type UpdateUserPasswordParams struct {
+	ID                string
+	PasswordHash      pgtype.Text
+	PasswordChangedAt pgtype.Timestamptz
+}
+
+func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error {
+	_, err := q.db.Exec(ctx, updateUserPassword, arg.ID, arg.PasswordHash, arg.PasswordChangedAt)
+	return err
 }

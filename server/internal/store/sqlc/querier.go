@@ -6,15 +6,24 @@ package sqlc
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Querier interface {
+	// 多副本同时首次启动时，只有一个副本创建超级管理员。
+	AcquireBootstrapLock(ctx context.Context) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
+	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
+	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
+	// 加 FOR UPDATE，使同一令牌的并发刷新串行化。
+	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
 	GetDefaultPlan(ctx context.Context) (Plan, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
@@ -23,10 +32,20 @@ type Querier interface {
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
+	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
+	// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
+	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
+	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
+	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
+	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error
+	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) error
+	RevokeAuthSessionFamily(ctx context.Context, arg RevokeAuthSessionFamilyParams) (int64, error)
+	RevokeOtherAuthSessionFamilies(ctx context.Context, arg RevokeOtherAuthSessionFamiliesParams) error
 	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (Tenant, error)
+	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 }
 

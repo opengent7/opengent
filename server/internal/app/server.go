@@ -8,9 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/config"
 	apphttp "github.com/opengent7/opengent/server/internal/http"
 	"github.com/opengent7/opengent/server/internal/http/handler"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/ratelimit"
+	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 )
 
@@ -28,9 +33,13 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	}
 	defer db.Close()
 
+	h, err := NewServerHandler(ctx, cfg, db, auth.DefaultArgon2Params, logger)
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              cfg.HTTP.Addr,
-		Handler:           apphttp.NewHandler(logger, &handler.API{DB: db}),
+		Handler:           h,
 		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
 	}
 	errCh := make(chan error, 1)
@@ -51,4 +60,58 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// NewServerHandler 组装控制面的服务与 HTTP 处理链，并在需要时创建首个超级管理员。
+// 集成测试复用它以覆盖与生产一致的组装方式；argon 参数单独传入，便于测试降低开销。
+func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
+	argon auth.Argon2Params, logger *slog.Logger,
+) (http.Handler, error) {
+	clk := clock.Real{}
+	seed, err := cfg.Auth.SigningKeySeed()
+	if err != nil {
+		return nil, err
+	}
+	if seed == nil {
+		logger.WarnContext(ctx, "auth.signing_key is not set; using an ephemeral key, tokens will not survive restarts")
+		if seed, err = auth.GenerateSeed(); err != nil {
+			return nil, err
+		}
+	}
+	signer, err := auth.NewTokenSigner(seed, cfg.Auth.AccessTokenTTL, clk)
+	if err != nil {
+		return nil, err
+	}
+	hasher, err := auth.NewHasher(argon)
+	if err != nil {
+		return nil, err
+	}
+	authSvc := service.NewAuthService(db, hasher, signer,
+		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk),
+		audit.NewRecorder(clk), clk, service.AuthConfig{
+			RefreshTokenTTL:   cfg.Auth.RefreshTokenTTL,
+			LockoutThreshold:  cfg.Auth.LockoutThreshold,
+			LockoutDuration:   cfg.Auth.LockoutDuration,
+			RefreshReuseGrace: cfg.Auth.RefreshReuseGrace,
+		})
+
+	res, err := authSvc.EnsureSuperAdmin(ctx, service.BootstrapInput{
+		Email: cfg.Bootstrap.AdminEmail, Name: cfg.Bootstrap.AdminName, Password: cfg.Bootstrap.AdminPassword,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if res.Created {
+		attrs := []any{"user_id", res.UserID, "email", cfg.Bootstrap.AdminEmail}
+		if res.GeneratedPassword != "" {
+			// 需求文档 §14 要求首次启动在日志中输出初始密码；该密码首次登录后必须修改。
+			attrs = append(attrs, "initial_password", res.GeneratedPassword)
+		}
+		logger.WarnContext(ctx, "super admin created", attrs...)
+	}
+
+	api := &handler.API{DB: db, Auth: authSvc, Me: service.NewMeService(db), Clock: clk}
+	return apphttp.NewHandler(logger, api, apphttp.Options{
+		Authenticator: authSvc, TrustedProxies: cfg.HTTP.TrustedProxies,
+	})
 }

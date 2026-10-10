@@ -14,6 +14,7 @@
 | T1 | 已完成 | 0dba609 | |
 | A1 | 已完成 | 见 git log | River 推迟到 B5（首次需要异步任务时接入）；`:action` 路径对外保留冒号，生成代码与运行时统一改写为 `/_actions/` |
 | A2 | 已完成 | 见 git log | 应用以 `opengent_app` 角色查询（超级用户会绕过 RLS）；审计日志靠撤销该角色的 UPDATE / DELETE 权限实现只追加 |
+| A3 | 已完成 | 见 git log | Access Token 用 Ed25519（D-014）；新增 `PUT /me/password`、`/me/sessions`；首次启动生成的初始密码输出到日志；顺带建立 `audit.Recorder`（A9 的写操作中间件仍待做） |
 
 ## 一、目标与完成标准
 

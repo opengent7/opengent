@@ -4,15 +4,18 @@ package http
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/opengent7/opengent/server/internal/http/actionpath"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 )
@@ -24,14 +27,30 @@ const requestIDHeader = "X-Request-Id"
 
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
+// Options 是 HTTP 处理链的可选配置。
+type Options struct {
+	// Authenticator 校验 Access Token；为 nil 时所有需要认证的接口返回 UNAUTHENTICATED。
+	Authenticator Authenticator
+	// TrustedProxies 是可信反向代理的 IP 或 CIDR，只有来自它们的 X-Forwarded-For 才被采信；为空表示不信任任何代理。
+	TrustedProxies []string
+}
+
 // NewHandler 返回控制面的 http.Handler。
-func NewHandler(logger *slog.Logger, api gen.StrictServerInterface) http.Handler {
+func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options) (http.Handler, error) {
 	gin.SetMode(gin.ReleaseMode)
 	engine := gin.New()
 	engine.ContextWithFallback = true // 让 *gin.Context 透传 request context 中的日志字段
-	engine.Use(requestID(), accessLog(logger), recovery(logger))
+	if err := engine.SetTrustedProxies(opts.TrustedProxies); err != nil {
+		return nil, fmt.Errorf("trusted proxies: %w", err)
+	}
+	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger))
 
-	strict := gen.NewStrictHandlerWithOptions(api, nil, gen.StrictGinServerOptions{
+	public, err := publicOperations()
+	if err != nil {
+		return nil, err
+	}
+	middlewares := []gen.StrictMiddlewareFunc{authenticate(opts.Authenticator, public)}
+	strict := gen.NewStrictHandlerWithOptions(api, middlewares, gen.StrictGinServerOptions{
 		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
 			writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, "invalid request", err))
 		},
@@ -55,12 +74,15 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface) http.Handler
 		r.URL.Path = actionpath.ToInternal(r.URL.Path)
 		r.URL.RawPath = ""
 		engine.ServeHTTP(w, r)
-	})
+	}), nil
 }
 
 // writeError 输出统一错误响应。内部错误记录原因，响应中只包含通用文案。
 func writeError(c *gin.Context, logger *slog.Logger, e *errs.Error) {
 	status := e.Status()
+	if v, ok := e.Details["retry_after_seconds"].(int); ok && v > 0 {
+		c.Header("Retry-After", strconv.Itoa(v))
+	}
 	if status >= http.StatusInternalServerError {
 		logger.ErrorContext(c.Request.Context(), "request failed", "code", e.Code, "error", e.Error())
 	}
@@ -78,6 +100,15 @@ func requestID() gin.HandlerFunc {
 		c.Set("request_id", id)
 		c.Header(requestIDHeader, id)
 		c.Request = c.Request.WithContext(logx.With(c.Request.Context(), slog.String("request_id", id)))
+		c.Next()
+	}
+}
+
+// clientInfo 把客户端 IP（按可信代理解析）与 User-Agent 写入 request context，供审计与会话记录使用。
+func clientInfo() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Request = c.Request.WithContext(clientinfo.With(c.Request.Context(),
+			clientinfo.Info{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()}))
 		c.Next()
 	}
 }

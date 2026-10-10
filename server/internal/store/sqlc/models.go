@@ -36,6 +36,7 @@ type AuthSession struct {
 	RevokedAt        pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	FamilyID         string
 }
 
 type Membership struct {
@@ -149,4 +150,7 @@ type User struct {
 	LastLoginAt        pgtype.Timestamptz
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	FailedLoginCount   int32
+	LockedUntil        pgtype.Timestamptz
+	PasswordChangedAt  pgtype.Timestamptz
 }

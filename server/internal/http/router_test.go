@@ -20,7 +20,10 @@ func (f fakeDB) Ping(context.Context) error { return f.err }
 
 func serve(t *testing.T, db fakeDB, method, path string) (*httptest.ResponseRecorder, errs.Body) {
 	t.Helper()
-	h := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)), &handler.API{DB: db})
+	h, err := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)), &handler.API{DB: db}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 	var body errs.Body

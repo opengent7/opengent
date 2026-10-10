@@ -25,6 +25,14 @@ const (
 	CodeRateLimited      Code = "RATE_LIMITED"
 	CodeUnavailable      Code = "UNAVAILABLE"
 	CodeInternal         Code = "INTERNAL"
+
+	// 认证（需求文档 §6.2）。
+	CodeInvalidCredentials     Code = "INVALID_CREDENTIALS" //nolint:gosec // 错误码，不是凭据
+	CodeInvalidCurrentPassword Code = "INVALID_CURRENT_PASSWORD"
+	CodeAccountLocked          Code = "ACCOUNT_LOCKED"
+	CodeAccountDisabled        Code = "ACCOUNT_DISABLED"
+	CodePasswordChangeRequired Code = "PASSWORD_CHANGE_REQUIRED"
+	CodeWeakPassword           Code = "WEAK_PASSWORD"
 )
 
 var statusByCode = map[Code]int{
@@ -39,6 +47,14 @@ var statusByCode = map[Code]int{
 	CodeRateLimited:      http.StatusTooManyRequests,
 	CodeUnavailable:      http.StatusServiceUnavailable,
 	CodeInternal:         http.StatusInternalServerError,
+
+	// 修改密码时当前密码错误用 400 而不是 401，避免客户端误以为令牌过期而反复刷新。
+	CodeInvalidCredentials:     http.StatusUnauthorized,
+	CodeInvalidCurrentPassword: http.StatusBadRequest,
+	CodeAccountLocked:          http.StatusForbidden,
+	CodeAccountDisabled:        http.StatusForbidden,
+	CodePasswordChangeRequired: http.StatusForbidden,
+	CodeWeakPassword:           http.StatusBadRequest,
 }
 
 // Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。

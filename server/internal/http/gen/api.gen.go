@@ -9,21 +9,257 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/gin-gonic/gin"
+	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
+
+// Defines values for LoginRequestRefreshTokenDelivery.
+const (
+	Body   LoginRequestRefreshTokenDelivery = "body"
+	Cookie LoginRequestRefreshTokenDelivery = "cookie"
+)
+
+// Valid indicates whether the value is a known member of the LoginRequestRefreshTokenDelivery enum.
+func (e LoginRequestRefreshTokenDelivery) Valid() bool {
+	switch e {
+	case Body:
+		return true
+	case Cookie:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantMembershipRole.
+const (
+	Auditor     TenantMembershipRole = "auditor"
+	Member      TenantMembershipRole = "member"
+	TenantAdmin TenantMembershipRole = "tenant_admin"
+)
+
+// Valid indicates whether the value is a known member of the TenantMembershipRole enum.
+func (e TenantMembershipRole) Valid() bool {
+	switch e {
+	case Auditor:
+		return true
+	case Member:
+		return true
+	case TenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantMembershipStatus.
+const (
+	Active    TenantMembershipStatus = "active"
+	Deleting  TenantMembershipStatus = "deleting"
+	Suspended TenantMembershipStatus = "suspended"
+)
+
+// Valid indicates whether the value is a known member of the TenantMembershipStatus enum.
+func (e TenantMembershipStatus) Valid() bool {
+	switch e {
+	case Active:
+		return true
+	case Deleting:
+		return true
+	case Suspended:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TokenResponseTokenType.
+const (
+	Bearer TokenResponseTokenType = "Bearer"
+)
+
+// Valid indicates whether the value is a known member of the TokenResponseTokenType enum.
+func (e TokenResponseTokenType) Valid() bool {
+	switch e {
+	case Bearer:
+		return true
+	default:
+		return false
+	}
+}
+
+// ChangePasswordRequest defines model for ChangePasswordRequest.
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+// ErrorBody defines model for ErrorBody.
+type ErrorBody struct {
+	Error struct {
+		Code      string                  `json:"code"`
+		Details   *map[string]interface{} `json:"details,omitempty"`
+		Message   string                  `json:"message"`
+		RequestId *string                 `json:"request_id,omitempty"`
+	} `json:"error"`
+}
+
+// LoginRequest defines model for LoginRequest.
+type LoginRequest struct {
+	// Device 客户端自报的设备名，用于登录设备列表
+	Device   *string             `json:"device,omitempty"`
+	Email    openapi_types.Email `json:"email"`
+	Password string              `json:"password"`
+
+	// RefreshTokenDelivery Refresh Token 的下发方式。Web 端用 `cookie`；桌面端与命令行用 `body`。
+	RefreshTokenDelivery *LoginRequestRefreshTokenDelivery `json:"refresh_token_delivery,omitempty"`
+}
+
+// LoginRequestRefreshTokenDelivery Refresh Token 的下发方式。Web 端用 `cookie`；桌面端与命令行用 `body`。
+type LoginRequestRefreshTokenDelivery string
+
+// Me defines model for Me.
+type Me struct {
+	LastTenantId *string            `json:"last_tenant_id,omitempty"`
+	Tenants      []TenantMembership `json:"tenants"`
+	User         User               `json:"user"`
+}
+
+// RefreshRequest defines model for RefreshRequest.
+type RefreshRequest struct {
+	RefreshToken *string `json:"refresh_token,omitempty"`
+}
+
+// Session defines model for Session.
+type Session struct {
+	// CreatedAt 登录时间
+	CreatedAt time.Time `json:"created_at"`
+
+	// Current 是否为发起本请求的会话
+	Current   bool      `json:"current"`
+	Device    string    `json:"device"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Id        string    `json:"id"`
+	Ip        string    `json:"ip"`
+
+	// LastUsedAt 最近一次刷新令牌的时间
+	LastUsedAt time.Time `json:"last_used_at"`
+	UserAgent  string    `json:"user_agent"`
+}
+
+// TenantMembership defines model for TenantMembership.
+type TenantMembership struct {
+	Id   string               `json:"id"`
+	Name string               `json:"name"`
+	Role TenantMembershipRole `json:"role"`
+	Slug string               `json:"slug"`
+
+	// Status 租户状态
+	Status TenantMembershipStatus `json:"status"`
+}
+
+// TenantMembershipRole defines model for TenantMembership.Role.
+type TenantMembershipRole string
+
+// TenantMembershipStatus 租户状态
+type TenantMembershipStatus string
+
+// TokenResponse defines model for TokenResponse.
+type TokenResponse struct {
+	AccessToken string `json:"access_token"`
+
+	// ExpiresIn Access Token 剩余有效秒数
+	ExpiresIn int `json:"expires_in"`
+
+	// MustChangePassword 为 true 时，除修改密码、查询当前用户与登出外的接口都返回 `PASSWORD_CHANGE_REQUIRED`
+	MustChangePassword bool `json:"must_change_password"`
+
+	// RefreshToken 仅 `body` 方式返回
+	RefreshToken *string                `json:"refresh_token,omitempty"`
+	TokenType    TokenResponseTokenType `json:"token_type"`
+}
+
+// TokenResponseTokenType defines model for TokenResponse.TokenType.
+type TokenResponseTokenType string
+
+// User defines model for User.
+type User struct {
+	Email              string  `json:"email"`
+	Id                 string  `json:"id"`
+	IsSuperAdmin       bool    `json:"is_super_admin"`
+	Locale             *string `json:"locale,omitempty"`
+	MustChangePassword bool    `json:"must_change_password"`
+	Name               string  `json:"name"`
+	Timezone           *string `json:"timezone,omitempty"`
+}
+
+// RefreshCookie defines model for RefreshCookie.
+type RefreshCookie = string
+
+// Error defines model for Error.
+type Error = ErrorBody
+
+// LogoutParams defines parameters for Logout.
+type LogoutParams struct {
+	// UnderscoreUnderscoreHostOgRefresh Web 端的 Refresh Token
+	UnderscoreUnderscoreHostOgRefresh *RefreshCookie `form:"__Host-og_refresh,omitempty" json:"__Host-og_refresh,omitempty"`
+}
+
+// RefreshTokenParams defines parameters for RefreshToken.
+type RefreshTokenParams struct {
+	// UnderscoreUnderscoreHostOgRefresh Web 端的 Refresh Token
+	UnderscoreUnderscoreHostOgRefresh *RefreshCookie `form:"__Host-og_refresh,omitempty" json:"__Host-og_refresh,omitempty"`
+}
+
+// LoginJSONRequestBody defines body for Login for application/json ContentType.
+type LoginJSONRequestBody = LoginRequest
+
+// LogoutJSONRequestBody defines body for Logout for application/json ContentType.
+type LogoutJSONRequestBody = RefreshRequest
+
+// RefreshTokenJSONRequestBody defines body for RefreshToken for application/json ContentType.
+type RefreshTokenJSONRequestBody = RefreshRequest
+
+// ChangeMyPasswordJSONRequestBody defines body for ChangeMyPassword for application/json ContentType.
+type ChangeMyPasswordJSONRequestBody = ChangePasswordRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// Login 账号密码登录
+	// (POST /auth/login)
+	Login(c *gin.Context)
+	// Logout 登出
+	// (POST /auth/logout)
+	Logout(c *gin.Context, params LogoutParams)
+	// RefreshToken 刷新令牌
+	// (POST /auth/refresh)
+	RefreshToken(c *gin.Context, params RefreshTokenParams)
 	// GetHealth 健康检查
 	// (GET /healthz)
 	GetHealth(c *gin.Context)
+	// GetMe 当前用户与所属租户
+	// (GET /me)
+	GetMe(c *gin.Context)
+	// ChangeMyPassword 修改密码
+	// (PUT /me/password)
+	ChangeMyPassword(c *gin.Context)
+	// ListMySessions 登录设备列表
+	// (GET /me/sessions)
+	ListMySessions(c *gin.Context)
+	// RevokeMySession 注销登录设备
+	// (DELETE /me/sessions/{session})
+	RevokeMySession(c *gin.Context, session string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -34,6 +270,87 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(c *gin.Context)
+
+// Login operation middleware
+func (siw *ServerInterfaceWrapper) Login(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.Login(c)
+}
+
+// Logout operation middleware
+func (siw *ServerInterfaceWrapper) Logout(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LogoutParams
+
+	{
+		var cookie string
+
+		if cookie, err = c.Cookie("__Host-og_refresh"); err == nil {
+			var value RefreshCookie
+			err = runtime.BindStyledParameterWithOptions("simple", "__Host-og_refresh", cookie, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter __Host-og_refresh: %w", err), http.StatusBadRequest)
+				return
+			}
+			params.UnderscoreUnderscoreHostOgRefresh = &value
+
+		}
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.Logout(c, params)
+}
+
+// RefreshToken operation middleware
+func (siw *ServerInterfaceWrapper) RefreshToken(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RefreshTokenParams
+
+	{
+		var cookie string
+
+		if cookie, err = c.Cookie("__Host-og_refresh"); err == nil {
+			var value RefreshCookie
+			err = runtime.BindStyledParameterWithOptions("simple", "__Host-og_refresh", cookie, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter __Host-og_refresh: %w", err), http.StatusBadRequest)
+				return
+			}
+			params.UnderscoreUnderscoreHostOgRefresh = &value
+
+		}
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RefreshToken(c, params)
+}
 
 // GetHealth operation middleware
 func (siw *ServerInterfaceWrapper) GetHealth(c *gin.Context) {
@@ -46,6 +363,70 @@ func (siw *ServerInterfaceWrapper) GetHealth(c *gin.Context) {
 	}
 
 	siw.Handler.GetHealth(c)
+}
+
+// GetMe operation middleware
+func (siw *ServerInterfaceWrapper) GetMe(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetMe(c)
+}
+
+// ChangeMyPassword operation middleware
+func (siw *ServerInterfaceWrapper) ChangeMyPassword(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ChangeMyPassword(c)
+}
+
+// ListMySessions operation middleware
+func (siw *ServerInterfaceWrapper) ListMySessions(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListMySessions(c)
+}
+
+// RevokeMySession operation middleware
+func (siw *ServerInterfaceWrapper) RevokeMySession(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session" -------------
+	var session string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session", c.Param("session"), &session, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter session: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RevokeMySession(c, session)
 }
 
 // GinServerOptions provides options for the Gin server.
@@ -76,6 +457,189 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	}
 
 	router.GET(options.BaseURL+"/healthz", wrapper.GetHealth)
+	router.POST(options.BaseURL+"/auth/login", wrapper.Login)
+	router.POST(options.BaseURL+"/auth/refresh", wrapper.RefreshToken)
+	router.POST(options.BaseURL+"/auth/logout", wrapper.Logout)
+	router.GET(options.BaseURL+"/me", wrapper.GetMe)
+	router.PUT(options.BaseURL+"/me/password", wrapper.ChangeMyPassword)
+	router.GET(options.BaseURL+"/me/sessions", wrapper.ListMySessions)
+	router.DELETE(options.BaseURL+"/me/sessions/:session", wrapper.RevokeMySession)
+}
+
+type ErrorJSONResponse ErrorBody
+
+type LoginRequestObject struct {
+	Body *LoginJSONRequestBody
+}
+
+type LoginResponseObject interface {
+	VisitLoginResponse(w http.ResponseWriter) error
+}
+
+type Login200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type Login200JSONResponse struct {
+	Body    TokenResponse
+	Headers Login200ResponseHeaders
+}
+
+func (response Login200JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Login400JSONResponse struct{ ErrorJSONResponse }
+
+func (response Login400JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Login401JSONResponse ErrorBody
+
+func (response Login401JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Login403JSONResponse ErrorBody
+
+func (response Login403JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Login429JSONResponse ErrorBody
+
+func (response Login429JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LogoutRequestObject struct {
+	Params LogoutParams
+	Body   *LogoutJSONRequestBody
+}
+
+type LogoutResponseObject interface {
+	VisitLogoutResponse(w http.ResponseWriter) error
+}
+
+type Logout204ResponseHeaders struct {
+	SetCookie *string
+}
+
+type Logout204Response struct {
+	Headers Logout204ResponseHeaders
+}
+
+func (response Logout204Response) VisitLogoutResponse(w http.ResponseWriter) error {
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+type RefreshTokenRequestObject struct {
+	Params RefreshTokenParams
+	Body   *RefreshTokenJSONRequestBody
+}
+
+type RefreshTokenResponseObject interface {
+	VisitRefreshTokenResponse(w http.ResponseWriter) error
+}
+
+type RefreshToken200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type RefreshToken200JSONResponse struct {
+	Body    TokenResponse
+	Headers RefreshToken200ResponseHeaders
+}
+
+func (response RefreshToken200JSONResponse) VisitRefreshTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshToken401JSONResponse struct{ ErrorJSONResponse }
+
+func (response RefreshToken401JSONResponse) VisitRefreshTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshToken403JSONResponse ErrorBody
+
+func (response RefreshToken403JSONResponse) VisitRefreshTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type GetHealthRequestObject struct {
@@ -101,11 +665,206 @@ func (response GetHealth200JSONResponse) VisitGetHealthResponse(w http.ResponseW
 	return err
 }
 
+type GetHealth503JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetHealth503JSONResponse) VisitGetHealthResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMeRequestObject struct {
+}
+
+type GetMeResponseObject interface {
+	VisitGetMeResponse(w http.ResponseWriter) error
+}
+
+type GetMe200JSONResponse Me
+
+func (response GetMe200JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMe401JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetMe401JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeMyPasswordRequestObject struct {
+	Body *ChangeMyPasswordJSONRequestBody
+}
+
+type ChangeMyPasswordResponseObject interface {
+	VisitChangeMyPasswordResponse(w http.ResponseWriter) error
+}
+
+type ChangeMyPassword204Response struct {
+}
+
+func (response ChangeMyPassword204Response) VisitChangeMyPasswordResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ChangeMyPassword400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ChangeMyPassword400JSONResponse) VisitChangeMyPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeMyPassword401JSONResponse ErrorBody
+
+func (response ChangeMyPassword401JSONResponse) VisitChangeMyPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMySessionsRequestObject struct {
+}
+
+type ListMySessionsResponseObject interface {
+	VisitListMySessionsResponse(w http.ResponseWriter) error
+}
+
+type ListMySessions200JSONResponse struct {
+	Items []Session `json:"items"`
+}
+
+func (response ListMySessions200JSONResponse) VisitListMySessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMySessions401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListMySessions401JSONResponse) VisitListMySessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeMySessionRequestObject struct {
+	Session string `json:"session"`
+}
+
+type RevokeMySessionResponseObject interface {
+	VisitRevokeMySessionResponse(w http.ResponseWriter) error
+}
+
+type RevokeMySession204Response struct {
+}
+
+func (response RevokeMySession204Response) VisitRevokeMySessionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RevokeMySession401JSONResponse struct{ ErrorJSONResponse }
+
+func (response RevokeMySession401JSONResponse) VisitRevokeMySessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeMySession404JSONResponse ErrorBody
+
+func (response RevokeMySession404JSONResponse) VisitRevokeMySessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// Login 账号密码登录
+	// (POST /auth/login)
+	Login(ctx context.Context, request LoginRequestObject) (LoginResponseObject, error)
+	// Logout 登出
+	// (POST /auth/logout)
+	Logout(ctx context.Context, request LogoutRequestObject) (LogoutResponseObject, error)
+	// RefreshToken 刷新令牌
+	// (POST /auth/refresh)
+	RefreshToken(ctx context.Context, request RefreshTokenRequestObject) (RefreshTokenResponseObject, error)
 	// GetHealth 健康检查
 	// (GET /healthz)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
+	// GetMe 当前用户与所属租户
+	// (GET /me)
+	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// ChangeMyPassword 修改密码
+	// (PUT /me/password)
+	ChangeMyPassword(ctx context.Context, request ChangeMyPasswordRequestObject) (ChangeMyPasswordResponseObject, error)
+	// ListMySessions 登录设备列表
+	// (GET /me/sessions)
+	ListMySessions(ctx context.Context, request ListMySessionsRequestObject) (ListMySessionsResponseObject, error)
+	// RevokeMySession 注销登录设备
+	// (DELETE /me/sessions/{session})
+	RevokeMySession(ctx context.Context, request RevokeMySessionRequestObject) (RevokeMySessionResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx *gin.Context, request any) (any, error)
@@ -165,6 +924,109 @@ type strictHandler struct {
 	options     StrictGinServerOptions
 }
 
+// Login operation middleware
+func (sh *strictHandler) Login(ctx *gin.Context) {
+	var request LoginRequestObject
+
+	var body LoginJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.Login(ctx, request.(LoginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "Login")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(LoginResponseObject); ok {
+		if err := validResponse.VisitLoginResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// Logout operation middleware
+func (sh *strictHandler) Logout(ctx *gin.Context, params LogoutParams) {
+	var request LogoutRequestObject
+
+	request.Params = params
+
+	var body LogoutJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.Logout(ctx, request.(LogoutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "Logout")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(LogoutResponseObject); ok {
+		if err := validResponse.VisitLogoutResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RefreshToken operation middleware
+func (sh *strictHandler) RefreshToken(ctx *gin.Context, params RefreshTokenParams) {
+	var request RefreshTokenRequestObject
+
+	request.Params = params
+
+	var body RefreshTokenJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RefreshToken(ctx, request.(RefreshTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshToken")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RefreshTokenResponseObject); ok {
+		if err := validResponse.VisitRefreshTokenResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetHealth operation middleware
 func (sh *strictHandler) GetHealth(ctx *gin.Context) {
 	var request GetHealthRequestObject
@@ -189,18 +1051,173 @@ func (sh *strictHandler) GetHealth(ctx *gin.Context) {
 	}
 }
 
+// GetMe operation middleware
+func (sh *strictHandler) GetMe(ctx *gin.Context) {
+	var request GetMeRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMe(ctx, request.(GetMeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMe")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetMeResponseObject); ok {
+		if err := validResponse.VisitGetMeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ChangeMyPassword operation middleware
+func (sh *strictHandler) ChangeMyPassword(ctx *gin.Context) {
+	var request ChangeMyPasswordRequestObject
+
+	var body ChangeMyPasswordJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ChangeMyPassword(ctx, request.(ChangeMyPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChangeMyPassword")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ChangeMyPasswordResponseObject); ok {
+		if err := validResponse.VisitChangeMyPasswordResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMySessions operation middleware
+func (sh *strictHandler) ListMySessions(ctx *gin.Context) {
+	var request ListMySessionsRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMySessions(ctx, request.(ListMySessionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMySessions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListMySessionsResponseObject); ok {
+		if err := validResponse.VisitListMySessionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeMySession operation middleware
+func (sh *strictHandler) RevokeMySession(ctx *gin.Context, session string) {
+	var request RevokeMySessionRequestObject
+
+	request.Session = session
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeMySession(ctx, request.(RevokeMySessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeMySession")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RevokeMySessionResponseObject); ok {
+		if err := validResponse.VisitRevokeMySessionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // Base64 encoded, compressed with deflate, json marshaled OpenAPI spec.
 // Stored as a slice of fixed-width chunks rather than one concatenated
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
+	"daSmPDhAiF74fwMA",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

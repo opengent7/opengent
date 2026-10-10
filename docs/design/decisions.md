@@ -6,6 +6,13 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-014 Access Token 用 Ed25519 签名，Refresh Token 按登录会话族轮换（2026-10-11，有效）
+
+- 背景：PRD §6.2 要求 15 分钟 JWT + 30 天可吊销、可轮换的 Refresh Token；Gateway（C3）也要校验平台 Access Token。
+- 决策：Access Token 用 EdDSA（Ed25519）签名，头部带 `kid`，Gateway 只需公钥；控制面每次请求再查一次登录会话与用户状态，使登出、注销设备、停用账号立即生效。Refresh Token 为不透明随机串，只存 SHA-256；每次刷新写一行新会话（同一次登录共享 `family_id`），已轮换的令牌在 30 秒宽限期外被重放时吊销整次登录。Web 端经 `__Host-og_refresh`（HttpOnly、SameSite=Strict）下发，桌面端与命令行在请求体中取得。登录限流按来源 IP 在进程内计数，账号锁定计数存数据库。
+- 放弃：HS256（Gateway 需要共享密钥，泄露面更大）；纯无状态校验 Access Token（吊销要等 15 分钟过期）。
+- 影响：签名密钥由 `OPENGENT_AUTH__SIGNING_KEY` 配置，未配置时临时生成（仅限本地开发）；多副本部署时登录限流按副本独立计数，需要全局限流时再接入 Redis（§3.4）。
+
 ## D-013 T3 Code 使用私有镜像仓库，而不是 GitHub Fork（2026-10-11，有效）
 
 - 背景：GitHub 不允许公开仓库的 Fork 设为私有，OpenGent 对 T3 的改造需要保密。

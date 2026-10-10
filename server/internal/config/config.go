@@ -5,8 +5,10 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -19,9 +21,11 @@ import (
 
 // Server 是控制面（server 组件）的配置。
 type Server struct {
-	HTTP     HTTP     `koanf:"http"`
-	Database Database `koanf:"database"`
-	Log      Log      `koanf:"log"`
+	HTTP      HTTP      `koanf:"http"`
+	Database  Database  `koanf:"database"`
+	Log       Log       `koanf:"log"`
+	Auth      Auth      `koanf:"auth"`
+	Bootstrap Bootstrap `koanf:"bootstrap"`
 }
 
 // HTTP 是 HTTP 服务配置。
@@ -29,6 +33,46 @@ type HTTP struct {
 	Addr            string        `koanf:"addr"`
 	ReadTimeout     time.Duration `koanf:"read_timeout"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
+	// TrustedProxies 是可信反向代理（如 Gateway）的 IP 或 CIDR，逗号分隔；只采信它们给出的 X-Forwarded-For。
+	TrustedProxies []string `koanf:"trusted_proxies"`
+}
+
+// Auth 是认证配置（需求文档 §6.2）。
+type Auth struct {
+	// SigningKey 是 Access Token 的 Ed25519 私钥种子（32 字节，标准 Base64）。为空时启动时临时生成，
+	// 重启后已签发的令牌全部失效，且多副本之间无法互认，只适合本地开发。
+	SigningKey        string        `koanf:"signing_key"`
+	AccessTokenTTL    time.Duration `koanf:"access_token_ttl"`
+	RefreshTokenTTL   time.Duration `koanf:"refresh_token_ttl"`
+	RefreshReuseGrace time.Duration `koanf:"refresh_reuse_grace"`
+	LockoutThreshold  int           `koanf:"lockout_threshold"`
+	LockoutDuration   time.Duration `koanf:"lockout_duration"`
+	// LoginRateLimit 是每个来源 IP 在 LoginRateWindow 内允许的登录请求数。
+	LoginRateLimit  int           `koanf:"login_rate_limit"`
+	LoginRateWindow time.Duration `koanf:"login_rate_window"`
+}
+
+// SigningKeySeed 解码签名密钥种子；未配置时返回 nil。
+func (a Auth) SigningKeySeed() ([]byte, error) {
+	if a.SigningKey == "" {
+		return nil, nil
+	}
+	seed, err := base64.StdEncoding.DecodeString(a.SigningKey)
+	if err != nil {
+		return nil, fmt.Errorf("auth.signing_key is not valid base64: %w", err)
+	}
+	if len(seed) != 32 {
+		return nil, fmt.Errorf("auth.signing_key must decode to 32 bytes, got %d", len(seed))
+	}
+	return seed, nil
+}
+
+// Bootstrap 是首次启动时创建超级管理员的配置。AdminPassword 为空时生成随机初始密码并输出到日志，
+// 首次登录后必须修改。
+type Bootstrap struct {
+	AdminEmail    string `koanf:"admin_email"`
+	AdminName     string `koanf:"admin_name"`
+	AdminPassword string `koanf:"admin_password"`
 }
 
 // Database 是 PostgreSQL 配置。
@@ -55,6 +99,15 @@ var serverDefaults = map[string]any{
 	"database.app_role":         "opengent_app",
 	"log.level":                 "info",
 	"log.format":                "json",
+	"auth.access_token_ttl":     "15m",
+	"auth.refresh_token_ttl":    "720h",
+	"auth.refresh_reuse_grace":  "30s",
+	"auth.lockout_threshold":    5,
+	"auth.lockout_duration":     "15m",
+	"auth.login_rate_limit":     20,
+	"auth.login_rate_window":    "1m",
+	"bootstrap.admin_email":     "admin@opengent.local",
+	"bootstrap.admin_name":      "Super Admin",
 }
 
 // LoadServer 读取控制面配置。configFile 为空时只使用环境变量与默认值。
@@ -71,8 +124,11 @@ func LoadServer(configFile string) (*Server, error) {
 	envProvider := env.Provider(".", env.Opt{
 		Prefix: "OPENGENT_",
 		TransformFunc: func(key, value string) (string, any) {
-			key = strings.ToLower(strings.TrimPrefix(key, "OPENGENT_"))
-			return strings.ReplaceAll(key, "__", "."), value
+			key = strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(key, "OPENGENT_")), "__", ".")
+			if key == "http.trusted_proxies" {
+				return key, splitList(value)
+			}
+			return key, value
 		},
 	})
 	if err := k.Load(envProvider, nil); err != nil {
@@ -97,5 +153,35 @@ func (c *Server) Validate() error {
 	if c.Database.MaxConns <= 0 {
 		errs = append(errs, errors.New("database.max_conns must be positive"))
 	}
+	for _, p := range c.HTTP.TrustedProxies {
+		if net.ParseIP(p) == nil {
+			if _, _, err := net.ParseCIDR(p); err != nil {
+				errs = append(errs, fmt.Errorf("http.trusted_proxies: %q is not an IP or CIDR", p))
+			}
+		}
+	}
+	if _, err := c.Auth.SigningKeySeed(); err != nil {
+		errs = append(errs, err)
+	}
+	a := c.Auth
+	if a.AccessTokenTTL <= 0 || a.RefreshTokenTTL <= a.AccessTokenTTL {
+		errs = append(errs, errors.New("auth: access_token_ttl must be positive and shorter than refresh_token_ttl"))
+	}
+	if a.LockoutThreshold <= 0 || a.LockoutDuration <= 0 || a.LoginRateLimit <= 0 || a.LoginRateWindow <= 0 || a.RefreshReuseGrace < 0 {
+		errs = append(errs, errors.New("auth: lockout and rate limit settings must be positive"))
+	}
+	if !strings.Contains(c.Bootstrap.AdminEmail, "@") {
+		errs = append(errs, errors.New("bootstrap.admin_email must be an email address"))
+	}
 	return errors.Join(errs...)
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

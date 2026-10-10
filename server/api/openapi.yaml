@@ -2,15 +2,31 @@ openapi: 3.1.0
 info:
   title: OpenGent Platform API
   version: 0.1.0
-  description: 平台对外 REST 契约（单一事实来源）。约定见 AGENTS.md §3.3 与需求文档 §15.1。
+  description: |
+    平台对外 REST 契约（单一事实来源）。约定见 AGENTS.md §3.3 与需求文档 §15.1。
+
+    认证（需求文档 §6.2）：除标注为公开的接口外，请求头携带 `Authorization: Bearer {access_token}`。
+    Access Token 为 15 分钟有效的 JWT；Refresh Token 为不透明令牌（30 天），每次刷新轮换。
+    Web 端的 Refresh Token 保存在 HttpOnly Cookie `__Host-og_refresh` 中，脚本不可读；
+    桌面端与命令行在登录时选择 `refresh_token_delivery: body`，自行安全保存。
 servers:
   - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: system
+    description: 系统
+  - name: auth
+    description: 登录与令牌
+  - name: me
+    description: 当前用户
 paths:
   /healthz:
     get:
       operationId: getHealth
       tags: [system]
       summary: 健康检查
+      security: []
       responses:
         "200":
           description: 服务正常
@@ -23,3 +39,413 @@ paths:
                   status:
                     type: string
                     example: ok
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: 账号密码登录
+      description: |
+        连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
+        错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+            example:
+              email: alice@example.com
+              password: correct-horse-battery
+      responses:
+        "200":
+          description: 登录成功。`refresh_token_delivery` 为 `cookie` 时通过 Set-Cookie 下发 Refresh Token。
+          headers:
+            Set-Cookie:
+              description: "`__Host-og_refresh`（仅 cookie 方式）"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+              example:
+                access_token: eyJhbGciOiJFZERTQSJ9.e30.sig
+                token_type: Bearer
+                expires_in: 900
+                must_change_password: false
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+
+  /auth/refresh:
+    post:
+      operationId: refreshToken
+      tags: [auth]
+      summary: 刷新令牌
+      description: |
+        用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
+        令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
+        已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
+        错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`。
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/RefreshCookie"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+            example:
+              refresh_token: ogr_3q2-7wE...
+      responses:
+        "200":
+          description: 刷新成功
+          headers:
+            Set-Cookie:
+              description: "`__Host-og_refresh`（令牌来自 Cookie 时）"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+              example:
+                access_token: eyJhbGciOiJFZERTQSJ9.e30.sig
+                token_type: Bearer
+                expires_in: 900
+                must_change_password: false
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: 登出
+      description: 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/RefreshCookie"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+            example:
+              refresh_token: ogr_3q2-7wE...
+      responses:
+        "204":
+          description: 已登出
+          headers:
+            Set-Cookie:
+              description: 清除 `__Host-og_refresh`
+              schema:
+                type: string
+
+  /me:
+    get:
+      operationId: getMe
+      tags: [me]
+      summary: 当前用户与所属租户
+      description: 需要修改初始密码的用户也可调用。错误码：`UNAUTHENTICATED`。
+      responses:
+        "200":
+          description: 当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+              example:
+                user:
+                  id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  email: alice@example.com
+                  name: Alice
+                  is_super_admin: false
+                  must_change_password: false
+                  locale: zh-CN
+                  timezone: Asia/Shanghai
+                tenants:
+                  - id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    slug: acme
+                    name: Acme
+                    role: member
+                    status: active
+                last_tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+        "401":
+          $ref: "#/components/responses/Error"
+
+  /me/password:
+    put:
+      operationId: changeMyPassword
+      tags: [me]
+      summary: 修改密码
+      description: |
+        修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
+        当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+            example:
+              current_password: initial-password
+              new_password: a-much-better-passphrase
+      responses:
+        "204":
+          description: 已修改
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+
+  /me/sessions:
+    get:
+      operationId: listMySessions
+      tags: [me]
+      summary: 登录设备列表
+      description: 返回当前用户未过期、未吊销的登录会话。错误码：`UNAUTHENTICATED`。
+      responses:
+        "200":
+          description: 登录会话
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Session"
+              example:
+                items:
+                  - id: ses_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    device: ""
+                    ip: 203.0.113.7
+                    user_agent: Mozilla/5.0
+                    created_at: "2026-10-10T08:00:00Z"
+                    last_used_at: "2026-10-10T09:30:00Z"
+                    expires_at: "2026-11-09T09:30:00Z"
+                    current: true
+        "401":
+          $ref: "#/components/responses/Error"
+
+  /me/sessions/{session}:
+    delete:
+      operationId: revokeMySession
+      tags: [me]
+      summary: 注销登录设备
+      description: 吊销指定登录会话；不属于当前用户的会话返回 404。错误码：`NOT_FOUND`、`UNAUTHENTICATED`。
+      parameters:
+        - name: session
+          in: path
+          required: true
+          schema:
+            type: string
+            example: ses_01j9z3k6x8q2w5e7r9t1y3u5i7
+      responses:
+        "204":
+          description: 已注销
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    RefreshCookie:
+      name: __Host-og_refresh
+      in: cookie
+      required: false
+      description: Web 端的 Refresh Token
+      schema:
+        type: string
+
+  responses:
+    Error:
+      description: 错误。`code` 为稳定的错误码，`message` 按 Accept-Language 本地化。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorBody"
+          example:
+            error:
+              code: INVALID_CREDENTIALS
+              message: invalid email or password
+              request_id: 9f86d081884c7d65
+
+  schemas:
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: QUOTA_EXCEEDED
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+            request_id:
+              type: string
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+        device:
+          type: string
+          maxLength: 128
+          description: 客户端自报的设备名，用于登录设备列表
+        refresh_token_delivery:
+          type: string
+          enum: [cookie, body]
+          default: cookie
+          description: Refresh Token 的下发方式。Web 端用 `cookie`；桌面端与命令行用 `body`。
+
+    RefreshRequest:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+          maxLength: 256
+
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in, must_change_password]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Access Token 剩余有效秒数
+        refresh_token:
+          type: string
+          description: 仅 `body` 方式返回
+        must_change_password:
+          type: boolean
+          description: 为 true 时，除修改密码、查询当前用户与登出外的接口都返回 `PASSWORD_CHANGE_REQUIRED`
+
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          maxLength: 256
+        new_password:
+          type: string
+          maxLength: 256
+
+    User:
+      type: object
+      required: [id, email, name, is_super_admin, must_change_password]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        is_super_admin:
+          type: boolean
+        must_change_password:
+          type: boolean
+        locale:
+          type: string
+        timezone:
+          type: string
+
+    TenantMembership:
+      type: object
+      required: [id, slug, name, role, status]
+      properties:
+        id:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum: [tenant_admin, member, auditor]
+        status:
+          type: string
+          enum: [active, suspended, deleting]
+          description: 租户状态
+
+    Me:
+      type: object
+      required: [user, tenants]
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+        tenants:
+          type: array
+          items:
+            $ref: "#/components/schemas/TenantMembership"
+        last_tenant_id:
+          type: string
+
+    Session:
+      type: object
+      required: [id, device, ip, user_agent, created_at, last_used_at, expires_at, current]
+      properties:
+        id:
+          type: string
+        device:
+          type: string
+        ip:
+          type: string
+        user_agent:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          description: 登录时间
+        last_used_at:
+          type: string
+          format: date-time
+          description: 最近一次刷新令牌的时间
+        expires_at:
+          type: string
+          format: date-time
+        current:
+          type: boolean
+          description: 是否为发起本请求的会话
