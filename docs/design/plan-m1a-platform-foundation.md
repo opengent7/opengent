@@ -1,6 +1,6 @@
 # M1a 执行计划：平台基础
 
-> 状态：草稿
+> 状态：进行中
 > 最后核对：2026-10-10（基线提交 480a602）
 > 关联代码：server/、deploy/compose/、runtime/
 
@@ -14,7 +14,7 @@
 
 **前置**：M0 已完成（`research-t3code-poc.md`）。
 
-## 二、M1a 的范围边界（需确认）
+## 二、M1a 的范围边界（2026-10-10 已确认）
 
 M1a 完成标准中的端到端流程，用到了 PRD 排在后续阶段的能力。为了让 M1a 能独立完成，建议按下表处理：
 
@@ -37,7 +37,7 @@ M1a 完成标准中的端到端流程，用到了 PRD 排在后续阶段的能�
 | --- | --- | --- | --- |
 | T1 | 代码生成与工具链：用 Go `tool` 指令固定 sqlc、goose、oapi-codegen、golangci-lint 版本；`make gen`、`make migrate`、`make lint` 可用 | CI 校验 `make gen` 后无 diff | — |
 | T2 | Runtime 镜像：把 `poc/m0/runtime` 整理到 `runtime/`，包含 T3 nightly、Codex、Claude Code、bubblewrap、`libatomic1`；入口改为 `og-init` | 镜像可在 runc / runsc 下启动，T3 只监听回环 | B4 |
-| T3 | T3 Code Fork 仓库：Fork 到 `opengent7/t3code`，以 submodule 引入并锁定 nightly 标签 | submodule 指向 `v0.0.46-nightly.20261010.2922` | 需确认（见第六节） |
+| T3 | T3 Code Fork 仓库：Fork 到 `opengent7/t3code`，以 submodule 引入并锁定 nightly 标签 | submodule 指向 `v0.0.46-nightly.20261010.2922` | — |
 
 ### A：控制面核心（`server/cmd/server`）
 
@@ -103,8 +103,8 @@ M1a 完成标准中的端到端流程，用到了 PRD 排在后续阶段的能�
 | T3 nightly 上游变化导致 Runtime 镜像不稳定 | 镜像锁定 nightly 版本号；升级上游作为独立任务 |
 | 测试主机资源有限（4 核 6G） | 端到端测试只起一个实例；性能测试放到 M2 |
 
-## 六、需要确认的事项
+## 六、已确认事项（2026-10-10）
 
-1. 第二节"M1a 的范围边界"中的 6 条处理方式。
-2. T3：是否现在就把 `pingdotgg/t3code` Fork 到 `opengent7/t3code` 并以 submodule 引入。M1a 的 Runtime 镜像可以先直接使用 npm 上的 nightly 包，Fork 最晚在 M3 开始前完成。
-3. 分支 `feat/m1a-bootstrap` 是否推送到 GitHub。
+1. 第二节"M1a 的范围边界"中的 6 条处理方式全部采用。
+2. 现在就 Fork `pingdotgg/t3code` 到 `opengent7/t3code`，以 submodule 引入（任务 T3）。
+3. 开发分支推送到 GitHub。
