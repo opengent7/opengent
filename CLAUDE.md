@@ -4,7 +4,7 @@
 
 - 工程约定的唯一来源是上面导入的 `AGENTS.md`。要修改约定，请改 `AGENTS.md`，不要在本文件中重复或分叉。
 - 文档入口是 `docs/README.md`。需求文档 `docs/design/prd-opengent.md` 约 1800 行，按章节读取即可：
-  - 角色与租户 / 项目模型 §3、§6.8；实例状态机与操作矩阵 §5.2；Gateway 与鉴权 §7；执行目标与沙箱 §8；Admin Web §10；客户端与双模式 §11；推进计划与 P0 清单 §17。
+  - 角色与租户 / 项目模型 §3、§6.8；实例状态机与操作矩阵 §5.2；Gateway 与鉴权 §7；执行目标与沙箱 §8；Admin Web §10；客户端与双模式 §11；推进计划与 P0 清单 §17；SDK 需求 §15.5（工程约定见 AGENTS.md §7）。
   - 接口清单、内部协议、数据模型在 `docs/design/plan-api-and-data-model.md`；Provider 接口、实例布局、资源映射、关键时序在 `docs/design/plan-execution-runtime.md`。
 - 开始一项任务前，先确认它属于 PRD §17.1 的哪个阶段，以及前置阶段是否完成。
 - 修改 `t3code/` 子模块之前，先阅读其中自带的 `AGENTS.md` / `CLAUDE.md`，并遵循上游工具链。

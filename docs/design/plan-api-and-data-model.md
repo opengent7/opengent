@@ -1,10 +1,10 @@
 # OpenGent 实施设计：接口与数据模型
 
-> 状态：草稿
+> 状态：进行中
 > 最后核对：2026-10-10（基线提交：无，仓库未初始化）
 > 关联代码：无
 
-本文从需求设计文档 [prd-opengent.md](prd-opengent.md)（v1.9）拆出，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。进入实施后，接口以 `server/api/openapi.yaml`、协议以 `server/proto/`、表结构以迁移 SQL 为准，本文只保留它们表达不了的设计说明。
+本文从需求设计文档 [prd-opengent.md](prd-opengent.md)（v1.9）拆出，已按 v1.15 核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。进入实施后，接口以 `server/api/openapi.yaml`、协议以 `server/proto/`、表结构以迁移 SQL 为准，本文只保留它们表达不了的设计说明。
 
 ## 1. 平台 API（原 PRD §15.2）
 
@@ -20,6 +20,7 @@
 | GET | `/me` | 当前用户、所属租户列表与角色、当前租户配额用量 |
 | PATCH | `/me/preferences` | 语言、时区、主题偏好 |
 | GET/DELETE | `/me/sessions[/{id}]` | 登录设备管理 |
+| GET/POST/DELETE | `/me/api-tokens[/{id}]` | 个人 API Token（P1） |
 
 **租户与成员**
 
@@ -138,8 +139,16 @@
 | CRUD | `/lifecycle-policies` | 生命周期策略 |
 | GET | `/lifecycle-policies:effective?instance_id=` | 生效策略 |
 | CRUD | `/quotas` | 配额 |
+| CRUD | `/service-accounts` | 服务账号（租户管理员，P1） |
+| POST | `/service-accounts/{id}/keys` | 生成新 Key（只返回一次） |
+| DELETE | `/service-accounts/{id}/keys/{key}` | 吊销 Key |
 | CRUD | `/secrets` | 密钥（`scope` 取 `tenant`、`project` 或 `user`），GET 不返回明文 |
 | CRUD | `/model-providers` | 模型供应商 |
+| CRUD | `/skills` | Skill（`scope` 取 `tenant` 或 `project`）；`POST /skills/{id}/versions` 上传新版本 |
+| CRUD | `/mcp-servers` | MCP Server（`scope` 同上） |
+| GET/PUT | `/capability-assignments` | Skill / MCP 的下发方式（`scope` 取 `tenant` 或 `project`；`mode` 取 `default` / `optional` / `disabled`，`disabled` 只能在项目层对租户公用条目设置） |
+| GET/PATCH | `/instances/{id}/capabilities` | 实例可见的 Skill / MCP 及成员对每个条目的开关 |
+| POST | `/skills/{id}:block` / `/mcp-servers/{id}:block` | 拉黑 |
 | CRUD | `/egress-rules` | 出站规则（`scope` 取 `tenant` 或 `project`；项目管理员只能直接创建被租户白名单覆盖的放行规则和拒绝规则） |
 | GET/POST | `/egress-rule-requests` | 项目级放行申请列表 / 提交申请 |
 | POST | `/egress-rule-requests/{id}:approve` / `:reject` | 租户管理员审批；批准时可以修改范围或升级为租户级规则 |
@@ -197,13 +206,15 @@ message ControlMessage {
 
 | 接口 | 说明 |
 | --- | --- |
-| `GetDesiredConfig` | 期望的 Agent 列表与版本、Runtime 设置（Provider 路径、MCP 开关等）、策略、受信签发方公钥（P1） |
+| `GetDesiredConfig` | 期望的 Agent 列表与版本、Runtime 设置（Provider 路径、MCP 端点开关等）、实例启用的 Skill / MCP 及版本、策略（含存活时间）、受信签发方公钥（P1） |
 | `FetchSecrets` | 拉取绑定密钥（短期凭证认证，每次启动轮换） |
 | `ReportActivity` | 运行中的 run 与收尾工作数、终端前台进程、浏览器标签页、最后活动时间 |
 | `ReportReady` | 启动完成、实际版本、T3 环境 ID 与能力摘要 |
 | `IssueRuntimeSession`（控制面 → Runtime Agent） | 按指定权限范围创建 T3 一次性配对凭据，返回给控制面 |
 | `RevokeRuntimeSessions`（控制面 → Runtime Agent） | 吊销指定主体的 T3 会话 |
 | `Drain`（控制面 → Runtime Agent） | 让 T3 Runtime 进入排空状态，完成后回报 |
+| `SyncCapabilities`（控制面 → Runtime Agent） | Skill / MCP 条目、版本或成员开关变化时推送，Runtime Agent 重新同步并回报结果（9.8） |
+| `ReportCapabilities` | 实际生效的 Skill / MCP 版本、同步失败原因、检测到的非托管条目 |
 
 ## 4. 数据模型（原 PRD §16）
 
@@ -219,8 +230,9 @@ message ControlMessage {
 | `projects` | id, tenant_id, name, slug, description, status(active/archived), quota_overrides(jsonb), allowed_instance_classes, created_by, created_at |
 | `project_members` | project_id, tenant_id, user_id, role(project_admin/project_member), added_by, created_at |
 | `auth_sessions` | id, user_id, refresh_token_hash, device, ip, expires_at, revoked_at |
-| `api_tokens` | id, user_id, name, token_hash, scopes, expires_at |
-| `execution_targets` | id, tenant_id（P2 平台资源池为空）, visibility(tenant/projects), class(self-managed/managed，P3), type(kubernetes/docker/ssh/e2b/daytona/…), name, min_sandbox_level, status, labels, config(jsonb), created_by |
+| `service_accounts`（P1） | id, tenant_id, name, role(tenant_admin/project_admin/project_member), project_ids, scopes, status, created_by, created_at |
+| `api_tokens` | id, owner_type(user/service_account), owner_id, tenant_id（服务账号时）, name, token_prefix, token_hash, scopes, expires_at, last_used_at, revoked_at |
+| `execution_targets` | id, tenant_id（P2 平台资源池为空）, visibility(tenant/projects), connection_mode(operator/api，仅 K8s), credential_secret_id（API 直连时）, credential_expires_at, class(self-managed/managed，P3), type(kubernetes/docker/ssh/e2b/daytona/…), name, min_sandbox_level, status, labels, config(jsonb), created_by |
 | `target_nodes` | id, target_id, hostname, status, agent_version, arch, capacity(jsonb), allocated(jsonb), capabilities(jsonb: form_factor/kvm/sandbox_runtimes/storage), cordoned, last_heartbeat_at, cert_serial |
 | `target_project_assignments` | target_id, project_id, tenant_id（visibility=projects 时生效） |
 | `registration_tokens` | id, target_id, token_hash, expires_at, used_at |
@@ -238,6 +250,11 @@ message ControlMessage {
 | `snapshots` | id, tenant_id, project_id, instance_id, type(manual/pre_rebuild/reclaim/scheduled), status, object_ref, size, encrypted_key_ref, runtime_version_id, created_by, expires_at |
 | `egress_rules` | id, tenant_id, project_id(项目级时), type(domain/cidr), value, ports, action(allow/deny), enabled, expires_at, source_request_id, created_by, updated_at |
 | `egress_rule_requests` | id, tenant_id, project_id, requested_by, type, value, ports, reason, expires_at, status(pending/approved/rejected/withdrawn), reviewed_by, review_note, reviewed_at, resulting_rule_id |
+| `skills` | id, scope(tenant/project), tenant_id, project_id（项目自用时）, name, description, source(jsonb: upload/git), applicable_agents, status(active/disabled/blocked), created_by, updated_at |
+| `skill_versions` | id, skill_id, tenant_id, version, object_ref, sha256, git_commit, created_by, created_at |
+| `mcp_servers` | id, scope(tenant/project), tenant_id, project_id（项目自用时）, name, kind(stdio/remote), config(jsonb: command/args/install 或 url/transport), secret_refs, applicable_agents, config_version, status, created_by, updated_at |
+| `capability_assignments` | id, scope(tenant/project), tenant_id, project_id, capability_type(skill/mcp), capability_id, mode(default/optional/disabled) |
+| `instance_capabilities` | instance_id, tenant_id, capability_type, capability_id, enabled, source(tenant/project/member), synced_version, synced_at |
 | `egress_preset_settings` | tenant_id, preset_key, enabled |
 | `egress_denials` | id, tenant_id, instance_id, host, ip, port, occurred_at（保留 7 天） |
 | `secrets` | id, tenant_id, project_id(项目级时), owner_id(成员级时), name, type, ciphertext, data_key_enc, last4, allowed_project_ids（租户级时，空 = 全部项目）, updated_at |
@@ -245,6 +262,6 @@ message ControlMessage {
 | `model_providers` | id, tenant_id, type, name, base_url, secret_id, models, allowed_project_ids（空 = 全部项目） |
 | `quotas` | id, tenant_id, subject_type(tenant/project/user), subject_id, limits(jsonb) |
 | `usage_records` | id, tenant_id, project_id, user_id, instance_id, target_id, target_scope, instance_class_id, sandbox_level, metric, value, period_start, period_end（按小时汇总，见 6.9） |
-| `audit_logs` | id, tenant_id, actor_id, actor_role, ip, ua, action, resource_type, resource_id, params_digest, result, created_at（仅追加） |
+| `audit_logs` | id, tenant_id, actor_type(user/service_account/system), actor_id, actor_role, ip, ua, action, resource_type, resource_id, params_digest, result, created_at（仅追加） |
 | `notifications` | id, user_id, type, title, body, read_at |
 | `break_glass_grants`（P1） | id, instance_id, admin_id, reason, expires_at, approved_by |

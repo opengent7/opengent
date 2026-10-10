@@ -1,10 +1,10 @@
 # OpenGent 实施设计：执行层与 Runtime
 
-> 状态：草稿
+> 状态：进行中
 > 最后核对：2026-10-10（基线提交：无，仓库未初始化）
 > 关联代码：无
 
-本文从需求设计文档 [prd-opengent.md](prd-opengent.md)（v1.9）拆出，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
+本文从需求设计文档 [prd-opengent.md](prd-opengent.md)（v1.9）拆出，已按 v1.15 核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
 
 ## 1. Provider 接口（原 PRD §8.1）
 
@@ -70,6 +70,15 @@ Operator 管理 CRD `AgentInstance`（`opengent.io/v1alpha1`），每个实例�
 | NetworkPolicy | 默认禁止实例之间互访；出站只允许访问出站代理与 DNS，其余由出站白名单控制（见 8.6.7） |
 | ResourceQuota / LimitRange | 命名空间级兜底 |
 
+集群级组件（每个目标集群一套，部署在 `opengent-system` 命名空间）：
+
+| 组件 | 模式 A：Operator | 模式 B：API 直连 |
+| --- | --- | --- |
+| 实例调和控制器 | 集群内 Operator（Deployment，选主） | 运行在平台控制面，经 K8s API 操作 |
+| 隧道 | 由 Operator 承担 | 平台自动部署的隧道 Deployment，主动出站连接 Tunnel Hub |
+| 出站代理 `opengent-egress` | DaemonSet，由 Operator 部署 | DaemonSet，由平台自动部署 |
+| CRD `AgentInstance` | 由 Helm 安装 | 由平台在接入时安装 |
+
 ## 4. Docker 资源映射（原 PRD §8.4.2）
 
 | Docker 资源 | 说明 |
@@ -98,8 +107,11 @@ Operator 管理 CRD `AgentInstance`（`opengent.io/v1alpha1`），每个实例�
 2. 检查节点缓存，缺失时通过隧道从对象存储下载（预签名 URL 或隧道流式），校验 SHA-256。
 3. 安装到 `/opt/opengent/agents/{agent}/{version}`，在 `/opt/opengent/bin` 生成包装脚本，并通过 `/etc/profile.d/opengent.sh` 把该目录加入非交互登录 shell 的 `PATH`。
 4. 写入 T3 Runtime 的环境级设置：启用平台安装的 Provider、禁用未安装的 Provider、隐藏 Runtime 内"安装 Provider"的入口（具体设置项与写入方式在 M0 确认，优先使用 T3 的设置 RPC，其次使用配置文件）。
-5. 生成密钥文件与环境变量（见 6.5），启动 T3 Runtime。
-6. 健康检查（环境描述符可访问、Provider 状态正常）通过后，上报 `Running` 与实际版本。
+5. 生成密钥文件与环境变量（见 6.5）。
+6. 同步 Skill 与 MCP（9.8）：按实例启用的条目下载 Skill 并校验 SHA-256，写入各 Agent 的 Skill 目录；按各 Agent 的格式写入 MCP 托管配置段，密钥只以环境变量引用。
+7. 平台模式检查：确认包装脚本拦截订阅登录子命令，清理残留的订阅凭据文件（6.5）。
+8. 启动 T3 Runtime。
+9. 健康检查（环境描述符可访问、Provider 状态正常）通过后，上报 `Running` 与实际版本。
 
 ## 7. 关键时序（原 PRD 附录 A）
 

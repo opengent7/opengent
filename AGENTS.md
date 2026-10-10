@@ -19,6 +19,7 @@ OpenGent 是一个多租户的远程 Coding Agent 控制平台。层级为**平�
 | 出站代理 | `server/cmd/egress` | Go（DNS 过滤 + SNI / Host 匹配，需求文档 §8.6.7） |
 | Admin Web | `admin-web/` | 与 T3 Code 相同的前端技术栈（见 §4） |
 | 用户客户端 + 实例 Runtime | `t3code/`（submodule，T3 Code Fork） | 沿用上游：Effect 4 / React 19 / Electron / Node.js |
+| 对外 SDK | `sdk/{go,python,typescript}` | 从 `openapi.yaml` 生成 + 手写封装（见 §7） |
 
 ---
 
@@ -26,7 +27,8 @@ OpenGent 是一个多租户的远程 Coding Agent 控制平台。层级为**平�
 
 ```text
 opengent/
-├── Makefile                    # 统一命令入口（§7）
+├── Makefile                    # 统一命令入口（§8）
+├── pnpm-workspace.yaml         # 只包含 admin-web 与 sdk/typescript（t3code 有自己的 workspace）
 ├── .editorconfig  .gitignore  .gitmodules
 ├── .github/workflows/          # CI：lint、test、生成代码一致性、镜像与客户端构建
 ├── server/                     # Go 单模块（go.mod 在此），所有 Go 组件共用
@@ -49,13 +51,20 @@ opengent/
 │   │   ├── auth/ authz/ tenant/ project/ quota/ secret/ audit/ notify/ usage/
 │   │   ├── lifecycle/ scheduler/ snapshot/ catalog/   # catalog = Agent 目录与 Runtime 版本
 │   │   ├── egress/             # 出站规则模型、审批、下发（代理本体在 cmd/egress）
-│   │   ├── provider/{k8s,docker,ssh}/   # Provider 接口实现（K3s 复用 k8s）
+│   │   ├── capability/         # Skill 与 MCP：租户公用 / 项目自用条目、下发方式、实例开关、同步（需求文档 §9.8）
+│   │   ├── provider/{k8s,docker,ssh}/   # Provider 接口实现（K3s 复用 k8s）；k8s 的调和逻辑同时供 Operator 模式（cmd/operator）与 API 直连模式（控制面）使用
 │   │   ├── gateway/ tunnel/    # Gateway 路由 / 鉴权 / 唤醒；隧道多路复用
+│   │   ├── runtimeagent/       # Runtime Agent 逻辑；adapter/<agent>/ 处理各 Agent 的 Skill、MCP、认证配置差异
 │   │   ├── queue/ cache/ pubsub/ lock/  # 基础设施抽象（§3.4）
 │   │   ├── i18n/locales/       # 后端文案（§5）
 │   │   └── pkg/                # 与业务无关：ids、errs、pagination、crypto、clock
 │   └── test/                   # 跨包集成测试、端到端测试与夹具
-├── admin-web/                  # Admin Web（独立 pnpm 包，结构见 §4.2）
+├── admin-web/                  # Admin Web（pnpm 包，结构见 §4.2）
+├── sdk/                        # 对外 SDK（见 §7）
+│   ├── go/                     # 独立 go.mod，对接方不引入 server 依赖
+│   ├── python/                 # PyPI 包 opengent
+│   ├── typescript/             # npm 包 @opengent/sdk，Admin Web 通过 workspace 依赖使用
+│   └── testdata/               # 三种 SDK 共用的契约测试用例与夹具
 ├── t3code/                     # T3 Code Fork（git submodule，在其仓库内修改，见 §6）
 ├── runtime/                    # 实例基础镜像 Dockerfile、Runtime tarball 打包（SSH 目标用）
 ├── packages/                   # Agent Package 构建脚本（claude-code、codex、opencode、cursor）
@@ -69,9 +78,9 @@ opengent/
 
 结构规则：
 
-- 新增 Go 组件放在 `server/cmd/<name>`，共用同一个 Go module；不新建 module。
+- 新增 Go 组件放在 `server/cmd/<name>`，共用同一个 Go module；不新建 module。唯一例外是 `sdk/go`，它是独立 module。
 - 新增业务领域时，同名出现在 `domain/`、`service/`、`http/handler/` 与 `store/queries/`，例如 `project`。
-- 生成代码一律提交入库且不手改：`server/internal/store/sqlc/`、`server/internal/http/gen/`（oapi-codegen）、`server/proto/gen/`、`admin-web/src/api/gen/`。CI 检查 `make gen` 后工作区无 diff。
+- 生成代码一律提交入库且不手改：`server/internal/store/sqlc/`、`server/internal/http/gen/`（oapi-codegen）、`server/proto/gen/`、`sdk/go/gen/`、`sdk/python/opengent/_gen/`、`sdk/typescript/src/gen/`。CI 检查 `make gen` 后工作区无 diff。
 - 前端共享组件：现阶段 Admin Web 与 t3code 各自维护 shadcn 组件，但设计令牌命名保持一致；需要共享时再抽取 `packages/ui`（届时记一条决策）。
 
 ---
@@ -107,11 +116,12 @@ opengent/
 - 接口定义在**使用方**包内，保持小而专注（例如 `lifecycle` 包定义它需要的 `InstanceRepo`）。
 - 禁止全局可变状态；依赖通过构造函数注入。
 - 执行目标的差异只能出现在 `provider/*` 内部；上层只依赖 Provider 接口与 `Capabilities`（需求文档 §8.1）。
+- 各 Agent（Claude Code、Codex、OpenCode、Cursor）的 Skill 目录与 MCP 配置格式差异只在 Runtime Agent 的适配层处理（`server/internal/runtimeagent/adapter/<agent>`）；控制面只处理与 Agent 无关的条目与下发方式。
 
 ### 3.3 API 规则（对应需求文档 §15.1）
 
 - 前缀 `/api/v1`；JSON；字段 `snake_case`；时间 RFC 3339 UTC。
-- ID 带类型前缀 + ULID，统一由 `internal/pkg/ids` 生成，数据库列类型 `text`。前缀：`tnt_` 租户、`prj_` 项目、`usr_` 用户、`tgt_` 执行目标、`nod_` 节点、`ins_` 实例、`snp_` 快照、`sec_` 密钥、`pln_` 套餐、`agt_` Agent、`op_` 操作。新增类型时在 `ids` 中登记。
+- ID 带类型前缀 + ULID，统一由 `internal/pkg/ids` 生成，数据库列类型 `text`。前缀：`tnt_` 租户、`prj_` 项目、`usr_` 用户、`tgt_` 执行目标、`nod_` 节点、`ins_` 实例、`snp_` 快照、`sec_` 密钥、`pln_` 套餐、`sa_` 服务账号、`skl_` Skill、`mcp_` MCP Server、`agt_` Agent、`op_` 操作。新增类型时在 `ids` 中登记。
 - 租户指定方式：租户管理类接口（`/tenants/{tenant}/…`）用路径参数；租户内资源（项目、机器、实例、密钥等）一律用 `X-OpenGent-Tenant` 头，不在路径中重复租户。
 - 分页：`?page_size=&page_token=`，返回 `next_page_token`（游标分页，不用 offset）；可选 `include_total=true`。
 - 错误统一格式，`code` 为大写下划线常量，集中定义在 `internal/pkg/errs`：
@@ -123,7 +133,8 @@ opengent/
 - 生命周期操作：`POST /resource/{id}:action`，返回 `202` + Operation；同一实例同时只允许一个变更类操作，冲突返回 `409`。状态与操作的合法组合以需求文档 §5.2.1 的矩阵为准，判断逻辑集中在 `domain`。
   - 注意：Gin 不支持 `{id}:action` 这种段内冒号后缀，`POST /instances/ins_x:start` 会整体匹配到 `:id`。统一在 `internal/http/router.go` 中用一个中间件把 `/{id}:{action}` 改写为内部路径 `/{id}/_actions/{action}` 后再路由；handler 不要自己解析冒号。
 - 写操作支持 `Idempotency-Key` 头（存 PG，24h 过期）。
-- 改接口的顺序：先改 `openapi.yaml` → `make gen` 生成 Go 代码与 admin-web 客户端 → 再写实现。禁止出现 spec 里没有的路由。
+- 改接口的顺序：先改 `openapi.yaml` → `make gen` 生成服务端代码与三种 SDK → 再写实现。禁止出现 spec 里没有的路由。
+- `openapi.yaml` 是 SDK 的来源，书写要求：每个接口有稳定的 `operationId`（camelCase 动词 + 资源，如 `createInstance`、`listProjects`），`tags` 按资源分组（决定 SDK 中的资源命名空间），请求 / 响应都有示例，列出可能的错误码；已发布的 `operationId` 不改名。
 
 ### 3.4 Redis 与 MQ：按需引入
 
@@ -162,6 +173,7 @@ PostgreSQL 是**唯一必需**的有状态依赖；Redis 和 MQ 都通过接口�
 - 平台不保存会话正文、提示词、Workspace 文件（§4.2、§13.2）；Runtime 系统日志也不能包含这些内容。
 - Gateway 转发到实例前必须剥离 `X-OpenGent-Authorization`、`og_ticket`、`og_gw`（§7.6）；平台 Cookie 使用 `__Host-` 前缀，`og_gw` 为 host-only 并绑定实例（§7.7）。
 - 出站：云元数据地址（`169.254.169.254` 等）在任何规则下都不能放行；私有地址段默认拒绝（§8.6.7）。
+- Skill / MCP 写入实例时，MCP 所需的密钥只以环境变量引用的形式出现在配置文件中，明文只存在于 tmpfs；托管条目带来源标记且只读（§9.8）。
 - 平台模式下实例内禁止个人订阅登录；相关检测与拦截只在 Runtime Agent 与包装脚本中实现（§6.5、R8）。
 - 所有写操作和敏感读操作都要写审计（`audit.Record(ctx, …)`），`audit_logs` 只追加。
 - 控制器和 Provider 操作必须**幂等**（声明式 + 调和，§4.2）。
@@ -238,7 +250,7 @@ Admin Web 与用户客户端（T3 Code Fork）保持**同一套技术栈与设�
 | 路由 | TanStack Router（文件路由，`@tanstack/router-plugin`） |
 | 客户端状态 | Zustand |
 | 服务端状态 | TanStack Query（Admin 是 REST CRUD 场景；T3 内部使用 Effect atom，Admin 不强制使用 Effect） |
-| API 客户端 | 从 `server/api/openapi.yaml` 生成：`openapi-typescript` + `openapi-fetch`，产物放在 `src/api/gen/`，不手改 |
+| API 客户端 | 使用仓库内的 TypeScript SDK `@opengent/sdk`（`sdk/typescript`，workspace 依赖），不在 Admin Web 中另行生成客户端 |
 | 表格 | TanStack Table（服务端分页/排序/筛选，筛选状态同步到 URL search params） |
 | 表单 | `react-hook-form` + `zod` |
 | 图表 | Recharts（shadcn chart 封装） |
@@ -264,7 +276,7 @@ admin-web/
     ├── components/ui/           # shadcn 生成的基础组件（尽量不改，必要时通过 variant 扩展）
     ├── components/              # 业务通用组件（DataTable、PageHeader、StatusBadge、ConfirmDialog…）
     ├── features/<domain>/       # 按领域拆分：api.ts（query hooks 与 key 工厂）、components/、schema.ts
-    ├── api/                     # fetch 客户端、错误处理、gen/
+    ├── api/                     # SDK 客户端实例（注入租户头与令牌刷新）、错误映射
     ├── i18n/                    # i18next 初始化 + locales/{zh-CN,en-US}/*.json
     ├── theme/                   # 主题令牌、ThemeProvider、租户品牌覆盖
     ├── stores/                  # Zustand
@@ -355,17 +367,40 @@ admin-web/
 
 ---
 
-## 7. 常用命令
+## 7. SDK（`sdk/`）
+
+需求见需求文档 §15.5。三种 SDK 都是"生成层 + 手写封装层"：生成层来自 `server/api/openapi.yaml`，不手改；封装层只依赖生成层，提供认证、重试与幂等、分页迭代、等待操作完成、事件流重连。
+
+| 语言 | 目录 | 生成工具 | 包名 | 工具链 |
+| --- | --- | --- | --- | --- |
+| Go | `sdk/go`（独立 module） | `oapi-codegen`（client 模式） | `<module 路径>/sdk/go` | gofumpt、golangci-lint、`go test` |
+| Python | `sdk/python` | `openapi-python-client`（基于 httpx，同步 + 异步） | PyPI `opengent` | uv、ruff、pyright、pytest |
+| TypeScript | `sdk/typescript` | `openapi-typescript` + `openapi-fetch` | npm `@opengent/sdk` | Vite+ 库模式（输出 ESM、CJS 与类型声明）、`vp test` |
+
+约定：
+
+- **接口形态一致**：按 `tags` 分资源命名空间，方法名来自 `operationId`，各语言按自身习惯命名：Go `client.Instances.Create(ctx, …)`，Python `client.instances.create(…)`，TypeScript `client.instances.create(…)`。
+- **错误类型**：Go `*opengent.APIError`、Python `opengent.APIError`、TypeScript `OpenGentApiError`，都包含 HTTP 状态、`code`、`message`、`details`、`request_id`；错误码常量从 OpenAPI 生成。
+- **不复制业务规则**：SDK 不内置状态矩阵、配额等业务判断，以服务端返回为准。
+- **配置**：默认从环境变量 `OPENGENT_BASE_URL`、`OPENGENT_API_KEY`、`OPENGENT_TENANT` 读取，也可显式传入；User-Agent 带 SDK 名称与版本。
+- **版本**：三种 SDK 使用同一个版本号、同时发布，遵循 SemVer；主版本对应 API 版本（`/api/v1` → 1.x）。
+- **测试**：`sdk/testdata/` 存放三种 SDK 共用的契约测试用例，每种 SDK 都在 CI 中对 `make dev` 起的测试环境运行；封装层（重试、分页、等待）另有离线单元测试。
+- **发布**：只在 CI 中发布，发布凭据（PyPI、npm、签名）只保存在 CI 密钥库。
+
+---
+
+## 8. 常用命令
 
 > 仓库初始化后由 `Makefile`（根目录）统一入口；下面是约定的目标名，实现时保持一致。
 
 ```bash
 make dev            # docker compose 启动 postgres(+redis/minio 可选) 并运行 server + gateway + admin-web
-make gen            # oapi-codegen + sqlc + buf + admin-web API 客户端生成
+make gen            # oapi-codegen + sqlc + buf + 三种 SDK 的生成代码
 make migrate        # goose up
 make test           # go test ./... + admin-web vp test
 make test-int       # go test -tags=integration ./...（testcontainers）
 make e2e            # admin-web Playwright 用例
+make sdk            # 生成并测试三种 SDK（含契约测试）
 make lint           # golangci-lint run + admin-web vp lint + i18n key 检查
 make fmt            # gofumpt/goimports + vp fmt
 ```
@@ -374,7 +409,7 @@ admin-web 单独使用：`pnpm -C admin-web dev | build | test | lint | typechec
 
 ---
 
-## 8. 工作流程与代码审查
+## 9. 工作流程与代码审查
 
 **推进方式**
 
@@ -395,7 +430,8 @@ admin-web 单独使用：`pnpm -C admin-web dev | build | test | lint | typechec
 - 新增错误码已登记在 `errs`，并有中英文文案；新增文案 key 中英齐全。
 - 前端没有硬编码颜色与文案；列表有空 / 加载 / 错误三态。
 - 迁移有 down，并且向前兼容一个版本。
-- 运行时文档已同步更新（见 §9）。
+- 运行时文档已同步更新（见 §10）。
+- 接口变更已通过 `make gen` 更新三种 SDK；破坏性变更已在变更说明中标注。
 
 **通用约定**
 
@@ -404,7 +440,7 @@ admin-web 单独使用：`pnpm -C admin-web dev | build | test | lint | typechec
 
 ---
 
-## 9. 文档约定
+## 10. 文档约定
 
 完整规范见 [`docs/README.md`](docs/README.md)，这里只列必须遵守的要点：
 

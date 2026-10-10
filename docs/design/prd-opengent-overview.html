@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OpenGent 需求概览 · 远程 Coding Agent 控制平台</title>
+<script>
+  (function () {
+    var t = localStorage.getItem("og-theme");
+    if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.dataset.theme = t;
+    document.documentElement.classList.add("js");
+  })();
+</script>
+<style>
+  :root {
+    --bg: #fafafa; --surface: #ffffff; --surface-2: #f4f4f5; --border: #e4e4e7;
+    --fg: #18181b; --muted: #71717a; --accent: #2563eb; --accent-2: #60a5fa;
+    --accent-soft: rgba(37, 99, 235, .08); --ok: #16a34a; --warn: #d97706; --danger: #dc2626;
+    --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06);
+    --radius: 14px;
+    --font: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  [data-theme="dark"] {
+    --bg: #09090b; --surface: #111113; --surface-2: #18181b; --border: #27272a;
+    --fg: #f4f4f5; --muted: #a1a1aa; --accent: #3b82f6; --accent-2: #93c5fd;
+    --accent-soft: rgba(59, 130, 246, .12);
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.7 var(--font); -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); text-decoration: none; }
+  code { font-family: var(--mono); font-size: .86em; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; }
+  .wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+
+  /* nav */
+  header.nav { position: sticky; top: 0; z-index: 10; backdrop-filter: saturate(180%) blur(12px);
+    background: color-mix(in srgb, var(--bg) 80%, transparent); border-bottom: 1px solid var(--border); }
+  header.nav .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--fg); }
+  .logo { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    display: grid; place-items: center; color: #fff; font: 700 14px var(--mono); }
+  nav.links { display: flex; gap: 4px; overflow-x: auto; flex: 1; }
+  nav.links a { color: var(--muted); padding: 6px 10px; border-radius: 8px; font-size: 14px; white-space: nowrap; }
+  nav.links a:hover, nav.links a.active { color: var(--fg); background: var(--surface-2); }
+  .theme-btn { border: 1px solid var(--border); background: var(--surface); color: var(--fg); border-radius: 10px;
+    height: 34px; padding: 0 12px; cursor: pointer; font: inherit; font-size: 13px; }
+
+  /* sections */
+  section { padding: 72px 0; border-bottom: 1px solid var(--border); }
+  section.inverse { background: #0b0b0e; color: #f4f4f5; border-color: #0b0b0e; }
+  section.inverse .muted { color: #a1a1aa; }
+  section.inverse .card { background: #141418; border-color: #26262c; }
+  .label { display: inline-flex; align-items: center; gap: 8px; font: 600 12px var(--mono); letter-spacing: .12em;
+    text-transform: uppercase; color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    padding: 4px 12px; border-radius: 999px; }
+  .label::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulse 2s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.12; margin: 18px 0 16px; letter-spacing: -.02em; }
+  h2 { font-size: clamp(26px, 3vw, 36px); line-height: 1.2; margin: 14px 0 10px; letter-spacing: -.01em; }
+  h3 { font-size: 17px; margin: 0 0 6px; }
+  .grad { background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .muted { color: var(--muted); }
+  .lead { font-size: 18px; color: var(--muted); max-width: 760px; }
+  .sec-head { max-width: 780px; margin-bottom: 36px; }
+
+  .grid { display: grid; gap: 16px; }
+  .g2 { grid-template-columns: repeat(2, 1fr); } .g3 { grid-template-columns: repeat(3, 1fr); } .g4 { grid-template-columns: repeat(4, 1fr); }
+  @media (max-width: 900px) { .g3, .g4 { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 620px) { .g2, .g3, .g4 { grid-template-columns: 1fr; } nav.links { display: none; } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow);
+    transition: transform .2s, border-color .2s; }
+  .card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; }
+  .icon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; margin-bottom: 12px;
+    background: var(--accent-soft); color: var(--accent); font-size: 18px; }
+  ul.tight { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+  ul.tight li { margin: 2px 0; }
+  .tag { display: inline-block; font: 600 11px var(--mono); padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); color: var(--muted); margin-left: 6px; vertical-align: 2px; }
+  .tag.p0 { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-soft); }
+  .tag.p1 { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+  .tag.p2 { color: var(--muted); }
+
+  /* hero */
+  .hero { padding: 88px 0 72px; position: relative; overflow: hidden; }
+  .hero::before { content: ""; position: absolute; width: 720px; height: 720px; right: -220px; top: -260px; border-radius: 50%;
+    background: radial-gradient(circle, color-mix(in srgb, var(--accent) 22%, transparent), transparent 65%); pointer-events: none; }
+  .hero-grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 40px; align-items: center; position: relative; }
+  @media (max-width: 900px) { .hero-grid { grid-template-columns: 1fr; } }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }
+  .stat b { display: block; font-size: 30px; line-height: 1.1; }
+  .stat span { color: var(--muted); font-size: 13px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+  .pill { font-size: 13px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); }
+
+  /* architecture */
+  .arch { display: grid; gap: 14px; }
+  .layer { border: 1px dashed var(--border); border-radius: var(--radius); padding: 16px; position: relative; }
+  .layer > .ttl { font: 600 12px var(--mono); letter-spacing: .1em; color: var(--muted); text-transform: uppercase; margin-bottom: 10px; }
+  .boxes { display: flex; flex-wrap: wrap; gap: 10px; }
+  .box { flex: 1 1 160px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+  .box small { display: block; color: var(--muted); font-size: 12px; }
+  .box.hl { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); background: var(--accent-soft); }
+  .arrow { text-align: center; color: var(--muted); font: 600 12px var(--mono); }
+
+  /* hierarchy */
+  .tree { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; align-items: stretch; }
+  @media (max-width: 900px) { .tree { grid-template-columns: 1fr; } }
+  .tier { padding: 20px; border: 1px solid var(--border); background: var(--surface); position: relative; }
+  .tier:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+  .tier:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+  .tier .k { font: 600 12px var(--mono); color: var(--accent); }
+  .tier h3 { margin-top: 6px; }
+  .callout { margin-top: 20px; border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 14px 18px; border-radius: 0 10px 10px 0; font-size: 14px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--surface-2); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+
+  /* lifecycle */
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .st { padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font: 600 13px var(--mono); }
+  .st.run { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+  .st.sleep { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+  .st.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+  .st.end { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+  .to { color: var(--muted); }
+
+  /* steps */
+  .steps { counter-reset: s; display: grid; gap: 12px; }
+  .step { display: grid; grid-template-columns: 44px 1fr; gap: 14px; align-items: start; }
+  .step::before { counter-increment: s; content: counter(s); width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
+    font: 700 16px var(--mono); color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+  .step .who { font: 600 12px var(--mono); color: var(--accent); }
+
+  /* roadmap */
+  .road { display: grid; gap: 10px; }
+  .ms { display: grid; grid-template-columns: 120px 1fr 200px; gap: 16px; align-items: start; padding: 16px 18px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+  .ms .id { font: 700 15px var(--mono); }
+  .ms .dep { color: var(--muted); font-size: 13px; }
+  .ms.p0 { border-left: 3px solid var(--accent); }
+  @media (max-width: 760px) { .ms { grid-template-columns: 1fr; } }
+  .divider { text-align: center; font: 600 12px var(--mono); color: var(--accent); padding: 6px; letter-spacing: .1em; }
+
+  footer { padding: 40px 0 60px; color: var(--muted); font-size: 13px; }
+  html.js .reveal { opacity: 0; transform: translateY(12px); transition: opacity .6s, transform .6s; }
+  html.js .reveal.in { opacity: 1; transform: none; }
+  @media print { html.js .reveal { opacity: 1; transform: none; } header.nav { position: static; } }
+  @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; } .label::before { animation: none; } html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top"><span class="logo">OG</span>OpenGent</a>
+    <nav class="links">
+      <a href="#problem">问题与目标</a>
+      <a href="#arch">系统架构</a>
+      <a href="#tenancy">租户与角色</a>
+      <a href="#features">核心能力</a>
+      <a href="#lifecycle">实例生命周期</a>
+      <a href="#journey">典型流程</a>
+      <a href="#security">安全隔离</a>
+      <a href="#roadmap">推进计划</a>
+    </nav>
+    <button class="theme-btn" id="themeBtn" aria-label="切换明暗主题">◐ 主题</button>
+  </div>
+</header>
+
+<!-- HERO -->
+<section class="hero" id="top">
+  <div class="wrap hero-grid">
+    <div>
+      <span class="label">需求概览 · PRD v1.15 · 已确认</span>
+      <h1>让每个成员拥有一个<br /><span class="grad">住在服务器上</span>的私有 Coding Agent</h1>
+      <p class="lead">OpenGent 是一个多租户的远程 Coding Agent 控制平台：Claude Code、Codex 等 Agent 运行在平台托管的常驻实例里，成员用 Web 或桌面端随时接入，关掉电脑任务也不中断；管理员统一管理机器、项目、用户、密钥、出站策略和 Agent 版本。</p>
+      <div class="pills">
+        <span class="pill">多租户 SaaS · 也支持私有化</span>
+        <span class="pill">客户端基于 T3 Code 改造</span>
+        <span class="pill">Go · Gin · PostgreSQL</span>
+        <span class="pill">K8s / K3s · Docker · SSH</span>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>4</b><span>层级：平台 → 租户 → 项目 → 实例</span></div>
+      <div class="stat"><b>3</b><span>类自建执行目标，裸金属与 VPS 都支持</span></div>
+      <div class="stat"><b>4</b><span>首批 Agent：Claude Code、Codex、OpenCode、Cursor</span></div>
+      <div class="stat"><b>19</b><span>项 P0 能力构成首个可用版本</span></div>
+      <div class="stat"><b>2</b><span>种客户端模式：平台模式 / 本地模式</span></div>
+      <div class="stat"><b>3</b><span>种语言 SDK：Go / Python / TypeScript</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- PROBLEM -->
+<section id="problem">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="label">问题与目标</span>
+      <h2>本地跑 Agent 的四个痛点</h2>
+      <p class="muted">开发者在自己电脑上使用 Coding Agent 时，任务、数据和管理都被绑在一台机器上。</p>
+    </div>
+    <div class="grid g4 reveal">
+      <div class="card"><div class="icon">⏻</div><h3>合盖即中断</h3><p>电脑休眠、断网或下班后，正在跑的 Agent 任务就停了。</p></div>
+      <div class="card"><div class="icon">🔑</div><h3>密钥与版本分散</h3><p>代码、模型密钥、Agent 版本散落在个人电脑上，企业无法统一管理。</p></div>
+      <div class="card"><div class="icon">⇄</div><h3>多设备无法延续</h3><p>公司电脑、家里电脑、浏览器之间不能接着同一个会话继续工作。</p></div>
+      <div class="card"><div class="icon">▦</div><h3>闲置资源用不上</h3><p>已有 K8s 集群、Docker 主机或裸金属，却没有面向 Agent 的编排和入口。</p></div>
+    </div>
+    <h3 style="margin:40px 0 14px" class="reveal">产品目标</h3>
+    <table class="reveal">
+      <tr><th style="width:70px">编号</th><th>目标</th><th>衡量指标</th></tr>
+      <tr><td>G1</td><td>管理员把 K8s / K3s、Docker、SSH 机器接入平台</td><td>接入向导 10 分钟内完成，成功率 &gt; 95%</td></tr>
+      <tr><td>G2</td><td>成员自助创建私有常驻实例</td><td>从点击创建到可对话 P95 &lt; 60 秒</td></tr>
+      <tr><td>G3</td><td>Web 与桌面端获得持续会话体验</td><td>断线重连不丢会话，首字延迟增加 &lt; 150ms</td></tr>
+      <tr><td>G4</td><td>统一管理 Agent 版本、运行时、密钥、Skill 与 MCP</td><td>灰度与回滚在 Admin Web 完成</td></tr>
+      <tr><td>G5</td><td>空闲自动休眠、访问自动唤醒、长期未用回收</td><td>唤醒 P95：Docker &lt; 15 秒，K8s &lt; 30 秒</td></tr>
+      <tr><td>G6</td><td>成员数据私有</td><td>默认管理员无法读取会话内容和 Workspace 文件</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ARCH -->
+<section id="arch">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="label">系统架构</span>
+      <h2>客户端、平台、执行目标三层</h2>
+      <p class="muted">执行目标侧主动向平台建立出站 mTLS 隧道，平台不需要能直接访问机器，适配内网、NAT 与 VPS。实例内运行 T3 Code 服务端，客户端与它之间的 RPC 协议保持不变，平台只在中间插入 Gateway。</p>
+    </div>
+    <div class="arch reveal">
+      <div class="layer">
+        <div class="ttl">客户端</div>
+        <div class="boxes">
+          <div class="box hl">用户 Web<small>平台模式，T3 Code 改造版</small></div>
+          <div class="box hl">Electron 桌面端<small>平台模式 + 本地模式，随时切换</small></div>
+          <div class="box">移动端 <span class="tag p1">P1</span><small>iOS / Android</small></div>
+          <div class="box">Admin Web<small>SaaS 控制台，多语言、多主题</small></div>
+          <div class="box">SDK <span class="tag p1">P1</span><small>Go / Python / TypeScript</small></div>
+        </div>
+      </div>
+      <div class="arrow">HTTPS / WSS ↓</div>
+      <div class="layer">
+        <div class="ttl">OpenGent 平台</div>
+        <div class="boxes">
+          <div class="box hl">Gateway<small>两层鉴权、实例子域名路由、按需唤醒、WS 代理</small></div>
+          <div class="box hl">Control Plane<small>API、调度、生命周期控制器、版本与租户管理</small></div>
+          <div class="box">Tunnel Hub<small>汇聚各执行目标的出站隧道</small></div>
+          <div class="box">PostgreSQL<small>唯一必需的有状态依赖，RLS 租户隔离</small></div>
+          <div class="box">Redis / NATS<small>按需引入，多副本时启用</small></div>
+          <div class="box">对象存储<small>Agent Package、快照（加密）</small></div>
+        </div>
+      </div>
+      <div class="arrow">↑ 出站 mTLS 长连接</div>
+      <div class="layer">
+        <div class="ttl">执行目标（租户管理员接入，租户共享或指定项目）</div>
+        <div class="boxes">
+          <div class="box">Kubernetes / K3s<small>Operator 安装或 API 直连（kubeconfig / API 地址 + Token），可选 gVisor</small></div>
+          <div class="box">Docker Host<small>opengent-node，容器 + 卷，可选 gVisor</small></div>
+          <div class="box">SSH Host <span class="tag p1">P1</span><small>Linux 用户 + systemd，弱隔离</small></div>
+          <div class="box">托管沙箱 <span class="tag">P3</span><small>E2B、Daytona 等，暂不排期</small></div>
+        </div>
+      </div>
+      <div class="layer" style="border-style:solid">
+        <div class="ttl">每个实例内部</div>
+        <div class="boxes">
+          <div class="box hl">T3 Runtime（agent 用户）<small>线程、终端、Git、文件、浏览器标签页；只监听 127.0.0.1</small></div>
+          <div class="box">Runtime Agent（og-runtime 用户）<small>隧道对接、密钥落地、Agent / Skill / MCP 下发、活跃度上报</small></div>
+          <div class="box">Agent CLI<small>Claude Code、Codex、OpenCode、Cursor</small></div>
+          <div class="box">持久卷<small>/home/agent + /workspace，休眠与重建后可恢复</small></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- TENANCY -->
+<section id="tenancy" class="inverse">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="label">租户与角色</span>
+      <h2>平台 → 租户 → 项目 → 实例</h2>
+      <p class="muted">多租户 SaaS 为主；私有化部署开启 <code>single_tenant_mode</code>，就是租户数为 1 的特例。</p>
+    </div>
+    <div class="tree reveal">
+      <div class="tier card"><div class="k">LEVEL 1</div><h3>平台 · 超级管理员</h3><p>管理所有租户与其下全部项目、用户、机器、实例；套餐、系统设置、Agent 目录与 Runtime 版本；可进入任一租户视图。</p></div>
+      <div class="tier card"><div class="k">LEVEL 2</div><h3>租户 · 租户管理员</h3><p>管理项目与用户；接入 SSH / Docker / K8s 机器并设为租户共享或指定项目；规格、实例存活时间等策略、密钥、出站规则、Agent 默认版本、租户公用 Skill / MCP。</p></div>
+      <div class="tier card"><div class="k">LEVEL 3</div><h3>项目 · 项目管理员</h3><p>管理项目成员、项目级密钥与策略、项目自用 Skill / MCP；提交出站放行申请；管理本项目实例的生命周期。</p></div>
+      <div class="tier card"><div class="k">LEVEL 4</div><h3>实例 · 项目成员</h3><p>在所属项目、配额内创建和使用自己的实例；可以快照、重建；按实例开关 Skill / MCP。</p></div>
+    </div>
+    <div class="callout reveal" style="color:#e4e4e7">
+      <b>成员私有：</b>管理员可以管理实例的生命周期和资源，但默认<b>不能</b>进入他人实例、读取会话或 Workspace 文件。排障使用 Break-glass 受控访问：填写原因、限时、全程审计；默认通知所有者，租户管理员可改为需所有者审批。
+    </div>
+  </div>
+</section>
+
+<!-- FEATURES -->
+<section id="features">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="label">核心能力</span>
+      <h2>这个系统能做什么</h2>
+      <p class="muted">标签表示优先级：P0 为首个可用版本，P1 为首个正式版本，P2 为后续迭代。</p>
+    </div>
+    <div class="grid g3 reveal">
+      <div class="card"><div class="icon">◷</div><h3>常驻实例 <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>关闭浏览器任务继续跑，回来看到完整结果</li><li>无活动后按存活时间自动休眠（租户可设，默认 60 分钟），访问自动唤醒</li><li>保持唤醒 N 小时、钉住、删除宽限可撤销</li><li>一个实例多个 Workspace</li></ul></div>
+      <div class="card"><div class="icon">⟲</div><h3>快照、重建与恢复 <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>手动快照、重建前自动快照，存平台对象存储并加密</li><li><code>:rebuild</code> 销毁后重建，线程、检查点、文件全部恢复</li><li>节点故障时重建到其他机器</li><li>定时快照 <span class="tag p1">P1</span></li></ul></div>
+      <div class="card"><div class="icon">▦</div><h3>机器接入与调度 <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>K8s / K3s：Helm 一条命令，或填 kubeconfig / API 地址 + Token</li><li>Docker：一条脚本安装</li><li>自动探测裸金属 / KVM VPS / 容器型 VPS</li><li>租户共享或指定项目；封锁、排空</li><li>SSH 主机 <span class="tag p1">P1</span></li></ul></div>
+      <div class="card"><div class="icon">⧉</div><h3>分级沙箱 <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>L1 容器加固基线（全部目标）</li><li>L2 gVisor：K8s / K3s 为 P0，Docker 为 P1</li><li>L3 Kata 轻量虚拟机 <span class="tag p2">P2</span></li><li>租户可设最低沙箱等级</li></ul></div>
+      <div class="card"><div class="icon">⇡</div><h3>Agent 版本管理 <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>自动发现上游新版本、制品化、验证</li><li>stable / beta 通道，租户选默认版本</li><li>下次启动 / 空闲时升级、回滚、拉黑</li><li>Runtime 版本与兼容矩阵</li></ul></div>
+      <div class="card"><div class="icon">✦</div><h3>Skill 与 MCP <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>租户公用 + 项目自用两级条目</li><li>默认启用 / 可选，成员按实例自由开关</li><li>Runtime Agent 自动下发到各 Agent 配置</li><li>版本固定、可拉黑、全程审计</li></ul></div>
+      <div class="card"><div class="icon">⛨</div><h3>出站网络白名单 <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>默认拒绝，内置模型、Git、包管理器预设</li><li>项目管理员申请放行，租户管理员审批</li><li>云元数据地址永不放行</li><li>被拦截连接可查，便于排障</li></ul></div>
+      <div class="card"><div class="icon">⚖</div><h3>治理与审计 <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>租户 / 项目 / 成员三级配额（默认 3 实例、2 运行、2C4G）</li><li>策略层层继承，可设成员可调范围</li><li>密钥三作用域、可用不可见</li><li>审计只追加；用量按小时计量</li></ul></div>
+      <div class="card"><div class="icon">◐</div><h3>多语言与多主题 <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>简体中文与英文同为 P0</li><li>明暗模式 × 多个色彩主题</li><li>租户品牌：Logo、名称、主色</li><li>SaaS 控制台风格，⌘K 命令面板</li></ul></div>
+      <div class="card"><div class="icon">⌂</div><h3>客户端双模式 <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>平台模式：登录后连接平台实例</li><li>本地模式：本机运行，可用个人订阅</li><li>随时切换，设置共享、数据隔离</li><li>桌面端签名公证与自动更新</li></ul></div>
+      <div class="card"><div class="icon">{ }</div><h3>SDK 与服务账号 <span class="tag p1">P1</span></h3>
+        <ul class="tight"><li>Go / Python 3.10+ / TypeScript</li><li>从 OpenAPI 生成，带分页、重试、等待操作</li><li>租户服务账号，角色与项目范围可限定</li><li>服务账号不能进入实例</li></ul></div>
+      <div class="card"><div class="icon">⬢</div><h3>平台部署 <span class="tag p0">P0</span></h3>
+        <ul class="tight"><li>Docker Compose：单机 10 分钟可用</li><li>Helm：多副本高可用、滚动升级</li><li>同集群模式：平台集群兼作执行目标</li><li>离线 / 内网部署包 <span class="tag p1">P1</span></li></ul></div>
+    </div>
+  </div>
+</section>
+
+<!-- LIFECYCLE -->
+<section id="lifecycle">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="label">实例生命周期</span>
+      <h2>"常驻"的业务身份，可随时退出的进程</h2>
+      <p class="muted">实例 ID、Workspace、配置和可恢复状态在整个生命周期内持续存在；Agent CLI 进程可以随时退出，下次发消息时通过各 Agent 的 resume 机制接上上下文。</p>
+    </div>
+    <div class="card reveal" style="display:grid;gap:18px">
+      <div class="flow"><span class="st">Pending</span><span class="to">→</span><span class="st">Provisioning</span><span class="to">→</span><span class="st">Starting</span><span class="to">→</span><span class="st run">Running</span></div>
+      <div class="flow"><span class="st run">Running</span><span class="to">— 无活动超过存活时间 →</span><span class="st sleep">Hibernated</span><span class="to">— 用户访问 →</span><span class="st">Waking</span><span class="to">→</span><span class="st run">Running</span></div>
+      <div class="flow"><span class="st run">Running</span><span class="to">— 手动停止 →</span><span class="st warn">Stopped</span><span class="to">（不会被自动唤醒）</span></div>
+      <div class="flow"><span class="st">任意稳定状态</span><span class="to">→</span><span class="st">Snapshotting</span><span class="to">/</span><span class="st">Rebuilding</span><span class="to">→ 回到原状态 / 重新启动</span></div>
+      <div class="flow"><span class="st warn">Hibernated / Stopped</span><span class="to">— 30 天未用 →</span><span class="st">Archived</span><span class="tag p1">P1</span><span class="to">— 保留期内可恢复</span></div>
+      <div class="flow"><span class="st">删除</span><span class="to">→</span><span class="st warn">DeletePending（24 小时可撤销）</span><span class="to">→</span><span class="st end">Purged</span></div>
+    </div>
+    <p class="muted reveal" style="font-size:14px;margin-top:14px">进行中的 Agent 回合永远不会被空闲休眠打断。每个状态允许哪些操作由统一的"状态 × 操作矩阵"规定，前后端按同一张表判断。</p>
+  </div>
+</section>
+
+<!-- JOURNEY -->
+<section id="journey">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="label">典型流程</span>
+      <h2>从开通租户到成员用上 Agent</h2>
+    </div>
+    <div class="steps reveal">
+      <div class="step"><div><div class="who">超级管理员</div><h3>创建租户，指定首个租户管理员</h3><p class="muted">绑定套餐（默认配额与功能开关），租户自动生成 default 项目。</p></div></div>
+      <div class="step"><div><div class="who">租户管理员</div><h3>接入机器、配置治理规则</h3><p class="muted">复制 Helm 命令或安装脚本接入 K8s / Docker 机器；设置实例规格、配额、实例存活时间、模型密钥、出站白名单、Agent 默认版本、租户公用 Skill / MCP；可配置租户 SSO 与品牌。</p></div></div>
+      <div class="step"><div><div class="who">租户管理员 / 项目管理员</div><h3>建项目、拉成员、分配机器</h3><p class="muted">邀请用户并分配到项目；把机器设为租户共享或指定给项目；项目管理员补充项目密钥和项目自用 Skill / MCP。</p></div></div>
+      <div class="step"><div><div class="who">项目成员</div><h3>登录客户端，创建实例并开始对话</h3><p class="muted">选择项目、规格和机器，P95 60 秒内可用；客户端经 Gateway 连接实例内的 T3 Runtime，流式输出、审批、Diff、终端、浏览器标签页都可用。</p></div></div>
+      <div class="step"><div><div class="who">系统</div><h3>关掉电脑，任务继续</h3><p class="muted">回合在实例内继续执行；完成或需要审批时推送通知；换一台设备打开，看到同一个线程的完整结果。</p></div></div>
+      <div class="step"><div><div class="who">系统</div><h3>空闲休眠，访问即唤醒</h3><p class="muted">无连接、无回合、无前台进程，超过租户设置的存活时间（默认 60 分钟，成员可在允许范围内调整）后休眠并释放计算资源；再次访问时显示唤醒进度，就绪后自动回到上次的线程。</p></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECURITY -->
+<section id="security">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="label">安全隔离</span>
+      <h2>多层防线，默认收紧</h2>
+    </div>
+    <div class="grid g2 reveal">
+      <div class="card"><h3>访问实例：两层鉴权</h3><p>Gateway 校验平台身份与实例归属，T3 Runtime 再校验自己签发的、带权限范围的会话凭据；平台凭据在转发前剥离，Runtime 看不到。</p></div>
+      <div class="card"><h3>实例域名隔离</h3><p>SaaS 部署使用独立的实例域名，防止成员在自己实例里托管恶意页面攻击他人；Cookie 只对单个实例有效，用户内容以附件方式返回。</p></div>
+      <div class="card"><h3>租户与项目隔离</h3><p>所有租户数据带 <code>tenant_id</code>，PostgreSQL 行级安全兜底；跨租户访问一律返回 404；项目资源校验成员关系。</p></div>
+      <div class="card"><h3>实例隔离</h3><p>非 root、drop 全部 capabilities、只读根文件系统、seccomp；可选 gVisor / Kata；实例之间网络默认不通。</p></div>
+      <div class="card"><h3>出站白名单</h3><p>实例默认不能访问外网，只放行白名单；私有地址段默认拒绝，云元数据地址任何规则都不能放行。</p></div>
+      <div class="card"><h3>密钥与订阅</h3><p>密钥信封加密、只写不读、注入 tmpfs；平台模式下实例内禁止个人订阅账号（检测 + 审计），本地模式不受限。</p></div>
+    </div>
+    <h3 style="margin:36px 0 14px" class="reveal">客户端两种模式</h3>
+    <table class="reveal">
+      <tr><th style="width:150px"></th><th>平台模式</th><th>本地模式（仅桌面端）</th></tr>
+      <tr><td>Agent 在哪里运行</td><td>平台托管的远程实例</td><td>用户自己的电脑（等同上游 T3 Code）</td></tr>
+      <tr><td>是否需要登录</td><td>需要 OpenGent 账号</td><td>不需要</td></tr>
+      <tr><td>个人 Claude / ChatGPT 订阅</td><td>禁止，只用平台配置的 API Key</td><td>可以使用</td></tr>
+      <tr><td>数据</td><td>在实例持久卷，平台不存会话正文</td><td>全部在本机，平台不收集</td></tr>
+      <tr><td>切换</td><td colspan="2">随时切换、不需要退出登录；主题、语言、快捷键共享，线程与凭据按模式隔离</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ROADMAP -->
+<section id="roadmap">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="label">推进计划</span>
+      <h2>按依赖推进，不设固定工期</h2>
+      <p class="muted">每个阶段满足完成标准后才算完成；M0–M3 全部完成即首个可用版本。</p>
+    </div>
+    <div class="road reveal">
+      <div class="ms p0"><div class="id">M0</div><div><b>技术验证</b><br /><span class="muted">T3 Runtime 容器化、经代理访问、凭据签发、卷恢复、gVisor、出站代理、双模式切换</span></div><div class="dep">前置：无</div></div>
+      <div class="ms p0"><div class="id">M1a</div><div><b>平台基础</b><br /><span class="muted">认证与 RBAC、租户与项目、通知、Docker 目标与隧道、实例生命周期、Gateway 鉴权、Compose 部署</span></div><div class="dep">前置：M0</div></div>
+      <div class="ms p0"><div class="id">M1b</div><div><b>治理能力</b><br /><span class="muted">出站白名单与审批、Skill / MCP、三级配额、密钥、休眠唤醒、审计、i18n 与主题、Admin Web</span></div><div class="dep">前置：M1a</div></div>
+      <div class="ms p0"><div class="id">M2</div><div><b>K8s / K3s 与数据可靠性</b><br /><span class="muted">Operator、gVisor、快照与重建、Helm、Gateway 多副本</span></div><div class="dep">前置：M1a，可与 M1b 并行</div></div>
+      <div class="ms p0"><div class="id">M3</div><div><b>用户前端</b><br /><span class="muted">T3 Code 改造的 Web 与桌面端、本地模式、签名公证与自动更新</span></div><div class="dep">前置：M0，可与 M1 / M2 并行</div></div>
+      <div class="divider">— 首个可用版本 —</div>
+      <div class="ms"><div class="id">M4</div><div><b>SSH 与生命周期完善</b><br /><span class="muted">SSH 主机、长期未用回收、归档恢复、成员离职处理</span></div><div class="dep">前置：M1b</div></div>
+      <div class="ms"><div class="id">M5</div><div><b>增强（P1）</b><br /><span class="muted">移动端、SDK 与服务账号、Break-glass、gVisor（Docker）、定时快照、灰度升级、自助注册、离线部署包……</span></div><div class="dep">前置：M0–M3</div></div>
+      <div class="ms"><div class="id">M6 / M7</div><div><b>P2 / P3</b><br /><span class="muted">平台资源池、Kata、LLM 代理、更多 Agent、端口预览、定时任务；托管沙箱平台接入</span></div><div class="dep">按需</div></div>
+    </div>
+
+    <h3 style="margin:40px 0 14px" class="reveal">不在本期范围</h3>
+    <div class="grid g3 reveal">
+      <div class="card"><p>自研 Agent 内核：复用 Claude Code、Codex 等 CLI 与开源 Runtime。</p></div>
+      <div class="card"><p>多人同时协作编辑同一实例：实例为成员私有，P2 再考虑只读分享。</p></div>
+      <div class="card"><p>计费与支付：只做用量计量，口径已按可接入计费设计。</p></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    本页根据 <a href="prd-opengent.md">prd-opengent.md</a>（v1.15，已确认）整理，细节与验收口径以需求文档为准。实施设计见
+    <a href="plan-api-and-data-model.md">plan-api-and-data-model.md</a> 与
+    <a href="plan-execution-runtime.md">plan-execution-runtime.md</a>；工程约定见仓库根目录 <code>AGENTS.md</code>。
+  </div>
+</footer>
+
+<script>
+  var btn = document.getElementById("themeBtn");
+  btn.addEventListener("click", function () {
+    var t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = t;
+    localStorage.setItem("og-theme", t);
+  });
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
+  }, { threshold: 0.08 });
+  document.querySelectorAll(".reveal").forEach(function (el) { io.observe(el); });
+  var links = document.querySelectorAll("nav.links a");
+  var spy = new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      if (e.isIntersecting) links.forEach(function (a) { a.classList.toggle("active", a.getAttribute("href") === "#" + e.target.id); });
+    });
+  }, { rootMargin: "-45% 0px -50% 0px" });
+  document.querySelectorAll("section[id]").forEach(function (s) { spy.observe(s); });
+</script>
+</body>
+</html>
