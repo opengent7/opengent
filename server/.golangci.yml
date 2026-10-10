@@ -1,0 +1,26 @@
+# golangci-lint v2 配置（AGENTS.md §3.1）
+version: "2"
+run:
+  timeout: 5m
+linters:
+  default: standard
+  enable:
+    - revive
+    - gosec
+    - misspell
+  exclusions:
+    paths:
+      - internal/http/gen
+      - internal/store/sqlc
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/opengent7/opengent
+  exclusions:
+    paths:
+      - internal/http/gen
+      - internal/store/sqlc

@@ -6,19 +6,17 @@ on:
 jobs:
   server:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: server
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
-      - name: gofmt
-        run: test -z "$(gofmt -l .)"
-      - name: vet
-        run: go vet ./...
+          cache-dependency-path: server/go.sum
+      - name: generated code is up to date
+        run: make gen && git diff --exit-code -- server/
+      - name: lint
+        run: make lint
       - name: build
-        run: go build ./...
+        run: make build
       - name: test
-        run: go test ./...
+        run: make test
