@@ -186,7 +186,7 @@ PostgreSQL 是**唯一必需**的有状态依赖；Redis 和 MQ 都通过接口�
 
 **格式与命名**
 
-- 格式化：gofumpt + goimports；import 分三组：标准库 / 第三方 / 本仓库。
+- 格式化：gofumpt + goimports；import 分三组：标准库 / 第三方 / 本仓库（`github.com/opengent7/opengent/...`）。服务端模块路径为 `github.com/opengent7/opengent/server`。
 - 包名单数、小写、短词（`project`、`quota`），不用 `util`、`common`、`helpers`；文件名 `snake_case.go`。
 - 缩写保持全大写：`ID`、`URL`、`HTTP`、`API`（`InstanceID`，不写 `InstanceId`）。
 - 构造函数 `NewXxx`；接口按行为命名（`Scheduler`、`InstanceRepo`），不加 `I` 前缀。
@@ -375,7 +375,7 @@ admin-web/
 
 | 语言 | 目录 | 生成工具 | 包名 | 工具链 |
 | --- | --- | --- | --- | --- |
-| Go | `sdk/go`（独立 module） | `oapi-codegen`（client 模式） | `<module 路径>/sdk/go` | gofumpt、golangci-lint、`go test` |
+| Go | `sdk/go`（独立 module） | `oapi-codegen`（client 模式） | `github.com/opengent7/opengent/sdk/go` | gofumpt、golangci-lint、`go test` |
 | Python | `sdk/python` | `openapi-python-client`（基于 httpx，同步 + 异步） | PyPI `opengent` | uv、ruff、pyright、pytest |
 | TypeScript | `sdk/typescript` | `openapi-typescript` + `openapi-fetch` | npm `@opengent/sdk` | Vite+ 库模式（输出 ESM、CJS 与类型声明）、`vp test` |
 

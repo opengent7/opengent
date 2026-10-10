@@ -1,0 +1,20 @@
+# 本地开发环境（M1a 起逐步补充 server、gateway、minio 等服务）。用法：make dev
+name: opengent
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${OPENGENT_DB_NAME:-opengent}
+      POSTGRES_USER: ${OPENGENT_DB_USER:-opengent}
+      POSTGRES_PASSWORD: ${OPENGENT_DB_PASSWORD:?请在 deploy/compose/.env 中设置 OPENGENT_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${OPENGENT_DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+volumes:
+  pgdata:

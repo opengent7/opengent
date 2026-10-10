@@ -1,0 +1,64 @@
+# 技术决策日志
+
+> 状态：有效
+> 最后核对：2026-10-10（基线提交 3ed5a7a）
+> 关联代码：server/、AGENTS.md
+
+所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-012 实例出站采用"内部网络 + DNS 引流 + SNI 判定"（2026-10-10，有效）
+
+- 背景：PRD 要求出站默认拒绝 + 白名单，且 L1（runc）与 L2（gVisor）都要适用。
+- 决策：实例只接入无外网路由的内部网络；DNS 直接指向出站代理，白名单域名应答为代理地址；代理按 SNI / Host 再次核对后转发。
+- 理由：不需要在实例网络命名空间里配置 iptables，gVisor 下同样有效；M0 原型验证了拦截与放行（`research-t3code-poc.md` 4.6）。
+- 放弃：透明代理 + iptables 重定向（gVisor 用户态网络栈绕过宿主 iptables）；显式 `HTTPS_PROXY`（部分工具不遵守）。
+
+## D-011 实例入站由实例内 Runtime Agent 转发（2026-10-10，有效）
+
+- 决策：T3 Runtime 只监听沙箱内回环；同一容器内的 Runtime Agent 监听容器网卡地址的 mTLS 转发端口。
+- 理由：gVisor 下宿主侧与边车容器都访问不到沙箱内回环（M0 实测）。L1 与 L2 统一一种方式。
+
+## D-010 配对凭据由 og-init 代签，取消 Runtime Agent 保管管理会话（2026-10-10，有效）
+
+- 理由：T3 home 归 `agent` 所有，成员本人即可签发管理会话，T3 权限范围对成员不构成边界；安全边界在 Gateway。`og-runtime` 不执行 `agent` 可控文件，防止成员提权拿到平台凭据。
+
+## D-009 T3 Code Fork 基线锁定 main 固定提交（2026-10-10，有效）
+
+- 决策：使用带 npm 制品的 nightly 标签（当前 `v0.0.46-nightly.20261010.2922`），正式标签发布后切换。
+- 理由：v0.0.45 缺少浏览器标签页、细分权限范围与 `pairing create --scopes`。
+
+## D-008 L2 沙箱使用 gVisor 默认 systrap 平台（2026-10-10，有效）
+
+- 理由：在虚拟机（嵌套虚拟化）上 KVM 平台构建慢 135%，systrap 为 +29%（M0 实测）；裸金属上另行测量。
+
+## D-007 对外 SDK 提供 Go / Python / TypeScript，从 OpenAPI 生成（2026-10-10，有效）
+
+- 决策：生成层 + 手写封装层；Go 用 oapi-codegen，Python 用 openapi-python-client，TypeScript 用 openapi-typescript + openapi-fetch；三者同版本发布。Admin Web 直接使用 TypeScript SDK。
+- 理由：接口描述是唯一事实来源，SDK 与 Admin Web 共用生成结果，避免多处维护。
+
+## D-006 Admin Web 与 T3 Code 前端同栈（2026-10-10，有效）
+
+- 决策：React 19、Vite+、Tailwind CSS v4、shadcn/ui（Base UI）、TanStack Router；服务端状态用 TanStack Query。
+- 理由：与用户客户端视觉统一、可共享组件与设计令牌；Admin 是 REST CRUD 场景，不强制使用 Effect。
+
+## D-005 多租户隔离：tenant_id + PostgreSQL 行级安全（2026-10-10，有效）
+
+- 决策：所有租户表带 `tenant_id`，应用层从上下文注入，RLS 兜底；跨租户访问返回 404。
+- 理由：多租户 SaaS 为主，代码缺陷导致的跨租户泄露是最严重的风险，需要数据库层兜底。
+
+## D-004 Redis 与 MQ 按需引入，PostgreSQL 是唯一必需依赖（2026-10-10，有效）
+
+- 决策：任务队列用 River（PG），事件广播用 LISTEN/NOTIFY，锁用 advisory lock；Gateway 多副本时必需 Redis；MQ 只考虑 NATS JetStream。
+- 理由：单机 / Compose 部署保持最少依赖；业务代码只依赖抽象接口，规模化时切换实现。
+
+## D-003 数据访问用 sqlc + pgx，迁移用 goose，不使用 ORM（2026-10-10，有效）
+
+- 理由：类型安全且 SQL 可见，便于审查 `tenant_id` 条件与 RLS；避免 ORM 隐藏查询。
+
+## D-002 对外 API spec-first，oapi-codegen 生成 Gin 接口（2026-10-10，有效）
+
+- 理由：OpenAPI 同时驱动服务端、Admin Web 与三种 SDK；禁止出现 spec 外的路由。
+
+## D-001 后端使用 Go + Gin + PostgreSQL（2026-10-10，有效）
+
+- 理由：K8s 生态（client-go、controller-runtime）、Docker SDK、SSH 库成熟；单二进制易部署；控制面、Gateway、Node Agent、Operator、Runtime Agent 共用一个 Go 模块。

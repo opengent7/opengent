@@ -1,0 +1,25 @@
+openapi: 3.1.0
+info:
+  title: OpenGent Platform API
+  version: 0.1.0
+  description: 平台对外 REST 契约（单一事实来源）。约定见 AGENTS.md §3.3 与需求文档 §15.1。
+servers:
+  - url: /api/v1
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      tags: [system]
+      summary: 健康检查
+      responses:
+        "200":
+          description: 服务正常
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    example: ok
