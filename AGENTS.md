@@ -360,7 +360,7 @@ admin-web/
 
 ## 6. T3 Code Fork（`t3code/`）
 
-- 这是独立仓库，以 submodule 方式引入，并锁定上游发布标签；**遵循上游自身的 AGENTS.md / 工具链**（Effect 4、`vp`、pnpm）。修改在 t3code 仓库内提交，主仓库只更新 submodule 指针。
+- 这是独立的私有仓库 `opengent7/t3code`（上游镜像加 OpenGent 改动，不是 GitHub Fork），以 submodule 方式引入，并锁定上游提交；同步上游用 `scripts/sync-t3code-upstream.sh`，流程见 `docs/runtime/ops-t3code-sync.md`；**遵循上游自身的 AGENTS.md / 工具链**（Effect 4、`vp`、pnpm）。修改在 t3code 仓库内提交，主仓库只更新 submodule 指针。
 - OpenGent 的改动优先放在新增包 `packages/opengent-*` 和需求文档 §11.7 列出的扩展点；不要零散修改上游业务组件。构建期开关 `OPENGENT_REMOTE=1` 控制是否编入平台模式，关闭时行为等同上游，用于对比回归。
 - **双模式**（需求文档 §11.4.6、§11.10）：本地模式保持上游行为，不得引入对平台的依赖；平台模式代码只放在 OpenGent 新增包与扩展点中；两种模式的数据按模式分区，系统设置共享。
 - 客户端 ↔ Runtime 之间的 RPC 协议保持不变；平台的能力只通过 Gateway、OpenGent 线路和环境描述符的 `opengent` 能力字段接入。

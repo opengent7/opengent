@@ -6,6 +6,13 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-013 T3 Code 使用私有镜像仓库，而不是 GitHub Fork（2026-10-11，有效）
+
+- 背景：GitHub 不允许公开仓库的 Fork 设为私有，OpenGent 对 T3 的改造需要保密。
+- 决策：`opengent7/t3code` 为私有仓库，`main` 是 OpenGent 开发分支，`upstream/main` 与标签由 `scripts/sync-t3code-upstream.sh` 从上游同步；仓库关闭 GitHub Actions，避免触发上游工作流。
+- 放弃：在镜像仓库中用定时 Action 自动同步（`GITHUB_TOKEN` 不能推送修改工作流文件的提交，上游工作流也会被触发）。
+- 影响：同步改为手动执行（与 PRD §11.6"每月合并一次"一致）；早期创建的公开 Fork 改名为 `t3code-public-fork`，确认后删除。
+
 ## D-012 实例出站采用"内部网络 + DNS 引流 + SNI 判定"（2026-10-10，有效）
 
 - 背景：PRD 要求出站默认拒绝 + 白名单，且 L1（runc）与 L2（gVisor）都要适用。

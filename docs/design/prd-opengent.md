@@ -1619,7 +1619,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 ### 11.6 上游同步策略
 
-1. T3 Code Fork 为独立仓库，以 submodule 引入主仓库，保留上游历史。基线锁定上游 main 的固定提交，优先选择带 npm 制品的 nightly 标签（当前 `v0.0.46-nightly.20261010.2922`），上游发布包含所需能力的正式标签后改为锁定标签；此后每月合并一次上游，合并目标优先选择正式标签。注意 v0.0.45 不包含环境内浏览器标签页、细分权限范围与 `t3 auth pairing create --scopes`，不能作为基线。
+1. T3 Code Fork 为独立的**私有**仓库（`opengent7/t3code`，上游镜像加 OpenGent 改动；GitHub Fork 不能设为私有，因此不使用 Fork 功能），以 submodule 引入主仓库，保留上游历史；上游同步方式见 `docs/runtime/ops-t3code-sync.md`。基线锁定上游 main 的固定提交，优先选择带 npm 制品的 nightly 标签（当前 `v0.0.46-nightly.20261010.2922`），上游发布包含所需能力的正式标签后改为锁定标签；此后每月合并一次上游，合并目标优先选择正式标签。注意 v0.0.45 不包含环境内浏览器标签页、细分权限范围与 `t3 auth pairing create --scopes`，不能作为基线。
 2. 改动优先放在新增包（`packages/opengent-*`）和少数扩展点（见 11.7），避免散落修改业务组件。
 3. 客户端的 OpenGent 改动用构建期开关（例如 `OPENGENT_REMOTE=1`）控制，便于与上游行为对比回归。
 4. 为改造点建立 E2E 回归用例（Playwright 覆盖 Web 与桌面端），每次合并上游后在真实实例上运行。
