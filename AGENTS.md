@@ -165,7 +165,8 @@ PostgreSQL 是**唯一必需**的有状态依赖；Redis 和 MQ 都通过接口�
 - 项目授权：涉及项目资源的操作（创建实例、读取项目级密钥、选择机器、提交出站申请等）必须校验调用者是该项目成员 / 项目管理员，或者是租户管理员 / 超级管理员；校验封装在 `authz`，不要在 handler 里手写。
 - 机器可见范围：项目可用的机器 = 本租户 `visibility=tenant` 的机器 + 通过 `target_project_assignments` 指定给该项目的机器。调度器和机器列表接口都调用同一个查询函数。
 - sqlc 查询凡涉及租户表，`WHERE` 必须带 `tenant_id = $1`。code review 中缺少该条件视为阻塞问题。
-- 纵深防御：租户表开启 PostgreSQL **Row Level Security**，策略基于 `current_setting('app.tenant_id')`；事务开始时 `SET LOCAL app.tenant_id = …`。超级管理员的跨租户操作走单独的、显式审计的 `store.WithPlatformScope`。
+- 纵深防御：租户表开启 PostgreSQL **Row Level Security**（`FORCE`），策略读取事务级设置 `app.tenant_id`、`app.user_id`、`app.platform_scope`；一律通过 `store.WithScope` / `WithTenant` / `WithPlatformScope` 设置，未设置作用域时读不到任何租户数据。超级管理员的跨租户操作走显式审计的 `store.WithPlatformScope`。
+- **超级用户会绕过 RLS**：应用连接后切换到无登录权限的角色 `opengent_app`（配置项 `database.app_role`，由迁移创建）再查询；迁移以表所有者身份单独连接执行。因此启动顺序是先迁移、再打开连接池。新增租户表时必须同时写 RLS 策略，并在集成测试中验证跨租户读写被拒绝。
 - 成员私有（需求文档 §3.2 关键约束）：实例访问除了要在同一租户内，还要校验 `owner_id`；管理员默认**不能**进入他人实例（Break-glass 除外）。
 - 策略按 `平台默认 < 租户 < 项目 < 执行目标 < 实例规格 < 实例` 的层级合并（§5.3.6）；配额是租户、项目、成员三级同时校验（§6.6）；密钥分租户、项目、成员三个作用域（§6.5）。合并逻辑集中在 `domain`，并且要有单元测试。
 

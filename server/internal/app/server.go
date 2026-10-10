@@ -16,16 +16,17 @@ import (
 
 // RunServer 启动控制面，阻塞直到 ctx 取消后完成优雅关闭。
 func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) error {
-	db, err := store.Open(ctx, cfg.Database.URL, cfg.Database.MaxConns)
+	// 应用角色由迁移创建，必须先迁移再打开切换到该角色的连接池。
+	if cfg.Database.MigrateOnStart {
+		if err := store.Migrate(ctx, cfg.Database.URL, logger); err != nil {
+			return err
+		}
+	}
+	db, err := store.Open(ctx, cfg.Database.URL, cfg.Database.MaxConns, cfg.Database.AppRole)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	if cfg.Database.MigrateOnStart {
-		if err := db.Migrate(ctx, logger); err != nil {
-			return err
-		}
-	}
 
 	srv := &http.Server{
 		Addr:              cfg.HTTP.Addr,

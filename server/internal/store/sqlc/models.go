@@ -8,8 +8,145 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AuditLog struct {
+	ID           string
+	TenantID     pgtype.Text
+	ActorType    string
+	ActorID      string
+	ActorRole    string
+	Ip           string
+	UserAgent    string
+	Action       string
+	ResourceType string
+	ResourceID   string
+	ParamsDigest []byte
+	Result       string
+	CreatedAt    pgtype.Timestamptz
+}
+
+type AuthSession struct {
+	ID               string
+	UserID           string
+	RefreshTokenHash string
+	RotatedFrom      pgtype.Text
+	Device           string
+	Ip               string
+	UserAgent        string
+	ExpiresAt        pgtype.Timestamptz
+	RevokedAt        pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type Membership struct {
+	TenantID     string
+	UserID       string
+	Role         string
+	Status       string
+	LastActiveAt pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type Notification struct {
+	ID        string
+	UserID    string
+	TenantID  pgtype.Text
+	Type      string
+	Title     string
+	Body      string
+	Data      []byte
+	ReadAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+}
+
+type Plan struct {
+	ID            string
+	Key           string
+	Name          string
+	DefaultQuotas []byte
+	MaxProjects   pgtype.Int4
+	Features      []byte
+	IsDefault     bool
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type Project struct {
+	ID                     string
+	TenantID               string
+	Name                   string
+	Slug                   string
+	Description            string
+	Status                 string
+	QuotaOverrides         []byte
+	AllowedInstanceClasses []string
+	CreatedBy              pgtype.Text
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+}
+
+type ProjectMember struct {
+	ProjectID string
+	TenantID  string
+	UserID    string
+	Role      string
+	AddedBy   pgtype.Text
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
 type SchemaInfo struct {
 	Key       string
 	Value     string
 	UpdatedAt pgtype.Timestamptz
+}
+
+type Tenant struct {
+	ID              string
+	Name            string
+	Slug            string
+	Status          string
+	PlanID          string
+	QuotaOverrides  []byte
+	Branding        []byte
+	DefaultLocale   string
+	DefaultTimezone string
+	SecurityPolicy  []byte
+	Settings        []byte
+	DeleteAfter     pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
+type TenantInvitation struct {
+	ID         string
+	TenantID   string
+	Email      string
+	Role       string
+	ProjectIds []string
+	TokenHash  string
+	InvitedBy  pgtype.Text
+	ExpiresAt  pgtype.Timestamptz
+	AcceptedAt pgtype.Timestamptz
+	RevokedAt  pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
+type User struct {
+	ID                 string
+	Email              string
+	Name               string
+	PasswordHash       pgtype.Text
+	Status             string
+	IsSuperAdmin       bool
+	MustChangePassword bool
+	Locale             pgtype.Text
+	Timezone           pgtype.Text
+	Preferences        []byte
+	LastTenantID       pgtype.Text
+	LastLoginAt        pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
 }

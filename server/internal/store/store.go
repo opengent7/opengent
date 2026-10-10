@@ -27,14 +27,22 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
-// Open 创建连接池并验证连通性。
-func Open(ctx context.Context, url string, maxConns int32) (*Store, error) {
+// Open 创建连接池并验证连通性。appRole 非空时，每个连接建立后执行 SET ROLE，
+// 使应用以受行级安全约束的角色查询（超级用户与表所有者以外的身份）。
+func Open(ctx context.Context, url string, maxConns int32, appRole string) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
 	if maxConns > 0 {
 		cfg.MaxConns = maxConns
+	}
+	if appRole != "" {
+		setRole := "SET ROLE " + pgx.Identifier{appRole}.Sanitize()
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, setRole)
+			return err
+		}
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -56,9 +64,14 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 // Queries 返回不在事务中的查询对象。
 func (s *Store) Queries() *sqlc.Queries { return sqlc.New(s.pool) }
 
-// Migrate 执行内嵌的 goose 迁移到最新版本。
-func (s *Store) Migrate(ctx context.Context, logger *slog.Logger) error {
-	db := stdlib.OpenDBFromPool(s.pool)
+// Migrate 执行内嵌的 goose 迁移到最新版本。迁移使用独立连接，以连接串中的用户
+// （表所有者）身份执行，不切换到应用角色。应用角色由迁移创建，因此必须先迁移再 Open。
+func Migrate(ctx context.Context, url string, logger *slog.Logger) error {
+	connCfg, err := pgx.ParseConfig(url)
+	if err != nil {
+		return fmt.Errorf("parse database url: %w", err)
+	}
+	db := stdlib.OpenDB(*connCfg)
 	defer func() { _ = db.Close() }()
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
 	if err != nil {
@@ -74,8 +87,33 @@ func (s *Store) Migrate(ctx context.Context, logger *slog.Logger) error {
 	return nil
 }
 
-// WithTx 在一个事务中执行 fn；fn 返回错误或 panic 时回滚。
-func (s *Store) WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) (err error) {
+// Scope 是一次数据库访问的作用域，对应行级安全策略读取的事务级设置
+// （app.tenant_id、app.user_id、app.platform_scope，见 00002_core.sql）。
+// 零值表示不访问任何租户数据：租户表在未设置作用域时读不到任何行。
+type Scope struct {
+	TenantID string
+	UserID   string
+	// Platform 表示超级管理员的跨租户操作，必须显式使用并写审计（AGENTS.md §3.5）。
+	Platform bool
+}
+
+// WithTx 在无租户作用域的事务中执行 fn，用于用户、会话等非租户表。
+func (s *Store) WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error {
+	return s.WithScope(ctx, Scope{}, fn)
+}
+
+// WithTenant 在指定租户（与可选用户）的作用域内执行 fn。
+func (s *Store) WithTenant(ctx context.Context, tenantID, userID string, fn func(q *sqlc.Queries) error) error {
+	return s.WithScope(ctx, Scope{TenantID: tenantID, UserID: userID}, fn)
+}
+
+// WithPlatformScope 在跨租户作用域内执行 fn。调用方负责写审计。
+func (s *Store) WithPlatformScope(ctx context.Context, fn func(q *sqlc.Queries) error) error {
+	return s.WithScope(ctx, Scope{Platform: true}, fn)
+}
+
+// WithScope 在一个事务中设置作用域后执行 fn；fn 返回错误或 panic 时回滚。
+func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) (err error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -91,6 +129,16 @@ func (s *Store) WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) (err
 			}
 		}
 	}()
+	platform := ""
+	if scope.Platform {
+		platform = "on"
+	}
+	// set_config 的第三个参数 true 表示只在当前事务内生效。
+	if _, err = tx.Exec(ctx,
+		"SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.platform_scope', $3, true)",
+		scope.TenantID, scope.UserID, platform); err != nil {
+		return fmt.Errorf("set scope: %w", err)
+	}
 	if err = fn(sqlc.New(tx)); err != nil {
 		return err
 	}

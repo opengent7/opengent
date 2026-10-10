@@ -36,6 +36,8 @@ type Database struct {
 	URL            string `koanf:"url"`
 	MaxConns       int32  `koanf:"max_conns"`
 	MigrateOnStart bool   `koanf:"migrate_on_start"`
+	// AppRole 是应用查询时切换到的数据库角色，使行级安全生效；为空则不切换（仅限测试）。
+	AppRole string `koanf:"app_role"`
 }
 
 // Log 是日志配置。
@@ -50,6 +52,7 @@ var serverDefaults = map[string]any{
 	"http.shutdown_timeout":     "20s",
 	"database.max_conns":        20,
 	"database.migrate_on_start": true,
+	"database.app_role":         "opengent_app",
 	"log.level":                 "info",
 	"log.format":                "json",
 }

@@ -9,7 +9,24 @@ import (
 )
 
 type Querier interface {
+	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
+	CountSuperAdmins(ctx context.Context) (int64, error)
+	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
+	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
+	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
+	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	GetDefaultPlan(ctx context.Context) (Plan, error)
+	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
+	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
+	GetTenant(ctx context.Context, id string) (Tenant, error)
+	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
+	GetUser(ctx context.Context, id string) (User, error)
+	GetUserByEmail(ctx context.Context, lower string) (User, error)
+	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
+	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
+	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
+	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (Tenant, error)
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 }
 
