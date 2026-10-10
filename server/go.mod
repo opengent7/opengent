@@ -2,6 +2,8 @@ module github.com/opengent7/opengent/server
 
 go 1.26.0
 
+toolchain go1.27.2
+
 tool (
 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 	github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen
