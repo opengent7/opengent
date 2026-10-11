@@ -52,6 +52,9 @@ test-int: ## 集成测试（testcontainers + 本机 Docker）
 	@# 导致经容器 IP 访问超时；Linux 上不受影响。串行执行包，测试时间略长但稳定。
 	cd $(SERVER_DIR) && go test -tags=integration -p 1 ./...
 
+e2e-m1a: ## M1a 端到端流程：Compose 启动平台、注册本机为 Docker 机器、走完整流程并检查安全矩阵（需要 Docker）
+	./scripts/e2e-m1a.sh
+
 e2e: ## admin-web Playwright 用例
 	@echo "e2e：尚未实现（admin-web 建立后接入）"; exit 1
 

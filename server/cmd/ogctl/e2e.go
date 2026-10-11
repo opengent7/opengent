@@ -1,0 +1,419 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+// e2eState 在 prepare 与 verify 两个阶段之间传递（文件权限 0600，含测试账号的密码）。
+type e2eState struct {
+	SuperEmail    string `json:"super_email"`
+	SuperPassword string `json:"super_password"`
+	Tenant        string `json:"tenant"`
+	AdminEmail    string `json:"admin_email"`
+	AdminPassword string `json:"admin_password"`
+	MemberEmail   string `json:"member_email"`
+	MemberPass    string `json:"member_password"`
+	Project       string `json:"project"`
+	Target        string `json:"target"`
+	OtherTenant   string `json:"other_tenant"`
+	OtherEmail    string `json:"other_email"`
+	OtherPassword string `json:"other_password"`
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func newPassword() string { return "E2e-" + randHex(12) }
+
+func step(format string, args ...any) { fmt.Fprintf(os.Stderr, "==> "+format+"\n", args...) }
+
+// expect 检查响应状态（与可选的错误码），失败时返回描述性错误。
+func expect(what string, r response, status int, code string) error {
+	if r.err != nil {
+		return fmt.Errorf("%s: %w", what, r.err)
+	}
+	if r.status != status || (code != "" && r.code() != code) {
+		return fmt.Errorf("%s: got HTTP %d %q, want %d %q: %s", what, r.status, r.code(), status, code, truncate(string(r.raw), 300))
+	}
+	return nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n] + "…"
+	}
+	return s
+}
+
+func e2e(c *client, args []string) error {
+	if len(args) < 1 {
+		usage()
+	}
+	fs := flag.NewFlagSet("e2e-m1a", flag.ExitOnError)
+	stateFile := fs.String("state", "", "state file shared by prepare and verify")
+	image := fs.String("runtime-image", "", "digest-pinned Runtime image (prepare)")
+	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
+	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
+	_ = fs.Parse(args[1:])
+	if *stateFile == "" {
+		return errors.New("--state is required")
+	}
+	switch args[0] {
+	case "prepare":
+		if *image == "" {
+			return errors.New("--runtime-image is required")
+		}
+		initial, err := readSecret()
+		if err != nil {
+			return err
+		}
+		return prepare(c, *stateFile, *image, *mailpit, *superEmail, initial)
+	case "verify":
+		var s e2eState
+		b, err := os.ReadFile(*stateFile)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		return verify(c, &s)
+	}
+	usage()
+	return nil
+}
+
+// firstLogin 用初始密码登录并修改密码（首次登录必须改密），返回新密码。
+func firstLogin(c *client, email, initial string) (string, error) {
+	tok, err := c.login(email, initial)
+	if err != nil {
+		return "", err
+	}
+	pw := newPassword()
+	r := c.call(http.MethodPut, "/me/password", map[string]any{"current_password": initial, "new_password": pw}, as(tok, ""))
+	if err := expect("change initial password of "+email, r, http.StatusNoContent, ""); err != nil {
+		return "", err
+	}
+	return pw, nil
+}
+
+// createTenant 由超级管理员创建租户与首个租户管理员，并完成管理员的首次登录。
+func createTenant(c *client, super, slug string) (adminEmail, adminPassword string, err error) {
+	adminEmail = "admin-" + slug + "@e2e.test"
+	r := c.call(http.MethodPost, "/tenants", map[string]any{
+		"name": "E2E " + slug, "slug": slug, "admin": map[string]any{"email": adminEmail, "name": "Admin " + slug},
+	}, as(super, ""))
+	if err := expect("create tenant "+slug, r, http.StatusCreated, ""); err != nil {
+		return "", "", err
+	}
+	admin, _ := r.body["admin"].(map[string]any)
+	initial, _ := admin["initial_password"].(string)
+	if initial == "" {
+		return "", "", errors.New("create tenant: no initial password for the new admin (is the server in production mode with mail?)")
+	}
+	adminPassword, err = firstLogin(c, adminEmail, initial)
+	return adminEmail, adminPassword, err
+}
+
+func prepare(c *client, stateFile, image, mailpit, superEmail, initial string) error {
+	s := e2eState{SuperEmail: superEmail}
+	suffix := randHex(3)
+
+	step("super admin first login")
+	var err error
+	if s.SuperPassword, err = firstLogin(c, superEmail, initial); err != nil {
+		return err
+	}
+	super, err := c.login(superEmail, s.SuperPassword)
+	if err != nil {
+		return err
+	}
+
+	step("super admin creates tenants and their first admins")
+	s.Tenant = "e2e-" + suffix
+	if s.AdminEmail, s.AdminPassword, err = createTenant(c, super, s.Tenant); err != nil {
+		return err
+	}
+	s.OtherTenant = "other-" + suffix
+	if s.OtherEmail, s.OtherPassword, err = createTenant(c, super, s.OtherTenant); err != nil {
+		return err
+	}
+	admin, err := c.login(s.AdminEmail, s.AdminPassword)
+	if err != nil {
+		return err
+	}
+
+	step("tenant admin creates a project")
+	r := c.call(http.MethodPost, "/projects", map[string]any{"name": "Payments", "slug": "payments"}, as(admin, s.Tenant))
+	if err := expect("create project", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	s.Project = r.str("id")
+
+	step("tenant admin invites a member into the project; the member accepts from the email")
+	s.MemberEmail = "member-" + suffix + "@e2e.test"
+	r = c.call(http.MethodPost, "/tenants/"+s.Tenant+"/members",
+		map[string]any{"email": s.MemberEmail, "role": "member", "project_ids": []string{s.Project}}, as(admin, ""))
+	if err := expect("invite member", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	token, err := invitationToken(mailpit, s.MemberEmail)
+	if err != nil {
+		return err
+	}
+	s.MemberPass = newPassword()
+	r = c.call(http.MethodPost, "/invitations:accept", map[string]any{"token": token, "name": "Member", "password": s.MemberPass})
+	if err := expect("accept invitation", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+
+	step("super admin registers the Runtime version")
+	r = c.call(http.MethodPost, "/runtimes", map[string]any{"version": "e2e-" + suffix, "image": image, "t3_version": "e2e"}, as(super, ""))
+	if err := expect("create runtime", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	rv := r.str("id")
+	for _, a := range []string{":publish", ":set-default"} {
+		if err := expect("runtime "+a, c.call(http.MethodPost, "/runtimes/"+rv+a, nil, as(super, "")), http.StatusOK, ""); err != nil {
+			return err
+		}
+	}
+
+	step("tenant admin configures a model provider")
+	r = c.call(http.MethodPost, "/model-providers", map[string]any{
+		"type": "anthropic", "name": "E2E", "base_url": "https://llm.e2e.invalid", "api_key": "e2e-" + randHex(8),
+		"models": []map[string]any{{"slug": "e2e-model"}},
+	}, as(admin, s.Tenant))
+	if err := expect("create model provider", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+
+	step("tenant admin connects a Docker machine")
+	r = c.call(http.MethodPost, "/targets", map[string]any{"name": "local-docker", "type": "docker"}, as(admin, s.Tenant))
+	if err := expect("create target", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	s.Target = r.str("id")
+	r = c.call(http.MethodPost, "/targets/"+s.Target+"/registration-tokens", nil, as(admin, s.Tenant))
+	if err := expect("registration token", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	b, _ := json.Marshal(s)
+	if err := os.WriteFile(stateFile, b, 0o600); err != nil {
+		return err
+	}
+	// 标准输出只有 opengent-node register 的参数，供脚本执行注册。
+	fmt.Println(registerArgs(r.str("install_command")))
+	return nil
+}
+
+// registerArgs 从安装命令中取出 opengent-node register 接受的参数。
+func registerArgs(install string) string {
+	keep := map[string]bool{"--enroll": true, "--hub": true, "--server-name": true, "--ca-fingerprint": true, "--token": true}
+	_, rest, _ := strings.Cut(install, "bash -s -- ")
+	f := strings.Fields(rest)
+	var out []string
+	for i := 0; i+1 < len(f); i++ {
+		if keep[f[i]] {
+			out = append(out, f[i], f[i+1])
+			i++
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// invitationToken 从 Mailpit 中读取发给 email 的邀请邮件，取出链接中的令牌。
+func invitationToken(mailpit, email string) (string, error) {
+	mc := newClient(mailpit)
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		r := mc.do(http.MethodGet, "/api/v1/search?query="+url.QueryEscape("to:"+email), nil)
+		if msgs, _ := r.body["messages"].([]any); len(msgs) > 0 {
+			id, _ := msgs[0].(map[string]any)["ID"].(string)
+			m := mc.do(http.MethodGet, "/api/v1/message/"+id, nil)
+			text, _ := m.body["Text"].(string)
+			if _, after, ok := strings.Cut(text, "#token="); ok {
+				tok := strings.Fields(after)[0]
+				return url.QueryUnescape(tok)
+			}
+			return "", errors.New("invitation email has no token link")
+		}
+		time.Sleep(time.Second)
+	}
+	return "", fmt.Errorf("no invitation email for %s in Mailpit", email)
+}
+
+// wait 反复执行 cond 直到返回 true 或超时。
+func wait(what string, timeout time.Duration, cond func() (bool, string)) error {
+	deadline := time.Now().Add(timeout)
+	last := ""
+	for time.Now().Before(deadline) {
+		ok, state := cond()
+		if ok {
+			return nil
+		}
+		if state != last {
+			step("  %s: %s", what, state)
+			last = state
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return fmt.Errorf("timed out waiting for %s (last: %s)", what, last)
+}
+
+func verify(c *client, s *e2eState) error {
+	admin, err := c.login(s.AdminEmail, s.AdminPassword)
+	if err != nil {
+		return err
+	}
+	member, err := c.login(s.MemberEmail, s.MemberPass)
+	if err != nil {
+		return err
+	}
+	super, err := c.login(s.SuperEmail, s.SuperPassword)
+	if err != nil {
+		return err
+	}
+	other, err := c.login(s.OtherEmail, s.OtherPassword)
+	if err != nil {
+		return err
+	}
+
+	step("node becomes ready")
+	if err := wait("node", 3*time.Minute, func() (bool, string) {
+		r := c.call(http.MethodGet, "/targets/"+s.Target+"/nodes", nil, as(admin, s.Tenant))
+		items, _ := r.body["items"].([]any)
+		if len(items) == 0 {
+			return false, "not registered"
+		}
+		st, _ := items[0].(map[string]any)["status"].(string)
+		return st == "ready", st
+	}); err != nil {
+		return err
+	}
+
+	step("member creates an instance in the project")
+	r := c.call(http.MethodPost, "/instances", map[string]any{"name": "e2e", "project_id": s.Project}, as(member, s.Tenant))
+	if err := expect("create instance", r, http.StatusAccepted, ""); err != nil {
+		return err
+	}
+	inst, _ := r.body["instance"].(map[string]any)
+	id, _ := inst["id"].(string)
+	if err := wait("instance", 5*time.Minute, func() (bool, string) {
+		r := c.call(http.MethodGet, "/instances/"+id, nil, as(member, s.Tenant))
+		st := r.str("state")
+		if st == "failed" {
+			st += " " + r.str("status_reason") + " " + r.str("status_message")
+		}
+		return st == "running", st
+	}); err != nil {
+		return err
+	}
+
+	step("member connects: pairing credential and instance address")
+	r = c.call(http.MethodPost, "/instances/"+id+":connect", nil, as(member, s.Tenant))
+	if err := expect("connect", r, http.StatusOK, ""); err != nil {
+		return err
+	}
+	envURL, err := url.Parse(r.str("environment_url"))
+	if err != nil || !strings.HasPrefix(envURL.Host, id+".") || !strings.Contains(r.str("pairing_url"), "/pair#token=") {
+		return fmt.Errorf("connect returned an unexpected address: %s", truncate(string(r.raw), 200))
+	}
+	ih := envURL.Host
+
+	step("member reaches the runtime through the gateway with a one-time ticket and the og_gw cookie")
+	ticket := func() (string, error) {
+		r := c.call(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, as(member, s.Tenant))
+		return r.str("ticket"), expect("gateway ticket", r, http.StatusCreated, "")
+	}
+	t1, err := ticket()
+	if err != nil {
+		return err
+	}
+	r = c.do(http.MethodGet, "/_og/session?og_ticket="+url.QueryEscape(t1)+"&return_to=%2F", nil, host(ih))
+	if err := expect("establish og_gw", r, http.StatusFound, ""); err != nil {
+		return err
+	}
+	var session string
+	for _, ck := range (&http.Response{Header: r.header}).Cookies() {
+		if ck.Name == "og_gw" {
+			session = ck.Value
+		}
+	}
+	if session == "" {
+		return errors.New("og_gw cookie was not set")
+	}
+	cookie := header("Cookie", "og_gw="+session)
+	r = c.do(http.MethodGet, "/api/ping", nil, host(ih), cookie)
+	if err := expect("request through the gateway", r, http.StatusOK, ""); err != nil {
+		return err
+	}
+	if r.body["t3"] != true || r.body["platform_auth"] != false {
+		return fmt.Errorf("runtime response or credential stripping is wrong: %s", truncate(string(r.raw), 200))
+	}
+	r = c.do(http.MethodGet, "/api/ping", nil, host(ih), header("X-OpenGent-Authorization", "Bearer "+member))
+	if err := expect("request with the platform header", r, http.StatusOK, ""); err != nil {
+		return err
+	}
+
+	step("security matrix")
+	if err := expect("ticket replay", c.do(http.MethodGet, "/_og/session?og_ticket="+url.QueryEscape(t1), nil, host(ih)), http.StatusUnauthorized, "UNAUTHENTICATED"); err != nil {
+		return err
+	}
+	checks := []struct {
+		what   string
+		r      response
+		status int
+		code   string
+	}{
+		{"tenant admin cannot :connect another member's instance", c.call(http.MethodPost, "/instances/"+id+":connect", nil, as(admin, s.Tenant)), 403, "PERMISSION_DENIED"},
+		{"super admin cannot :connect another member's instance", c.call(http.MethodPost, "/instances/"+id+":connect", nil, as(super, s.Tenant)), 403, "PERMISSION_DENIED"},
+		{"tenant admin cannot enter the instance through the gateway", c.do(http.MethodGet, "/", nil, host(ih), header("X-OpenGent-Authorization", "Bearer "+admin)), 404, "NOT_FOUND"},
+		{"other tenant cannot see the instance", c.call(http.MethodGet, "/instances/"+id, nil, as(other, s.OtherTenant)), 404, "NOT_FOUND"},
+		{"other tenant cannot use this tenant", c.call(http.MethodGet, "/instances/"+id, nil, as(other, s.Tenant)), 404, "NOT_FOUND"},
+		{"other tenant cannot enter the instance", c.do(http.MethodGet, "/", nil, host(ih), header("X-OpenGent-Authorization", "Bearer "+other)), 404, "NOT_FOUND"},
+		{"cookie-only state change from a foreign origin is rejected", c.do(http.MethodPost, "/api/rpc", nil, host(ih), cookie, header("Origin", "http://evil.example")), 403, "PERMISSION_DENIED"},
+		{"cookie-only state change without origin is rejected", c.do(http.MethodPost, "/api/rpc", nil, host(ih), cookie), 403, "PERMISSION_DENIED"},
+		{"anonymous access to the instance", c.do(http.MethodGet, "/", nil, host(ih)), 401, "UNAUTHENTICATED"},
+		{"member cannot delete immediately", c.call(http.MethodDelete, "/instances/"+id+"?force=true", nil, as(member, s.Tenant)), 403, "PERMISSION_DENIED"},
+	}
+	for _, ck := range checks {
+		if err := expect(ck.what, ck.r, ck.status, ck.code); err != nil {
+			return err
+		}
+		step("  ok: %s", ck.what)
+	}
+
+	step("delete: grace period, then immediate purge by the tenant admin")
+	if err := expect("delete instance", c.call(http.MethodDelete, "/instances/"+id, nil, as(member, s.Tenant)), http.StatusAccepted, ""); err != nil {
+		return err
+	}
+	// 释放计算资源的操作完成前，立即删除返回 OPERATION_IN_PROGRESS，重试直到被接受。
+	if err := wait("immediate delete accepted", 2*time.Minute, func() (bool, string) {
+		r := c.call(http.MethodDelete, "/instances/"+id+"?force=true", nil, as(admin, s.Tenant))
+		return r.status == http.StatusAccepted, fmt.Sprintf("HTTP %d %s", r.status, r.code())
+	}); err != nil {
+		return err
+	}
+	if err := wait("purge", 3*time.Minute, func() (bool, string) {
+		r := c.call(http.MethodGet, "/instances/"+id, nil, as(admin, s.Tenant))
+		return r.status == http.StatusNotFound, r.str("state")
+	}); err != nil {
+		return err
+	}
+	step("M1a end-to-end flow passed")
+	return nil
+}
