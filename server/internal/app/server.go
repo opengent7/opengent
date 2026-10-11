@@ -219,7 +219,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger),
 		PublicURL: cfg.HTTP.PublicURL,
 		Targets:   service.NewTargetService(db, rec, clk, install),
-		Instances: service.NewInstanceService(db, rec, clk, lc.Queue),
+		Instances: service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
+			Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme,
+		}),
 
 		ModelProviders: providers,
 	}

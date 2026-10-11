@@ -46,6 +46,7 @@ func startLifecyclePlatform(t *testing.T) *lifecyclePlatform {
 	}
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Tunnel.ControlAddr = controlLis.Addr().String()
+		cfg.HTTP.EnvDomain, cfg.HTTP.EnvScheme = "env.opengent.test", "https"
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		cfg.Lifecycle.StopGrace = 2 * time.Second
 		cfg.Lifecycle.ReadyTimeout = 30 * time.Second
@@ -98,11 +99,11 @@ func fakeDigestImage() string {
 
 // fakeNode 模拟 Node Agent：按指令改变"容器"状态并回报结果；7444 端口连到模拟的 Runtime Agent。
 type fakeNode struct {
-	agent      *tunnel.Agent
-	runtime    string
-	rt         *fakeRuntime
+	agent   *tunnel.Agent
+	runtime string
+	rt      *fakeRuntime
 	// forward 是模拟的 Runtime Agent 转发端口（7443）地址；为空表示不提供。
-	forward string
+	forward    string
 	failEnsure atomic.Bool
 	mu         sync.Mutex
 	state      map[string]string
@@ -184,6 +185,12 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.mu.Unlock()
 		configs.Add(1)
 		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /v1/pairing", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(runtimeagent.Pairing{
+			ID: "pair-1", Credential: "PAIRING-SECRET-" + ids.New(ids.Session)[4:12], Scopes: make([]string, 12),
+			ExpiresAt: "2026-10-11T08:05:00Z",
+		})
 	})
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0})

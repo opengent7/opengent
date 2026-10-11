@@ -16,6 +16,8 @@ type Querier interface {
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
+	// Gateway 兑换票据（平台作用域，按全局唯一的哈希查询）：原子地标记为已使用，只有未使用且未过期的票据成功。
+	ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTicketParams) (ConsumeGatewayTicketRow, error)
 	// 一次性：取出即删除。
 	ConsumeOIDCLoginState(ctx context.Context, stateHash string) (OidcLoginState, error)
 	CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error)
@@ -28,6 +30,8 @@ type Querier interface {
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
 	CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
+	// Gateway 一次性票据（M1a 任务 C3）。
+	CreateGatewayTicket(ctx context.Context, arg CreateGatewayTicketParams) error
 	CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error)
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (TenantInvitation, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
@@ -43,6 +47,8 @@ type Querier interface {
 	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	// 签发新票据时顺带清理本租户一小时前过期的票据。
+	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
 	DeleteExpiredOIDCLoginStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)

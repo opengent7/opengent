@@ -6,6 +6,17 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-023 实例访问的两层鉴权：票据入库、og_gw 由 Gateway 签名；M1a 允许来自实例自身来源的 Cookie 写请求（2026-10-11，有效）
+
+- 背景：C3 实现 PRD §7.3 / §7.7 的平台层凭据：`X-OpenGent-Authorization`、`og_ticket`（60 秒一次性）、`og_gw`（host-only、绑定实例），以及"只有 Cookie 时状态变更请求被拒绝"。M1a 已确认使用**未改造**的 T3 Web（由实例自身提供页面），它兑换配对凭据与调用 RPC 都是同源 POST，无法附加平台请求头。
+- 决策：
+  1. 一次性票据由控制面签发并存入 `gateway_tickets`（只存哈希，绑定实例与签发时的登录会话），Gateway 用一条 `UPDATE … WHERE used_at IS NULL AND expires_at > now() RETURNING` 原子兑换；票据只用于 WebSocket 升级与 `/_og/session`。
+  2. `og_gw` 由 Gateway 签发与校验：内容为实例、用户、登录会话与过期时间，用从平台签名密钥派生的 HMAC 密钥签名（多副本共用）；每次使用都校验登录会话未吊销、用户未停用、仍是所有者与项目成员；剩余不足一半时续期。
+  3. 只有 Cookie 的状态变更请求：M1a 只接受 `Origin` 与实例自身地址完全一致（且 `Sec-Fetch-Site` 为 same-origin 或缺省）的请求，其他来源一律拒绝，包括其他实例与平台域名。这保留了该规则要防的跨实例 CSRF；用户于 2026-10-11 确认。客户端在 M3 改造为平台模式后（请求带平台头），恢复为 PRD 的严格规则。
+  4. `:connect` 与票据只对实例所有者签发：管理员能看到实例但不是所有者时返回 403，看不到时 404（Break-glass 为 P1）。配对凭据只出现在响应中，审计只记录配对 ID。
+- 放弃：严格规则 + 脚本客户端验收（M1a 无法用 T3 Web 对话）；票据也由 Gateway 自行签名（无法保证"只能使用一次"）。
+- 影响：plan-m1a 的完成标准"通过 T3 Web 对话"按本条在 M1a 可行；M3 的客户端改造需要同时收紧该例外。
+
 ## D-022 模型供应商：租户级每种类型一条，控制面下发与 Agent 无关的条目，Runtime Agent 适配层生成各 Agent 的配置（2026-10-11，有效）
 
 - 背景：B6 要让实例中的 Claude Code 与 Codex 使用租户配置的模型供应商，并让 T3 的模型选择器只列出供应商提供的模型（PRD §6.5、R7）。各 Agent 的配置方式不同：Claude Code 读 `ANTHROPIC_*` 环境变量，Codex 读 `~/.codex/config.toml` 中的 provider 定义与 `env_key`，T3 读 `settings.json` 的 `providerInstances.<driver>.config.customModels`。

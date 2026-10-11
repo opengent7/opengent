@@ -18,7 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
-	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -181,6 +180,7 @@ func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (
 	return gateway.NewInstanceProxy(gateway.InstanceOptions{
 		Logger: logger, EnvDomain: cfg.HTTP.EnvDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
 		ClientCert: cert, AllowedOrigins: cfg.HTTP.AllowedOrigins, PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
+		CookieKey: gateway.DeriveCookieKey(seed),
 	}), nil
 }
 
@@ -189,15 +189,23 @@ type accessAuthorizer struct {
 	s *service.InstanceAccessService
 }
 
-func (a accessAuthorizer) Authorize(ctx context.Context, c gateway.Credentials, instanceID string) (gateway.Route, error) {
-	if c.AccessToken == "" {
-		return gateway.Route{}, errs.New(errs.CodeUnauthenticated, "platform credentials are required")
-	}
-	r, err := a.s.AuthorizeToken(ctx, c.AccessToken, instanceID)
+func toRoute(r service.InstanceRoute, err error) (gateway.Route, error) {
 	if err != nil {
 		return gateway.Route{}, err
 	}
-	return gateway.Route{InstanceID: r.InstanceID, NodeID: r.NodeID, UserID: r.UserID}, nil
+	return gateway.Route{InstanceID: r.InstanceID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID}, nil
+}
+
+func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string) (gateway.Route, error) {
+	return toRoute(a.s.AuthorizeToken(ctx, token, instanceID))
+}
+
+func (a accessAuthorizer) AuthorizeTicket(ctx context.Context, ticket, instanceID string) (gateway.Route, error) {
+	return toRoute(a.s.AuthorizeTicket(ctx, ticket, instanceID))
+}
+
+func (a accessAuthorizer) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (gateway.Route, error) {
+	return toRoute(a.s.AuthorizeSession(ctx, userID, sessionID, instanceID))
 }
 
 // serveHTTP 在 addr 上运行 h，返回停止函数（优雅关闭，受 timeout 约束）与错误通道。

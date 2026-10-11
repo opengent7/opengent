@@ -35,6 +35,8 @@ type Route struct {
 	InstanceID string
 	NodeID     string
 	UserID     string
+	// SessionID 是凭据所属的平台登录会话（写入 og_gw Cookie）。
+	SessionID string
 }
 
 // Credentials 是请求携带的平台层凭据。
@@ -47,9 +49,14 @@ type Credentials struct {
 	Session string
 }
 
-// Authorizer 校验平台层凭据与实例归属。
+// Authorizer 校验平台层凭据与实例归属（需求文档 §7.3）。
 type Authorizer interface {
-	Authorize(ctx context.Context, c Credentials, instanceID string) (Route, error)
+	// AuthorizeToken 校验 X-OpenGent-Authorization 中的平台 Access Token。
+	AuthorizeToken(ctx context.Context, token, instanceID string) (Route, error)
+	// AuthorizeTicket 兑换一次性票据（og_ticket），只能使用一次。
+	AuthorizeTicket(ctx context.Context, ticket, instanceID string) (Route, error)
+	// AuthorizeSession 校验 og_gw Cookie 中记录的登录会话仍然有效。
+	AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (Route, error)
 }
 
 // StreamOpener 打开到实例端口的数据流（tunnel.Hub）。
@@ -73,6 +80,10 @@ type InstanceOptions struct {
 	MaxWebSockets int
 	// Translator 本地化错误信息；为 nil 时使用默认文案。
 	Translator *i18n.Translator
+	// CookieKey 是 og_gw Cookie 的签名密钥（DeriveCookieKey）；为空时不签发也不接受 Cookie。
+	CookieKey []byte
+	// Now 返回当前时间，默认 time.Now（测试可替换）。
+	Now func() time.Time
 }
 
 type routeKey struct{}
@@ -88,7 +99,10 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 	if o.MaxWebSockets <= 0 {
 		o.MaxWebSockets = 20
 	}
-	p := &instanceProxy{o: o, ws: map[string]int{}}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	p := &instanceProxy{o: o, ws: map[string]int{}, cookies: cookieCodec{key: o.CookieKey}}
 	transport := &http.Transport{
 		DialTLSContext:        p.dial,
 		ForceAttemptHTTP2:     false,
@@ -110,11 +124,15 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 }
 
 type instanceProxy struct {
-	o     InstanceOptions
-	proxy *httputil.ReverseProxy
-	mu    sync.Mutex
-	ws    map[string]int
+	o       InstanceOptions
+	proxy   *httputil.ReverseProxy
+	cookies cookieCodec
+	mu      sync.Mutex
+	ws      map[string]int
 }
+
+// sessionPath 是 Gateway 在实例域名上的自有端点：用 Access Token 或一次性票据建立 og_gw Cookie，不转发。
+const sessionPath = "/_og/session"
 
 // instanceID 从 Host 中取出实例 ID：{instanceId}.{env_domain}。
 func (p *instanceProxy) instanceID(host string) string {
@@ -141,11 +159,11 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p.corsHeaders(w.Header(), origin)
 	creds := credentialsOf(r)
-	if creds == (Credentials{}) {
-		p.writeError(w, r, errs.New(errs.CodeUnauthenticated, "platform credentials are required"))
+	if r.URL.Path == sessionPath {
+		p.session(w, r, id, creds)
 		return
 	}
-	route, err := p.o.Authorizer.Authorize(r.Context(), creds, id)
+	route, err := p.authorize(w, r, id, creds)
 	if err != nil {
 		p.writeError(w, r, err)
 		return
@@ -160,6 +178,98 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer release()
 	}
 	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), routeKey{}, route)))
+}
+
+// authorize 按优先级校验平台层凭据（需求文档 §7.3、§7.7）：
+//  1. X-OpenGent-Authorization：任何请求；
+//  2. og_ticket：只用于 WebSocket 升级，兑换后失效；
+//  3. og_gw Cookie：必须绑定本实例；只有 Cookie 时，状态变更请求（非 GET / HEAD）只接受来自实例自身来源的请求
+//     （Origin 与实例地址完全一致，D-023），其他来源（包括其他实例）一律拒绝。剩余有效期不足一半时续期。
+func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id string, c Credentials) (Route, error) {
+	switch {
+	case c.AccessToken != "":
+		return p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id)
+	case c.Ticket != "" && isUpgrade(r):
+		return p.o.Authorizer.AuthorizeTicket(r.Context(), c.Ticket, id)
+	case c.Session != "" && len(p.o.CookieKey) > 0:
+		claims, err := p.cookies.decode(c.Session, p.o.Now())
+		if err != nil || claims.InstanceID != id {
+			return Route{}, errs.New(errs.CodeUnauthenticated, "invalid or expired gateway session")
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !p.sameOrigin(r) {
+			return Route{}, errs.New(errs.CodePermissionDenied,
+				"state-changing requests need X-OpenGent-Authorization or must come from the instance itself")
+		}
+		route, err := p.o.Authorizer.AuthorizeSession(r.Context(), claims.UserID, claims.SessionID, id)
+		if err != nil {
+			return Route{}, err
+		}
+		if time.Until(time.Unix(claims.Expires, 0)) < SessionTTL/2 {
+			p.setSessionCookie(w, route)
+		}
+		return route, nil
+	}
+	return Route{}, errs.New(errs.CodeUnauthenticated, "platform credentials are required")
+}
+
+// sameOrigin 报告请求是否来自实例自身的来源：Origin 与 {public_scheme}://{Host} 完全一致。
+func (p *instanceProxy) sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" || origin == "null" {
+		return false
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		return false
+	}
+	return strings.EqualFold(origin, p.o.PublicScheme+"://"+r.Host)
+}
+
+// session 处理 /_og/session：以 Access Token 或一次性票据建立 og_gw Cookie（host-only，绑定实例与登录会话），
+// 然后跳转到 return_to（站内路径）或返回 204。
+func (p *instanceProxy) session(w http.ResponseWriter, r *http.Request, id string, c Credentials) {
+	if r.Method != http.MethodGet || len(p.o.CookieKey) == 0 {
+		p.writeError(w, r, errs.NotFound("endpoint"))
+		return
+	}
+	var (
+		route Route
+		err   error
+	)
+	switch {
+	case c.AccessToken != "":
+		route, err = p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id)
+	case c.Ticket != "":
+		route, err = p.o.Authorizer.AuthorizeTicket(r.Context(), c.Ticket, id)
+	default:
+		err = errs.New(errs.CodeUnauthenticated, "a gateway ticket or access token is required")
+	}
+	if err != nil {
+		p.writeError(w, r, err)
+		return
+	}
+	p.setSessionCookie(w, route)
+	w.Header().Set("Cache-Control", "no-store")
+	if to := r.URL.Query().Get("return_to"); safeReturnTo(to) {
+		http.Redirect(w, r, to, http.StatusFound) //nolint:gosec // safeReturnTo 只放行站内路径
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (p *instanceProxy) setSessionCookie(w http.ResponseWriter, route Route) {
+	exp := p.o.Now().Add(SessionTTL)
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // HttpOnly、SameSite=None；Secure 只在公开协议为 http（本地开发）时关闭
+		Name: SessionCookie, Path: "/", HttpOnly: true, Secure: p.o.PublicScheme == "https",
+		SameSite: http.SameSiteNoneMode, MaxAge: int(SessionTTL / time.Second), Expires: exp,
+		Value: p.cookies.encode(sessionClaims{
+			InstanceID: route.InstanceID, UserID: route.UserID, SessionID: route.SessionID, Expires: exp.Unix(),
+		}),
+	})
+}
+
+// safeReturnTo 只接受站内路径，防止开放跳转。
+func safeReturnTo(to string) bool {
+	return strings.HasPrefix(to, "/") && !strings.HasPrefix(to, "//") && !strings.ContainsAny(to, "\\\r\n")
 }
 
 // credentialsOf 取出请求中的平台层凭据。

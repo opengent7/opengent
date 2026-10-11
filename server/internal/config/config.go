@@ -103,6 +103,10 @@ type HTTP struct {
 	PublicURL string `koanf:"public_url"`
 	// TrustedProxies 是可信反向代理（如 Gateway）的 IP 或 CIDR，逗号分隔；只采信它们给出的 X-Forwarded-For。
 	TrustedProxies []string `koanf:"trusted_proxies"`
+	// EnvDomain 与 EnvScheme 组成实例地址 {scheme}://{instanceId}.{env_domain}，由 :connect 返回给客户端
+	// （与 Gateway 的 http.env_domain 一致，需求文档 §7.7）。
+	EnvDomain string `koanf:"env_domain"`
+	EnvScheme string `koanf:"env_scheme"`
 }
 
 // Auth 是认证配置（需求文档 §6.2）。
@@ -180,6 +184,8 @@ var serverDefaults = map[string]any{
 	"auth.login_rate_limit":         20,
 	"auth.login_rate_window":        "1m",
 	"http.public_url":               "http://localhost:8080",
+	"http.env_domain":               "env.localhost",
+	"http.env_scheme":               "https",
 	"mail.from":                     "OpenGent <noreply@opengent.local>",
 	"tunnel.enroll_public_addr":     "localhost:8443",
 	"tunnel.hub_public_addr":        "localhost:8444",

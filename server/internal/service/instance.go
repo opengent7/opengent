@@ -17,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -31,11 +32,28 @@ type InstanceService struct {
 	audit *audit.Recorder
 	clock clock.Clock
 	queue *lifecycle.Queue
+	conn  ConnectOptions
+}
+
+// PairingIssuer 经实例内 Runtime Agent 签发一次性配对凭据（*lifecycle.Controller 满足）。
+type PairingIssuer interface {
+	IssuePairing(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Pairing, error)
+}
+
+// ConnectOptions 是 :connect 与 Gateway 票据所需的配置（任务 C3）。
+type ConnectOptions struct {
+	Pairing PairingIssuer
+	// EnvDomain 与 EnvScheme 组成实例地址 {scheme}://{instanceId}.{env_domain}。
+	EnvDomain string
+	EnvScheme string
 }
 
 // NewInstanceService 创建 InstanceService。
-func NewInstanceService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue) *InstanceService {
-	return &InstanceService{store: s, audit: rec, clock: c, queue: q}
+func NewInstanceService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue, conn ConnectOptions) *InstanceService {
+	if conn.EnvScheme == "" {
+		conn.EnvScheme = "https"
+	}
+	return &InstanceService{store: s, audit: rec, clock: c, queue: q, conn: conn}
 }
 
 // InstanceOp 是实例与本次操作。

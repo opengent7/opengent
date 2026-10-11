@@ -82,7 +82,9 @@ func gwRequest(t *testing.T, srv *httptest.Server, method, host, path string, he
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
-	resp, err := srv.Client().Do(req)
+	cl := *srv.Client()
+	cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := cl.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

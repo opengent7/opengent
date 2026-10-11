@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -39,39 +40,71 @@ type InstanceRoute struct {
 	TenantID   string
 	NodeID     string
 	UserID     string
+	// SessionID 是凭据所属的平台登录会话，用于 og_gw Cookie 绑定会话。
+	SessionID string
 }
 
 // AuthorizeToken 以平台 Access Token 授权对实例的访问。
 func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken, instanceID string) (InstanceRoute, error) {
-	userID, err := s.userFromToken(ctx, accessToken)
-	if err != nil {
-		return InstanceRoute{}, err
-	}
-	return s.route(ctx, userID, instanceID)
-}
-
-// userFromToken 校验 Access Token 与其登录会话，返回用户 ID。
-func (s *InstanceAccessService) userFromToken(ctx context.Context, accessToken string) (string, error) {
 	claims, err := s.tokens.Verify(accessToken)
 	if err != nil {
-		return "", errs.Wrap(errs.CodeUnauthenticated, "invalid access token", err)
+		return InstanceRoute{}, errs.Wrap(errs.CodeUnauthenticated, "invalid access token", err)
 	}
-	user, err := s.store.Queries().GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
-		FamilyID: claims.SessionID, UserID: claims.Subject, Now: ts(s.clock.Now()),
+	return s.AuthorizeSession(ctx, claims.Subject, claims.SessionID, instanceID)
+}
+
+// AuthorizeSession 以平台登录会话授权对实例的访问（og_gw Cookie 中记录的会话）：会话被吊销、用户被停用时立即失效。
+func (s *InstanceAccessService) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (InstanceRoute, error) {
+	if err := s.checkSession(ctx, userID, sessionID); err != nil {
+		return InstanceRoute{}, err
+	}
+	r, err := s.route(ctx, userID, instanceID)
+	r.SessionID = sessionID
+	return r, err
+}
+
+// AuthorizeTicket 兑换一次性票据（og_ticket）：原子地标记为已使用；票据只对签发时的实例有效。
+func (s *InstanceAccessService) AuthorizeTicket(ctx context.Context, ticket, instanceID string) (InstanceRoute, error) {
+	invalid := errs.New(errs.CodeUnauthenticated, "invalid or expired gateway ticket")
+	if !strings.HasPrefix(ticket, GatewayTicketPrefix) || len(ticket) > 128 {
+		return InstanceRoute{}, invalid
+	}
+	var t sqlc.ConsumeGatewayTicketRow
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		t, err = q.ConsumeGatewayTicket(ctx, sqlc.ConsumeGatewayTicketParams{TokenHash: auth.HashToken(ticket), Now: ts(s.clock.Now())})
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", errInvalidSession
+		return InstanceRoute{}, invalid
 	}
 	if err != nil {
-		return "", fmt.Errorf("load session %s: %w", claims.SessionID, err)
+		return InstanceRoute{}, fmt.Errorf("consume gateway ticket: %w", err)
+	}
+	if t.InstanceID != instanceID {
+		return InstanceRoute{}, invalid
+	}
+	return s.AuthorizeSession(ctx, t.UserID, t.SessionID, instanceID)
+}
+
+// checkSession 校验登录会话仍有效、用户未停用且已修改初始密码。
+func (s *InstanceAccessService) checkSession(ctx context.Context, userID, sessionID string) error {
+	user, err := s.store.Queries().GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
+		FamilyID: sessionID, UserID: userID, Now: ts(s.clock.Now()),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errInvalidSession
+	}
+	if err != nil {
+		return fmt.Errorf("load session %s: %w", sessionID, err)
 	}
 	if user.Status != "active" {
-		return "", errAccountDisabled
+		return errAccountDisabled
 	}
 	if user.MustChangePassword {
-		return "", errs.New(errs.CodePasswordChangeRequired, "the initial password must be changed first")
+		return errs.New(errs.CodePasswordChangeRequired, "the initial password must be changed first")
 	}
-	return user.ID, nil
+	return nil
 }
 
 // route 校验 userID 能否访问实例并返回路由。不是所有者时与实例不存在一样返回 NOT_FOUND。

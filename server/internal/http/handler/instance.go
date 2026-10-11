@@ -17,6 +17,28 @@ type InstanceService interface {
 	GetOperation(ctx context.Context, operationID string) (sqlc.Operation, error)
 	Create(ctx context.Context, in service.CreateInstanceInput) (*service.InstanceOp, error)
 	Act(ctx context.Context, instanceID string, action domain.InstanceAction, opts service.ActionOptions) (*service.InstanceOp, error)
+	Connect(ctx context.Context, instanceID string) (*service.ConnectResult, error)
+	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
+}
+
+// ConnectInstance 签发配对凭据（只有所有者）。
+func (a *API) ConnectInstance(ctx context.Context, req gen.ConnectInstanceRequestObject) (gen.ConnectInstanceResponseObject, error) {
+	out, err := a.Instances.Connect(ctx, req.Instance)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ConnectInstance200JSONResponse{
+		EnvironmentUrl: out.EnvironmentURL, PairingUrl: out.PairingURL, PairingCredential: out.Credential, ExpiresAt: out.ExpiresAt,
+	}, nil
+}
+
+// CreateGatewayTicket 签发 Gateway 一次性票据（只有所有者）。
+func (a *API) CreateGatewayTicket(ctx context.Context, req gen.CreateGatewayTicketRequestObject) (gen.CreateGatewayTicketResponseObject, error) {
+	out, err := a.Instances.IssueGatewayTicket(ctx, req.Instance)
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateGatewayTicket201JSONResponse{Ticket: out.Ticket, ExpiresAt: out.ExpiresAt.UTC()}, nil
 }
 
 // ListInstanceClasses 返回实例规格。

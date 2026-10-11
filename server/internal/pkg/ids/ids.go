@@ -42,13 +42,15 @@ const (
 	RegistrationToken Kind = "rgt"
 	// ModelProvider 是模型供应商。
 	ModelProvider Kind = "mdp"
+	// GatewayTicket 是 Gateway 一次性票据（记录 ID，票据本身是不透明令牌）。
+	GatewayTicket Kind = "gtk"
 )
 
 var prefixes = map[Kind]bool{
 	Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
 	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
-	AgentVersion: true, RuntimeVersion: true, SSOProvider: true, RegistrationToken: true, ModelProvider: true,
+	AgentVersion: true, RuntimeVersion: true, SSOProvider: true, RegistrationToken: true, ModelProvider: true, GatewayTicket: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

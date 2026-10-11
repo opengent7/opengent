@@ -2990,6 +2990,72 @@ paths:
         "422":
           $ref: "#/components/responses/Error"
 
+  /instances/{instance}:connect:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    post:
+      operationId: connectInstance
+      tags: [instances]
+      summary: 连接实例
+      description: |
+        只有实例所有者可以调用（管理员调用他人实例返回 `PERMISSION_DENIED`，需求文档 §3.2）。经实例内 Runtime Agent
+        签发一次性配对凭据（12 项成员权限），返回实例地址与 T3 的配对链接；客户端经 Gateway 向 T3 兑换会话。
+        配对凭据只出现在响应中，不写日志与审计。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`（启动中，稍后重试）、`INSTANCE_STOPPED`、
+        `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例未能签发凭据）。
+      responses:
+        "200":
+          description: 配对信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectResponse"
+              example:
+                environment_url: https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com
+                pairing_url: https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com/pair#token=PAIRING
+                pairing_credential: PAIRING
+                expires_at: "2026-10-11T08:05:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}/gateway-tickets:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    post:
+      operationId: createGatewayTicket
+      tags: [instances]
+      summary: 签发 Gateway 一次性票据
+      description: |
+        只有实例所有者可以调用。票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
+        （查询参数 `og_ticket`）或建立 `og_gw` Cookie（`GET https://{instance}.{env_domain}/_og/session?og_ticket=…`）。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
+      responses:
+        "201":
+          description: 票据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GatewayTicket"
+              example:
+                ticket: ogt_9mT2yQ
+                expires_at: "2026-10-11T08:01:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /operations/{operation}:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -4563,3 +4629,28 @@ components:
           maxItems: 50
           items:
             $ref: "#/components/schemas/ProviderModel"
+    ConnectResponse:
+      type: object
+      required: [environment_url, pairing_url, pairing_credential, expires_at]
+      properties:
+        environment_url:
+          type: string
+          description: 实例地址 `{scheme}://{instanceId}.{env_domain}`
+        pairing_url:
+          type: string
+          description: T3 的配对链接（凭据在 URL 片段中，不会发送到服务器日志）
+        pairing_credential:
+          type: string
+          description: 一次性配对凭据，兑换后失效
+        expires_at:
+          type: string
+          description: 配对凭据的过期时间（T3 返回的原值）
+    GatewayTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket:
+          type: string
+        expires_at:
+          type: string
+          format: date-time

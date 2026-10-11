@@ -163,6 +163,18 @@ type ExecutionTarget struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type GatewayTicket struct {
+	ID         string
+	TenantID   string
+	InstanceID string
+	UserID     string
+	SessionID  string
+	TokenHash  string
+	ExpiresAt  pgtype.Timestamptz
+	UsedAt     pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+}
+
 type Membership struct {
 	TenantID     string
 	UserID       string

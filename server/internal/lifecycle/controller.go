@@ -698,3 +698,13 @@ func timePtr(t pgtype.Timestamptz) *time.Time {
 	}
 	return &t.Time
 }
+
+// IssuePairing 经实例内 Runtime Agent 签发一次性配对凭据（:connect，需求文档 §7.3）。凭据不写日志。
+func (c *Controller) IssuePairing(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Pairing, error) {
+	if !inst.NodeID.Valid {
+		return runtimeagent.Pairing{}, errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return c.agent(inst).IssuePairing(ctx)
+}
