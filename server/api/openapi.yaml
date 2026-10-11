@@ -38,6 +38,8 @@ tags:
     description: Runtime 版本
   - name: instances
     description: 实例与异步操作
+  - name: model-providers
+    description: 模型供应商
 paths:
   /healthz:
     get:
@@ -3024,6 +3026,176 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /model-providers:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listModelProviders
+      tags: [model-providers]
+      summary: 模型供应商列表
+      description: 租户管理员。API Key 只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+      responses:
+        "200":
+          description: 供应商
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelProviderList"
+              example:
+                items:
+                  - id: mdp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    type: anthropic
+                    name: 内部网关
+                    base_url: https://llm.example.com/anthropic
+                    models: [{slug: glm-5.3-flash, name: GLM Flash}]
+                    api_key_last4: x9Qz
+                    created_at: "2026-10-11T08:00:00Z"
+                    updated_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createModelProvider
+      tags: [model-providers]
+      summary: 新建模型供应商
+      description: |
+        租户管理员。`anthropic` 类型供 Claude Code 使用，`openai` 类型（Responses API）供 Codex 使用；每种类型最多一个，
+        对租户内全部项目可用。API Key 信封加密保存，只写不读。实例在启动时获得供应商配置，修改后需重启实例生效。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateModelProviderRequest"
+            example:
+              type: anthropic
+              name: 内部网关
+              base_url: https://llm.example.com/anthropic
+              api_key: sk-example
+              models: [{slug: glm-5.3-flash, name: GLM Flash}]
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelProvider"
+              example:
+                id: mdp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                type: anthropic
+                name: 内部网关
+                base_url: https://llm.example.com/anthropic
+                models: [{slug: glm-5.3-flash, name: GLM Flash}]
+                api_key_last4: mple
+                created_at: "2026-10-11T08:00:00Z"
+                updated_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /model-providers/{provider}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: provider
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mdp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getModelProvider
+      tags: [model-providers]
+      summary: 模型供应商详情
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 供应商
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelProvider"
+              example:
+                id: mdp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                type: openai
+                name: OpenAI 兼容
+                base_url: https://llm.example.com/v1
+                models: [{slug: gpt-6-luna}]
+                api_key_last4: x9Qz
+                created_at: "2026-10-11T08:00:00Z"
+                updated_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateModelProvider
+      tags: [model-providers]
+      summary: 修改模型供应商
+      description: 租户管理员。省略的字段不修改；`api_key` 只能替换，不能读取。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateModelProviderRequest"
+            example:
+              api_key: sk-rotated
+      responses:
+        "200":
+          description: 供应商
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelProvider"
+              example:
+                id: mdp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                type: openai
+                name: OpenAI 兼容
+                base_url: https://llm.example.com/v1
+                models: [{slug: gpt-6-luna}]
+                api_key_last4: ated
+                created_at: "2026-10-11T08:00:00Z"
+                updated_at: "2026-10-11T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteModelProvider
+      tags: [model-providers]
+      summary: 删除模型供应商
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -4305,3 +4477,89 @@ components:
           $ref: "#/components/schemas/Instance"
         operation:
           $ref: "#/components/schemas/Operation"
+    ProviderModel:
+      type: object
+      required: [slug]
+      properties:
+        slug:
+          type: string
+          maxLength: 128
+          description: 模型 ID；列表中的第一个为默认模型
+        name:
+          type: string
+          maxLength: 128
+          description: 显示名
+    ModelProvider:
+      type: object
+      required: [id, type, name, base_url, models, api_key_last4, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [anthropic, openai]
+        name:
+          type: string
+        base_url:
+          type: string
+          description: 为空表示官方地址
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderModel"
+        api_key_last4:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ModelProviderList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelProvider"
+    CreateModelProviderRequest:
+      type: object
+      required: [type, name, api_key, models]
+      properties:
+        type:
+          type: string
+          enum: [anthropic, openai]
+        name:
+          type: string
+          maxLength: 100
+        base_url:
+          type: string
+          maxLength: 512
+        api_key:
+          type: string
+          maxLength: 4096
+        models:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/ProviderModel"
+    UpdateModelProviderRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        base_url:
+          type: string
+          maxLength: 512
+        api_key:
+          type: string
+          maxLength: 4096
+        models:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/ProviderModel"

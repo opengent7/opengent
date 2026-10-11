@@ -120,12 +120,13 @@ func (b *Box) Open(ciphertext []byte, purpose string) ([]byte, error) {
 	return plain, nil
 }
 
-// Last4 返回用于展示的末 4 位（不足 4 位时返回空串，避免泄露短密钥）。
+// Last4 返回用于展示的末 4 位（不足 8 个字符时返回空串，避免泄露短密钥）。
 func Last4(s string) string {
-	if len(s) < 8 {
+	runes := []rune(s)
+	if len(runes) < 8 {
 		return ""
 	}
-	return s[len(s)-4:]
+	return string(runes[len(runes)-4:])
 }
 
 func newAEAD(key []byte) (cipher.AEAD, error) {

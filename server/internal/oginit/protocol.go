@@ -39,11 +39,13 @@ type Request struct {
 	Files []File            `json:"files,omitempty"`
 }
 
-// File 是写入 agent 家目录的文件；Path 是相对家目录的路径。
+// File 描述对 agent 家目录文件的写入、JSON 合并或删除；Path 是相对家目录的路径。
 type File struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
-	Mode    uint32 `json:"mode,omitempty"`
+	Path      string `json:"path"`
+	Content   string `json:"content"`
+	Mode      uint32 `json:"mode,omitempty"`
+	Delete    bool   `json:"delete,omitempty"`
+	MergeJSON bool   `json:"merge_json,omitempty"`
 }
 
 // Response 是 init.sock 上的响应（一行 JSON）。
@@ -105,6 +107,12 @@ func ValidateFiles(files []File) error {
 		}
 		if len(f.Content) > 1<<20 {
 			return fmt.Errorf("file %q is too large", f.Path)
+		}
+		if f.Delete && f.MergeJSON {
+			return fmt.Errorf("file %q cannot be deleted and merged", f.Path)
+		}
+		if f.Delete && f.Content != "" {
+			return fmt.Errorf("file %q delete request cannot include content", f.Path)
 		}
 		if f.Mode&^0o777 != 0 {
 			return fmt.Errorf("file %q has an invalid mode", f.Path)

@@ -31,6 +31,7 @@ type Querier interface {
 	CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error)
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (TenantInvitation, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
+	CreateModelProvider(ctx context.Context, arg CreateModelProviderParams) (ModelProvider, error)
 	// 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
 	CreateNotification(ctx context.Context, arg CreateNotificationParams) error
 	CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginStateParams) error
@@ -43,6 +44,7 @@ type Querier interface {
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteExpiredOIDCLoginStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
+	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
 	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
 	DeleteTargetAssignments(ctx context.Context, arg DeleteTargetAssignmentsParams) error
@@ -64,6 +66,7 @@ type Querier interface {
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
+	GetModelProvider(ctx context.Context, arg GetModelProviderParams) (ModelProvider, error)
 	// 平台作用域内调用（隧道连接只知道节点 ID）。
 	GetNodeByID(ctx context.Context, id string) (TargetNode, error)
 	GetOperation(ctx context.Context, arg GetOperationParams) (Operation, error)
@@ -101,6 +104,8 @@ type Querier interface {
 	ListInstancesToStop(ctx context.Context, arg ListInstancesToStopParams) ([]AgentInstance, error)
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
+	// 模型供应商（M1a 任务 B6）。
+	ListModelProviders(ctx context.Context, tenantID string) ([]ModelProvider, error)
 	ListNodesForTargets(ctx context.Context, arg ListNodesForTargetsParams) ([]TargetNode, error)
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
 	ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]TenantInvitation, error)
@@ -166,6 +171,7 @@ type Querier interface {
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)
 	UpdateInstanceState(ctx context.Context, arg UpdateInstanceStateParams) (AgentInstance, error)
 	UpdateMembership(ctx context.Context, arg UpdateMembershipParams) error
+	UpdateModelProvider(ctx context.Context, arg UpdateModelProviderParams) (ModelProvider, error)
 	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error)
 	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error)
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)

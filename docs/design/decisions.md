@@ -6,6 +6,17 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-022 模型供应商：租户级每种类型一条，控制面下发与 Agent 无关的条目，Runtime Agent 适配层生成各 Agent 的配置（2026-10-11，有效）
+
+- 背景：B6 要让实例中的 Claude Code 与 Codex 使用租户配置的模型供应商，并让 T3 的模型选择器只列出供应商提供的模型（PRD §6.5、R7）。各 Agent 的配置方式不同：Claude Code 读 `ANTHROPIC_*` 环境变量，Codex 读 `~/.codex/config.toml` 中的 provider 定义与 `env_key`，T3 读 `settings.json` 的 `providerInstances.<driver>.config.customModels`。
+- 决策：
+  1. `model_providers` 为租户级，每种类型（`anthropic` 供 Claude Code、`openai` 供 Codex）最多一条，对租户内全部项目可用；API Key 用 D-018 的信封加密，用途绑定租户与供应商 ID，接口只返回末 4 位。按项目限定与三作用域密钥在 M1b。
+  2. 控制器在配置阶段向 Runtime Agent 下发与 Agent 无关的 `model_providers`（类型、Base URL、明文 Key、模型列表），同一操作的重试复用同一份配置，每次实际下发写一条 `useModelProviderKeys` 审计。
+  3. Runtime Agent 的适配层（`internal/runtimeagent/adapter/<agent>`，AGENTS.md §3.2）生成环境变量与配置文件：密钥只进入 T3 进程环境，写入家目录的文件只引用环境变量名；`settings.json` 只合并平台托管的 `providerInstances` 字段，保留 T3 的其他设置；删除或替换供应商后，旧的托管配置会被清理。
+  4. 修改供应商对运行中的实例在下次启动时生效（PRD §6.5：P0 要求重启）。
+- 放弃：控制面直接生成各 Agent 的配置文件（Agent 格式差异会进入控制面）；把 Key 写入 `config.toml` 或 `settings.json`（违反"密钥不写入持久卷"）。
+- 影响：平台模式下隐藏 T3 内置的官方模型属于私有镜像改造（C 系列，M3）；当前模型选择器同时显示官方模型与供应商模型。
+
 ## D-021 实例生命周期：operations 记录 + River 任务轮询推进；控制面经 Gateway 的 NodeControlService 访问节点（2026-10-11，有效）
 
 - 背景：B5 需要把 API 的生命周期请求异步执行（PRD §6.4），并向节点下发指令、访问实例内 Runtime Agent。Tunnel Hub 在 Gateway 中（D-019），控制面不直接持有节点连接；节点的执行结果经 Hub 到达 Gateway 进程中的 NodeService。

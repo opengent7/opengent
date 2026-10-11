@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -89,8 +90,17 @@ type Options struct {
 
 // Controller 推进实例操作。
 type Controller struct {
-	o     Options
-	queue *Queue
+	o          Options
+	queue      *Queue
+	configMu   sync.Mutex
+	configByOp map[string]*configEntry
+}
+
+type configEntry struct {
+	ready chan struct{}
+	cfg   runtimeagent.ConfigRequest
+	err   error
+	timer *time.Timer
 }
 
 // NewController 创建控制器；队列在 NewQueue 中关联。
@@ -118,7 +128,61 @@ func NewController(o Options) *Controller {
 			return runtimeagent.ConfigRequest{Env: map[string]string{}}, nil
 		}
 	}
-	return &Controller{o: o}
+	return &Controller{o: o, configByOp: make(map[string]*configEntry)}
+}
+
+// configFor returns one configuration snapshot for the configure phase. The
+// snapshot stays in memory only so retries do not decrypt keys or repeat the
+// useModelProviderKeys audit entry.
+func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+	c.configMu.Lock()
+	if c.configByOp == nil {
+		c.configByOp = make(map[string]*configEntry)
+	}
+	if entry, ok := c.configByOp[opID]; ok {
+		c.configMu.Unlock()
+		select {
+		case <-entry.ready:
+			return entry.cfg, entry.err
+		case <-ctx.Done():
+			return runtimeagent.ConfigRequest{}, ctx.Err()
+		}
+	}
+	entry := &configEntry{ready: make(chan struct{})}
+	c.configByOp[opID] = entry
+	c.configMu.Unlock()
+
+	cfg, err := c.o.Config(ctx, inst)
+	c.configMu.Lock()
+	entry.cfg, entry.err = cfg, err
+	close(entry.ready)
+	if c.configByOp[opID] == entry {
+		if err != nil {
+			delete(c.configByOp, opID)
+		} else {
+			// shortcut: this process-local snapshot is rebuilt after restart; never persist keys.
+			entry.timer = time.AfterFunc(c.o.ReadyTimeout, func() {
+				c.configMu.Lock()
+				if c.configByOp[opID] == entry {
+					delete(c.configByOp, opID)
+				}
+				c.configMu.Unlock()
+			})
+		}
+	}
+	c.configMu.Unlock()
+	return cfg, err
+}
+
+func (c *Controller) clearConfig(opID string) {
+	c.configMu.Lock()
+	if entry, ok := c.configByOp[opID]; ok {
+		delete(c.configByOp, opID)
+		if entry.timer != nil {
+			entry.timer.Stop()
+		}
+	}
+	c.configMu.Unlock()
 }
 
 // next 是一步执行后的去向：结束、等待一段时间后再推进，或立即进入下一步。
@@ -174,6 +238,7 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
+		c.clearConfig(operationID)
 		c.o.Logger.WarnContext(ctx, "operation not found", "operation_id", operationID)
 		return finished, nil
 	}
@@ -181,10 +246,14 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 		return next{}, fmt.Errorf("load operation %s: %w", operationID, err)
 	}
 	if op.Status == OpStatusSucceeded || op.Status == OpStatusFailed {
+		c.clearConfig(op.ID)
 		return finished, nil
 	}
 	if gone {
 		return c.finishOp(ctx, op, OpStatusFailed, ReasonInstanceNotFound, "the instance no longer exists")
+	}
+	if op.Phase != phaseConfigure {
+		c.clearConfig(op.ID)
 	}
 	switch op.Phase {
 	case "":
@@ -443,7 +512,7 @@ func (c *Controller) agent(inst sqlc.AgentInstance) *runtimeagent.Client {
 // configure 向 Runtime Agent 下发配置并启动 T3 Runtime。容器刚启动时 Runtime Agent 可能尚未监听，失败后重试，
 // 直到超过就绪时限。
 func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	cfg, err := c.o.Config(ctx, inst)
+	cfg, err := c.configFor(ctx, op.ID, inst)
 	if err != nil {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not build the instance configuration")
 	}
@@ -456,7 +525,11 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		c.o.Logger.DebugContext(ctx, "runtime agent not reachable yet", "instance_id", inst.ID, "error", err)
 		return waitFor(2 * c.o.PollInterval), nil
 	}
-	return c.setPhase(ctx, op, phaseAwaitReady, 0)
+	next, err := c.setPhase(ctx, op, phaseAwaitReady, 0)
+	if err == nil {
+		c.clearConfig(op.ID)
+	}
+	return next, err
 }
 
 func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -540,6 +613,7 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 // fail 使操作失败，并按操作类型更新实例：创建、启动、停止失败时实例转 Failed 并记录原因；
 // 删除时释放计算资源失败，实例保持 DeletePending，到期清除时再次删除。
 func (c *Controller) fail(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, code, msg string) (next, error) {
+	c.clearConfig(op.ID)
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -566,6 +640,7 @@ func (c *Controller) fail(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 }
 
 func (c *Controller) finishOp(ctx context.Context, op sqlc.Operation, status, code, msg string) (next, error) {
+	c.clearConfig(op.ID)
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
 			TenantID: op.TenantID, ID: op.ID, Status: status, ErrorCode: code, ErrorMessage: msg,

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
 // Config 是 Runtime Agent 的配置。
@@ -174,10 +175,13 @@ func isPlatformClient(cs *tls.ConnectionState) bool {
 	return false
 }
 
-// ConfigRequest 是平台下发的期望配置（PUT /v1/config）。env 中可含模型 API Key，只经 og-init 进入 T3 进程环境。
+// ConfigRequest 是平台下发的期望配置（PUT /v1/config）。env 与模型供应商中可含 API Key，只经 og-init 进入
+// T3 进程环境，不写入文件。
 type ConfigRequest struct {
 	Env   map[string]string `json:"env"`
 	Files []oginit.File     `json:"files"`
+	// ModelProviders 由适配层转换为各 Agent 的环境变量、配置文件与 T3 模型列表（任务 B6）。
+	ModelProviders []adapter.ModelProvider `json:"model_providers,omitempty"`
 }
 
 func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
@@ -186,12 +190,17 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid config"})
 		return
 	}
-	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: req.Env, Files: req.Files}); err != nil {
+	env, files, err := Expand(req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: env, Files: files}); err != nil {
 		a.cfg.Logger.Warn("apply config", "error", err)
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
-	a.cfg.Logger.Info("config applied", "env_keys", len(req.Env), "files", len(req.Files))
+	a.cfg.Logger.Info("config applied", "env_keys", len(env), "files", len(files), "model_providers", len(req.ModelProviders))
 	w.WriteHeader(http.StatusNoContent)
 }
 

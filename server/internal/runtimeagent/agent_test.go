@@ -181,8 +181,15 @@ func TestControlAPI(t *testing.T) {
 	h.init.mu.Lock()
 	last := h.init.reqs[len(h.init.reqs)-1]
 	h.init.mu.Unlock()
-	if last.Op != oginit.OpStartRuntime || last.Env["OPENAI_API_KEY"] != "sk-test" || len(last.Files) != 1 {
+	if last.Op != oginit.OpStartRuntime || last.Env["OPENAI_API_KEY"] != "sk-test" {
 		t.Fatalf("config must be passed to og-init: %+v", last)
+	}
+	files := make(map[string]oginit.File, len(last.Files))
+	for _, f := range last.Files {
+		files[f.Path] = f
+	}
+	if files[".codex/config.toml"].Content != "x" || files[T3SettingsPath].Path == "" || !files[T3SettingsPath].MergeJSON {
+		t.Fatalf("config files must preserve explicit files and merge settings: %+v", last.Files)
 	}
 	getJSON(t, node, base+"/v1/status", &st)
 	if !st.Ready || !st.RuntimeRunning || st.Version != "test" {

@@ -1,0 +1,104 @@
+package handler
+
+import (
+	"context"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/service"
+)
+
+// ModelProviderService 是模型供应商接口依赖的用例。
+type ModelProviderService interface {
+	List(ctx context.Context) ([]*service.ModelProvider, error)
+	Get(ctx context.Context, id string) (*service.ModelProvider, error)
+	Create(ctx context.Context, in service.ModelProviderInput) (*service.ModelProvider, error)
+	Update(ctx context.Context, id string, in service.ModelProviderInput) (*service.ModelProvider, error)
+	Delete(ctx context.Context, id string) error
+}
+
+// ListModelProviders 返回模型供应商。
+func (a *API) ListModelProviders(ctx context.Context, _ gen.ListModelProvidersRequestObject) (gen.ListModelProvidersResponseObject, error) {
+	ps, err := a.ModelProviders.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.ListModelProviders200JSONResponse{Items: make([]gen.ModelProvider, 0, len(ps))}
+	for _, p := range ps {
+		resp.Items = append(resp.Items, modelProviderDTO(p))
+	}
+	return resp, nil
+}
+
+// CreateModelProvider 新建模型供应商。
+func (a *API) CreateModelProvider(ctx context.Context, req gen.CreateModelProviderRequestObject) (gen.CreateModelProviderResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	p, err := a.ModelProviders.Create(ctx, service.ModelProviderInput{
+		Type: string(b.Type), Name: &b.Name, BaseURL: b.BaseUrl, APIKey: &b.ApiKey, Models: providerModels(b.Models),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateModelProvider201JSONResponse(modelProviderDTO(p)), nil
+}
+
+// GetModelProvider 返回模型供应商。
+func (a *API) GetModelProvider(ctx context.Context, req gen.GetModelProviderRequestObject) (gen.GetModelProviderResponseObject, error) {
+	p, err := a.ModelProviders.Get(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelProvider200JSONResponse(modelProviderDTO(p)), nil
+}
+
+// UpdateModelProvider 修改模型供应商。
+func (a *API) UpdateModelProvider(ctx context.Context, req gen.UpdateModelProviderRequestObject) (gen.UpdateModelProviderResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	in := service.ModelProviderInput{Name: b.Name, BaseURL: b.BaseUrl, APIKey: b.ApiKey}
+	if b.Models != nil {
+		in.Models = providerModels(*b.Models)
+	}
+	p, err := a.ModelProviders.Update(ctx, req.Provider, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateModelProvider200JSONResponse(modelProviderDTO(p)), nil
+}
+
+// DeleteModelProvider 删除模型供应商。
+func (a *API) DeleteModelProvider(ctx context.Context, req gen.DeleteModelProviderRequestObject) (gen.DeleteModelProviderResponseObject, error) {
+	if err := a.ModelProviders.Delete(ctx, req.Provider); err != nil {
+		return nil, err
+	}
+	return gen.DeleteModelProvider204Response{}, nil
+}
+
+func providerModels(in []gen.ProviderModel) []domain.ProviderModel {
+	out := make([]domain.ProviderModel, 0, len(in))
+	for _, m := range in {
+		out = append(out, domain.ProviderModel{Slug: m.Slug, Name: deref(m.Name)})
+	}
+	return out
+}
+
+func modelProviderDTO(p *service.ModelProvider) gen.ModelProvider {
+	models := make([]gen.ProviderModel, 0, len(p.Models))
+	for _, m := range p.Models {
+		gm := gen.ProviderModel{Slug: m.Slug}
+		if m.Name != "" {
+			name := m.Name
+			gm.Name = &name
+		}
+		models = append(models, gm)
+	}
+	return gen.ModelProvider{
+		Id: p.ID, Type: gen.ModelProviderType(p.Type), Name: p.Name, BaseUrl: p.BaseUrl, Models: models,
+		ApiKeyLast4: p.ApiKeyLast4, CreatedAt: p.CreatedAt.Time.UTC(), UpdatedAt: p.UpdatedAt.Time.UTC(),
+	}
+}

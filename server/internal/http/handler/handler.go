@@ -128,6 +128,8 @@ type API struct {
 	SSO           SSOService
 	Targets       TargetService
 	Instances     InstanceService
+	// ModelProviders 是模型供应商。
+	ModelProviders ModelProviderService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。
 	PublicURL string
 	// Clock 用于计算令牌剩余有效期。

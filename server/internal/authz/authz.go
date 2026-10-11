@@ -61,6 +61,10 @@ const (
 	TargetManage TenantAction = "target.manage"
 	// TargetListAll 表示能看到租户内全部机器；没有该权限时只能看到所属项目可用的机器。
 	TargetListAll TenantAction = "target.list_all"
+	// InstanceListAll 表示能看到租户内全部实例；没有该权限时只能看到自己的实例与所管理项目中的实例。
+	InstanceListAll TenantAction = "instance.list_all"
+	// ModelProviderManage 是维护模型供应商与其 API Key（需求文档 §10.2.9）。
+	ModelProviderManage TenantAction = "model_provider.manage"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -79,6 +83,9 @@ var tenantRules = map[TenantAction]map[string]bool{
 	SSOManage:      {TenantAdmin: true},
 	TargetManage:   {TenantAdmin: true},
 	TargetListAll:  {TenantAdmin: true},
+
+	InstanceListAll:     {TenantAdmin: true},
+	ModelProviderManage: {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。

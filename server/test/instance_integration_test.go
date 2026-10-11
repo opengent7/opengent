@@ -46,6 +46,7 @@ func startLifecyclePlatform(t *testing.T) *lifecyclePlatform {
 	}
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Tunnel.ControlAddr = controlLis.Addr().String()
+		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		cfg.Lifecycle.StopGrace = 2 * time.Second
 		cfg.Lifecycle.ReadyTimeout = 30 * time.Second
 		cfg.Lifecycle.EnsureTimeout = 30 * time.Second
@@ -99,6 +100,7 @@ func fakeDigestImage() string {
 type fakeNode struct {
 	agent      *tunnel.Agent
 	runtime    string
+	rt         *fakeRuntime
 	failEnsure atomic.Bool
 	mu         sync.Mutex
 	state      map[string]string
@@ -151,9 +153,23 @@ func (f *fakeNode) count(m map[string]int, id string) int {
 }
 
 // startFakeRuntimeAgent 模拟实例内 Runtime Agent 的控制 API：只接受平台 CA 签发的客户端证书。
-func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *atomic.Int32) {
+// fakeRuntime 记录下发的配置。
+type fakeRuntime struct {
+	configs atomic.Int32
+	mu      sync.Mutex
+	last    runtimeagent.ConfigRequest
+}
+
+func (r *fakeRuntime) lastConfig() runtimeagent.ConfigRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.last
+}
+
+func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime) {
 	t.Helper()
-	var configs atomic.Int32
+	rt := &fakeRuntime{}
+	configs := &rt.configs
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /v1/config", func(w http.ResponseWriter, r *http.Request) {
 		var req runtimeagent.ConfigRequest
@@ -161,6 +177,9 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *atomic.Int3
 			http.Error(w, "bad config", http.StatusBadRequest)
 			return
 		}
+		rt.mu.Lock()
+		rt.last = req
+		rt.mu.Unlock()
 		configs.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -171,7 +190,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *atomic.Int3
 	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: np.built.CA.Pool()}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return srv.Listener.Addr().String(), &configs
+	return srv.Listener.Addr().String(), rt
 }
 
 // runFakeNode 注册并运行一个模拟节点（8 核 16 GiB）。
@@ -217,7 +236,7 @@ func (lp *lifecyclePlatform) setupFakeNode(t *testing.T) (*fakeNode, string, str
 	target := lp.c.do(http.MethodPost, "/targets", map[string]any{"name": "docker-" + ids.New(ids.Target)[4:12], "type": "docker"}, bearer(lp.w.adminA), h).str("id")
 	token := lp.c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(lp.w.adminA), h).str("token")
 	f := &fakeNode{}
-	f.runtime, _ = startFakeRuntimeAgent(t, lp.nodePlatform)
+	f.runtime, f.rt = startFakeRuntimeAgent(t, lp.nodePlatform)
 	nodeID := lp.runFakeNode(token, f)
 	eventually(t, "node ready", func() bool {
 		items, _ := lp.c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(lp.w.adminA), h).body["items"].([]any)

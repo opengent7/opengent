@@ -89,7 +89,7 @@ func (s *InstanceService) List(ctx context.Context, scope, projectID string, pag
 	case "", "mine":
 		arg.OwnerID = text(p.UserID)
 	case "tenant":
-		if authz.CanTenant(p, authz.TargetListAll) != nil { // 不是租户管理员：自己的实例与所管理项目中的实例
+		if authz.CanTenant(p, authz.InstanceListAll) != nil { // 自己的实例与所管理项目中的实例
 			arg.AdminUserID = text(p.UserID)
 		}
 	default:

@@ -203,7 +203,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		install.CAFingerprint = tunnel.CertificateFingerprint(ca.Certificate())
 	}
 	nodes := service.NewNodeService(db, rec, clk, logger)
-	lc, err := buildLifecycle(cfg, db, ca, rec, logger)
+	providers := service.NewModelProviderService(db, rec, box)
+	lc, err := buildLifecycle(cfg, db, ca, rec, providers.InstanceConfig, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -219,6 +220,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		PublicURL: cfg.HTTP.PublicURL,
 		Targets:   service.NewTargetService(db, rec, clk, install),
 		Instances: service.NewInstanceService(db, rec, clk, lc.Queue),
+
+		ModelProviders: providers,
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
 		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec), Translator: tr,
@@ -242,9 +245,11 @@ type Lifecycle struct {
 
 // buildLifecycle 组装生命周期控制器。控制面以平台组件证书访问 Gateway 的 NodeControlService 与实例内的
 // Runtime Agent；未配置 tunnel.control_addr 或平台 CA 时，实例操作会因节点不可达而失败。
-func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, logger *slog.Logger) (*Lifecycle, error) {
+func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, config lifecycle.ConfigSource,
+	logger *slog.Logger,
+) (*Lifecycle, error) {
 	opts := lifecycle.Options{
-		Logger: logger.With("component", "lifecycle"), Store: db, Audit: rec, Nodes: offlineNodes{},
+		Logger: logger.With("component", "lifecycle"), Store: db, Audit: rec, Nodes: offlineNodes{}, Config: config,
 		EnsureTimeout: cfg.Lifecycle.EnsureTimeout, ReadyTimeout: cfg.Lifecycle.ReadyTimeout, StopGrace: cfg.Lifecycle.StopGrace,
 	}
 	if ca != nil {

@@ -149,15 +149,29 @@ func WriteFilesFromStdin(home, t3Home string) error {
 		if !strings.HasPrefix(dst, filepath.Clean(home)+string(filepath.Separator)) {
 			return fmt.Errorf("file path %q escapes the home directory", f.Path)
 		}
+		if f.Delete {
+			if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			continue
+		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return err
+		}
+		content := []byte(f.Content)
+		if f.MergeJSON {
+			merged, err := mergeJSONFile(dst, content)
+			if err != nil {
+				return fmt.Errorf("merge %q: %w", f.Path, err)
+			}
+			content = merged
 		}
 		mode := os.FileMode(f.Mode)
 		if mode == 0 {
 			mode = 0o600
 		}
 		tmp := dst + ".og-tmp"
-		if err := os.WriteFile(tmp, []byte(f.Content), mode); err != nil {
+		if err := os.WriteFile(tmp, content, mode); err != nil {
 			return err
 		}
 		if err := os.Rename(tmp, dst); err != nil {
@@ -165,4 +179,29 @@ func WriteFilesFromStdin(home, t3Home string) error {
 		}
 	}
 	return nil
+}
+
+func mergeJSONFile(path string, patch []byte) ([]byte, error) {
+	merged := map[string]json.RawMessage{}
+	if existing, err := os.ReadFile(path); err == nil { //nolint:gosec // 路径已校验在 agent 家目录内
+		if err := json.Unmarshal(existing, &merged); err != nil {
+			return nil, fmt.Errorf("existing file is not a JSON object: %w", err)
+		}
+		if merged == nil {
+			return nil, errors.New("existing file is not a JSON object")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var updates map[string]json.RawMessage
+	if err := json.Unmarshal(patch, &updates); err != nil {
+		return nil, fmt.Errorf("patch is not a JSON object: %w", err)
+	}
+	if updates == nil {
+		return nil, errors.New("patch is not a JSON object")
+	}
+	for key, value := range updates {
+		merged[key] = value
+	}
+	return json.MarshalIndent(merged, "", "  ")
 }

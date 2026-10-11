@@ -75,7 +75,22 @@ func TestNotConfigured(t *testing.T) {
 }
 
 func TestLast4(t *testing.T) {
-	if Last4("abcdefgh1234") != "1234" || Last4("short") != "" {
-		t.Fatal("last4")
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "ascii", in: "abcdefgh1234", want: "1234"},
+		{name: "unicode", in: "abcdefgh你好", want: "gh你好"},
+		{name: "short ascii", in: "short", want: ""},
+		{name: "short unicode", in: "😀😀", want: ""},
+		{name: "four unicode characters", in: "密钥密钥", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Last4(tt.in); got != tt.want {
+				t.Fatalf("Last4(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
 	}
 }

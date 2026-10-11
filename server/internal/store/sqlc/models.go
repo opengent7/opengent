@@ -173,6 +173,20 @@ type Membership struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+type ModelProvider struct {
+	ID          string
+	TenantID    string
+	Type        string
+	Name        string
+	BaseUrl     string
+	ApiKeyEnc   []byte
+	ApiKeyLast4 string
+	Models      []byte
+	CreatedBy   pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type Notification struct {
 	ID        string
 	UserID    string
