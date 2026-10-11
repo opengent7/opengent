@@ -136,3 +136,12 @@ type BodyError struct {
 func (e *Error) ToBody(requestID string) Body {
 	return Body{Error: BodyError{Code: e.Code, Message: e.Message, Details: e.Details, RequestID: requestID}}
 }
+
+// Codes 返回全部已登记的错误码（用于检查每个错误码都有中英文文案）。
+func Codes() []Code {
+	out := make([]Code, 0, len(statusByCode))
+	for c := range statusByCode {
+		out = append(out, c)
+	}
+	return out
+}

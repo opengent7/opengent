@@ -15,6 +15,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/http/actionpath"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
@@ -35,6 +36,8 @@ type Options struct {
 	Tenants TenantResolver
 	// Audit 记录写操作的失败审计。
 	Audit FailureRecorder
+	// Translator 按 Accept-Language 本地化错误 message；为 nil 时使用内置文案。
+	Translator *i18n.Translator
 	// TrustedProxies 是可信反向代理的 IP 或 CIDR，只有来自它们的 X-Forwarded-For 才被采信；为空表示不信任任何代理。
 	TrustedProxies []string
 }
@@ -42,12 +45,17 @@ type Options struct {
 // NewHandler 返回控制面的 http.Handler。
 func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options) (http.Handler, error) {
 	gin.SetMode(gin.ReleaseMode)
+	tr := opts.Translator
+	if tr == nil {
+		tr = i18n.MustNew()
+	}
+	writeError := func(c *gin.Context, logger *slog.Logger, e *errs.Error) { writeLocalizedError(c, logger, tr, e) }
 	engine := gin.New()
 	engine.ContextWithFallback = true // 让 *gin.Context 透传 request context 中的日志字段
 	if err := engine.SetTrustedProxies(opts.TrustedProxies); err != nil {
 		return nil, fmt.Errorf("trusted proxies: %w", err)
 	}
-	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger))
+	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError))
 
 	ops, err := loadOperations()
 	if err != nil {
@@ -86,8 +94,9 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	}), nil
 }
 
-// writeError 输出统一错误响应。内部错误记录原因，响应中只包含通用文案。
-func writeError(c *gin.Context, logger *slog.Logger, e *errs.Error) {
+// writeLocalizedError 输出统一错误响应。message 按 Accept-Language 本地化（错误码不翻译，AGENTS.md §5）；
+// 内部错误记录原因，响应中只包含通用文案。
+func writeLocalizedError(c *gin.Context, logger *slog.Logger, tr *i18n.Translator, e *errs.Error) {
 	status := e.Status()
 	if v, ok := e.Details["retry_after_seconds"].(int); ok && v > 0 {
 		c.Header("Retry-After", strconv.Itoa(v))
@@ -95,7 +104,11 @@ func writeError(c *gin.Context, logger *slog.Logger, e *errs.Error) {
 	if status >= http.StatusInternalServerError {
 		logger.ErrorContext(c.Request.Context(), "request failed", "code", e.Code, "error", e.Error())
 	}
-	c.AbortWithStatusJSON(status, e.ToBody(c.GetString("request_id")))
+	body := e.ToBody(c.GetString("request_id"))
+	if msg, ok := tr.T("error."+string(e.Code), nil, c.GetHeader("Accept-Language")); ok {
+		body.Error.Message = msg
+	}
+	c.AbortWithStatusJSON(status, body)
 }
 
 func requestID() gin.HandlerFunc {
@@ -134,7 +147,7 @@ func accessLog(logger *slog.Logger) gin.HandlerFunc {
 	}
 }
 
-func recovery(logger *slog.Logger) gin.HandlerFunc {
+func recovery(logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *errs.Error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			if p := recover(); p != nil {

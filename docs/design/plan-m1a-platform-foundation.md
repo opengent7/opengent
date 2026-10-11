@@ -21,6 +21,7 @@
 | B1 | 已完成 | 见 git log | 交付库而非可执行程序（D-015）：`proto/tunnel/v1`、`internal/pki`（内部 CA）、`internal/tunnel`（Hub、Agent、注册服务）；注册令牌的数据库实现在 B2，Hub 在 Gateway 中的部署在 C1。验收：Hub 重启后节点按退避自动重连（测试中约 1 秒），默认退避上限 30 秒，保证 2 分钟内恢复 |
 | A7 | 进行中 | 见 git log | 已完成：项目创建（受套餐 `max_projects` 限制）/ 删除 / 归档 / 恢复、项目成员与项目管理员、租户成员目录、角色与停用（保留至少一个有效租户管理员）、邀请（已确认口径：已注册邮箱在邀请时直接加入，未注册邮箱获得 7 天一次性链接，接受时设置姓名与密码）。**剩余**：邀请邮件发送（A8）；归档 / 移出成员 / 删除项目时的实例处理（B5） |
 | B7 | 已完成 | 见 git log | `agent_definitions`（内置 Claude Code、Codex、OpenCode、Cursor CLI）、`agent_versions`（discovered → verified → published(stable/beta) → deprecated → blocked，P0 手动标记验证）、`runtime_versions`（镜像必须固定 digest，唯一默认版本，默认版本不能弃用 / 拉黑）；读取对所有登录用户开放，写操作仅超级管理员。`CatalogService.DefaultRuntime` 供 B5 创建实例时使用，"实例记录实际版本"随 B5 的实例表落地；制品拉取（`:fetch`）与租户通道指针在 M1b |
+| A8 | 已完成 | 见 git log | 站内通知（`/me/notifications`、标记已读）+ SMTP 邮件（本地用 Mailpit），文案用 go-i18n（`internal/i18n`，zh-CN / en-US，测试检查两种语言键一致、每个错误码都有文案），错误 message 同时按 `Accept-Language` 本地化。邀请邮件在事务提交后同步发送，令牌只在内存中出现（D-016）；邀请响应带 `email_sent`。已注册用户被加入租户时收到邮件与站内通知 |
 
 ## 一、目标与完成标准
 

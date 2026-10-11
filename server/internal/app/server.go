@@ -13,6 +13,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	apphttp "github.com/opengent7/opengent/server/internal/http"
 	"github.com/opengent7/opengent/server/internal/http/handler"
+	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -111,15 +113,32 @@ func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
 		logger.WarnContext(ctx, "super admin created", attrs...)
 	}
 
+	tr, err := i18n.New()
+	if err != nil {
+		return nil, err
+	}
+	var mailer notify.Mailer
+	if cfg.Mail.SMTPAddr != "" {
+		if mailer, err = notify.NewSMTPMailer(notify.SMTPConfig{
+			Addr: cfg.Mail.SMTPAddr, From: cfg.Mail.From, Username: cfg.Mail.Username, Password: cfg.Mail.Password,
+			RequireTLS: cfg.Mail.RequireTLS, Timeout: cfg.Mail.Timeout,
+		}); err != nil {
+			return nil, err
+		}
+	} else {
+		logger.WarnContext(ctx, "mail.smtp_addr is not set; emails will not be sent")
+	}
+	notifier := notify.New(mailer, tr, cfg.HTTP.PublicURL, logger)
 	tenants := service.NewTenantService(db, rec, hasher)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec),
-		Members: service.NewMemberService(db, rec, hasher, clk),
-		Catalog: service.NewCatalogService(db, rec, clk),
+		Members:       service.NewMemberService(db, rec, hasher, clk, notifier),
+		Catalog:       service.NewCatalogService(db, rec, clk),
+		Notifications: service.NewNotificationService(db, rec, clk),
 	}
 	return apphttp.NewHandler(logger, api, apphttp.Options{
-		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec),
+		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec), Translator: tr,
 		TrustedProxies: cfg.HTTP.TrustedProxies,
 	})
 }

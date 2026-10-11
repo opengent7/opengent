@@ -1042,6 +1042,7 @@ paths:
                   expires_at: "2026-10-18T08:00:00Z"
                   created_at: "2026-10-11T08:00:00Z"
                 invitation_token: ogi_k3mP9qR2sT7vW4yZ8bC6dF5
+                email_sent: true
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -1899,6 +1900,77 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /me/notifications:
+    get:
+      operationId: listMyNotifications
+      tags: [me]
+      summary: 站内通知
+      description: 当前用户的通知，按时间倒序；同时返回未读总数。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。
+      parameters:
+        - name: unread_only
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 通知
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationList"
+              example:
+                items:
+                  - id: ntf_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    type: member.joined
+                    tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    title: 你已加入 Acme
+                    body: Alice 已把你以「成员」身份加入该租户。
+                    data:
+                      tenant_slug: acme
+                    created_at: "2026-10-11T08:00:00Z"
+                unread_count: 1
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+
+  /me/notifications:read-all:
+    post:
+      operationId: markAllNotificationsRead
+      tags: [me]
+      summary: 全部标记为已读
+      description: 错误码：`UNAUTHENTICATED`。
+      responses:
+        "204":
+          description: 已标记
+        "401":
+          $ref: "#/components/responses/Error"
+
+  /me/notifications/{notification}:read:
+    parameters:
+      - name: notification
+        in: path
+        required: true
+        schema:
+          type: string
+          example: ntf_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: markNotificationRead
+      tags: [me]
+      summary: 标记为已读
+      description: 不属于当前用户的通知返回 404。错误码：`NOT_FOUND`、`UNAUTHENTICATED`。
+      responses:
+        "204":
+          description: 已标记
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -2483,7 +2555,7 @@ components:
 
     InviteMemberResponse:
       type: object
-      required: [status]
+      required: [status, email_sent]
       properties:
         status:
           type: string
@@ -2496,6 +2568,9 @@ components:
         invitation_token:
           type: string
           description: "`invited` 时返回一次，用于构造接受链接"
+        email_sent:
+          type: boolean
+          description: 通知邮件是否已发出；未配置 SMTP 或发送失败时为 false（邀请仍然有效，可把令牌另行转达或重新邀请）
 
     UpdateMemberRequest:
       type: object
@@ -2709,3 +2784,42 @@ components:
           type: object
           additionalProperties:
             type: string
+
+    Notification:
+      type: object
+      required: [id, type, title, body, data, created_at]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          description: 通知类型，例如 member.joined
+        tenant_id:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
+        read_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    NotificationList:
+      type: object
+      required: [items, unread_count]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Notification"
+        next_page_token:
+          type: string
+        unread_count:
+          type: integer
+          format: int64

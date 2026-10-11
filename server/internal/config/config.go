@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -26,6 +27,17 @@ type Server struct {
 	Log       Log       `koanf:"log"`
 	Auth      Auth      `koanf:"auth"`
 	Bootstrap Bootstrap `koanf:"bootstrap"`
+	Mail      Mail      `koanf:"mail"`
+}
+
+// Mail 是邮件配置（需求文档 §6.8.3；本地开发用 Mailpit）。SMTPAddr 为空表示不发送邮件。
+type Mail struct {
+	SMTPAddr   string        `koanf:"smtp_addr"`
+	From       string        `koanf:"from"`
+	Username   string        `koanf:"username"`
+	Password   string        `koanf:"password"`
+	RequireTLS bool          `koanf:"require_tls"`
+	Timeout    time.Duration `koanf:"timeout"`
 }
 
 // HTTP 是 HTTP 服务配置。
@@ -33,6 +45,8 @@ type HTTP struct {
 	Addr            string        `koanf:"addr"`
 	ReadTimeout     time.Duration `koanf:"read_timeout"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
+	// PublicURL 是用户访问平台的地址（不带结尾斜杠），用于邮件中的链接。
+	PublicURL string `koanf:"public_url"`
 	// TrustedProxies 是可信反向代理（如 Gateway）的 IP 或 CIDR，逗号分隔；只采信它们给出的 X-Forwarded-For。
 	TrustedProxies []string `koanf:"trusted_proxies"`
 }
@@ -106,6 +120,10 @@ var serverDefaults = map[string]any{
 	"auth.lockout_duration":     "15m",
 	"auth.login_rate_limit":     20,
 	"auth.login_rate_window":    "1m",
+	"http.public_url":           "http://localhost:8080",
+	"mail.from":                 "OpenGent <noreply@opengent.local>",
+	"mail.require_tls":          true,
+	"mail.timeout":              "15s",
 	"bootstrap.admin_email":     "admin@opengent.local",
 	"bootstrap.admin_name":      "Super Admin",
 }
@@ -169,6 +187,9 @@ func (c *Server) Validate() error {
 	}
 	if a.LockoutThreshold <= 0 || a.LockoutDuration <= 0 || a.LoginRateLimit <= 0 || a.LoginRateWindow <= 0 || a.RefreshReuseGrace < 0 {
 		errs = append(errs, errors.New("auth: lockout and rate limit settings must be positive"))
+	}
+	if u, err := url.Parse(c.HTTP.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.HTTP.PublicURL, "/") {
+		errs = append(errs, errors.New("http.public_url must be an absolute http(s) URL without a trailing slash"))
 	}
 	if !strings.Contains(c.Bootstrap.AdminEmail, "@") {
 		errs = append(errs, errors.New("bootstrap.admin_email must be an email address"))

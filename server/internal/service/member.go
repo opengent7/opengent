@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -22,17 +25,25 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
+// Notifier 发送邀请与加入通知（*notify.Notifier 满足该接口）。
+type Notifier interface {
+	SendInvitation(ctx context.Context, inv notify.Invitation) error
+	SendJoined(ctx context.Context, j notify.Joined) error
+	JoinedText(j notify.Joined) (title, body string)
+}
+
 // MemberService 管理租户成员与邀请（需求文档 §6.8.3）。
 type MemberService struct {
-	store  Store
-	audit  *audit.Recorder
-	hasher PasswordHasher
-	clock  clock.Clock
+	store    Store
+	audit    *audit.Recorder
+	hasher   PasswordHasher
+	clock    clock.Clock
+	notifier Notifier
 }
 
 // NewMemberService 创建 MemberService。
-func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Clock) *MemberService {
-	return &MemberService{store: s, audit: rec, hasher: h, clock: c}
+func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Clock, n Notifier) *MemberService {
+	return &MemberService{store: s, audit: rec, hasher: h, clock: c, notifier: n}
 }
 
 // TenantMember 是租户成员。
@@ -106,11 +117,21 @@ type InviteInput struct {
 }
 
 // InviteResult 是邀请结果：邮箱已注册时 Joined 为 true；否则返回邀请与一次性令牌。
+// EmailSent 表示通知邮件是否已发出（未配置 SMTP 或发送失败时为 false，管理员可重新邀请或改用其他方式转达）。
 type InviteResult struct {
 	Joined     bool
 	UserID     string
 	Invitation *sqlc.TenantInvitation
 	Token      string
+	EmailSent  bool
+}
+
+// inviteContext 是发送通知所需的信息，在事务中读取、提交后使用。
+type inviteContext struct {
+	tenant      sqlc.Tenant
+	inviterName string
+	// recipientLocale 是已注册用户自己的语言设置。
+	recipientLocale string
 }
 
 // Invite 邀请成员（租户管理员）。按已确认的口径（需求文档 §6.8.3）：邮箱已注册时直接加入租户与指定项目；
@@ -133,7 +154,17 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 	projectIDs := dedupe(in.ProjectIDs)
 	now := s.clock.Now()
 	res := &InviteResult{}
+	var ic inviteContext
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		var err error
+		if ic.tenant, err = q.GetTenant(ctx, sc.TenantID); err != nil {
+			return err
+		}
+		if inviter, err := q.GetUser(ctx, p.UserID); err == nil {
+			ic.inviterName = inviter.Name
+		} else {
+			return err
+		}
 		if len(projectIDs) > 0 {
 			n, err := q.CountProjectsByIDs(ctx, sqlc.CountProjectsByIDsParams{TenantID: sc.TenantID, Ids: projectIDs})
 			if err != nil {
@@ -146,7 +177,11 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 		user, err := q.GetUserByEmail(ctx, email)
 		switch {
 		case err == nil:
-			return s.joinExisting(ctx, q, sc.TenantID, user.ID, in.Role, projectIDs, res)
+			ic.recipientLocale = user.Locale.String
+			if err := s.joinExisting(ctx, q, sc.TenantID, user.ID, in.Role, projectIDs, res); err != nil {
+				return err
+			}
+			return s.notifyJoinedInApp(ctx, q, ic, user, in.Role)
 		case !errors.Is(err, pgx.ErrNoRows):
 			return err
 		}
@@ -175,7 +210,38 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 	if err != nil {
 		return nil, fmt.Errorf("invite %s to %s: %w", email, sc.TenantID, err)
 	}
+	// 邮件在事务提交后同步发送：邀请令牌只在内存中出现，不写入任何队列表。发送失败不回滚邀请。
+	var mailErr error
+	if res.Joined {
+		mailErr = s.notifier.SendJoined(ctx, notify.Joined{
+			To: email, Locale: i18n.Resolve(ic.recipientLocale, ic.tenant.DefaultLocale),
+			TenantName: ic.tenant.Name, InviterName: ic.inviterName, Role: in.Role,
+		})
+	} else {
+		mailErr = s.notifier.SendInvitation(ctx, notify.Invitation{
+			To: email, Locale: i18n.Resolve(ic.tenant.DefaultLocale), TenantName: ic.tenant.Name,
+			InviterName: ic.inviterName, Role: in.Role, Token: res.Token,
+			ExpiresAt: res.Invitation.ExpiresAt.Time, Timezone: ic.tenant.DefaultTimezone,
+		})
+	}
+	res.EmailSent = mailErr == nil
 	return res, nil
+}
+
+// notifyJoinedInApp 在同一事务中为被加入的用户写一条站内通知（按其语言渲染）。
+func (s *MemberService) notifyJoinedInApp(ctx context.Context, q *sqlc.Queries, ic inviteContext, user sqlc.User, role string) error {
+	title, body := s.notifier.JoinedText(notify.Joined{
+		Locale: i18n.Resolve(user.Locale.String, ic.tenant.DefaultLocale), TenantName: ic.tenant.Name,
+		InviterName: ic.inviterName, Role: role,
+	})
+	data, err := json.Marshal(map[string]string{"tenant_id": ic.tenant.ID, "tenant_slug": ic.tenant.Slug})
+	if err != nil {
+		return err
+	}
+	return q.CreateNotification(ctx, sqlc.CreateNotificationParams{
+		ID: ids.New(ids.Notification), UserID: user.ID, TenantID: text(ic.tenant.ID), Type: "member.joined",
+		Title: title, Body: body, Data: data, CreatedAt: ts(s.clock.Now()),
+	})
 }
 
 // joinExisting 让已注册用户直接成为租户成员并加入指定项目。

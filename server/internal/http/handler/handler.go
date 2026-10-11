@@ -84,6 +84,13 @@ type CatalogService interface {
 	ChangeRuntime(ctx context.Context, ref, op, reason string) (sqlc.RuntimeVersion, error)
 }
 
+// NotificationService 是站内通知接口依赖的用例。
+type NotificationService interface {
+	List(ctx context.Context, id auth.Identity, unreadOnly bool, pageSize int, pageToken string) (*service.NotificationPage, error)
+	MarkRead(ctx context.Context, id auth.Identity, notificationID string) error
+	MarkAllRead(ctx context.Context, id auth.Identity) error
+}
+
 // API 是平台 API 的实现。
 type API struct {
 	DB       Pinger
@@ -93,6 +100,8 @@ type API struct {
 	Projects ProjectService
 	Members  MemberService
 	Catalog  CatalogService
+	// Notifications 是站内通知。
+	Notifications NotificationService
 	// Clock 用于计算令牌剩余有效期。
 	Clock interface{ Now() time.Time }
 }

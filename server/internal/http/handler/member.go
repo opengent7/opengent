@@ -36,10 +36,12 @@ func (a *API) InviteTenantMember(ctx context.Context, req gen.InviteTenantMember
 		return nil, err
 	}
 	if res.Joined {
-		return gen.InviteTenantMember201JSONResponse{Status: gen.Joined, UserId: &res.UserID}, nil
+		return gen.InviteTenantMember201JSONResponse{Status: gen.Joined, UserId: &res.UserID, EmailSent: res.EmailSent}, nil
 	}
 	inv := invitationDTO(*res.Invitation)
-	return gen.InviteTenantMember201JSONResponse{Status: gen.Invited, Invitation: &inv, InvitationToken: &res.Token}, nil
+	return gen.InviteTenantMember201JSONResponse{
+		Status: gen.Invited, Invitation: &inv, InvitationToken: &res.Token, EmailSent: res.EmailSent,
+	}, nil
 }
 
 // UpdateTenantMember 修改成员角色或状态。
