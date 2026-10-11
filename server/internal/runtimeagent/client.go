@@ -1,0 +1,114 @@
+package runtimeagent
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"time"
+)
+
+// ControlPort 是 Runtime Agent 的 mTLS 控制端口。
+const ControlPort = 7444
+
+// Client 是平台访问实例内 Runtime Agent 控制 API 的客户端（D-020）。连接经节点隧道到达实例，
+// 因此 Dial 由调用方提供；Runtime Agent 使用自签名服务端证书，身份由隧道路径保证，客户端以平台组件证书认证。
+type Client struct {
+	Dial func(ctx context.Context) (net.Conn, error)
+	Cert tls.Certificate
+}
+
+// Pairing 是 Runtime Agent 返回的一次性配对凭据。凭据不得写日志。
+type Pairing struct {
+	ID         string   `json:"id"`
+	Credential string   `json:"credential"`
+	Scopes     []string `json:"scopes"`
+	ExpiresAt  string   `json:"expires_at"`
+}
+
+func (c *Client) http() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
+		DisableKeepAlives: true,
+		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			raw, err := c.Dial(ctx)
+			if err != nil {
+				return nil, err
+			}
+			tc := tls.Client(raw, &tls.Config{
+				MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{c.Cert},
+				InsecureSkipVerify: true, //nolint:gosec // D-020：服务端证书自签名，实例身份由隧道路径保证
+			})
+			if err := tc.HandshakeContext(ctx); err != nil {
+				_ = raw.Close()
+				return nil, err
+			}
+			return tc, nil
+		},
+	}}
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body, out any, want int) error {
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "https://runtime-agent"+path, r)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != want {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("%s %s: status %d: %s", method, path, resp.StatusCode, bytes.TrimSpace(msg))
+	}
+	if out != nil {
+		return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
+	}
+	return nil
+}
+
+// PutConfig 下发期望配置并启动 T3 Runtime。
+func (c *Client) PutConfig(ctx context.Context, cfg ConfigRequest) error {
+	if cfg.Env == nil {
+		cfg.Env = map[string]string{}
+	}
+	return c.do(ctx, http.MethodPut, "/v1/config", cfg, nil, http.StatusNoContent)
+}
+
+// Status 查询就绪状态。
+func (c *Client) Status(ctx context.Context) (StatusResponse, error) {
+	var out StatusResponse
+	err := c.do(ctx, http.MethodGet, "/v1/status", nil, &out, http.StatusOK)
+	return out, err
+}
+
+// IssuePairing 经 og-init 以 agent 身份签发一次性配对凭据。
+func (c *Client) IssuePairing(ctx context.Context) (Pairing, error) {
+	var out Pairing
+	err := c.do(ctx, http.MethodPost, "/v1/pairing", nil, &out, http.StatusOK)
+	return out, err
+}
+
+// RevokeSessions 吊销实例内的全部 T3 会话，返回吊销数量。
+func (c *Client) RevokeSessions(ctx context.Context) (int, error) {
+	var out struct {
+		Revoked int `json:"revoked"`
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/sessions:revoke", nil, &out, http.StatusOK)
+	return out.Revoked, err
+}

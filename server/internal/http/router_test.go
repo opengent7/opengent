@@ -49,7 +49,7 @@ func TestHealthUnavailable(t *testing.T) {
 }
 
 func TestUnknownRouteUsesErrorFormat(t *testing.T) {
-	rec, body := serve(t, fakeDB{}, http.MethodPost, "/api/v1/instances/ins_1:start")
+	rec, body := serve(t, fakeDB{}, http.MethodPost, "/api/v1/widgets/wdg_1:frobnicate")
 	if rec.Code != http.StatusNotFound || body.Error.Code != errs.CodeNotFound {
 		t.Fatalf("status %d, body %+v", rec.Code, body)
 	}

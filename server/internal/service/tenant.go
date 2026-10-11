@@ -15,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
@@ -33,11 +34,17 @@ type TenantService struct {
 	store  Store
 	audit  *audit.Recorder
 	hasher PasswordHasher
+	stops  InstanceStopper
+}
+
+// InstanceStopper 在调用方的事务中停止匹配的实例（*lifecycle.Queue 满足该接口）。
+type InstanceStopper interface {
+	RequestStop(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, f lifecycle.StopFilter, actor lifecycle.Actor) (int, error)
 }
 
 // NewTenantService 创建 TenantService。
-func NewTenantService(s Store, rec *audit.Recorder, h PasswordHasher) *TenantService {
-	return &TenantService{store: s, audit: rec, hasher: h}
+func NewTenantService(s Store, rec *audit.Recorder, h PasswordHasher, stops InstanceStopper) *TenantService {
+	return &TenantService{store: s, audit: rec, hasher: h, stops: stops}
 }
 
 // TenantView 是租户及其生效配额。
@@ -199,7 +206,8 @@ func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (*TenantVie
 }
 
 // ChangeStatus 停用（op = "suspend"）或恢复（op = "resume"）当前租户，只允许超级管理员。
-// TODO(B5): 停用时把租户内实例转为 Stopped 并暂停回收计时（需求文档 §6.8.2）；恢复时实例保持 Stopped。
+// 停用时租户内实例全部转为 Stopped（需求文档 §6.8.2）；恢复时实例保持 Stopped，由成员手动启动。
+// 回收计时（P1）随回收功能实现。
 func (s *TenantService) ChangeStatus(ctx context.Context, op, reason string) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -212,7 +220,7 @@ func (s *TenantService) ChangeStatus(ctx context.Context, op, reason string) (*T
 		return nil, invalidArgument("reason", errors.New("reason must be at most 500 characters"))
 	}
 	var v *TenantView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		t, err := q.GetTenant(ctx, sc.TenantID)
 		if err != nil {
 			return err
@@ -225,9 +233,15 @@ func (s *TenantService) ChangeStatus(ctx context.Context, op, reason string) (*T
 		if _, err := q.UpdateTenantStatus(ctx, sqlc.UpdateTenantStatusParams{ID: t.ID, Status: next}); err != nil {
 			return err
 		}
+		stopped := 0
+		if op == "suspend" {
+			if stopped, err = s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: t.ID}, lifecycle.Actor{UserID: p.UserID}); err != nil {
+				return err
+			}
+		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: op + "Tenant", ResourceType: "tenant", ResourceID: t.ID,
-			Params: map[string]any{"from": t.Status, "to": next, "reason": reason},
+			Params: map[string]any{"from": t.Status, "to": next, "reason": reason, "instances_stopping": stopped},
 		}); err != nil {
 			return err
 		}

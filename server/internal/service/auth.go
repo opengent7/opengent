@@ -27,6 +27,8 @@ import (
 type Store interface {
 	WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error
 	WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error
+	// WithScopeTx 同 WithScope，同时提供事务本身，用于在同一事务中写入任务队列。
+	WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error
 	Queries() *sqlc.Queries
 }
 

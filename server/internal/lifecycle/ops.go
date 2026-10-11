@@ -1,0 +1,163 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// 操作类型，与 operations.type 一致。
+const (
+	OpCreate   = "create"
+	OpStart    = "start"
+	OpStop     = "stop"
+	OpDelete   = "delete"
+	OpPurge    = "purge"
+	OpUndelete = "undelete"
+	OpRetry    = "retry"
+)
+
+// 操作状态，与 operations.status 一致。
+const (
+	OpStatusPending   = "pending"
+	OpStatusRunning   = "running"
+	OpStatusSucceeded = "succeeded"
+	OpStatusFailed    = "failed"
+)
+
+// Actor 是发起操作的主体：用户，或平台自身（停用租户、宽限期到期等）。
+type Actor struct {
+	UserID string
+	System bool
+}
+
+func (a Actor) params() (string, pgtype.Text) {
+	if a.System {
+		return "system", pgtype.Text{}
+	}
+	return "user", pgtype.Text{String: a.UserID, Valid: true}
+}
+
+// Begin 在调用方的事务中开始一个异步操作：把实例转入 to 状态、写入 operations 记录并放入队列。
+// 同一实例已有进行中的操作时返回 domain.ErrOperationInProgress。
+func Begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance, opType string,
+	to domain.InstanceState, actor Actor, idempotencyKey string,
+) (sqlc.Operation, sqlc.AgentInstance, error) {
+	from := domain.InstanceState(inst.State)
+	if from != to && !domain.CanTransition(from, to) {
+		return sqlc.Operation{}, inst, fmt.Errorf("%s → %s: %w", from, to, domain.ErrInvalidState)
+	}
+	op, err := insertOperation(ctx, q, inst, opType, OpStatusPending, actor, idempotencyKey)
+	if err != nil {
+		return op, inst, err
+	}
+	if from != to {
+		if inst, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+			TenantID: inst.TenantID, ID: inst.ID, State: string(to),
+		}); err != nil {
+			return op, inst, err
+		}
+	}
+	if err := queue.EnqueueOperation(ctx, tx, op.TenantID, op.ID); err != nil {
+		return op, inst, err
+	}
+	return op, inst, nil
+}
+
+// Complete 记录一个同步完成的操作（例如撤销删除）：实例转入 to 状态，操作直接为 succeeded。
+func Complete(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, opType string, to domain.InstanceState,
+	actor Actor, idempotencyKey string,
+) (sqlc.Operation, sqlc.AgentInstance, error) {
+	if !domain.CanTransition(domain.InstanceState(inst.State), to) {
+		return sqlc.Operation{}, inst, fmt.Errorf("%s → %s: %w", inst.State, to, domain.ErrInvalidState)
+	}
+	op, err := insertOperation(ctx, q, inst, opType, OpStatusSucceeded, actor, idempotencyKey)
+	if err != nil {
+		return op, inst, err
+	}
+	inst, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{TenantID: inst.TenantID, ID: inst.ID, State: string(to)})
+	return op, inst, err
+}
+
+func insertOperation(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, opType, status string, actor Actor,
+	idempotencyKey string,
+) (sqlc.Operation, error) {
+	actorType, requestedBy := actor.params()
+	arg := sqlc.CreateOperationParams{
+		ID: ids.New(ids.Operation), TenantID: inst.TenantID, ProjectID: inst.ProjectID, InstanceID: inst.ID,
+		Type: opType, Status: status, ActorType: actorType, RequestedBy: requestedBy,
+	}
+	if idempotencyKey != "" {
+		arg.IdempotencyKey = pgtype.Text{String: idempotencyKey, Valid: true}
+	}
+	if status == OpStatusSucceeded {
+		now := pgtype.Timestamptz{Time: timeNow(), Valid: true}
+		arg.StartedAt, arg.FinishedAt = now, now
+	}
+	op, err := q.CreateOperation(ctx, arg)
+	if isActiveOperationConflict(err) {
+		return op, domain.ErrOperationInProgress
+	}
+	return op, err
+}
+
+func isActiveOperationConflict(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "operations_one_active"
+}
+
+// StopFilter 选择需要停止的实例；空字段表示不按该条件过滤。
+type StopFilter struct {
+	TenantID  string
+	ProjectID string
+	OwnerID   string
+}
+
+// RequestStop 在调用方的事务中停止匹配的实例（停用租户、归档项目、移出成员、停用账号，需求文档 §5.3.5、§6.8.2）：
+// 期望状态置为 stopped；运行中或休眠的实例立即开始停止，过渡中的实例在当前操作完成后由控制器补做停止。
+// 返回开始停止的实例数。
+func RequestStop(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, f StopFilter, actor Actor) (int, error) {
+	arg := sqlc.ListInstancesToStopParams{TenantID: f.TenantID}
+	if f.ProjectID != "" {
+		arg.ProjectID = pgtype.Text{String: f.ProjectID, Valid: true}
+	}
+	if f.OwnerID != "" {
+		arg.OwnerID = pgtype.Text{String: f.OwnerID, Valid: true}
+	}
+	insts, err := q.ListInstancesToStop(ctx, arg)
+	if err != nil {
+		return 0, err
+	}
+	started := 0
+	for _, inst := range insts {
+		if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{
+			TenantID: inst.TenantID, ID: inst.ID, DesiredState: "stopped",
+		}); err != nil {
+			return started, err
+		}
+		if domain.CheckAction(domain.InstanceState(inst.State), domain.ActionStop, true) != nil {
+			continue
+		}
+		if _, _, err := Begin(ctx, q, tx, queue, inst, OpStop, domain.StateStopping, actor, ""); err != nil {
+			if errors.Is(err, domain.ErrOperationInProgress) {
+				continue
+			}
+			return started, err
+		}
+		started++
+	}
+	return started, nil
+}
+
+// RequestStop 是 RequestStop 函数的方法形式，供业务服务以接口依赖队列。
+func (q *Queue) RequestStop(ctx context.Context, qs *sqlc.Queries, tx pgx.Tx, f StopFilter, actor Actor) (int, error) {
+	return RequestStop(ctx, qs, tx, q, f, actor)
+}

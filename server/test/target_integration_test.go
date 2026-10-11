@@ -32,6 +32,12 @@ import (
 // newNodeClient 组装带平台 CA 的控制面，返回测试客户端与组件（注册服务、Hub 使用其中的 NodeService 与 CA）。
 func newNodeClient(t *testing.T) (*client, *app.Server) {
 	t.Helper()
+	return newNodeClientWith(t, nil)
+}
+
+// newNodeClientWith 同 newNodeClient，mutate 在组装前修改配置。
+func newNodeClientWith(t *testing.T, mutate func(*config.Server)) (*client, *app.Server) {
+	t.Helper()
 	dir := t.TempDir()
 	_, certPEM, keyPEM, err := pki.GenerateCA("Test Platform CA", clock.Real{})
 	if err != nil {
@@ -49,6 +55,9 @@ func newNodeClient(t *testing.T) (*client, *app.Server) {
 	cfg.Tunnel = config.Tunnel{
 		EnrollPublicAddr: "opengent.test:8443", HubPublicAddr: "opengent.test:8444", ServerName: "localhost",
 		CACertFile: certFile, CAKeyFile: keyFile, NodeCertTTL: 720 * time.Hour, RegistrationTokenTTL: 24 * time.Hour,
+	}
+	if mutate != nil {
+		mutate(cfg)
 	}
 	var logs syncBuffer
 	built, err := app.BuildServer(context.Background(), cfg, db, fastArgon, newTestLogger(&logs))

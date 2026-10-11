@@ -1,0 +1,165 @@
+-- 实例与异步操作（M1a 任务 B5）。
+
+-- name: LockTenantInstances :exec
+-- 同一租户内创建 / 启动实例时串行化配额检查（事务级 advisory lock，事务结束自动释放）。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.instances:' || sqlc.arg('tenant_id')::text, 0));
+
+-- name: InstanceUsage :one
+-- 配额检查用的计数（需求文档 §6.6）：租户、项目、成员三级的实例总数与运行中实例数，以及租户运行中的 CPU / 内存
+-- 与全部实例的磁盘。counted_states / running_states 由 domain 层给出。
+SELECT
+    count(*) FILTER (WHERE state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS tenant_instances,
+    count(*) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[]))::bigint AS tenant_running,
+    count(*) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS project_instances,
+    count(*) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('running_states')::text[]))::bigint AS project_running,
+    count(*) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS member_instances,
+    count(*) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('running_states')::text[]))::bigint AS member_running,
+    coalesce(sum(cpu_millis) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS tenant_running_cpu_millis,
+    coalesce(sum(memory_bytes) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS tenant_running_memory_bytes,
+    coalesce(sum(disk_bytes) FILTER (WHERE state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS tenant_disk_bytes
+FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id');
+
+-- name: CreateInstance :one
+INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class,
+                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image)
+VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12)
+RETURNING *;
+
+-- name: GetInstance :one
+SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged';
+
+-- name: LockInstance :one
+SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE;
+
+-- name: ListInstancesPage :many
+-- 实例列表，按 (created_at, id) 游标分页。owner_id 为空表示不按所有者过滤；admin_user_id 非空时
+-- 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
+SELECT i.* FROM agent_instances i
+WHERE i.tenant_id = sqlc.arg('tenant_id')
+  AND i.state <> 'purged'
+  AND (sqlc.narg('project_id')::text IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('owner_id')::text IS NULL OR i.owner_id = sqlc.narg('owner_id'))
+  AND (sqlc.narg('admin_user_id')::text IS NULL
+       OR i.owner_id = sqlc.narg('admin_user_id')
+       OR EXISTS (SELECT 1 FROM project_members pm
+                  WHERE pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id
+                    AND pm.user_id = sqlc.narg('admin_user_id') AND pm.role = 'project_admin'))
+  AND (sqlc.narg('after_created_at')::timestamptz IS NULL
+       OR (i.created_at, i.id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
+ORDER BY i.created_at, i.id
+LIMIT sqlc.arg('page_limit');
+
+-- name: UpdateInstanceState :one
+UPDATE agent_instances
+SET state = sqlc.arg('state'),
+    status_reason = sqlc.arg('status_reason'),
+    status_message = sqlc.arg('status_message'),
+    state_changed_at = now(),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: SetInstancePlacement :exec
+UPDATE agent_instances
+SET target_id = sqlc.arg('target_id'), node_id = sqlc.arg('node_id'), sandbox_runtime = sqlc.arg('sandbox_runtime'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: SetInstanceDeleteAfter :exec
+UPDATE agent_instances SET delete_after = sqlc.narg('delete_after'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: SetInstanceDesiredState :exec
+UPDATE agent_instances SET desired_state = sqlc.arg('desired_state'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ListInstancesToStop :many
+-- 停用租户、归档项目、移出成员、停用账号时需要停止的实例（需求文档 §5.3.5、§6.8.2）：仍可能占用计算资源的实例。
+-- project_id / owner_id 为空表示不按该条件过滤。
+SELECT * FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('owner_id')::text IS NULL OR owner_id = sqlc.narg('owner_id'))
+  AND state NOT IN ('stopped', 'failed', 'archived', 'purged', 'delete_pending', 'deleting')
+ORDER BY created_at, id
+FOR UPDATE;
+
+-- name: CountProjectInstances :one
+-- 删除项目要求项目内没有实例（已清除的除外，需求文档 §6.8.5）。
+SELECT count(*) FROM agent_instances WHERE tenant_id = $1 AND project_id = $2 AND state <> 'purged';
+
+-- name: ListSchedulableNodes :many
+-- 调度候选：指定目标下的节点及其已分配资源（占用计算资源的实例之和）。
+SELECT n.*,
+       coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
+                 WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS allocated_cpu_millis,
+       coalesce((SELECT sum(i.memory_bytes) FROM agent_instances i
+                 WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS allocated_memory_bytes
+FROM target_nodes n
+WHERE n.tenant_id = sqlc.arg('tenant_id') AND n.target_id = ANY(sqlc.arg('target_ids')::text[])
+ORDER BY n.created_at, n.id;
+
+-- name: RecordInstanceActualState :execrows
+-- 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
+UPDATE agent_instances
+SET actual_state = sqlc.arg('actual_state'), actual_detail = sqlc.arg('actual_detail'), updated_at = now()
+WHERE id = sqlc.arg('id') AND node_id = sqlc.arg('node_id');
+
+-- name: MarkUnreportedInstancesMissing :exec
+-- 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
+UPDATE agent_instances
+SET actual_state = 'missing', actual_detail = '', updated_at = now()
+WHERE node_id = sqlc.arg('node_id') AND NOT (id = ANY(sqlc.arg('reported_ids')::text[])) AND actual_state <> 'missing';
+
+-- name: CreateOperation :one
+INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type, requested_by, idempotency_key,
+                        started_at, finished_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+RETURNING *;
+
+-- name: GetOperation :one
+SELECT * FROM operations WHERE tenant_id = $1 AND id = $2;
+
+-- name: LockOperation :one
+SELECT * FROM operations WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: GetOperationByIdempotencyKey :one
+-- Idempotency-Key 在 24 小时内有效（AGENTS.md §3.3）。
+SELECT * FROM operations
+WHERE tenant_id = sqlc.arg('tenant_id') AND requested_by = sqlc.arg('requested_by') AND idempotency_key = sqlc.arg('idempotency_key')
+  AND created_at > sqlc.arg('since')
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: GetActiveOperation :one
+SELECT * FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running');
+
+-- name: SetOperationPhase :one
+-- 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
+UPDATE operations
+SET phase = sqlc.arg('phase'), status = 'running', attempts = sqlc.arg('attempts'),
+    node_result = '', node_error = '',
+    phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: FinishOperation :one
+UPDATE operations
+SET status = sqlc.arg('status'), error_code = sqlc.arg('error_code'), error_message = sqlc.arg('error_message'),
+    started_at = coalesce(started_at, now()), finished_at = now(), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: RecordOperationNodeResult :execrows
+-- 节点回报指令结果。operation_id 中带有发送时的 attempts，只接受当前这一次发送的结果；
+-- 并且只接受实例放置在该节点上的操作（平台作用域，按节点限定）。
+UPDATE operations o
+SET node_result = sqlc.arg('node_result'), node_error = sqlc.arg('node_error'), updated_at = now()
+FROM agent_instances i
+WHERE o.id = sqlc.arg('id') AND o.attempts = sqlc.arg('attempts') AND o.status = 'running'
+  AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id = sqlc.arg('node_id');
+
+-- name: GetInstanceAnyState :one
+-- 包含已清除的实例：查询操作进度时，清除完成后仍能看到结果。
+SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2;

@@ -40,6 +40,19 @@ type Server struct {
 	Mail      Mail      `koanf:"mail"`
 	Secrets   Secrets   `koanf:"secrets"`
 	Tunnel    Tunnel    `koanf:"tunnel"`
+	Lifecycle Lifecycle `koanf:"lifecycle"`
+}
+
+// Lifecycle 是实例生命周期控制器的配置（M1a 任务 B5）。
+type Lifecycle struct {
+	// Workers 是并发执行的操作数。
+	Workers int `koanf:"workers"`
+	// EnsureTimeout 是等待节点创建并启动容器（含拉取镜像）的上限。
+	EnsureTimeout time.Duration `koanf:"ensure_timeout"`
+	// ReadyTimeout 是容器启动后等待 Runtime 就绪的上限。
+	ReadyTimeout time.Duration `koanf:"ready_timeout"`
+	// StopGrace 是优雅停止的等待时间（需求文档 §5.3.2 graceful_timeout）。
+	StopGrace time.Duration `koanf:"stop_grace"`
 }
 
 // Tunnel 是节点接入配置（需求文档 §7.5、§8.4.1；M1a 任务 B1、B2）。控制面提供注册服务（用注册令牌换节点证书），
@@ -55,6 +68,10 @@ type Tunnel struct {
 	// ServerName 是注册服务与 Hub 证书中的主机名，节点据此校验。
 	ServerName string `koanf:"server_name"`
 	// CACertFile / CAKeyFile 是平台内部 CA。development 模式下文件不存在时自动生成；production 模式必须预先提供。
+	// ControlListenAddr 是 Gateway 中 NodeControlService（gRPC over mTLS，只接受平台组件证书）的监听地址；
+	// ControlAddr 是控制面访问它的 host:port（D-021）。控制面未配置 ControlAddr 时无法向节点下发实例操作。
+	ControlListenAddr    string        `koanf:"control_listen_addr"`
+	ControlAddr          string        `koanf:"control_addr"`
 	CACertFile           string        `koanf:"ca_cert_file"`
 	CAKeyFile            string        `koanf:"ca_key_file"`
 	NodeCertTTL          time.Duration `koanf:"node_cert_ttl"`
@@ -170,6 +187,10 @@ var serverDefaults = map[string]any{
 	"tunnel.node_cert_ttl":          "720h",
 	"tunnel.registration_token_ttl": "24h",
 	"mail.require_tls":              true,
+	"lifecycle.workers":             10,
+	"lifecycle.ensure_timeout":      "15m",
+	"lifecycle.ready_timeout":       "5m",
+	"lifecycle.stop_grace":          "60s",
 	"mail.timeout":                  "15s",
 	"bootstrap.admin_email":         "admin@opengent.local",
 	"bootstrap.admin_name":          "Super Admin",
@@ -224,14 +245,15 @@ type Gateway struct {
 }
 
 var gatewayDefaults = map[string]any{
-	"mode":                   ModeProduction,
-	"database.max_conns":     10,
-	"database.app_role":      "opengent_app",
-	"log.level":              "info",
-	"log.format":             "json",
-	"tunnel.hub_listen_addr": ":8444",
-	"tunnel.server_name":     "localhost",
-	"tunnel.node_cert_ttl":   "720h",
+	"mode":                       ModeProduction,
+	"database.max_conns":         10,
+	"database.app_role":          "opengent_app",
+	"log.level":                  "info",
+	"log.format":                 "json",
+	"tunnel.hub_listen_addr":     ":8444",
+	"tunnel.control_listen_addr": "127.0.0.1:8445",
+	"tunnel.server_name":         "localhost",
+	"tunnel.node_cert_ttl":       "720h",
 }
 
 // LoadGateway 读取 Gateway 配置。
@@ -252,8 +274,11 @@ func (c *Gateway) Validate() error {
 	if c.Database.MaxConns <= 0 {
 		errs = append(errs, errors.New("database.max_conns must be positive"))
 	}
-	if c.Tunnel.HubListenAddr != "" && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
-		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.hub_listen_addr is set"))
+	if (c.Tunnel.HubListenAddr != "" || c.Tunnel.ControlListenAddr != "") && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
+		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.hub_listen_addr or tunnel.control_listen_addr is set"))
+	}
+	if c.Tunnel.ControlListenAddr != "" && c.Tunnel.HubListenAddr == "" {
+		errs = append(errs, errors.New("tunnel.control_listen_addr requires tunnel.hub_listen_addr"))
 	}
 	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
 		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
@@ -296,8 +321,11 @@ func (c *Server) Validate() error {
 	if u, err := url.Parse(c.HTTP.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.HTTP.PublicURL, "/") {
 		errs = append(errs, errors.New("http.public_url must be an absolute http(s) URL without a trailing slash"))
 	}
-	if c.Tunnel.EnrollListenAddr != "" && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
-		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.enroll_listen_addr is set"))
+	if (c.Tunnel.EnrollListenAddr != "" || c.Tunnel.ControlAddr != "") && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
+		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.enroll_listen_addr or tunnel.control_addr is set"))
+	}
+	if c.Lifecycle.Workers <= 0 || c.Lifecycle.EnsureTimeout <= 0 || c.Lifecycle.ReadyTimeout <= 0 || c.Lifecycle.StopGrace <= 0 {
+		errs = append(errs, errors.New("lifecycle: workers and timeouts must be positive"))
 	}
 	if !strings.Contains(c.Bootstrap.AdminEmail, "@") {
 		errs = append(errs, errors.New("bootstrap.admin_email must be an email address"))

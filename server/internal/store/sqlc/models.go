@@ -5,8 +5,59 @@
 package sqlc
 
 import (
+	"database/sql/driver"
+	"fmt"
+
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+type RiverJobState string
+
+const (
+	RiverJobStateAvailable RiverJobState = "available"
+	RiverJobStateCancelled RiverJobState = "cancelled"
+	RiverJobStateCompleted RiverJobState = "completed"
+	RiverJobStateDiscarded RiverJobState = "discarded"
+	RiverJobStatePending   RiverJobState = "pending"
+	RiverJobStateRetryable RiverJobState = "retryable"
+	RiverJobStateRunning   RiverJobState = "running"
+	RiverJobStateScheduled RiverJobState = "scheduled"
+)
+
+func (e *RiverJobState) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = RiverJobState(s)
+	case string:
+		*e = RiverJobState(s)
+	default:
+		return fmt.Errorf("unsupported scan type for RiverJobState: %T", src)
+	}
+	return nil
+}
+
+type NullRiverJobState struct {
+	RiverJobState RiverJobState
+	Valid         bool // Valid is true if RiverJobState is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullRiverJobState) Scan(value interface{}) error {
+	if value == nil {
+		ns.RiverJobState, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.RiverJobState.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullRiverJobState) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.RiverJobState), nil
+}
 
 type AgentDefinition struct {
 	ID               string
@@ -19,6 +70,35 @@ type AgentDefinition struct {
 	EnvRequirements  []string
 	AuthMethods      []string
 	EnabledByDefault bool
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentInstance struct {
+	ID               string
+	TenantID         string
+	ProjectID        string
+	OwnerID          string
+	Name             string
+	State            string
+	DesiredState     string
+	TargetID         pgtype.Text
+	NodeID           pgtype.Text
+	InstanceClass    string
+	CpuMillis        int64
+	MemoryBytes      int64
+	DiskBytes        int64
+	RuntimeVersionID string
+	Image            string
+	SandboxRuntime   string
+	ActualState      string
+	ActualDetail     string
+	StatusReason     string
+	StatusMessage    string
+	DeleteAfter      pgtype.Timestamptz
+	Pinned           bool
+	LastActiveAt     pgtype.Timestamptz
+	StateChangedAt   pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }
@@ -115,6 +195,29 @@ type OidcLoginState struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type Operation struct {
+	ID             string
+	TenantID       string
+	ProjectID      string
+	InstanceID     string
+	Type           string
+	Status         string
+	Phase          string
+	PhaseStartedAt pgtype.Timestamptz
+	ActorType      string
+	RequestedBy    pgtype.Text
+	IdempotencyKey pgtype.Text
+	Attempts       int32
+	NodeResult     string
+	NodeError      string
+	ErrorCode      string
+	ErrorMessage   string
+	CreatedAt      pgtype.Timestamptz
+	StartedAt      pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type Plan struct {
 	ID            string
 	Key           string
@@ -161,6 +264,49 @@ type RegistrationToken struct {
 	NodeID    pgtype.Text
 	CreatedBy pgtype.Text
 	CreatedAt pgtype.Timestamptz
+}
+
+type RiverJob struct {
+	ID           int64
+	State        RiverJobState
+	Attempt      int16
+	MaxAttempts  int16
+	AttemptedAt  pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	FinalizedAt  pgtype.Timestamptz
+	ScheduledAt  pgtype.Timestamptz
+	Priority     int16
+	Args         []byte
+	AttemptedBy  []string
+	Errors       [][]byte
+	Kind         string
+	Metadata     []byte
+	Queue        string
+	Tags         []string
+	UniqueKey    []byte
+	UniqueStates pgtype.Bits
+}
+
+type RiverLeader struct {
+	ElectedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+	LeaderID  string
+	Name      string
+}
+
+type RiverNotification struct {
+	ID        int64
+	CreatedAt pgtype.Timestamptz
+	Payload   string
+	Topic     string
+}
+
+type RiverQueue struct {
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	Metadata  []byte
+	PausedAt  pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type RuntimeVersion struct {

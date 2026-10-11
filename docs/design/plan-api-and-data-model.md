@@ -205,19 +205,17 @@ message ControlMessage {
 }
 ```
 
-**Runtime Agent ↔ 控制面（经节点隧道转发）**
+**控制面 → Runtime Agent（经 Gateway 的 NodeControlService 与节点隧道，平台推送模型，D-020 / D-021）**
 
 | 接口 | 说明 |
 | --- | --- |
-| `GetDesiredConfig` | 期望的 Agent 列表与版本、Runtime 设置（Provider 路径、MCP 端点开关等）、实例启用的 Skill / MCP 及版本、策略（含存活时间）、受信签发方公钥（P1） |
-| `FetchSecrets` | 拉取绑定密钥（短期凭证认证，每次启动轮换） |
-| `ReportActivity` | 运行中的 run 与收尾工作数、终端前台进程、浏览器标签页、最后活动时间 |
-| `ReportReady` | 启动完成、实际版本、T3 环境 ID 与能力摘要 |
-| `IssueRuntimeSession`（控制面 → Runtime Agent） | Runtime Agent 经 `og-init` 以 `agent` 身份执行 `t3 auth pairing create --scopes …`，返回一次性配对凭据（默认 12 项成员权限，见 PRD 7.3）；凭据不写日志 |
-| `RevokeRuntimeSessions`（控制面 → Runtime Agent） | 吊销指定主体的 T3 会话 |
-| `Drain`（控制面 → Runtime Agent） | 让 T3 Runtime 进入排空状态，完成后回报 |
-| `SyncCapabilities`（控制面 → Runtime Agent） | Skill / MCP 条目、版本或成员开关变化时推送，Runtime Agent 重新同步并回报结果（9.8） |
-| `ReportCapabilities` | 实际生效的 Skill / MCP 版本、同步失败原因、检测到的非托管条目 |
+| `PUT /v1/config` | 下发期望配置（环境变量、模型供应商、T3 设置文件）并（重新）启动 T3 Runtime；密钥只进入 og-init 内存与 T3 进程环境 |
+| `GET /v1/status` | 就绪状态：T3 Runtime 已能响应 HTTP 请求时 `ready=true`，控制器据此把实例置为 Running |
+| `POST /v1/pairing` | 经 `og-init` 以 `agent` 身份执行 `t3 auth pairing create`，返回一次性配对凭据（12 项成员权限，见 PRD 7.3）；凭据不写日志 |
+| `POST /v1/sessions:revoke` | 吊销实例内的 T3 会话 |
+| 待定（M1b） | 活跃度上报（空闲休眠）、排空（Drain）、Skill / MCP 同步与回报 |
+
+Runtime Agent 的 7444 端口只接受平台 CA 签发的客户端证书，配置、签发与吊销只允许平台组件证书。
 
 ## 4. 数据模型（原 PRD §16）
 

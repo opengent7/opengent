@@ -69,3 +69,55 @@ func TestValidateTenantSlug(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckInstanceQuota(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	class, _ := LookupInstanceClass(DefaultInstanceClass)
+	tenant := Quotas{
+		Instances: n(10), RunningInstances: n(4), CPUCores: n(8), MemoryGiB: n(16), StorageGiB: n(100),
+		MemberInstances: n(3), MemberRunningInstances: n(2),
+	}
+	project := Quotas{Instances: n(5), RunningInstances: n(3)}
+	cases := []struct {
+		name     string
+		u        InstanceUsage
+		creating bool
+		scope    string
+		quota    string
+	}{
+		{"within limits", InstanceUsage{MemberInstances: 2, MemberRunning: 1}, true, "", ""},
+		{"member instances", InstanceUsage{MemberInstances: 3}, true, "member", "member_instances"},
+		{"member running", InstanceUsage{MemberRunning: 2}, true, "member", "member_running_instances"},
+		{"start ignores instance count", InstanceUsage{MemberInstances: 3, MemberRunning: 1}, false, "", ""},
+		{"project instances", InstanceUsage{ProjectInstances: 5}, true, "project", "instances"},
+		{"project running", InstanceUsage{ProjectRunning: 3}, false, "project", "running_instances"},
+		{"tenant running", InstanceUsage{TenantRunning: 4}, false, "tenant", "running_instances"},
+		{"tenant cpu", InstanceUsage{TenantCPUMillis: 7000}, false, "tenant", "cpu_cores"},
+		{"tenant memory", InstanceUsage{TenantMemoryBytes: 13 << 30}, false, "tenant", "memory_gib"},
+		{"tenant storage", InstanceUsage{TenantDiskBytes: 90 << 30}, true, "tenant", "storage_gib"},
+		{"tenant storage not checked on start", InstanceUsage{TenantDiskBytes: 90 << 30}, false, "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckInstanceQuota(tenant, project, tc.u, class, tc.creating)
+			if tc.scope == "" {
+				if err != nil {
+					t.Fatalf("unexpected %v", err)
+				}
+				return
+			}
+			var qe *QuotaExceededError
+			if !errors.As(err, &qe) || qe.Scope != tc.scope || qe.Quota != tc.quota {
+				t.Fatalf("got %v, want %s/%s", err, tc.scope, tc.quota)
+			}
+		})
+	}
+	// 未设置的配额不限制。
+	if err := CheckInstanceQuota(Quotas{}, Quotas{}, InstanceUsage{MemberInstances: 1000}, class, true); err != nil {
+		t.Fatal(err)
+	}
+	var qe *QuotaExceededError
+	if err := CheckInstanceQuota(tenant, project, InstanceUsage{TenantCPUMillis: 7000}, class, false); !errors.As(err, &qe) || qe.Limit != 8 {
+		t.Fatalf("cpu limit must be reported in cores: %v", err)
+	}
+}

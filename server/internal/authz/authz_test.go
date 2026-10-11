@@ -109,3 +109,33 @@ func TestCanPlatform(t *testing.T) {
 		}
 	}
 }
+
+func TestCanInstance(t *testing.T) {
+	super := Principal{UserID: "u", SuperAdmin: true}
+	tadmin := Principal{UserID: "u", TenantRole: TenantAdmin}
+	member := Principal{UserID: "u", TenantRole: Member}
+	outsider := Principal{UserID: "u"}
+	cases := []struct {
+		name  string
+		p     Principal
+		role  string
+		owner bool
+		want  outcome
+		admin bool
+	}{
+		{"super admin", super, "", false, allow, true},
+		{"tenant admin", tadmin, "", false, allow, true},
+		{"project admin of the project", member, ProjectAdmin, false, allow, true},
+		{"owner who is a project member", member, ProjectMember, true, allow, false},
+		{"owner removed from the project", member, "", true, notFound, false},
+		{"other member of the project", member, ProjectMember, false, notFound, false},
+		{"member of another project", member, "", false, notFound, false},
+		{"not a tenant member", outsider, ProjectAdmin, true, notFound, false},
+	}
+	for _, tc := range cases {
+		admin, err := CanInstance(tc.p, tc.role, tc.owner)
+		if got := outcomeOf(err); got != tc.want || admin != tc.admin {
+			t.Errorf("%s: got %s admin=%v, want %s admin=%v", tc.name, got, admin, tc.want, tc.admin)
+		}
+	}
+}

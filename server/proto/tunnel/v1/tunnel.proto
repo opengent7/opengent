@@ -45,6 +45,36 @@ service TunnelService {
   rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse);
 }
 
+// NodeControlService 由承载 Tunnel Hub 的 Gateway 提供，供控制面向节点下发指令、访问实例端口（D-021）。
+// 要求 mTLS，客户端证书必须是平台内部组件证书（URI SAN opengent://platform/<name>）。
+service NodeControlService {
+  // SendControl 把控制消息转发给节点；节点不在本 Gateway 上时返回 UNAVAILABLE。
+  rpc SendControl(SendControlRequest) returns (SendControlResponse);
+  // Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
+  // 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
+  rpc Dial(stream DialFrame) returns (stream DataFrame);
+}
+
+message SendControlRequest {
+  string node_id = 1;
+  ControlMessage message = 2;
+}
+
+message SendControlResponse {}
+
+message DialTarget {
+  string node_id = 1;
+  string instance_id = 2;
+  uint32 port = 3;
+}
+
+message DialFrame {
+  oneof payload {
+    DialTarget target = 1;
+    DataFrame frame = 2;
+  }
+}
+
 // NodeInfo 是节点身份与能力（需求文档 §8.7"能力上报"）。
 message NodeInfo {
   string hostname = 1;

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -197,6 +198,23 @@ func (ca *CA) IssuePlatformClient(name string, ttl time.Duration) (tls.Certifica
 // PlatformURI 返回平台组件证书中的 URI SAN。
 func PlatformURI(name string) *url.URL {
 	return &url.URL{Scheme: nodeURIScheme, Host: "platform", Path: "/" + name}
+}
+
+// ErrNotPlatformCertificate 表示证书不是平台组件证书。
+var ErrNotPlatformCertificate = errors.New("not a platform component certificate")
+
+// PlatformNameFromCertificate 从已通过链校验的证书中取出平台组件名称（URI SAN opengent://platform/<名称>）。
+// 节点证书（opengent://node/…）不满足，平台内部接口据此拒绝节点。
+func PlatformNameFromCertificate(cert *x509.Certificate) (string, error) {
+	if len(cert.URIs) != 1 {
+		return "", ErrNotPlatformCertificate
+	}
+	u := cert.URIs[0]
+	name := strings.TrimPrefix(u.Path, "/")
+	if u.Scheme != nodeURIScheme || u.Host != "platform" || name == "" || strings.Contains(name, "/") {
+		return "", ErrNotPlatformCertificate
+	}
+	return name, nil
 }
 
 // NodeURI 返回节点证书中的 URI SAN。

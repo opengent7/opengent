@@ -6,6 +6,18 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-021 实例生命周期：operations 记录 + River 任务轮询推进；控制面经 Gateway 的 NodeControlService 访问节点（2026-10-11，有效）
+
+- 背景：B5 需要把 API 的生命周期请求异步执行（PRD §6.4），并向节点下发指令、访问实例内 Runtime Agent。Tunnel Hub 在 Gateway 中（D-019），控制面不直接持有节点连接；节点的执行结果经 Hub 到达 Gateway 进程中的 NodeService。
+- 决策：
+  1. API 在一个事务中校验状态矩阵（`domain.CheckAction`）与三级配额、改变实例状态、写入 `operations`，并用 River 的 `InsertTx` 在同一事务中放入任务（River 是 AGENTS.md §3.4 选定的队列，B5 首次接入）。部分唯一索引保证同一实例只有一个进行中的操作。
+  2. 控制器（River worker）按阶段推进操作：调度 → 下发 EnsureInstance → 下发配置（PUT /v1/config）→ 等待就绪；停止、删除、清除同理。下发给节点的 `operation_id` 编入发送次数（`op_x.N`），NodeService 只把当前这一次的结果写回 `operations`，控制器以 `JobSnooze` 轮询（默认 1 秒），不需要 Gateway 回调控制面。每个阶段幂等，失败按次数重发，超过 3 次置 Failed 并记录原因码；清除不会失败，节点恢复后继续。
+  3. Gateway 新增 NodeControlService（`SendControl`、`Dial`，mTLS，只接受平台组件证书 `opengent://platform/*`，节点证书即使由同一 CA 签发也被拒绝），控制面以 `tunnel.control_addr` 访问；`Dial` 复用数据流适配器，控制面经它访问实例内 Runtime Agent 的 7444 端口。同进程时 `tunnel.Hub` 直接满足同一接口（`tunnel.NodeControl`）。
+  4. 停用租户、归档项目、移出项目成员、停用成员时，在同一事务中把相关实例的期望状态置为 stopped 并开始停止；过渡中的实例在当前操作完成后由控制器补做停止。
+  5. 状态图补充两条边：`provisioning → failed`（拉镜像、建卷失败）与 `stopping → failed`（节点失联导致停止失败），PRD §5.2 未画出它们的去向。M1a 使用平台内置实例规格（small-1c2g、standard-2c4g、large-4c8g），租户自定义规格在 M1b。
+- 放弃：Gateway 在收到节点结果后回调控制面或直接写 River 任务（多一条内部通道或让 Gateway 依赖队列，轮询的延迟在可接受范围内）；控制面也承载一个 Hub 直连节点（与 D-019 相悖）。
+- 影响：多 Gateway 副本时控制面需要按 `node_id → gateway` 选择 NodeControlService 地址（PRD §7.5 的 Redis 映射，M2）；当前单 Gateway 只配置一个地址。休眠、唤醒、重启、升级、快照、重建在后续阶段沿用同一控制器。
+
 ## D-020 实例内控制采用"平台推送"：Runtime Agent 开放 mTLS 控制端口，og-init 以目标用户身份完成特权之外的操作（2026-10-11，有效）
 
 - 背景：B4 需要下发配置与模型 Key、代签配对凭据、上报就绪。接口初稿（plan-api-and-data-model 第 3 节）是 Runtime Agent 经节点隧道主动拉取（GetDesiredConfig / FetchSecrets / ReportReady），这要求实例具备到控制面的出站通道与实例身份证书。D-011 已确定实例只有入站（经 Runtime Agent）。

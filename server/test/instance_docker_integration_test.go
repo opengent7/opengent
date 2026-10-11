@@ -1,0 +1,153 @@
+//go:build integration
+
+// 真实 Docker 节点上的实例生命周期端到端测试（M1a 任务 B5）：控制面 + River 控制器 + Gateway（Hub 与
+// NodeControlService）+ 真实的 opengent-node 运行逻辑 + 本机 Docker + 最小 Runtime 镜像（og-init、runtime-agent、
+// T3 替身）。镜像推送到临时本地仓库，以固定 digest 的引用登记为默认 Runtime 版本。
+package test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	dockerclient "github.com/moby/moby/client"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/provider/docker"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+)
+
+// pushToLocalRegistry 启动临时镜像仓库，推送镜像并返回固定 digest 的引用。
+func pushToLocalRegistry(t *testing.T, image string) string {
+	t.Helper()
+	ctx := context.Background()
+	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image:        "registry:2",
+			ExposedPorts: []string{"5000/tcp"},
+			WaitingFor:   wait.ForHTTP("/v2/").WithPort("5000/tcp").WithStartupTimeout(60 * time.Second),
+		},
+		Started: true,
+	})
+	if err != nil {
+		t.Fatalf("start registry: %v", err)
+	}
+	t.Cleanup(func() { _ = testcontainers.TerminateContainer(ctr) })
+	port, err := ctr.MappedPort(ctx, "5000/tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := fmt.Sprintf("localhost:%s/opengent-runtime-test", port.Port())
+	for _, args := range [][]string{{"tag", image, repo + ":e2e"}, {"push", "-q", repo + ":e2e"}} {
+		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+			t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	out, err := exec.Command("docker", "image", "inspect", "--format", "{{range .RepoDigests}}{{println .}}{{end}}", repo+":e2e").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range strings.Fields(string(out)) {
+		if strings.HasPrefix(d, repo+"@sha256:") {
+			return d
+		}
+	}
+	t.Fatalf("no digest for %s in %q", repo, out)
+	return ""
+}
+
+func TestInstanceLifecycleOnDocker(t *testing.T) {
+	ctx := context.Background()
+	prov, err := docker.New(docker.Options{SubnetPool: testSubnetPool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := prov.Info(ctx)
+	_ = prov.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goarch := map[string]string{"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}[info.Arch]
+	if goarch == "" {
+		t.Skipf("unsupported docker architecture %q", info.Arch)
+	}
+	cli, err := dockerclient.New(dockerclient.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cli.Close() }()
+	buildRuntimeTestImage(t, cli, goarch)
+	image := pushToLocalRegistry(t, runtimeTestImage)
+
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, image)
+	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "local-docker", "type": "docker"}, bearer(w.adminA), h).str("id")
+	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
+	stateDir := t.TempDir()
+	if _, err := app.RegisterNode(ctx, app.NodeRegistration{
+		EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr, ServerName: "localhost",
+		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), Token: token, StateDir: stateDir,
+	}, discard); err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool}, discard)
+		close(done)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	eventually(t, "node ready", func() bool {
+		items, _ := c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.adminA), h).body["items"].([]any)
+		return len(items) == 1 && items[0].(map[string]any)["status"] == "ready"
+	})
+
+	// 创建：调度到该节点，拉取固定 digest 的镜像，下发配置后 Runtime 就绪。
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "e2e", "project_id": w.p1, "instance_class": "small-1c2g"}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	name := "og-" + id
+	t.Cleanup(func() {
+		if t.Failed() {
+			out, _ := dockerLogs(name)
+			t.Logf("container logs:\n%s", out)
+		}
+		_, _ = cli.ContainerRemove(ctx, name, dockerclient.ContainerRemoveOptions{Force: true})
+		for _, v := range []string{name + "-home", name + "-workspace"} {
+			_, _ = cli.VolumeRemove(ctx, v, dockerclient.VolumeRemoveOptions{Force: true})
+		}
+		_, _ = cli.NetworkRemove(ctx, "og-"+w.tenantA, dockerclient.NetworkRemoveOptions{})
+	})
+	lp.waitState(t, id, "running")
+	insp, err := cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{})
+	if err != nil || !insp.Container.State.Running || insp.Container.Config.Image != image {
+		t.Fatalf("container must run the pinned image: %v", err)
+	}
+
+	// 停止与启动。
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "stopped")
+	if insp, err = cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{}); err != nil || insp.Container.State.Running {
+		t.Fatalf("container must be stopped: %v", err)
+	}
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "running")
+
+	// 管理员立即删除：容器与卷都被删除。
+	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })
+	if _, err := cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{}); err == nil {
+		t.Fatal("purge must remove the container")
+	}
+	if _, err := cli.VolumeInspect(ctx, name+"-home", dockerclient.VolumeInspectOptions{}); err == nil {
+		t.Fatal("purge must remove the volumes")
+	}
+}

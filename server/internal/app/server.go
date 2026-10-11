@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"crypto/tls"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,6 +27,7 @@ import (
 	apphttp "github.com/opengent7/opengent/server/internal/http"
 	"github.com/opengent7/opengent/server/internal/http/handler"
 	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
@@ -62,6 +64,16 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 		defer stop()
 		enrollErr = errc
 	}
+	if err := built.Lifecycle.Runner.Start(ctx); err != nil {
+		return fmt.Errorf("start lifecycle workers: %w", err)
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
+		defer cancel()
+		if err := built.Lifecycle.Runner.Stop(stopCtx); err != nil {
+			logger.Warn("stop lifecycle workers", "error", err)
+		}
+	}()
 	srv := &http.Server{
 		Addr:              cfg.HTTP.Addr,
 		Handler:           built.Handler,
@@ -96,6 +108,8 @@ type Server struct {
 	Nodes *service.NodeService
 	// CA 是平台内部 CA；为 nil 表示未启用节点接入。
 	CA *pki.CA
+	// Lifecycle 是实例生命周期控制器。
+	Lifecycle *Lifecycle
 }
 
 // NewServerHandler 组装控制面并返回 HTTP 处理链。
@@ -189,17 +203,22 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		install.CAFingerprint = tunnel.CertificateFingerprint(ca.Certificate())
 	}
 	nodes := service.NewNodeService(db, rec, clk, logger)
-	tenants := service.NewTenantService(db, rec, hasher)
+	lc, err := buildLifecycle(cfg, db, ca, rec, logger)
+	if err != nil {
+		return nil, err
+	}
+	tenants := service.NewTenantService(db, rec, hasher, lc.Queue)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db), Clock: clk,
-		Tenants: tenants, Projects: service.NewProjectService(db, rec),
-		Members:       service.NewMemberService(db, rec, hasher, clk, notifier),
+		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
+		Members:       service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue),
 		Catalog:       service.NewCatalogService(db, rec, clk),
 		Notifications: service.NewNotificationService(db, rec, clk),
 		SSO: service.NewSSOService(db, rec, box, authSvc,
 			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger),
 		PublicURL: cfg.HTTP.PublicURL,
 		Targets:   service.NewTargetService(db, rec, clk, install),
+		Instances: service.NewInstanceService(db, rec, clk, lc.Queue),
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
 		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec), Translator: tr,
@@ -208,7 +227,65 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, err
 	}
-	return &Server{Handler: h, Nodes: nodes, CA: ca}, nil
+	return &Server{Handler: h, Nodes: nodes, CA: ca, Lifecycle: lc}, nil
+}
+
+// Lifecycle 是实例生命周期控制器及其任务队列。
+type Lifecycle struct {
+	Controller *lifecycle.Controller
+	Queue      *lifecycle.Queue
+	// Runner 执行队列中的任务；由 RunServer（或测试）启动。
+	Runner *lifecycle.Runner
+	// Nodes 是控制面访问节点的通道（经 Gateway 的 NodeControlService，D-021）。
+	Nodes tunnel.NodeControl
+}
+
+// buildLifecycle 组装生命周期控制器。控制面以平台组件证书访问 Gateway 的 NodeControlService 与实例内的
+// Runtime Agent；未配置 tunnel.control_addr 或平台 CA 时，实例操作会因节点不可达而失败。
+func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, logger *slog.Logger) (*Lifecycle, error) {
+	opts := lifecycle.Options{
+		Logger: logger.With("component", "lifecycle"), Store: db, Audit: rec, Nodes: offlineNodes{},
+		EnsureTimeout: cfg.Lifecycle.EnsureTimeout, ReadyTimeout: cfg.Lifecycle.ReadyTimeout, StopGrace: cfg.Lifecycle.StopGrace,
+	}
+	if ca != nil {
+		cert, err := ca.IssuePlatformClient("control-plane", 90*24*time.Hour)
+		if err != nil {
+			return nil, err
+		}
+		opts.PlatformCert = cert
+		opts.PlatformCAPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate().Raw}))
+		if cfg.Tunnel.ControlAddr != "" {
+			client, err := tunnel.NewControlClient(cfg.Tunnel.ControlAddr, cfg.Tunnel.ServerName, cert, ca)
+			if err != nil {
+				return nil, err
+			}
+			opts.Nodes = client
+		}
+	}
+	if opts.Nodes == (offlineNodes{}) {
+		logger.Warn("tunnel.control_addr or the platform CA is not configured; instance operations cannot reach nodes")
+	}
+	c := lifecycle.NewController(opts)
+	workers := cfg.Lifecycle.Workers
+	if workers <= 0 {
+		workers = 10
+	}
+	q, runner, err := lifecycle.NewQueue(db.Pool(), c, workers, logger.With("component", "river"))
+	if err != nil {
+		return nil, err
+	}
+	return &Lifecycle{Controller: c, Queue: q, Runner: runner, Nodes: opts.Nodes}, nil
+}
+
+// offlineNodes 在没有配置节点通道时使用：所有节点都不可达。
+type offlineNodes struct{}
+
+func (offlineNodes) Send(context.Context, string, *tunnelv1.ControlMessage) error {
+	return tunnel.ErrNodeOffline
+}
+
+func (offlineNodes) OpenStream(context.Context, string, string, uint32) (net.Conn, error) {
+	return nil, tunnel.ErrNodeOffline
 }
 
 // serveEnrollment 启动节点注册服务（gRPC over TLS，服务端证书由平台 CA 签发），返回停止函数。

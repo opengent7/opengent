@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -117,13 +118,26 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 	})
 }
 
-// NodeMessage 处理心跳；实例状态、操作结果与对账在实例生命周期（B5）中处理。
+// NodeMessage 处理心跳、实例实际状态、指令结果与全量对账（B5）。
 // 心跳更新不到节点（已被移除）时返回 ErrNodeRemoved，Hub 随即断开该节点的在线会话。
+// 节点只能影响放置在它自己身上的实例与操作（查询按节点 ID 限定）。
 func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) error {
-	hb := msg.GetHeartbeat()
-	if hb == nil {
-		return nil
+	switch m := msg.GetPayload().(type) {
+	case *tunnelv1.AgentMessage_Heartbeat:
+		return s.heartbeat(ctx, nodeID, m.Heartbeat)
+	case *tunnelv1.AgentMessage_Result:
+		return s.result(ctx, nodeID, m.Result)
+	case *tunnelv1.AgentMessage_Status:
+		return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			return recordActual(ctx, q, nodeID, m.Status)
+		})
+	case *tunnelv1.AgentMessage_Reconcile:
+		return s.reconcile(ctx, nodeID, m.Reconcile)
 	}
+	return nil
+}
+
+func (s *NodeService) heartbeat(ctx context.Context, nodeID string, hb *tunnelv1.Heartbeat) error {
 	used, err := json.Marshal(resources(hb.GetUsed()))
 	if err != nil {
 		return err
@@ -140,6 +154,58 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 	}
 	if rows == 0 {
 		return tunnel.ErrNodeRemoved
+	}
+	return nil
+}
+
+// result 记录指令结果。operation_id 的格式为 "<操作 ID>.<发送次数>"（lifecycle 控制器），过期的结果被忽略。
+func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.OperationResult) error {
+	opID, attemptText, ok := strings.Cut(r.GetOperationId(), ".")
+	attempt, err := strconv.ParseInt(attemptText, 10, 32)
+	if !ok || err != nil || !ids.Valid(ids.Operation, opID) {
+		return nil
+	}
+	result, detail := "ok", ""
+	if !r.GetOk() {
+		result, detail = "error", truncate(strings.TrimSpace(r.GetErrorCode()+": "+r.GetMessage()), 500)
+	}
+	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		_, err := q.RecordOperationNodeResult(ctx, sqlc.RecordOperationNodeResultParams{
+			ID: opID, Attempts: int32(attempt), NodeID: text(nodeID), NodeResult: result, NodeError: detail, //nolint:gosec // ParseInt 限定 32 位
+		})
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("record result of %s from %s: %w", opID, nodeID, err)
+	}
+	return nil
+}
+
+func recordActual(ctx context.Context, q *sqlc.Queries, nodeID string, st *tunnelv1.InstanceStatus) error {
+	if !ids.Valid(ids.Instance, st.GetInstanceId()) {
+		return nil
+	}
+	_, err := q.RecordInstanceActualState(ctx, sqlc.RecordInstanceActualStateParams{
+		ID: st.GetInstanceId(), NodeID: text(nodeID),
+		ActualState: truncate(st.GetState(), 32), ActualDetail: truncate(st.GetDetail(), 255),
+	})
+	return err
+}
+
+// reconcile 处理全量对账：更新报告中实例的实际状态，节点上没有的实例标记为 missing。
+func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.ReconcileReport) error {
+	reported := make([]string, 0, len(r.GetInstances()))
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		for _, st := range r.GetInstances() {
+			if err := recordActual(ctx, q, nodeID, st); err != nil {
+				return err
+			}
+			reported = append(reported, st.GetInstanceId())
+		}
+		return q.MarkUnreportedInstancesMissing(ctx, sqlc.MarkUnreportedInstancesMissingParams{NodeID: text(nodeID), ReportedIds: reported})
+	})
+	if err != nil {
+		return fmt.Errorf("reconcile %s: %w", nodeID, err)
 	}
 	return nil
 }

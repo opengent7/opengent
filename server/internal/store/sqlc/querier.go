@@ -19,6 +19,8 @@ type Querier interface {
 	// 一次性：取出即删除。
 	ConsumeOIDCLoginState(ctx context.Context, stateHash string) (OidcLoginState, error)
 	CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error)
+	// 删除项目要求项目内没有实例（已清除的除外，需求文档 §6.8.5）。
+	CountProjectInstances(ctx context.Context, arg CountProjectInstancesParams) (int64, error)
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
@@ -26,11 +28,13 @@ type Querier interface {
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
 	CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
+	CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error)
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (TenantInvitation, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
 	// 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
 	CreateNotification(ctx context.Context, arg CreateNotificationParams) error
 	CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginStateParams) error
+	CreateOperation(ctx context.Context, arg CreateOperationParams) (Operation, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateRegistrationToken(ctx context.Context, arg CreateRegistrationTokenParams) (RegistrationToken, error)
 	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
@@ -43,6 +47,8 @@ type Querier interface {
 	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
 	DeleteTargetAssignments(ctx context.Context, arg DeleteTargetAssignmentsParams) error
 	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
+	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
+	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
@@ -51,12 +57,18 @@ type Querier interface {
 	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
 	GetDefaultPlan(ctx context.Context) (Plan, error)
 	GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error)
+	GetInstance(ctx context.Context, arg GetInstanceParams) (AgentInstance, error)
+	// 包含已清除的实例：查询操作进度时，清除完成后仍能看到结果。
+	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
 	// 平台作用域内调用（接受邀请时还不知道租户）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
 	// 平台作用域内调用（隧道连接只知道节点 ID）。
 	GetNodeByID(ctx context.Context, id string) (TargetNode, error)
+	GetOperation(ctx context.Context, arg GetOperationParams) (Operation, error)
+	// Idempotency-Key 在 24 小时内有效（AGENTS.md §3.3）。
+	GetOperationByIdempotencyKey(ctx context.Context, arg GetOperationByIdempotencyKeyParams) (Operation, error)
 	GetPlan(ctx context.Context, id string) (Plan, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
@@ -74,10 +86,19 @@ type Querier interface {
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
+	// 配额检查用的计数（需求文档 §6.6）：租户、项目、成员三级的实例总数与运行中实例数，以及租户运行中的 CPU / 内存
+	// 与全部实例的磁盘。counted_states / running_states 由 domain 层给出。
+	InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error)
 	// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
 	ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, error)
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
+	// 实例列表，按 (created_at, id) 游标分页。owner_id 为空表示不按所有者过滤；admin_user_id 非空时
+	// 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
+	ListInstancesPage(ctx context.Context, arg ListInstancesPageParams) ([]AgentInstance, error)
+	// 停用租户、归档项目、移出成员、停用账号时需要停止的实例（需求文档 §5.3.5、§6.8.2）：仍可能占用计算资源的实例。
+	// project_id / owner_id 为空表示不按该条件过滤。
+	ListInstancesToStop(ctx context.Context, arg ListInstancesToStopParams) ([]AgentInstance, error)
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
 	ListNodesForTargets(ctx context.Context, arg ListNodesForTargetsParams) ([]TargetNode, error)
@@ -91,6 +112,8 @@ type Querier interface {
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]Project, error)
 	ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error)
+	// 调度候选：指定目标下的节点及其已分配资源（占用计算资源的实例之和）。
+	ListSchedulableNodes(ctx context.Context, arg ListSchedulableNodesParams) ([]ListSchedulableNodesRow, error)
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
 	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
@@ -100,19 +123,31 @@ type Querier interface {
 	// （需求文档 §6.8.7）。机器列表与调度器（M1a 任务 B5）都使用本查询。
 	ListTargetsForProjects(ctx context.Context, arg ListTargetsForProjectsParams) ([]ExecutionTarget, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
+	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
+	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
 	// 删除目标时锁定目标行，和 target_nodes 的外键检查串行化，避免并发注册后被级联删除。
 	LockTarget(ctx context.Context, arg LockTargetParams) (ExecutionTarget, error)
 	// 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间
 	// 不会被并发的降级或停用穿插（两人同时互相降级时只有一个成功）。
 	LockTenantAdmins(ctx context.Context, tenantID string) error
+	// 实例与异步操作（M1a 任务 B5）。
+	// 同一租户内创建 / 启动实例时串行化配额检查（事务级 advisory lock，事务结束自动释放）。
+	LockTenantInstances(ctx context.Context, tenantID string) error
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
 	MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error
 	MarkNodeDisconnected(ctx context.Context, id string) error
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
+	// 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
+	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
+	// 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
+	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
 	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error
+	// 节点回报指令结果。operation_id 中带有发送时的 attempts，只接受当前这一次发送的结果；
+	// 并且只接受实例放置在该节点上的操作（平台作用域，按节点限定）。
+	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)
 	RemoveProjectMember(ctx context.Context, arg RemoveProjectMemberParams) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) error
 	RevokeAuthSessionFamily(ctx context.Context, arg RevokeAuthSessionFamilyParams) (int64, error)
@@ -120,10 +155,16 @@ type Querier interface {
 	RevokeOtherAuthSessionFamilies(ctx context.Context, arg RevokeOtherAuthSessionFamiliesParams) error
 	RevokePendingInvitationsForEmail(ctx context.Context, arg RevokePendingInvitationsForEmailParams) error
 	SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
+	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
+	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
+	SetInstancePlacement(ctx context.Context, arg SetInstancePlacementParams) error
 	SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingParams) (TargetNode, error)
+	// 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
+	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)
+	UpdateInstanceState(ctx context.Context, arg UpdateInstanceStateParams) (AgentInstance, error)
 	UpdateMembership(ctx context.Context, arg UpdateMembershipParams) error
 	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error)
 	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error)

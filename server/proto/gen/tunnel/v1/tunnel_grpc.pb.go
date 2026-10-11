@@ -309,3 +309,150 @@ var TunnelService_ServiceDesc = grpc.ServiceDesc{
 	},
 	Metadata: "tunnel/v1/tunnel.proto",
 }
+
+const (
+	NodeControlService_SendControl_FullMethodName = "/tunnel.v1.NodeControlService/SendControl"
+	NodeControlService_Dial_FullMethodName        = "/tunnel.v1.NodeControlService/Dial"
+)
+
+// NodeControlServiceClient is the client API for NodeControlService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// NodeControlService 由承载 Tunnel Hub 的 Gateway 提供，供控制面向节点下发指令、访问实例端口（D-021）。
+// 要求 mTLS，客户端证书必须是平台内部组件证书（URI SAN opengent://platform/<name>）。
+type NodeControlServiceClient interface {
+	// SendControl 把控制消息转发给节点；节点不在本 Gateway 上时返回 UNAVAILABLE。
+	SendControl(ctx context.Context, in *SendControlRequest, opts ...grpc.CallOption) (*SendControlResponse, error)
+	// Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
+	// 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
+	Dial(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DialFrame, DataFrame], error)
+}
+
+type nodeControlServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewNodeControlServiceClient(cc grpc.ClientConnInterface) NodeControlServiceClient {
+	return &nodeControlServiceClient{cc}
+}
+
+func (c *nodeControlServiceClient) SendControl(ctx context.Context, in *SendControlRequest, opts ...grpc.CallOption) (*SendControlResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendControlResponse)
+	err := c.cc.Invoke(ctx, NodeControlService_SendControl_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeControlServiceClient) Dial(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DialFrame, DataFrame], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &NodeControlService_ServiceDesc.Streams[0], NodeControlService_Dial_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[DialFrame, DataFrame]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NodeControlService_DialClient = grpc.BidiStreamingClient[DialFrame, DataFrame]
+
+// NodeControlServiceServer is the server API for NodeControlService service.
+// All implementations must embed UnimplementedNodeControlServiceServer
+// for forward compatibility.
+//
+// NodeControlService 由承载 Tunnel Hub 的 Gateway 提供，供控制面向节点下发指令、访问实例端口（D-021）。
+// 要求 mTLS，客户端证书必须是平台内部组件证书（URI SAN opengent://platform/<name>）。
+type NodeControlServiceServer interface {
+	// SendControl 把控制消息转发给节点；节点不在本 Gateway 上时返回 UNAVAILABLE。
+	SendControl(context.Context, *SendControlRequest) (*SendControlResponse, error)
+	// Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
+	// 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
+	Dial(grpc.BidiStreamingServer[DialFrame, DataFrame]) error
+	mustEmbedUnimplementedNodeControlServiceServer()
+}
+
+// UnimplementedNodeControlServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedNodeControlServiceServer struct{}
+
+func (UnimplementedNodeControlServiceServer) SendControl(context.Context, *SendControlRequest) (*SendControlResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendControl not implemented")
+}
+func (UnimplementedNodeControlServiceServer) Dial(grpc.BidiStreamingServer[DialFrame, DataFrame]) error {
+	return status.Error(codes.Unimplemented, "method Dial not implemented")
+}
+func (UnimplementedNodeControlServiceServer) mustEmbedUnimplementedNodeControlServiceServer() {}
+func (UnimplementedNodeControlServiceServer) testEmbeddedByValue()                            {}
+
+// UnsafeNodeControlServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to NodeControlServiceServer will
+// result in compilation errors.
+type UnsafeNodeControlServiceServer interface {
+	mustEmbedUnimplementedNodeControlServiceServer()
+}
+
+func RegisterNodeControlServiceServer(s grpc.ServiceRegistrar, srv NodeControlServiceServer) {
+	// If the following call panics, it indicates UnimplementedNodeControlServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&NodeControlService_ServiceDesc, srv)
+}
+
+func _NodeControlService_SendControl_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendControlRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeControlServiceServer).SendControl(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeControlService_SendControl_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeControlServiceServer).SendControl(ctx, req.(*SendControlRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeControlService_Dial_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(NodeControlServiceServer).Dial(&grpc.GenericServerStream[DialFrame, DataFrame]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NodeControlService_DialServer = grpc.BidiStreamingServer[DialFrame, DataFrame]
+
+// NodeControlService_ServiceDesc is the grpc.ServiceDesc for NodeControlService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var NodeControlService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "tunnel.v1.NodeControlService",
+	HandlerType: (*NodeControlServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "SendControl",
+			Handler:    _NodeControlService_SendControl_Handler,
+		},
+	},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "Dial",
+			Handler:       _NodeControlService_Dial_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+	},
+	Metadata: "tunnel/v1/tunnel.proto",
+}

@@ -73,3 +73,70 @@ func (q *Quotas) fields() map[string]**int64 {
 		"member_instances": &q.MemberInstances, "member_running_instances": &q.MemberRunningInstances,
 	}
 }
+
+// InstanceUsage 是配额检查时的当前用量（需求文档 §6.6）。
+type InstanceUsage struct {
+	TenantInstances, TenantRunning   int64
+	ProjectInstances, ProjectRunning int64
+	MemberInstances, MemberRunning   int64
+	// 租户运行中实例的 CPU 与内存之和、全部实例的磁盘之和。
+	TenantCPUMillis, TenantMemoryBytes, TenantDiskBytes int64
+}
+
+// QuotaExceededError 说明哪一级的哪项配额被超出。
+type QuotaExceededError struct {
+	Scope string // tenant / project / member
+	Quota string // 配额键，与 Quotas 的 JSON 键一致
+	Limit int64
+}
+
+func (e *QuotaExceededError) Error() string {
+	return fmt.Sprintf("%s quota %s exceeded (limit %d)", e.Scope, e.Quota, e.Limit)
+}
+
+// CheckInstanceQuota 校验新建（creating）或启动一个实例后是否超出租户、项目、成员三级配额，任一级超限即拒绝。
+// 租户级配额来自套餐与覆盖（含成员默认值），项目级来自项目覆盖。启动已有实例只检查运行相关的配额。
+func CheckInstanceQuota(tenant, project Quotas, u InstanceUsage, c InstanceClass, creating bool) error {
+	const gib = 1 << 30
+	type check struct {
+		scope, quota string
+		limit        *int64
+		after        int64
+	}
+	checks := []check{
+		{"tenant", "running_instances", tenant.RunningInstances, u.TenantRunning + 1},
+		{"project", "running_instances", project.RunningInstances, u.ProjectRunning + 1},
+		{"member", "member_running_instances", tenant.MemberRunningInstances, u.MemberRunning + 1},
+		{"tenant", "cpu_cores", scaled(tenant.CPUCores, 1000), u.TenantCPUMillis + c.CPUMillis},
+		{"tenant", "memory_gib", scaled(tenant.MemoryGiB, gib), u.TenantMemoryBytes + c.MemoryBytes},
+	}
+	if creating {
+		checks = append(checks,
+			check{"tenant", "instances", tenant.Instances, u.TenantInstances + 1},
+			check{"project", "instances", project.Instances, u.ProjectInstances + 1},
+			check{"member", "member_instances", tenant.MemberInstances, u.MemberInstances + 1},
+			check{"tenant", "storage_gib", scaled(tenant.StorageGiB, gib), u.TenantDiskBytes + c.DiskBytes},
+		)
+	}
+	for _, ch := range checks {
+		if ch.limit != nil && ch.after > *ch.limit {
+			limit := *ch.limit
+			switch ch.quota {
+			case "cpu_cores":
+				limit /= 1000
+			case "memory_gib", "storage_gib":
+				limit /= gib
+			}
+			return &QuotaExceededError{Scope: ch.scope, Quota: ch.quota, Limit: limit}
+		}
+	}
+	return nil
+}
+
+func scaled(v *int64, factor int64) *int64 {
+	if v == nil {
+		return nil
+	}
+	s := *v * factor
+	return &s
+}

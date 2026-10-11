@@ -36,6 +36,8 @@ tags:
     description: Agent 目录
   - name: runtimes
     description: Runtime 版本
+  - name: instances
+    description: 实例与异步操作
 paths:
   /healthz:
     get:
@@ -417,7 +419,7 @@ paths:
       summary: 停用租户
       description: |
         超级管理员。停用后成员无法进入该租户（`TENANT_SUSPENDED`）。停用本身同步完成，返回 200；
-        实例转为 `Stopped` 在实例生命周期就绪后（M1a 任务 B5）由各实例的操作异步执行。
+        租户内实例转为 `stopped` 由各实例的停止操作异步执行；恢复后实例保持 `stopped`。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是 active）。
       requestBody:
         required: false
@@ -776,8 +778,8 @@ paths:
       tags: [projects]
       summary: 删除项目
       description: |
-        租户管理员或超级管理员。要求项目内没有实例（实例在 M1a 任务 B5 引入后校验）。项目成员关系一并删除。
-        错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+        租户管理员或超级管理员。要求项目内没有实例（已清除的除外）。项目成员关系一并删除。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（项目内仍有实例）。
       responses:
         "204":
           description: 已删除
@@ -796,7 +798,7 @@ paths:
       tags: [projects]
       summary: 归档项目
       description: |
-        租户管理员。归档后不能新建实例（M1a 任务 B5 生效），已有实例转为 `Stopped`（B5）。
+        租户管理员。归档后不能新建或启动实例，已有实例异步转为 `stopped`。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（已归档）。
       responses:
         "200":
@@ -962,7 +964,8 @@ paths:
       tags: [projects]
       summary: 移出项目
       description: |
-        项目管理员、租户管理员或超级管理员。被移出成员在该项目中的实例按需求文档 §5.3.5 处理（M1a 任务 B5）。
+        项目管理员、租户管理员或超级管理员。被移出成员在该项目中的实例异步转为 `stopped`，由管理员决定后续处理
+        （需求文档 §5.3.5）。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
       responses:
         "204":
@@ -1103,7 +1106,7 @@ paths:
       operationId: disableTenantMember
       tags: [members]
       summary: 停用成员
-      description: 租户管理员。等同于把 `status` 改为 `disabled`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（最后一个租户管理员）。
+      description: 租户管理员。等同于把 `status` 改为 `disabled`；该成员在本租户的实例异步转为 `stopped`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（最后一个租户管理员）。
       responses:
         "204":
           description: 已停用
@@ -2648,7 +2651,7 @@ paths:
       operationId: drainNode
       tags: [targets]
       summary: 排空节点
-      description: 租户管理员。同时封锁；实例生命周期就绪后（B5）把运行中实例休眠，不迁移（需求文档 §8.7）。 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      description: 租户管理员。同时封锁，不再调度新实例；把运行中实例休眠在 M1b 随休眠功能提供，不迁移（需求文档 §8.7）。 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
       responses:
         "200":
           description: 节点
@@ -2678,6 +2681,345 @@ paths:
         "401":
           $ref: "#/components/responses/Error"
         "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /instance-classes:
+    get:
+      operationId: listInstanceClasses
+      tags: [instances]
+      summary: 实例规格列表
+      description: M1a 使用平台内置规格，租户自定义规格在 M1b。错误码：`NOT_FOUND`（租户）。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+      responses:
+        "200":
+          description: 规格
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceClassList"
+              example:
+                items:
+                  - {key: standard-2c4g, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480, default: true}
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /instances:
+    get:
+      operationId: listInstances
+      tags: [instances]
+      summary: 实例列表
+      description: |
+        默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
+        项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。
+        错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [mine, tenant]
+            default: mine
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+      responses:
+        "200":
+          description: 实例
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceList"
+              example:
+                items:
+                  - id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: my-backend-dev
+                    state: running
+                    desired_state: running
+                    instance_class: standard-2c4g
+                    resources: {cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480}
+                    target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    node_id: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    status_reason: ""
+                    status_message: ""
+                    created_at: "2026-10-11T08:00:00Z"
+                    updated_at: "2026-10-11T08:01:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createInstance
+      tags: [instances]
+      summary: 创建实例
+      description: |
+        项目成员、项目管理员或租户管理员在项目中为自己创建实例（异步，返回 202 与操作）。按租户、项目、成员三级配额校验
+        实例总数与同时运行实例数（需求文档 §6.6）；使用平台默认 Runtime 版本；可指定项目可用的机器，否则由调度器选择。
+        支持 `Idempotency-Key`（24 小时内重复请求返回同一操作）。
+        错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
+        `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateInstanceRequest"
+            example:
+              name: my-backend-dev
+              project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+              instance_class: standard-2c4g
+      responses:
+        "202":
+          description: 已接受
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceOperation"
+              example:
+                instance:
+                  id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  name: my-backend-dev
+                  state: pending
+                  desired_state: running
+                  instance_class: standard-2c4g
+                  resources: {cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480}
+                  runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  status_reason: ""
+                  status_message: ""
+                  created_at: "2026-10-11T08:00:00Z"
+                  updated_at: "2026-10-11T08:00:00Z"
+                operation:
+                  id: op_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  type: create
+                  status: pending
+                  error_code: ""
+                  error_message: ""
+                  created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    get:
+      operationId: getInstance
+      tags: [instances]
+      summary: 实例详情
+      description: 所有者、所在项目的项目管理员与租户管理员可见，其他人 `NOT_FOUND`。
+      responses:
+        "200":
+          description: 实例
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+              example:
+                id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: my-backend-dev
+                state: running
+                desired_state: running
+                instance_class: standard-2c4g
+                resources: {cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480}
+                target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                node_id: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                status_reason: ""
+                status_message: ""
+                created_at: "2026-10-11T08:00:00Z"
+                updated_at: "2026-10-11T08:01:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteInstance
+      tags: [instances]
+      summary: 删除实例
+      description: |
+        立即释放计算资源，实例进入 `delete_pending`，宽限期（24 小时）内可撤销；到期后删除容器与持久卷（需求文档 §5.3.5）。
+        `force=true`（仅项目管理员、租户管理员）跳过宽限期立即清除。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: force
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:start:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: startInstance
+      tags: [instances]
+      summary: 启动实例
+      description: |
+        启动 `stopped` 的实例（休眠的实例用 `:wake`，M1b）。受同时运行实例数配额限制。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:stop:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: stopInstance
+      tags: [instances]
+      summary: 停止实例
+      description: 停止后不会自动唤醒，需要手动启动。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:undelete:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: undeleteInstance
+      tags: [instances]
+      summary: 撤销删除
+      description: 宽限期内撤销删除，实例回到 `stopped`（同步完成，操作状态为 succeeded）。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:retry:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: retryInstance
+      tags: [instances]
+      summary: 重试
+      description: 重新调度并启动 `failed` 的实例（优先使用原节点）。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /operations/{operation}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: operation
+        in: path
+        required: true
+        schema:
+          type: string
+          example: op_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getOperation
+      tags: [instances]
+      summary: 操作进度
+      description: 能看到该实例的用户可以查看其操作，其他人 `NOT_FOUND`。
+      responses:
+        "200":
+          description: 操作
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+              example:
+                id: op_01j9z3k6x8q2w5e7r9t1y3u5i7
+                instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                type: create
+                status: succeeded
+                error_code: ""
+                error_message: ""
+                created_at: "2026-10-11T08:00:00Z"
+                started_at: "2026-10-11T08:00:01Z"
+                finished_at: "2026-10-11T08:00:40Z"
+        "401":
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
@@ -2736,6 +3078,22 @@ components:
       description: 上一页响应中的 `next_page_token`
       schema:
         type: string
+    InstancePath:
+      name: instance
+      in: path
+      required: true
+      schema:
+        type: string
+        example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 幂等键（AGENTS.md §3.3）：24 小时内同一用户用相同的键重复请求，返回第一次创建的操作。
+      schema:
+        type: string
+        maxLength: 128
+        example: 6f1c2a3e-create-dev
     RefreshCookie:
       name: __Host-og_refresh
       in: cookie
@@ -2756,6 +3114,38 @@ components:
               code: INVALID_CREDENTIALS
               message: invalid email or password
               request_id: 9f86d081884c7d65
+
+    InstanceOperation:
+      description: 已接受：实例的当前状态与本次操作
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/InstanceOperation"
+          example:
+            instance:
+              id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+              project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+              owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+              name: my-backend-dev
+              state: stopping
+              desired_state: running
+              instance_class: standard-2c4g
+              resources: {cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480}
+              target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+              node_id: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+              runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+              status_reason: ""
+              status_message: ""
+              created_at: "2026-10-11T08:00:00Z"
+              updated_at: "2026-10-11T09:00:00Z"
+            operation:
+              id: op_01j9z3k6x8q2w5e7r9t1y3u5i8
+              instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+              type: stop
+              status: pending
+              error_code: ""
+              error_message: ""
+              created_at: "2026-10-11T09:00:00Z"
 
   schemas:
     ErrorBody:
@@ -3770,3 +4160,148 @@ components:
         created_at:
           type: string
           format: date-time
+    InstanceResources:
+      type: object
+      required: [cpu_millis, memory_bytes, disk_bytes]
+      properties:
+        cpu_millis:
+          type: integer
+          format: int64
+        memory_bytes:
+          type: integer
+          format: int64
+        disk_bytes:
+          type: integer
+          format: int64
+    InstanceClass:
+      type: object
+      required: [key, cpu_millis, memory_bytes, disk_bytes, default]
+      properties:
+        key:
+          type: string
+        cpu_millis:
+          type: integer
+          format: int64
+        memory_bytes:
+          type: integer
+          format: int64
+        disk_bytes:
+          type: integer
+          format: int64
+        default:
+          type: boolean
+    InstanceClassList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InstanceClass"
+    Instance:
+      type: object
+      required: [id, project_id, owner_id, name, state, desired_state, instance_class, resources, runtime_version_id,
+                 status_reason, status_message, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        project_id:
+          type: string
+        owner_id:
+          type: string
+        name:
+          type: string
+        state:
+          type: string
+          description: 实例状态（需求文档 §5.2），小写下划线形式
+          enum: [pending, provisioning, starting, running, hibernating, hibernated, waking, restarting, stopping,
+                 stopped, reclaiming, archived, purged, failed, unavailable, snapshotting, rebuilding, delete_pending, deleting]
+        desired_state:
+          type: string
+          enum: [running, stopped]
+        instance_class:
+          type: string
+        resources:
+          $ref: "#/components/schemas/InstanceResources"
+        target_id:
+          type: string
+        node_id:
+          type: string
+        runtime_version_id:
+          type: string
+        status_reason:
+          type: string
+          description: 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`
+        status_message:
+          type: string
+        delete_after:
+          type: string
+          format: date-time
+          description: 处于 `delete_pending` 时，宽限期到期的时间
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    InstanceList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Instance"
+        next_page_token:
+          type: string
+    CreateInstanceRequest:
+      type: object
+      required: [name, project_id]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        project_id:
+          type: string
+        instance_class:
+          type: string
+          description: 规格，默认 `standard-2c4g`
+        target_id:
+          type: string
+          description: 指定机器（必须是项目可用的机器）；省略时由调度器选择
+    Operation:
+      type: object
+      required: [id, instance_id, type, status, error_code, error_message, created_at]
+      properties:
+        id:
+          type: string
+        instance_id:
+          type: string
+        type:
+          type: string
+          enum: [create, start, stop, delete, purge, undelete, retry]
+        status:
+          type: string
+          enum: [pending, running, succeeded, failed]
+        error_code:
+          type: string
+        error_message:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+    InstanceOperation:
+      type: object
+      required: [instance, operation]
+      properties:
+        instance:
+          $ref: "#/components/schemas/Instance"
+        operation:
+          $ref: "#/components/schemas/Operation"

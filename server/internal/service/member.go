@@ -16,6 +16,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -39,11 +40,12 @@ type MemberService struct {
 	hasher   PasswordHasher
 	clock    clock.Clock
 	notifier Notifier
+	stops    InstanceStopper
 }
 
 // NewMemberService 创建 MemberService。
-func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Clock, n Notifier) *MemberService {
-	return &MemberService{store: s, audit: rec, hasher: h, clock: c, notifier: n}
+func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Clock, n Notifier, stops InstanceStopper) *MemberService {
+	return &MemberService{store: s, audit: rec, hasher: h, clock: c, notifier: n, stops: stops}
 }
 
 // TenantMember 是租户成员。
@@ -307,7 +309,7 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 		return nil, invalidArgument("status", errors.New("status must be active or disabled"))
 	}
 	var out *TenantMember
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		// 先取租户级锁，再读取成员与管理员数量，避免并发降级把租户变成没有管理员。
 		if err := q.LockTenantAdmins(ctx, sc.TenantID); err != nil {
 			return err
@@ -339,9 +341,19 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 			return err
 		}
 		out = &TenantMember{UserID: userID, Email: m.Email, Name: m.Name, Role: role, Status: status, JoinedAt: m.CreatedAt.Time}
+		// 停用成员时其实例转 Stopped，由管理员决定后续处理（需求文档 §5.3.5）。
+		stopped := 0
+		if status == "disabled" && m.Status != "disabled" {
+			if stopped, err = s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: sc.TenantID, OwnerID: userID},
+				lifecycle.Actor{UserID: p.UserID}); err != nil {
+				return err
+			}
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: actionForMemberUpdate(ctx), ResourceType: "user", ResourceID: userID,
-			Params: map[string]any{"from_role": m.Role, "to_role": role, "from_status": m.Status, "to_status": status},
+			Params: map[string]any{
+				"from_role": m.Role, "to_role": role, "from_status": m.Status, "to_status": status, "instances_stopping": stopped,
+			},
 		})
 	})
 	if err != nil {

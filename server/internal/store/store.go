@@ -126,7 +126,12 @@ func (s *Store) WithPlatformScope(ctx context.Context, fn func(q *sqlc.Queries) 
 }
 
 // WithScope 在一个事务中设置作用域后执行 fn；fn 返回错误或 panic 时回滚。
-func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) (err error) {
+func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error {
+	return s.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
+}
+
+// WithScopeTx 同 WithScope，同时把事务交给 fn，用于在同一事务中写入任务队列（River 的 InsertTx）。
+func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -152,7 +157,7 @@ func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Quer
 		scope.TenantID, scope.UserID, platform); err != nil {
 		return fmt.Errorf("set scope: %w", err)
 	}
-	if err = fn(sqlc.New(tx)); err != nil {
+	if err = fn(sqlc.New(tx), tx); err != nil {
 		return err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -160,6 +165,9 @@ func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Quer
 	}
 	return nil
 }
+
+// Pool 返回连接池（以应用角色查询），供任务队列使用。
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
 // DB 返回 database/sql 句柄，仅供测试与工具使用。
 func (s *Store) DB() *sql.DB { return stdlib.OpenDBFromPool(s.pool) }

@@ -71,6 +71,10 @@ func (s *blockingNodeStore) WithScope(_ context.Context, _ store.Scope, fn func(
 	return fn(sqlc.New(s.db))
 }
 
+func (s *blockingNodeStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
+	return fn(sqlc.New(s.db), nil)
+}
+
 func (s *blockingNodeStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func TestNodeDisconnectedPropagatesCancellation(t *testing.T) {

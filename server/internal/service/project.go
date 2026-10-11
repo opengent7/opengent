@@ -13,6 +13,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
@@ -24,11 +25,12 @@ import (
 type ProjectService struct {
 	store Store
 	audit *audit.Recorder
+	stops InstanceStopper
 }
 
 // NewProjectService 创建 ProjectService。
-func NewProjectService(s Store, rec *audit.Recorder) *ProjectService {
-	return &ProjectService{store: s, audit: rec}
+func NewProjectService(s Store, rec *audit.Recorder, stops InstanceStopper) *ProjectService {
+	return &ProjectService{store: s, audit: rec, stops: stops}
 }
 
 // ProjectPage 是一页项目。
@@ -136,11 +138,18 @@ func (s *ProjectService) Update(ctx context.Context, projectID string, in Projec
 func (s *ProjectService) withProject(ctx context.Context, projectID string, action authz.ProjectAction,
 	fn func(q *sqlc.Queries, p sqlc.Project) error,
 ) error {
+	return s.withProjectTx(ctx, projectID, action, func(q *sqlc.Queries, _ pgx.Tx, p sqlc.Project) error { return fn(q, p) })
+}
+
+// withProjectTx 同 withProject，同时把事务交给 fn（停止实例时需要在同一事务中写入任务队列）。
+func (s *ProjectService) withProjectTx(ctx context.Context, projectID string, action authz.ProjectAction,
+	fn func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error,
+) error {
 	sc, principal, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return err
 	}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: principal.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: principal.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		p, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("project")
@@ -157,7 +166,7 @@ func (s *ProjectService) withProject(ctx context.Context, projectID string, acti
 		if err := authz.CanProject(principal, role, action); err != nil {
 			return err
 		}
-		return fn(q, p)
+		return fn(q, tx, p)
 	})
 	if err != nil {
 		return fmt.Errorf("project %s: %w", projectID, err)
@@ -247,7 +256,7 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (sql
 // TODO(B5): 归档时项目内实例转为 Stopped，并禁止新建实例（需求文档 §6.8.6）。
 func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string) (sqlc.Project, error) {
 	var out sqlc.Project
-	err := s.withProject(ctx, projectID, authz.ProjectArchive, func(q *sqlc.Queries, p sqlc.Project) error {
+	err := s.withProjectTx(ctx, projectID, authz.ProjectArchive, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
 		next, err := domain.NextProjectStatus(p.Status, op)
 		if err != nil {
 			return errs.Wrap(errs.CodeInvalidState, "project is "+p.Status, err).WithDetails(map[string]any{"status": p.Status})
@@ -255,18 +264,32 @@ func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string)
 		if out, err = q.UpdateProjectStatus(ctx, sqlc.UpdateProjectStatusParams{TenantID: p.TenantID, ID: p.ID, Status: next}); err != nil {
 			return err
 		}
+		// 归档后不能新建实例，已有实例转 Stopped（需求文档 §6.8.5）。
+		stopped := 0
+		if next == domain.ProjectArchived {
+			if stopped, err = s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: p.TenantID, ProjectID: p.ID},
+				lifecycle.Actor{UserID: currentUserID(ctx)}); err != nil {
+				return err
+			}
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: op + "Project", ResourceType: "project", ResourceID: p.ID,
-			Params: map[string]any{"from": p.Status, "to": next},
+			Params: map[string]any{"from": p.Status, "to": next, "instances_stopping": stopped},
 		})
 	})
 	return out, err
 }
 
-// Delete 删除项目（租户管理员）。
-// TODO(B5): 项目内仍有实例时拒绝删除（需求文档 §6.8.6）。
+// Delete 删除项目（租户管理员）。项目内仍有实例（已清除的除外）时拒绝删除（需求文档 §6.8.5）。
 func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 	return s.withProject(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, p sqlc.Project) error {
+		n, err := q.CountProjectInstances(ctx, sqlc.CountProjectInstancesParams{TenantID: p.TenantID, ProjectID: p.ID})
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return errs.New(errs.CodeInvalidState, "delete all instances in the project first").WithDetails(map[string]any{"instances": n})
+		}
 		if _, err := q.DeleteProject(ctx, sqlc.DeleteProjectParams{TenantID: p.TenantID, ID: p.ID}); err != nil {
 			return err
 		}
@@ -359,7 +382,7 @@ func (s *ProjectService) UpdateMemberRole(ctx context.Context, projectID, userID
 // RemoveMember 把成员移出项目。
 // TODO(B5): 按需求文档 §5.3.5 处理被移出成员在该项目中的实例。
 func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID string) error {
-	return s.withProject(ctx, projectID, authz.ProjectManageMembers, func(q *sqlc.Queries, p sqlc.Project) error {
+	return s.withProjectTx(ctx, projectID, authz.ProjectManageMembers, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
 		n, err := q.RemoveProjectMember(ctx, sqlc.RemoveProjectMemberParams{TenantID: p.TenantID, ProjectID: p.ID, UserID: userID})
 		if err != nil {
 			return err
@@ -367,9 +390,15 @@ func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID str
 		if n == 0 {
 			return errs.NotFound("project member")
 		}
+		// 被移出项目的成员在该项目中的实例转 Stopped，由租户管理员决定后续处理（需求文档 §5.3.5）。
+		stopped, err := s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: p.TenantID, ProjectID: p.ID, OwnerID: userID},
+			lifecycle.Actor{UserID: currentUserID(ctx)})
+		if err != nil {
+			return err
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "removeProjectMember", ResourceType: "project", ResourceID: p.ID,
-			Params: map[string]any{"user_id": userID},
+			Params: map[string]any{"user_id": userID, "instances_stopping": stopped},
 		})
 	})
 }

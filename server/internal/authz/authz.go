@@ -165,3 +165,18 @@ func CanPlatform(p Principal, a PlatformAction) error {
 	}
 	return nil
 }
+
+// CanInstance 判定对实例的访问（需求文档 §3.2）：项目管理员与租户管理员可以查看并管理项目内任意实例的生命周期
+// （admin 为 true）；所有者在仍是项目成员时可以管理自己的实例；其他人一律 NOT_FOUND，不泄露实例是否存在。
+// 进入实例（:connect、经 Gateway 访问）另有"成员私有"规则，不由本函数放行。
+func CanInstance(p Principal, projectRole string, owner bool) (admin bool, err error) {
+	switch {
+	case p.effectiveTenantRole() == "":
+		return false, errs.NotFound("instance")
+	case p.effectiveTenantRole() == TenantAdmin, projectRole == ProjectAdmin:
+		return true, nil
+	case owner && projectRole != "":
+		return false, nil
+	}
+	return false, errs.NotFound("instance")
+}
