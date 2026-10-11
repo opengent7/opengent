@@ -6,6 +6,14 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-015 节点隧道：gRPC 控制流 + 每条数据流一个 gRPC 流，平台内部 CA 签发节点证书（2026-10-11，有效）
+
+- 背景：PRD §7.5 要求一条 mTLS 隧道承载控制消息与多条数据流；M1a 计划第五节把隧道列为最大风险，建议先做最小实现。
+- 决策：控制通道是 `TunnelService.Connect` 双向流；每条到实例端口的数据流是独立的 `OpenData` 流（Hub 经控制通道发 `OpenStream`，节点回连），由 HTTP/2 在同一连接上多路复用，不再自建 yamux 帧。平台内部 CA 用 ECDSA P-256，节点证书 30 天，剩余不足三分之一时经 `RenewCertificate` 轮换；节点身份写在证书 CN 与 URI SAN（`opengent://node/<节点 ID>`）中。注册用一次性令牌 + CSR（私钥不离开节点），节点在拿到平台 CA 之前凭安装命令中的 CA 指纹校验注册服务。断线重连为 1 秒起、上限 30 秒的带抖动指数退避。
+- 依赖：`google.golang.org/grpc`、`google.golang.org/protobuf`；代码生成用 `buf` 与 `protoc-gen-go(-grpc)`，以 `go tool` 固定版本。
+- 放弃：yamux（需要自己处理流控与帧格式，gRPC 已经提供）；WebSocket 隧道（需要自定义多路复用协议）。
+- 影响：数据流的 `net.Conn` 不支持读写超时（超时由上层 context 控制）；Hub 的部署位置（Gateway 进程内，C1）与控制面到 Hub 的调用路径（B5 / C1）在对应任务中确定。
+
 ## D-014 Access Token 用 Ed25519 签名，Refresh Token 按登录会话族轮换（2026-10-11，有效）
 
 - 背景：PRD §6.2 要求 15 分钟 JWT + 30 天可吊销、可轮换的 Refresh Token；Gateway（C3）也要校验平台 Access Token。

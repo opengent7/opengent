@@ -1,0 +1,9 @@
+# 生成到 server/proto/gen（提交入库，不手改）。插件以 go tool 固定版本，见 go.mod 的 tool 段。
+version: v2
+plugins:
+  - local: ["go", "tool", "protoc-gen-go"]
+    out: gen
+    opt: paths=source_relative
+  - local: ["go", "tool", "protoc-gen-go-grpc"]
+    out: gen
+    opt: paths=source_relative

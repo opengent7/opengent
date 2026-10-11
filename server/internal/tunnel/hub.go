@@ -1,0 +1,327 @@
+// Package tunnel 实现节点隧道（需求文档 §7.5）：Tunnel Hub（平台侧）与 Agent（Node Agent / Operator 侧）。
+//
+// 协议见 server/proto/tunnel/v1/tunnel.proto。控制消息走 Connect 双向流；每条到实例端口的数据流
+// 是独立的 OpenData 流，由 HTTP/2 在同一条 mTLS 连接上多路复用。节点身份只来自客户端证书。
+package tunnel
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/opengent7/opengent/server/internal/pki"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+// ErrNodeOffline 表示节点当前没有连到本 Hub。
+var ErrNodeOffline = errors.New("node is not connected")
+
+const (
+	helloTimeout   = 10 * time.Second
+	sendQueueDepth = 64
+)
+
+// NodeHandler 接收节点事件（控制面实现：更新节点状态、实例状态、操作结果等）。
+type NodeHandler interface {
+	// NodeConnected 在收到 Hello 后调用；返回错误则拒绝该连接（例如节点已被删除或证书已吊销）。
+	NodeConnected(ctx context.Context, nodeID string, serial string, hello *tunnelv1.Hello) error
+	// NodeMessage 处理 Hello 之后的消息（心跳、实例状态、操作结果、对账）。
+	NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage)
+	// NodeDisconnected 在控制通道结束时调用。
+	NodeDisconnected(nodeID string)
+}
+
+// HubConfig 是 Hub 的配置。
+type HubConfig struct {
+	Logger  *slog.Logger
+	Handler NodeHandler
+	// CA 用于 RenewCertificate 签发新证书。
+	CA      *pki.CA
+	CertTTL time.Duration
+	// HeartbeatInterval 通过 HelloAck 下发给节点，默认 15 秒（需求文档 §8.7）。
+	HeartbeatInterval time.Duration
+}
+
+// Hub 是 Tunnel Hub：维护节点的控制通道，并按需打开到实例端口的数据流。
+type Hub struct {
+	tunnelv1.UnimplementedTunnelServiceServer
+	cfg HubConfig
+
+	mu       sync.Mutex
+	sessions map[string]*session
+	pending  map[string]*pendingStream
+}
+
+type session struct {
+	nodeID string
+	send   chan *tunnelv1.ControlMessage
+	done   chan struct{}
+	cancel context.CancelFunc
+}
+
+type pendingStream struct {
+	nodeID string
+	ready  chan openResult
+}
+
+type openResult struct {
+	conn net.Conn
+	err  error
+}
+
+// NewHub 创建 Hub。
+func NewHub(cfg HubConfig) *Hub {
+	if cfg.HeartbeatInterval <= 0 {
+		cfg.HeartbeatInterval = 15 * time.Second
+	}
+	if cfg.CertTTL <= 0 {
+		cfg.CertTTL = 30 * 24 * time.Hour
+	}
+	return &Hub{cfg: cfg, sessions: map[string]*session{}, pending: map[string]*pendingStream{}}
+}
+
+// Register 把 Hub 注册到 gRPC 服务器。服务器必须配置为要求并校验客户端证书（见 ServerTLSConfig）。
+func (h *Hub) Register(s *grpc.Server) { tunnelv1.RegisterTunnelServiceServer(s, h) }
+
+// Connected 返回节点是否连在本 Hub 上。
+func (h *Hub) Connected(nodeID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, ok := h.sessions[nodeID]
+	return ok
+}
+
+// Send 向节点发送控制消息。节点不在线时返回 ErrNodeOffline。
+func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
+	h.mu.Lock()
+	s, ok := h.sessions[nodeID]
+	h.mu.Unlock()
+	if !ok {
+		return ErrNodeOffline
+	}
+	select {
+	case s.send <- msg:
+		return nil
+	case <-s.done:
+		return ErrNodeOffline
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// OpenStream 请求节点打开到实例端口的数据流，返回可读写的连接。调用方负责 Close。
+func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
+	id := newStreamID()
+	p := &pendingStream{nodeID: nodeID, ready: make(chan openResult, 1)}
+	h.mu.Lock()
+	h.pending[id] = p
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.pending, id)
+		h.mu.Unlock()
+	}()
+	err := h.Send(ctx, nodeID, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_OpenStream{
+		OpenStream: &tunnelv1.OpenStream{StreamId: id, InstanceId: instanceID, Port: port},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case r := <-p.ready:
+		return r.conn, r.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("open stream to %s/%s: %w", nodeID, instanceID, ctx.Err())
+	}
+}
+
+// Connect 实现控制通道。
+func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tunnelv1.ControlMessage]) error {
+	nodeID, serial, err := peerNode(stream.Context())
+	if err != nil {
+		return err
+	}
+	log := h.cfg.Logger.With("node_id", nodeID)
+
+	hello, err := recvHello(stream)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(stream.Context())
+	defer cancel()
+	if err := h.cfg.Handler.NodeConnected(ctx, nodeID, serial, hello); err != nil {
+		log.WarnContext(ctx, "node rejected", "error", err)
+		return status.Error(codes.PermissionDenied, "node is not allowed to connect")
+	}
+
+	s := &session{nodeID: nodeID, send: make(chan *tunnelv1.ControlMessage, sendQueueDepth), done: make(chan struct{}), cancel: cancel}
+	h.mu.Lock()
+	if old, ok := h.sessions[nodeID]; ok {
+		// 同一节点重连时旧连接可能尚未被检测到断开：以新连接为准。
+		old.cancel()
+	}
+	h.sessions[nodeID] = s
+	h.mu.Unlock()
+	log.InfoContext(ctx, "node connected", "hostname", hello.GetNode().GetHostname(), "agent_version", hello.GetNode().GetAgentVersion())
+	defer func() {
+		close(s.done)
+		h.mu.Lock()
+		if h.sessions[nodeID] == s {
+			delete(h.sessions, nodeID)
+		}
+		h.mu.Unlock()
+		h.cfg.Handler.NodeDisconnected(nodeID)
+		log.Info("node disconnected")
+	}()
+
+	if err := stream.Send(&tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_HelloAck{HelloAck: &tunnelv1.HelloAck{
+		NodeId: nodeID, HeartbeatIntervalSeconds: int32(min(h.cfg.HeartbeatInterval/time.Second, 3600)), //nolint:gosec // 已限制在 1 小时以内
+	}}}); err != nil {
+		return err
+	}
+
+	recvErr := make(chan error, 1)
+	go func() {
+		for {
+			msg, err := stream.Recv()
+			if err != nil {
+				recvErr <- err
+				return
+			}
+			h.cfg.Handler.NodeMessage(ctx, nodeID, msg)
+		}
+	}()
+	for {
+		select {
+		case msg := <-s.send:
+			if err := stream.Send(msg); err != nil {
+				return err
+			}
+		case err := <-recvErr:
+			return ignoreClosed(err)
+		case <-ctx.Done():
+			// 被同一节点的新连接取代，或服务器关闭。
+			return status.Error(codes.Aborted, "session replaced or closed")
+		}
+	}
+}
+
+// OpenData 接收节点为 OpenStream 回连的数据流。
+func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {
+	nodeID, _, err := peerNode(stream.Context())
+	if err != nil {
+		return err
+	}
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	p, ok := h.pending[first.GetStreamId()]
+	if ok && p.nodeID == nodeID {
+		delete(h.pending, first.GetStreamId())
+	}
+	h.mu.Unlock()
+	// 只接受本节点被请求打开的数据流，防止节点冒领其他节点的流。
+	if !ok || p.nodeID != nodeID {
+		return status.Error(codes.NotFound, "unknown stream")
+	}
+	if e := first.GetError(); e != "" {
+		p.ready <- openResult{err: fmt.Errorf("node %s could not open stream: %s", nodeID, e)}
+		return nil
+	}
+	done := make(chan struct{})
+	conn := newStreamConn(first.GetStreamId(), stream, func() { close(done) })
+	p.ready <- openResult{conn: conn}
+	// 服务端流在处理函数返回时结束，因此保持到调用方关闭连接或节点断开。
+	select {
+	case <-done:
+	case <-stream.Context().Done():
+	}
+	return nil
+}
+
+// RenewCertificate 用当前证书换取新证书；新证书身份与当前证书相同。
+func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertificateRequest) (*tunnelv1.RenewCertificateResponse, error) {
+	nodeID, _, err := peerNode(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if h.cfg.CA == nil {
+		return nil, status.Error(codes.Unimplemented, "certificate renewal is not configured")
+	}
+	cert, err := h.cfg.CA.SignNode(req.GetCsrDer(), nodeID, h.cfg.CertTTL)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid CSR")
+	}
+	h.cfg.Logger.InfoContext(ctx, "node certificate renewed", "node_id", nodeID, "expires_at", cert.NotAfter)
+	return &tunnelv1.RenewCertificateResponse{CertificateDer: cert.Raw, ExpiresAt: timestamppb.New(cert.NotAfter)}, nil
+}
+
+// peerNode 从已校验的客户端证书中取出节点 ID 与证书序列号。
+func peerNode(ctx context.Context) (nodeID, serial string, err error) {
+	p, ok := peer.FromContext(ctx)
+	if !ok {
+		return "", "", status.Error(codes.Unauthenticated, "no peer")
+	}
+	info, ok := p.AuthInfo.(credentials.TLSInfo)
+	if !ok || len(info.State.VerifiedChains) == 0 || len(info.State.VerifiedChains[0]) == 0 {
+		return "", "", status.Error(codes.Unauthenticated, "client certificate required")
+	}
+	leaf := info.State.VerifiedChains[0][0]
+	id, err := pki.NodeIDFromCertificate(leaf)
+	if err != nil {
+		return "", "", status.Error(codes.Unauthenticated, "not a node certificate")
+	}
+	return id, leaf.SerialNumber.Text(16), nil
+}
+
+func recvHello(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tunnelv1.ControlMessage]) (*tunnelv1.Hello, error) {
+	type result struct {
+		msg *tunnelv1.AgentMessage
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		m, err := stream.Recv()
+		ch <- result{m, err}
+	}()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return nil, r.err
+		}
+		if r.msg.GetHello() == nil {
+			return nil, status.Error(codes.InvalidArgument, "first message must be Hello")
+		}
+		return r.msg.GetHello(), nil
+	case <-time.After(helloTimeout):
+		return nil, status.Error(codes.DeadlineExceeded, "hello timeout")
+	}
+}
+
+func ignoreClosed(err error) error {
+	if status.Code(err) == codes.Canceled {
+		return nil
+	}
+	return err
+}
+
+func newStreamID() string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}

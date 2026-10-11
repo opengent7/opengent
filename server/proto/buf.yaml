@@ -1,0 +1,15 @@
+# buf 配置：隧道与内部协议（AGENTS.md §3.1）
+version: v2
+modules:
+  - path: .
+lint:
+  use:
+    - STANDARD
+  # 流式 RPC 使用设计文档中的信封消息名（AgentMessage、ControlMessage、DataFrame），不按 RPC 命名。
+  except:
+    - RPC_REQUEST_STANDARD_NAME
+    - RPC_RESPONSE_STANDARD_NAME
+    - RPC_REQUEST_RESPONSE_UNIQUE
+breaking:
+  use:
+    - FILE

@@ -1,0 +1,456 @@
+package tunnel
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
+
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pki"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// recorder 是记录节点事件的 NodeHandler。
+type recorder struct {
+	mu        sync.Mutex
+	reject    map[string]bool
+	connects  map[string]int
+	connected chan string
+	gone      chan string
+	messages  chan *tunnelv1.AgentMessage
+}
+
+func newRecorder() *recorder {
+	return &recorder{
+		reject: map[string]bool{}, connects: map[string]int{},
+		connected: make(chan string, 16), gone: make(chan string, 16), messages: make(chan *tunnelv1.AgentMessage, 64),
+	}
+}
+
+func (r *recorder) NodeConnected(_ context.Context, nodeID, _ string, _ *tunnelv1.Hello) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.reject[nodeID] {
+		return errors.New("rejected")
+	}
+	r.connects[nodeID]++
+	r.connected <- nodeID
+	return nil
+}
+
+func (r *recorder) NodeMessage(_ context.Context, _ string, msg *tunnelv1.AgentMessage) {
+	r.messages <- msg
+}
+
+func (r *recorder) NodeDisconnected(nodeID string) { r.gone <- nodeID }
+
+func (r *recorder) count(nodeID string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.connects[nodeID]
+}
+
+// redeemer 是一次性令牌的内存实现。
+type redeemer struct {
+	mu     sync.Mutex
+	tokens map[string]string
+}
+
+func (f *redeemer) Redeem(_ context.Context, token string, _ *tunnelv1.NodeInfo) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	target, ok := f.tokens[token]
+	if !ok {
+		return "", "", ErrInvalidToken
+	}
+	delete(f.tokens, token)
+	return ids.New(ids.Node), target, nil
+}
+
+// platform 是测试用的 Tunnel Hub 与注册服务。
+type platform struct {
+	t          *testing.T
+	ca         *pki.CA
+	fp         string
+	rec        *recorder
+	hub        *Hub
+	redeemer   *redeemer
+	hubAddr    string
+	enrollAddr string
+	hubSrv     *grpc.Server
+}
+
+func startPlatform(t *testing.T) *platform {
+	t.Helper()
+	ca, _, _, err := pki.GenerateCA("Test CA", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &platform{
+		t: t, ca: ca, fp: CertificateFingerprint(ca.Certificate()), rec: newRecorder(),
+		redeemer: &redeemer{tokens: map[string]string{"good-token": "tgt_1"}},
+	}
+	p.hub = NewHub(HubConfig{Logger: quiet, Handler: p.rec, CA: ca, HeartbeatInterval: time.Second})
+
+	enrollCert, err := ca.IssueServer([]string{"localhost"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrollSrv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{enrollCert}})))
+	tunnelv1.RegisterEnrollmentServiceServer(enrollSrv, &EnrollmentServer{CA: ca, Redeemer: p.redeemer, CertTTL: 30 * 24 * time.Hour, Logger: quiet})
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.enrollAddr = lis.Addr().String()
+	go func() { _ = enrollSrv.Serve(lis) }()
+	t.Cleanup(enrollSrv.Stop)
+
+	p.serveHub("127.0.0.1:0")
+	t.Cleanup(func() { p.hubSrv.Stop() })
+	return p
+}
+
+// serveHub 在 addr 上启动 Hub 的 gRPC 服务器（用于首次启动与模拟重启）。
+func (p *platform) serveHub(addr string) {
+	p.t.Helper()
+	cert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	var lis net.Listener
+	for range 50 { // 重启时端口可能短暂处于 TIME_WAIT
+		if lis, err = net.Listen("tcp", addr); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	p.hubAddr = lis.Addr().String()
+	p.hubSrv = grpc.NewServer(ServerOptions(ServerTLSConfig(cert, p.ca))...)
+	p.hub.Register(p.hubSrv)
+	go func() { _ = p.hubSrv.Serve(lis) }()
+}
+
+func (p *platform) enroll(token string) (*Enrollment, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return Enroll(ctx, p.enrollAddr, "localhost", p.fp, token, &tunnelv1.NodeInfo{Hostname: "node-1", AgentVersion: "test"})
+}
+
+// controls 收集节点收到的控制消息。
+type controls chan *tunnelv1.ControlMessage
+
+func (c controls) HandleControl(_ context.Context, msg *tunnelv1.ControlMessage) { c <- msg }
+
+func (p *platform) startAgent(e *Enrollment, dial Dialer, mutate func(*AgentConfig)) (*Agent, controls, *MemoryCertStore) {
+	p.t.Helper()
+	ctl := make(controls, 16)
+	store := NewMemoryCertStore(e.Cert)
+	cfg := AgentConfig{
+		Address: p.hubAddr, ServerName: "localhost", CA: e.CA, Certs: store,
+		Node:    func() *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{Hostname: "node-1"} },
+		Handler: ctl, Dial: dial, Logger: quiet,
+		Backoff: Backoff{Initial: 50 * time.Millisecond, Max: 300 * time.Millisecond},
+		Reconcile: func(context.Context) *tunnelv1.ReconcileReport {
+			return &tunnelv1.ReconcileReport{Instances: []*tunnelv1.InstanceStatus{{InstanceId: "ins_1", State: "running"}}}
+		},
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	a := NewAgent(cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = a.Run(ctx); close(done) }()
+	p.t.Cleanup(func() { cancel(); <-done })
+	return a, ctl, store
+}
+
+func waitFor[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	var zero T
+	return zero
+}
+
+func TestEnrollment(t *testing.T) {
+	p := startPlatform(t)
+	if _, err := p.enroll("bad-token"); status.Code(errors.Unwrap(err)) != codes.PermissionDenied {
+		t.Fatalf("bad token: %v", err)
+	}
+	// 指纹不符：拒绝与注册服务通信，令牌不被消耗。
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := Enroll(ctx, p.enrollAddr, "localhost", "00"+p.fp[2:], "good-token", &tunnelv1.NodeInfo{}); err == nil {
+		t.Fatal("wrong CA fingerprint must fail")
+	}
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := pki.NodeIDFromCertificate(e.Cert.Leaf); err != nil || id != e.NodeID || e.TargetID != "tgt_1" {
+		t.Fatalf("enrollment: %+v %v", e, err)
+	}
+	if _, err := p.enroll("good-token"); err == nil {
+		t.Fatal("registration token must be single-use")
+	}
+}
+
+func TestControlChannel(t *testing.T) {
+	p := startPlatform(t)
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ctl, _ := p.startAgent(e, nil, nil)
+	if got := waitFor(t, p.rec.connected, "connect"); got != e.NodeID {
+		t.Fatalf("connected node %q, want %q", got, e.NodeID)
+	}
+	if !p.hub.Connected(e.NodeID) {
+		t.Fatal("hub must report the node as connected")
+	}
+
+	// 连接后先上报对账，然后按 HelloAck 下发的间隔发送心跳。
+	var sawReconcile, sawHeartbeat bool
+	for !sawReconcile || !sawHeartbeat {
+		m := waitFor(t, p.rec.messages, "reconcile and heartbeat")
+		sawReconcile = sawReconcile || m.GetReconcile().GetInstances()[0].GetInstanceId() == "ins_1"
+		sawHeartbeat = sawHeartbeat || m.GetHeartbeat() != nil
+	}
+
+	// 平台 → 节点。
+	ctx := context.Background()
+	if err := p.hub.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{
+		Ensure: &tunnelv1.EnsureInstance{OperationId: "op_1", InstanceId: "ins_1", Image: "runtime:test"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if m := waitFor(t, ctl, "ensure"); m.GetEnsure().GetOperationId() != "op_1" {
+		t.Fatalf("control message: %v", m)
+	}
+	// 节点 → 平台。
+	if err := a.Send(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{
+		Result: &tunnelv1.OperationResult{OperationId: "op_1", Ok: true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if m := waitFor(t, p.rec.messages, "operation result"); m.GetResult().GetOperationId() == "op_1" {
+			break
+		}
+	}
+	if err := p.hub.Send(ctx, ids.New(ids.Node), &tunnelv1.ControlMessage{}); !errors.Is(err, ErrNodeOffline) {
+		t.Fatalf("unknown node: %v", err)
+	}
+}
+
+func TestOpenStream(t *testing.T) {
+	p := startPlatform(t)
+	e, _ := p.enroll("good-token")
+
+	echo, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = echo.Close() }()
+	go func() {
+		for {
+			c, err := echo.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
+		}
+	}()
+	dial := func(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
+		if instanceID != "ins_echo" || port != 3773 {
+			return nil, errors.New("no such instance")
+		}
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", echo.Addr().String())
+	}
+	p.startAgent(e, dial, nil)
+	waitFor(t, p.rec.connected, "connect")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := p.hub.OpenStream(ctx, e.NodeID, "ins_echo", 3773)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := make([]byte, 1<<20) // 1 MiB，跨越多个数据帧
+	_, _ = rand.Read(payload)
+	go func() { _, _ = conn.Write(payload) }()
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(conn, got); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("echoed payload differs")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 多条数据流并发。
+	var wg sync.WaitGroup
+	for i := range byte(8) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c, err := p.hub.OpenStream(ctx, e.NodeID, "ins_echo", 3773)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = c.Close() }()
+			msg := []byte{i, 'x', 'y'}
+			_, _ = c.Write(msg)
+			buf := make([]byte, 3)
+			if _, err := io.ReadFull(c, buf); err != nil || !bytes.Equal(buf, msg) {
+				t.Errorf("stream %d: %v %v", i, buf, err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if _, err := p.hub.OpenStream(ctx, e.NodeID, "ins_missing", 3773); err == nil {
+		t.Fatal("dial failure on the node must fail OpenStream")
+	}
+}
+
+func TestReconnectAfterHubRestart(t *testing.T) {
+	p := startPlatform(t)
+	e, _ := p.enroll("good-token")
+	p.startAgent(e, nil, nil)
+	waitFor(t, p.rec.connected, "first connect")
+
+	// 模拟 Hub 重启：停止服务器，节点检测到断开；在同一地址重新启动后节点自动重连。
+	addr := p.hubAddr
+	p.hubSrv.Stop()
+	waitFor(t, p.rec.gone, "disconnect")
+	time.Sleep(200 * time.Millisecond) // 停机期间节点会重试失败若干次
+	start := time.Now()
+	p.serveHub(addr)
+	waitFor(t, p.rec.connected, "reconnect")
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("reconnect took %v", d)
+	}
+	if n := p.rec.count(e.NodeID); n != 2 {
+		t.Fatalf("expected 2 connections, got %d", n)
+	}
+}
+
+func TestRejectsUntrustedNodes(t *testing.T) {
+	p := startPlatform(t)
+
+	// 由其他 CA 签发的证书无法建立连接。
+	other := startPlatform(t)
+	foreign, _ := other.enroll("good-token")
+	foreign.CA = p.ca.Certificate()
+	p.startAgent(foreign, nil, nil)
+
+	// 平台拒绝的节点（例如已删除）：连接被拒绝，节点按退避重试但始终不上线。
+	e, _ := p.enroll("good-token")
+	p.rec.mu.Lock()
+	p.rec.reject[e.NodeID] = true
+	p.rec.mu.Unlock()
+	p.startAgent(e, nil, nil)
+
+	select {
+	case id := <-p.rec.connected:
+		t.Fatalf("untrusted node %s must not connect", id)
+	case <-time.After(time.Second):
+	}
+	if p.hub.Connected(e.NodeID) || p.hub.Connected(foreign.NodeID) {
+		t.Fatal("rejected nodes must not be registered")
+	}
+}
+
+func TestNewSessionReplacesOld(t *testing.T) {
+	p := startPlatform(t)
+	e, _ := p.enroll("good-token")
+	cert := e.Cert
+	client := func() tunnelv1.TunnelServiceClient {
+		pool := p.ca.Pool()
+		conn, err := grpc.NewClient(p.hubAddr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+			MinVersion: tls.VersionTLS13, RootCAs: pool, ServerName: "localhost", Certificates: []tls.Certificate{cert},
+		})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		return tunnelv1.NewTunnelServiceClient(conn)
+	}
+	connect := func() grpc.BidiStreamingClient[tunnelv1.AgentMessage, tunnelv1.ControlMessage] {
+		s, err := client().Connect(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = s.Send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Hello{Hello: &tunnelv1.Hello{}}})
+		if m, err := s.Recv(); err != nil || m.GetHelloAck() == nil {
+			t.Fatalf("hello ack: %v %v", m, err)
+		}
+		return s
+	}
+	first := connect()
+	waitFor(t, p.rec.connected, "first")
+	connect()
+	waitFor(t, p.rec.connected, "second")
+	if _, err := first.Recv(); status.Code(err) != codes.Aborted {
+		t.Fatalf("old session must be aborted, got %v", err)
+	}
+	if !p.hub.Connected(e.NodeID) {
+		t.Fatal("the new session must stay registered")
+	}
+}
+
+func TestCertificateRenewal(t *testing.T) {
+	p := startPlatform(t)
+	e, _ := p.enroll("good-token")
+	// 换成剩余有效期不足三分之一的证书，连接后应自动轮换为 30 天证书。
+	key, csr, _ := pki.NewKeyAndCSR("node-1")
+	short, err := p.ca.SignNode(csr, e.NodeID, 2*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Cert = tls.Certificate{Certificate: [][]byte{short.Raw}, PrivateKey: key, Leaf: short}
+	_, _, store := p.startAgent(e, nil, nil)
+	waitFor(t, p.rec.connected, "connect")
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		c, _ := store.Certificate()
+		if time.Until(c.Leaf.NotAfter) > 29*24*time.Hour {
+			if id, err := pki.NodeIDFromCertificate(c.Leaf); err != nil || id != e.NodeID {
+				t.Fatalf("renewed certificate identity: %q %v", id, err)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("certificate was not renewed")
+}

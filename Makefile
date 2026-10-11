@@ -20,10 +20,11 @@ build: ## 构建全部 Go 组件到 bin/
 	@mkdir -p bin
 	@for c in $(COMPONENTS); do (cd $(SERVER_DIR) && go build -ldflags "$(LDFLAGS)" -o ../bin/$$c ./cmd/$$c) || exit 1; done
 
-gen: ## oapi-codegen + sqlc 生成（buf 与 SDK 在后续任务接入）
+gen: ## oapi-codegen + sqlc + buf 生成（SDK 在后续任务接入）
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool oapi-codegen -config api/oapi-codegen.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool sqlc generate
+	cd $(SERVER_DIR)/proto && go tool buf lint && go tool buf generate
 
 migrate: ## goose up（数据库连接串取自 OPENGENT_DATABASE__URL）
 	@test -n "$$OPENGENT_DATABASE__URL" || { echo "请设置 OPENGENT_DATABASE__URL"; exit 1; }

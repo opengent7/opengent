@@ -12,6 +12,7 @@ linters:
     paths:
       - internal/http/gen
       - internal/store/sqlc
+      - proto/gen
 formatters:
   enable:
     - gofumpt
@@ -24,3 +25,4 @@ formatters:
     paths:
       - internal/http/gen
       - internal/store/sqlc
+      - proto/gen
