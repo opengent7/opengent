@@ -82,13 +82,13 @@ INSERT INTO target_nodes (id, tenant_id, target_id, hostname, agent_version, arc
 -- 平台作用域内调用（隧道连接只知道节点 ID）。
 SELECT * FROM target_nodes WHERE id = $1;
 
--- name: UpdateNodeOnConnect :exec
+-- name: UpdateNodeOnConnect :execrows
 UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12, updated_at = now()
 WHERE id = $1;
 
--- name: UpdateNodeHeartbeat :exec
+-- name: UpdateNodeHeartbeat :execrows
 UPDATE target_nodes SET used = $2, running_instances = $3, last_heartbeat_at = $4 WHERE id = $1;
 
 -- name: MarkNodeDisconnected :exec

@@ -22,7 +22,13 @@ func TestInvitationMail(t *testing.T) {
 	mc := &capture{}
 	n := New(mc, i18n.MustNew(), "https://opengent.example.com", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	exp := time.Date(2026, 10, 18, 8, 0, 0, 0, time.UTC)
-	for locale, wantSubject := range map[string]string{"zh-CN": "Acme 邀请你加入 OpenGent", "en-US": "Acme invited you to OpenGent"} {
+	// 有序表：每种语言单独断言自己的主题与角色文案（map 遍历顺序随机，不能在循环外依赖"最后一次"的结果）。
+	cases := []struct{ locale, wantSubject, wantRole string }{
+		{"zh-CN", "Acme 邀请你加入 OpenGent", "「成员」"},
+		{"en-US", "Acme invited you to OpenGent", "as member"},
+	}
+	for _, tc := range cases {
+		locale, wantSubject := tc.locale, tc.wantSubject
 		mc.msgs = nil
 		err := n.SendInvitation(context.Background(), Invitation{
 			To: "carol@acme.com", Locale: locale, TenantName: "Acme", InviterName: "Alice", Role: "member",
@@ -41,9 +47,9 @@ func TestInvitationMail(t *testing.T) {
 		if !strings.Contains(m.Body, "2026-10-18 16:00 CST") {
 			t.Fatalf("%s: expiry must be shown in the tenant timezone:\n%s", locale, m.Body)
 		}
-	}
-	if !strings.Contains(mc.msgs[0].Body, "member") {
-		t.Fatal("role must be rendered")
+		if !strings.Contains(m.Body, tc.wantRole) {
+			t.Fatalf("%s: role must be rendered in the recipient's language (%q):\n%s", locale, tc.wantRole, m.Body)
+		}
 	}
 }
 

@@ -48,12 +48,13 @@ type teeHandler struct {
 	msgs chan *tunnelv1.AgentMessage
 }
 
-func (h teeHandler) NodeMessage(ctx context.Context, nodeID string, m *tunnelv1.AgentMessage) {
-	h.NodeHandler.NodeMessage(ctx, nodeID, m)
+func (h teeHandler) NodeMessage(ctx context.Context, nodeID string, m *tunnelv1.AgentMessage) error {
+	err := h.NodeHandler.NodeMessage(ctx, nodeID, m)
 	select {
 	case h.msgs <- m:
 	default:
 	}
+	return err
 }
 
 func waitMsg(t *testing.T, ch chan *tunnelv1.AgentMessage, what string, match func(*tunnelv1.AgentMessage) bool) *tunnelv1.AgentMessage {

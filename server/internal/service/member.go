@@ -305,6 +305,10 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 	}
 	var out *TenantMember
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		// 先取租户级锁，再读取成员与管理员数量，避免并发降级把租户变成没有管理员。
+		if err := q.LockTenantAdmins(ctx, sc.TenantID); err != nil {
+			return err
+		}
 		m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: sc.TenantID, UserID: userID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("member")

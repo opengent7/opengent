@@ -6,6 +6,7 @@ package test
 import (
 	"context"
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -290,5 +291,46 @@ func execPlatform(t *testing.T, stmt string, args ...any) {
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestConcurrentAdminDemotionKeepsAnAdmin 两位租户管理员同时把对方降级：最多一个成功，租户始终保留有效管理员。
+func TestConcurrentAdminDemotionKeepsAnAdmin(t *testing.T) {
+	c := newClient(t, nil)
+	for round := range 5 {
+		w := setupWorld(t, c)
+		adminID, memberID := mustUserID(t, c, w.adminA), mustUserID(t, c, w.memberA)
+		path := func(u string) string { return "/tenants/" + w.slugA + "/members/" + u }
+		expect(t, c.do(http.MethodPatch, path(memberID), map[string]any{"role": "tenant_admin"}, bearer(w.adminA)), http.StatusOK, "")
+
+		var wg sync.WaitGroup
+		results := make([]response, 2)
+		for i, pair := range [][2]string{{w.adminA, memberID}, {w.memberA, adminID}} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				results[i] = c.do(http.MethodPatch, path(pair[1]), map[string]any{"role": "member"}, bearer(pair[0]))
+			}()
+		}
+		wg.Wait()
+		ok := 0
+		for _, r := range results {
+			switch r.status {
+			case http.StatusOK:
+				ok++
+			case http.StatusConflict, http.StatusForbidden:
+				// 另一方先完成：最后一个管理员不能降级（409），或调用者已被降级、不再有权限（403）
+			default:
+				t.Fatalf("round %d: unexpected response %d %v", round, r.status, r.body)
+			}
+		}
+		var admins int
+		tx, _ := db.DB().Begin()
+		_, _ = tx.Exec(`SELECT set_config('app.platform_scope', 'on', true)`)
+		_ = tx.QueryRow(`SELECT count(*) FROM memberships WHERE tenant_id = $1 AND role = 'tenant_admin' AND status = 'active'`, w.tenantA).Scan(&admins)
+		_ = tx.Rollback()
+		if ok != 1 || admins != 1 {
+			t.Fatalf("round %d: %d demotions succeeded, %d admins left (want 1 and 1)", round, ok, admins)
+		}
 	}
 }

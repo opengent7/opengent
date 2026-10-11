@@ -624,7 +624,7 @@ func (q *Queries) SetTargetVisibility(ctx context.Context, arg SetTargetVisibili
 	return err
 }
 
-const updateNodeHeartbeat = `-- name: UpdateNodeHeartbeat :exec
+const updateNodeHeartbeat = `-- name: UpdateNodeHeartbeat :execrows
 UPDATE target_nodes SET used = $2, running_instances = $3, last_heartbeat_at = $4 WHERE id = $1
 `
 
@@ -635,17 +635,20 @@ type UpdateNodeHeartbeatParams struct {
 	LastHeartbeatAt  pgtype.Timestamptz
 }
 
-func (q *Queries) UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) error {
-	_, err := q.db.Exec(ctx, updateNodeHeartbeat,
+func (q *Queries) UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateNodeHeartbeat,
 		arg.ID,
 		arg.Used,
 		arg.RunningInstances,
 		arg.LastHeartbeatAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const updateNodeOnConnect = `-- name: UpdateNodeOnConnect :exec
+const updateNodeOnConnect = `-- name: UpdateNodeOnConnect :execrows
 UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12, updated_at = now()
@@ -667,8 +670,8 @@ type UpdateNodeOnConnectParams struct {
 	ConnectedAt     pgtype.Timestamptz
 }
 
-func (q *Queries) UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) error {
-	_, err := q.db.Exec(ctx, updateNodeOnConnect,
+func (q *Queries) UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateNodeOnConnect,
 		arg.ID,
 		arg.Hostname,
 		arg.AgentVersion,
@@ -682,7 +685,10 @@ func (q *Queries) UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConne
 		arg.Capacity,
 		arg.ConnectedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateTarget = `-- name: UpdateTarget :one

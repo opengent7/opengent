@@ -104,7 +104,19 @@ type Agent struct {
 	cfg AgentConfig
 
 	mu      sync.Mutex
-	current chan *tunnelv1.AgentMessage
+	current *agentSession
+}
+
+// agentSession 是一次控制通道。done 在会话结束时关闭，使排队中或等待写入结果的 Send 立即返回 ErrNotConnected。
+type agentSession struct {
+	send chan outbound
+	done chan struct{}
+}
+
+// outbound 是待发送的消息；result 收到写入流的结果，Send 据此确认消息已交给连接，而不是只进了内存队列。
+type outbound struct {
+	msg    *tunnelv1.AgentMessage
+	result chan error
 }
 
 // NewAgent 创建 Agent。
@@ -115,17 +127,31 @@ func NewAgent(cfg AgentConfig) *Agent {
 	return &Agent{cfg: cfg}
 }
 
-// Send 经当前控制通道发送消息；未连接时返回 ErrNotConnected，由调用方在重连后重试或等待对账。
+// Send 经当前控制通道发送消息，并等待消息写入连接。未连接，或会话在写入前结束时返回 ErrNotConnected
+// （消息未送达，调用方可重试或等待重连后的全量对账）；不会因会话结束而永久阻塞。
 func (a *Agent) Send(ctx context.Context, msg *tunnelv1.AgentMessage) error {
 	a.mu.Lock()
-	ch := a.current
+	s := a.current
 	a.mu.Unlock()
-	if ch == nil {
+	if s == nil {
 		return ErrNotConnected
 	}
+	o := outbound{msg: msg, result: make(chan error, 1)}
 	select {
-	case ch <- msg:
+	case s.send <- o:
+	case <-s.done:
+		return ErrNotConnected
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-o.result:
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrNotConnected, err)
+		}
 		return nil
+	case <-s.done:
+		return ErrNotConnected
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -197,16 +223,17 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 		interval = 15 * time.Second
 	}
 
-	sendCh := make(chan *tunnelv1.AgentMessage, sendQueueDepth)
+	sess := &agentSession{send: make(chan outbound, sendQueueDepth), done: make(chan struct{})}
 	a.mu.Lock()
-	a.current = sendCh
+	a.current = sess
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
-		if a.current == sendCh {
+		if a.current == sess {
 			a.current = nil
 		}
 		a.mu.Unlock()
+		close(sess.done)
 	}()
 	a.cfg.Logger.InfoContext(ctx, "tunnel connected", "node_id", ack.GetNodeId())
 	if a.cfg.OnConnected != nil {
@@ -258,8 +285,10 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	defer ticker.Stop()
 	for {
 		select {
-		case msg := <-sendCh:
-			if err := stream.Send(msg); err != nil {
+		case o := <-sess.send:
+			err := stream.Send(o.msg)
+			o.result <- err
+			if err != nil {
 				return true, err
 			}
 		case <-ticker.C:
@@ -278,14 +307,17 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	}
 }
 
-// openData 打开到实例端口的连接，并以 OpenData 流回连 Hub。
+// openData 打开到实例端口的连接，并以 OpenData 流回连 Hub。数据流使用可取消的 context，
+// 连接关闭或超时时取消它来中止流（解除阻塞在流控上的发送）。
 func (a *Agent) openData(ctx context.Context, client tunnelv1.TunnelServiceClient, open *tunnelv1.OpenStream) {
 	log := a.cfg.Logger.With("stream_id", open.GetStreamId(), "instance_id", open.GetInstanceId())
-	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	dialCtx, cancelDial := context.WithTimeout(ctx, 10*time.Second)
 	target, dialErr := a.cfg.Dial(dialCtx, open.GetInstanceId(), open.GetPort())
-	cancel()
-	stream, err := client.OpenData(ctx)
+	cancelDial()
+	sctx, cancel := context.WithCancel(ctx)
+	stream, err := client.OpenData(sctx)
 	if err != nil {
+		cancel()
 		log.WarnContext(ctx, "open data stream", "error", err)
 		if target != nil {
 			_ = target.Close()
@@ -299,12 +331,13 @@ func (a *Agent) openData(ctx context.Context, client tunnelv1.TunnelServiceClien
 	}
 	if err := stream.Send(first); err != nil || dialErr != nil {
 		_ = stream.CloseSend()
+		cancel()
 		if target != nil {
 			_ = target.Close()
 		}
 		return
 	}
-	pipe(newStreamConn(open.GetStreamId(), stream, func() { _ = stream.CloseSend() }), target)
+	pipe(newStreamConn(open.GetStreamId(), stream, cancel, func() { _ = stream.CloseSend() }), target)
 }
 
 // renewIfNeeded 在证书剩余有效期不足三分之一时换取新证书。新证书在下一次连接时生效。

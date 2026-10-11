@@ -96,6 +96,9 @@ type Querier interface {
 	// （需求文档 §6.8.7）。机器列表与调度器（M1a 任务 B5）都使用本查询。
 	ListTargetsForProjects(ctx context.Context, arg ListTargetsForProjectsParams) ([]ExecutionTarget, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
+	// 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间
+	// 不会被并发的降级或停用穿插（两人同时互相降级时只有一个成功）。
+	LockTenantAdmins(ctx context.Context, tenantID string) error
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
 	MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error
 	MarkNodeDisconnected(ctx context.Context, id string) error
@@ -116,8 +119,8 @@ type Querier interface {
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)
 	UpdateMembership(ctx context.Context, arg UpdateMembershipParams) error
-	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) error
-	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) error
+	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error)
+	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error)
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
 	UpdateProjectMemberRole(ctx context.Context, arg UpdateProjectMemberRoleParams) (int64, error)
 	UpdateProjectStatus(ctx context.Context, arg UpdateProjectStatusParams) (Project, error)

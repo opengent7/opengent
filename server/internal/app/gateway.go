@@ -40,36 +40,36 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		Logger: logger, Handler: service.NewNodeService(db, audit.NewRecorder(clk), clk, logger),
 		CA: ca, CertTTL: cfg.Tunnel.NodeCertTTL,
 	})
-	stop, err := ServeHub(hub, ca, cfg.Tunnel.ServerName, cfg.Tunnel.HubListenAddr, logger)
+	stop, errc, err := ServeHub(hub, ca, cfg.Tunnel.ServerName, cfg.Tunnel.HubListenAddr, logger)
 	if err != nil {
 		return err
 	}
 	defer stop()
-	<-ctx.Done()
+	select {
+	case err := <-errc:
+		return fmt.Errorf("tunnel hub: %w", err)
+	case <-ctx.Done():
+	}
 	logger.Info("shutting down")
 	return nil
 }
 
-// ServeHub 在 addr 上启动 Tunnel Hub（服务端证书由平台 CA 签发，要求节点客户端证书），返回停止函数。
-func ServeHub(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog.Logger) (func(), error) {
+// ServeHub 在 addr 上启动 Tunnel Hub（服务端证书由平台 CA 签发，要求节点客户端证书），
+// 返回停止函数与错误通道（Hub 非正常退出时收到错误）。
+func ServeHub(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog.Logger) (func(), <-chan error, error) {
 	if ca == nil {
-		return nil, errors.New("tunnel hub requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
+		return nil, nil, errors.New("tunnel hub requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
 	cert, err := ca.IssueServer([]string{serverName}, 90*24*time.Hour)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("listen %s: %w", addr, err)
+		return nil, nil, fmt.Errorf("listen %s: %w", addr, err)
 	}
 	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, ca))...)
 	hub.Register(gs)
-	go func() {
-		logger.Info("tunnel hub listening", "addr", addr)
-		if err := gs.Serve(lis); err != nil {
-			logger.Error("tunnel hub stopped", "error", err)
-		}
-	}()
-	return gs.GracefulStop, nil
+	stop, errc := serveGRPC(gs, lis, "tunnel hub", logger)
+	return stop, errc, nil
 }

@@ -31,3 +31,8 @@ UPDATE memberships SET role = $3, status = $4, updated_at = now() WHERE tenant_i
 
 -- name: CountActiveTenantAdmins :one
 SELECT count(*) FROM memberships WHERE tenant_id = $1 AND role = 'tenant_admin' AND status = 'active';
+
+-- name: LockTenantAdmins :exec
+-- 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间
+-- 不会被并发的降级或停用穿插（两人同时互相降级时只有一个成功）。
+SELECT pg_advisory_xact_lock(hashtext('opengent.tenant_admins:' || sqlc.arg('tenant_id')::text));

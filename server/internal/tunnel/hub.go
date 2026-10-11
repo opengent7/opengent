@@ -29,6 +29,9 @@ import (
 // ErrNodeOffline 表示节点当前没有连到本 Hub。
 var ErrNodeOffline = errors.New("node is not connected")
 
+// ErrNodeRemoved 表示节点已被移除。NodeHandler 返回它时 Hub 立即结束该节点的会话，节点之后的重连也会被拒绝。
+var ErrNodeRemoved = errors.New("node has been removed")
+
 const (
 	helloTimeout   = 10 * time.Second
 	sendQueueDepth = 64
@@ -38,8 +41,9 @@ const (
 type NodeHandler interface {
 	// NodeConnected 在收到 Hello 后调用；返回错误则拒绝该连接（例如节点已被删除或证书已吊销）。
 	NodeConnected(ctx context.Context, nodeID string, serial string, hello *tunnelv1.Hello) error
-	// NodeMessage 处理 Hello 之后的消息（心跳、实例状态、操作结果、对账）。
-	NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage)
+	// NodeMessage 处理 Hello 之后的消息（心跳、实例状态、操作结果、对账）。返回 ErrNodeRemoved 时结束会话；
+	// 其他错误只记录，不中断隧道（例如数据库短暂不可用）。
+	NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) error
 	// NodeDisconnected 在控制通道结束时调用。
 	NodeDisconnected(nodeID string)
 }
@@ -201,7 +205,12 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 				recvErr <- err
 				return
 			}
-			h.cfg.Handler.NodeMessage(ctx, nodeID, msg)
+			if err := h.cfg.Handler.NodeMessage(ctx, nodeID, msg); errors.Is(err, ErrNodeRemoved) {
+				recvErr <- status.Error(codes.PermissionDenied, "node has been removed")
+				return
+			} else if err != nil {
+				log.WarnContext(ctx, "handle node message", "error", err)
+			}
 		}
 	}()
 	for {
@@ -211,6 +220,9 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 				return err
 			}
 		case err := <-recvErr:
+			if status.Code(err) == codes.PermissionDenied {
+				log.InfoContext(ctx, "closing session of a removed node")
+			}
 			return ignoreClosed(err)
 		case <-ctx.Done():
 			// 被同一节点的新连接取代，或服务器关闭。
@@ -243,8 +255,9 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 		p.ready <- openResult{err: fmt.Errorf("node %s could not open stream: %s", nodeID, e)}
 		return nil
 	}
+	// 中止 = 让处理函数返回：gRPC 随即结束服务端流，阻塞中的 Send / Recv 立即出错。
 	done := make(chan struct{})
-	conn := newStreamConn(first.GetStreamId(), stream, func() { close(done) })
+	conn := newStreamConn(first.GetStreamId(), stream, func() { close(done) }, nil)
 	p.ready <- openResult{conn: conn}
 	// 服务端流在处理函数返回时结束，因此保持到调用方关闭连接或节点断开。
 	select {

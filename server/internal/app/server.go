@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -51,12 +52,15 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	if err != nil {
 		return err
 	}
+	// 注册服务退出（例如监听被关闭）时进程随之退出，由进程管理器重启，避免 HTTP 健康而节点无法接入。
+	var enrollErr <-chan error
 	if cfg.Tunnel.EnrollListenAddr != "" {
-		stop, err := serveEnrollment(cfg, built, logger)
+		stop, errc, err := serveEnrollment(cfg, built, logger)
 		if err != nil {
 			return err
 		}
 		defer stop()
+		enrollErr = errc
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTP.Addr,
@@ -75,6 +79,8 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	select {
 	case err := <-errCh:
 		return fmt.Errorf("http server: %w", err)
+	case err := <-enrollErr:
+		return fmt.Errorf("node enrollment: %w", err)
 	case <-ctx.Done():
 	}
 	logger.Info("shutting down")
@@ -206,29 +212,43 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 }
 
 // serveEnrollment 启动节点注册服务（gRPC over TLS，服务端证书由平台 CA 签发），返回停止函数。
-func serveEnrollment(cfg *config.Server, built *Server, logger *slog.Logger) (func(), error) {
+func serveEnrollment(cfg *config.Server, built *Server, logger *slog.Logger) (func(), <-chan error, error) {
 	if built.CA == nil {
-		return nil, errors.New("node enrollment requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
+		return nil, nil, errors.New("node enrollment requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
 	cert, err := built.CA.IssueServer([]string{cfg.Tunnel.ServerName}, 90*24*time.Hour)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	lis, err := net.Listen("tcp", cfg.Tunnel.EnrollListenAddr)
 	if err != nil {
-		return nil, fmt.Errorf("listen %s: %w", cfg.Tunnel.EnrollListenAddr, err)
+		return nil, nil, fmt.Errorf("listen %s: %w", cfg.Tunnel.EnrollListenAddr, err)
 	}
 	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}})))
 	tunnelv1.RegisterEnrollmentServiceServer(gs, &tunnel.EnrollmentServer{
 		CA: built.CA, Redeemer: built.Nodes, CertTTL: cfg.Tunnel.NodeCertTTL, Logger: logger,
 	})
+	stop, errc := serveGRPC(gs, lis, "node enrollment", logger)
+	return stop, errc, nil
+}
+
+// serveGRPC 在 lis 上运行 gs，返回停止函数与错误通道：Serve 非正常退出（监听失败或被关闭）时通道收到错误，
+// 调用方据此让进程退出；正常停止（调用停止函数）不报告错误。
+func serveGRPC(gs *grpc.Server, lis net.Listener, name string, logger *slog.Logger) (func(), <-chan error) {
+	errc := make(chan error, 1)
+	var stopped atomic.Bool
 	go func() {
-		logger.Info("node enrollment listening", "addr", cfg.Tunnel.EnrollListenAddr)
-		if err := gs.Serve(lis); err != nil {
-			logger.Error("node enrollment stopped", "error", err)
+		logger.Info(name+" listening", "addr", lis.Addr().String())
+		err := gs.Serve(lis)
+		if stopped.Load() {
+			return
 		}
+		if err == nil {
+			err = errors.New("server stopped unexpectedly")
+		}
+		errc <- err
 	}()
-	return gs.GracefulStop, nil
+	return func() { stopped.Store(true); gs.GracefulStop() }, errc
 }
 
 // bootstrapSuperAdmin 在首次启动时创建超级管理员。生成的初始密码只交付一次：写入配置的 0600 文件，

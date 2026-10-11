@@ -216,6 +216,17 @@ func (q *Queries) ListMembershipsForUser(ctx context.Context, userID string) ([]
 	return items, nil
 }
 
+const lockTenantAdmins = `-- name: LockTenantAdmins :exec
+SELECT pg_advisory_xact_lock(hashtext('opengent.tenant_admins:' || $1::text))
+`
+
+// 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间
+// 不会被并发的降级或停用穿插（两人同时互相降级时只有一个成功）。
+func (q *Queries) LockTenantAdmins(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, lockTenantAdmins, tenantID)
+	return err
+}
+
 const updateMembership = `-- name: UpdateMembership :exec
 UPDATE memberships SET role = $3, status = $4, updated_at = now() WHERE tenant_id = $1 AND user_id = $2
 `

@@ -466,6 +466,9 @@ func (s *SSOService) linkUser(ctx context.Context, t sqlc.Tenant, email, name, r
 		case m.Role == role:
 			return nil
 		}
+		if err := q.LockTenantAdmins(ctx, t.ID); err != nil {
+			return err
+		}
 		admins, err := q.CountActiveTenantAdmins(ctx, t.ID)
 		if err != nil {
 			return err

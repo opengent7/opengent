@@ -97,37 +97,49 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 	if runtimes == nil {
 		runtimes = []string{}
 	}
+	// 单条 UPDATE 同时完成"节点仍存在"的检查与写入：与删除并发时不会把已删除的节点标记为在线。
 	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		if _, err := q.GetNodeByID(ctx, nodeID); err != nil {
-			return fmt.Errorf("node %s: %w", nodeID, err)
-		}
-		return q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
+		n, err := q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
 			ID: nodeID, Hostname: truncate(n.GetHostname(), 255), AgentVersion: truncate(n.GetAgentVersion(), 64),
 			Os: truncate(n.GetOs(), 64), Arch: truncate(n.GetArch(), 32), Kernel: truncate(n.GetKernel(), 128),
 			FormFactor: truncate(n.GetFormFactor(), 32), Kvm: n.GetKvm(), SandboxRuntimes: runtimes,
 			CgroupVersion: truncate(n.GetCgroupVersion(), 16), Capacity: capacity, ConnectedAt: ts(s.clock.Now()),
 		})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("node %s: %w", nodeID, tunnel.ErrNodeRemoved)
+		}
+		return nil
 	})
 }
 
-// NodeMessage 处理心跳；实例状态、操作结果与对账在实例生命周期（B3 / B5）中处理。
-func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) {
+// NodeMessage 处理心跳；实例状态、操作结果与对账在实例生命周期（B5）中处理。
+// 心跳更新不到节点（已被移除）时返回 ErrNodeRemoved，Hub 随即断开该节点的在线会话。
+func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) error {
 	hb := msg.GetHeartbeat()
 	if hb == nil {
-		return
+		return nil
 	}
 	used, err := json.Marshal(resources(hb.GetUsed()))
 	if err != nil {
-		return
+		return err
 	}
+	var rows int64
 	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		return q.UpdateNodeHeartbeat(ctx, sqlc.UpdateNodeHeartbeatParams{
+		rows, err = q.UpdateNodeHeartbeat(ctx, sqlc.UpdateNodeHeartbeatParams{
 			ID: nodeID, Used: used, RunningInstances: hb.GetRunningInstances(), LastHeartbeatAt: ts(s.clock.Now()),
 		})
+		return err
 	})
 	if err != nil {
-		s.logger.WarnContext(ctx, "record heartbeat", "node_id", nodeID, "error", err)
+		return fmt.Errorf("record heartbeat of %s: %w", nodeID, err)
 	}
+	if rows == 0 {
+		return tunnel.ErrNodeRemoved
+	}
+	return nil
 }
 
 // NodeDisconnected 记录断开；节点状态按心跳时间计算，宽限期内仍为 Ready（需求文档 §7.5）。

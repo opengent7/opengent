@@ -324,6 +324,18 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	// 有节点时不能删除机器。
 	expect(t, c.do(http.MethodDelete, "/targets/"+target, nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 
+	// 在线时移除节点：下一次心跳时 Hub 断开会话，之后的重连被拒绝（不会以已删除的身份重新上线）。
+	tok2 := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
+	liveID, stopLive := np.runNode(tok2)
+	eventually(t, "second node connected", func() bool { return np.hub.Connected(liveID) })
+	expect(t, c.do(http.MethodDelete, "/targets/"+target+"/nodes/"+liveID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	eventually(t, "removed node disconnected", func() bool { return !np.hub.Connected(liveID) })
+	time.Sleep(time.Second) // 期间节点按退避重连，必须一直被拒绝
+	if np.hub.Connected(liveID) {
+		t.Fatal("a removed node must not reconnect")
+	}
+	stopLive()
+
 	// 心跳中断超过宽限期：not_ready。
 	stopNode()
 	execPlatform(t, `UPDATE target_nodes SET last_heartbeat_at = now() - interval '3 minutes' WHERE id = $1`, nodeID)

@@ -54,8 +54,9 @@ func (r *recorder) NodeConnected(_ context.Context, nodeID, _ string, _ *tunnelv
 	return nil
 }
 
-func (r *recorder) NodeMessage(_ context.Context, _ string, msg *tunnelv1.AgentMessage) {
+func (r *recorder) NodeMessage(_ context.Context, _ string, msg *tunnelv1.AgentMessage) error {
 	r.messages <- msg
+	return nil
 }
 
 func (r *recorder) NodeDisconnected(nodeID string) { r.gone <- nodeID }
@@ -230,8 +231,12 @@ func TestControlChannel(t *testing.T) {
 	if got := waitFor(t, p.rec.connected, "connect"); got != e.NodeID {
 		t.Fatalf("connected node %q, want %q", got, e.NodeID)
 	}
-	if !p.hub.Connected(e.NodeID) {
-		t.Fatal("hub must report the node as connected")
+	// NodeConnected 在登记会话之前调用（以便拒绝节点），因此稍等会话登记完成。
+	for i := 0; !p.hub.Connected(e.NodeID); i++ {
+		if i > 100 {
+			t.Fatal("hub must report the node as connected")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	// 连接后先上报对账，然后按 HelloAck 下发的间隔发送心跳。
@@ -453,4 +458,49 @@ func TestCertificateRenewal(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("certificate was not renewed")
+}
+
+// TestSendAfterDisconnectFailsFast 断线后 Send 立即返回 ErrNotConnected，不阻塞到调用方超时，也不静默丢弃。
+func TestSendAfterDisconnectFailsFast(t *testing.T) {
+	p := startPlatform(t)
+	e, _ := p.enroll("good-token")
+	a, _, _ := p.startAgent(e, nil, func(c *AgentConfig) {
+		// 拉长重连间隔，保证断线期间确实处于未连接状态。
+		c.Backoff = Backoff{Initial: 5 * time.Second, Max: 5 * time.Second}
+	})
+	waitFor(t, p.rec.connected, "connect")
+	ctx := context.Background()
+	// Hub 侧先登记连接，Agent 收到 HelloAck 后才建立会话：等到发送成功再继续。
+	sent := false
+	for range 100 {
+		if err := a.Send(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}}}); err == nil {
+			sent = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !sent {
+		t.Fatal("send never succeeded while connected")
+	}
+	p.hubSrv.Stop()
+	waitFor(t, p.rec.gone, "disconnect")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		start := time.Now()
+		err := a.Send(sctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}}})
+		cancel()
+		if errors.Is(err, ErrNotConnected) {
+			if time.Since(start) > time.Second {
+				t.Fatalf("Send took %v to report the disconnect", time.Since(start))
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		// 客户端可能尚未察觉断开：消息写进了即将关闭的连接，稍后再试。
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("Send never reported ErrNotConnected after the hub went away")
 }
