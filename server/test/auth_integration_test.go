@@ -107,17 +107,23 @@ func newClient(t *testing.T, mutate func(*config.Server)) *client {
 		mutate(cfg)
 	}
 	var logs syncBuffer
-	h, err := app.NewServerHandler(context.Background(), cfg, db, fastArgon, slog.New(slog.NewJSONHandler(&logs, nil)))
+	h, err := app.NewServerHandler(context.Background(), cfg, db, fastArgon, newTestLogger(&logs))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 每个成功的写操作都必须写审计（AGENTS.md §3.6），审计中间件发现遗漏时记错误日志。
-	t.Cleanup(func() {
-		if out := logs.String(); strings.Contains(out, "without an audit record") || strings.Contains(out, "record failure audit") {
-			t.Errorf("audit problems logged:\n%s", out)
-		}
-	})
+	t.Cleanup(func() { checkAuditLogs(t, &logs) })
 	return &client{t: t, h: h}
+}
+
+func newTestLogger(buf *syncBuffer) *slog.Logger { return slog.New(slog.NewJSONHandler(buf, nil)) }
+
+// checkAuditLogs 断言日志中没有审计遗漏：每个成功的写操作都必须写审计（AGENTS.md §3.6），
+// 审计中间件发现遗漏时记错误日志。
+func checkAuditLogs(t *testing.T, logs *syncBuffer) {
+	t.Helper()
+	if out := logs.String(); strings.Contains(out, "without an audit record") || strings.Contains(out, "record failure audit") {
+		t.Errorf("audit problems logged:\n%s", out)
+	}
 }
 
 // syncBuffer 是并发安全的日志缓冲。

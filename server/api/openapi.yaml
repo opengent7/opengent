@@ -30,6 +30,8 @@ tags:
     description: 租户成员与邀请
   - name: invitations
     description: 接受邀请（公开）
+  - name: targets
+    description: 执行目标（机器）与节点
   - name: agents
     description: Agent 目录
   - name: runtimes
@@ -2167,6 +2169,519 @@ paths:
               schema:
                 type: string
 
+  /targets:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listTargets
+      tags: [targets]
+      summary: 机器列表
+      description: |
+        租户管理员看到全部机器；其他成员只看到所属项目可用的机器（租户共享 + 指定给该项目，需求文档 §6.8.7）。
+        指定 `project_id` 时只返回该项目可用的机器。错误码：`NOT_FOUND`（项目）。
+      parameters:
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 机器
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Target"
+              example:
+                items:
+                  - id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: build-host-1
+                    type: docker
+                    visibility: tenant
+                    project_ids: []
+                    min_sandbox_level: standard
+                    labels: {}
+                    status: ready
+                    nodes_total: 1
+                    nodes_ready: 1
+                    created_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createTarget
+      tags: [targets]
+      summary: 接入机器
+      description: |
+        租户管理员。M1a 只支持 `docker` 类型；新机器默认租户共享。创建后生成注册令牌并在主机上执行安装命令。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTargetRequest"
+            example:
+              name: build-host-1
+              type: docker
+              labels:
+                region: cn-north
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+              example:
+                id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: build-host-1
+                type: docker
+                visibility: tenant
+                project_ids: []
+                min_sandbox_level: standard
+                labels:
+                  region: cn-north
+                status: ready
+                nodes_total: 1
+                nodes_ready: 1
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getTarget
+      tags: [targets]
+      summary: 机器详情
+      description: 看不到的机器返回 404。错误码：`NOT_FOUND`。
+      responses:
+        "200":
+          description: 机器
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+              example:
+                id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: build-host-1
+                type: docker
+                visibility: tenant
+                project_ids: []
+                min_sandbox_level: standard
+                labels:
+                  region: cn-north
+                status: ready
+                nodes_total: 1
+                nodes_ready: 1
+                created_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateTarget
+      tags: [targets]
+      summary: 修改机器
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTargetRequest"
+            example:
+              min_sandbox_level: gvisor
+      responses:
+        "200":
+          description: 修改后的机器
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+              example:
+                id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: build-host-1
+                type: docker
+                visibility: tenant
+                project_ids: []
+                min_sandbox_level: standard
+                labels:
+                  region: cn-north
+                status: ready
+                nodes_total: 1
+                nodes_ready: 1
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteTarget
+      tags: [targets]
+      summary: 删除机器
+      description: 租户管理员。仍有节点时返回 `INVALID_STATE`，需先移除节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/visibility:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    put:
+      operationId: setTargetVisibility
+      tags: [targets]
+      summary: 设置可见范围
+      description: |
+        租户管理员。`tenant` 为租户共享；`projects` 只允许指定项目使用。收回某项目的使用权后，
+        该项目在这台机器上已有的实例继续运行，但不能再新建（需求文档 §6.8.7）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（机器或项目）、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetTargetVisibilityRequest"
+            example:
+              mode: projects
+              project_ids: [prj_01j9z3k6x8q2w5e7r9t1y3u5i7]
+      responses:
+        "200":
+          description: 修改后的机器
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Target"
+              example:
+                id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: build-host-1
+                type: docker
+                visibility: tenant
+                project_ids: []
+                min_sandbox_level: standard
+                labels:
+                  region: cn-north
+                status: ready
+                nodes_total: 1
+                nodes_ready: 1
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/registration-tokens:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: createRegistrationToken
+      tags: [targets]
+      summary: 生成注册令牌与安装命令
+      description: |
+        租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
+        节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
+      responses:
+        "201":
+          description: 已生成
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationToken"
+              example:
+                token: ogn_k3mP9qR2sT7vW4yZ8bC6dF5
+                expires_at: "2026-10-12T08:00:00Z"
+                install_command: curl -fsSL https://opengent.example.com/install/node.sh | sudo bash -s -- --mode docker --enroll opengent.example.com:8443 --hub opengent.example.com:8444 --server-name opengent.example.com --ca-fingerprint 3f… --token ogn_k3mP9qR2sT7vW4yZ8bC6dF5
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/nodes:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: listTargetNodes
+      tags: [targets]
+      summary: 节点列表
+      description: 节点状态按心跳计算：从未连上为 `pending`，宽限期（2 分钟）内有心跳为 `ready`，否则 `not_ready`。错误码：`NOT_FOUND`。
+      responses:
+        "200":
+          description: 节点
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Node"
+              example:
+                items: []
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/nodes/{node}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+      - name: node
+        in: path
+        required: true
+        schema:
+          type: string
+          example: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+    delete:
+      operationId: deleteTargetNode
+      tags: [targets]
+      summary: 移除节点
+      description: 租户管理员。移除后该节点的证书不能再连上隧道。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "204":
+          description: 已移除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/nodes/{node}:cordon:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+      - name: node
+        in: path
+        required: true
+        schema:
+          type: string
+          example: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: cordonNode
+      tags: [targets]
+      summary: 封锁节点
+      description: 租户管理员。封锁后不再调度新实例。 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 节点
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+              example:
+                id: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+                hostname: build-host-1
+                status: ready
+                agent_version: 0.1.0
+                os: linux
+                arch: amd64
+                kernel: 6.8.0
+                form_factor: kvm-vm
+                kvm: true
+                sandbox_runtimes: [runc, runsc]
+                cgroup_version: "2"
+                capacity: {cpu_millis: 8000, memory_bytes: 17179869184, disk_bytes: 214748364800}
+                used: {cpu_millis: 1200, memory_bytes: 4294967296, disk_bytes: 21474836480}
+                running_instances: 2
+                cordoned: false
+                draining: false
+                last_heartbeat_at: "2026-10-11T08:00:00Z"
+                created_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/nodes/{node}:uncordon:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+      - name: node
+        in: path
+        required: true
+        schema:
+          type: string
+          example: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: uncordonNode
+      tags: [targets]
+      summary: 解除封锁
+      description: 租户管理员。 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 节点
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+              example:
+                id: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+                hostname: build-host-1
+                status: ready
+                agent_version: 0.1.0
+                os: linux
+                arch: amd64
+                kernel: 6.8.0
+                form_factor: kvm-vm
+                kvm: true
+                sandbox_runtimes: [runc, runsc]
+                cgroup_version: "2"
+                capacity: {cpu_millis: 8000, memory_bytes: 17179869184, disk_bytes: 214748364800}
+                used: {cpu_millis: 1200, memory_bytes: 4294967296, disk_bytes: 21474836480}
+                running_instances: 2
+                cordoned: false
+                draining: false
+                last_heartbeat_at: "2026-10-11T08:00:00Z"
+                created_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/nodes/{node}:drain:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+      - name: node
+        in: path
+        required: true
+        schema:
+          type: string
+          example: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: drainNode
+      tags: [targets]
+      summary: 排空节点
+      description: 租户管理员。同时封锁；实例生命周期就绪后（B5）把运行中实例休眠，不迁移（需求文档 §8.7）。 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 节点
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+              example:
+                id: nod_01j9z3k6x8q2w5e7r9t1y3u5i7
+                hostname: build-host-1
+                status: ready
+                agent_version: 0.1.0
+                os: linux
+                arch: amd64
+                kernel: 6.8.0
+                form_factor: kvm-vm
+                kvm: true
+                sandbox_runtimes: [runc, runsc]
+                cgroup_version: "2"
+                capacity: {cpu_millis: 8000, memory_bytes: 17179869184, disk_bytes: 214748364800}
+                used: {cpu_millis: 1200, memory_bytes: 4294967296, disk_bytes: 21474836480}
+                running_instances: 2
+                cordoned: false
+                draining: false
+                last_heartbeat_at: "2026-10-11T08:00:00Z"
+                created_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -3096,3 +3611,162 @@ components:
           type: string
         error:
           type: string
+
+    Target:
+      type: object
+      required: [id, name, type, visibility, project_ids, min_sandbox_level, labels, status, nodes_total, nodes_ready, created_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+          enum: [docker, kubernetes, ssh]
+        visibility:
+          type: string
+          enum: [tenant, projects]
+        project_ids:
+          type: array
+          items:
+            type: string
+          description: "`visibility` 为 `projects` 时可用的项目"
+        min_sandbox_level:
+          type: string
+          enum: [standard, gvisor, kata]
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        status:
+          type: string
+          enum: [pending, ready, not_ready]
+          description: pending 表示还没有节点；ready 表示至少一个 Ready 且未封锁的节点
+        nodes_total:
+          type: integer
+        nodes_ready:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+
+    CreateTargetRequest:
+      type: object
+      required: [name, type]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        type:
+          type: string
+          enum: [docker, kubernetes, ssh]
+        min_sandbox_level:
+          type: string
+          enum: [standard, gvisor, kata]
+          default: standard
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+
+    UpdateTargetRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        min_sandbox_level:
+          type: string
+          enum: [standard, gvisor, kata]
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+
+    SetTargetVisibilityRequest:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [tenant, projects]
+        project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+
+    RegistrationToken:
+      type: object
+      required: [token, expires_at, install_command]
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        install_command:
+          type: string
+
+    NodeResources:
+      type: object
+      required: [cpu_millis, memory_bytes, disk_bytes]
+      properties:
+        cpu_millis:
+          type: integer
+          format: int64
+        memory_bytes:
+          type: integer
+          format: int64
+        disk_bytes:
+          type: integer
+          format: int64
+
+    Node:
+      type: object
+      required: [id, hostname, status, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, created_at]
+      properties:
+        id:
+          type: string
+        hostname:
+          type: string
+        status:
+          type: string
+          enum: [pending, ready, not_ready]
+        agent_version:
+          type: string
+        os:
+          type: string
+        arch:
+          type: string
+        kernel:
+          type: string
+        form_factor:
+          type: string
+          description: bare-metal / kvm-vm / container-vps
+        kvm:
+          type: boolean
+        sandbox_runtimes:
+          type: array
+          items:
+            type: string
+        cgroup_version:
+          type: string
+        capacity:
+          $ref: "#/components/schemas/NodeResources"
+        used:
+          $ref: "#/components/schemas/NodeResources"
+        running_instances:
+          type: integer
+        cordoned:
+          type: boolean
+        draining:
+          type: boolean
+        last_heartbeat_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time

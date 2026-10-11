@@ -100,6 +100,20 @@ type SSOService interface {
 	Callback(ctx context.Context, slug, code, state, idpError string) (*service.CallbackResult, error)
 }
 
+// TargetService 是机器与节点接口依赖的用例。
+type TargetService interface {
+	List(ctx context.Context, projectID string) ([]*service.TargetView, error)
+	Get(ctx context.Context, targetID string) (*service.TargetView, error)
+	Create(ctx context.Context, in service.CreateTargetInput) (*service.TargetView, error)
+	Update(ctx context.Context, targetID string, in service.TargetUpdate) (*service.TargetView, error)
+	Delete(ctx context.Context, targetID string) error
+	SetVisibility(ctx context.Context, targetID, mode string, projectIDs []string) (*service.TargetView, error)
+	CreateRegistrationToken(ctx context.Context, targetID string) (*service.RegistrationToken, error)
+	ListNodes(ctx context.Context, targetID string) ([]service.NodeInfo, error)
+	SetNodeScheduling(ctx context.Context, targetID, nodeID, op string) (*service.NodeInfo, error)
+	DeleteNode(ctx context.Context, targetID, nodeID string) error
+}
+
 // API 是平台 API 的实现。
 type API struct {
 	DB       Pinger
@@ -112,6 +126,7 @@ type API struct {
 	// Notifications 是站内通知。
 	Notifications NotificationService
 	SSO           SSOService
+	Targets       TargetService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。
 	PublicURL string
 	// Clock 用于计算令牌剩余有效期。

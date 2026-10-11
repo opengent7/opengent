@@ -39,6 +39,24 @@ type Server struct {
 	Bootstrap Bootstrap `koanf:"bootstrap"`
 	Mail      Mail      `koanf:"mail"`
 	Secrets   Secrets   `koanf:"secrets"`
+	Tunnel    Tunnel    `koanf:"tunnel"`
+}
+
+// Tunnel 是节点接入配置（需求文档 §7.5、§8.4.1；M1a 任务 B1、B2）。控制面提供注册服务（用注册令牌换节点证书），
+// Tunnel Hub 由 Gateway 承载；两者共用平台内部 CA（证书与私钥文件）。
+type Tunnel struct {
+	// EnrollListenAddr 是控制面注册服务（gRPC over TLS）的监听地址；为空表示不启用节点接入。
+	EnrollListenAddr string `koanf:"enroll_listen_addr"`
+	// EnrollPublicAddr 与 HubPublicAddr 是节点访问注册服务与 Tunnel Hub 的 host:port，写入安装命令。
+	EnrollPublicAddr string `koanf:"enroll_public_addr"`
+	HubPublicAddr    string `koanf:"hub_public_addr"`
+	// ServerName 是注册服务与 Hub 证书中的主机名，节点据此校验。
+	ServerName string `koanf:"server_name"`
+	// CACertFile / CAKeyFile 是平台内部 CA。development 模式下文件不存在时自动生成；production 模式必须预先提供。
+	CACertFile           string        `koanf:"ca_cert_file"`
+	CAKeyFile            string        `koanf:"ca_key_file"`
+	NodeCertTTL          time.Duration `koanf:"node_cert_ttl"`
+	RegistrationTokenTTL time.Duration `koanf:"registration_token_ttl"`
 }
 
 // Secrets 是密钥加密配置。MasterKey 是 32 字节主密钥（标准 Base64），用于信封加密（internal/secret）；
@@ -127,28 +145,33 @@ type Log struct {
 }
 
 var serverDefaults = map[string]any{
-	"http.addr":                 "127.0.0.1:8081",
-	"http.read_timeout":         "30s",
-	"http.shutdown_timeout":     "20s",
-	"database.max_conns":        20,
-	"database.migrate_on_start": true,
-	"database.app_role":         "opengent_app",
-	"log.level":                 "info",
-	"log.format":                "json",
-	"auth.access_token_ttl":     "15m",
-	"auth.refresh_token_ttl":    "720h",
-	"auth.refresh_reuse_grace":  "30s",
-	"auth.lockout_threshold":    5,
-	"auth.lockout_duration":     "15m",
-	"auth.login_rate_limit":     20,
-	"auth.login_rate_window":    "1m",
-	"http.public_url":           "http://localhost:8080",
-	"mail.from":                 "OpenGent <noreply@opengent.local>",
-	"mail.require_tls":          true,
-	"mail.timeout":              "15s",
-	"bootstrap.admin_email":     "admin@opengent.local",
-	"bootstrap.admin_name":      "Super Admin",
-	"mode":                      ModeProduction,
+	"http.addr":                     "127.0.0.1:8081",
+	"http.read_timeout":             "30s",
+	"http.shutdown_timeout":         "20s",
+	"database.max_conns":            20,
+	"database.migrate_on_start":     true,
+	"database.app_role":             "opengent_app",
+	"log.level":                     "info",
+	"log.format":                    "json",
+	"auth.access_token_ttl":         "15m",
+	"auth.refresh_token_ttl":        "720h",
+	"auth.refresh_reuse_grace":      "30s",
+	"auth.lockout_threshold":        5,
+	"auth.lockout_duration":         "15m",
+	"auth.login_rate_limit":         20,
+	"auth.login_rate_window":        "1m",
+	"http.public_url":               "http://localhost:8080",
+	"mail.from":                     "OpenGent <noreply@opengent.local>",
+	"tunnel.enroll_public_addr":     "localhost:8443",
+	"tunnel.hub_public_addr":        "localhost:8444",
+	"tunnel.server_name":            "localhost",
+	"tunnel.node_cert_ttl":          "720h",
+	"tunnel.registration_token_ttl": "24h",
+	"mail.require_tls":              true,
+	"mail.timeout":                  "15s",
+	"bootstrap.admin_email":         "admin@opengent.local",
+	"bootstrap.admin_name":          "Super Admin",
+	"mode":                          ModeProduction,
 }
 
 // LoadServer 读取控制面配置。configFile 为空时只使用环境变量与默认值。
@@ -216,6 +239,9 @@ func (c *Server) Validate() error {
 	}
 	if u, err := url.Parse(c.HTTP.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.HTTP.PublicURL, "/") {
 		errs = append(errs, errors.New("http.public_url must be an absolute http(s) URL without a trailing slash"))
+	}
+	if c.Tunnel.EnrollListenAddr != "" && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
+		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.enroll_listen_addr is set"))
 	}
 	if !strings.Contains(c.Bootstrap.AdminEmail, "@") {
 		errs = append(errs, errors.New("bootstrap.admin_email must be an email address"))

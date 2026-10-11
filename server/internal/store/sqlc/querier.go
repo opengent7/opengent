@@ -14,6 +14,7 @@ type Querier interface {
 	// 多副本同时首次启动时，只有一个副本创建超级管理员。
 	AcquireBootstrapLock(ctx context.Context) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
+	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
 	// 一次性：取出即删除。
 	ConsumeOIDCLoginState(ctx context.Context, stateHash string) (OidcLoginState, error)
@@ -21,6 +22,7 @@ type Querier interface {
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
+	CountTargetNodes(ctx context.Context, arg CountTargetNodesParams) (int64, error)
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
 	CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
@@ -30,11 +32,17 @@ type Querier interface {
 	CreateNotification(ctx context.Context, arg CreateNotificationParams) error
 	CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginStateParams) error
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
+	CreateRegistrationToken(ctx context.Context, arg CreateRegistrationTokenParams) (RegistrationToken, error)
 	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
+	CreateTarget(ctx context.Context, arg CreateTargetParams) (ExecutionTarget, error)
+	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteExpiredOIDCLoginStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
+	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
+	DeleteTargetAssignments(ctx context.Context, arg DeleteTargetAssignmentsParams) error
+	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
@@ -47,11 +55,17 @@ type Querier interface {
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
+	// 平台作用域内调用（隧道连接只知道节点 ID）。
+	GetNodeByID(ctx context.Context, id string) (TargetNode, error)
 	GetPlan(ctx context.Context, id string) (Plan, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
+	// 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
+	GetRegistrationTokenByHash(ctx context.Context, tokenHash string) (RegistrationToken, error)
 	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
+	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
+	GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (TargetNode, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
 	GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error)
@@ -64,6 +78,7 @@ type Querier interface {
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
+	ListNodesForTargets(ctx context.Context, arg ListNodesForTargetsParams) ([]TargetNode, error)
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
 	ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]TenantInvitation, error)
 	ListPlans(ctx context.Context) ([]Plan, error)
@@ -74,10 +89,18 @@ type Querier interface {
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]Project, error)
 	ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error)
+	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
+	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
+	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
+	// 项目可用的机器 = 本租户 visibility=tenant 的机器 + 通过 target_project_assignments 指定给这些项目的机器
+	// （需求文档 §6.8.7）。机器列表与调度器（M1a 任务 B5）都使用本查询。
+	ListTargetsForProjects(ctx context.Context, arg ListTargetsForProjectsParams) ([]ExecutionTarget, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
 	MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error
+	MarkNodeDisconnected(ctx context.Context, id string) error
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
+	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
 	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error
@@ -88,13 +111,18 @@ type Querier interface {
 	RevokeOtherAuthSessionFamilies(ctx context.Context, arg RevokeOtherAuthSessionFamiliesParams) error
 	RevokePendingInvitationsForEmail(ctx context.Context, arg RevokePendingInvitationsForEmailParams) error
 	SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
+	SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingParams) (TargetNode, error)
+	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)
 	UpdateMembership(ctx context.Context, arg UpdateMembershipParams) error
+	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) error
+	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) error
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
 	UpdateProjectMemberRole(ctx context.Context, arg UpdateProjectMemberRoleParams) (int64, error)
 	UpdateProjectStatus(ctx context.Context, arg UpdateProjectStatusParams) (Project, error)
 	UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRuntimeVersionStatusParams) (RuntimeVersion, error)
+	UpdateTarget(ctx context.Context, arg UpdateTargetParams) (ExecutionTarget, error)
 	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)
 	UpdateTenantPlan(ctx context.Context, arg UpdateTenantPlanParams) (Tenant, error)
 	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (Tenant, error)

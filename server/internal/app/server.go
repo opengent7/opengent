@@ -3,11 +3,21 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+
+	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -37,13 +47,20 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	}
 	defer db.Close()
 
-	h, err := NewServerHandler(ctx, cfg, db, auth.DefaultArgon2Params, logger)
+	built, err := BuildServer(ctx, cfg, db, auth.DefaultArgon2Params, logger)
 	if err != nil {
 		return err
 	}
+	if cfg.Tunnel.EnrollListenAddr != "" {
+		stop, err := serveEnrollment(cfg, built, logger)
+		if err != nil {
+			return err
+		}
+		defer stop()
+	}
 	srv := &http.Server{
 		Addr:              cfg.HTTP.Addr,
-		Handler:           h,
+		Handler:           built.Handler,
 		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
 	}
 	errCh := make(chan error, 1)
@@ -66,11 +83,31 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	return srv.Shutdown(shutdownCtx)
 }
 
-// NewServerHandler 组装控制面的服务与 HTTP 处理链，并在需要时创建首个超级管理员。
-// 集成测试复用它以覆盖与生产一致的组装方式；argon 参数单独传入，便于测试降低开销。
+// Server 是组装好的控制面组件。
+type Server struct {
+	Handler http.Handler
+	// Nodes 处理节点注册与隧道事件（注册服务与 Tunnel Hub 使用）。
+	Nodes *service.NodeService
+	// CA 是平台内部 CA；为 nil 表示未启用节点接入。
+	CA *pki.CA
+}
+
+// NewServerHandler 组装控制面并返回 HTTP 处理链。
 func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
 	argon auth.Argon2Params, logger *slog.Logger,
 ) (http.Handler, error) {
+	s, err := BuildServer(ctx, cfg, db, argon, logger)
+	if err != nil {
+		return nil, err
+	}
+	return s.Handler, nil
+}
+
+// BuildServer 组装控制面的服务与 HTTP 处理链，并在需要时创建首个超级管理员。
+// 集成测试复用它以覆盖与生产一致的组装方式；argon 参数单独传入，便于测试降低开销。
+func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
+	argon auth.Argon2Params, logger *slog.Logger,
+) (*Server, error) {
 	clk := clock.Real{}
 	seed, err := cfg.Auth.SigningKeySeed()
 	if err != nil {
@@ -134,6 +171,18 @@ func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
 	if !box.Configured() {
 		logger.WarnContext(ctx, "secrets.master_key is not set; storing secrets (e.g. tenant SSO client secrets) is disabled")
 	}
+	ca, err := loadCA(cfg, logger)
+	if err != nil {
+		return nil, err
+	}
+	install := service.InstallInfo{
+		PublicURL: cfg.HTTP.PublicURL, EnrollAddr: cfg.Tunnel.EnrollPublicAddr, HubAddr: cfg.Tunnel.HubPublicAddr,
+		ServerName: cfg.Tunnel.ServerName, RegistrationTTL: cfg.Tunnel.RegistrationTokenTTL,
+	}
+	if ca != nil {
+		install.CAFingerprint = tunnel.CertificateFingerprint(ca.Certificate())
+	}
+	nodes := service.NewNodeService(db, rec, clk, logger)
 	tenants := service.NewTenantService(db, rec, hasher)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db), Clock: clk,
@@ -144,11 +193,42 @@ func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
 		SSO: service.NewSSOService(db, rec, box, authSvc,
 			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger),
 		PublicURL: cfg.HTTP.PublicURL,
+		Targets:   service.NewTargetService(db, rec, clk, install),
 	}
-	return apphttp.NewHandler(logger, api, apphttp.Options{
+	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
 		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec), Translator: tr,
 		TrustedProxies: cfg.HTTP.TrustedProxies,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &Server{Handler: h, Nodes: nodes, CA: ca}, nil
+}
+
+// serveEnrollment 启动节点注册服务（gRPC over TLS，服务端证书由平台 CA 签发），返回停止函数。
+func serveEnrollment(cfg *config.Server, built *Server, logger *slog.Logger) (func(), error) {
+	if built.CA == nil {
+		return nil, errors.New("node enrollment requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
+	}
+	cert, err := built.CA.IssueServer([]string{cfg.Tunnel.ServerName}, 90*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	lis, err := net.Listen("tcp", cfg.Tunnel.EnrollListenAddr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", cfg.Tunnel.EnrollListenAddr, err)
+	}
+	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}})))
+	tunnelv1.RegisterEnrollmentServiceServer(gs, &tunnel.EnrollmentServer{
+		CA: built.CA, Redeemer: built.Nodes, CertTTL: cfg.Tunnel.NodeCertTTL, Logger: logger,
+	})
+	go func() {
+		logger.Info("node enrollment listening", "addr", cfg.Tunnel.EnrollListenAddr)
+		if err := gs.Serve(lis); err != nil {
+			logger.Error("node enrollment stopped", "error", err)
+		}
+	}()
+	return gs.GracefulStop, nil
 }
 
 // bootstrapSuperAdmin 在首次启动时创建超级管理员。生成的初始密码只交付一次：写入配置的 0600 文件，

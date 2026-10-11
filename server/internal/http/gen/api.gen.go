@@ -90,6 +90,48 @@ func (e AgentVersionStatus) Valid() bool {
 	}
 }
 
+// Defines values for CreateTargetRequestMinSandboxLevel.
+const (
+	CreateTargetRequestMinSandboxLevelGvisor   CreateTargetRequestMinSandboxLevel = "gvisor"
+	CreateTargetRequestMinSandboxLevelKata     CreateTargetRequestMinSandboxLevel = "kata"
+	CreateTargetRequestMinSandboxLevelStandard CreateTargetRequestMinSandboxLevel = "standard"
+)
+
+// Valid indicates whether the value is a known member of the CreateTargetRequestMinSandboxLevel enum.
+func (e CreateTargetRequestMinSandboxLevel) Valid() bool {
+	switch e {
+	case CreateTargetRequestMinSandboxLevelGvisor:
+		return true
+	case CreateTargetRequestMinSandboxLevelKata:
+		return true
+	case CreateTargetRequestMinSandboxLevelStandard:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateTargetRequestType.
+const (
+	CreateTargetRequestTypeDocker     CreateTargetRequestType = "docker"
+	CreateTargetRequestTypeKubernetes CreateTargetRequestType = "kubernetes"
+	CreateTargetRequestTypeSsh        CreateTargetRequestType = "ssh"
+)
+
+// Valid indicates whether the value is a known member of the CreateTargetRequestType enum.
+func (e CreateTargetRequestType) Valid() bool {
+	switch e {
+	case CreateTargetRequestTypeDocker:
+		return true
+	case CreateTargetRequestTypeKubernetes:
+		return true
+	case CreateTargetRequestTypeSsh:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateTenantRequestDefaultLocale.
 const (
 	CreateTenantRequestDefaultLocaleEnUS CreateTenantRequestDefaultLocale = "en-US"
@@ -201,6 +243,27 @@ func (e LoginRequestRefreshTokenDelivery) Valid() bool {
 	case Body:
 		return true
 	case Cookie:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NodeStatus.
+const (
+	NodeStatusNotReady NodeStatus = "not_ready"
+	NodeStatusPending  NodeStatus = "pending"
+	NodeStatusReady    NodeStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the NodeStatus enum.
+func (e NodeStatus) Valid() bool {
+	switch e {
+	case NodeStatusNotReady:
+		return true
+	case NodeStatusPending:
+		return true
+	case NodeStatusReady:
 		return true
 	default:
 		return false
@@ -324,6 +387,105 @@ func (e SSOConfigInputDefaultRole) Valid() bool {
 	case SSOConfigInputDefaultRoleMember:
 		return true
 	case SSOConfigInputDefaultRoleTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SetTargetVisibilityRequestMode.
+const (
+	SetTargetVisibilityRequestModeProjects SetTargetVisibilityRequestMode = "projects"
+	SetTargetVisibilityRequestModeTenant   SetTargetVisibilityRequestMode = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the SetTargetVisibilityRequestMode enum.
+func (e SetTargetVisibilityRequestMode) Valid() bool {
+	switch e {
+	case SetTargetVisibilityRequestModeProjects:
+		return true
+	case SetTargetVisibilityRequestModeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TargetMinSandboxLevel.
+const (
+	TargetMinSandboxLevelGvisor   TargetMinSandboxLevel = "gvisor"
+	TargetMinSandboxLevelKata     TargetMinSandboxLevel = "kata"
+	TargetMinSandboxLevelStandard TargetMinSandboxLevel = "standard"
+)
+
+// Valid indicates whether the value is a known member of the TargetMinSandboxLevel enum.
+func (e TargetMinSandboxLevel) Valid() bool {
+	switch e {
+	case TargetMinSandboxLevelGvisor:
+		return true
+	case TargetMinSandboxLevelKata:
+		return true
+	case TargetMinSandboxLevelStandard:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TargetStatus.
+const (
+	TargetStatusNotReady TargetStatus = "not_ready"
+	TargetStatusPending  TargetStatus = "pending"
+	TargetStatusReady    TargetStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the TargetStatus enum.
+func (e TargetStatus) Valid() bool {
+	switch e {
+	case TargetStatusNotReady:
+		return true
+	case TargetStatusPending:
+		return true
+	case TargetStatusReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TargetType.
+const (
+	TargetTypeDocker     TargetType = "docker"
+	TargetTypeKubernetes TargetType = "kubernetes"
+	TargetTypeSsh        TargetType = "ssh"
+)
+
+// Valid indicates whether the value is a known member of the TargetType enum.
+func (e TargetType) Valid() bool {
+	switch e {
+	case TargetTypeDocker:
+		return true
+	case TargetTypeKubernetes:
+		return true
+	case TargetTypeSsh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TargetVisibility.
+const (
+	TargetVisibilityProjects TargetVisibility = "projects"
+	TargetVisibilityTenant   TargetVisibility = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the TargetVisibility enum.
+func (e TargetVisibility) Valid() bool {
+	switch e {
+	case TargetVisibilityProjects:
+		return true
+	case TargetVisibilityTenant:
 		return true
 	default:
 		return false
@@ -540,6 +702,27 @@ func (e UpdateProjectMemberRequestRole) Valid() bool {
 	}
 }
 
+// Defines values for UpdateTargetRequestMinSandboxLevel.
+const (
+	UpdateTargetRequestMinSandboxLevelGvisor   UpdateTargetRequestMinSandboxLevel = "gvisor"
+	UpdateTargetRequestMinSandboxLevelKata     UpdateTargetRequestMinSandboxLevel = "kata"
+	UpdateTargetRequestMinSandboxLevelStandard UpdateTargetRequestMinSandboxLevel = "standard"
+)
+
+// Valid indicates whether the value is a known member of the UpdateTargetRequestMinSandboxLevel enum.
+func (e UpdateTargetRequestMinSandboxLevel) Valid() bool {
+	switch e {
+	case UpdateTargetRequestMinSandboxLevelGvisor:
+		return true
+	case UpdateTargetRequestMinSandboxLevelKata:
+		return true
+	case UpdateTargetRequestMinSandboxLevelStandard:
+		return true
+	default:
+		return false
+	}
+}
+
 // AcceptInvitationRequest defines model for AcceptInvitationRequest.
 type AcceptInvitationRequest struct {
 	Name     string `json:"name"`
@@ -637,6 +820,20 @@ type CreateRuntimeRequest struct {
 	T3Version           string             `json:"t3_version"`
 	Version             string             `json:"version"`
 }
+
+// CreateTargetRequest defines model for CreateTargetRequest.
+type CreateTargetRequest struct {
+	Labels          *map[string]string                  `json:"labels,omitempty"`
+	MinSandboxLevel *CreateTargetRequestMinSandboxLevel `json:"min_sandbox_level,omitempty"`
+	Name            string                              `json:"name"`
+	Type            CreateTargetRequestType             `json:"type"`
+}
+
+// CreateTargetRequestMinSandboxLevel defines model for CreateTargetRequest.MinSandboxLevel.
+type CreateTargetRequestMinSandboxLevel string
+
+// CreateTargetRequestType defines model for CreateTargetRequest.Type.
+type CreateTargetRequestType string
 
 // CreateTenantRequest defines model for CreateTenantRequest.
 type CreateTenantRequest struct {
@@ -761,6 +958,40 @@ type Me struct {
 	User         User               `json:"user"`
 }
 
+// Node defines model for Node.
+type Node struct {
+	AgentVersion  string        `json:"agent_version"`
+	Arch          string        `json:"arch"`
+	Capacity      NodeResources `json:"capacity"`
+	CgroupVersion string        `json:"cgroup_version"`
+	Cordoned      bool          `json:"cordoned"`
+	CreatedAt     time.Time     `json:"created_at"`
+	Draining      bool          `json:"draining"`
+
+	// FormFactor bare-metal / kvm-vm / container-vps
+	FormFactor       string        `json:"form_factor"`
+	Hostname         string        `json:"hostname"`
+	Id               string        `json:"id"`
+	Kernel           string        `json:"kernel"`
+	Kvm              bool          `json:"kvm"`
+	LastHeartbeatAt  *time.Time    `json:"last_heartbeat_at,omitempty"`
+	Os               string        `json:"os"`
+	RunningInstances int           `json:"running_instances"`
+	SandboxRuntimes  []string      `json:"sandbox_runtimes"`
+	Status           NodeStatus    `json:"status"`
+	Used             NodeResources `json:"used"`
+}
+
+// NodeStatus defines model for Node.Status.
+type NodeStatus string
+
+// NodeResources defines model for NodeResources.
+type NodeResources struct {
+	CpuMillis   int64 `json:"cpu_millis"`
+	DiskBytes   int64 `json:"disk_bytes"`
+	MemoryBytes int64 `json:"memory_bytes"`
+}
+
 // Notification defines model for Notification.
 type Notification struct {
 	Body      string                 `json:"body"`
@@ -869,6 +1100,13 @@ type RefreshRequest struct {
 	RefreshToken *string `json:"refresh_token,omitempty"`
 }
 
+// RegistrationToken defines model for RegistrationToken.
+type RegistrationToken struct {
+	ExpiresAt      time.Time `json:"expires_at"`
+	InstallCommand string    `json:"install_command"`
+	Token          string    `json:"token"`
+}
+
 // RoleMapping defines model for RoleMapping.
 type RoleMapping struct {
 	Group string          `json:"group"`
@@ -955,6 +1193,15 @@ type Session struct {
 	UserAgent  string    `json:"user_agent"`
 }
 
+// SetTargetVisibilityRequest defines model for SetTargetVisibilityRequest.
+type SetTargetVisibilityRequest struct {
+	Mode       SetTargetVisibilityRequestMode `json:"mode"`
+	ProjectIds *[]string                      `json:"project_ids,omitempty"`
+}
+
+// SetTargetVisibilityRequestMode defines model for SetTargetVisibilityRequest.Mode.
+type SetTargetVisibilityRequestMode string
+
 // SetTenantPlanRequest defines model for SetTenantPlanRequest.
 type SetTenantPlanRequest struct {
 	PlanId string `json:"plan_id"`
@@ -962,6 +1209,37 @@ type SetTenantPlanRequest struct {
 	// QuotaOverrides 配额（需求文档 §6.6）。缺少的键表示不限制（或在覆盖中表示不覆盖）。
 	QuotaOverrides Quotas `json:"quota_overrides"`
 }
+
+// Target defines model for Target.
+type Target struct {
+	CreatedAt       time.Time             `json:"created_at"`
+	Id              string                `json:"id"`
+	Labels          map[string]string     `json:"labels"`
+	MinSandboxLevel TargetMinSandboxLevel `json:"min_sandbox_level"`
+	Name            string                `json:"name"`
+	NodesReady      int                   `json:"nodes_ready"`
+	NodesTotal      int                   `json:"nodes_total"`
+
+	// ProjectIds `visibility` 为 `projects` 时可用的项目
+	ProjectIds []string `json:"project_ids"`
+
+	// Status pending 表示还没有节点；ready 表示至少一个 Ready 且未封锁的节点
+	Status     TargetStatus     `json:"status"`
+	Type       TargetType       `json:"type"`
+	Visibility TargetVisibility `json:"visibility"`
+}
+
+// TargetMinSandboxLevel defines model for Target.MinSandboxLevel.
+type TargetMinSandboxLevel string
+
+// TargetStatus pending 表示还没有节点；ready 表示至少一个 Ready 且未封锁的节点
+type TargetStatus string
+
+// TargetType defines model for Target.Type.
+type TargetType string
+
+// TargetVisibility defines model for Target.Visibility.
+type TargetVisibility string
 
 // Tenant defines model for Tenant.
 type Tenant struct {
@@ -1093,6 +1371,16 @@ type UpdateProjectMemberRequest struct {
 
 // UpdateProjectMemberRequestRole defines model for UpdateProjectMemberRequest.Role.
 type UpdateProjectMemberRequestRole string
+
+// UpdateTargetRequest defines model for UpdateTargetRequest.
+type UpdateTargetRequest struct {
+	Labels          *map[string]string                  `json:"labels,omitempty"`
+	MinSandboxLevel *UpdateTargetRequestMinSandboxLevel `json:"min_sandbox_level,omitempty"`
+	Name            *string                             `json:"name,omitempty"`
+}
+
+// UpdateTargetRequestMinSandboxLevel defines model for UpdateTargetRequest.MinSandboxLevel.
+type UpdateTargetRequestMinSandboxLevel string
 
 // User defines model for User.
 type User struct {
@@ -1234,6 +1522,80 @@ type UpdateProjectMemberParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListTargetsParams defines parameters for ListTargets.
+type ListTargetsParams struct {
+	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateTargetParams defines parameters for CreateTarget.
+type CreateTargetParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteTargetParams defines parameters for DeleteTarget.
+type DeleteTargetParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetTargetParams defines parameters for GetTarget.
+type GetTargetParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateTargetParams defines parameters for UpdateTarget.
+type UpdateTargetParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListTargetNodesParams defines parameters for ListTargetNodes.
+type ListTargetNodesParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteTargetNodeParams defines parameters for DeleteTargetNode.
+type DeleteTargetNodeParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CordonNodeParams defines parameters for CordonNode.
+type CordonNodeParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DrainNodeParams defines parameters for DrainNode.
+type DrainNodeParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UncordonNodeParams defines parameters for UncordonNode.
+type UncordonNodeParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateRegistrationTokenParams defines parameters for CreateRegistrationToken.
+type CreateRegistrationTokenParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// SetTargetVisibilityParams defines parameters for SetTargetVisibility.
+type SetTargetVisibilityParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListTenantsParams defines parameters for ListTenants.
 type ListTenantsParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -1297,6 +1659,15 @@ type CreateRuntimeJSONRequestBody = CreateRuntimeRequest
 
 // BlockRuntimeJSONRequestBody defines body for BlockRuntime for application/json ContentType.
 type BlockRuntimeJSONRequestBody = BlockRequest
+
+// CreateTargetJSONRequestBody defines body for CreateTarget for application/json ContentType.
+type CreateTargetJSONRequestBody = CreateTargetRequest
+
+// UpdateTargetJSONRequestBody defines body for UpdateTarget for application/json ContentType.
+type UpdateTargetJSONRequestBody = UpdateTargetRequest
+
+// SetTargetVisibilityJSONRequestBody defines body for SetTargetVisibility for application/json ContentType.
+type SetTargetVisibilityJSONRequestBody = SetTargetVisibilityRequest
 
 // CreateTenantJSONRequestBody defines body for CreateTenant for application/json ContentType.
 type CreateTenantJSONRequestBody = CreateTenantRequest
@@ -1450,6 +1821,42 @@ type ServerInterface interface {
 	// SetDefaultRuntime 设为默认版本
 	// (POST /runtimes/{runtime_version}/_actions/set-default)
 	SetDefaultRuntime(c *gin.Context, runtimeVersion string)
+	// ListTargets 机器列表
+	// (GET /targets)
+	ListTargets(c *gin.Context, params ListTargetsParams)
+	// CreateTarget 接入机器
+	// (POST /targets)
+	CreateTarget(c *gin.Context, params CreateTargetParams)
+	// DeleteTarget 删除机器
+	// (DELETE /targets/{target})
+	DeleteTarget(c *gin.Context, target string, params DeleteTargetParams)
+	// GetTarget 机器详情
+	// (GET /targets/{target})
+	GetTarget(c *gin.Context, target string, params GetTargetParams)
+	// UpdateTarget 修改机器
+	// (PATCH /targets/{target})
+	UpdateTarget(c *gin.Context, target string, params UpdateTargetParams)
+	// ListTargetNodes 节点列表
+	// (GET /targets/{target}/nodes)
+	ListTargetNodes(c *gin.Context, target string, params ListTargetNodesParams)
+	// DeleteTargetNode 移除节点
+	// (DELETE /targets/{target}/nodes/{node})
+	DeleteTargetNode(c *gin.Context, target string, node string, params DeleteTargetNodeParams)
+	// CordonNode 封锁节点
+	// (POST /targets/{target}/nodes/{node}/_actions/cordon)
+	CordonNode(c *gin.Context, target string, node string, params CordonNodeParams)
+	// DrainNode 排空节点
+	// (POST /targets/{target}/nodes/{node}/_actions/drain)
+	DrainNode(c *gin.Context, target string, node string, params DrainNodeParams)
+	// UncordonNode 解除封锁
+	// (POST /targets/{target}/nodes/{node}/_actions/uncordon)
+	UncordonNode(c *gin.Context, target string, node string, params UncordonNodeParams)
+	// CreateRegistrationToken 生成注册令牌与安装命令
+	// (POST /targets/{target}/registration-tokens)
+	CreateRegistrationToken(c *gin.Context, target string, params CreateRegistrationTokenParams)
+	// SetTargetVisibility 设置可见范围
+	// (PUT /targets/{target}/visibility)
+	SetTargetVisibility(c *gin.Context, target string, params SetTargetVisibilityParams)
 	// ListTenants 租户列表
 	// (GET /tenants)
 	ListTenants(c *gin.Context, params ListTenantsParams)
@@ -2838,6 +3245,656 @@ func (siw *ServerInterfaceWrapper) SetDefaultRuntime(c *gin.Context) {
 	siw.Handler.SetDefaultRuntime(c, runtimeVersion)
 }
 
+// ListTargets operation middleware
+func (siw *ServerInterfaceWrapper) ListTargets(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTargetsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project_id", c.Request.URL.Query(), &params.ProjectId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListTargets(c, params)
+}
+
+// CreateTarget operation middleware
+func (siw *ServerInterfaceWrapper) CreateTarget(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateTargetParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateTarget(c, params)
+}
+
+// DeleteTarget operation middleware
+func (siw *ServerInterfaceWrapper) DeleteTarget(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteTargetParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteTarget(c, target, params)
+}
+
+// GetTarget operation middleware
+func (siw *ServerInterfaceWrapper) GetTarget(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTargetParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetTarget(c, target, params)
+}
+
+// UpdateTarget operation middleware
+func (siw *ServerInterfaceWrapper) UpdateTarget(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateTargetParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateTarget(c, target, params)
+}
+
+// ListTargetNodes operation middleware
+func (siw *ServerInterfaceWrapper) ListTargetNodes(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTargetNodesParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListTargetNodes(c, target, params)
+}
+
+// DeleteTargetNode operation middleware
+func (siw *ServerInterfaceWrapper) DeleteTargetNode(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "node" -------------
+	var node string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "node", c.Param("node"), &node, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter node: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteTargetNodeParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteTargetNode(c, target, node, params)
+}
+
+// CordonNode operation middleware
+func (siw *ServerInterfaceWrapper) CordonNode(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "node" -------------
+	var node string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "node", c.Param("node"), &node, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter node: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CordonNodeParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CordonNode(c, target, node, params)
+}
+
+// DrainNode operation middleware
+func (siw *ServerInterfaceWrapper) DrainNode(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "node" -------------
+	var node string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "node", c.Param("node"), &node, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter node: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DrainNodeParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DrainNode(c, target, node, params)
+}
+
+// UncordonNode operation middleware
+func (siw *ServerInterfaceWrapper) UncordonNode(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "node" -------------
+	var node string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "node", c.Param("node"), &node, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter node: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UncordonNodeParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UncordonNode(c, target, node, params)
+}
+
+// CreateRegistrationToken operation middleware
+func (siw *ServerInterfaceWrapper) CreateRegistrationToken(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateRegistrationTokenParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateRegistrationToken(c, target, params)
+}
+
+// SetTargetVisibility operation middleware
+func (siw *ServerInterfaceWrapper) SetTargetVisibility(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetTargetVisibilityParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SetTargetVisibility(c, target, params)
+}
+
 // ListTenants operation middleware
 func (siw *ServerInterfaceWrapper) ListTenants(c *gin.Context) {
 
@@ -3367,6 +4424,18 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/tenants/:tenant/sso/_actions/test", wrapper.TestTenantSSO)
 	router.GET(options.BaseURL+"/auth/oidc/:tenant_slug/authorize", wrapper.OidcAuthorize)
 	router.GET(options.BaseURL+"/auth/oidc/:tenant_slug/callback", wrapper.OidcCallback)
+	router.GET(options.BaseURL+"/targets", wrapper.ListTargets)
+	router.POST(options.BaseURL+"/targets", wrapper.CreateTarget)
+	router.DELETE(options.BaseURL+"/targets/:target", wrapper.DeleteTarget)
+	router.GET(options.BaseURL+"/targets/:target", wrapper.GetTarget)
+	router.PATCH(options.BaseURL+"/targets/:target", wrapper.UpdateTarget)
+	router.PUT(options.BaseURL+"/targets/:target/visibility", wrapper.SetTargetVisibility)
+	router.POST(options.BaseURL+"/targets/:target/registration-tokens", wrapper.CreateRegistrationToken)
+	router.GET(options.BaseURL+"/targets/:target/nodes", wrapper.ListTargetNodes)
+	router.DELETE(options.BaseURL+"/targets/:target/nodes/:node", wrapper.DeleteTargetNode)
+	router.POST(options.BaseURL+"/targets/:target/nodes/:node/_actions/cordon", wrapper.CordonNode)
+	router.POST(options.BaseURL+"/targets/:target/nodes/:node/_actions/uncordon", wrapper.UncordonNode)
+	router.POST(options.BaseURL+"/targets/:target/nodes/:node/_actions/drain", wrapper.DrainNode)
 }
 
 type ErrorJSONResponse ErrorBody
@@ -6068,6 +7137,881 @@ func (response SetDefaultRuntime409JSONResponse) VisitSetDefaultRuntimeResponse(
 	return err
 }
 
+type ListTargetsRequestObject struct {
+	Params ListTargetsParams
+}
+
+type ListTargetsResponseObject interface {
+	VisitListTargetsResponse(w http.ResponseWriter) error
+}
+
+type ListTargets200JSONResponse struct {
+	Items []Target `json:"items"`
+}
+
+func (response ListTargets200JSONResponse) VisitListTargetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTargets401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListTargets401JSONResponse) VisitListTargetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTargets403JSONResponse ErrorBody
+
+func (response ListTargets403JSONResponse) VisitListTargetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTargets404JSONResponse ErrorBody
+
+func (response ListTargets404JSONResponse) VisitListTargetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTargetRequestObject struct {
+	Params CreateTargetParams
+	Body   *CreateTargetJSONRequestBody
+}
+
+type CreateTargetResponseObject interface {
+	VisitCreateTargetResponse(w http.ResponseWriter) error
+}
+
+type CreateTarget201JSONResponse Target
+
+func (response CreateTarget201JSONResponse) VisitCreateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTarget400JSONResponse struct{ ErrorJSONResponse }
+
+func (response CreateTarget400JSONResponse) VisitCreateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTarget401JSONResponse ErrorBody
+
+func (response CreateTarget401JSONResponse) VisitCreateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTarget403JSONResponse ErrorBody
+
+func (response CreateTarget403JSONResponse) VisitCreateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTarget404JSONResponse ErrorBody
+
+func (response CreateTarget404JSONResponse) VisitCreateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTarget409JSONResponse ErrorBody
+
+func (response CreateTarget409JSONResponse) VisitCreateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTargetRequestObject struct {
+	Target string `json:"target"`
+	Params DeleteTargetParams
+}
+
+type DeleteTargetResponseObject interface {
+	VisitDeleteTargetResponse(w http.ResponseWriter) error
+}
+
+type DeleteTarget204Response struct {
+}
+
+func (response DeleteTarget204Response) VisitDeleteTargetResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteTarget401JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeleteTarget401JSONResponse) VisitDeleteTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTarget403JSONResponse ErrorBody
+
+func (response DeleteTarget403JSONResponse) VisitDeleteTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTarget404JSONResponse ErrorBody
+
+func (response DeleteTarget404JSONResponse) VisitDeleteTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTarget409JSONResponse ErrorBody
+
+func (response DeleteTarget409JSONResponse) VisitDeleteTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTargetRequestObject struct {
+	Target string `json:"target"`
+	Params GetTargetParams
+}
+
+type GetTargetResponseObject interface {
+	VisitGetTargetResponse(w http.ResponseWriter) error
+}
+
+type GetTarget200JSONResponse Target
+
+func (response GetTarget200JSONResponse) VisitGetTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTarget401JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetTarget401JSONResponse) VisitGetTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTarget403JSONResponse ErrorBody
+
+func (response GetTarget403JSONResponse) VisitGetTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTarget404JSONResponse ErrorBody
+
+func (response GetTarget404JSONResponse) VisitGetTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTargetRequestObject struct {
+	Target string `json:"target"`
+	Params UpdateTargetParams
+	Body   *UpdateTargetJSONRequestBody
+}
+
+type UpdateTargetResponseObject interface {
+	VisitUpdateTargetResponse(w http.ResponseWriter) error
+}
+
+type UpdateTarget200JSONResponse Target
+
+func (response UpdateTarget200JSONResponse) VisitUpdateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTarget400JSONResponse struct{ ErrorJSONResponse }
+
+func (response UpdateTarget400JSONResponse) VisitUpdateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTarget401JSONResponse ErrorBody
+
+func (response UpdateTarget401JSONResponse) VisitUpdateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTarget403JSONResponse ErrorBody
+
+func (response UpdateTarget403JSONResponse) VisitUpdateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTarget404JSONResponse ErrorBody
+
+func (response UpdateTarget404JSONResponse) VisitUpdateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTarget409JSONResponse ErrorBody
+
+func (response UpdateTarget409JSONResponse) VisitUpdateTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTargetNodesRequestObject struct {
+	Target string `json:"target"`
+	Params ListTargetNodesParams
+}
+
+type ListTargetNodesResponseObject interface {
+	VisitListTargetNodesResponse(w http.ResponseWriter) error
+}
+
+type ListTargetNodes200JSONResponse struct {
+	Items []Node `json:"items"`
+}
+
+func (response ListTargetNodes200JSONResponse) VisitListTargetNodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTargetNodes401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListTargetNodes401JSONResponse) VisitListTargetNodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTargetNodes403JSONResponse ErrorBody
+
+func (response ListTargetNodes403JSONResponse) VisitListTargetNodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTargetNodes404JSONResponse ErrorBody
+
+func (response ListTargetNodes404JSONResponse) VisitListTargetNodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTargetNodeRequestObject struct {
+	Target string `json:"target"`
+	Node   string `json:"node"`
+	Params DeleteTargetNodeParams
+}
+
+type DeleteTargetNodeResponseObject interface {
+	VisitDeleteTargetNodeResponse(w http.ResponseWriter) error
+}
+
+type DeleteTargetNode204Response struct {
+}
+
+func (response DeleteTargetNode204Response) VisitDeleteTargetNodeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteTargetNode401JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeleteTargetNode401JSONResponse) VisitDeleteTargetNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTargetNode403JSONResponse ErrorBody
+
+func (response DeleteTargetNode403JSONResponse) VisitDeleteTargetNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTargetNode404JSONResponse ErrorBody
+
+func (response DeleteTargetNode404JSONResponse) VisitDeleteTargetNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CordonNodeRequestObject struct {
+	Target string `json:"target"`
+	Node   string `json:"node"`
+	Params CordonNodeParams
+}
+
+type CordonNodeResponseObject interface {
+	VisitCordonNodeResponse(w http.ResponseWriter) error
+}
+
+type CordonNode200JSONResponse Node
+
+func (response CordonNode200JSONResponse) VisitCordonNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CordonNode401JSONResponse struct{ ErrorJSONResponse }
+
+func (response CordonNode401JSONResponse) VisitCordonNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CordonNode403JSONResponse ErrorBody
+
+func (response CordonNode403JSONResponse) VisitCordonNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CordonNode404JSONResponse ErrorBody
+
+func (response CordonNode404JSONResponse) VisitCordonNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DrainNodeRequestObject struct {
+	Target string `json:"target"`
+	Node   string `json:"node"`
+	Params DrainNodeParams
+}
+
+type DrainNodeResponseObject interface {
+	VisitDrainNodeResponse(w http.ResponseWriter) error
+}
+
+type DrainNode200JSONResponse Node
+
+func (response DrainNode200JSONResponse) VisitDrainNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DrainNode401JSONResponse struct{ ErrorJSONResponse }
+
+func (response DrainNode401JSONResponse) VisitDrainNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DrainNode403JSONResponse ErrorBody
+
+func (response DrainNode403JSONResponse) VisitDrainNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DrainNode404JSONResponse ErrorBody
+
+func (response DrainNode404JSONResponse) VisitDrainNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UncordonNodeRequestObject struct {
+	Target string `json:"target"`
+	Node   string `json:"node"`
+	Params UncordonNodeParams
+}
+
+type UncordonNodeResponseObject interface {
+	VisitUncordonNodeResponse(w http.ResponseWriter) error
+}
+
+type UncordonNode200JSONResponse Node
+
+func (response UncordonNode200JSONResponse) VisitUncordonNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UncordonNode401JSONResponse struct{ ErrorJSONResponse }
+
+func (response UncordonNode401JSONResponse) VisitUncordonNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UncordonNode403JSONResponse ErrorBody
+
+func (response UncordonNode403JSONResponse) VisitUncordonNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UncordonNode404JSONResponse ErrorBody
+
+func (response UncordonNode404JSONResponse) VisitUncordonNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistrationTokenRequestObject struct {
+	Target string `json:"target"`
+	Params CreateRegistrationTokenParams
+}
+
+type CreateRegistrationTokenResponseObject interface {
+	VisitCreateRegistrationTokenResponse(w http.ResponseWriter) error
+}
+
+type CreateRegistrationToken201JSONResponse RegistrationToken
+
+func (response CreateRegistrationToken201JSONResponse) VisitCreateRegistrationTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistrationToken401JSONResponse struct{ ErrorJSONResponse }
+
+func (response CreateRegistrationToken401JSONResponse) VisitCreateRegistrationTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistrationToken403JSONResponse ErrorBody
+
+func (response CreateRegistrationToken403JSONResponse) VisitCreateRegistrationTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistrationToken404JSONResponse ErrorBody
+
+func (response CreateRegistrationToken404JSONResponse) VisitCreateRegistrationTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistrationToken503JSONResponse ErrorBody
+
+func (response CreateRegistrationToken503JSONResponse) VisitCreateRegistrationTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTargetVisibilityRequestObject struct {
+	Target string `json:"target"`
+	Params SetTargetVisibilityParams
+	Body   *SetTargetVisibilityJSONRequestBody
+}
+
+type SetTargetVisibilityResponseObject interface {
+	VisitSetTargetVisibilityResponse(w http.ResponseWriter) error
+}
+
+type SetTargetVisibility200JSONResponse Target
+
+func (response SetTargetVisibility200JSONResponse) VisitSetTargetVisibilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTargetVisibility400JSONResponse struct{ ErrorJSONResponse }
+
+func (response SetTargetVisibility400JSONResponse) VisitSetTargetVisibilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTargetVisibility401JSONResponse ErrorBody
+
+func (response SetTargetVisibility401JSONResponse) VisitSetTargetVisibilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTargetVisibility403JSONResponse ErrorBody
+
+func (response SetTargetVisibility403JSONResponse) VisitSetTargetVisibilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTargetVisibility404JSONResponse ErrorBody
+
+func (response SetTargetVisibility404JSONResponse) VisitSetTargetVisibilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTenantsRequestObject struct {
 	Params ListTenantsParams
 }
@@ -7417,6 +9361,42 @@ type StrictServerInterface interface {
 	// SetDefaultRuntime 设为默认版本
 	// (POST /runtimes/{runtime_version}/_actions/set-default)
 	SetDefaultRuntime(ctx context.Context, request SetDefaultRuntimeRequestObject) (SetDefaultRuntimeResponseObject, error)
+	// ListTargets 机器列表
+	// (GET /targets)
+	ListTargets(ctx context.Context, request ListTargetsRequestObject) (ListTargetsResponseObject, error)
+	// CreateTarget 接入机器
+	// (POST /targets)
+	CreateTarget(ctx context.Context, request CreateTargetRequestObject) (CreateTargetResponseObject, error)
+	// DeleteTarget 删除机器
+	// (DELETE /targets/{target})
+	DeleteTarget(ctx context.Context, request DeleteTargetRequestObject) (DeleteTargetResponseObject, error)
+	// GetTarget 机器详情
+	// (GET /targets/{target})
+	GetTarget(ctx context.Context, request GetTargetRequestObject) (GetTargetResponseObject, error)
+	// UpdateTarget 修改机器
+	// (PATCH /targets/{target})
+	UpdateTarget(ctx context.Context, request UpdateTargetRequestObject) (UpdateTargetResponseObject, error)
+	// ListTargetNodes 节点列表
+	// (GET /targets/{target}/nodes)
+	ListTargetNodes(ctx context.Context, request ListTargetNodesRequestObject) (ListTargetNodesResponseObject, error)
+	// DeleteTargetNode 移除节点
+	// (DELETE /targets/{target}/nodes/{node})
+	DeleteTargetNode(ctx context.Context, request DeleteTargetNodeRequestObject) (DeleteTargetNodeResponseObject, error)
+	// CordonNode 封锁节点
+	// (POST /targets/{target}/nodes/{node}/_actions/cordon)
+	CordonNode(ctx context.Context, request CordonNodeRequestObject) (CordonNodeResponseObject, error)
+	// DrainNode 排空节点
+	// (POST /targets/{target}/nodes/{node}/_actions/drain)
+	DrainNode(ctx context.Context, request DrainNodeRequestObject) (DrainNodeResponseObject, error)
+	// UncordonNode 解除封锁
+	// (POST /targets/{target}/nodes/{node}/_actions/uncordon)
+	UncordonNode(ctx context.Context, request UncordonNodeRequestObject) (UncordonNodeResponseObject, error)
+	// CreateRegistrationToken 生成注册令牌与安装命令
+	// (POST /targets/{target}/registration-tokens)
+	CreateRegistrationToken(ctx context.Context, request CreateRegistrationTokenRequestObject) (CreateRegistrationTokenResponseObject, error)
+	// SetTargetVisibility 设置可见范围
+	// (PUT /targets/{target}/visibility)
+	SetTargetVisibility(ctx context.Context, request SetTargetVisibilityRequestObject) (SetTargetVisibilityResponseObject, error)
 	// ListTenants 租户列表
 	// (GET /tenants)
 	ListTenants(ctx context.Context, request ListTenantsRequestObject) (ListTenantsResponseObject, error)
@@ -8727,6 +10707,353 @@ func (sh *strictHandler) SetDefaultRuntime(ctx *gin.Context, runtimeVersion stri
 	}
 }
 
+// ListTargets operation middleware
+func (sh *strictHandler) ListTargets(ctx *gin.Context, params ListTargetsParams) {
+	var request ListTargetsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTargets(ctx, request.(ListTargetsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTargets")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListTargetsResponseObject); ok {
+		if err := validResponse.VisitListTargetsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateTarget operation middleware
+func (sh *strictHandler) CreateTarget(ctx *gin.Context, params CreateTargetParams) {
+	var request CreateTargetRequestObject
+
+	request.Params = params
+
+	var body CreateTargetJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateTarget(ctx, request.(CreateTargetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateTarget")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateTargetResponseObject); ok {
+		if err := validResponse.VisitCreateTargetResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteTarget operation middleware
+func (sh *strictHandler) DeleteTarget(ctx *gin.Context, target string, params DeleteTargetParams) {
+	var request DeleteTargetRequestObject
+
+	request.Target = target
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteTarget(ctx, request.(DeleteTargetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteTarget")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteTargetResponseObject); ok {
+		if err := validResponse.VisitDeleteTargetResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTarget operation middleware
+func (sh *strictHandler) GetTarget(ctx *gin.Context, target string, params GetTargetParams) {
+	var request GetTargetRequestObject
+
+	request.Target = target
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTarget(ctx, request.(GetTargetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTarget")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetTargetResponseObject); ok {
+		if err := validResponse.VisitGetTargetResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateTarget operation middleware
+func (sh *strictHandler) UpdateTarget(ctx *gin.Context, target string, params UpdateTargetParams) {
+	var request UpdateTargetRequestObject
+
+	request.Target = target
+	request.Params = params
+
+	var body UpdateTargetJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateTarget(ctx, request.(UpdateTargetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateTarget")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateTargetResponseObject); ok {
+		if err := validResponse.VisitUpdateTargetResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTargetNodes operation middleware
+func (sh *strictHandler) ListTargetNodes(ctx *gin.Context, target string, params ListTargetNodesParams) {
+	var request ListTargetNodesRequestObject
+
+	request.Target = target
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTargetNodes(ctx, request.(ListTargetNodesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTargetNodes")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListTargetNodesResponseObject); ok {
+		if err := validResponse.VisitListTargetNodesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteTargetNode operation middleware
+func (sh *strictHandler) DeleteTargetNode(ctx *gin.Context, target string, node string, params DeleteTargetNodeParams) {
+	var request DeleteTargetNodeRequestObject
+
+	request.Target = target
+	request.Node = node
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteTargetNode(ctx, request.(DeleteTargetNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteTargetNode")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteTargetNodeResponseObject); ok {
+		if err := validResponse.VisitDeleteTargetNodeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CordonNode operation middleware
+func (sh *strictHandler) CordonNode(ctx *gin.Context, target string, node string, params CordonNodeParams) {
+	var request CordonNodeRequestObject
+
+	request.Target = target
+	request.Node = node
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CordonNode(ctx, request.(CordonNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CordonNode")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CordonNodeResponseObject); ok {
+		if err := validResponse.VisitCordonNodeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DrainNode operation middleware
+func (sh *strictHandler) DrainNode(ctx *gin.Context, target string, node string, params DrainNodeParams) {
+	var request DrainNodeRequestObject
+
+	request.Target = target
+	request.Node = node
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DrainNode(ctx, request.(DrainNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DrainNode")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DrainNodeResponseObject); ok {
+		if err := validResponse.VisitDrainNodeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UncordonNode operation middleware
+func (sh *strictHandler) UncordonNode(ctx *gin.Context, target string, node string, params UncordonNodeParams) {
+	var request UncordonNodeRequestObject
+
+	request.Target = target
+	request.Node = node
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UncordonNode(ctx, request.(UncordonNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UncordonNode")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UncordonNodeResponseObject); ok {
+		if err := validResponse.VisitUncordonNodeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateRegistrationToken operation middleware
+func (sh *strictHandler) CreateRegistrationToken(ctx *gin.Context, target string, params CreateRegistrationTokenParams) {
+	var request CreateRegistrationTokenRequestObject
+
+	request.Target = target
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateRegistrationToken(ctx, request.(CreateRegistrationTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRegistrationToken")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateRegistrationTokenResponseObject); ok {
+		if err := validResponse.VisitCreateRegistrationTokenResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetTargetVisibility operation middleware
+func (sh *strictHandler) SetTargetVisibility(ctx *gin.Context, target string, params SetTargetVisibilityParams) {
+	var request SetTargetVisibilityRequestObject
+
+	request.Target = target
+	request.Params = params
+
+	var body SetTargetVisibilityJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.SetTargetVisibility(ctx, request.(SetTargetVisibilityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetTargetVisibility")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(SetTargetVisibilityResponseObject); ok {
+		if err := validResponse.VisitSetTargetVisibilityResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListTenants operation middleware
 func (sh *strictHandler) ListTenants(ctx *gin.Context, params ListTenantsParams) {
 	var request ListTenantsRequestObject
@@ -9212,208 +11539,248 @@ func (sh *strictHandler) TestTenantSSO(ctx *gin.Context, tenant TenantPath) {
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"h4HtJ3YWDKsJv6VdbsNdMgMbyVD//P8BAA==",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

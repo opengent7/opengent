@@ -38,13 +38,15 @@ const (
 	AgentVersion   Kind = "agv"
 	RuntimeVersion Kind = "rtv"
 	SSOProvider    Kind = "sso"
+	// RegistrationToken 是节点注册令牌。
+	RegistrationToken Kind = "rgt"
 )
 
 var prefixes = map[Kind]bool{
 	Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
 	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
-	AgentVersion: true, RuntimeVersion: true, SSOProvider: true,
+	AgentVersion: true, RuntimeVersion: true, SSOProvider: true, RegistrationToken: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

@@ -1,0 +1,493 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// NodeTokenPrefix 是节点注册令牌的前缀。
+const NodeTokenPrefix = "ogn_"
+
+// InstallInfo 是生成节点安装命令所需的平台信息；CAFingerprint 为空表示节点接入未启用。
+type InstallInfo struct {
+	PublicURL       string
+	EnrollAddr      string
+	HubAddr         string
+	ServerName      string
+	CAFingerprint   string
+	RegistrationTTL time.Duration
+}
+
+// TargetService 管理执行目标（机器）与节点（需求文档 §6.8.7、§8；M1a 任务 B2）。
+type TargetService struct {
+	store   Store
+	audit   *audit.Recorder
+	clock   clock.Clock
+	install InstallInfo
+}
+
+// NewTargetService 创建 TargetService。
+func NewTargetService(s Store, rec *audit.Recorder, c clock.Clock, install InstallInfo) *TargetService {
+	if install.RegistrationTTL <= 0 {
+		install.RegistrationTTL = 24 * time.Hour
+	}
+	return &TargetService{store: s, audit: rec, clock: c, install: install}
+}
+
+// NodeInfo 是节点及其按心跳计算的状态。
+type NodeInfo struct {
+	sqlc.TargetNode
+	Status string
+}
+
+// TargetView 是目标、可见范围、节点与汇总状态。
+type TargetView struct {
+	sqlc.ExecutionTarget
+	ProjectIDs []string
+	Nodes      []NodeInfo
+	Status     string
+}
+
+func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget) (*TargetView, error) {
+	v := &TargetView{ExecutionTarget: t, ProjectIDs: []string{}}
+	nodes, err := q.ListTargetNodes(ctx, sqlc.ListTargetNodesParams{TenantID: t.TenantID, TargetID: t.ID})
+	if err != nil {
+		return nil, err
+	}
+	s.fillNodes(v, nodes)
+	if t.Visibility == "projects" {
+		if v.ProjectIDs, err = q.ListTargetAssignments(ctx, sqlc.ListTargetAssignmentsParams{TenantID: t.TenantID, TargetID: t.ID}); err != nil {
+			return nil, err
+		}
+	}
+	return v, nil
+}
+
+func (s *TargetService) fillNodes(v *TargetView, nodes []sqlc.TargetNode) {
+	now := s.clock.Now()
+	views := make([]domain.NodeView, 0, len(nodes))
+	v.Nodes = make([]NodeInfo, 0, len(nodes))
+	for _, n := range nodes {
+		st := domain.NodeStatus(timePtr(n.LastHeartbeatAt), now)
+		v.Nodes = append(v.Nodes, NodeInfo{TargetNode: n, Status: st})
+		views = append(views, domain.NodeView{Status: st, Cordoned: n.Cordoned})
+	}
+	v.Status = domain.TargetStatus(views)
+}
+
+// List 返回调用者可见的机器：租户管理员看到全部；其他成员只看到所属项目可用的机器。
+// projectID 非空时只返回该项目可用的机器（调用者须能看到该项目）。
+func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetView, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
+		return nil, err
+	}
+	var out []*TargetView
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		var targets []sqlc.ExecutionTarget
+		switch {
+		case projectID != "":
+			if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
+				return err
+			}
+			targets, err = q.ListTargetsForProjects(ctx, sqlc.ListTargetsForProjectsParams{TenantID: sc.TenantID, ProjectIds: []string{projectID}})
+		case authz.CanTenant(p, authz.TargetListAll) == nil:
+			targets, err = q.ListTargets(ctx, sc.TenantID)
+		default:
+			rows, lerr := q.ListProjectsForMemberPage(ctx, sqlc.ListProjectsForMemberPageParams{
+				TenantID: sc.TenantID, UserID: p.UserID, PageLimit: 1000,
+			})
+			if lerr != nil {
+				return lerr
+			}
+			if len(rows) == 0 {
+				return nil
+			}
+			ids := make([]string, 0, len(rows))
+			for _, r := range rows {
+				ids = append(ids, r.ID)
+			}
+			targets, err = q.ListTargetsForProjects(ctx, sqlc.ListTargetsForProjectsParams{TenantID: sc.TenantID, ProjectIds: ids})
+		}
+		if err != nil {
+			return err
+		}
+		out = make([]*TargetView, 0, len(targets))
+		for _, t := range targets {
+			v, err := s.view(ctx, q, t)
+			if err != nil {
+				return err
+			}
+			out = append(out, v)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list targets in %s: %w", sc.TenantID, err)
+	}
+	return out, nil
+}
+
+// projectVisible 校验调用者能看到项目，否则返回 NOT_FOUND。
+func projectVisible(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, p authz.Principal) error {
+	if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID}); errors.Is(err, pgx.ErrNoRows) {
+		return errs.NotFound("project")
+	} else if err != nil {
+		return err
+	}
+	role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: tenantID, ProjectID: projectID, UserID: p.UserID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	return authz.CanProject(p, role, authz.ProjectRead)
+}
+
+// Get 返回机器详情。普通成员只能看到所属项目可用的机器，否则 NOT_FOUND。
+func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, error) {
+	views, err := s.List(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range views {
+		if v.ID == targetID {
+			return v, nil
+		}
+	}
+	return nil, errs.NotFound("target")
+}
+
+// CreateTargetInput 是接入机器的参数。
+type CreateTargetInput struct {
+	Name            string
+	Type            string
+	MinSandboxLevel string
+	Labels          map[string]string
+}
+
+// Create 新建执行目标（租户管理员），默认租户共享。
+func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*TargetView, error) {
+	if err := domain.ValidateTargetType(in.Type); err != nil {
+		return nil, invalidArgument("type", err)
+	}
+	if in.MinSandboxLevel == "" {
+		in.MinSandboxLevel = "standard"
+	}
+	if err := domain.ValidateSandboxLevel(in.MinSandboxLevel); err != nil {
+		return nil, invalidArgument("min_sandbox_level", err)
+	}
+	name, err := domain.NormalizeName(in.Name)
+	if err != nil {
+		return nil, invalidArgument("name", err)
+	}
+	labels, err := labelsJSON(in.Labels)
+	if err != nil {
+		return nil, err
+	}
+	var out *TargetView
+	err = s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		t, err := q.CreateTarget(ctx, sqlc.CreateTargetParams{
+			ID: ids.New(ids.Target), TenantID: sc.tenantID, Name: name, Type: in.Type,
+			MinSandboxLevel: in.MinSandboxLevel, Labels: labels, CreatedBy: text(sc.userID),
+		})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "a target with this name already exists").WithDetails(map[string]any{"field": "name"})
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "createTarget", ResourceType: "target", ResourceID: t.ID, Params: map[string]any{"name": name, "type": in.Type},
+		}); err != nil {
+			return err
+		}
+		out, err = s.view(ctx, q, t)
+		return err
+	})
+	return out, err
+}
+
+// TargetUpdate 是机器的可修改字段；nil 表示不修改。
+type TargetUpdate struct {
+	Name            *string
+	MinSandboxLevel *string
+	Labels          map[string]string
+}
+
+// Update 修改机器（租户管理员）。
+func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUpdate) (*TargetView, error) {
+	arg := sqlc.UpdateTargetParams{ID: targetID}
+	changed := map[string]any{}
+	if in.Name != nil {
+		name, err := domain.NormalizeName(*in.Name)
+		if err != nil {
+			return nil, invalidArgument("name", err)
+		}
+		arg.Name, changed["name"] = text(name), name
+	}
+	if in.MinSandboxLevel != nil {
+		if err := domain.ValidateSandboxLevel(*in.MinSandboxLevel); err != nil {
+			return nil, invalidArgument("min_sandbox_level", err)
+		}
+		arg.MinSandboxLevel, changed["min_sandbox_level"] = text(*in.MinSandboxLevel), *in.MinSandboxLevel
+	}
+	if in.Labels != nil {
+		labels, err := labelsJSON(in.Labels)
+		if err != nil {
+			return nil, err
+		}
+		arg.Labels, changed["labels"] = labels, in.Labels
+	}
+	var out *TargetView
+	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		arg.TenantID = sc.tenantID
+		t, err := q.UpdateTarget(ctx, arg)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("target")
+		}
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "a target with this name already exists").WithDetails(map[string]any{"field": "name"})
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{Action: "updateTarget", ResourceType: "target", ResourceID: t.ID, Params: changed}); err != nil {
+			return err
+		}
+		out, err = s.view(ctx, q, t)
+		return err
+	})
+	return out, err
+}
+
+// SetVisibility 设置可见范围（租户管理员）。收回项目的使用权后，该项目在这台机器上已有的实例继续运行，
+// 只是不能再新建（需求文档 §6.8.7），因此这里只改分配，不触碰实例。
+func (s *TargetService) SetVisibility(ctx context.Context, targetID, mode string, projectIDs []string) (*TargetView, error) {
+	projectIDs = dedupe(projectIDs)
+	if err := domain.ValidateVisibility(mode, projectIDs); err != nil {
+		return nil, invalidArgument("mode", err)
+	}
+	var out *TargetView
+	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.tenantID, ID: targetID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("target")
+		}
+		if err != nil {
+			return err
+		}
+		if mode == "projects" {
+			n, err := q.CountProjectsByIDs(ctx, sqlc.CountProjectsByIDsParams{TenantID: sc.tenantID, Ids: projectIDs})
+			if err != nil {
+				return err
+			}
+			if n != int64(len(projectIDs)) {
+				return errs.NotFound("project")
+			}
+		}
+		if err := q.SetTargetVisibility(ctx, sqlc.SetTargetVisibilityParams{TenantID: sc.tenantID, ID: t.ID, Visibility: mode}); err != nil {
+			return err
+		}
+		if err := q.DeleteTargetAssignments(ctx, sqlc.DeleteTargetAssignmentsParams{TenantID: sc.tenantID, TargetID: t.ID}); err != nil {
+			return err
+		}
+		if mode == "projects" {
+			for _, pid := range projectIDs {
+				if err := q.AddTargetAssignment(ctx, sqlc.AddTargetAssignmentParams{TargetID: t.ID, ProjectID: pid, TenantID: sc.tenantID}); err != nil {
+					return err
+				}
+			}
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "setTargetVisibility", ResourceType: "target", ResourceID: t.ID,
+			Params: map[string]any{"mode": mode, "project_ids": projectIDs},
+		}); err != nil {
+			return err
+		}
+		t.Visibility = mode
+		out, err = s.view(ctx, q, t)
+		return err
+	})
+	return out, err
+}
+
+// Delete 删除机器（租户管理员）；仍有节点时拒绝，先移除节点。
+// TODO(B5): 机器上仍有实例时拒绝删除。
+func (s *TargetService) Delete(ctx context.Context, targetID string) error {
+	return s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		n, err := q.CountTargetNodes(ctx, sqlc.CountTargetNodesParams{TenantID: sc.tenantID, TargetID: targetID})
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return errs.Wrap(errs.CodeInvalidState, domain.ErrTargetHasNodes.Error(), domain.ErrTargetHasNodes)
+		}
+		rows, err := q.DeleteTarget(ctx, sqlc.DeleteTargetParams{TenantID: sc.tenantID, ID: targetID})
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return errs.NotFound("target")
+		}
+		return s.audit.Record(ctx, q, audit.Entry{Action: "deleteTarget", ResourceType: "target", ResourceID: targetID})
+	})
+}
+
+// RegistrationToken 是新建的注册令牌与安装命令。Token 只在此返回一次。
+type RegistrationToken struct {
+	Token          string
+	ExpiresAt      time.Time
+	InstallCommand string
+}
+
+// CreateRegistrationToken 为机器生成一次性注册令牌（默认 24 小时有效）与安装命令（租户管理员）。
+func (s *TargetService) CreateRegistrationToken(ctx context.Context, targetID string) (*RegistrationToken, error) {
+	if s.install.CAFingerprint == "" {
+		return nil, errs.New(errs.CodeUnavailable, "node enrollment is not configured on this platform")
+	}
+	var out *RegistrationToken
+	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.tenantID, ID: targetID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("target")
+		}
+		if err != nil {
+			return err
+		}
+		token, hash, err := auth.NewOpaqueToken(NodeTokenPrefix)
+		if err != nil {
+			return err
+		}
+		exp := s.clock.Now().Add(s.install.RegistrationTTL)
+		rec, err := q.CreateRegistrationToken(ctx, sqlc.CreateRegistrationTokenParams{
+			ID: ids.New(ids.RegistrationToken), TenantID: sc.tenantID, TargetID: t.ID, TokenHash: hash,
+			ExpiresAt: ts(exp), CreatedBy: text(sc.userID),
+		})
+		if err != nil {
+			return err
+		}
+		out = &RegistrationToken{Token: token, ExpiresAt: exp, InstallCommand: s.installCommand(t.Type, token)}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "createRegistrationToken", ResourceType: "target", ResourceID: t.ID,
+			Params: map[string]any{"token_id": rec.ID, "expires_at": exp},
+		})
+	})
+	return out, err
+}
+
+// installCommand 生成节点安装命令（需求文档 §8.4.1）。安装脚本随 Node Agent 发布（M1a 任务 B3）。
+func (s *TargetService) installCommand(targetType, token string) string {
+	i := s.install
+	return fmt.Sprintf("curl -fsSL %s/install/node.sh | sudo bash -s -- --mode %s --enroll %s --hub %s --server-name %s --ca-fingerprint %s --token %s",
+		i.PublicURL, targetType, i.EnrollAddr, i.HubAddr, i.ServerName, i.CAFingerprint, token)
+}
+
+// ListNodes 返回机器的节点。
+func (s *TargetService) ListNodes(ctx context.Context, targetID string) ([]NodeInfo, error) {
+	v, err := s.Get(ctx, targetID)
+	if err != nil {
+		return nil, err
+	}
+	return v.Nodes, nil
+}
+
+// SetNodeScheduling 执行 cordon / uncordon / drain（租户管理员）。封锁后不再调度新实例；排空同时封锁，
+// 并在实例生命周期就绪后（B5）把运行中实例休眠（不迁移，需求文档 §8.7）。
+func (s *TargetService) SetNodeScheduling(ctx context.Context, targetID, nodeID, op string) (*NodeInfo, error) {
+	var cordoned, draining bool
+	switch op {
+	case "cordon":
+		cordoned = true
+	case "uncordon":
+	case "drain":
+		cordoned, draining = true, true
+	default:
+		return nil, invalidArgument("op", errors.New("unknown node operation"))
+	}
+	var out *NodeInfo
+	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		n, err := q.SetNodeScheduling(ctx, sqlc.SetNodeSchedulingParams{
+			TenantID: sc.tenantID, TargetID: targetID, ID: nodeID, Cordoned: cordoned, Draining: draining,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("node")
+		}
+		if err != nil {
+			return err
+		}
+		out = &NodeInfo{TargetNode: n, Status: domain.NodeStatus(timePtr(n.LastHeartbeatAt), s.clock.Now())}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: op + "Node", ResourceType: "node", ResourceID: nodeID, Params: map[string]any{"target_id": targetID},
+		})
+	})
+	return out, err
+}
+
+// DeleteNode 移除节点（租户管理员）。移除后该节点的证书不能再连上隧道（Hub 在连接时查不到节点即拒绝）。
+func (s *TargetService) DeleteNode(ctx context.Context, targetID, nodeID string) error {
+	return s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		n, err := q.DeleteTargetNode(ctx, sqlc.DeleteTargetNodeParams{TenantID: sc.tenantID, TargetID: targetID, ID: nodeID})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errs.NotFound("node")
+		}
+		return s.audit.Record(ctx, q, audit.Entry{Action: "deleteNode", ResourceType: "node", ResourceID: nodeID, Params: map[string]any{"target_id": targetID}})
+	})
+}
+
+type tenantScope struct {
+	tenantID string
+	userID   string
+}
+
+// manage 校验 TargetManage 后在租户作用域的事务中执行 fn。
+func (s *TargetService) manage(ctx context.Context, fn func(q *sqlc.Queries, sc tenantScope) error) error {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	if err := authz.CanTenant(p, authz.TargetManage); err != nil {
+		return err
+	}
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		return fn(q, tenantScope{tenantID: sc.TenantID, userID: p.UserID})
+	}); err != nil {
+		return fmt.Errorf("target: %w", err)
+	}
+	return nil
+}
+
+func labelsJSON(labels map[string]string) ([]byte, error) {
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	if len(labels) > 50 {
+		return nil, invalidArgument("labels", errors.New("at most 50 labels"))
+	}
+	for k, v := range labels {
+		if k == "" || len(k) > 63 || len(v) > 255 || strings.ContainsAny(k, " \t\n") {
+			return nil, invalidArgument("labels", fmt.Errorf("invalid label %q", k))
+		}
+	}
+	return json.Marshal(labels)
+}

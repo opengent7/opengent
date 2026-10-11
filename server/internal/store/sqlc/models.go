@@ -69,6 +69,20 @@ type AuthSession struct {
 	FamilyID         string
 }
 
+type ExecutionTarget struct {
+	ID              string
+	TenantID        string
+	Name            string
+	Type            string
+	Visibility      string
+	MinSandboxLevel string
+	Labels          []byte
+	Config          []byte
+	CreatedBy       pgtype.Text
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type Membership struct {
 	TenantID     string
 	UserID       string
@@ -137,6 +151,18 @@ type ProjectMember struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type RegistrationToken struct {
+	ID        string
+	TenantID  string
+	TargetID  string
+	TokenHash string
+	ExpiresAt pgtype.Timestamptz
+	UsedAt    pgtype.Timestamptz
+	NodeID    pgtype.Text
+	CreatedBy pgtype.Text
+	CreatedAt pgtype.Timestamptz
+}
+
 type RuntimeVersion struct {
 	ID                  string
 	Version             string
@@ -156,6 +182,37 @@ type SchemaInfo struct {
 	Key       string
 	Value     string
 	UpdatedAt pgtype.Timestamptz
+}
+
+type TargetNode struct {
+	ID               string
+	TenantID         string
+	TargetID         string
+	Hostname         string
+	AgentVersion     string
+	Os               string
+	Arch             string
+	Kernel           string
+	FormFactor       string
+	Kvm              bool
+	SandboxRuntimes  []string
+	CgroupVersion    string
+	Capacity         []byte
+	Used             []byte
+	RunningInstances int32
+	Cordoned         bool
+	Draining         bool
+	LastHeartbeatAt  pgtype.Timestamptz
+	ConnectedAt      pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type TargetProjectAssignment struct {
+	TargetID  string
+	ProjectID string
+	TenantID  string
+	CreatedAt pgtype.Timestamptz
 }
 
 type Tenant struct {

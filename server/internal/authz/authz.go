@@ -57,6 +57,10 @@ const (
 	MemberManage TenantAction = "member.manage"
 	// SSOManage 是查看与修改租户 OIDC 配置。
 	SSOManage TenantAction = "sso.manage"
+	// TargetManage 是接入、修改、删除机器，调整可见范围与节点运维（需求文档 §3.2：项目管理员不能接入机器、不能改变分配）。
+	TargetManage TenantAction = "target.manage"
+	// TargetListAll 表示能看到租户内全部机器；没有该权限时只能看到所属项目可用的机器。
+	TargetListAll TenantAction = "target.list_all"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -73,6 +77,8 @@ var tenantRules = map[TenantAction]map[string]bool{
 	MemberList:     {TenantAdmin: true, Member: true, Auditor: true},
 	MemberManage:   {TenantAdmin: true},
 	SSOManage:      {TenantAdmin: true},
+	TargetManage:   {TenantAdmin: true},
+	TargetListAll:  {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。
