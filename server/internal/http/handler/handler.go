@@ -71,6 +71,19 @@ type MemberService interface {
 	Accept(ctx context.Context, in service.AcceptInput) (*service.AcceptResult, error)
 }
 
+// CatalogService 是 Agent 目录与 Runtime 版本接口依赖的用例。
+type CatalogService interface {
+	ListAgents(ctx context.Context) ([]sqlc.AgentDefinition, error)
+	GetAgent(ctx context.Context, ref string) (sqlc.AgentDefinition, error)
+	UpdateAgent(ctx context.Context, ref string, in service.AgentUpdate) (sqlc.AgentDefinition, error)
+	ListAgentVersions(ctx context.Context, ref string) ([]service.AgentVersionView, error)
+	CreateAgentVersion(ctx context.Context, ref, version, compatibleRuntime string) (*service.AgentVersionView, error)
+	ChangeAgentVersion(ctx context.Context, ref, version string, in service.AgentVersionOp) (*service.AgentVersionView, error)
+	ListRuntimes(ctx context.Context) ([]sqlc.RuntimeVersion, error)
+	CreateRuntime(ctx context.Context, in service.CreateRuntimeInput) (sqlc.RuntimeVersion, error)
+	ChangeRuntime(ctx context.Context, ref, op, reason string) (sqlc.RuntimeVersion, error)
+}
+
 // API 是平台 API 的实现。
 type API struct {
 	DB       Pinger
@@ -79,6 +92,7 @@ type API struct {
 	Tenants  TenantService
 	Projects ProjectService
 	Members  MemberService
+	Catalog  CatalogService
 	// Clock 用于计算令牌剩余有效期。
 	Clock interface{ Now() time.Time }
 }

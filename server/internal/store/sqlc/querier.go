@@ -14,22 +14,28 @@ type Querier interface {
 	// 多副本同时首次启动时，只有一个副本创建超级管理员。
 	AcquireBootstrapLock(ctx context.Context) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
+	ClearDefaultRuntimeVersion(ctx context.Context) error
 	CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error)
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
+	CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (TenantInvitation, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
+	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
+	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
+	GetAgentVersion(ctx context.Context, arg GetAgentVersionParams) (AgentVersion, error)
 	// 加 FOR UPDATE，使同一令牌的并发刷新串行化。
 	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
 	GetDefaultPlan(ctx context.Context) (Plan, error)
+	GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error)
 	// 平台作用域内调用（接受邀请时还不知道租户）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error)
@@ -37,6 +43,7 @@ type Querier interface {
 	GetPlan(ctx context.Context, id string) (Plan, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
+	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
@@ -45,6 +52,8 @@ type Querier interface {
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
+	ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, error)
+	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
 	ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]TenantInvitation, error)
@@ -55,6 +64,7 @@ type Querier interface {
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]Project, error)
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]Project, error)
+	ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
 	MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
@@ -66,10 +76,14 @@ type Querier interface {
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeOtherAuthSessionFamilies(ctx context.Context, arg RevokeOtherAuthSessionFamiliesParams) error
 	RevokePendingInvitationsForEmail(ctx context.Context, arg RevokePendingInvitationsForEmailParams) error
+	SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
+	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
+	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)
 	UpdateMembership(ctx context.Context, arg UpdateMembershipParams) error
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
 	UpdateProjectMemberRole(ctx context.Context, arg UpdateProjectMemberRoleParams) (int64, error)
 	UpdateProjectStatus(ctx context.Context, arg UpdateProjectStatusParams) (Project, error)
+	UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRuntimeVersionStatusParams) (RuntimeVersion, error)
 	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)
 	UpdateTenantPlan(ctx context.Context, arg UpdateTenantPlanParams) (Tenant, error)
 	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (Tenant, error)

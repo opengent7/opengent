@@ -8,6 +8,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AgentDefinition struct {
+	ID               string
+	Key              string
+	DisplayName      string
+	T3Provider       string
+	Source           []byte
+	InstallTemplate  string
+	Executable       string
+	EnvRequirements  []string
+	AuthMethods      []string
+	EnabledByDefault bool
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentVersion struct {
+	ID                string
+	AgentID           string
+	Version           string
+	Status            string
+	Channel           pgtype.Text
+	Packages          []byte
+	CompatibleRuntime string
+	Verification      []byte
+	ReleasedAt        pgtype.Timestamptz
+	BlockedReason     string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type AuditLog struct {
 	ID           string
 	TenantID     pgtype.Text
@@ -95,6 +125,21 @@ type ProjectMember struct {
 	AddedBy   pgtype.Text
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type RuntimeVersion struct {
+	ID                  string
+	Version             string
+	ImageRef            string
+	T3Version           string
+	RuntimeAgentVersion string
+	MinClientVersion    string
+	AgentConstraints    []byte
+	Status              string
+	IsDefault           bool
+	BlockedReason       string
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
 }
 
 type SchemaInfo struct {

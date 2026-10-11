@@ -30,6 +30,10 @@ tags:
     description: 租户成员与邀请
   - name: invitations
     description: 接受邀请（公开）
+  - name: agents
+    description: Agent 目录
+  - name: runtimes
+    description: Runtime 版本
 paths:
   /healthz:
     get:
@@ -1236,6 +1240,665 @@ paths:
         "410":
           $ref: "#/components/responses/Error"
 
+  /agents:
+    get:
+      operationId: listAgents
+      tags: [agents]
+      summary: Agent 目录
+      description: 所有已登录用户可读（需求文档 §9.2）。错误码：`UNAUTHENTICATED`。
+      responses:
+        "200":
+          description: Agent 定义
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AgentDefinition"
+              example:
+                items:
+                  - id: agt_claude_code
+                    key: claude-code
+                    display_name: Claude Code
+                    t3_provider: claude
+                    executable: claude
+                    env_requirements: [ANTHROPIC_API_KEY]
+                    auth_methods: [api_key]
+                    enabled_by_default: true
+        "401":
+          $ref: "#/components/responses/Error"
+
+  /agents/{agent}:
+    parameters:
+      - name: agent
+        in: path
+        required: true
+        description: Agent 的 key（如 claude-code）或 ID
+        schema:
+          type: string
+          example: claude-code
+    get:
+      operationId: getAgent
+      tags: [agents]
+      summary: Agent 定义详情
+      description: 错误码：`NOT_FOUND`。
+      responses:
+        "200":
+          description: Agent 定义
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDefinition"
+              example:
+                id: agt_claude_code
+                key: claude-code
+                display_name: Claude Code
+                t3_provider: claude
+                executable: claude
+                env_requirements: [ANTHROPIC_API_KEY]
+                auth_methods: [api_key]
+                enabled_by_default: true
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateAgent
+      tags: [agents]
+      summary: 修改 Agent 定义
+      description: 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAgentRequest"
+            example:
+              enabled_by_default: false
+      responses:
+        "200":
+          description: 修改后的 Agent 定义
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDefinition"
+              example:
+                id: agt_claude_code
+                key: claude-code
+                display_name: Claude Code
+                t3_provider: claude
+                executable: claude
+                env_requirements: [ANTHROPIC_API_KEY]
+                auth_methods: [api_key]
+                enabled_by_default: true
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /agents/{agent}/versions:
+    parameters:
+      - name: agent
+        in: path
+        required: true
+        description: Agent 的 key（如 claude-code）或 ID
+        schema:
+          type: string
+          example: claude-code
+    get:
+      operationId: listAgentVersions
+      tags: [agents]
+      summary: Agent 版本列表
+      description: 所有已登录用户可读，按创建时间倒序。错误码：`NOT_FOUND`。
+      responses:
+        "200":
+          description: 版本
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AgentVersion"
+              example:
+                items:
+                  - id: agv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    agent_key: claude-code
+                    version: 2.1.286
+                    status: published
+                    channel: stable
+                    compatible_runtime: ">=rt-1.0.0"
+                    blocked_reason: ""
+                    created_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createAgentVersion
+      tags: [agents]
+      summary: 手动添加版本
+      description: |
+        超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
+        制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAgentVersionRequest"
+            example:
+              version: 2.1.286
+              compatible_runtime: ">=rt-1.0.0"
+      responses:
+        "201":
+          description: 已添加
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentVersion"
+              example:
+                id: agv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                agent_key: claude-code
+                version: 2.1.286
+                status: discovered
+                compatible_runtime: ">=rt-1.0.0"
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /agents/{agent}/versions/{version}:verify:
+    parameters:
+      - name: agent
+        in: path
+        required: true
+        description: Agent 的 key（如 claude-code）或 ID
+        schema:
+          type: string
+          example: claude-code
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 2.1.286
+    post:
+      operationId: verifyAgentVersion
+      tags: [agents]
+      summary: 标记为已验证
+      description: 超级管理员手动标记（需求文档 §9.4，P0）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      responses:
+        "200":
+          description: 修改后的版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentVersion"
+              example:
+                id: agv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                agent_key: claude-code
+                version: 2.1.286
+                status: verified
+                compatible_runtime: ">=rt-1.0.0"
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /agents/{agent}/versions/{version}:publish:
+    parameters:
+      - name: agent
+        in: path
+        required: true
+        description: Agent 的 key（如 claude-code）或 ID
+        schema:
+          type: string
+          example: claude-code
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 2.1.286
+    post:
+      operationId: publishAgentVersion
+      tags: [agents]
+      summary: 发布到通道
+      description: 超级管理员。已发布的版本可切换通道。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublishAgentVersionRequest"
+            example:
+              channel: stable
+      responses:
+        "200":
+          description: 修改后的版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentVersion"
+              example:
+                id: agv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                agent_key: claude-code
+                version: 2.1.286
+                status: published
+                channel: stable
+                compatible_runtime: ">=rt-1.0.0"
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /agents/{agent}/versions/{version}:deprecate:
+    parameters:
+      - name: agent
+        in: path
+        required: true
+        description: Agent 的 key（如 claude-code）或 ID
+        schema:
+          type: string
+          example: claude-code
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 2.1.286
+    post:
+      operationId: deprecateAgentVersion
+      tags: [agents]
+      summary: 弃用版本
+      description: 超级管理员。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      responses:
+        "200":
+          description: 修改后的版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentVersion"
+              example:
+                id: agv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                agent_key: claude-code
+                version: 2.1.286
+                status: deprecated
+                compatible_runtime: ">=rt-1.0.0"
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /agents/{agent}/versions/{version}:block:
+    parameters:
+      - name: agent
+        in: path
+        required: true
+        description: Agent 的 key（如 claude-code）或 ID
+        schema:
+          type: string
+          example: claude-code
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: string
+          example: 2.1.286
+    post:
+      operationId: blockAgentVersion
+      tags: [agents]
+      summary: 拉黑版本
+      description: 超级管理员，必须填写原因；拉黑对所有租户强制生效（需求文档 §9.5）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlockRequest"
+            example:
+              reason: CVE-2026-0001
+      responses:
+        "200":
+          description: 修改后的版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentVersion"
+              example:
+                id: agv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                agent_key: claude-code
+                version: 2.1.286
+                status: blocked
+                compatible_runtime: ">=rt-1.0.0"
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtimes:
+    get:
+      operationId: listRuntimes
+      tags: [runtimes]
+      summary: Runtime 版本列表
+      description: 所有已登录用户可读，按创建时间倒序。错误码：`UNAUTHENTICATED`。
+      responses:
+        "200":
+          description: Runtime 版本
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RuntimeVersion"
+              example:
+                items:
+                  - id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    version: rt-1.0.0
+                    image: ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                    t3_version: 0.0.46-nightly.20261010.2922
+                    runtime_agent_version: 0.1.0
+                    min_client_version: ""
+                    agent_constraints: {}
+                    status: published
+                    is_default: true
+                    blocked_reason: ""
+                    created_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createRuntime
+      tags: [runtimes]
+      summary: 登记 Runtime 版本
+      description: |
+        超级管理员，新版本状态为 `testing`。镜像必须固定 digest（需求文档 §9.6）。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（版本号已存在）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRuntimeRequest"
+            example:
+              version: rt-1.0.0
+              image: ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              t3_version: 0.0.46-nightly.20261010.2922
+              runtime_agent_version: 0.1.0
+              agent_constraints:
+                claude-code: ">=2.0.0"
+      responses:
+        "201":
+          description: 已登记
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeVersion"
+              example:
+                id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                version: rt-1.0.0
+                image: ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                t3_version: 0.0.46-nightly.20261010.2922
+                runtime_agent_version: 0.1.0
+                min_client_version: ""
+                agent_constraints:
+                  claude-code: ">=2.0.0"
+                status: testing
+                is_default: false
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtimes/{runtime_version}:publish:
+    parameters:
+      - name: runtime_version
+        in: path
+        required: true
+        description: Runtime 版本号（如 rt-1.0.0）或 ID
+        schema:
+          type: string
+          example: rt-1.0.0
+    post:
+      operationId: publishRuntime
+      tags: [runtimes]
+      summary: 发布 Runtime 版本
+      description: 超级管理员。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      responses:
+        "200":
+          description: 修改后的 Runtime 版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeVersion"
+              example:
+                id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                version: rt-1.0.0
+                image: ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                t3_version: 0.0.46-nightly.20261010.2922
+                runtime_agent_version: 0.1.0
+                min_client_version: ""
+                agent_constraints:
+                  claude-code: ">=2.0.0"
+                status: published
+                is_default: false
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtimes/{runtime_version}:set-default:
+    parameters:
+      - name: runtime_version
+        in: path
+        required: true
+        description: Runtime 版本号（如 rt-1.0.0）或 ID
+        schema:
+          type: string
+          example: rt-1.0.0
+    post:
+      operationId: setDefaultRuntime
+      tags: [runtimes]
+      summary: 设为默认版本
+      description: 超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      responses:
+        "200":
+          description: 修改后的 Runtime 版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeVersion"
+              example:
+                id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                version: rt-1.0.0
+                image: ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                t3_version: 0.0.46-nightly.20261010.2922
+                runtime_agent_version: 0.1.0
+                min_client_version: ""
+                agent_constraints:
+                  claude-code: ">=2.0.0"
+                status: published
+                is_default: true
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtimes/{runtime_version}:deprecate:
+    parameters:
+      - name: runtime_version
+        in: path
+        required: true
+        description: Runtime 版本号（如 rt-1.0.0）或 ID
+        schema:
+          type: string
+          example: rt-1.0.0
+    post:
+      operationId: deprecateRuntime
+      tags: [runtimes]
+      summary: 弃用 Runtime 版本
+      description: 超级管理员。默认版本不能弃用，需先把其他版本设为默认。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      responses:
+        "200":
+          description: 修改后的 Runtime 版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeVersion"
+              example:
+                id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                version: rt-1.0.0
+                image: ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                t3_version: 0.0.46-nightly.20261010.2922
+                runtime_agent_version: 0.1.0
+                min_client_version: ""
+                agent_constraints:
+                  claude-code: ">=2.0.0"
+                status: deprecated
+                is_default: false
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtimes/{runtime_version}:block:
+    parameters:
+      - name: runtime_version
+        in: path
+        required: true
+        description: Runtime 版本号（如 rt-1.0.0）或 ID
+        schema:
+          type: string
+          example: rt-1.0.0
+    post:
+      operationId: blockRuntime
+      tags: [runtimes]
+      summary: 拉黑 Runtime 版本
+      description: 超级管理员，必须填写原因；默认版本不能拉黑。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlockRequest"
+            example:
+              reason: CVE-2026-0001
+      responses:
+        "200":
+          description: 修改后的 Runtime 版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeVersion"
+              example:
+                id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                version: rt-1.0.0
+                image: ghcr.io/opengent7/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                t3_version: 0.0.46-nightly.20261010.2922
+                runtime_agent_version: 0.1.0
+                min_client_version: ""
+                agent_constraints:
+                  claude-code: ">=2.0.0"
+                status: blocked
+                is_default: false
+                blocked_reason: ""
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1895,3 +2558,154 @@ components:
           type: string
         account_created:
           type: boolean
+
+    AgentDefinition:
+      type: object
+      required: [id, key, display_name, t3_provider, executable, env_requirements, auth_methods, enabled_by_default]
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+        display_name:
+          type: string
+        t3_provider:
+          type: string
+          description: 对应的 T3 Provider（claude、codex、cursor、opencode 等）
+        executable:
+          type: string
+        env_requirements:
+          type: array
+          items:
+            type: string
+          description: 所需环境变量，例如 ANTHROPIC_API_KEY
+        auth_methods:
+          type: array
+          items:
+            type: string
+          description: 平台模式只使用 api_key（需求文档 §9.2）
+        enabled_by_default:
+          type: boolean
+
+    UpdateAgentRequest:
+      type: object
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        enabled_by_default:
+          type: boolean
+
+    AgentVersion:
+      type: object
+      required: [id, agent_key, version, status, compatible_runtime, blocked_reason, created_at]
+      properties:
+        id:
+          type: string
+        agent_key:
+          type: string
+        version:
+          type: string
+        status:
+          type: string
+          enum: [discovered, testing, verified, published, deprecated, blocked]
+        channel:
+          type: string
+          enum: [stable, beta]
+        compatible_runtime:
+          type: string
+          description: 兼容的 Runtime 版本范围，例如 ">=rt-1.0.0"
+        released_at:
+          type: string
+          format: date-time
+        blocked_reason:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    CreateAgentVersionRequest:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: string
+          maxLength: 64
+        compatible_runtime:
+          type: string
+          maxLength: 128
+
+    PublishAgentVersionRequest:
+      type: object
+      required: [channel]
+      properties:
+        channel:
+          type: string
+          enum: [stable, beta]
+
+    BlockRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    RuntimeVersion:
+      type: object
+      required: [id, version, image, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at]
+      properties:
+        id:
+          type: string
+        version:
+          type: string
+        image:
+          type: string
+          description: 固定 digest 的镜像引用
+        t3_version:
+          type: string
+        runtime_agent_version:
+          type: string
+        min_client_version:
+          type: string
+        agent_constraints:
+          type: object
+          additionalProperties:
+            type: string
+          description: 各 Agent 的兼容版本范围，键为 Agent key
+        status:
+          type: string
+          enum: [testing, published, deprecated, blocked]
+        is_default:
+          type: boolean
+        blocked_reason:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    CreateRuntimeRequest:
+      type: object
+      required: [version, image, t3_version]
+      properties:
+        version:
+          type: string
+          maxLength: 64
+        image:
+          type: string
+          maxLength: 512
+        t3_version:
+          type: string
+          maxLength: 64
+        runtime_agent_version:
+          type: string
+          maxLength: 64
+        min_client_version:
+          type: string
+          maxLength: 64
+        agent_constraints:
+          type: object
+          additionalProperties:
+            type: string

@@ -42,6 +42,54 @@ func (e AddProjectMemberRequestRole) Valid() bool {
 	}
 }
 
+// Defines values for AgentVersionChannel.
+const (
+	AgentVersionChannelBeta   AgentVersionChannel = "beta"
+	AgentVersionChannelStable AgentVersionChannel = "stable"
+)
+
+// Valid indicates whether the value is a known member of the AgentVersionChannel enum.
+func (e AgentVersionChannel) Valid() bool {
+	switch e {
+	case AgentVersionChannelBeta:
+		return true
+	case AgentVersionChannelStable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentVersionStatus.
+const (
+	AgentVersionStatusBlocked    AgentVersionStatus = "blocked"
+	AgentVersionStatusDeprecated AgentVersionStatus = "deprecated"
+	AgentVersionStatusDiscovered AgentVersionStatus = "discovered"
+	AgentVersionStatusPublished  AgentVersionStatus = "published"
+	AgentVersionStatusTesting    AgentVersionStatus = "testing"
+	AgentVersionStatusVerified   AgentVersionStatus = "verified"
+)
+
+// Valid indicates whether the value is a known member of the AgentVersionStatus enum.
+func (e AgentVersionStatus) Valid() bool {
+	switch e {
+	case AgentVersionStatusBlocked:
+		return true
+	case AgentVersionStatusDeprecated:
+		return true
+	case AgentVersionStatusDiscovered:
+		return true
+	case AgentVersionStatusPublished:
+		return true
+	case AgentVersionStatusTesting:
+		return true
+	case AgentVersionStatusVerified:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateTenantRequestDefaultLocale.
 const (
 	CreateTenantRequestDefaultLocaleEnUS CreateTenantRequestDefaultLocale = "en-US"
@@ -189,6 +237,48 @@ func (e ProjectMemberRole) Valid() bool {
 	case ProjectMemberRoleProjectAdmin:
 		return true
 	case ProjectMemberRoleProjectMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PublishAgentVersionRequestChannel.
+const (
+	PublishAgentVersionRequestChannelBeta   PublishAgentVersionRequestChannel = "beta"
+	PublishAgentVersionRequestChannelStable PublishAgentVersionRequestChannel = "stable"
+)
+
+// Valid indicates whether the value is a known member of the PublishAgentVersionRequestChannel enum.
+func (e PublishAgentVersionRequestChannel) Valid() bool {
+	switch e {
+	case PublishAgentVersionRequestChannelBeta:
+		return true
+	case PublishAgentVersionRequestChannelStable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeVersionStatus.
+const (
+	RuntimeVersionStatusBlocked    RuntimeVersionStatus = "blocked"
+	RuntimeVersionStatusDeprecated RuntimeVersionStatus = "deprecated"
+	RuntimeVersionStatusPublished  RuntimeVersionStatus = "published"
+	RuntimeVersionStatusTesting    RuntimeVersionStatus = "testing"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeVersionStatus enum.
+func (e RuntimeVersionStatus) Valid() bool {
+	switch e {
+	case RuntimeVersionStatusBlocked:
+		return true
+	case RuntimeVersionStatusDeprecated:
+		return true
+	case RuntimeVersionStatusPublished:
+		return true
+	case RuntimeVersionStatusTesting:
 		return true
 	default:
 		return false
@@ -429,10 +519,59 @@ type AddProjectMemberRequest struct {
 // AddProjectMemberRequestRole defines model for AddProjectMemberRequest.Role.
 type AddProjectMemberRequestRole string
 
+// AgentDefinition defines model for AgentDefinition.
+type AgentDefinition struct {
+	// AuthMethods 平台模式只使用 api_key（需求文档 §9.2）
+	AuthMethods      []string `json:"auth_methods"`
+	DisplayName      string   `json:"display_name"`
+	EnabledByDefault bool     `json:"enabled_by_default"`
+
+	// EnvRequirements 所需环境变量，例如 ANTHROPIC_API_KEY
+	EnvRequirements []string `json:"env_requirements"`
+	Executable      string   `json:"executable"`
+	Id              string   `json:"id"`
+	Key             string   `json:"key"`
+
+	// T3Provider 对应的 T3 Provider（claude、codex、cursor、opencode 等）
+	T3Provider string `json:"t3_provider"`
+}
+
+// AgentVersion defines model for AgentVersion.
+type AgentVersion struct {
+	AgentKey      string               `json:"agent_key"`
+	BlockedReason string               `json:"blocked_reason"`
+	Channel       *AgentVersionChannel `json:"channel,omitempty"`
+
+	// CompatibleRuntime 兼容的 Runtime 版本范围，例如 ">=rt-1.0.0"
+	CompatibleRuntime string             `json:"compatible_runtime"`
+	CreatedAt         time.Time          `json:"created_at"`
+	Id                string             `json:"id"`
+	ReleasedAt        *time.Time         `json:"released_at,omitempty"`
+	Status            AgentVersionStatus `json:"status"`
+	Version           string             `json:"version"`
+}
+
+// AgentVersionChannel defines model for AgentVersion.Channel.
+type AgentVersionChannel string
+
+// AgentVersionStatus defines model for AgentVersion.Status.
+type AgentVersionStatus string
+
+// BlockRequest defines model for BlockRequest.
+type BlockRequest struct {
+	Reason string `json:"reason"`
+}
+
 // ChangePasswordRequest defines model for ChangePasswordRequest.
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"current_password"`
 	NewPassword     string `json:"new_password"`
+}
+
+// CreateAgentVersionRequest defines model for CreateAgentVersionRequest.
+type CreateAgentVersionRequest struct {
+	CompatibleRuntime *string `json:"compatible_runtime,omitempty"`
+	Version           string  `json:"version"`
 }
 
 // CreateProjectRequest defines model for CreateProjectRequest.
@@ -442,6 +581,16 @@ type CreateProjectRequest struct {
 
 	// Slug 小写字母、数字与连字符，租户内唯一
 	Slug string `json:"slug"`
+}
+
+// CreateRuntimeRequest defines model for CreateRuntimeRequest.
+type CreateRuntimeRequest struct {
+	AgentConstraints    *map[string]string `json:"agent_constraints,omitempty"`
+	Image               string             `json:"image"`
+	MinClientVersion    *string            `json:"min_client_version,omitempty"`
+	RuntimeAgentVersion *string            `json:"runtime_agent_version,omitempty"`
+	T3Version           string             `json:"t3_version"`
+	Version             string             `json:"version"`
 }
 
 // CreateTenantRequest defines model for CreateTenantRequest.
@@ -615,6 +764,14 @@ type ProjectUpdate struct {
 	Name        *string `json:"name,omitempty"`
 }
 
+// PublishAgentVersionRequest defines model for PublishAgentVersionRequest.
+type PublishAgentVersionRequest struct {
+	Channel PublishAgentVersionRequestChannel `json:"channel"`
+}
+
+// PublishAgentVersionRequestChannel defines model for PublishAgentVersionRequest.Channel.
+type PublishAgentVersionRequestChannel string
+
 // Quotas 配额（需求文档 §6.6）。缺少的键表示不限制（或在覆盖中表示不覆盖）。
 type Quotas struct {
 	// CpuCores 运行中实例的 CPU 核数总量上限
@@ -643,6 +800,27 @@ type Quotas struct {
 type RefreshRequest struct {
 	RefreshToken *string `json:"refresh_token,omitempty"`
 }
+
+// RuntimeVersion defines model for RuntimeVersion.
+type RuntimeVersion struct {
+	// AgentConstraints 各 Agent 的兼容版本范围，键为 Agent key
+	AgentConstraints map[string]string `json:"agent_constraints"`
+	BlockedReason    string            `json:"blocked_reason"`
+	CreatedAt        time.Time         `json:"created_at"`
+	Id               string            `json:"id"`
+
+	// Image 固定 digest 的镜像引用
+	Image               string               `json:"image"`
+	IsDefault           bool                 `json:"is_default"`
+	MinClientVersion    string               `json:"min_client_version"`
+	RuntimeAgentVersion string               `json:"runtime_agent_version"`
+	Status              RuntimeVersionStatus `json:"status"`
+	T3Version           string               `json:"t3_version"`
+	Version             string               `json:"version"`
+}
+
+// RuntimeVersionStatus defines model for RuntimeVersion.Status.
+type RuntimeVersionStatus string
 
 // Session defines model for Session.
 type Session struct {
@@ -773,6 +951,12 @@ type TokenResponse struct {
 
 // TokenResponseTokenType defines model for TokenResponse.TokenType.
 type TokenResponseTokenType string
+
+// UpdateAgentRequest defines model for UpdateAgentRequest.
+type UpdateAgentRequest struct {
+	DisplayName      *string `json:"display_name,omitempty"`
+	EnabledByDefault *bool   `json:"enabled_by_default,omitempty"`
+}
 
 // UpdateMemberRequest defines model for UpdateMemberRequest.
 type UpdateMemberRequest struct {
@@ -928,6 +1112,18 @@ type ListTenantMembersParams struct {
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 }
 
+// UpdateAgentJSONRequestBody defines body for UpdateAgent for application/json ContentType.
+type UpdateAgentJSONRequestBody = UpdateAgentRequest
+
+// CreateAgentVersionJSONRequestBody defines body for CreateAgentVersion for application/json ContentType.
+type CreateAgentVersionJSONRequestBody = CreateAgentVersionRequest
+
+// BlockAgentVersionJSONRequestBody defines body for BlockAgentVersion for application/json ContentType.
+type BlockAgentVersionJSONRequestBody = BlockRequest
+
+// PublishAgentVersionJSONRequestBody defines body for PublishAgentVersion for application/json ContentType.
+type PublishAgentVersionJSONRequestBody = PublishAgentVersionRequest
+
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
 
@@ -958,6 +1154,12 @@ type AddProjectMemberJSONRequestBody = AddProjectMemberRequest
 // UpdateProjectMemberJSONRequestBody defines body for UpdateProjectMember for application/json ContentType.
 type UpdateProjectMemberJSONRequestBody = UpdateProjectMemberRequest
 
+// CreateRuntimeJSONRequestBody defines body for CreateRuntime for application/json ContentType.
+type CreateRuntimeJSONRequestBody = CreateRuntimeRequest
+
+// BlockRuntimeJSONRequestBody defines body for BlockRuntime for application/json ContentType.
+type BlockRuntimeJSONRequestBody = BlockRequest
+
 // CreateTenantJSONRequestBody defines body for CreateTenant for application/json ContentType.
 type CreateTenantJSONRequestBody = CreateTenantRequest
 
@@ -981,6 +1183,33 @@ type SetTenantPlanJSONRequestBody = SetTenantPlanRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListAgents Agent 目录
+	// (GET /agents)
+	ListAgents(c *gin.Context)
+	// GetAgent Agent 定义详情
+	// (GET /agents/{agent})
+	GetAgent(c *gin.Context, agent string)
+	// UpdateAgent 修改 Agent 定义
+	// (PATCH /agents/{agent})
+	UpdateAgent(c *gin.Context, agent string)
+	// ListAgentVersions Agent 版本列表
+	// (GET /agents/{agent}/versions)
+	ListAgentVersions(c *gin.Context, agent string)
+	// CreateAgentVersion 手动添加版本
+	// (POST /agents/{agent}/versions)
+	CreateAgentVersion(c *gin.Context, agent string)
+	// BlockAgentVersion 拉黑版本
+	// (POST /agents/{agent}/versions/{version}/_actions/block)
+	BlockAgentVersion(c *gin.Context, agent string, version string)
+	// DeprecateAgentVersion 弃用版本
+	// (POST /agents/{agent}/versions/{version}/_actions/deprecate)
+	DeprecateAgentVersion(c *gin.Context, agent string, version string)
+	// PublishAgentVersion 发布到通道
+	// (POST /agents/{agent}/versions/{version}/_actions/publish)
+	PublishAgentVersion(c *gin.Context, agent string, version string)
+	// VerifyAgentVersion 标记为已验证
+	// (POST /agents/{agent}/versions/{version}/_actions/verify)
+	VerifyAgentVersion(c *gin.Context, agent string, version string)
 	// Login 账号密码登录
 	// (POST /auth/login)
 	Login(c *gin.Context)
@@ -1047,6 +1276,24 @@ type ServerInterface interface {
 	// UpdateProjectMember 修改项目内角色
 	// (PATCH /projects/{project}/members/{user})
 	UpdateProjectMember(c *gin.Context, project ProjectPath, user UserPath, params UpdateProjectMemberParams)
+	// ListRuntimes Runtime 版本列表
+	// (GET /runtimes)
+	ListRuntimes(c *gin.Context)
+	// CreateRuntime 登记 Runtime 版本
+	// (POST /runtimes)
+	CreateRuntime(c *gin.Context)
+	// BlockRuntime 拉黑 Runtime 版本
+	// (POST /runtimes/{runtime_version}/_actions/block)
+	BlockRuntime(c *gin.Context, runtimeVersion string)
+	// DeprecateRuntime 弃用 Runtime 版本
+	// (POST /runtimes/{runtime_version}/_actions/deprecate)
+	DeprecateRuntime(c *gin.Context, runtimeVersion string)
+	// PublishRuntime 发布 Runtime 版本
+	// (POST /runtimes/{runtime_version}/_actions/publish)
+	PublishRuntime(c *gin.Context, runtimeVersion string)
+	// SetDefaultRuntime 设为默认版本
+	// (POST /runtimes/{runtime_version}/_actions/set-default)
+	SetDefaultRuntime(c *gin.Context, runtimeVersion string)
 	// ListTenants 租户列表
 	// (GET /tenants)
 	ListTenants(c *gin.Context, params ListTenantsParams)
@@ -1096,6 +1343,255 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(c *gin.Context)
+
+// ListAgents operation middleware
+func (siw *ServerInterfaceWrapper) ListAgents(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListAgents(c)
+}
+
+// GetAgent operation middleware
+func (siw *ServerInterfaceWrapper) GetAgent(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetAgent(c, agent)
+}
+
+// UpdateAgent operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAgent(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateAgent(c, agent)
+}
+
+// ListAgentVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListAgentVersions(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListAgentVersions(c, agent)
+}
+
+// CreateAgentVersion operation middleware
+func (siw *ServerInterfaceWrapper) CreateAgentVersion(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateAgentVersion(c, agent)
+}
+
+// BlockAgentVersion operation middleware
+func (siw *ServerInterfaceWrapper) BlockAgentVersion(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "version" -------------
+	var version string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", c.Param("version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter version: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.BlockAgentVersion(c, agent, version)
+}
+
+// DeprecateAgentVersion operation middleware
+func (siw *ServerInterfaceWrapper) DeprecateAgentVersion(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "version" -------------
+	var version string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", c.Param("version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter version: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeprecateAgentVersion(c, agent, version)
+}
+
+// PublishAgentVersion operation middleware
+func (siw *ServerInterfaceWrapper) PublishAgentVersion(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "version" -------------
+	var version string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", c.Param("version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter version: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PublishAgentVersion(c, agent, version)
+}
+
+// VerifyAgentVersion operation middleware
+func (siw *ServerInterfaceWrapper) VerifyAgentVersion(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "version" -------------
+	var version string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "version", c.Param("version"), &version, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter version: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.VerifyAgentVersion(c, agent, version)
+}
 
 // Login operation middleware
 func (siw *ServerInterfaceWrapper) Login(c *gin.Context) {
@@ -1882,6 +2378,132 @@ func (siw *ServerInterfaceWrapper) UpdateProjectMember(c *gin.Context) {
 	siw.Handler.UpdateProjectMember(c, project, user, params)
 }
 
+// ListRuntimes operation middleware
+func (siw *ServerInterfaceWrapper) ListRuntimes(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListRuntimes(c)
+}
+
+// CreateRuntime operation middleware
+func (siw *ServerInterfaceWrapper) CreateRuntime(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateRuntime(c)
+}
+
+// BlockRuntime operation middleware
+func (siw *ServerInterfaceWrapper) BlockRuntime(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runtime_version" -------------
+	var runtimeVersion string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runtime_version", c.Param("runtime_version"), &runtimeVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter runtime_version: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.BlockRuntime(c, runtimeVersion)
+}
+
+// DeprecateRuntime operation middleware
+func (siw *ServerInterfaceWrapper) DeprecateRuntime(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runtime_version" -------------
+	var runtimeVersion string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runtime_version", c.Param("runtime_version"), &runtimeVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter runtime_version: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeprecateRuntime(c, runtimeVersion)
+}
+
+// PublishRuntime operation middleware
+func (siw *ServerInterfaceWrapper) PublishRuntime(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runtime_version" -------------
+	var runtimeVersion string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runtime_version", c.Param("runtime_version"), &runtimeVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter runtime_version: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PublishRuntime(c, runtimeVersion)
+}
+
+// SetDefaultRuntime operation middleware
+func (siw *ServerInterfaceWrapper) SetDefaultRuntime(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "runtime_version" -------------
+	var runtimeVersion string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "runtime_version", c.Param("runtime_version"), &runtimeVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter runtime_version: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SetDefaultRuntime(c, runtimeVersion)
+}
+
 // ListTenants operation middleware
 func (siw *ServerInterfaceWrapper) ListTenants(c *gin.Context) {
 
@@ -2313,9 +2935,709 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.DELETE(options.BaseURL+"/tenants/:tenant/invitations/:invitation", wrapper.RevokeInvitation)
 	router.POST(options.BaseURL+"/invitations/_actions/preview", wrapper.PreviewInvitation)
 	router.POST(options.BaseURL+"/invitations/_actions/accept", wrapper.AcceptInvitation)
+	router.GET(options.BaseURL+"/agents", wrapper.ListAgents)
+	router.GET(options.BaseURL+"/agents/:agent", wrapper.GetAgent)
+	router.PATCH(options.BaseURL+"/agents/:agent", wrapper.UpdateAgent)
+	router.GET(options.BaseURL+"/agents/:agent/versions", wrapper.ListAgentVersions)
+	router.POST(options.BaseURL+"/agents/:agent/versions", wrapper.CreateAgentVersion)
+	router.POST(options.BaseURL+"/agents/:agent/versions/:version/_actions/verify", wrapper.VerifyAgentVersion)
+	router.POST(options.BaseURL+"/agents/:agent/versions/:version/_actions/publish", wrapper.PublishAgentVersion)
+	router.POST(options.BaseURL+"/agents/:agent/versions/:version/_actions/deprecate", wrapper.DeprecateAgentVersion)
+	router.POST(options.BaseURL+"/agents/:agent/versions/:version/_actions/block", wrapper.BlockAgentVersion)
+	router.GET(options.BaseURL+"/runtimes", wrapper.ListRuntimes)
+	router.POST(options.BaseURL+"/runtimes", wrapper.CreateRuntime)
+	router.POST(options.BaseURL+"/runtimes/:runtime_version/_actions/publish", wrapper.PublishRuntime)
+	router.POST(options.BaseURL+"/runtimes/:runtime_version/_actions/set-default", wrapper.SetDefaultRuntime)
+	router.POST(options.BaseURL+"/runtimes/:runtime_version/_actions/deprecate", wrapper.DeprecateRuntime)
+	router.POST(options.BaseURL+"/runtimes/:runtime_version/_actions/block", wrapper.BlockRuntime)
 }
 
 type ErrorJSONResponse ErrorBody
+
+type ListAgentsRequestObject struct {
+}
+
+type ListAgentsResponseObject interface {
+	VisitListAgentsResponse(w http.ResponseWriter) error
+}
+
+type ListAgents200JSONResponse struct {
+	Items []AgentDefinition `json:"items"`
+}
+
+func (response ListAgents200JSONResponse) VisitListAgentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAgents401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListAgents401JSONResponse) VisitListAgentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAgentRequestObject struct {
+	Agent string `json:"agent"`
+}
+
+type GetAgentResponseObject interface {
+	VisitGetAgentResponse(w http.ResponseWriter) error
+}
+
+type GetAgent200JSONResponse AgentDefinition
+
+func (response GetAgent200JSONResponse) VisitGetAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAgent401JSONResponse struct{ ErrorJSONResponse }
+
+func (response GetAgent401JSONResponse) VisitGetAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAgent404JSONResponse ErrorBody
+
+func (response GetAgent404JSONResponse) VisitGetAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgentRequestObject struct {
+	Agent string `json:"agent"`
+	Body  *UpdateAgentJSONRequestBody
+}
+
+type UpdateAgentResponseObject interface {
+	VisitUpdateAgentResponse(w http.ResponseWriter) error
+}
+
+type UpdateAgent200JSONResponse AgentDefinition
+
+func (response UpdateAgent200JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgent400JSONResponse struct{ ErrorJSONResponse }
+
+func (response UpdateAgent400JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgent401JSONResponse ErrorBody
+
+func (response UpdateAgent401JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgent403JSONResponse ErrorBody
+
+func (response UpdateAgent403JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgent404JSONResponse ErrorBody
+
+func (response UpdateAgent404JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAgentVersionsRequestObject struct {
+	Agent string `json:"agent"`
+}
+
+type ListAgentVersionsResponseObject interface {
+	VisitListAgentVersionsResponse(w http.ResponseWriter) error
+}
+
+type ListAgentVersions200JSONResponse struct {
+	Items []AgentVersion `json:"items"`
+}
+
+func (response ListAgentVersions200JSONResponse) VisitListAgentVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAgentVersions401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListAgentVersions401JSONResponse) VisitListAgentVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAgentVersions404JSONResponse ErrorBody
+
+func (response ListAgentVersions404JSONResponse) VisitListAgentVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAgentVersionRequestObject struct {
+	Agent string `json:"agent"`
+	Body  *CreateAgentVersionJSONRequestBody
+}
+
+type CreateAgentVersionResponseObject interface {
+	VisitCreateAgentVersionResponse(w http.ResponseWriter) error
+}
+
+type CreateAgentVersion201JSONResponse AgentVersion
+
+func (response CreateAgentVersion201JSONResponse) VisitCreateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAgentVersion400JSONResponse struct{ ErrorJSONResponse }
+
+func (response CreateAgentVersion400JSONResponse) VisitCreateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAgentVersion401JSONResponse ErrorBody
+
+func (response CreateAgentVersion401JSONResponse) VisitCreateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAgentVersion403JSONResponse ErrorBody
+
+func (response CreateAgentVersion403JSONResponse) VisitCreateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAgentVersion404JSONResponse ErrorBody
+
+func (response CreateAgentVersion404JSONResponse) VisitCreateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAgentVersion409JSONResponse ErrorBody
+
+func (response CreateAgentVersion409JSONResponse) VisitCreateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockAgentVersionRequestObject struct {
+	Agent   string `json:"agent"`
+	Version string `json:"version"`
+	Body    *BlockAgentVersionJSONRequestBody
+}
+
+type BlockAgentVersionResponseObject interface {
+	VisitBlockAgentVersionResponse(w http.ResponseWriter) error
+}
+
+type BlockAgentVersion200JSONResponse AgentVersion
+
+func (response BlockAgentVersion200JSONResponse) VisitBlockAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockAgentVersion400JSONResponse struct{ ErrorJSONResponse }
+
+func (response BlockAgentVersion400JSONResponse) VisitBlockAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockAgentVersion401JSONResponse ErrorBody
+
+func (response BlockAgentVersion401JSONResponse) VisitBlockAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockAgentVersion403JSONResponse ErrorBody
+
+func (response BlockAgentVersion403JSONResponse) VisitBlockAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockAgentVersion404JSONResponse ErrorBody
+
+func (response BlockAgentVersion404JSONResponse) VisitBlockAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockAgentVersion409JSONResponse ErrorBody
+
+func (response BlockAgentVersion409JSONResponse) VisitBlockAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateAgentVersionRequestObject struct {
+	Agent   string `json:"agent"`
+	Version string `json:"version"`
+}
+
+type DeprecateAgentVersionResponseObject interface {
+	VisitDeprecateAgentVersionResponse(w http.ResponseWriter) error
+}
+
+type DeprecateAgentVersion200JSONResponse AgentVersion
+
+func (response DeprecateAgentVersion200JSONResponse) VisitDeprecateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateAgentVersion400JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeprecateAgentVersion400JSONResponse) VisitDeprecateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateAgentVersion401JSONResponse ErrorBody
+
+func (response DeprecateAgentVersion401JSONResponse) VisitDeprecateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateAgentVersion403JSONResponse ErrorBody
+
+func (response DeprecateAgentVersion403JSONResponse) VisitDeprecateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateAgentVersion404JSONResponse ErrorBody
+
+func (response DeprecateAgentVersion404JSONResponse) VisitDeprecateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateAgentVersion409JSONResponse ErrorBody
+
+func (response DeprecateAgentVersion409JSONResponse) VisitDeprecateAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishAgentVersionRequestObject struct {
+	Agent   string `json:"agent"`
+	Version string `json:"version"`
+	Body    *PublishAgentVersionJSONRequestBody
+}
+
+type PublishAgentVersionResponseObject interface {
+	VisitPublishAgentVersionResponse(w http.ResponseWriter) error
+}
+
+type PublishAgentVersion200JSONResponse AgentVersion
+
+func (response PublishAgentVersion200JSONResponse) VisitPublishAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishAgentVersion400JSONResponse struct{ ErrorJSONResponse }
+
+func (response PublishAgentVersion400JSONResponse) VisitPublishAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishAgentVersion401JSONResponse ErrorBody
+
+func (response PublishAgentVersion401JSONResponse) VisitPublishAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishAgentVersion403JSONResponse ErrorBody
+
+func (response PublishAgentVersion403JSONResponse) VisitPublishAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishAgentVersion404JSONResponse ErrorBody
+
+func (response PublishAgentVersion404JSONResponse) VisitPublishAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishAgentVersion409JSONResponse ErrorBody
+
+func (response PublishAgentVersion409JSONResponse) VisitPublishAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyAgentVersionRequestObject struct {
+	Agent   string `json:"agent"`
+	Version string `json:"version"`
+}
+
+type VerifyAgentVersionResponseObject interface {
+	VisitVerifyAgentVersionResponse(w http.ResponseWriter) error
+}
+
+type VerifyAgentVersion200JSONResponse AgentVersion
+
+func (response VerifyAgentVersion200JSONResponse) VisitVerifyAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyAgentVersion400JSONResponse struct{ ErrorJSONResponse }
+
+func (response VerifyAgentVersion400JSONResponse) VisitVerifyAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyAgentVersion401JSONResponse ErrorBody
+
+func (response VerifyAgentVersion401JSONResponse) VisitVerifyAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyAgentVersion403JSONResponse ErrorBody
+
+func (response VerifyAgentVersion403JSONResponse) VisitVerifyAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyAgentVersion404JSONResponse ErrorBody
+
+func (response VerifyAgentVersion404JSONResponse) VisitVerifyAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyAgentVersion409JSONResponse ErrorBody
+
+func (response VerifyAgentVersion409JSONResponse) VisitVerifyAgentVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type LoginRequestObject struct {
 	Body *LoginJSONRequestBody
@@ -3668,6 +4990,490 @@ func (response UpdateProjectMember404JSONResponse) VisitUpdateProjectMemberRespo
 	return err
 }
 
+type ListRuntimesRequestObject struct {
+}
+
+type ListRuntimesResponseObject interface {
+	VisitListRuntimesResponse(w http.ResponseWriter) error
+}
+
+type ListRuntimes200JSONResponse struct {
+	Items []RuntimeVersion `json:"items"`
+}
+
+func (response ListRuntimes200JSONResponse) VisitListRuntimesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRuntimes401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListRuntimes401JSONResponse) VisitListRuntimesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRuntimeRequestObject struct {
+	Body *CreateRuntimeJSONRequestBody
+}
+
+type CreateRuntimeResponseObject interface {
+	VisitCreateRuntimeResponse(w http.ResponseWriter) error
+}
+
+type CreateRuntime201JSONResponse RuntimeVersion
+
+func (response CreateRuntime201JSONResponse) VisitCreateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRuntime400JSONResponse struct{ ErrorJSONResponse }
+
+func (response CreateRuntime400JSONResponse) VisitCreateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRuntime401JSONResponse ErrorBody
+
+func (response CreateRuntime401JSONResponse) VisitCreateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRuntime403JSONResponse ErrorBody
+
+func (response CreateRuntime403JSONResponse) VisitCreateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRuntime409JSONResponse ErrorBody
+
+func (response CreateRuntime409JSONResponse) VisitCreateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockRuntimeRequestObject struct {
+	RuntimeVersion string `json:"runtime_version"`
+	Body           *BlockRuntimeJSONRequestBody
+}
+
+type BlockRuntimeResponseObject interface {
+	VisitBlockRuntimeResponse(w http.ResponseWriter) error
+}
+
+type BlockRuntime200JSONResponse RuntimeVersion
+
+func (response BlockRuntime200JSONResponse) VisitBlockRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockRuntime400JSONResponse struct{ ErrorJSONResponse }
+
+func (response BlockRuntime400JSONResponse) VisitBlockRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockRuntime401JSONResponse ErrorBody
+
+func (response BlockRuntime401JSONResponse) VisitBlockRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockRuntime403JSONResponse ErrorBody
+
+func (response BlockRuntime403JSONResponse) VisitBlockRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockRuntime404JSONResponse ErrorBody
+
+func (response BlockRuntime404JSONResponse) VisitBlockRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BlockRuntime409JSONResponse ErrorBody
+
+func (response BlockRuntime409JSONResponse) VisitBlockRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateRuntimeRequestObject struct {
+	RuntimeVersion string `json:"runtime_version"`
+}
+
+type DeprecateRuntimeResponseObject interface {
+	VisitDeprecateRuntimeResponse(w http.ResponseWriter) error
+}
+
+type DeprecateRuntime200JSONResponse RuntimeVersion
+
+func (response DeprecateRuntime200JSONResponse) VisitDeprecateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateRuntime400JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeprecateRuntime400JSONResponse) VisitDeprecateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateRuntime401JSONResponse ErrorBody
+
+func (response DeprecateRuntime401JSONResponse) VisitDeprecateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateRuntime403JSONResponse ErrorBody
+
+func (response DeprecateRuntime403JSONResponse) VisitDeprecateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateRuntime404JSONResponse ErrorBody
+
+func (response DeprecateRuntime404JSONResponse) VisitDeprecateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeprecateRuntime409JSONResponse ErrorBody
+
+func (response DeprecateRuntime409JSONResponse) VisitDeprecateRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishRuntimeRequestObject struct {
+	RuntimeVersion string `json:"runtime_version"`
+}
+
+type PublishRuntimeResponseObject interface {
+	VisitPublishRuntimeResponse(w http.ResponseWriter) error
+}
+
+type PublishRuntime200JSONResponse RuntimeVersion
+
+func (response PublishRuntime200JSONResponse) VisitPublishRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishRuntime400JSONResponse struct{ ErrorJSONResponse }
+
+func (response PublishRuntime400JSONResponse) VisitPublishRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishRuntime401JSONResponse ErrorBody
+
+func (response PublishRuntime401JSONResponse) VisitPublishRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishRuntime403JSONResponse ErrorBody
+
+func (response PublishRuntime403JSONResponse) VisitPublishRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishRuntime404JSONResponse ErrorBody
+
+func (response PublishRuntime404JSONResponse) VisitPublishRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishRuntime409JSONResponse ErrorBody
+
+func (response PublishRuntime409JSONResponse) VisitPublishRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultRuntimeRequestObject struct {
+	RuntimeVersion string `json:"runtime_version"`
+}
+
+type SetDefaultRuntimeResponseObject interface {
+	VisitSetDefaultRuntimeResponse(w http.ResponseWriter) error
+}
+
+type SetDefaultRuntime200JSONResponse RuntimeVersion
+
+func (response SetDefaultRuntime200JSONResponse) VisitSetDefaultRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultRuntime400JSONResponse struct{ ErrorJSONResponse }
+
+func (response SetDefaultRuntime400JSONResponse) VisitSetDefaultRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultRuntime401JSONResponse ErrorBody
+
+func (response SetDefaultRuntime401JSONResponse) VisitSetDefaultRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultRuntime403JSONResponse ErrorBody
+
+func (response SetDefaultRuntime403JSONResponse) VisitSetDefaultRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultRuntime404JSONResponse ErrorBody
+
+func (response SetDefaultRuntime404JSONResponse) VisitSetDefaultRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultRuntime409JSONResponse ErrorBody
+
+func (response SetDefaultRuntime409JSONResponse) VisitSetDefaultRuntimeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTenantsRequestObject struct {
 	Params ListTenantsParams
 }
@@ -4670,6 +6476,33 @@ func (response SetTenantPlan404JSONResponse) VisitSetTenantPlanResponse(w http.R
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// ListAgents Agent 目录
+	// (GET /agents)
+	ListAgents(ctx context.Context, request ListAgentsRequestObject) (ListAgentsResponseObject, error)
+	// GetAgent Agent 定义详情
+	// (GET /agents/{agent})
+	GetAgent(ctx context.Context, request GetAgentRequestObject) (GetAgentResponseObject, error)
+	// UpdateAgent 修改 Agent 定义
+	// (PATCH /agents/{agent})
+	UpdateAgent(ctx context.Context, request UpdateAgentRequestObject) (UpdateAgentResponseObject, error)
+	// ListAgentVersions Agent 版本列表
+	// (GET /agents/{agent}/versions)
+	ListAgentVersions(ctx context.Context, request ListAgentVersionsRequestObject) (ListAgentVersionsResponseObject, error)
+	// CreateAgentVersion 手动添加版本
+	// (POST /agents/{agent}/versions)
+	CreateAgentVersion(ctx context.Context, request CreateAgentVersionRequestObject) (CreateAgentVersionResponseObject, error)
+	// BlockAgentVersion 拉黑版本
+	// (POST /agents/{agent}/versions/{version}/_actions/block)
+	BlockAgentVersion(ctx context.Context, request BlockAgentVersionRequestObject) (BlockAgentVersionResponseObject, error)
+	// DeprecateAgentVersion 弃用版本
+	// (POST /agents/{agent}/versions/{version}/_actions/deprecate)
+	DeprecateAgentVersion(ctx context.Context, request DeprecateAgentVersionRequestObject) (DeprecateAgentVersionResponseObject, error)
+	// PublishAgentVersion 发布到通道
+	// (POST /agents/{agent}/versions/{version}/_actions/publish)
+	PublishAgentVersion(ctx context.Context, request PublishAgentVersionRequestObject) (PublishAgentVersionResponseObject, error)
+	// VerifyAgentVersion 标记为已验证
+	// (POST /agents/{agent}/versions/{version}/_actions/verify)
+	VerifyAgentVersion(ctx context.Context, request VerifyAgentVersionRequestObject) (VerifyAgentVersionResponseObject, error)
 	// Login 账号密码登录
 	// (POST /auth/login)
 	Login(ctx context.Context, request LoginRequestObject) (LoginResponseObject, error)
@@ -4736,6 +6569,24 @@ type StrictServerInterface interface {
 	// UpdateProjectMember 修改项目内角色
 	// (PATCH /projects/{project}/members/{user})
 	UpdateProjectMember(ctx context.Context, request UpdateProjectMemberRequestObject) (UpdateProjectMemberResponseObject, error)
+	// ListRuntimes Runtime 版本列表
+	// (GET /runtimes)
+	ListRuntimes(ctx context.Context, request ListRuntimesRequestObject) (ListRuntimesResponseObject, error)
+	// CreateRuntime 登记 Runtime 版本
+	// (POST /runtimes)
+	CreateRuntime(ctx context.Context, request CreateRuntimeRequestObject) (CreateRuntimeResponseObject, error)
+	// BlockRuntime 拉黑 Runtime 版本
+	// (POST /runtimes/{runtime_version}/_actions/block)
+	BlockRuntime(ctx context.Context, request BlockRuntimeRequestObject) (BlockRuntimeResponseObject, error)
+	// DeprecateRuntime 弃用 Runtime 版本
+	// (POST /runtimes/{runtime_version}/_actions/deprecate)
+	DeprecateRuntime(ctx context.Context, request DeprecateRuntimeRequestObject) (DeprecateRuntimeResponseObject, error)
+	// PublishRuntime 发布 Runtime 版本
+	// (POST /runtimes/{runtime_version}/_actions/publish)
+	PublishRuntime(ctx context.Context, request PublishRuntimeRequestObject) (PublishRuntimeResponseObject, error)
+	// SetDefaultRuntime 设为默认版本
+	// (POST /runtimes/{runtime_version}/_actions/set-default)
+	SetDefaultRuntime(ctx context.Context, request SetDefaultRuntimeRequestObject) (SetDefaultRuntimeResponseObject, error)
 	// ListTenants 租户列表
 	// (GET /tenants)
 	ListTenants(ctx context.Context, request ListTenantsRequestObject) (ListTenantsResponseObject, error)
@@ -4832,6 +6683,270 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictGinServerOptions
+}
+
+// ListAgents operation middleware
+func (sh *strictHandler) ListAgents(ctx *gin.Context) {
+	var request ListAgentsRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAgents(ctx, request.(ListAgentsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAgents")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListAgentsResponseObject); ok {
+		if err := validResponse.VisitListAgentsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAgent operation middleware
+func (sh *strictHandler) GetAgent(ctx *gin.Context, agent string) {
+	var request GetAgentRequestObject
+
+	request.Agent = agent
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAgent(ctx, request.(GetAgentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAgent")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetAgentResponseObject); ok {
+		if err := validResponse.VisitGetAgentResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateAgent operation middleware
+func (sh *strictHandler) UpdateAgent(ctx *gin.Context, agent string) {
+	var request UpdateAgentRequestObject
+
+	request.Agent = agent
+
+	var body UpdateAgentJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateAgent(ctx, request.(UpdateAgentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateAgent")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateAgentResponseObject); ok {
+		if err := validResponse.VisitUpdateAgentResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAgentVersions operation middleware
+func (sh *strictHandler) ListAgentVersions(ctx *gin.Context, agent string) {
+	var request ListAgentVersionsRequestObject
+
+	request.Agent = agent
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAgentVersions(ctx, request.(ListAgentVersionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAgentVersions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListAgentVersionsResponseObject); ok {
+		if err := validResponse.VisitListAgentVersionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateAgentVersion operation middleware
+func (sh *strictHandler) CreateAgentVersion(ctx *gin.Context, agent string) {
+	var request CreateAgentVersionRequestObject
+
+	request.Agent = agent
+
+	var body CreateAgentVersionJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateAgentVersion(ctx, request.(CreateAgentVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateAgentVersion")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateAgentVersionResponseObject); ok {
+		if err := validResponse.VisitCreateAgentVersionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BlockAgentVersion operation middleware
+func (sh *strictHandler) BlockAgentVersion(ctx *gin.Context, agent string, version string) {
+	var request BlockAgentVersionRequestObject
+
+	request.Agent = agent
+	request.Version = version
+
+	var body BlockAgentVersionJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.BlockAgentVersion(ctx, request.(BlockAgentVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BlockAgentVersion")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(BlockAgentVersionResponseObject); ok {
+		if err := validResponse.VisitBlockAgentVersionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeprecateAgentVersion operation middleware
+func (sh *strictHandler) DeprecateAgentVersion(ctx *gin.Context, agent string, version string) {
+	var request DeprecateAgentVersionRequestObject
+
+	request.Agent = agent
+	request.Version = version
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeprecateAgentVersion(ctx, request.(DeprecateAgentVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeprecateAgentVersion")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeprecateAgentVersionResponseObject); ok {
+		if err := validResponse.VisitDeprecateAgentVersionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PublishAgentVersion operation middleware
+func (sh *strictHandler) PublishAgentVersion(ctx *gin.Context, agent string, version string) {
+	var request PublishAgentVersionRequestObject
+
+	request.Agent = agent
+	request.Version = version
+
+	var body PublishAgentVersionJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.PublishAgentVersion(ctx, request.(PublishAgentVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PublishAgentVersion")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(PublishAgentVersionResponseObject); ok {
+		if err := validResponse.VisitPublishAgentVersionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// VerifyAgentVersion operation middleware
+func (sh *strictHandler) VerifyAgentVersion(ctx *gin.Context, agent string, version string) {
+	var request VerifyAgentVersionRequestObject
+
+	request.Agent = agent
+	request.Version = version
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.VerifyAgentVersion(ctx, request.(VerifyAgentVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "VerifyAgentVersion")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(VerifyAgentVersionResponseObject); ok {
+		if err := validResponse.VisitVerifyAgentVersionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // Login operation middleware
@@ -5477,6 +7592,172 @@ func (sh *strictHandler) UpdateProjectMember(ctx *gin.Context, project ProjectPa
 	}
 }
 
+// ListRuntimes operation middleware
+func (sh *strictHandler) ListRuntimes(ctx *gin.Context) {
+	var request ListRuntimesRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRuntimes(ctx, request.(ListRuntimesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRuntimes")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListRuntimesResponseObject); ok {
+		if err := validResponse.VisitListRuntimesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateRuntime operation middleware
+func (sh *strictHandler) CreateRuntime(ctx *gin.Context) {
+	var request CreateRuntimeRequestObject
+
+	var body CreateRuntimeJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateRuntime(ctx, request.(CreateRuntimeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRuntime")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateRuntimeResponseObject); ok {
+		if err := validResponse.VisitCreateRuntimeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BlockRuntime operation middleware
+func (sh *strictHandler) BlockRuntime(ctx *gin.Context, runtimeVersion string) {
+	var request BlockRuntimeRequestObject
+
+	request.RuntimeVersion = runtimeVersion
+
+	var body BlockRuntimeJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.BlockRuntime(ctx, request.(BlockRuntimeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BlockRuntime")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(BlockRuntimeResponseObject); ok {
+		if err := validResponse.VisitBlockRuntimeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeprecateRuntime operation middleware
+func (sh *strictHandler) DeprecateRuntime(ctx *gin.Context, runtimeVersion string) {
+	var request DeprecateRuntimeRequestObject
+
+	request.RuntimeVersion = runtimeVersion
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeprecateRuntime(ctx, request.(DeprecateRuntimeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeprecateRuntime")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeprecateRuntimeResponseObject); ok {
+		if err := validResponse.VisitDeprecateRuntimeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PublishRuntime operation middleware
+func (sh *strictHandler) PublishRuntime(ctx *gin.Context, runtimeVersion string) {
+	var request PublishRuntimeRequestObject
+
+	request.RuntimeVersion = runtimeVersion
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.PublishRuntime(ctx, request.(PublishRuntimeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PublishRuntime")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(PublishRuntimeResponseObject); ok {
+		if err := validResponse.VisitPublishRuntimeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetDefaultRuntime operation middleware
+func (sh *strictHandler) SetDefaultRuntime(ctx *gin.Context, runtimeVersion string) {
+	var request SetDefaultRuntimeRequestObject
+
+	request.RuntimeVersion = runtimeVersion
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.SetDefaultRuntime(ctx, request.(SetDefaultRuntimeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetDefaultRuntime")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(SetDefaultRuntimeResponseObject); ok {
+		if err := validResponse.VisitSetDefaultRuntimeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListTenants operation middleware
 func (sh *strictHandler) ListTenants(ctx *gin.Context, params ListTenantsParams) {
 	var request ListTenantsRequestObject
@@ -5877,141 +8158,177 @@ func (sh *strictHandler) SetTenantPlan(ctx *gin.Context, tenant TenantPath) {
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"/v8A",
+	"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",
+	"Q+v/GwA=",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

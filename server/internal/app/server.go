@@ -116,6 +116,7 @@ func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
 		DB: db, Auth: authSvc, Me: service.NewMeService(db), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec),
 		Members: service.NewMemberService(db, rec, hasher, clk),
+		Catalog: service.NewCatalogService(db, rec, clk),
 	}
 	return apphttp.NewHandler(logger, api, apphttp.Options{
 		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec),

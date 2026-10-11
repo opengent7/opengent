@@ -1,0 +1,54 @@
+-- name: ListAgentDefinitions :many
+SELECT * FROM agent_definitions ORDER BY key;
+
+-- name: GetAgentDefinition :one
+SELECT * FROM agent_definitions WHERE id = $1 OR key = $1;
+
+-- name: UpdateAgentDefinition :one
+UPDATE agent_definitions
+SET display_name = coalesce(sqlc.narg('display_name'), display_name),
+    enabled_by_default = coalesce(sqlc.narg('enabled_by_default'), enabled_by_default),
+    updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING *;
+
+-- name: ListAgentVersions :many
+SELECT * FROM agent_versions WHERE agent_id = $1 ORDER BY created_at DESC, id DESC;
+
+-- name: GetAgentVersion :one
+SELECT * FROM agent_versions WHERE agent_id = $1 AND version = $2 FOR UPDATE;
+
+-- name: CreateAgentVersion :one
+INSERT INTO agent_versions (id, agent_id, version, compatible_runtime, packages)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING *;
+
+-- name: UpdateAgentVersionStatus :one
+UPDATE agent_versions
+SET status = sqlc.arg('status'), channel = sqlc.narg('channel'), blocked_reason = sqlc.arg('blocked_reason'),
+    released_at = coalesce(released_at, sqlc.narg('released_at')), updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING *;
+
+-- name: ListRuntimeVersions :many
+SELECT * FROM runtime_versions ORDER BY created_at DESC, id DESC;
+
+-- name: GetRuntimeVersion :one
+SELECT * FROM runtime_versions WHERE version = $1 OR id = $1 FOR UPDATE;
+
+-- name: GetDefaultRuntimeVersion :one
+SELECT * FROM runtime_versions WHERE is_default;
+
+-- name: CreateRuntimeVersion :one
+INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING *;
+
+-- name: UpdateRuntimeVersionStatus :one
+UPDATE runtime_versions SET status = $2, blocked_reason = $3, updated_at = now() WHERE id = $1 RETURNING *;
+
+-- name: ClearDefaultRuntimeVersion :exec
+UPDATE runtime_versions SET is_default = false, updated_at = now() WHERE is_default;
+
+-- name: SetDefaultRuntimeVersion :one
+UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 RETURNING *;

@@ -145,6 +145,8 @@ const (
 	PlatformListTenants  PlatformAction = "platform.list_tenants"
 	PlatformCreateTenant PlatformAction = "platform.create_tenant"
 	PlatformListPlans    PlatformAction = "platform.list_plans"
+	// PlatformManageCatalog 是维护 Agent 目录与 Runtime 版本（需求文档 §9.5"职责划分"）。
+	PlatformManageCatalog PlatformAction = "platform.manage_catalog"
 )
 
 // CanPlatform 判定平台级动作。平台资源的存在不是秘密，因此非超级管理员返回 403 而不是 404。

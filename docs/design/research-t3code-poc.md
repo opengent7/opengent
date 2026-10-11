@@ -4,7 +4,7 @@
 > 最后核对：2026-10-11（基线提交：f40a16d）
 > 关联代码：t3code/、scripts/sync-t3code-upstream.sh
 
-本文记录需求文档（`prd-opengent.md` v1.16 → v1.18）§17.1 M0 阶段的验证过程与结论。上游代码：`pingdotgg/t3code`，本地检出于 `/tmp/og-m0/t3code`（可用 `git clone https://github.com/pingdotgg/t3code.git` 重建）。
+本文记录当前需求文档（`prd-opengent.md` v1.18；M0 期间曾经历 v1.16–v1.18）§17.1 阶段的验证过程与结论。上游代码：`pingdotgg/t3code`，本地检出于 `/tmp/og-m0/t3code`（可用 `git clone https://github.com/pingdotgg/t3code.git` 重建）。
 
 ## 一、验证项进度
 
@@ -27,7 +27,7 @@ PRD §4.3.3、§9.1 写的是"锁定 v0.0.45"。源码调研发现：
 - 这些能力都在 main 上。截至 2026-10-10，main 比 v0.0.45 多 629 个提交；尚无 v0.0.46 正式版，只有 preview / nightly 标签。
 - PRD 的描述实际上与 main 一致（PRD 编写时参考的是 main 上的文档）。
 
-**已决定**（PRD v1.16）：私有镜像基线改为"上游 main 的固定提交"，M0 期间使用 nightly 标签 `v0.0.46-nightly.20261010.2922`（提交 `bd2346eda`，比最初调研的 `c77a7b7ee` 早一个仅涉及 Web 样式的提交；npm 上有同名版本 `t3@0.0.46-nightly.20261010.2922`，可直接安装）；v0.0.46 正式版发布后切换到该标签，此后按 PRD §11.6 每月合并一次。PRD §4.3.3、§9.1、§11.6 已同步修改。
+**已决定**（最初在 PRD v1.16 中确定，当前仍适用）：私有镜像基线改为"上游 main 的固定提交"，M0 期间使用 nightly 标签 `v0.0.46-nightly.20261010.2922`（提交 `bd2346eda`，比最初调研的 `c77a7b7ee` 早一个仅涉及 Web 样式的提交；npm 上有同名版本 `t3@0.0.46-nightly.20261010.2922`，可直接安装）；v0.0.46 正式版发布后切换到该标签，此后按 PRD §11.6 每月合并一次。PRD §4.3.3、§9.1、§11.6 已同步修改。
 
 以下结论在 `c77a7b7ee` 上调研，已确认同样适用于 `bd2346eda`。
 
@@ -101,7 +101,7 @@ t3 serve --host 127.0.0.1 --port 3773 --no-browser
 - **发现 1**：npm 发布的 `t3` 是编译好的原生二进制（`@t3code/t3-linux-x64`），依赖 `libatomic1`。基础镜像依赖清单（PRD §9.6）需要加上。
 - **发现 2**：去掉全部 capabilities 后，root 无法进入 `agent` 的 0700 家目录。入口脚本中凡是 `agent` 目录下的初始化都必须以 `agent` 身份执行。这正是加固基线希望的效果，不应为此加回 `CAP_DAC_OVERRIDE`。
 - **发现 3**：入口脚本若用 `env KEY=...` 传递密钥，密钥会出现在 `ps` 的进程参数中。改为 `runuser -w` 环境变量白名单后，密钥只存在于 `agent` 进程的环境变量里（Codex 需要从这里读取）。
-- **发现 4（需要 Fork 改造）**：`t3 serve` 启动时会签发一个一次性配对凭据并把 `Token` 与 `Pairing URL` 打印到标准输出；`t3 start` 在 web 模式下也会把配对地址写入 info 日志。这违反 R12，需要在平台模式下跳过启动配对签发（位置：`apps/server/src/serverRuntimeStartup.ts`）。
+- **发现 4（需要私有镜像改造）**：`t3 serve` 启动时会签发一个一次性配对凭据并把 `Token` 与 `Pairing URL` 打印到标准输出；`t3 start` 在 web 模式下也会把配对地址写入 info 日志。这违反 R12，需要在平台模式下跳过启动配对签发（位置：`apps/server/src/serverRuntimeStartup.ts`）。
 
 ### 4.2 验证项 2：经子域名代理访问
 
@@ -127,7 +127,7 @@ t3 serve --host 127.0.0.1 --port 3773 --no-browser
 **发现 8（安全边界）**：T3 home 归 `agent` 所有，成员在自己的终端里同样可以执行 `t3 auth session issue`，给自己签发含 `access:write` 的管理员会话。因此 T3 自身的权限范围对成员本人不构成边界，**实例访问的安全边界只有 Gateway 的平台层鉴权**。这与 PRD §6.5"实例内成员能读到一切"的定位一致，但带来两个设计调整：
 
 1. R2 中由 `og-runtime` 保管"管理会话"的设计没有安全意义，取消。
-2. 配对凭据改由容器内以 root 运行的极小 init 进程（tini 之后的 `og-init`）以 `agent` 身份执行 `t3 auth pairing create --scope …` 代签。`og-init` 通过只有 `og-runtime` 能访问的本地套接字，只开放"签发固定权限的配对凭据"与"吊销会话"两个操作。`og-runtime` 自己不执行任何受 `agent` 控制的文件，避免成员借此提权拿到平台凭据（隧道证书等）。
+2. 配对凭据改由容器内以 root 运行的极小 init 进程（tini 之后的 `og-init`）以 `agent` 身份执行 `t3 auth pairing create --scopes …` 代签。`og-init` 通过只有 `og-runtime` 能访问的本地套接字，只开放"签发固定权限的配对凭据"与"吊销会话"两个操作。`og-runtime` 自己不执行任何受 `agent` 控制的文件，避免成员借此提权拿到平台凭据（隧道证书等）。
 
 另：一次因 SSH 转发中断导致的失败表明，配对兑换请求到达服务端后即使客户端没收到响应，凭据也已被消耗。平台代签流程需要允许客户端在兑换失败时重新调用 `:connect` 获取新凭据。
 
@@ -273,7 +273,7 @@ t3 serve --host 127.0.0.1 --port 3773 --no-browser
 
 | # | 修订 | 位置 |
 | --- | --- | --- |
-| 1 | Fork 基线改为 main 固定提交（v1.16 已完成） | §4.3.3、§9.1、§11.6 |
+| 1 | 私有镜像基线改为 main 固定提交（v1.16 已完成） | §4.3.3、§9.1、§11.6 |
 | 2 | 安全边界明确为 Gateway 平台层，T3 权限范围对成员本人不构成边界 | §6.5、§13.1 |
 | 3 | 配对凭据由实例内 `og-init` 以 `agent` 身份代签，取消 Runtime Agent 保管管理会话；成员默认 12 项权限 | §7.3、R2、§3.1、§8.2 |
 | 4 | 配对凭据兑换失败时客户端重新调用 `:connect` | §7.3 |

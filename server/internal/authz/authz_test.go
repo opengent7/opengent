@@ -94,7 +94,7 @@ func TestCanProjectMatrix(t *testing.T) {
 }
 
 func TestCanPlatform(t *testing.T) {
-	for _, a := range []PlatformAction{PlatformListTenants, PlatformCreateTenant, PlatformListPlans} {
+	for _, a := range []PlatformAction{PlatformListTenants, PlatformCreateTenant, PlatformListPlans, PlatformManageCatalog} {
 		for name, p := range principals {
 			want := forbid
 			if name == "super_admin" {

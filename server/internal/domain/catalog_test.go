@@ -1,0 +1,81 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestValidateVersionAndImage(t *testing.T) {
+	for v, ok := range map[string]bool{"2.1.286": true, "rt-1.3.0": true, "0.0.46-nightly.20261010.2922": true, "1.0.0+build.1": true, "": false, "-1": false, "a b": false} {
+		if got := ValidateVersion(v) == nil; got != ok {
+			t.Errorf("version %q: %v", v, got)
+		}
+	}
+	digest := strings.Repeat("a", 64)
+	for ref, ok := range map[string]bool{
+		"ghcr.io/opengent7/runtime@sha256:" + digest: true,
+		"runtime@sha256:" + digest:                   true,
+		"ghcr.io/opengent7/runtime:latest":           false,
+		"runtime@sha256:" + digest[:63]:              false,
+		"runtime@sha256:" + strings.ToUpper(digest):  false,
+	} {
+		if got := ValidateImageRef(ref) == nil; got != ok {
+			t.Errorf("image %q: %v", ref, got)
+		}
+	}
+}
+
+func TestNextAgentVersionStatus(t *testing.T) {
+	all := []string{AgentVersionDiscovered, AgentVersionTesting, AgentVersionVerified, AgentVersionPublished, AgentVersionDeprecated, AgentVersionBlocked}
+	want := map[string]map[string]string{
+		"verify":    {AgentVersionDiscovered: AgentVersionVerified, AgentVersionTesting: AgentVersionVerified},
+		"publish":   {AgentVersionVerified: AgentVersionPublished, AgentVersionDeprecated: AgentVersionPublished, AgentVersionPublished: AgentVersionPublished},
+		"deprecate": {AgentVersionPublished: AgentVersionDeprecated},
+		"block": {
+			AgentVersionDiscovered: AgentVersionBlocked, AgentVersionTesting: AgentVersionBlocked, AgentVersionVerified: AgentVersionBlocked,
+			AgentVersionPublished: AgentVersionBlocked, AgentVersionDeprecated: AgentVersionBlocked,
+		},
+	}
+	for op, row := range want {
+		for _, cur := range all {
+			got, err := NextAgentVersionStatus(cur, op)
+			if exp, ok := row[cur]; ok {
+				if err != nil || got != exp {
+					t.Errorf("%s %s: got %q %v, want %q", op, cur, got, err, exp)
+				}
+			} else if !errors.Is(err, ErrInvalidVersionOperation) {
+				t.Errorf("%s %s must be rejected, got %q", op, cur, got)
+			}
+		}
+	}
+}
+
+func TestNextRuntimeStatus(t *testing.T) {
+	cases := []struct {
+		cur, op   string
+		isDefault bool
+		want      string
+		err       error
+	}{
+		{RuntimeTesting, "publish", false, RuntimePublished, nil},
+		{RuntimeDeprecated, "publish", false, RuntimePublished, nil},
+		{RuntimePublished, "publish", false, "", ErrInvalidVersionOperation},
+		{RuntimeBlocked, "publish", false, "", ErrInvalidVersionOperation},
+		{RuntimePublished, "deprecate", false, RuntimeDeprecated, nil},
+		{RuntimeTesting, "deprecate", false, "", ErrInvalidVersionOperation},
+		{RuntimePublished, "deprecate", true, "", ErrDefaultRuntimeBlocked},
+		{RuntimeTesting, "block", false, RuntimeBlocked, nil},
+		{RuntimePublished, "block", true, "", ErrDefaultRuntimeBlocked},
+		{RuntimeBlocked, "block", false, "", ErrInvalidVersionOperation},
+	}
+	for _, tc := range cases {
+		got, err := NextRuntimeStatus(tc.cur, tc.op, tc.isDefault)
+		if got != tc.want || !errors.Is(err, tc.err) {
+			t.Errorf("%s %s default=%v: got %q %v", tc.cur, tc.op, tc.isDefault, got, err)
+		}
+	}
+	if ValidateChannel("stable") != nil || ValidateChannel("nightly") == nil {
+		t.Error("channel validation")
+	}
+}
