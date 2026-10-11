@@ -1,10 +1,10 @@
 # OpenGent 实施设计：执行层与 Runtime
 
 > 状态：进行中
-> 最后核对：2026-10-10（基线提交：无，仓库未初始化）
-> 关联代码：无
+> 最后核对：2026-10-11（基线提交：f40a16d）
+> 关联代码：server/proto/、server/cmd/、server/internal/tunnel/
 
-本文从需求设计文档 [prd-opengent.md](prd-opengent.md)（v1.9）拆出，已按 v1.17（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
+本文从需求设计文档 [prd-opengent.md](prd-opengent.md)（v1.9）拆出，已按 v1.18（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
 
 ## 1. Provider 接口（原 PRD §8.1）
 
@@ -53,11 +53,11 @@ type Provider interface {
 
 | 进程 | 用户 | 说明 |
 | --- | --- | --- |
-| `og-init`（tini 之后） | root，只保留 `CAP_SETUID` / `CAP_SETGID` | 以对应用户启动下面两个进程、转发信号；以 `agent` 身份执行 `t3 auth pairing create --scope …` 与会话吊销（只经 `init.sock` 接受请求）。容器其余 capabilities 全部去掉，因此 root 也进不了 `agent` 的 0700 目录，`agent` 目录下的初始化都以 `agent` 身份执行 |
+| `og-init`（tini 之后） | root，只保留 `CAP_SETUID` / `CAP_SETGID` | 以对应用户启动下面两个进程、转发信号；以 `agent` 身份执行 `t3 auth pairing create --scopes …` 与会话吊销（只经 `init.sock` 接受请求）。容器其余 capabilities 全部去掉，因此 root 也进不了 `agent` 的 0700 目录，`agent` 目录下的初始化都以 `agent` 身份执行 |
 | Runtime Agent | `og-runtime`（UID 10002） | 监听容器网卡地址的转发端口（只接受 mTLS），把入站流量转到 `127.0.0.1:{runtime_port}`；管理 T3 Runtime 生命周期；不执行任何 `agent` 可控的文件 |
 | T3 Runtime 及其拉起的 Agent CLI、终端、无头 Chrome | `agent`（UID 10001） | 成员的全部工作负载 |
 
-端口：T3 Runtime 只监听 `127.0.0.1:3773`（默认端口，M0 已确认），启动参数 `t3 serve --host 127.0.0.1 --port 3773 --no-browser`，`T3CODE_HOME=/home/agent/.t3`。gVisor 下宿主侧无法访问沙箱内回环，因此入站一律经 Runtime Agent 的转发端口（例如 7443，mTLS）。密钥通过环境变量白名单传给 `agent` 进程（如 `runuser -w`），不出现在进程参数中。T3 自身的 T3 Connect、Tailscale、配对链接展示等对外暴露功能在 Fork 中关闭。
+端口：T3 Runtime 只监听 `127.0.0.1:3773`（默认端口，M0 已确认），启动参数 `t3 serve --host 127.0.0.1 --port 3773 --no-browser`，`T3CODE_HOME=/home/agent/.t3`。gVisor 下宿主侧无法访问沙箱内回环，因此入站一律经 Runtime Agent 的转发端口（例如 7443，mTLS）。密钥通过环境变量白名单传给 `agent` 进程（如 `runuser -w`），不出现在进程参数中。平台模式还必须跳过 T3 启动时的 Token / Pairing URL 签发与日志输出；T3 自身的 T3 Connect、Tailscale、配对链接展示等对外暴露功能在私有镜像中关闭。
 
 ## 3. Kubernetes 资源映射（原 PRD §8.3.2）
 

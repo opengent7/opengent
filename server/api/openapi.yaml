@@ -26,6 +26,10 @@ tags:
     description: 项目
   - name: plans
     description: 套餐
+  - name: members
+    description: 租户成员与邀请
+  - name: invitations
+    description: 接受邀请（公开）
 paths:
   /healthz:
     get:
@@ -645,6 +649,52 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+    post:
+      operationId: createProject
+      tags: [projects]
+      summary: 创建项目
+      description: |
+        租户管理员或超级管理员。项目数受套餐 `max_projects` 限制。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（slug 已被占用）、`QUOTA_EXCEEDED`（项目数上限）。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProjectRequest"
+            example:
+              name: Web
+              slug: web
+              description: 前端团队
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+              example:
+                id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: web
+                name: Web
+                description: 前端团队
+                status: active
+                created_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
   /projects/{project}:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -715,6 +765,477 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+    delete:
+      operationId: deleteProject
+      tags: [projects]
+      summary: 删除项目
+      description: |
+        租户管理员或超级管理员。要求项目内没有实例（实例在 M1a 任务 B5 引入后校验）。项目成员关系一并删除。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /projects/{project}:archive:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ProjectPath"
+    post:
+      operationId: archiveProject
+      tags: [projects]
+      summary: 归档项目
+      description: |
+        租户管理员。归档后不能新建实例（M1a 任务 B5 生效），已有实例转为 `Stopped`（B5）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（已归档）。
+      responses:
+        "200":
+          description: 已归档
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+              example:
+                id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: web
+                name: Web
+                description: 前端团队
+                status: archived
+                created_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /projects/{project}:unarchive:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ProjectPath"
+    post:
+      operationId: unarchiveProject
+      tags: [projects]
+      summary: 恢复项目
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（未归档）。
+      responses:
+        "200":
+          description: 已恢复
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+              example:
+                id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: web
+                name: Web
+                description: 前端团队
+                status: active
+                created_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /projects/{project}/members:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ProjectPath"
+    get:
+      operationId: listProjectMembers
+      tags: [projects]
+      summary: 项目成员列表
+      description: 能看到该项目的人都可以查看。错误码：`NOT_FOUND`。
+      responses:
+        "200":
+          description: 项目成员
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProjectMember"
+              example:
+                items:
+                  - user_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    email: alice@acme.com
+                    name: Alice
+                    role: project_admin
+                    added_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: addProjectMember
+      tags: [projects]
+      summary: 添加项目成员
+      description: |
+        项目管理员、租户管理员或超级管理员。被添加的用户必须是本租户的有效成员，否则返回 `NOT_FOUND`。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`（已是项目成员）、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddProjectMemberRequest"
+            example:
+              user_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+              role: project_member
+      responses:
+        "201":
+          description: 已添加
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectMember"
+              example:
+                user_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                email: bob@acme.com
+                name: Bob
+                role: project_member
+                added_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /projects/{project}/members/{user}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ProjectPath"
+      - $ref: "#/components/parameters/UserPath"
+    patch:
+      operationId: updateProjectMember
+      tags: [projects]
+      summary: 修改项目内角色
+      description: 项目管理员、租户管理员或超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectMemberRequest"
+            example:
+              role: project_admin
+      responses:
+        "204":
+          description: 已修改
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: removeProjectMember
+      tags: [projects]
+      summary: 移出项目
+      description: |
+        项目管理员、租户管理员或超级管理员。被移出成员在该项目中的实例按需求文档 §5.3.5 处理（M1a 任务 B5）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "204":
+          description: 已移出
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}/members:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    get:
+      operationId: listTenantMembers
+      tags: [members]
+      summary: 租户成员列表
+      description: 所有租户角色都可以查看（项目管理员需要从中挑选项目成员）。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 成员
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantMemberList"
+              example:
+                items:
+                  - user_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    email: alice@acme.com
+                    name: Alice
+                    role: tenant_admin
+                    status: active
+                    joined_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: inviteTenantMember
+      tags: [members]
+      summary: 邀请成员
+      description: |
+        租户管理员。邮箱已注册时直接加入租户与指定项目（`status: joined`）；未注册时创建 7 天有效、只能使用一次的邀请
+        （`status: invited`），邀请令牌只在本响应中返回一次（邮件发送在 M1a 任务 A8 接入）。同一邮箱的旧邀请会被吊销。
+        指定的项目以项目成员身份加入。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`CONFLICT`（已是成员）、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InviteMemberRequest"
+            example:
+              email: carol@acme.com
+              role: member
+              project_ids: [prj_01j9z3k6x8q2w5e7r9t1y3u5i7]
+      responses:
+        "201":
+          description: 已加入或已邀请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InviteMemberResponse"
+              example:
+                status: invited
+                invitation:
+                  id: inv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  email: carol@acme.com
+                  role: member
+                  project_ids: [prj_01j9z3k6x8q2w5e7r9t1y3u5i7]
+                  expires_at: "2026-10-18T08:00:00Z"
+                  created_at: "2026-10-11T08:00:00Z"
+                invitation_token: ogi_k3mP9qR2sT7vW4yZ8bC6dF5
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}/members/{user}:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+      - $ref: "#/components/parameters/UserPath"
+    patch:
+      operationId: updateTenantMember
+      tags: [members]
+      summary: 修改成员角色或状态
+      description: |
+        租户管理员。租户必须始终保留至少一个有效的租户管理员。停用的成员无法进入该租户，不影响其在其他租户中的身份。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（最后一个租户管理员）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMemberRequest"
+            example:
+              role: tenant_admin
+      responses:
+        "200":
+          description: 修改后的成员
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantMember"
+              example:
+                user_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                email: bob@acme.com
+                name: Bob
+                role: tenant_admin
+                status: active
+                joined_at: "2026-10-11T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: disableTenantMember
+      tags: [members]
+      summary: 停用成员
+      description: 租户管理员。等同于把 `status` 改为 `disabled`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（最后一个租户管理员）。
+      responses:
+        "204":
+          description: 已停用
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}/invitations:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    get:
+      operationId: listInvitations
+      tags: [members]
+      summary: 待接受的邀请
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 邀请
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Invitation"
+              example:
+                items:
+                  - id: inv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    email: carol@acme.com
+                    role: member
+                    project_ids: []
+                    expires_at: "2026-10-18T08:00:00Z"
+                    created_at: "2026-10-11T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}/invitations/{invitation}:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+      - name: invitation
+        in: path
+        required: true
+        schema:
+          type: string
+          example: inv_01j9z3k6x8q2w5e7r9t1y3u5i7
+    delete:
+      operationId: revokeInvitation
+      tags: [members]
+      summary: 吊销邀请
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或已不可用）。
+      responses:
+        "204":
+          description: 已吊销
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /invitations:preview:
+    post:
+      operationId: previewInvitation
+      tags: [invitations]
+      summary: 查看邀请
+      description: 公开接口，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvitationTokenRequest"
+            example:
+              token: ogi_k3mP9qR2sT7vW4yZ8bC6dF5
+      responses:
+        "200":
+          description: 邀请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationPreview"
+              example:
+                tenant_name: Acme
+                tenant_slug: acme
+                email: carol@acme.com
+                role: member
+                expires_at: "2026-10-18T08:00:00Z"
+        "410":
+          $ref: "#/components/responses/Error"
+
+  /invitations:accept:
+    post:
+      operationId: acceptInvitation
+      tags: [invitations]
+      summary: 接受邀请
+      description: |
+        公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
+        成功后用邮箱与密码登录。错误码：`INVITATION_INVALID`（不存在、已过期、已使用或已吊销）、`WEAK_PASSWORD`、`INVALID_ARGUMENT`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcceptInvitationRequest"
+            example:
+              token: ogi_k3mP9qR2sT7vW4yZ8bC6dF5
+              name: Carol
+              password: carol-password-12
+      responses:
+        "201":
+          description: 已加入
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcceptInvitationResponse"
+              example:
+                user_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                tenant_slug: acme
+                account_created: true
+        "400":
+          $ref: "#/components/responses/Error"
+        "410":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -739,6 +1260,20 @@ components:
       schema:
         type: string
         example: acme
+    ProjectPath:
+      name: project
+      in: path
+      required: true
+      schema:
+        type: string
+        example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+    UserPath:
+      name: user
+      in: path
+      required: true
+      schema:
+        type: string
+        example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
     PageSize:
       name: page_size
       in: query
@@ -1161,3 +1696,202 @@ components:
           type: string
         quota_overrides:
           $ref: "#/components/schemas/Quotas"
+
+    CreateProjectRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        slug:
+          type: string
+          minLength: 1
+          maxLength: 63
+          description: 小写字母、数字与连字符，租户内唯一
+        description:
+          type: string
+          maxLength: 1000
+
+    ProjectMember:
+      type: object
+      required: [user_id, email, name, role, added_at]
+      properties:
+        user_id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum: [project_admin, project_member]
+        added_at:
+          type: string
+          format: date-time
+
+    AddProjectMemberRequest:
+      type: object
+      required: [user_id, role]
+      properties:
+        user_id:
+          type: string
+        role:
+          type: string
+          enum: [project_admin, project_member]
+
+    UpdateProjectMemberRequest:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [project_admin, project_member]
+
+    TenantMember:
+      type: object
+      required: [user_id, email, name, role, status, joined_at]
+      properties:
+        user_id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum: [tenant_admin, member, auditor]
+        status:
+          type: string
+          enum: [active, disabled]
+        joined_at:
+          type: string
+          format: date-time
+
+    TenantMemberList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TenantMember"
+        next_page_token:
+          type: string
+
+    InviteMemberRequest:
+      type: object
+      required: [email, role]
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        role:
+          type: string
+          enum: [tenant_admin, member, auditor]
+        project_ids:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+
+    Invitation:
+      type: object
+      required: [id, email, role, project_ids, expires_at, created_at]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [tenant_admin, member, auditor]
+        project_ids:
+          type: array
+          items:
+            type: string
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    InviteMemberResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [joined, invited]
+        user_id:
+          type: string
+          description: "`joined` 时为已加入的用户"
+        invitation:
+          $ref: "#/components/schemas/Invitation"
+        invitation_token:
+          type: string
+          description: "`invited` 时返回一次，用于构造接受链接"
+
+    UpdateMemberRequest:
+      type: object
+      properties:
+        role:
+          type: string
+          enum: [tenant_admin, member, auditor]
+        status:
+          type: string
+          enum: [active, disabled]
+
+    InvitationTokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          maxLength: 256
+
+    InvitationPreview:
+      type: object
+      required: [tenant_name, tenant_slug, email, role, expires_at]
+      properties:
+        tenant_name:
+          type: string
+        tenant_slug:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [tenant_admin, member, auditor]
+        expires_at:
+          type: string
+          format: date-time
+
+    AcceptInvitationRequest:
+      type: object
+      required: [token, name, password]
+      properties:
+        token:
+          type: string
+          maxLength: 256
+        name:
+          type: string
+          maxLength: 100
+        password:
+          type: string
+          maxLength: 256
+
+    AcceptInvitationResponse:
+      type: object
+      required: [user_id, tenant_id, tenant_slug, account_created]
+      properties:
+        user_id:
+          type: string
+        tenant_id:
+          type: string
+        tenant_slug:
+          type: string
+        account_created:
+          type: boolean

@@ -11,6 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countActiveTenantAdmins = `-- name: CountActiveTenantAdmins :one
+SELECT count(*) FROM memberships WHERE tenant_id = $1 AND role = 'tenant_admin' AND status = 'active'
+`
+
+func (q *Queries) CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveTenantAdmins, tenantID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createMembership = `-- name: CreateMembership :one
 INSERT INTO memberships (tenant_id, user_id, role)
 VALUES ($1, $2, $3)
@@ -38,6 +49,40 @@ func (q *Queries) CreateMembership(ctx context.Context, arg CreateMembershipPara
 	return i, err
 }
 
+const getMember = `-- name: GetMember :one
+SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name
+FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.tenant_id = $1 AND m.user_id = $2
+`
+
+type GetMemberParams struct {
+	TenantID string
+	UserID   string
+}
+
+type GetMemberRow struct {
+	UserID    string
+	Role      string
+	Status    string
+	CreatedAt pgtype.Timestamptz
+	Email     string
+	Name      string
+}
+
+func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error) {
+	row := q.db.QueryRow(ctx, getMember, arg.TenantID, arg.UserID)
+	var i GetMemberRow
+	err := row.Scan(
+		&i.UserID,
+		&i.Role,
+		&i.Status,
+		&i.CreatedAt,
+		&i.Email,
+		&i.Name,
+	)
+	return i, err
+}
+
 const getMembership = `-- name: GetMembership :one
 SELECT tenant_id, user_id, role, status, last_active_at, created_at, updated_at FROM memberships WHERE tenant_id = $1 AND user_id = $2
 `
@@ -60,6 +105,64 @@ func (q *Queries) GetMembership(ctx context.Context, arg GetMembershipParams) (M
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listMembersPage = `-- name: ListMembersPage :many
+SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name
+FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.tenant_id = $1
+  AND ($2::timestamptz IS NULL
+       OR (m.created_at, m.user_id) > ($2::timestamptz, $3::text))
+ORDER BY m.created_at, m.user_id
+LIMIT $4
+`
+
+type ListMembersPageParams struct {
+	TenantID       string
+	AfterCreatedAt pgtype.Timestamptz
+	AfterID        pgtype.Text
+	PageLimit      int32
+}
+
+type ListMembersPageRow struct {
+	UserID    string
+	Role      string
+	Status    string
+	CreatedAt pgtype.Timestamptz
+	Email     string
+	Name      string
+}
+
+func (q *Queries) ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error) {
+	rows, err := q.db.Query(ctx, listMembersPage,
+		arg.TenantID,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMembersPageRow{}
+	for rows.Next() {
+		var i ListMembersPageRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Role,
+			&i.Status,
+			&i.CreatedAt,
+			&i.Email,
+			&i.Name,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listMembershipsForUser = `-- name: ListMembershipsForUser :many
@@ -111,4 +214,25 @@ func (q *Queries) ListMembershipsForUser(ctx context.Context, userID string) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateMembership = `-- name: UpdateMembership :exec
+UPDATE memberships SET role = $3, status = $4, updated_at = now() WHERE tenant_id = $1 AND user_id = $2
+`
+
+type UpdateMembershipParams struct {
+	TenantID string
+	UserID   string
+	Role     string
+	Status   string
+}
+
+func (q *Queries) UpdateMembership(ctx context.Context, arg UpdateMembershipParams) error {
+	_, err := q.db.Exec(ctx, updateMembership,
+		arg.TenantID,
+		arg.UserID,
+		arg.Role,
+		arg.Status,
+	)
+	return err
 }

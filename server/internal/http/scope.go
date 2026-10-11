@@ -54,8 +54,11 @@ func resolveTenant(resolver TenantResolver, ops map[string]operation) gen.Strict
 	}
 }
 
-// selfAudited 是自行记录成功与失败审计的认证接口（需要记录邮箱、失败原因等细节）。
-var selfAudited = map[string]bool{"Login": true, "RefreshToken": true, "Logout": true}
+// selfAudited 是不经审计中间件的公开接口：认证接口自行记录成功与失败（需要邮箱、失败原因等细节）；
+// 邀请预览是只读的 POST；接受邀请自行记录成功，令牌无效的匿名失败不入审计，避免刷写。
+var selfAudited = map[string]bool{
+	"Login": true, "RefreshToken": true, "Logout": true, "PreviewInvitation": true, "AcceptInvitation": true,
+}
 
 // auditWrites 保证每个写操作都有审计（AGENTS.md §3.6）：失败时在这里补记失败记录；
 // 成功时应已由 service 在业务事务内记录，否则记一条错误日志（集成测试会检查）。

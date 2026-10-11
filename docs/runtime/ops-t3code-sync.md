@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-10-11（基线提交 f572e3f）
+> 最后核对：2026-10-11（基线提交 f40a16d）
 > 关联代码：scripts/sync-t3code-upstream.sh、t3code/、.gitmodules
 
 ## 仓库布局

@@ -44,6 +44,8 @@ func TestCanTenantMatrix(t *testing.T) {
 		TenantUpdate:       {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		ProjectListAll:     {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		ProjectCreate:      {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		MemberList:         {"super_admin": allow, "tenant_admin": allow, "member": allow, "auditor": allow, "outsider": notFound},
+		MemberManage:       {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		TenantChangeStatus: {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
 		TenantSetPlan:      {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
 	}
@@ -76,6 +78,7 @@ func TestCanProjectMatrix(t *testing.T) {
 		ProjectUpdate:         {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
 		ProjectManageMembers:  {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
 		ProjectArchive:        {allow, allow, allow, forbid, forbid, notFound, notFound, forbid, notFound, notFound},
+		ProjectDelete:         {allow, allow, allow, forbid, forbid, notFound, notFound, forbid, notFound, notFound},
 		ProjectCreateInstance: {allow, allow, allow, allow, allow, notFound, notFound, allow, notFound, notFound},
 	}
 	for action, row := range want {

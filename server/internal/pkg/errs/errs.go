@@ -36,6 +36,9 @@ const (
 
 	// 租户（需求文档 §6.8.2）。
 	CodeTenantSuspended Code = "TENANT_SUSPENDED"
+
+	// 邀请不存在、已过期、已使用或已吊销（需求文档 §6.8.3）。
+	CodeInvitationInvalid Code = "INVITATION_INVALID"
 )
 
 var statusByCode = map[Code]int{
@@ -59,6 +62,7 @@ var statusByCode = map[Code]int{
 	CodePasswordChangeRequired: http.StatusForbidden,
 	CodeWeakPassword:           http.StatusBadRequest,
 	CodeTenantSuspended:        http.StatusForbidden,
+	CodeInvitationInvalid:      http.StatusGone,
 }
 
 // Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。

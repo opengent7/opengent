@@ -1,8 +1,8 @@
 # M1a 执行计划：平台基础
 
 > 状态：进行中
-> 最后核对：2026-10-10（基线提交 480a602）
-> 关联代码：server/、deploy/compose/、runtime/
+> 最后核对：2026-10-11（基线提交 f40a16d）
+> 关联代码：server/、deploy/compose/、t3code/
 
 本文把需求文档（`prd-opengent.md` v1.18）§17.1 中的 M1a 阶段拆成可执行的任务。需求与验收口径以 PRD 为准，工程约定以 `AGENTS.md` 为准；接口与数据模型的初版设计见 `plan-api-and-data-model.md`，执行层设计见 `plan-execution-runtime.md`；M0 结论见 `research-t3code-poc.md`。
 
@@ -14,11 +14,12 @@
 | T1 | 已完成 | 0dba609 | |
 | A1 | 已完成 | 见 git log | River 推迟到 B5（首次需要异步任务时接入）；`:action` 路径对外保留冒号，生成代码与运行时统一改写为 `/_actions/` |
 | A2 | 已完成 | 见 git log | 应用以 `opengent_app` 角色查询（超级用户会绕过 RLS）；审计日志靠撤销该角色的 UPDATE / DELETE 权限实现只追加 |
-| A3 | 已完成 | 见 git log | Access Token 用 Ed25519（D-014）；新增 `PUT /me/password`、`/me/sessions`；首次启动生成的初始密码输出到日志；顺带建立 `audit.Recorder` |
+| A3 | 已完成 | 见 git log | Access Token 用 Ed25519（D-014）；新增 `PUT /me/password`、`/me/sessions`；首次启动生成的初始密码仅在受控的首启输出中交付，首次登录强制修改且不得进入集中持久日志；顺带建立 `audit.Recorder` |
 | A4 | 已完成 | 见 git log | 认证、租户解析、审计三个中间件都从 openapi.yaml 读取规则（`security: []`、`X-OpenGent-Tenant` 头或 `{tenant}` 路径参数）；租户可用 ID 或 slug 指定；看不到的项目与跨租户一样返回 404；为验证授权提前提供了 `GET/PATCH /tenants/{tenant}`、`GET /projects`、`GET/PATCH /projects/{project}` |
 | A9 | 已完成 | 见 git log | 成功由 service 在业务事务内记录，失败由中间件补记；成功的写操作没有审计时记错误日志，集成测试据此失败；审计动作名即 operationId |
 | A5 | 进行中 | 见 git log | 已完成：`POST/GET /tenants`（同一事务内建租户、首个租户管理员、`default` 项目；邮箱未注册时新建账号并一次性返回初始密码，A7 / A8 就绪后可改为邀请邮件）、`:suspend` / `:resume`（同步返回 200）、`PUT /tenants/{tenant}/plan`、`GET /plans`；生效配额 = 套餐默认值叠加租户覆盖，缺失的键表示不限。**剩余**：停用时实例转 `Stopped`，依赖 B5 的实例生命周期 |
 | B1 | 已完成 | 见 git log | 交付库而非可执行程序（D-015）：`proto/tunnel/v1`、`internal/pki`（内部 CA）、`internal/tunnel`（Hub、Agent、注册服务）；注册令牌的数据库实现在 B2，Hub 在 Gateway 中的部署在 C1。验收：Hub 重启后节点按退避自动重连（测试中约 1 秒），默认退避上限 30 秒，保证 2 分钟内恢复 |
+| A7 | 进行中 | 见 git log | 已完成：项目创建（受套餐 `max_projects` 限制）/ 删除 / 归档 / 恢复、项目成员与项目管理员、租户成员目录、角色与停用（保留至少一个有效租户管理员）、邀请（已确认口径：已注册邮箱在邀请时直接加入，未注册邮箱获得 7 天一次性链接，接受时设置姓名与密码）。**剩余**：邀请邮件发送（A8）；归档 / 移出成员 / 删除项目时的实例处理（B5） |
 
 ## 一、目标与完成标准
 
@@ -38,7 +39,7 @@ M1a 完成标准中的端到端流程，用到了 PRD 排在后续阶段的能�
 | 成员登录 T3 Web | T3 平台模式登录（C3）在 M3 | M1a 使用**未改造的** T3 Web：成员调用 `:connect` 取得配对凭据后，打开经 Gateway 的配对链接（M0 已验证可行） |
 | 实例使用的模型 API Key | 密钥管理在 M1b | M1a 只做最小注入：租户级"模型供应商"一条记录（Base URL + Key，信封加密），实例启动时注入；完整的三作用域密钥在 M1b |
 | Agent CLI 安装到实例 | Agent Package 分发（PRD §9.7）需要对象存储 | M1a 把 Codex、Claude Code 预装进 Runtime 镜像，Agent 目录只记录版本；Package 分发与对象存储在 M1b / M2 |
-| 实例出站 | 出站白名单在 M1b | M1a 实例接入普通 bridge 网络，不做出站限制；M1b 切换到内部网络 + 出站代理 |
+| 实例出站 | 出站白名单在 M1b | M1a 仅在本地开发/测试使用普通 bridge 网络；生产部署必须阻止该配置，切换到内部网络 + 出站代理后才可运行 |
 | 空闲休眠 / 访问唤醒 | M1b | M1a 只做创建、启动、停止、删除（含宽限与撤销） |
 
 ## 三、任务清单
@@ -51,7 +52,7 @@ M1a 完成标准中的端到端流程，用到了 PRD 排在后续阶段的能�
 | --- | --- | --- | --- |
 | T1 | 代码生成与工具链：用 Go `tool` 指令固定 sqlc、goose、oapi-codegen、golangci-lint 版本；`make gen`、`make migrate`、`make lint` 可用 | CI 校验 `make gen` 后无 diff | — |
 | T2 | Runtime 镜像：把 `poc/m0/runtime` 整理到 `runtime/`，包含 T3 nightly、Codex、Claude Code、bubblewrap、`libatomic1`；入口改为 `og-init` | 镜像可在 runc / runsc 下启动，T3 只监听回环 | B4 |
-| T3 | T3 Code Fork 仓库：Fork 到 `opengent7/t3code`，以 submodule 引入并锁定 nightly 标签 | submodule 指向 `v0.0.46-nightly.20261010.2922` | — |
+| T3 | T3 Code 私有镜像仓库：同步到 `opengent7/t3code`，以 submodule 引入并锁定 nightly 标签 | submodule 指向 `v0.0.46-nightly.20261010.2922` | — |
 
 ### A：控制面核心（`server/cmd/server`）
 
@@ -71,7 +72,7 @@ M1a 完成标准中的端到端流程，用到了 PRD 排在后续阶段的能�
 
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
-| B1 | 隧道协议：`proto/` 定义（Hello、Heartbeat、InstanceStatus、EnsureInstance、OpenStream 等）、平台内部 CA、注册令牌换取 mTLS 证书、多路复用（yamux 或 gRPC stream） | Node Agent 断线后指数退避重连，2 分钟内恢复 | A1 |
+| B1 | 隧道协议：`proto/` 定义（Hello、Heartbeat、InstanceStatus、EnsureInstance、OpenStream 等）、平台内部 CA、注册令牌换取 mTLS 证书、多路复用（gRPC 双向流） | Node Agent 断线后指数退避重连，2 分钟内恢复；平台模式启动日志不含 Token / Pairing URL | A1 |
 | B2 | 执行目标与节点 API：Docker 目标 CRUD、注册令牌与安装命令、节点心跳与能力上报（部署形态、运行时列表）、可见范围（租户共享 / 指定项目）、封锁 / 排空 | 安装脚本在测试主机上 10 分钟内完成接入 | B1、A4 |
 | B3 | Node Agent（Docker 模式）：注册、心跳、对账（按容器标签）、EnsureInstance / Start / Stop / Delete、卷与网络管理；不使用 `docker cp` | Node Agent 重启后实例不受影响并自动对账 | B1 |
 | B4 | 实例内进程：`og-init`（以对应用户启动进程、`init.sock` 代签配对凭据）、`runtime-agent`（mTLS 转发端口、GetDesiredConfig、写 T3 `settings.json`、注入模型 Key、ReportReady） | 实例启动后上报 Ready；配对凭据只经 `og-init` 签发 | B1 |
@@ -91,7 +92,7 @@ M1a 完成标准中的端到端流程，用到了 PRD 排在后续阶段的能�
 
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
-| E1 | Compose 部署：server、gateway、postgres、mailpit；同机 Docker 目标（本机安装 Node Agent）；首次启动输出超级管理员初始密码 | `make dev` 后 10 分钟内可创建第一个可对话实例 | A–C |
+| E1 | Compose 部署：server、gateway、postgres、mailpit；同机 Docker 目标（本机安装 Node Agent）；首次启动以受控的一次性方式交付超级管理员初始密码，首次登录强制改密且不进入集中持久日志 | `make dev` 后 10 分钟内可创建第一个可对话实例 | A–C |
 | E2 | `ogctl` 命令行与 `make e2e-m1a`：按完成标准脚本化执行端到端流程 | CI 中端到端流程通过 | E1 |
 | E3 | 运行时文档：`docs/runtime/ops-local-dev.md`、`ops-deploy-compose.md`，以及 `spec-instance-state-machine.md`、`spec-api-errors.md` | 按文档可从零搭起本地环境 | E1 |
 
@@ -120,5 +121,5 @@ M1a 完成标准中的端到端流程，用到了 PRD 排在后续阶段的能�
 ## 六、已确认事项（2026-10-10）
 
 1. 第二节"M1a 的范围边界"中的 6 条处理方式全部采用。
-2. 现在就 Fork `pingdotgg/t3code` 到 `opengent7/t3code`，以 submodule 引入（任务 T3）。
+2. 现在就把 `pingdotgg/t3code` 同步到私有镜像 `opengent7/t3code`，以 submodule 引入（任务 T3）。
 3. 开发分支推送到 GitHub。

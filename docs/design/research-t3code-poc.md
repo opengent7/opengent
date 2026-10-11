@@ -1,10 +1,10 @@
 # M0 技术验证：T3 Code 改造可行性
 
 > 状态：有效
-> 最后核对：2026-10-10（基线提交：无，仓库未初始化）
-> 关联代码：无
+> 最后核对：2026-10-11（基线提交：f40a16d）
+> 关联代码：t3code/、scripts/sync-t3code-upstream.sh
 
-本文记录需求文档（`prd-opengent.md` v1.16 → v1.17）§17.1 M0 阶段的验证过程与结论。上游代码：`pingdotgg/t3code`，本地检出于 `/tmp/og-m0/t3code`（可用 `git clone https://github.com/pingdotgg/t3code.git` 重建）。
+本文记录需求文档（`prd-opengent.md` v1.16 → v1.18）§17.1 M0 阶段的验证过程与结论。上游代码：`pingdotgg/t3code`，本地检出于 `/tmp/og-m0/t3code`（可用 `git clone https://github.com/pingdotgg/t3code.git` 重建）。
 
 ## 一、验证项进度
 
@@ -27,7 +27,7 @@ PRD §4.3.3、§9.1 写的是"锁定 v0.0.45"。源码调研发现：
 - 这些能力都在 main 上。截至 2026-10-10，main 比 v0.0.45 多 629 个提交；尚无 v0.0.46 正式版，只有 preview / nightly 标签。
 - PRD 的描述实际上与 main 一致（PRD 编写时参考的是 main 上的文档）。
 
-**已决定**（PRD v1.16）：Fork 基线改为"上游 main 的固定提交"，M0 期间使用 nightly 标签 `v0.0.46-nightly.20261010.2922`（提交 `bd2346eda`，比最初调研的 `c77a7b7ee` 早一个仅涉及 Web 样式的提交；npm 上有同名版本 `t3@0.0.46-nightly.20261010.2922`，可直接安装）；v0.0.46 正式版发布后切换到该标签，此后按 PRD §11.6 每月合并一次。PRD §4.3.3、§9.1、§11.6 已同步修改。
+**已决定**（PRD v1.16）：私有镜像基线改为"上游 main 的固定提交"，M0 期间使用 nightly 标签 `v0.0.46-nightly.20261010.2922`（提交 `bd2346eda`，比最初调研的 `c77a7b7ee` 早一个仅涉及 Web 样式的提交；npm 上有同名版本 `t3@0.0.46-nightly.20261010.2922`，可直接安装）；v0.0.46 正式版发布后切换到该标签，此后按 PRD §11.6 每月合并一次。PRD §4.3.3、§9.1、§11.6 已同步修改。
 
 以下结论在 `c77a7b7ee` 上调研，已确认同样适用于 `bd2346eda`。
 
@@ -92,7 +92,7 @@ t3 serve --host 127.0.0.1 --port 3773 --no-browser
 
 **环境**：测试主机 Debian 13 x86_64（VMware 虚拟机，4 核 6G，Docker 26，cgroup v2，有 `/dev/kvm`）；Runtime 镜像基于 `node:24-trixie-slim` + `t3@0.0.46-nightly.20261010.2922` + `@openai/codex`；模型使用 OpenAI 兼容接口。PoC 文件在仓库 `poc/m0/`（`runtime/`、`gateway/`），截图在 `poc/m0/out/`。
 
-**容器参数**：`--cap-drop ALL --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2`；Gateway 为 Caddy 边车容器，共享实例网络命名空间，监听 `:8080` 转发到 `127.0.0.1:3773`，并剥离 `X-OpenGent-Authorization`。
+**容器参数**：`--cap-drop ALL --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2`；Gateway 为 Caddy 边车容器，共享实例网络命名空间，监听 `:8080` 转发到 `127.0.0.1:3773`，并剥离 `X-OpenGent-Authorization`、`og_ticket`、`og_gw`。
 
 ### 4.1 验证项 1：Runtime 启动与 Codex 对话
 
@@ -240,7 +240,7 @@ t3 serve --host 127.0.0.1 --port 3773 --no-browser
 
 **改动范围**：主要在 `apps/web/src/connection/storage.ts`（目录按键分区）与侧边栏环境列表的过滤逻辑，以及桌面端设置中固定启用本地服务端。`storage.ts` 有 921 行且上游改动频繁，建议把分区逻辑写成独立适配层，减少合并冲突。
 
-**未完成**：没有从源码构建桌面端做运行验证；桌面端经 Gateway 子域名连接远程环境（验证项 2 的桌面部分）也未实测。建议放到 M3 开始时用最小改动验证。
+**历史记录（已由 4.8 补充验证关闭）**：本节最初记录时尚未从源码构建桌面端，也未实测桌面端经 Gateway 子域名连接远程环境；4.8 已补充完成这两项验证，当前以 4.8 和顶部验证项进度为准。
 
 ### 4.8 补充验证：Claude Code、桌面端、双模式运行验证
 

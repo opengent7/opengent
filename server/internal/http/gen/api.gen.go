@@ -24,6 +24,24 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AddProjectMemberRequestRole.
+const (
+	AddProjectMemberRequestRoleProjectAdmin  AddProjectMemberRequestRole = "project_admin"
+	AddProjectMemberRequestRoleProjectMember AddProjectMemberRequestRole = "project_member"
+)
+
+// Valid indicates whether the value is a known member of the AddProjectMemberRequestRole enum.
+func (e AddProjectMemberRequestRole) Valid() bool {
+	switch e {
+	case AddProjectMemberRequestRoleProjectAdmin:
+		return true
+	case AddProjectMemberRequestRoleProjectMember:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateTenantRequestDefaultLocale.
 const (
 	CreateTenantRequestDefaultLocaleEnUS CreateTenantRequestDefaultLocale = "en-US"
@@ -36,6 +54,87 @@ func (e CreateTenantRequestDefaultLocale) Valid() bool {
 	case CreateTenantRequestDefaultLocaleEnUS:
 		return true
 	case CreateTenantRequestDefaultLocaleZhCN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InvitationRole.
+const (
+	InvitationRoleAuditor     InvitationRole = "auditor"
+	InvitationRoleMember      InvitationRole = "member"
+	InvitationRoleTenantAdmin InvitationRole = "tenant_admin"
+)
+
+// Valid indicates whether the value is a known member of the InvitationRole enum.
+func (e InvitationRole) Valid() bool {
+	switch e {
+	case InvitationRoleAuditor:
+		return true
+	case InvitationRoleMember:
+		return true
+	case InvitationRoleTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InvitationPreviewRole.
+const (
+	InvitationPreviewRoleAuditor     InvitationPreviewRole = "auditor"
+	InvitationPreviewRoleMember      InvitationPreviewRole = "member"
+	InvitationPreviewRoleTenantAdmin InvitationPreviewRole = "tenant_admin"
+)
+
+// Valid indicates whether the value is a known member of the InvitationPreviewRole enum.
+func (e InvitationPreviewRole) Valid() bool {
+	switch e {
+	case InvitationPreviewRoleAuditor:
+		return true
+	case InvitationPreviewRoleMember:
+		return true
+	case InvitationPreviewRoleTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InviteMemberRequestRole.
+const (
+	InviteMemberRequestRoleAuditor     InviteMemberRequestRole = "auditor"
+	InviteMemberRequestRoleMember      InviteMemberRequestRole = "member"
+	InviteMemberRequestRoleTenantAdmin InviteMemberRequestRole = "tenant_admin"
+)
+
+// Valid indicates whether the value is a known member of the InviteMemberRequestRole enum.
+func (e InviteMemberRequestRole) Valid() bool {
+	switch e {
+	case InviteMemberRequestRoleAuditor:
+		return true
+	case InviteMemberRequestRoleMember:
+		return true
+	case InviteMemberRequestRoleTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InviteMemberResponseStatus.
+const (
+	Invited InviteMemberResponseStatus = "invited"
+	Joined  InviteMemberResponseStatus = "joined"
+)
+
+// Valid indicates whether the value is a known member of the InviteMemberResponseStatus enum.
+func (e InviteMemberResponseStatus) Valid() bool {
+	switch e {
+	case Invited:
+		return true
+	case Joined:
 		return true
 	default:
 		return false
@@ -72,6 +171,24 @@ func (e ProjectStatus) Valid() bool {
 	case ProjectStatusActive:
 		return true
 	case ProjectStatusArchived:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectMemberRole.
+const (
+	ProjectMemberRoleProjectAdmin  ProjectMemberRole = "project_admin"
+	ProjectMemberRoleProjectMember ProjectMemberRole = "project_member"
+)
+
+// Valid indicates whether the value is a known member of the ProjectMemberRole enum.
+func (e ProjectMemberRole) Valid() bool {
+	switch e {
+	case ProjectMemberRoleProjectAdmin:
+		return true
+	case ProjectMemberRoleProjectMember:
 		return true
 	default:
 		return false
@@ -117,21 +234,60 @@ func (e TenantStatus) Valid() bool {
 	}
 }
 
+// Defines values for TenantMemberRole.
+const (
+	TenantMemberRoleAuditor     TenantMemberRole = "auditor"
+	TenantMemberRoleMember      TenantMemberRole = "member"
+	TenantMemberRoleTenantAdmin TenantMemberRole = "tenant_admin"
+)
+
+// Valid indicates whether the value is a known member of the TenantMemberRole enum.
+func (e TenantMemberRole) Valid() bool {
+	switch e {
+	case TenantMemberRoleAuditor:
+		return true
+	case TenantMemberRoleMember:
+		return true
+	case TenantMemberRoleTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantMemberStatus.
+const (
+	TenantMemberStatusActive   TenantMemberStatus = "active"
+	TenantMemberStatusDisabled TenantMemberStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the TenantMemberStatus enum.
+func (e TenantMemberStatus) Valid() bool {
+	switch e {
+	case TenantMemberStatusActive:
+		return true
+	case TenantMemberStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantMembershipRole.
 const (
-	Auditor     TenantMembershipRole = "auditor"
-	Member      TenantMembershipRole = "member"
-	TenantAdmin TenantMembershipRole = "tenant_admin"
+	TenantMembershipRoleAuditor     TenantMembershipRole = "auditor"
+	TenantMembershipRoleMember      TenantMembershipRole = "member"
+	TenantMembershipRoleTenantAdmin TenantMembershipRole = "tenant_admin"
 )
 
 // Valid indicates whether the value is a known member of the TenantMembershipRole enum.
 func (e TenantMembershipRole) Valid() bool {
 	switch e {
-	case Auditor:
+	case TenantMembershipRoleAuditor:
 		return true
-	case Member:
+	case TenantMembershipRoleMember:
 		return true
-	case TenantAdmin:
+	case TenantMembershipRoleTenantAdmin:
 		return true
 	default:
 		return false
@@ -192,10 +348,100 @@ func (e TokenResponseTokenType) Valid() bool {
 	}
 }
 
+// Defines values for UpdateMemberRequestRole.
+const (
+	UpdateMemberRequestRoleAuditor     UpdateMemberRequestRole = "auditor"
+	UpdateMemberRequestRoleMember      UpdateMemberRequestRole = "member"
+	UpdateMemberRequestRoleTenantAdmin UpdateMemberRequestRole = "tenant_admin"
+)
+
+// Valid indicates whether the value is a known member of the UpdateMemberRequestRole enum.
+func (e UpdateMemberRequestRole) Valid() bool {
+	switch e {
+	case UpdateMemberRequestRoleAuditor:
+		return true
+	case UpdateMemberRequestRoleMember:
+		return true
+	case UpdateMemberRequestRoleTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateMemberRequestStatus.
+const (
+	UpdateMemberRequestStatusActive   UpdateMemberRequestStatus = "active"
+	UpdateMemberRequestStatusDisabled UpdateMemberRequestStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the UpdateMemberRequestStatus enum.
+func (e UpdateMemberRequestStatus) Valid() bool {
+	switch e {
+	case UpdateMemberRequestStatusActive:
+		return true
+	case UpdateMemberRequestStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateProjectMemberRequestRole.
+const (
+	UpdateProjectMemberRequestRoleProjectAdmin  UpdateProjectMemberRequestRole = "project_admin"
+	UpdateProjectMemberRequestRoleProjectMember UpdateProjectMemberRequestRole = "project_member"
+)
+
+// Valid indicates whether the value is a known member of the UpdateProjectMemberRequestRole enum.
+func (e UpdateProjectMemberRequestRole) Valid() bool {
+	switch e {
+	case UpdateProjectMemberRequestRoleProjectAdmin:
+		return true
+	case UpdateProjectMemberRequestRoleProjectMember:
+		return true
+	default:
+		return false
+	}
+}
+
+// AcceptInvitationRequest defines model for AcceptInvitationRequest.
+type AcceptInvitationRequest struct {
+	Name     string `json:"name"`
+	Password string `json:"password"`
+	Token    string `json:"token"`
+}
+
+// AcceptInvitationResponse defines model for AcceptInvitationResponse.
+type AcceptInvitationResponse struct {
+	AccountCreated bool   `json:"account_created"`
+	TenantId       string `json:"tenant_id"`
+	TenantSlug     string `json:"tenant_slug"`
+	UserId         string `json:"user_id"`
+}
+
+// AddProjectMemberRequest defines model for AddProjectMemberRequest.
+type AddProjectMemberRequest struct {
+	Role   AddProjectMemberRequestRole `json:"role"`
+	UserId string                      `json:"user_id"`
+}
+
+// AddProjectMemberRequestRole defines model for AddProjectMemberRequest.Role.
+type AddProjectMemberRequestRole string
+
 // ChangePasswordRequest defines model for ChangePasswordRequest.
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"current_password"`
 	NewPassword     string `json:"new_password"`
+}
+
+// CreateProjectRequest defines model for CreateProjectRequest.
+type CreateProjectRequest struct {
+	Description *string `json:"description,omitempty"`
+	Name        string  `json:"name"`
+
+	// Slug 小写字母、数字与连字符，租户内唯一
+	Slug string `json:"slug"`
 }
 
 // CreateTenantRequest defines model for CreateTenantRequest.
@@ -242,6 +488,61 @@ type ErrorBody struct {
 		RequestId *string                 `json:"request_id,omitempty"`
 	} `json:"error"`
 }
+
+// Invitation defines model for Invitation.
+type Invitation struct {
+	CreatedAt  time.Time      `json:"created_at"`
+	Email      string         `json:"email"`
+	ExpiresAt  time.Time      `json:"expires_at"`
+	Id         string         `json:"id"`
+	ProjectIds []string       `json:"project_ids"`
+	Role       InvitationRole `json:"role"`
+}
+
+// InvitationRole defines model for Invitation.Role.
+type InvitationRole string
+
+// InvitationPreview defines model for InvitationPreview.
+type InvitationPreview struct {
+	Email      string                `json:"email"`
+	ExpiresAt  time.Time             `json:"expires_at"`
+	Role       InvitationPreviewRole `json:"role"`
+	TenantName string                `json:"tenant_name"`
+	TenantSlug string                `json:"tenant_slug"`
+}
+
+// InvitationPreviewRole defines model for InvitationPreview.Role.
+type InvitationPreviewRole string
+
+// InvitationTokenRequest defines model for InvitationTokenRequest.
+type InvitationTokenRequest struct {
+	Token string `json:"token"`
+}
+
+// InviteMemberRequest defines model for InviteMemberRequest.
+type InviteMemberRequest struct {
+	Email      string                  `json:"email"`
+	ProjectIds *[]string               `json:"project_ids,omitempty"`
+	Role       InviteMemberRequestRole `json:"role"`
+}
+
+// InviteMemberRequestRole defines model for InviteMemberRequest.Role.
+type InviteMemberRequestRole string
+
+// InviteMemberResponse defines model for InviteMemberResponse.
+type InviteMemberResponse struct {
+	Invitation *Invitation `json:"invitation,omitempty"`
+
+	// InvitationToken `invited` 时返回一次，用于构造接受链接
+	InvitationToken *string                    `json:"invitation_token,omitempty"`
+	Status          InviteMemberResponseStatus `json:"status"`
+
+	// UserId `joined` 时为已加入的用户
+	UserId *string `json:"user_id,omitempty"`
+}
+
+// InviteMemberResponseStatus defines model for InviteMemberResponse.Status.
+type InviteMemberResponseStatus string
 
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
@@ -295,6 +596,18 @@ type ProjectList struct {
 	Items         []Project `json:"items"`
 	NextPageToken *string   `json:"next_page_token,omitempty"`
 }
+
+// ProjectMember defines model for ProjectMember.
+type ProjectMember struct {
+	AddedAt time.Time         `json:"added_at"`
+	Email   string            `json:"email"`
+	Name    string            `json:"name"`
+	Role    ProjectMemberRole `json:"role"`
+	UserId  string            `json:"user_id"`
+}
+
+// ProjectMemberRole defines model for ProjectMember.Role.
+type ProjectMemberRole string
 
 // ProjectUpdate defines model for ProjectUpdate.
 type ProjectUpdate struct {
@@ -388,6 +701,28 @@ type TenantList struct {
 	NextPageToken *string  `json:"next_page_token,omitempty"`
 }
 
+// TenantMember defines model for TenantMember.
+type TenantMember struct {
+	Email    string             `json:"email"`
+	JoinedAt time.Time          `json:"joined_at"`
+	Name     string             `json:"name"`
+	Role     TenantMemberRole   `json:"role"`
+	Status   TenantMemberStatus `json:"status"`
+	UserId   string             `json:"user_id"`
+}
+
+// TenantMemberRole defines model for TenantMember.Role.
+type TenantMemberRole string
+
+// TenantMemberStatus defines model for TenantMember.Status.
+type TenantMemberStatus string
+
+// TenantMemberList defines model for TenantMemberList.
+type TenantMemberList struct {
+	Items         []TenantMember `json:"items"`
+	NextPageToken *string        `json:"next_page_token,omitempty"`
+}
+
 // TenantMembership defines model for TenantMembership.
 type TenantMembership struct {
 	Id   string               `json:"id"`
@@ -439,6 +774,26 @@ type TokenResponse struct {
 // TokenResponseTokenType defines model for TokenResponse.TokenType.
 type TokenResponseTokenType string
 
+// UpdateMemberRequest defines model for UpdateMemberRequest.
+type UpdateMemberRequest struct {
+	Role   *UpdateMemberRequestRole   `json:"role,omitempty"`
+	Status *UpdateMemberRequestStatus `json:"status,omitempty"`
+}
+
+// UpdateMemberRequestRole defines model for UpdateMemberRequest.Role.
+type UpdateMemberRequestRole string
+
+// UpdateMemberRequestStatus defines model for UpdateMemberRequest.Status.
+type UpdateMemberRequestStatus string
+
+// UpdateProjectMemberRequest defines model for UpdateProjectMemberRequest.
+type UpdateProjectMemberRequest struct {
+	Role UpdateProjectMemberRequestRole `json:"role"`
+}
+
+// UpdateProjectMemberRequestRole defines model for UpdateProjectMemberRequest.Role.
+type UpdateProjectMemberRequestRole string
+
 // User defines model for User.
 type User struct {
 	Email              string  `json:"email"`
@@ -456,6 +811,9 @@ type PageSize = int
 // PageToken defines model for PageToken.
 type PageToken = string
 
+// ProjectPath defines model for ProjectPath.
+type ProjectPath = string
+
 // RefreshCookie defines model for RefreshCookie.
 type RefreshCookie = string
 
@@ -464,6 +822,9 @@ type TenantHeader = string
 
 // TenantPath defines model for TenantPath.
 type TenantPath = string
+
+// UserPath defines model for UserPath.
+type UserPath = string
 
 // Error defines model for Error.
 type Error = ErrorBody
@@ -491,6 +852,18 @@ type ListProjectsParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// CreateProjectParams defines parameters for CreateProject.
+type CreateProjectParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteProjectParams defines parameters for DeleteProject.
+type DeleteProjectParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetProjectParams defines parameters for GetProject.
 type GetProjectParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -503,8 +876,52 @@ type UpdateProjectParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ArchiveProjectParams defines parameters for ArchiveProject.
+type ArchiveProjectParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UnarchiveProjectParams defines parameters for UnarchiveProject.
+type UnarchiveProjectParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListProjectMembersParams defines parameters for ListProjectMembers.
+type ListProjectMembersParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// AddProjectMemberParams defines parameters for AddProjectMember.
+type AddProjectMemberParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RemoveProjectMemberParams defines parameters for RemoveProjectMember.
+type RemoveProjectMemberParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateProjectMemberParams defines parameters for UpdateProjectMember.
+type UpdateProjectMemberParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListTenantsParams defines parameters for ListTenants.
 type ListTenantsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+}
+
+// ListTenantMembersParams defines parameters for ListTenantMembers.
+type ListTenantMembersParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
@@ -520,11 +937,26 @@ type LogoutJSONRequestBody = RefreshRequest
 // RefreshTokenJSONRequestBody defines body for RefreshToken for application/json ContentType.
 type RefreshTokenJSONRequestBody = RefreshRequest
 
+// AcceptInvitationJSONRequestBody defines body for AcceptInvitation for application/json ContentType.
+type AcceptInvitationJSONRequestBody = AcceptInvitationRequest
+
+// PreviewInvitationJSONRequestBody defines body for PreviewInvitation for application/json ContentType.
+type PreviewInvitationJSONRequestBody = InvitationTokenRequest
+
 // ChangeMyPasswordJSONRequestBody defines body for ChangeMyPassword for application/json ContentType.
 type ChangeMyPasswordJSONRequestBody = ChangePasswordRequest
 
+// CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
+type CreateProjectJSONRequestBody = CreateProjectRequest
+
 // UpdateProjectJSONRequestBody defines body for UpdateProject for application/json ContentType.
 type UpdateProjectJSONRequestBody = ProjectUpdate
+
+// AddProjectMemberJSONRequestBody defines body for AddProjectMember for application/json ContentType.
+type AddProjectMemberJSONRequestBody = AddProjectMemberRequest
+
+// UpdateProjectMemberJSONRequestBody defines body for UpdateProjectMember for application/json ContentType.
+type UpdateProjectMemberJSONRequestBody = UpdateProjectMemberRequest
 
 // CreateTenantJSONRequestBody defines body for CreateTenant for application/json ContentType.
 type CreateTenantJSONRequestBody = CreateTenantRequest
@@ -537,6 +969,12 @@ type ResumeTenantJSONRequestBody = TenantStatusChange
 
 // SuspendTenantJSONRequestBody defines body for SuspendTenant for application/json ContentType.
 type SuspendTenantJSONRequestBody = TenantStatusChange
+
+// InviteTenantMemberJSONRequestBody defines body for InviteTenantMember for application/json ContentType.
+type InviteTenantMemberJSONRequestBody = InviteMemberRequest
+
+// UpdateTenantMemberJSONRequestBody defines body for UpdateTenantMember for application/json ContentType.
+type UpdateTenantMemberJSONRequestBody = UpdateMemberRequest
 
 // SetTenantPlanJSONRequestBody defines body for SetTenantPlan for application/json ContentType.
 type SetTenantPlanJSONRequestBody = SetTenantPlanRequest
@@ -555,6 +993,12 @@ type ServerInterface interface {
 	// GetHealth 健康检查
 	// (GET /healthz)
 	GetHealth(c *gin.Context)
+	// AcceptInvitation 接受邀请
+	// (POST /invitations/_actions/accept)
+	AcceptInvitation(c *gin.Context)
+	// PreviewInvitation 查看邀请
+	// (POST /invitations/_actions/preview)
+	PreviewInvitation(c *gin.Context)
 	// GetMe 当前用户与所属租户
 	// (GET /me)
 	GetMe(c *gin.Context)
@@ -573,12 +1017,36 @@ type ServerInterface interface {
 	// ListProjects 项目列表
 	// (GET /projects)
 	ListProjects(c *gin.Context, params ListProjectsParams)
+	// CreateProject 创建项目
+	// (POST /projects)
+	CreateProject(c *gin.Context, params CreateProjectParams)
+	// DeleteProject 删除项目
+	// (DELETE /projects/{project})
+	DeleteProject(c *gin.Context, project string, params DeleteProjectParams)
 	// GetProject 项目详情
 	// (GET /projects/{project})
 	GetProject(c *gin.Context, project string, params GetProjectParams)
 	// UpdateProject 修改项目
 	// (PATCH /projects/{project})
 	UpdateProject(c *gin.Context, project string, params UpdateProjectParams)
+	// ArchiveProject 归档项目
+	// (POST /projects/{project}/_actions/archive)
+	ArchiveProject(c *gin.Context, project ProjectPath, params ArchiveProjectParams)
+	// UnarchiveProject 恢复项目
+	// (POST /projects/{project}/_actions/unarchive)
+	UnarchiveProject(c *gin.Context, project ProjectPath, params UnarchiveProjectParams)
+	// ListProjectMembers 项目成员列表
+	// (GET /projects/{project}/members)
+	ListProjectMembers(c *gin.Context, project ProjectPath, params ListProjectMembersParams)
+	// AddProjectMember 添加项目成员
+	// (POST /projects/{project}/members)
+	AddProjectMember(c *gin.Context, project ProjectPath, params AddProjectMemberParams)
+	// RemoveProjectMember 移出项目
+	// (DELETE /projects/{project}/members/{user})
+	RemoveProjectMember(c *gin.Context, project ProjectPath, user UserPath, params RemoveProjectMemberParams)
+	// UpdateProjectMember 修改项目内角色
+	// (PATCH /projects/{project}/members/{user})
+	UpdateProjectMember(c *gin.Context, project ProjectPath, user UserPath, params UpdateProjectMemberParams)
 	// ListTenants 租户列表
 	// (GET /tenants)
 	ListTenants(c *gin.Context, params ListTenantsParams)
@@ -597,6 +1065,24 @@ type ServerInterface interface {
 	// SuspendTenant 停用租户
 	// (POST /tenants/{tenant}/_actions/suspend)
 	SuspendTenant(c *gin.Context, tenant TenantPath)
+	// ListInvitations 待接受的邀请
+	// (GET /tenants/{tenant}/invitations)
+	ListInvitations(c *gin.Context, tenant TenantPath)
+	// RevokeInvitation 吊销邀请
+	// (DELETE /tenants/{tenant}/invitations/{invitation})
+	RevokeInvitation(c *gin.Context, tenant TenantPath, invitation string)
+	// ListTenantMembers 租户成员列表
+	// (GET /tenants/{tenant}/members)
+	ListTenantMembers(c *gin.Context, tenant TenantPath, params ListTenantMembersParams)
+	// InviteTenantMember 邀请成员
+	// (POST /tenants/{tenant}/members)
+	InviteTenantMember(c *gin.Context, tenant TenantPath)
+	// DisableTenantMember 停用成员
+	// (DELETE /tenants/{tenant}/members/{user})
+	DisableTenantMember(c *gin.Context, tenant TenantPath, user UserPath)
+	// UpdateTenantMember 修改成员角色或状态
+	// (PATCH /tenants/{tenant}/members/{user})
+	UpdateTenantMember(c *gin.Context, tenant TenantPath, user UserPath)
 	// SetTenantPlan 绑定套餐与配额覆盖
 	// (PUT /tenants/{tenant}/plan)
 	SetTenantPlan(c *gin.Context, tenant TenantPath)
@@ -703,6 +1189,32 @@ func (siw *ServerInterfaceWrapper) GetHealth(c *gin.Context) {
 	}
 
 	siw.Handler.GetHealth(c)
+}
+
+// AcceptInvitation operation middleware
+func (siw *ServerInterfaceWrapper) AcceptInvitation(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.AcceptInvitation(c)
+}
+
+// PreviewInvitation operation middleware
+func (siw *ServerInterfaceWrapper) PreviewInvitation(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PreviewInvitation(c)
 }
 
 // GetMe operation middleware
@@ -841,6 +1353,101 @@ func (siw *ServerInterfaceWrapper) ListProjects(c *gin.Context) {
 	siw.Handler.ListProjects(c, params)
 }
 
+// CreateProject operation middleware
+func (siw *ServerInterfaceWrapper) CreateProject(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateProjectParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateProject(c, params)
+}
+
+// DeleteProject operation middleware
+func (siw *ServerInterfaceWrapper) DeleteProject(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "project" -------------
+	var project string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", c.Param("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteProjectParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteProject(c, project, params)
+}
+
 // GetProject operation middleware
 func (siw *ServerInterfaceWrapper) GetProject(c *gin.Context) {
 
@@ -943,6 +1550,336 @@ func (siw *ServerInterfaceWrapper) UpdateProject(c *gin.Context) {
 	}
 
 	siw.Handler.UpdateProject(c, project, params)
+}
+
+// ArchiveProject operation middleware
+func (siw *ServerInterfaceWrapper) ArchiveProject(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", c.Param("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ArchiveProjectParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ArchiveProject(c, project, params)
+}
+
+// UnarchiveProject operation middleware
+func (siw *ServerInterfaceWrapper) UnarchiveProject(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", c.Param("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UnarchiveProjectParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UnarchiveProject(c, project, params)
+}
+
+// ListProjectMembers operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectMembers(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", c.Param("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListProjectMembersParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListProjectMembers(c, project, params)
+}
+
+// AddProjectMember operation middleware
+func (siw *ServerInterfaceWrapper) AddProjectMember(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", c.Param("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AddProjectMemberParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.AddProjectMember(c, project, params)
+}
+
+// RemoveProjectMember operation middleware
+func (siw *ServerInterfaceWrapper) RemoveProjectMember(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", c.Param("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "user" -------------
+	var user UserPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", c.Param("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter user: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveProjectMemberParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RemoveProjectMember(c, project, user, params)
+}
+
+// UpdateProjectMember operation middleware
+func (siw *ServerInterfaceWrapper) UpdateProjectMember(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "project" -------------
+	var project ProjectPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", c.Param("project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "user" -------------
+	var user UserPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", c.Param("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter user: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateProjectMemberParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateProjectMember(c, project, user, params)
 }
 
 // ListTenants operation middleware
@@ -1093,6 +2030,202 @@ func (siw *ServerInterfaceWrapper) SuspendTenant(c *gin.Context) {
 	siw.Handler.SuspendTenant(c, tenant)
 }
 
+// ListInvitations operation middleware
+func (siw *ServerInterfaceWrapper) ListInvitations(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant" -------------
+	var tenant TenantPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant", c.Param("tenant"), &tenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tenant: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListInvitations(c, tenant)
+}
+
+// RevokeInvitation operation middleware
+func (siw *ServerInterfaceWrapper) RevokeInvitation(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant" -------------
+	var tenant TenantPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant", c.Param("tenant"), &tenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tenant: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "invitation" -------------
+	var invitation string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "invitation", c.Param("invitation"), &invitation, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter invitation: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RevokeInvitation(c, tenant, invitation)
+}
+
+// ListTenantMembers operation middleware
+func (siw *ServerInterfaceWrapper) ListTenantMembers(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant" -------------
+	var tenant TenantPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant", c.Param("tenant"), &tenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tenant: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTenantMembersParams
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", c.Request.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter page_size: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "page_token" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_token", c.Request.URL.Query(), &params.PageToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter page_token: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListTenantMembers(c, tenant, params)
+}
+
+// InviteTenantMember operation middleware
+func (siw *ServerInterfaceWrapper) InviteTenantMember(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant" -------------
+	var tenant TenantPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant", c.Param("tenant"), &tenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tenant: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.InviteTenantMember(c, tenant)
+}
+
+// DisableTenantMember operation middleware
+func (siw *ServerInterfaceWrapper) DisableTenantMember(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant" -------------
+	var tenant TenantPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant", c.Param("tenant"), &tenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tenant: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "user" -------------
+	var user UserPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", c.Param("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter user: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DisableTenantMember(c, tenant, user)
+}
+
+// UpdateTenantMember operation middleware
+func (siw *ServerInterfaceWrapper) UpdateTenantMember(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant" -------------
+	var tenant TenantPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant", c.Param("tenant"), &tenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tenant: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "user" -------------
+	var user UserPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", c.Param("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter user: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateTenantMember(c, tenant, user)
+}
+
 // SetTenantPlan operation middleware
 func (siw *ServerInterfaceWrapper) SetTenantPlan(c *gin.Context) {
 
@@ -1162,8 +2295,24 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/tenants/:tenant", wrapper.GetTenant)
 	router.PATCH(options.BaseURL+"/tenants/:tenant", wrapper.UpdateTenant)
 	router.GET(options.BaseURL+"/projects", wrapper.ListProjects)
+	router.POST(options.BaseURL+"/projects", wrapper.CreateProject)
+	router.DELETE(options.BaseURL+"/projects/:project", wrapper.DeleteProject)
 	router.GET(options.BaseURL+"/projects/:project", wrapper.GetProject)
 	router.PATCH(options.BaseURL+"/projects/:project", wrapper.UpdateProject)
+	router.POST(options.BaseURL+"/projects/:project/_actions/archive", wrapper.ArchiveProject)
+	router.POST(options.BaseURL+"/projects/:project/_actions/unarchive", wrapper.UnarchiveProject)
+	router.GET(options.BaseURL+"/projects/:project/members", wrapper.ListProjectMembers)
+	router.POST(options.BaseURL+"/projects/:project/members", wrapper.AddProjectMember)
+	router.DELETE(options.BaseURL+"/projects/:project/members/:user", wrapper.RemoveProjectMember)
+	router.PATCH(options.BaseURL+"/projects/:project/members/:user", wrapper.UpdateProjectMember)
+	router.GET(options.BaseURL+"/tenants/:tenant/members", wrapper.ListTenantMembers)
+	router.POST(options.BaseURL+"/tenants/:tenant/members", wrapper.InviteTenantMember)
+	router.DELETE(options.BaseURL+"/tenants/:tenant/members/:user", wrapper.DisableTenantMember)
+	router.PATCH(options.BaseURL+"/tenants/:tenant/members/:user", wrapper.UpdateTenantMember)
+	router.GET(options.BaseURL+"/tenants/:tenant/invitations", wrapper.ListInvitations)
+	router.DELETE(options.BaseURL+"/tenants/:tenant/invitations/:invitation", wrapper.RevokeInvitation)
+	router.POST(options.BaseURL+"/invitations/_actions/preview", wrapper.PreviewInvitation)
+	router.POST(options.BaseURL+"/invitations/_actions/accept", wrapper.AcceptInvitation)
 }
 
 type ErrorJSONResponse ErrorBody
@@ -1375,6 +2524,92 @@ func (response GetHealth503JSONResponse) VisitGetHealthResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptInvitationRequestObject struct {
+	Body *AcceptInvitationJSONRequestBody
+}
+
+type AcceptInvitationResponseObject interface {
+	VisitAcceptInvitationResponse(w http.ResponseWriter) error
+}
+
+type AcceptInvitation201JSONResponse AcceptInvitationResponse
+
+func (response AcceptInvitation201JSONResponse) VisitAcceptInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptInvitation400JSONResponse struct{ ErrorJSONResponse }
+
+func (response AcceptInvitation400JSONResponse) VisitAcceptInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptInvitation410JSONResponse ErrorBody
+
+func (response AcceptInvitation410JSONResponse) VisitAcceptInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(410)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInvitationRequestObject struct {
+	Body *PreviewInvitationJSONRequestBody
+}
+
+type PreviewInvitationResponseObject interface {
+	VisitPreviewInvitationResponse(w http.ResponseWriter) error
+}
+
+type PreviewInvitation200JSONResponse InvitationPreview
+
+func (response PreviewInvitation200JSONResponse) VisitPreviewInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewInvitation410JSONResponse struct{ ErrorJSONResponse }
+
+func (response PreviewInvitation410JSONResponse) VisitPreviewInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(410)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -1668,6 +2903,172 @@ func (response ListProjects404JSONResponse) VisitListProjectsResponse(w http.Res
 	return err
 }
 
+type CreateProjectRequestObject struct {
+	Params CreateProjectParams
+	Body   *CreateProjectJSONRequestBody
+}
+
+type CreateProjectResponseObject interface {
+	VisitCreateProjectResponse(w http.ResponseWriter) error
+}
+
+type CreateProject201JSONResponse Project
+
+func (response CreateProject201JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject400JSONResponse struct{ ErrorJSONResponse }
+
+func (response CreateProject400JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject401JSONResponse ErrorBody
+
+func (response CreateProject401JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject403JSONResponse ErrorBody
+
+func (response CreateProject403JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject404JSONResponse ErrorBody
+
+func (response CreateProject404JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject409JSONResponse ErrorBody
+
+func (response CreateProject409JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProject422JSONResponse ErrorBody
+
+func (response CreateProject422JSONResponse) VisitCreateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteProjectRequestObject struct {
+	Project string `json:"project"`
+	Params  DeleteProjectParams
+}
+
+type DeleteProjectResponseObject interface {
+	VisitDeleteProjectResponse(w http.ResponseWriter) error
+}
+
+type DeleteProject204Response struct {
+}
+
+func (response DeleteProject204Response) VisitDeleteProjectResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteProject401JSONResponse struct{ ErrorJSONResponse }
+
+func (response DeleteProject401JSONResponse) VisitDeleteProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteProject403JSONResponse ErrorBody
+
+func (response DeleteProject403JSONResponse) VisitDeleteProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteProject404JSONResponse ErrorBody
+
+func (response DeleteProject404JSONResponse) VisitDeleteProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetProjectRequestObject struct {
 	Project string `json:"project"`
 	Params  GetProjectParams
@@ -1802,6 +3203,460 @@ func (response UpdateProject403JSONResponse) VisitUpdateProjectResponse(w http.R
 type UpdateProject404JSONResponse ErrorBody
 
 func (response UpdateProject404JSONResponse) VisitUpdateProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveProjectRequestObject struct {
+	Project ProjectPath `json:"project"`
+	Params  ArchiveProjectParams
+}
+
+type ArchiveProjectResponseObject interface {
+	VisitArchiveProjectResponse(w http.ResponseWriter) error
+}
+
+type ArchiveProject200JSONResponse Project
+
+func (response ArchiveProject200JSONResponse) VisitArchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveProject401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ArchiveProject401JSONResponse) VisitArchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveProject403JSONResponse ErrorBody
+
+func (response ArchiveProject403JSONResponse) VisitArchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveProject404JSONResponse ErrorBody
+
+func (response ArchiveProject404JSONResponse) VisitArchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveProject409JSONResponse ErrorBody
+
+func (response ArchiveProject409JSONResponse) VisitArchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnarchiveProjectRequestObject struct {
+	Project ProjectPath `json:"project"`
+	Params  UnarchiveProjectParams
+}
+
+type UnarchiveProjectResponseObject interface {
+	VisitUnarchiveProjectResponse(w http.ResponseWriter) error
+}
+
+type UnarchiveProject200JSONResponse Project
+
+func (response UnarchiveProject200JSONResponse) VisitUnarchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnarchiveProject401JSONResponse struct{ ErrorJSONResponse }
+
+func (response UnarchiveProject401JSONResponse) VisitUnarchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnarchiveProject403JSONResponse ErrorBody
+
+func (response UnarchiveProject403JSONResponse) VisitUnarchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnarchiveProject404JSONResponse ErrorBody
+
+func (response UnarchiveProject404JSONResponse) VisitUnarchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnarchiveProject409JSONResponse ErrorBody
+
+func (response UnarchiveProject409JSONResponse) VisitUnarchiveProjectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectMembersRequestObject struct {
+	Project ProjectPath `json:"project"`
+	Params  ListProjectMembersParams
+}
+
+type ListProjectMembersResponseObject interface {
+	VisitListProjectMembersResponse(w http.ResponseWriter) error
+}
+
+type ListProjectMembers200JSONResponse struct {
+	Items []ProjectMember `json:"items"`
+}
+
+func (response ListProjectMembers200JSONResponse) VisitListProjectMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectMembers401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListProjectMembers401JSONResponse) VisitListProjectMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectMembers403JSONResponse ErrorBody
+
+func (response ListProjectMembers403JSONResponse) VisitListProjectMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProjectMembers404JSONResponse ErrorBody
+
+func (response ListProjectMembers404JSONResponse) VisitListProjectMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMemberRequestObject struct {
+	Project ProjectPath `json:"project"`
+	Params  AddProjectMemberParams
+	Body    *AddProjectMemberJSONRequestBody
+}
+
+type AddProjectMemberResponseObject interface {
+	VisitAddProjectMemberResponse(w http.ResponseWriter) error
+}
+
+type AddProjectMember201JSONResponse ProjectMember
+
+func (response AddProjectMember201JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMember400JSONResponse struct{ ErrorJSONResponse }
+
+func (response AddProjectMember400JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMember401JSONResponse ErrorBody
+
+func (response AddProjectMember401JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMember403JSONResponse ErrorBody
+
+func (response AddProjectMember403JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMember404JSONResponse ErrorBody
+
+func (response AddProjectMember404JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddProjectMember409JSONResponse ErrorBody
+
+func (response AddProjectMember409JSONResponse) VisitAddProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveProjectMemberRequestObject struct {
+	Project ProjectPath `json:"project"`
+	User    UserPath    `json:"user"`
+	Params  RemoveProjectMemberParams
+}
+
+type RemoveProjectMemberResponseObject interface {
+	VisitRemoveProjectMemberResponse(w http.ResponseWriter) error
+}
+
+type RemoveProjectMember204Response struct {
+}
+
+func (response RemoveProjectMember204Response) VisitRemoveProjectMemberResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveProjectMember401JSONResponse struct{ ErrorJSONResponse }
+
+func (response RemoveProjectMember401JSONResponse) VisitRemoveProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveProjectMember403JSONResponse ErrorBody
+
+func (response RemoveProjectMember403JSONResponse) VisitRemoveProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveProjectMember404JSONResponse ErrorBody
+
+func (response RemoveProjectMember404JSONResponse) VisitRemoveProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectMemberRequestObject struct {
+	Project ProjectPath `json:"project"`
+	User    UserPath    `json:"user"`
+	Params  UpdateProjectMemberParams
+	Body    *UpdateProjectMemberJSONRequestBody
+}
+
+type UpdateProjectMemberResponseObject interface {
+	VisitUpdateProjectMemberResponse(w http.ResponseWriter) error
+}
+
+type UpdateProjectMember204Response struct {
+}
+
+func (response UpdateProjectMember204Response) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UpdateProjectMember400JSONResponse struct{ ErrorJSONResponse }
+
+func (response UpdateProjectMember400JSONResponse) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectMember401JSONResponse ErrorBody
+
+func (response UpdateProjectMember401JSONResponse) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectMember403JSONResponse ErrorBody
+
+func (response UpdateProjectMember403JSONResponse) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateProjectMember404JSONResponse ErrorBody
+
+func (response UpdateProjectMember404JSONResponse) VisitUpdateProjectMemberResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -2270,6 +4125,470 @@ func (response SuspendTenant409JSONResponse) VisitSuspendTenantResponse(w http.R
 	return err
 }
 
+type ListInvitationsRequestObject struct {
+	Tenant TenantPath `json:"tenant"`
+}
+
+type ListInvitationsResponseObject interface {
+	VisitListInvitationsResponse(w http.ResponseWriter) error
+}
+
+type ListInvitations200JSONResponse struct {
+	Items []Invitation `json:"items"`
+}
+
+func (response ListInvitations200JSONResponse) VisitListInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListInvitations401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListInvitations401JSONResponse) VisitListInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListInvitations403JSONResponse ErrorBody
+
+func (response ListInvitations403JSONResponse) VisitListInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListInvitations404JSONResponse ErrorBody
+
+func (response ListInvitations404JSONResponse) VisitListInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInvitationRequestObject struct {
+	Tenant     TenantPath `json:"tenant"`
+	Invitation string     `json:"invitation"`
+}
+
+type RevokeInvitationResponseObject interface {
+	VisitRevokeInvitationResponse(w http.ResponseWriter) error
+}
+
+type RevokeInvitation204Response struct {
+}
+
+func (response RevokeInvitation204Response) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RevokeInvitation401JSONResponse struct{ ErrorJSONResponse }
+
+func (response RevokeInvitation401JSONResponse) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInvitation403JSONResponse ErrorBody
+
+func (response RevokeInvitation403JSONResponse) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInvitation404JSONResponse ErrorBody
+
+func (response RevokeInvitation404JSONResponse) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTenantMembersRequestObject struct {
+	Tenant TenantPath `json:"tenant"`
+	Params ListTenantMembersParams
+}
+
+type ListTenantMembersResponseObject interface {
+	VisitListTenantMembersResponse(w http.ResponseWriter) error
+}
+
+type ListTenantMembers200JSONResponse TenantMemberList
+
+func (response ListTenantMembers200JSONResponse) VisitListTenantMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTenantMembers400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListTenantMembers400JSONResponse) VisitListTenantMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTenantMembers401JSONResponse ErrorBody
+
+func (response ListTenantMembers401JSONResponse) VisitListTenantMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTenantMembers403JSONResponse ErrorBody
+
+func (response ListTenantMembers403JSONResponse) VisitListTenantMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTenantMembers404JSONResponse ErrorBody
+
+func (response ListTenantMembers404JSONResponse) VisitListTenantMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InviteTenantMemberRequestObject struct {
+	Tenant TenantPath `json:"tenant"`
+	Body   *InviteTenantMemberJSONRequestBody
+}
+
+type InviteTenantMemberResponseObject interface {
+	VisitInviteTenantMemberResponse(w http.ResponseWriter) error
+}
+
+type InviteTenantMember201JSONResponse InviteMemberResponse
+
+func (response InviteTenantMember201JSONResponse) VisitInviteTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InviteTenantMember400JSONResponse struct{ ErrorJSONResponse }
+
+func (response InviteTenantMember400JSONResponse) VisitInviteTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InviteTenantMember401JSONResponse ErrorBody
+
+func (response InviteTenantMember401JSONResponse) VisitInviteTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InviteTenantMember403JSONResponse ErrorBody
+
+func (response InviteTenantMember403JSONResponse) VisitInviteTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InviteTenantMember404JSONResponse ErrorBody
+
+func (response InviteTenantMember404JSONResponse) VisitInviteTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InviteTenantMember409JSONResponse ErrorBody
+
+func (response InviteTenantMember409JSONResponse) VisitInviteTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DisableTenantMemberRequestObject struct {
+	Tenant TenantPath `json:"tenant"`
+	User   UserPath   `json:"user"`
+}
+
+type DisableTenantMemberResponseObject interface {
+	VisitDisableTenantMemberResponse(w http.ResponseWriter) error
+}
+
+type DisableTenantMember204Response struct {
+}
+
+func (response DisableTenantMember204Response) VisitDisableTenantMemberResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DisableTenantMember401JSONResponse struct{ ErrorJSONResponse }
+
+func (response DisableTenantMember401JSONResponse) VisitDisableTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DisableTenantMember403JSONResponse ErrorBody
+
+func (response DisableTenantMember403JSONResponse) VisitDisableTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DisableTenantMember404JSONResponse ErrorBody
+
+func (response DisableTenantMember404JSONResponse) VisitDisableTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DisableTenantMember409JSONResponse ErrorBody
+
+func (response DisableTenantMember409JSONResponse) VisitDisableTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTenantMemberRequestObject struct {
+	Tenant TenantPath `json:"tenant"`
+	User   UserPath   `json:"user"`
+	Body   *UpdateTenantMemberJSONRequestBody
+}
+
+type UpdateTenantMemberResponseObject interface {
+	VisitUpdateTenantMemberResponse(w http.ResponseWriter) error
+}
+
+type UpdateTenantMember200JSONResponse TenantMember
+
+func (response UpdateTenantMember200JSONResponse) VisitUpdateTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTenantMember400JSONResponse struct{ ErrorJSONResponse }
+
+func (response UpdateTenantMember400JSONResponse) VisitUpdateTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTenantMember401JSONResponse ErrorBody
+
+func (response UpdateTenantMember401JSONResponse) VisitUpdateTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTenantMember403JSONResponse ErrorBody
+
+func (response UpdateTenantMember403JSONResponse) VisitUpdateTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTenantMember404JSONResponse ErrorBody
+
+func (response UpdateTenantMember404JSONResponse) VisitUpdateTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTenantMember409JSONResponse ErrorBody
+
+func (response UpdateTenantMember409JSONResponse) VisitUpdateTenantMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetTenantPlanRequestObject struct {
 	Tenant TenantPath `json:"tenant"`
 	Body   *SetTenantPlanJSONRequestBody
@@ -2363,6 +4682,12 @@ type StrictServerInterface interface {
 	// GetHealth 健康检查
 	// (GET /healthz)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
+	// AcceptInvitation 接受邀请
+	// (POST /invitations/_actions/accept)
+	AcceptInvitation(ctx context.Context, request AcceptInvitationRequestObject) (AcceptInvitationResponseObject, error)
+	// PreviewInvitation 查看邀请
+	// (POST /invitations/_actions/preview)
+	PreviewInvitation(ctx context.Context, request PreviewInvitationRequestObject) (PreviewInvitationResponseObject, error)
 	// GetMe 当前用户与所属租户
 	// (GET /me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
@@ -2381,12 +4706,36 @@ type StrictServerInterface interface {
 	// ListProjects 项目列表
 	// (GET /projects)
 	ListProjects(ctx context.Context, request ListProjectsRequestObject) (ListProjectsResponseObject, error)
+	// CreateProject 创建项目
+	// (POST /projects)
+	CreateProject(ctx context.Context, request CreateProjectRequestObject) (CreateProjectResponseObject, error)
+	// DeleteProject 删除项目
+	// (DELETE /projects/{project})
+	DeleteProject(ctx context.Context, request DeleteProjectRequestObject) (DeleteProjectResponseObject, error)
 	// GetProject 项目详情
 	// (GET /projects/{project})
 	GetProject(ctx context.Context, request GetProjectRequestObject) (GetProjectResponseObject, error)
 	// UpdateProject 修改项目
 	// (PATCH /projects/{project})
 	UpdateProject(ctx context.Context, request UpdateProjectRequestObject) (UpdateProjectResponseObject, error)
+	// ArchiveProject 归档项目
+	// (POST /projects/{project}/_actions/archive)
+	ArchiveProject(ctx context.Context, request ArchiveProjectRequestObject) (ArchiveProjectResponseObject, error)
+	// UnarchiveProject 恢复项目
+	// (POST /projects/{project}/_actions/unarchive)
+	UnarchiveProject(ctx context.Context, request UnarchiveProjectRequestObject) (UnarchiveProjectResponseObject, error)
+	// ListProjectMembers 项目成员列表
+	// (GET /projects/{project}/members)
+	ListProjectMembers(ctx context.Context, request ListProjectMembersRequestObject) (ListProjectMembersResponseObject, error)
+	// AddProjectMember 添加项目成员
+	// (POST /projects/{project}/members)
+	AddProjectMember(ctx context.Context, request AddProjectMemberRequestObject) (AddProjectMemberResponseObject, error)
+	// RemoveProjectMember 移出项目
+	// (DELETE /projects/{project}/members/{user})
+	RemoveProjectMember(ctx context.Context, request RemoveProjectMemberRequestObject) (RemoveProjectMemberResponseObject, error)
+	// UpdateProjectMember 修改项目内角色
+	// (PATCH /projects/{project}/members/{user})
+	UpdateProjectMember(ctx context.Context, request UpdateProjectMemberRequestObject) (UpdateProjectMemberResponseObject, error)
 	// ListTenants 租户列表
 	// (GET /tenants)
 	ListTenants(ctx context.Context, request ListTenantsRequestObject) (ListTenantsResponseObject, error)
@@ -2405,6 +4754,24 @@ type StrictServerInterface interface {
 	// SuspendTenant 停用租户
 	// (POST /tenants/{tenant}/_actions/suspend)
 	SuspendTenant(ctx context.Context, request SuspendTenantRequestObject) (SuspendTenantResponseObject, error)
+	// ListInvitations 待接受的邀请
+	// (GET /tenants/{tenant}/invitations)
+	ListInvitations(ctx context.Context, request ListInvitationsRequestObject) (ListInvitationsResponseObject, error)
+	// RevokeInvitation 吊销邀请
+	// (DELETE /tenants/{tenant}/invitations/{invitation})
+	RevokeInvitation(ctx context.Context, request RevokeInvitationRequestObject) (RevokeInvitationResponseObject, error)
+	// ListTenantMembers 租户成员列表
+	// (GET /tenants/{tenant}/members)
+	ListTenantMembers(ctx context.Context, request ListTenantMembersRequestObject) (ListTenantMembersResponseObject, error)
+	// InviteTenantMember 邀请成员
+	// (POST /tenants/{tenant}/members)
+	InviteTenantMember(ctx context.Context, request InviteTenantMemberRequestObject) (InviteTenantMemberResponseObject, error)
+	// DisableTenantMember 停用成员
+	// (DELETE /tenants/{tenant}/members/{user})
+	DisableTenantMember(ctx context.Context, request DisableTenantMemberRequestObject) (DisableTenantMemberResponseObject, error)
+	// UpdateTenantMember 修改成员角色或状态
+	// (PATCH /tenants/{tenant}/members/{user})
+	UpdateTenantMember(ctx context.Context, request UpdateTenantMemberRequestObject) (UpdateTenantMemberResponseObject, error)
 	// SetTenantPlan 绑定套餐与配额覆盖
 	// (PUT /tenants/{tenant}/plan)
 	SetTenantPlan(ctx context.Context, request SetTenantPlanRequestObject) (SetTenantPlanResponseObject, error)
@@ -2594,6 +4961,68 @@ func (sh *strictHandler) GetHealth(ctx *gin.Context) {
 	}
 }
 
+// AcceptInvitation operation middleware
+func (sh *strictHandler) AcceptInvitation(ctx *gin.Context) {
+	var request AcceptInvitationRequestObject
+
+	var body AcceptInvitationJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.AcceptInvitation(ctx, request.(AcceptInvitationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcceptInvitation")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(AcceptInvitationResponseObject); ok {
+		if err := validResponse.VisitAcceptInvitationResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewInvitation operation middleware
+func (sh *strictHandler) PreviewInvitation(ctx *gin.Context) {
+	var request PreviewInvitationRequestObject
+
+	var body PreviewInvitationJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.PreviewInvitation(ctx, request.(PreviewInvitationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewInvitation")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(PreviewInvitationResponseObject); ok {
+		if err := validResponse.VisitPreviewInvitationResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetMe operation middleware
 func (sh *strictHandler) GetMe(ctx *gin.Context) {
 	var request GetMeRequestObject
@@ -2749,6 +5178,66 @@ func (sh *strictHandler) ListProjects(ctx *gin.Context, params ListProjectsParam
 	}
 }
 
+// CreateProject operation middleware
+func (sh *strictHandler) CreateProject(ctx *gin.Context, params CreateProjectParams) {
+	var request CreateProjectRequestObject
+
+	request.Params = params
+
+	var body CreateProjectJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateProject(ctx, request.(CreateProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateProject")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateProjectResponseObject); ok {
+		if err := validResponse.VisitCreateProjectResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteProject operation middleware
+func (sh *strictHandler) DeleteProject(ctx *gin.Context, project string, params DeleteProjectParams) {
+	var request DeleteProjectRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteProject(ctx, request.(DeleteProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteProject")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteProjectResponseObject); ok {
+		if err := validResponse.VisitDeleteProjectResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetProject operation middleware
 func (sh *strictHandler) GetProject(ctx *gin.Context, project string, params GetProjectParams) {
 	var request GetProjectRequestObject
@@ -2803,6 +5292,184 @@ func (sh *strictHandler) UpdateProject(ctx *gin.Context, project string, params 
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(UpdateProjectResponseObject); ok {
 		if err := validResponse.VisitUpdateProjectResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ArchiveProject operation middleware
+func (sh *strictHandler) ArchiveProject(ctx *gin.Context, project ProjectPath, params ArchiveProjectParams) {
+	var request ArchiveProjectRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ArchiveProject(ctx, request.(ArchiveProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ArchiveProject")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ArchiveProjectResponseObject); ok {
+		if err := validResponse.VisitArchiveProjectResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UnarchiveProject operation middleware
+func (sh *strictHandler) UnarchiveProject(ctx *gin.Context, project ProjectPath, params UnarchiveProjectParams) {
+	var request UnarchiveProjectRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UnarchiveProject(ctx, request.(UnarchiveProjectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UnarchiveProject")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UnarchiveProjectResponseObject); ok {
+		if err := validResponse.VisitUnarchiveProjectResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListProjectMembers operation middleware
+func (sh *strictHandler) ListProjectMembers(ctx *gin.Context, project ProjectPath, params ListProjectMembersParams) {
+	var request ListProjectMembersRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListProjectMembers(ctx, request.(ListProjectMembersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProjectMembers")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListProjectMembersResponseObject); ok {
+		if err := validResponse.VisitListProjectMembersResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddProjectMember operation middleware
+func (sh *strictHandler) AddProjectMember(ctx *gin.Context, project ProjectPath, params AddProjectMemberParams) {
+	var request AddProjectMemberRequestObject
+
+	request.Project = project
+	request.Params = params
+
+	var body AddProjectMemberJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.AddProjectMember(ctx, request.(AddProjectMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddProjectMember")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(AddProjectMemberResponseObject); ok {
+		if err := validResponse.VisitAddProjectMemberResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveProjectMember operation middleware
+func (sh *strictHandler) RemoveProjectMember(ctx *gin.Context, project ProjectPath, user UserPath, params RemoveProjectMemberParams) {
+	var request RemoveProjectMemberRequestObject
+
+	request.Project = project
+	request.User = user
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveProjectMember(ctx, request.(RemoveProjectMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveProjectMember")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RemoveProjectMemberResponseObject); ok {
+		if err := validResponse.VisitRemoveProjectMemberResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateProjectMember operation middleware
+func (sh *strictHandler) UpdateProjectMember(ctx *gin.Context, project ProjectPath, user UserPath, params UpdateProjectMemberParams) {
+	var request UpdateProjectMemberRequestObject
+
+	request.Project = project
+	request.User = user
+	request.Params = params
+
+	var body UpdateProjectMemberJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateProjectMember(ctx, request.(UpdateProjectMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateProjectMember")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateProjectMemberResponseObject); ok {
+		if err := validResponse.VisitUpdateProjectMemberResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -2998,6 +5665,180 @@ func (sh *strictHandler) SuspendTenant(ctx *gin.Context, tenant TenantPath) {
 	}
 }
 
+// ListInvitations operation middleware
+func (sh *strictHandler) ListInvitations(ctx *gin.Context, tenant TenantPath) {
+	var request ListInvitationsRequestObject
+
+	request.Tenant = tenant
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListInvitations(ctx, request.(ListInvitationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListInvitations")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListInvitationsResponseObject); ok {
+		if err := validResponse.VisitListInvitationsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeInvitation operation middleware
+func (sh *strictHandler) RevokeInvitation(ctx *gin.Context, tenant TenantPath, invitation string) {
+	var request RevokeInvitationRequestObject
+
+	request.Tenant = tenant
+	request.Invitation = invitation
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeInvitation(ctx, request.(RevokeInvitationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeInvitation")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RevokeInvitationResponseObject); ok {
+		if err := validResponse.VisitRevokeInvitationResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTenantMembers operation middleware
+func (sh *strictHandler) ListTenantMembers(ctx *gin.Context, tenant TenantPath, params ListTenantMembersParams) {
+	var request ListTenantMembersRequestObject
+
+	request.Tenant = tenant
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTenantMembers(ctx, request.(ListTenantMembersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTenantMembers")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListTenantMembersResponseObject); ok {
+		if err := validResponse.VisitListTenantMembersResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InviteTenantMember operation middleware
+func (sh *strictHandler) InviteTenantMember(ctx *gin.Context, tenant TenantPath) {
+	var request InviteTenantMemberRequestObject
+
+	request.Tenant = tenant
+
+	var body InviteTenantMemberJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.InviteTenantMember(ctx, request.(InviteTenantMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InviteTenantMember")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(InviteTenantMemberResponseObject); ok {
+		if err := validResponse.VisitInviteTenantMemberResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DisableTenantMember operation middleware
+func (sh *strictHandler) DisableTenantMember(ctx *gin.Context, tenant TenantPath, user UserPath) {
+	var request DisableTenantMemberRequestObject
+
+	request.Tenant = tenant
+	request.User = user
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DisableTenantMember(ctx, request.(DisableTenantMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DisableTenantMember")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DisableTenantMemberResponseObject); ok {
+		if err := validResponse.VisitDisableTenantMemberResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateTenantMember operation middleware
+func (sh *strictHandler) UpdateTenantMember(ctx *gin.Context, tenant TenantPath, user UserPath) {
+	var request UpdateTenantMemberRequestObject
+
+	request.Tenant = tenant
+	request.User = user
+
+	var body UpdateTenantMemberJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateTenantMember(ctx, request.(UpdateTenantMemberRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateTenantMember")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateTenantMemberResponseObject); ok {
+		if err := validResponse.VisitUpdateTenantMemberResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // SetTenantPlan operation middleware
 func (sh *strictHandler) SetTenantPlan(ctx *gin.Context, tenant TenantPath) {
 	var request SetTenantPlanRequestObject
@@ -3036,105 +5877,141 @@ func (sh *strictHandler) SetTenantPlan(ctx *gin.Context, tenant TenantPath) {
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
+	"/v8A",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

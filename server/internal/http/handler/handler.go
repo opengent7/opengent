@@ -51,6 +51,24 @@ type ProjectService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.ProjectPage, error)
 	Get(ctx context.Context, projectID string) (sqlc.Project, error)
 	Update(ctx context.Context, projectID string, in service.ProjectUpdate) (sqlc.Project, error)
+	Create(ctx context.Context, in service.CreateProjectInput) (sqlc.Project, error)
+	ChangeStatus(ctx context.Context, projectID, op string) (sqlc.Project, error)
+	Delete(ctx context.Context, projectID string) error
+	ListMembers(ctx context.Context, projectID string) ([]service.ProjectMember, error)
+	AddMember(ctx context.Context, projectID, userID, role string) (*service.ProjectMember, error)
+	UpdateMemberRole(ctx context.Context, projectID, userID, role string) error
+	RemoveMember(ctx context.Context, projectID, userID string) error
+}
+
+// MemberService 是租户成员与邀请接口依赖的用例。
+type MemberService interface {
+	List(ctx context.Context, pageSize int, pageToken string) (*service.MemberPage, error)
+	Invite(ctx context.Context, in service.InviteInput) (*service.InviteResult, error)
+	Update(ctx context.Context, userID string, in service.MemberUpdate) (*service.TenantMember, error)
+	ListInvitations(ctx context.Context) ([]sqlc.TenantInvitation, error)
+	RevokeInvitation(ctx context.Context, invitationID string) error
+	Preview(ctx context.Context, token string) (*service.InvitationPreview, error)
+	Accept(ctx context.Context, in service.AcceptInput) (*service.AcceptResult, error)
 }
 
 // API 是平台 API 的实现。
@@ -60,6 +78,7 @@ type API struct {
 	Me       MeService
 	Tenants  TenantService
 	Projects ProjectService
+	Members  MemberService
 	// Clock 用于计算令牌剩余有效期。
 	Clock interface{ Now() time.Time }
 }

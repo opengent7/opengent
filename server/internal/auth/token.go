@@ -23,6 +23,8 @@ const (
 	Audience = "opengent-api"
 
 	refreshTokenPrefix = "ogr_"
+	// InvitationTokenPrefix 是邀请令牌的前缀。
+	InvitationTokenPrefix = "ogi_"
 )
 
 // ErrInvalidToken 表示令牌无效（签名、格式、过期或声明不符）。
@@ -110,21 +112,27 @@ func (s *TokenSigner) Verify(token string) (*Claims, error) {
 	return &claims, nil
 }
 
-// NewRefreshToken 生成不透明的 Refresh Token，返回明文与用于存储的哈希。
-func NewRefreshToken() (token, hash string, err error) {
+// NewOpaqueToken 生成带前缀的不透明令牌（256 位随机数），返回明文与用于存储的哈希。
+func NewOpaqueToken(prefix string) (token, hash string, err error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return "", "", fmt.Errorf("generate refresh token: %w", err)
+		return "", "", fmt.Errorf("generate token: %w", err)
 	}
-	token = refreshTokenPrefix + base64.RawURLEncoding.EncodeToString(b)
-	return token, HashRefreshToken(token), nil
+	token = prefix + base64.RawURLEncoding.EncodeToString(b)
+	return token, HashToken(token), nil
 }
 
-// HashRefreshToken 返回 Refresh Token 的存储哈希。令牌本身有 256 位随机熵，因此用 SHA-256 即可，无需加盐慢哈希。
-func HashRefreshToken(token string) string {
+// HashToken 返回不透明令牌的存储哈希。令牌本身有 256 位随机熵，因此用 SHA-256 即可，无需加盐慢哈希。
+func HashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
 }
+
+// NewRefreshToken 生成不透明的 Refresh Token，返回明文与用于存储的哈希。
+func NewRefreshToken() (token, hash string, err error) { return NewOpaqueToken(refreshTokenPrefix) }
+
+// HashRefreshToken 返回 Refresh Token 的存储哈希。
+func HashRefreshToken(token string) string { return HashToken(token) }
 
 // LooksLikeRefreshToken 粗略判断格式，避免对明显无效的输入查库。
 func LooksLikeRefreshToken(token string) bool {

@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-10-10（基线提交：无，仓库未初始化）
+> 最后核对：2026-10-11（基线提交：f40a16d）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -117,7 +117,11 @@ flowchart LR
 
 ### runtime/
 
-暂无。代码落地后，预计首批建立：`spec-api-errors.md`、`spec-instance-state-machine.md`、`spec-rbac-and-tenancy.md`、`ops-local-dev.md`、`ops-deploy-compose.md`、`ops-deploy-helm.md`。
+| 文档 | 状态 | 内容 |
+| --- | --- | --- |
+| [ops-t3code-sync.md](runtime/ops-t3code-sync.md) | 有效 | T3 Code 私有镜像与上游同步流程 |
+
+代码落地后，预计继续建立：`spec-api-errors.md`、`spec-instance-state-machine.md`、`spec-rbac-and-tenancy.md`、`ops-local-dev.md`、`ops-deploy-compose.md`、`ops-deploy-helm.md`。
 
 ### archive/
 

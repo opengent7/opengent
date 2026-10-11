@@ -58,3 +58,91 @@ func projectDTO(p sqlc.Project) gen.Project {
 		Status: gen.ProjectStatus(p.Status), CreatedAt: p.CreatedAt.Time,
 	}
 }
+
+// CreateProject 创建项目。
+func (a *API) CreateProject(ctx context.Context, req gen.CreateProjectRequestObject) (gen.CreateProjectResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	p, err := a.Projects.Create(ctx, service.CreateProjectInput{
+		Name: req.Body.Name, Slug: req.Body.Slug, Description: deref(req.Body.Description),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateProject201JSONResponse(projectDTO(p)), nil
+}
+
+// DeleteProject 删除项目。
+func (a *API) DeleteProject(ctx context.Context, req gen.DeleteProjectRequestObject) (gen.DeleteProjectResponseObject, error) {
+	if err := a.Projects.Delete(ctx, req.Project); err != nil {
+		return nil, err
+	}
+	return gen.DeleteProject204Response{}, nil
+}
+
+// ArchiveProject 归档项目。
+func (a *API) ArchiveProject(ctx context.Context, req gen.ArchiveProjectRequestObject) (gen.ArchiveProjectResponseObject, error) {
+	p, err := a.Projects.ChangeStatus(ctx, req.Project, "archive")
+	if err != nil {
+		return nil, err
+	}
+	return gen.ArchiveProject200JSONResponse(projectDTO(p)), nil
+}
+
+// UnarchiveProject 恢复项目。
+func (a *API) UnarchiveProject(ctx context.Context, req gen.UnarchiveProjectRequestObject) (gen.UnarchiveProjectResponseObject, error) {
+	p, err := a.Projects.ChangeStatus(ctx, req.Project, "unarchive")
+	if err != nil {
+		return nil, err
+	}
+	return gen.UnarchiveProject200JSONResponse(projectDTO(p)), nil
+}
+
+// ListProjectMembers 返回项目成员。
+func (a *API) ListProjectMembers(ctx context.Context, req gen.ListProjectMembersRequestObject) (gen.ListProjectMembersResponseObject, error) {
+	members, err := a.Projects.ListMembers(ctx, req.Project)
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.ListProjectMembers200JSONResponse{Items: make([]gen.ProjectMember, 0, len(members))}
+	for _, m := range members {
+		resp.Items = append(resp.Items, projectMemberDTO(m))
+	}
+	return resp, nil
+}
+
+// AddProjectMember 添加项目成员。
+func (a *API) AddProjectMember(ctx context.Context, req gen.AddProjectMemberRequestObject) (gen.AddProjectMemberResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	m, err := a.Projects.AddMember(ctx, req.Project, req.Body.UserId, string(req.Body.Role))
+	if err != nil {
+		return nil, err
+	}
+	return gen.AddProjectMember201JSONResponse(projectMemberDTO(*m)), nil
+}
+
+// UpdateProjectMember 修改项目内角色。
+func (a *API) UpdateProjectMember(ctx context.Context, req gen.UpdateProjectMemberRequestObject) (gen.UpdateProjectMemberResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	if err := a.Projects.UpdateMemberRole(ctx, req.Project, req.User, string(req.Body.Role)); err != nil {
+		return nil, err
+	}
+	return gen.UpdateProjectMember204Response{}, nil
+}
+
+// RemoveProjectMember 移出项目。
+func (a *API) RemoveProjectMember(ctx context.Context, req gen.RemoveProjectMemberRequestObject) (gen.RemoveProjectMemberResponseObject, error) {
+	if err := a.Projects.RemoveMember(ctx, req.Project, req.User); err != nil {
+		return nil, err
+	}
+	return gen.RemoveProjectMember204Response{}, nil
+}
+
+func projectMemberDTO(m service.ProjectMember) gen.ProjectMember {
+	return gen.ProjectMember{UserId: m.UserID, Email: m.Email, Name: m.Name, Role: gen.ProjectMemberRole(m.Role), AddedAt: m.AddedAt}
+}

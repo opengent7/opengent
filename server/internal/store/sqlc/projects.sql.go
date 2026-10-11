@@ -46,6 +46,33 @@ func (q *Queries) AddProjectMember(ctx context.Context, arg AddProjectMemberPara
 	return i, err
 }
 
+const countProjects = `-- name: CountProjects :one
+SELECT count(*) FROM projects WHERE tenant_id = $1
+`
+
+func (q *Queries) CountProjects(ctx context.Context, tenantID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjects, tenantID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countProjectsByIDs = `-- name: CountProjectsByIDs :one
+SELECT count(*) FROM projects WHERE tenant_id = $1 AND id = ANY($2::text[])
+`
+
+type CountProjectsByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjectsByIDs, arg.TenantID, arg.Ids)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createProject = `-- name: CreateProject :one
 INSERT INTO projects (id, tenant_id, name, slug, description, created_by)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -85,6 +112,23 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deleteProject = `-- name: DeleteProject :execrows
+DELETE FROM projects WHERE tenant_id = $1 AND id = $2
+`
+
+type DeleteProjectParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteProject, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getProject = `-- name: GetProject :one
@@ -130,6 +174,52 @@ func (q *Queries) GetProjectMemberRole(ctx context.Context, arg GetProjectMember
 	var role string
 	err := row.Scan(&role)
 	return role, err
+}
+
+const listProjectMembers = `-- name: ListProjectMembers :many
+SELECT pm.user_id, pm.role, pm.created_at, u.email, u.name
+FROM project_members pm JOIN users u ON u.id = pm.user_id
+WHERE pm.tenant_id = $1 AND pm.project_id = $2
+ORDER BY pm.created_at, pm.user_id
+`
+
+type ListProjectMembersParams struct {
+	TenantID  string
+	ProjectID string
+}
+
+type ListProjectMembersRow struct {
+	UserID    string
+	Role      string
+	CreatedAt pgtype.Timestamptz
+	Email     string
+	Name      string
+}
+
+func (q *Queries) ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error) {
+	rows, err := q.db.Query(ctx, listProjectMembers, arg.TenantID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectMembersRow{}
+	for rows.Next() {
+		var i ListProjectMembersRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Role,
+			&i.CreatedAt,
+			&i.Email,
+			&i.Name,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listProjects = `-- name: ListProjects :many
@@ -279,6 +369,24 @@ func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPagePara
 	return items, nil
 }
 
+const removeProjectMember = `-- name: RemoveProjectMember :execrows
+DELETE FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3
+`
+
+type RemoveProjectMemberParams struct {
+	TenantID  string
+	ProjectID string
+	UserID    string
+}
+
+func (q *Queries) RemoveProjectMember(ctx context.Context, arg RemoveProjectMemberParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeProjectMember, arg.TenantID, arg.ProjectID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateProject = `-- name: UpdateProject :one
 UPDATE projects
 SET name = coalesce($1, name),
@@ -302,6 +410,59 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		arg.TenantID,
 		arg.ID,
 	)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Slug,
+		&i.Description,
+		&i.Status,
+		&i.QuotaOverrides,
+		&i.AllowedInstanceClasses,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateProjectMemberRole = `-- name: UpdateProjectMemberRole :execrows
+UPDATE project_members SET role = $4, updated_at = now() WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3
+`
+
+type UpdateProjectMemberRoleParams struct {
+	TenantID  string
+	ProjectID string
+	UserID    string
+	Role      string
+}
+
+func (q *Queries) UpdateProjectMemberRole(ctx context.Context, arg UpdateProjectMemberRoleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateProjectMemberRole,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.UserID,
+		arg.Role,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateProjectStatus = `-- name: UpdateProjectStatus :one
+UPDATE projects SET status = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at
+`
+
+type UpdateProjectStatusParams struct {
+	TenantID string
+	ID       string
+	Status   string
+}
+
+func (q *Queries) UpdateProjectStatus(ctx context.Context, arg UpdateProjectStatusParams) (Project, error) {
+	row := q.db.QueryRow(ctx, updateProjectStatus, arg.TenantID, arg.ID, arg.Status)
 	var i Project
 	err := row.Scan(
 		&i.ID,

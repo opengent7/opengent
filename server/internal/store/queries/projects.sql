@@ -43,3 +43,27 @@ RETURNING *;
 
 -- name: GetProjectMemberRole :one
 SELECT role FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3;
+
+-- name: CountProjects :one
+SELECT count(*) FROM projects WHERE tenant_id = $1;
+
+-- name: UpdateProjectStatus :one
+UPDATE projects SET status = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING *;
+
+-- name: DeleteProject :execrows
+DELETE FROM projects WHERE tenant_id = $1 AND id = $2;
+
+-- name: CountProjectsByIDs :one
+SELECT count(*) FROM projects WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
+
+-- name: ListProjectMembers :many
+SELECT pm.user_id, pm.role, pm.created_at, u.email, u.name
+FROM project_members pm JOIN users u ON u.id = pm.user_id
+WHERE pm.tenant_id = $1 AND pm.project_id = $2
+ORDER BY pm.created_at, pm.user_id;
+
+-- name: UpdateProjectMemberRole :execrows
+UPDATE project_members SET role = $4, updated_at = now() WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3;
+
+-- name: RemoveProjectMember :execrows
+DELETE FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3;

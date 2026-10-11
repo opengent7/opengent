@@ -51,6 +51,10 @@ const (
 	// ProjectListAll 表示能看到租户内全部项目；没有该权限时只能看到自己所属的项目。
 	ProjectListAll TenantAction = "project.list_all"
 	ProjectCreate  TenantAction = "project.create"
+	// MemberList 是查看租户成员目录：项目管理员需要从租户成员中挑选项目成员，因此所有租户角色都可以查看。
+	MemberList TenantAction = "member.list"
+	// MemberManage 包括邀请、修改角色、停用成员与管理邀请。
+	MemberManage TenantAction = "member.manage"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -64,6 +68,8 @@ var tenantRules = map[TenantAction]map[string]bool{
 	TenantUpdate:   {TenantAdmin: true},
 	ProjectListAll: {TenantAdmin: true},
 	ProjectCreate:  {TenantAdmin: true},
+	MemberList:     {TenantAdmin: true, Member: true, Auditor: true},
+	MemberManage:   {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。
@@ -93,6 +99,7 @@ const (
 	ProjectUpdate         ProjectAction = "project.update"
 	ProjectManageMembers  ProjectAction = "project.manage_members"
 	ProjectArchive        ProjectAction = "project.archive"
+	ProjectDelete         ProjectAction = "project.delete"
 	ProjectCreateInstance ProjectAction = "project.create_instance"
 )
 
@@ -102,6 +109,7 @@ var projectRules = map[ProjectAction]map[string]bool{
 	ProjectUpdate:         {ProjectAdmin: true},
 	ProjectManageMembers:  {ProjectAdmin: true},
 	ProjectArchive:        {},
+	ProjectDelete:         {},
 	ProjectCreateInstance: {ProjectAdmin: true, ProjectMember: true},
 }
 
