@@ -238,10 +238,26 @@ func load(defaults map[string]any, configFile string, out any) error {
 
 // Gateway 是 Gateway 组件的配置。M1a 中 Gateway 承载 Tunnel Hub（D-019）；平台入口与实例代理在任务 C1–C3 接入。
 type Gateway struct {
-	Mode     string   `koanf:"mode"`
-	Database Database `koanf:"database"`
-	Log      Log      `koanf:"log"`
-	Tunnel   Tunnel   `koanf:"tunnel"`
+	Mode     string      `koanf:"mode"`
+	HTTP     GatewayHTTP `koanf:"http"`
+	Database Database    `koanf:"database"`
+	Log      Log         `koanf:"log"`
+	Tunnel   Tunnel      `koanf:"tunnel"`
+}
+
+// GatewayHTTP 是 Gateway 的 HTTP 入口配置（需求文档 §7.1、§7.2；M1a 任务 C1）。
+type GatewayHTTP struct {
+	// Addr 是监听地址；为空表示不提供 HTTP 入口（只承载 Tunnel Hub）。
+	Addr string `koanf:"addr"`
+	// ControlPlaneURL 是控制面地址，`/api/v1/*` 转发到这里。控制面应把 Gateway 列入 http.trusted_proxies。
+	ControlPlaneURL string `koanf:"control_plane_url"`
+	// EnvDomain 是实例域名后缀（需求文档 §7.7 env_domain）；为空表示不提供实例代理。
+	EnvDomain string `koanf:"env_domain"`
+	// InstallDir 存放节点安装脚本与二进制，经 /install/ 下载；为空表示不提供。
+	InstallDir string `koanf:"install_dir"`
+	// WebRoot 是用户 Web 静态资源目录；为空时返回占位页。
+	WebRoot         string        `koanf:"web_root"`
+	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
 }
 
 var gatewayDefaults = map[string]any{
@@ -276,6 +292,14 @@ func (c *Gateway) Validate() error {
 	}
 	if (c.Tunnel.HubListenAddr != "" || c.Tunnel.ControlListenAddr != "") && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
 		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.hub_listen_addr or tunnel.control_listen_addr is set"))
+	}
+	if c.HTTP.Addr != "" {
+		if u, err := url.Parse(c.HTTP.ControlPlaneURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, errors.New("http.control_plane_url must be an absolute http(s) URL"))
+		}
+	}
+	if c.HTTP.EnvDomain != "" && (strings.Contains(c.HTTP.EnvDomain, "/") || strings.Contains(c.HTTP.EnvDomain, ":")) {
+		errs = append(errs, errors.New("http.env_domain must be a domain name such as env.example.com"))
 	}
 	if c.Tunnel.ControlListenAddr != "" && c.Tunnel.HubListenAddr == "" {
 		errs = append(errs, errors.New("tunnel.control_listen_addr requires tunnel.hub_listen_addr"))

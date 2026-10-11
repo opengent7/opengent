@@ -1,0 +1,241 @@
+// Package gateway 实现 Gateway 的 HTTP 入口（需求文档 §7；M1a 任务 C1–C3）：
+//
+//   - 平台域名：`/api/v1/*` 反向代理到控制面，`/install/*` 提供节点安装脚本与二进制，其余路径为静态资源（占位）；
+//   - 实例域名 `{instanceId}.{env_domain}`：经隧道转发到实例内 T3 Runtime（C2），平台层鉴权见 C3。
+package gateway
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Options 是 Gateway HTTP 入口的配置。
+type Options struct {
+	Logger *slog.Logger
+	// ControlPlane 是控制面的地址（例如 http://127.0.0.1:8081）。
+	ControlPlane *url.URL
+	// InstallDir 存放节点安装脚本与二进制（install-node.sh、uninstall-node.sh、opengent-node-linux-{amd64,arm64}）；
+	// 为空表示不提供下载。
+	InstallDir string
+	// WebRoot 是用户 Web 静态资源目录；为空时返回占位页（用户 Web 与 Admin Web 在后续阶段接入）。
+	WebRoot string
+	// EnvDomain 是实例域名的后缀（需求文档 §7.7）；为空表示不提供实例代理。
+	EnvDomain string
+	// Instances 处理实例域名上的请求（C2）；为 nil 时实例域名返回 404。
+	Instances http.Handler
+}
+
+// installFiles 是 /install/ 下允许下载的文件：URL 名 → 目录中的文件名。
+var installFiles = map[string]string{
+	"node.sh":                   "install-node.sh",
+	"uninstall-node.sh":         "uninstall-node.sh",
+	"opengent-node-linux-amd64": "opengent-node-linux-amd64",
+	"opengent-node-linux-arm64": "opengent-node-linux-arm64",
+}
+
+// NewHandler 返回 Gateway 的 HTTP 处理链。
+func NewHandler(o Options) (http.Handler, error) {
+	if o.ControlPlane == nil || o.ControlPlane.Host == "" {
+		return nil, errors.New("gateway: control plane URL is required")
+	}
+	if o.EnvDomain != "" && !strings.HasPrefix(o.EnvDomain, ".") {
+		o.EnvDomain = "." + o.EnvDomain
+	}
+	platform := http.NewServeMux()
+	platform.Handle("/api/v1/", apiProxy(o.ControlPlane, o.Logger))
+	platform.HandleFunc("GET /install/{file}", o.install)
+	platform.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
+	})
+	static := o.static()
+	platform.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		static.ServeHTTP(w, r)
+	})
+
+	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o.EnvDomain != "" && isEnvHost(r.Host, o.EnvDomain) {
+			if o.Instances == nil {
+				http.NotFound(w, r)
+				return
+			}
+			o.Instances.ServeHTTP(w, r)
+			return
+		}
+		securityHeaders(w.Header())
+		platform.ServeHTTP(w, r)
+	})
+	return accessLog(o.Logger, h), nil
+}
+
+// isEnvHost 报告 host 是否是实例域名（去掉端口后以 env_domain 结尾）。
+func isEnvHost(host, envDomain string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.HasSuffix(strings.ToLower(host), envDomain)
+}
+
+// apiProxy 把 /api/v1/* 原样转发到控制面。客户端带来的 X-Forwarded-* 被丢弃，由 Gateway 重新设置，
+// 控制面只信任来自 Gateway 的转发头（http.trusted_proxies）。
+func apiProxy(target *url.URL, logger *slog.Logger) http.Handler {
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = pr.In.Host
+			pr.SetXForwarded()
+		},
+		FlushInterval: -1, // SSE（事件流）立即刷新
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			logger.WarnContext(r.Context(), "control plane unavailable", "path", r.URL.Path, "error", err)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":{"code":"UNAVAILABLE","message":"control plane unavailable"}}` + "\n"))
+		},
+	}
+}
+
+// install 提供节点安装脚本与二进制（需求文档 §8.4.1）；只允许白名单中的文件名。
+func (o Options) install(w http.ResponseWriter, r *http.Request) {
+	name, ok := installFiles[r.PathValue("file")]
+	if !ok || o.InstallDir == "" {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(filepath.Join(o.InstallDir, name)) //nolint:gosec // 文件名来自白名单
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	if strings.HasSuffix(name, ".sh") {
+		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	} else {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeContent(w, r, name, st.ModTime(), f)
+}
+
+const placeholder = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>OpenGent</title></head>
+<body><h1>OpenGent</h1><p>平台 API 位于 <code>/api/v1</code>。用户 Web 与 Admin Web 将在后续版本提供。</p></body></html>
+`
+
+// static 返回静态资源处理器：配置了 WebRoot 时提供该目录（单页应用回退到 index.html），否则返回占位页。
+func (o Options) static() http.Handler {
+	if o.WebRoot == "" {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" && r.URL.Path != "/admin/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(placeholder))
+		})
+	}
+	root := http.Dir(o.WebRoot)
+	fs := http.FileServer(root)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// http.Dir 拒绝越出根目录的路径；不存在的路径（前端路由）回退到 index.html。
+		if r.URL.Path != "/" && !isFile(root, r.URL.Path) {
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = "/"
+			fs.ServeHTTP(w, r2)
+			return
+		}
+		fs.ServeHTTP(w, r)
+	})
+}
+
+func isFile(root http.Dir, name string) bool {
+	f, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	return err == nil && !st.IsDir()
+}
+
+// securityHeaders 设置平台域名的安全头（需求文档 §7.6）。
+func securityHeaders(h http.Header) {
+	h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+}
+
+// statusRecorder 记录响应状态码与字节数，并透传 Hijack（WebSocket）与 Flush。
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	n, err := s.ResponseWriter.Write(b)
+	s.bytes += int64(n)
+	return n, err
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+func (s *statusRecorder) Flush() {
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := s.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, fmt.Errorf("hijack is not supported")
+	}
+	if s.status == 0 {
+		s.status = http.StatusSwitchingProtocols
+	}
+	return hj.Hijack()
+}
+
+// accessLog 记录结构化访问日志（需求文档 §7.6）：不记录查询串（可能含 og_ticket 等凭据）。
+func accessLog(logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		logger.InfoContext(r.Context(), "access",
+			"host", r.Host, "method", r.Method, "path", r.URL.Path, "status", rec.status,
+			"bytes", rec.bytes, "duration_ms", time.Since(start).Milliseconds(), "remote", r.RemoteAddr)
+	})
+}

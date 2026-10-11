@@ -1,0 +1,154 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type seen struct {
+	Path, Host, XFF, Proto, Query string
+}
+
+func newGateway(t *testing.T, mutate func(*Options)) (http.Handler, *bytes.Buffer) {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(seen{
+			Path: r.URL.Path, Host: r.Host, XFF: r.Header.Get("X-Forwarded-For"),
+			Proto: r.Header.Get("X-Forwarded-Proto"), Query: r.URL.RawQuery,
+		})
+	}))
+	t.Cleanup(upstream.Close)
+	u, _ := url.Parse(upstream.URL)
+	var logs bytes.Buffer
+	o := Options{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), ControlPlane: u}
+	if mutate != nil {
+		mutate(&o)
+	}
+	h, err := NewHandler(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, &logs
+}
+
+func serve(h http.Handler, method, target string, mutate func(*http.Request)) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	req.RemoteAddr = "203.0.113.7:40000"
+	if mutate != nil {
+		mutate(req)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestAPIProxy(t *testing.T) {
+	h, logs := newGateway(t, nil)
+	rec := serve(h, http.MethodGet, "https://opengent.test/api/v1/projects?page_size=5", func(r *http.Request) {
+		r.Header.Set("X-Forwarded-For", "10.0.0.1") // 客户端伪造的转发头被丢弃
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	var got seen
+	_ = json.NewDecoder(rec.Body).Decode(&got)
+	if got.Path != "/api/v1/projects" || got.Query != "page_size=5" || got.Host != "opengent.test" || got.XFF != "203.0.113.7" {
+		t.Fatalf("upstream saw %+v", got)
+	}
+	if rec.Header().Get("Strict-Transport-Security") == "" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("security headers missing: %v", rec.Header())
+	}
+	if !strings.Contains(logs.String(), `"path":"/api/v1/projects"`) || strings.Contains(logs.String(), "page_size") {
+		t.Fatalf("access log must record the path without the query: %s", logs.String())
+	}
+}
+
+func TestAPIProxyControlPlaneDown(t *testing.T) {
+	u, _ := url.Parse("http://127.0.0.1:1")
+	h, err := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ControlPlane: u})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := serve(h, http.MethodGet, "/api/v1/healthz", nil)
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "UNAVAILABLE") {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestInstallFiles(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "install-node.sh"), []byte("#!/bin/sh\necho install\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "opengent-node-linux-amd64"), []byte("ELF"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("nope"), 0o600)
+	h, _ := newGateway(t, func(o *Options) { o.InstallDir = dir })
+
+	rec := serve(h, http.MethodGet, "/install/node.sh", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "echo install") || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/x-shellscript") {
+		t.Fatalf("node.sh: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := serve(h, http.MethodGet, "/install/opengent-node-linux-amd64", nil); rec.Code != http.StatusOK || rec.Body.String() != "ELF" {
+		t.Fatalf("binary: %d", rec.Code)
+	}
+	for _, p := range []string{"/install/secret.txt", "/install/install-node.sh", "/install/opengent-node-linux-arm64", "/install/..%2fsecret.txt"} {
+		if rec := serve(h, http.MethodGet, p, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: got %d, want 404", p, rec.Code)
+		}
+	}
+}
+
+func TestStaticPlaceholder(t *testing.T) {
+	h, _ := newGateway(t, nil)
+	for _, p := range []string{"/", "/admin/"} {
+		rec := serve(h, http.MethodGet, p, nil)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "OpenGent") {
+			t.Fatalf("%s: %d", p, rec.Code)
+		}
+	}
+	if rec := serve(h, http.MethodGet, "/nothing-here", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown path: %d", rec.Code)
+	}
+}
+
+func TestStaticWebRoot(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>app</html>"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "app.js"), []byte("console.log(1)"), 0o600)
+	h, _ := newGateway(t, func(o *Options) { o.WebRoot = dir })
+	if rec := serve(h, http.MethodGet, "/app.js", nil); rec.Code != http.StatusOK || rec.Body.String() != "console.log(1)" {
+		t.Fatalf("asset: %d %q", rec.Code, rec.Body.String())
+	}
+	// 单页应用的前端路由回退到 index.html。
+	if rec := serve(h, http.MethodGet, "/projects/prj_1", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "app") {
+		t.Fatalf("spa fallback: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestEnvDomainRouting(t *testing.T) {
+	var hit string
+	inst := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = r.Host; w.WriteHeader(http.StatusTeapot) })
+	h, _ := newGateway(t, func(o *Options) { o.EnvDomain = "env.opengent.test"; o.Instances = inst })
+	rec := serve(h, http.MethodGet, "https://ins_01abc.env.opengent.test/api/rpc", nil)
+	if rec.Code != http.StatusTeapot || hit != "ins_01abc.env.opengent.test" {
+		t.Fatalf("instance host must go to the instance proxy: %d %q", rec.Code, hit)
+	}
+	// 实例域名上的 /api/v1 不转发到控制面。
+	if rec := serve(h, http.MethodGet, "https://ins_01abc.env.opengent.test:443/api/v1/projects", nil); rec.Code != http.StatusTeapot {
+		t.Fatalf("instance host must not reach the control plane: %d", rec.Code)
+	}
+	if rec := serve(h, http.MethodGet, "https://opengent.test/api/v1/x", nil); rec.Code != http.StatusOK {
+		t.Fatalf("platform host: %d", rec.Code)
+	}
+	h2, _ := newGateway(t, func(o *Options) { o.EnvDomain = "env.opengent.test" })
+	if rec := serve(h2, http.MethodGet, "https://ins_01abc.env.opengent.test/", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("instance proxy disabled: %d", rec.Code)
+	}
+}

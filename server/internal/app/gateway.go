@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/url"
 	"time"
 
 	"google.golang.org/grpc"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -55,11 +58,26 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		defer stopControl()
 		controlErr = errc
 	}
+	var httpErr <-chan error
+	if cfg.HTTP.Addr != "" {
+		h, err := GatewayHandler(cfg, logger)
+		if err != nil {
+			return err
+		}
+		stopHTTP, errc, err := serveHTTP(h, cfg.HTTP.Addr, cfg.HTTP.ShutdownTimeout, logger)
+		if err != nil {
+			return err
+		}
+		defer stopHTTP()
+		httpErr = errc
+	}
 	select {
 	case err := <-errc:
 		return fmt.Errorf("tunnel hub: %w", err)
 	case err := <-controlErr:
 		return fmt.Errorf("node control: %w", err)
+	case err := <-httpErr:
+		return fmt.Errorf("gateway http: %w", err)
 	case <-ctx.Done():
 	}
 	logger.Info("shutting down")
@@ -104,4 +122,38 @@ func ServeNodeControl(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logg
 	(&tunnel.ControlServer{Hub: hub, Logger: logger}).Register(gs)
 	stop, errc := serveGRPC(gs, lis, "node control", logger)
 	return stop, errc, nil
+}
+
+// GatewayHandler 组装 Gateway 的 HTTP 入口（任务 C1）。
+func GatewayHandler(cfg *config.Gateway, logger *slog.Logger) (http.Handler, error) {
+	cp, err := url.Parse(cfg.HTTP.ControlPlaneURL)
+	if err != nil {
+		return nil, fmt.Errorf("http.control_plane_url: %w", err)
+	}
+	return gateway.NewHandler(gateway.Options{
+		Logger: logger, ControlPlane: cp, InstallDir: cfg.HTTP.InstallDir, WebRoot: cfg.HTTP.WebRoot,
+		EnvDomain: cfg.HTTP.EnvDomain,
+	})
+}
+
+// serveHTTP 在 addr 上运行 h，返回停止函数（优雅关闭，受 timeout 约束）与错误通道。
+// 不设置写超时：WebSocket 与事件流是长连接，HTTP 请求的超时由反向代理与上游控制。
+func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.Logger) (func(), <-chan error, error) {
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
+	errc := make(chan error, 1)
+	go func() {
+		logger.Info("gateway http listening", "addr", lis.Addr().String())
+		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errc <- err
+		}
+	}()
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}, errc, nil
 }
