@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: dev down build gen migrate test test-int e2e sdk lint fmt
+.PHONY: dev down build gen migrate test test-int e2e sdk lint fmt runtime-image
 
 dev: ## 启动本地依赖（目前只有 PostgreSQL）
 	@test -f deploy/compose/.env || { echo "请先复制 deploy/compose/.env.example 为 deploy/compose/.env"; exit 1; }
@@ -49,3 +49,10 @@ lint: ## 静态检查
 
 fmt: ## 格式化
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
+
+RUNTIME_IMAGE ?= opengent/runtime:$(VERSION)
+RUNTIME_ARCH ?= $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null || echo amd64)
+runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + og-init + runtime-agent）
+	@mkdir -p runtime/.build
+	@for c in og-init runtime-agent; do (cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$(RUNTIME_ARCH) go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o ../runtime/.build/$$c ./cmd/$$c) || exit 1; done
+	docker build -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
