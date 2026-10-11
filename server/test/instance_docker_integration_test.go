@@ -132,6 +132,14 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		t.Fatalf("container must run the pinned image: %v", err)
 	}
 
+	// 经 Gateway 访问实例：隧道 → Runtime Agent 转发端口（mTLS）→ 回环上的 T3（替身），平台层凭据不进入实例。
+	gw := startGateway(t, lp)
+	resp, body := gwRequest(t, gw, http.MethodGet, id+"."+envDomain, "/api/ping",
+		map[string]string{"X-OpenGent-Authorization": "Bearer " + w.memberA})
+	if resp.StatusCode != http.StatusOK || body["t3"] != true || body["path"] != "/api/ping" || body["platform_auth"] != false {
+		t.Fatalf("request through the gateway: %d %v", resp.StatusCode, body)
+	}
+
 	// 停止与启动。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "stopped")

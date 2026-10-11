@@ -221,7 +221,7 @@ func load(defaults map[string]any, configFile string, out any) error {
 		Prefix: "OPENGENT_",
 		TransformFunc: func(key, value string) (string, any) {
 			key = strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(key, "OPENGENT_")), "__", ".")
-			if key == "http.trusted_proxies" {
+			if key == "http.trusted_proxies" || key == "http.allowed_origins" {
 				return key, splitList(value)
 			}
 			return key, value
@@ -240,9 +240,15 @@ func load(defaults map[string]any, configFile string, out any) error {
 type Gateway struct {
 	Mode     string      `koanf:"mode"`
 	HTTP     GatewayHTTP `koanf:"http"`
+	Auth     GatewayAuth `koanf:"auth"`
 	Database Database    `koanf:"database"`
 	Log      Log         `koanf:"log"`
 	Tunnel   Tunnel      `koanf:"tunnel"`
+}
+
+// GatewayAuth 是 Gateway 校验平台 Access Token 所需的配置，与控制面的 auth.signing_key 相同。
+type GatewayAuth struct {
+	SigningKey string `koanf:"signing_key"`
 }
 
 // GatewayHTTP 是 Gateway 的 HTTP 入口配置（需求文档 §7.1、§7.2；M1a 任务 C1）。
@@ -256,7 +262,11 @@ type GatewayHTTP struct {
 	// InstallDir 存放节点安装脚本与二进制，经 /install/ 下载；为空表示不提供。
 	InstallDir string `koanf:"install_dir"`
 	// WebRoot 是用户 Web 静态资源目录；为空时返回占位页。
-	WebRoot         string        `koanf:"web_root"`
+	WebRoot string `koanf:"web_root"`
+	// AllowedOrigins 是允许跨域访问实例的来源（用户 Web 的平台地址、桌面端自定义协议源，逗号分隔）。
+	AllowedOrigins []string `koanf:"allowed_origins"`
+	// PublicScheme 是用户访问 Gateway 的协议，写入转发到实例的 X-Forwarded-Proto，默认 https。
+	PublicScheme    string        `koanf:"public_scheme"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
 }
 
@@ -300,6 +310,16 @@ func (c *Gateway) Validate() error {
 	}
 	if c.HTTP.EnvDomain != "" && (strings.Contains(c.HTTP.EnvDomain, "/") || strings.Contains(c.HTTP.EnvDomain, ":")) {
 		errs = append(errs, errors.New("http.env_domain must be a domain name such as env.example.com"))
+	}
+	if c.HTTP.EnvDomain != "" {
+		if c.Auth.SigningKey == "" {
+			errs = append(errs, errors.New("auth.signing_key is required when http.env_domain is set (same key as the control plane)"))
+		} else if _, err := (Auth{SigningKey: c.Auth.SigningKey}).SigningKeySeed(); err != nil {
+			errs = append(errs, err)
+		}
+		if c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "" {
+			errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when http.env_domain is set"))
+		}
 	}
 	if c.Tunnel.ControlListenAddr != "" && c.Tunnel.HubListenAddr == "" {
 		errs = append(errs, errors.New("tunnel.control_listen_addr requires tunnel.hub_listen_addr"))

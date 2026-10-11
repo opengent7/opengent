@@ -163,3 +163,16 @@ WHERE o.id = sqlc.arg('id') AND o.attempts = sqlc.arg('attempts') AND o.status =
 -- name: GetInstanceAnyState :one
 -- 包含已清除的实例：查询操作进度时，清除完成后仍能看到结果。
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetInstanceRoute :one
+-- Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
+-- 是否仍是项目成员、租户状态。
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.state, i.node_id,
+       t.status AS tenant_status,
+       coalesce(m.status, '')::text AS membership_status,
+       (pm.user_id IS NOT NULL)::boolean AS owner_in_project
+FROM agent_instances i
+JOIN tenants t ON t.id = i.tenant_id
+LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
+LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
+WHERE i.id = $1 AND i.state <> 'purged';

@@ -74,3 +74,9 @@ other = "租户管理员"
 other = "成员"
 [role.auditor]
 other = "审计员"
+[error.INSTANCE_WAKING]
+other = "实例正在启动，请稍后重试"
+[error.INSTANCE_STOPPED]
+other = "实例已停止，请先启动实例"
+[error.INSTANCE_UNAVAILABLE]
+other = "实例当前不可访问"

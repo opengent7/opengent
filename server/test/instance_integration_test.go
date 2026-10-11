@@ -101,6 +101,8 @@ type fakeNode struct {
 	agent      *tunnel.Agent
 	runtime    string
 	rt         *fakeRuntime
+	// forward 是模拟的 Runtime Agent 转发端口（7443）地址；为空表示不提供。
+	forward string
 	failEnsure atomic.Bool
 	mu         sync.Mutex
 	state      map[string]string
@@ -213,11 +215,14 @@ func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
 		Heartbeat: func() *tunnelv1.Heartbeat { return &tunnelv1.Heartbeat{} },
 		Handler:   f,
 		Dial: func(ctx context.Context, _ string, port uint32) (net.Conn, error) {
-			if port != runtimeagent.ControlPort {
+			addr := f.runtime
+			if port == 7443 && f.forward != "" {
+				addr = f.forward
+			} else if port != runtimeagent.ControlPort {
 				return nil, fmt.Errorf("port %d is not served", port)
 			}
 			var d net.Dialer
-			return d.DialContext(ctx, "tcp", f.runtime)
+			return d.DialContext(ctx, "tcp", addr)
 		},
 		Backoff: tunnel.Backoff{Initial: 50 * time.Millisecond, Max: 300 * time.Millisecond},
 		Logger:  discard,

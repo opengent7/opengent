@@ -334,6 +334,49 @@ func (q *Queries) GetInstanceAnyState(ctx context.Context, arg GetInstanceAnySta
 	return i, err
 }
 
+const getInstanceRoute = `-- name: GetInstanceRoute :one
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.state, i.node_id,
+       t.status AS tenant_status,
+       coalesce(m.status, '')::text AS membership_status,
+       (pm.user_id IS NOT NULL)::boolean AS owner_in_project
+FROM agent_instances i
+JOIN tenants t ON t.id = i.tenant_id
+LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
+LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
+WHERE i.id = $1 AND i.state <> 'purged'
+`
+
+type GetInstanceRouteRow struct {
+	ID               string
+	TenantID         string
+	ProjectID        string
+	OwnerID          string
+	State            string
+	NodeID           pgtype.Text
+	TenantStatus     string
+	MembershipStatus string
+	OwnerInProject   bool
+}
+
+// Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
+// 是否仍是项目成员、租户状态。
+func (q *Queries) GetInstanceRoute(ctx context.Context, id string) (GetInstanceRouteRow, error) {
+	row := q.db.QueryRow(ctx, getInstanceRoute, id)
+	var i GetInstanceRouteRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.State,
+		&i.NodeID,
+		&i.TenantStatus,
+		&i.MembershipStatus,
+		&i.OwnerInProject,
+	)
+	return i, err
+}
+
 const getOperation = `-- name: GetOperation :one
 SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at FROM operations WHERE tenant_id = $1 AND id = $2
 `

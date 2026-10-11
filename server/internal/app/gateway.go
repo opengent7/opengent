@@ -13,9 +13,12 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -60,7 +63,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	}
 	var httpErr <-chan error
 	if cfg.HTTP.Addr != "" {
-		h, err := GatewayHandler(cfg, logger)
+		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: hub, CA: ca}, logger)
 		if err != nil {
 			return err
 		}
@@ -124,16 +127,77 @@ func ServeNodeControl(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logg
 	return stop, errc, nil
 }
 
-// GatewayHandler 组装 Gateway 的 HTTP 入口（任务 C1）。
-func GatewayHandler(cfg *config.Gateway, logger *slog.Logger) (http.Handler, error) {
+// GatewayDeps 是 Gateway HTTP 入口依赖的组件。
+type GatewayDeps struct {
+	DB  *store.Store
+	Hub gateway.StreamOpener
+	CA  *pki.CA
+}
+
+// GatewayHandler 组装 Gateway 的 HTTP 入口：平台域名（C1）与实例域名（C2、C3）。
+func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (http.Handler, error) {
 	cp, err := url.Parse(cfg.HTTP.ControlPlaneURL)
 	if err != nil {
 		return nil, fmt.Errorf("http.control_plane_url: %w", err)
 	}
-	return gateway.NewHandler(gateway.Options{
+	opts := gateway.Options{
 		Logger: logger, ControlPlane: cp, InstallDir: cfg.HTTP.InstallDir, WebRoot: cfg.HTTP.WebRoot,
 		EnvDomain: cfg.HTTP.EnvDomain,
-	})
+	}
+	if cfg.HTTP.EnvDomain != "" {
+		if opts.Instances, err = instanceProxy(cfg, deps, logger); err != nil {
+			return nil, err
+		}
+	}
+	return gateway.NewHandler(opts)
+}
+
+// instanceProxy 组装实例代理：平台层鉴权（只有所有者能进入实例）+ 经隧道转发到 Runtime Agent 的转发端口。
+func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (http.Handler, error) {
+	if deps.CA == nil || deps.DB == nil || deps.Hub == nil {
+		return nil, errors.New("instance proxy requires the database, the tunnel hub and the platform CA")
+	}
+	seed, err := (config.Auth{SigningKey: cfg.Auth.SigningKey}).SigningKeySeed()
+	if err != nil {
+		return nil, err
+	}
+	if seed == nil {
+		return nil, errors.New("auth.signing_key is required for the instance proxy")
+	}
+	clk := clock.Real{}
+	verifier, err := auth.NewTokenSigner(seed, time.Minute, clk)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := deps.CA.IssuePlatformClient("gateway", 90*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	tr, err := i18n.New()
+	if err != nil {
+		return nil, err
+	}
+	access := service.NewInstanceAccessService(deps.DB, verifier, clk)
+	return gateway.NewInstanceProxy(gateway.InstanceOptions{
+		Logger: logger, EnvDomain: cfg.HTTP.EnvDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
+		ClientCert: cert, AllowedOrigins: cfg.HTTP.AllowedOrigins, PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
+	}), nil
+}
+
+// accessAuthorizer 把 InstanceAccessService 适配为 gateway.Authorizer。
+type accessAuthorizer struct {
+	s *service.InstanceAccessService
+}
+
+func (a accessAuthorizer) Authorize(ctx context.Context, c gateway.Credentials, instanceID string) (gateway.Route, error) {
+	if c.AccessToken == "" {
+		return gateway.Route{}, errs.New(errs.CodeUnauthenticated, "platform credentials are required")
+	}
+	r, err := a.s.AuthorizeToken(ctx, c.AccessToken, instanceID)
+	if err != nil {
+		return gateway.Route{}, err
+	}
+	return gateway.Route{InstanceID: r.InstanceID, NodeID: r.NodeID, UserID: r.UserID}, nil
 }
 
 // serveHTTP 在 addr 上运行 h，返回停止函数（优雅关闭，受 timeout 约束）与错误通道。

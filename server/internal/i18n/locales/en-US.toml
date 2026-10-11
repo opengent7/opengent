@@ -74,3 +74,9 @@ other = "tenant admin"
 other = "member"
 [role.auditor]
 other = "auditor"
+[error.INSTANCE_WAKING]
+other = "The instance is starting, please try again shortly"
+[error.INSTANCE_STOPPED]
+other = "The instance is stopped; start it first"
+[error.INSTANCE_UNAVAILABLE]
+other = "The instance is not available in its current state"

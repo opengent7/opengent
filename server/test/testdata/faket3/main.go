@@ -10,10 +10,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +46,7 @@ func main() {
 			if err != nil {
 				return
 			}
-			go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
+			go serveConn(c)
 		}
 	case len(args) >= 3 && args[0] == "auth" && args[1] == "pairing" && args[2] == "create":
 		var scopes []string
@@ -76,4 +78,43 @@ func main() {
 		fmt.Println("unsupported:", strings.Join(args, " "))
 		os.Exit(2)
 	}
+}
+
+// serveConn 对 HTTP 请求返回 JSON（收到的路径、Host 与是否带有平台层凭据），其他字节原样回显。
+func serveConn(c net.Conn) {
+	defer func() { _ = c.Close() }()
+	br := bufio.NewReader(c)
+	head, err := br.Peek(4)
+	if err != nil || !isHTTPMethod(string(head)) {
+		_, _ = io.Copy(c, br)
+		return
+	}
+	for {
+		req, err := http.ReadRequest(br)
+		if err != nil {
+			return
+		}
+		_, _ = io.Copy(io.Discard, req.Body)
+		body, _ := json.Marshal(map[string]any{
+			"t3": true, "path": req.URL.Path, "host": req.Host,
+			"platform_auth": req.Header.Get("X-OpenGent-Authorization") != "",
+		})
+		resp := &http.Response{
+			StatusCode: http.StatusOK, ProtoMajor: 1, ProtoMinor: 1, Request: req,
+			Header:        http.Header{"Content-Type": {"application/json"}},
+			ContentLength: int64(len(body)), Body: io.NopCloser(bytes.NewReader(body)),
+		}
+		if err := resp.Write(c); err != nil {
+			return
+		}
+	}
+}
+
+func isHTTPMethod(s string) bool {
+	for _, m := range []string{"GET ", "POST", "PUT ", "HEAD", "DELE", "PATC", "OPTI"} {
+		if s == m {
+			return true
+		}
+	}
+	return false
 }

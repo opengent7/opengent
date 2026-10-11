@@ -39,6 +39,12 @@ const (
 
 	// 邀请不存在、已过期、已使用或已吊销（需求文档 §6.8.3）。
 	CodeInvitationInvalid Code = "INVITATION_INVALID"
+
+	// 实例访问（需求文档 §7.4、§5.2.1 的 :connect）：实例正在启动或唤醒，稍后重试；实例已停止，需要手动启动；
+	// 实例处于其他不可访问的状态（失败、删除中等）。
+	CodeInstanceWaking      Code = "INSTANCE_WAKING"
+	CodeInstanceStopped     Code = "INSTANCE_STOPPED"
+	CodeInstanceUnavailable Code = "INSTANCE_UNAVAILABLE"
 )
 
 var statusByCode = map[Code]int{
@@ -63,6 +69,9 @@ var statusByCode = map[Code]int{
 	CodeWeakPassword:           http.StatusBadRequest,
 	CodeTenantSuspended:        http.StatusForbidden,
 	CodeInvitationInvalid:      http.StatusGone,
+	CodeInstanceWaking:         http.StatusServiceUnavailable,
+	CodeInstanceStopped:        http.StatusConflict,
+	CodeInstanceUnavailable:    http.StatusConflict,
 }
 
 // Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。
