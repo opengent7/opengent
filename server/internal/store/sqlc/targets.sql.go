@@ -282,6 +282,47 @@ func (q *Queries) GetTarget(ctx context.Context, arg GetTargetParams) (Execution
 	return i, err
 }
 
+const getTargetForMember = `-- name: GetTargetForMember :one
+SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at FROM execution_targets t
+WHERE t.tenant_id = $1
+  AND t.id = $2
+  AND (t.visibility = 'tenant'
+       OR EXISTS (
+           SELECT 1
+           FROM target_project_assignments a
+           JOIN project_members pm ON pm.tenant_id = a.tenant_id AND pm.project_id = a.project_id
+           WHERE a.tenant_id = t.tenant_id
+             AND a.target_id = t.id
+             AND pm.user_id = $3
+       ))
+`
+
+type GetTargetForMemberParams struct {
+	TenantID string
+	ID       string
+	UserID   string
+}
+
+// 普通成员读取单个机器时在数据库内完成可见性判断，避免先全量列举目标。
+func (q *Queries) GetTargetForMember(ctx context.Context, arg GetTargetForMemberParams) (ExecutionTarget, error) {
+	row := q.db.QueryRow(ctx, getTargetForMember, arg.TenantID, arg.ID, arg.UserID)
+	var i ExecutionTarget
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Type,
+		&i.Visibility,
+		&i.MinSandboxLevel,
+		&i.Labels,
+		&i.Config,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getTargetNode = `-- name: GetTargetNode :one
 SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3
 `
@@ -488,6 +529,59 @@ func (q *Queries) ListTargets(ctx context.Context, tenantID string) ([]Execution
 	return items, nil
 }
 
+const listTargetsForMember = `-- name: ListTargetsForMember :many
+SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at FROM execution_targets t
+WHERE t.tenant_id = $1
+  AND (t.visibility = 'tenant'
+       OR EXISTS (
+           SELECT 1
+           FROM target_project_assignments a
+           JOIN project_members pm ON pm.tenant_id = a.tenant_id AND pm.project_id = a.project_id
+           WHERE a.tenant_id = t.tenant_id
+             AND a.target_id = t.id
+             AND pm.user_id = $2
+       ))
+ORDER BY t.created_at, t.id
+`
+
+type ListTargetsForMemberParams struct {
+	TenantID string
+	UserID   string
+}
+
+// 普通成员可见的机器：租户共享机器，或分配给成员所属项目的机器。
+func (q *Queries) ListTargetsForMember(ctx context.Context, arg ListTargetsForMemberParams) ([]ExecutionTarget, error) {
+	rows, err := q.db.Query(ctx, listTargetsForMember, arg.TenantID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExecutionTarget{}
+	for rows.Next() {
+		var i ExecutionTarget
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.Type,
+			&i.Visibility,
+			&i.MinSandboxLevel,
+			&i.Labels,
+			&i.Config,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTargetsForProjects = `-- name: ListTargetsForProjects :many
 SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at FROM execution_targets t
 WHERE t.tenant_id = $1
@@ -534,6 +628,35 @@ func (q *Queries) ListTargetsForProjects(ctx context.Context, arg ListTargetsFor
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockTarget = `-- name: LockTarget :one
+SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at FROM execution_targets WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockTargetParams struct {
+	TenantID string
+	ID       string
+}
+
+// 删除目标时锁定目标行，和 target_nodes 的外键检查串行化，避免并发注册后被级联删除。
+func (q *Queries) LockTarget(ctx context.Context, arg LockTargetParams) (ExecutionTarget, error) {
+	row := q.db.QueryRow(ctx, lockTarget, arg.TenantID, arg.ID)
+	var i ExecutionTarget
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Type,
+		&i.Visibility,
+		&i.MinSandboxLevel,
+		&i.Labels,
+		&i.Config,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const markNodeDisconnected = `-- name: MarkNodeDisconnected :exec

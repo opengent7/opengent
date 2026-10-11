@@ -91,3 +91,27 @@ func TestLoadCARejectsMismatchedKey(t *testing.T) {
 		t.Fatal("mismatched key must be rejected")
 	}
 }
+
+func TestPlatformClientCertificate(t *testing.T) {
+	c := clocktest.New(time.Now())
+	ca, _, _, _ := GenerateCA("ca", c)
+	cert, err := ca.IssuePlatformClient("gateway", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert.Leaf.URIs[0].String() != "opengent://platform/gateway" {
+		t.Fatalf("uri: %v", cert.Leaf.URIs)
+	}
+	if _, err := cert.Leaf.Verify(x509.VerifyOptions{Roots: ca.Pool(), CurrentTime: c.Now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		t.Fatalf("must chain to the CA as a client certificate: %v", err)
+	}
+	if _, err := NodeIDFromCertificate(cert.Leaf); err == nil {
+		t.Fatal("a platform client certificate must not be accepted as a node certificate")
+	}
+	if _, err := ca.IssuePlatformClient("", time.Hour); err == nil {
+		t.Fatal("empty name must be rejected")
+	}
+	if _, err := ca.IssueServer(nil, time.Hour); err == nil {
+		t.Fatal("IssueServer without names must return an error, not panic")
+	}
+}

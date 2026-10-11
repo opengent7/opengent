@@ -87,6 +87,17 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
+	// smtp.Client has no context-aware methods. Closing the connection on cancellation
+	// interrupts a blocked handshake or command immediately.
+	stopCancel := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-stopCancel:
+		}
+	}()
+	defer close(stopCancel)
 	c, err := smtp.NewClient(conn, m.host)
 	if err != nil {
 		return fmt.Errorf("smtp handshake: %w", err)

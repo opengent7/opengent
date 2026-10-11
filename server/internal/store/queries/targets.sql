@@ -6,6 +6,10 @@ RETURNING *;
 -- name: GetTarget :one
 SELECT * FROM execution_targets WHERE tenant_id = $1 AND id = $2;
 
+-- name: LockTarget :one
+-- 删除目标时锁定目标行，和 target_nodes 的外键检查串行化，避免并发注册后被级联删除。
+SELECT * FROM execution_targets WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
 -- name: ListTargets :many
 SELECT * FROM execution_targets WHERE tenant_id = $1 ORDER BY created_at, id;
 
@@ -18,6 +22,36 @@ WHERE t.tenant_id = sqlc.arg('tenant_id')
        OR EXISTS (SELECT 1 FROM target_project_assignments a
                   WHERE a.target_id = t.id AND a.tenant_id = t.tenant_id AND a.project_id = ANY(sqlc.arg('project_ids')::text[])))
 ORDER BY t.created_at, t.id;
+
+-- name: ListTargetsForMember :many
+-- 普通成员可见的机器：租户共享机器，或分配给成员所属项目的机器。
+SELECT t.* FROM execution_targets t
+WHERE t.tenant_id = sqlc.arg('tenant_id')
+  AND (t.visibility = 'tenant'
+       OR EXISTS (
+           SELECT 1
+           FROM target_project_assignments a
+           JOIN project_members pm ON pm.tenant_id = a.tenant_id AND pm.project_id = a.project_id
+           WHERE a.tenant_id = t.tenant_id
+             AND a.target_id = t.id
+             AND pm.user_id = sqlc.arg('user_id')
+       ))
+ORDER BY t.created_at, t.id;
+
+-- name: GetTargetForMember :one
+-- 普通成员读取单个机器时在数据库内完成可见性判断，避免先全量列举目标。
+SELECT t.* FROM execution_targets t
+WHERE t.tenant_id = sqlc.arg('tenant_id')
+  AND t.id = sqlc.arg('id')
+  AND (t.visibility = 'tenant'
+       OR EXISTS (
+           SELECT 1
+           FROM target_project_assignments a
+           JOIN project_members pm ON pm.tenant_id = a.tenant_id AND pm.project_id = a.project_id
+           WHERE a.tenant_id = t.tenant_id
+             AND a.target_id = t.id
+             AND pm.user_id = sqlc.arg('user_id')
+       ));
 
 -- name: UpdateTarget :one
 UPDATE execution_targets

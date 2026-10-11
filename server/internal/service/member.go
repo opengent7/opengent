@@ -29,7 +29,7 @@ import (
 type Notifier interface {
 	SendInvitation(ctx context.Context, inv notify.Invitation) error
 	SendJoined(ctx context.Context, j notify.Joined) error
-	JoinedText(j notify.Joined) (title, body string)
+	JoinedText(j notify.Joined) (title, body string, err error)
 }
 
 // MemberService 管理租户成员与邀请（需求文档 §6.8.3）。
@@ -230,10 +230,13 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 
 // notifyJoinedInApp 在同一事务中为被加入的用户写一条站内通知（按其语言渲染）。
 func (s *MemberService) notifyJoinedInApp(ctx context.Context, q *sqlc.Queries, ic inviteContext, user sqlc.User, role string) error {
-	title, body := s.notifier.JoinedText(notify.Joined{
+	title, body, err := s.notifier.JoinedText(notify.Joined{
 		Locale: i18n.Resolve(user.Locale.String, ic.tenant.DefaultLocale), TenantName: ic.tenant.Name,
 		InviterName: ic.inviterName, Role: role,
 	})
+	if err != nil {
+		return err
+	}
 	data, err := json.Marshal(map[string]string{"tenant_id": ic.tenant.ID, "tenant_slug": ic.tenant.Slug})
 	if err != nil {
 		return err

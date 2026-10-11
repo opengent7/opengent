@@ -59,7 +59,7 @@ func (r *recorder) NodeMessage(_ context.Context, _ string, msg *tunnelv1.AgentM
 	return nil
 }
 
-func (r *recorder) NodeDisconnected(nodeID string) { r.gone <- nodeID }
+func (r *recorder) NodeDisconnected(_ context.Context, nodeID string) { r.gone <- nodeID }
 
 func (r *recorder) count(nodeID string) int {
 	r.mu.Lock()

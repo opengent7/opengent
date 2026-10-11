@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -34,15 +35,67 @@ func loadCAFiles(t config.Tunnel, allowGenerate bool, logger *slog.Logger) (*pki
 		if err != nil {
 			return nil, err
 		}
-		if err := writeSecretFile(t.CAKeyFile, string(keyPEM)); err != nil {
+		certTmp, err := writeTempFile(t.CACertFile, certPEM, 0o644)
+		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(t.CACertFile, certPEM, 0o644); err != nil { //nolint:gosec // CA 证书是公开信息
-			return nil, fmt.Errorf("write %s: %w", t.CACertFile, err)
+		defer func() { _ = os.Remove(certTmp) }()
+		keyTmp, err := writeTempFile(t.CAKeyFile, keyPEM, 0o600)
+		if err != nil {
+			return nil, err
 		}
+		defer func() { _ = os.Remove(keyTmp) }()
+		certInstalled := false
+		keyInstalled := false
+		defer func() {
+			if !certInstalled {
+				return
+			}
+			if !keyInstalled {
+				_ = os.Remove(t.CACertFile)
+			}
+		}()
+		if err := os.Rename(certTmp, t.CACertFile); err != nil {
+			return nil, fmt.Errorf("install %s: %w", t.CACertFile, err)
+		}
+		certInstalled = true
+		if err := os.Rename(keyTmp, t.CAKeyFile); err != nil {
+			_ = os.Remove(t.CACertFile)
+			return nil, fmt.Errorf("install %s: %w", t.CAKeyFile, err)
+		}
+		keyInstalled = true
 		logger.Warn("generated a new platform CA (development mode)", "cert", t.CACertFile)
 		return ca, nil
 	default:
 		return nil, fmt.Errorf("load platform CA (%s, %s): %w", t.CACertFile, t.CAKeyFile, errors.Join(certErr, keyErr))
 	}
+}
+
+func writeTempFile(path string, content []byte, mode fs.FileMode) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return "", fmt.Errorf("create temporary %s: %w", path, err)
+	}
+	tmp := f.Name()
+	cleanup := func() {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+	}
+	if err := f.Chmod(mode); err != nil {
+		cleanup()
+		return "", fmt.Errorf("chmod temporary %s: %w", path, err)
+	}
+	if _, err := f.Write(content); err != nil {
+		cleanup()
+		return "", fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := f.Sync(); err != nil {
+		cleanup()
+		return "", fmt.Errorf("sync %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("close %s: %w", path, err)
+	}
+	return tmp, nil
 }

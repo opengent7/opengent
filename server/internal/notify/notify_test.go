@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,10 @@ func (c *capture) Send(_ context.Context, m Message) error {
 	c.msgs = append(c.msgs, m)
 	return nil
 }
+
+type missingTranslation struct{}
+
+func (missingTranslation) T(string, map[string]any, ...string) (string, bool) { return "", false }
 
 func TestInvitationMail(t *testing.T) {
 	mc := &capture{}
@@ -58,9 +63,22 @@ func TestMailDisabled(t *testing.T) {
 	if err := n.SendJoined(context.Background(), Joined{To: "a@b.c"}); err != ErrMailDisabled {
 		t.Fatalf("got %v", err)
 	}
-	title, body := n.JoinedText(Joined{Locale: "zh-CN", TenantName: "Acme", InviterName: "Alice", Role: "tenant_admin"})
+	title, body, err := n.JoinedText(Joined{Locale: "zh-CN", TenantName: "Acme", InviterName: "Alice", Role: "tenant_admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if title != "你已加入 Acme" || !strings.Contains(body, "租户管理员") {
 		t.Fatalf("joined text: %q %q", title, body)
+	}
+}
+
+func TestNotifierRejectsMissingTemplate(t *testing.T) {
+	n := New(&capture{}, missingTranslation{}, "http://x", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := n.SendJoined(context.Background(), Joined{To: "a@b.c", Locale: "en-US"}); err == nil {
+		t.Fatal("missing subject template must fail")
+	}
+	if _, _, err := n.JoinedText(Joined{Locale: "en-US"}); err == nil {
+		t.Fatal("missing notification template must fail")
 	}
 }
 
@@ -74,5 +92,44 @@ func TestComposeRejectsHeaderInjection(t *testing.T) {
 	}
 	if err := m.Send(context.Background(), Message{To: "a@b.c\r\nBcc: evil@x.y", Subject: "x"}); err == nil {
 		t.Fatal("recipient with a line break must be rejected")
+	}
+}
+
+func TestSMTPCancelClosesBlockedHandshake(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+	m, err := NewSMTPMailer(SMTPConfig{Addr: ln.Addr().String(), From: "OpenGent <noreply@example.com>", Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- m.Send(ctx, Message{To: "a@b.c", Subject: "hello", Body: "body"}) }()
+	var conn net.Conn
+	select {
+	case conn = <-accepted:
+		defer func() { _ = conn.Close() }()
+	case <-time.After(time.Second):
+		t.Fatal("SMTP client did not connect")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("canceled SMTP send unexpectedly succeeded")
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("canceled SMTP send remained blocked in handshake")
 	}
 }

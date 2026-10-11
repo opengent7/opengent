@@ -22,6 +22,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 const (
@@ -306,6 +307,127 @@ func TestSSOLoginFailures(t *testing.T) {
 	expect(t, c.do(http.MethodDelete, "/tenants/"+w.slugA+"/members/"+uid, nil, bearer(w.adminA)), http.StatusNoContent, "")
 	if r := b.login(w.slugA, "/"); r.Header().Get("Location") != ssoPublicURL+"/login?sso_error=membership_disabled" {
 		t.Fatalf("disabled membership: %v", r.Header())
+	}
+}
+
+func TestSSORoleSyncDoesNotResurrectDisabledMembership(t *testing.T) {
+	c := ssoClient(t)
+	w := setupWorld(t, c)
+	issuer := startDex(t, w.slugA)
+	b := &browser{t: t, c: c}
+
+	// 首次 SSO 登录创建 tenant_admin 成员，随后把 IdP 映射改为普通成员。
+	expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, []map[string]any{{"group": "authors", "role": "tenant_admin"}}, ""), http.StatusOK, "")
+	if r := b.login(w.slugA, "/"); r.Code != http.StatusFound {
+		t.Fatalf("initial sso login: %d %s", r.Code, r.Body.String())
+	}
+	expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, []map[string]any{{"group": "authors", "role": "member"}}, ""), http.StatusOK, "")
+	uid := mustUserIDByEmail(t, dexEmail)
+	ctx := context.Background()
+	var role, membershipStatus string
+	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: w.tenantA, UserID: uid})
+		if err != nil {
+			return err
+		}
+		role, membershipStatus = m.Role, m.Status
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if role != "tenant_admin" || membershipStatus != "active" {
+		t.Fatalf("unexpected initial membership: role=%s status=%s", role, membershipStatus)
+	}
+
+	lockTx, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lockTx.Rollback() }()
+	if _, err := lockTx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockTx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('opengent.tenant_admins:' || $1::text))`, w.tenantA); err != nil {
+		t.Fatal(err)
+	}
+	var lockClassID, lockObjectID int64
+	if err := lockTx.QueryRowContext(ctx, `
+		SELECT classid, objid FROM pg_locks
+		WHERE pid = pg_backend_pid() AND locktype = 'advisory' AND granted`).Scan(&lockClassID, &lockObjectID); err != nil {
+		t.Fatal(err)
+	}
+	waitForLockWaiters := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			var waiting int
+			if err := db.DB().QueryRowContext(ctx, `
+				SELECT count(*) FROM pg_locks
+				WHERE locktype = 'advisory' AND NOT granted AND classid = $1 AND objid = $2`, lockClassID, lockObjectID).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting >= want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("expected %d waiters on tenant admin lock, got %d", want, waiting)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	// 先让后台成员更新排队，再让 SSO 读取旧成员并排队等待同一把锁。
+	disableDone := make(chan error, 1)
+	go func() {
+		tx, err := db.DB().BeginTx(ctx, nil)
+		if err != nil {
+			disableDone <- err
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err = tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
+			disableDone <- err
+			return
+		}
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('opengent.tenant_admins:' || $1::text))`, w.tenantA); err != nil {
+			disableDone <- err
+			return
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE memberships SET status = 'disabled', updated_at = now() WHERE tenant_id = $1 AND user_id = $2`, w.tenantA, uid); err != nil {
+			disableDone <- err
+			return
+		}
+		disableDone <- tx.Commit()
+	}()
+	waitForLockWaiters(1)
+
+	loginDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() { loginDone <- b.login(w.slugA, "/") }()
+	waitForLockWaiters(2)
+	if err := lockTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-disableDone; err != nil {
+		t.Fatal(err)
+	}
+	cb := <-loginDone
+	if got := cb.Header().Get("Location"); got != ssoPublicURL+"/login?sso_error=membership_disabled" {
+		t.Fatalf("SSO must observe the concurrently disabled membership, got %q", got)
+	}
+
+	var status string
+	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: w.tenantA, UserID: uid})
+		if err != nil {
+			return err
+		}
+		status = m.Status
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if status != "disabled" {
+		t.Fatalf("membership was resurrected: %s", status)
 	}
 }
 

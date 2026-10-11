@@ -33,8 +33,9 @@ var ErrNodeOffline = errors.New("node is not connected")
 var ErrNodeRemoved = errors.New("node has been removed")
 
 const (
-	helloTimeout   = 10 * time.Second
-	sendQueueDepth = 64
+	helloTimeout      = 10 * time.Second
+	sendQueueDepth    = 64
+	disconnectTimeout = 5 * time.Second
 )
 
 // NodeHandler 接收节点事件（控制面实现：更新节点状态、实例状态、操作结果等）。
@@ -45,7 +46,7 @@ type NodeHandler interface {
 	// 其他错误只记录，不中断隧道（例如数据库短暂不可用）。
 	NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) error
 	// NodeDisconnected 在控制通道结束时调用。
-	NodeDisconnected(nodeID string)
+	NodeDisconnected(ctx context.Context, nodeID string)
 }
 
 // HubConfig 是 Hub 的配置。
@@ -187,7 +188,9 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			delete(h.sessions, nodeID)
 		}
 		h.mu.Unlock()
-		h.cfg.Handler.NodeDisconnected(nodeID)
+		disconnectCtx, disconnectCancel := context.WithTimeout(context.WithoutCancel(stream.Context()), disconnectTimeout)
+		h.cfg.Handler.NodeDisconnected(disconnectCtx, nodeID)
+		disconnectCancel()
 		log.Info("node disconnected")
 	}()
 

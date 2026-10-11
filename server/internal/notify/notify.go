@@ -3,11 +3,10 @@ package notify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"time"
-
-	"github.com/opengent7/opengent/server/internal/i18n"
 )
 
 // ErrMailDisabled 表示未配置 SMTP。
@@ -16,13 +15,17 @@ var ErrMailDisabled = errors.New("mail is not configured")
 // Notifier 渲染本地化文案并发送邮件。未配置 SMTP 时邮件不发送，调用方据此告知用户（例如 email_sent=false）。
 type Notifier struct {
 	mailer    Mailer
-	tr        *i18n.Translator
+	tr        translator
 	publicURL string
 	logger    *slog.Logger
 }
 
+type translator interface {
+	T(id string, data map[string]any, prefs ...string) (string, bool)
+}
+
 // New 创建 Notifier。mailer 为 nil 表示未配置邮件；publicURL 是用户访问平台的地址，用于生成链接。
-func New(mailer Mailer, tr *i18n.Translator, publicURL string, logger *slog.Logger) *Notifier {
+func New(mailer Mailer, tr translator, publicURL string, logger *slog.Logger) *Notifier {
 	return &Notifier{mailer: mailer, tr: tr, publicURL: publicURL, logger: logger}
 }
 
@@ -59,11 +62,16 @@ type Joined struct {
 }
 
 // JoinedText 返回站内通知的标题与正文（按接收人语言渲染）。
-func (n *Notifier) JoinedText(j Joined) (title, body string) {
+func (n *Notifier) JoinedText(j Joined) (title, body string, err error) {
 	data := n.joinedData(j)
-	title, _ = n.tr.T("notification.joined.title", data, j.Locale)
-	body, _ = n.tr.T("notification.joined.body", data, j.Locale)
-	return title, body
+	var ok bool
+	if title, ok = n.tr.T("notification.joined.title", data, j.Locale); !ok {
+		return "", "", fmt.Errorf("render notification.joined.title")
+	}
+	if body, ok = n.tr.T("notification.joined.body", data, j.Locale); !ok {
+		return "", "", fmt.Errorf("render notification.joined.body")
+	}
+	return title, body, nil
 }
 
 // SendJoined 发送"已加入租户"邮件。
@@ -82,8 +90,14 @@ func (n *Notifier) send(ctx context.Context, to, locale, key string, data map[st
 	if n.mailer == nil {
 		return ErrMailDisabled
 	}
-	subject, _ := n.tr.T(key+".subject", data, locale)
-	body, _ := n.tr.T(key+".body", data, locale)
+	subject, ok := n.tr.T(key+".subject", data, locale)
+	if !ok {
+		return fmt.Errorf("render %s.subject", key)
+	}
+	body, ok := n.tr.T(key+".body", data, locale)
+	if !ok {
+		return fmt.Errorf("render %s.body", key)
+	}
 	if err := n.mailer.Send(ctx, Message{To: to, Subject: subject, Body: body}); err != nil {
 		// 只记录模板键与错误，不记录正文（可能含一次性令牌）。
 		n.logger.WarnContext(ctx, "send mail failed", "template", key, "error", err)

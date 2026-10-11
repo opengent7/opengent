@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -93,9 +95,9 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 	if err != nil {
 		return err
 	}
-	runtimes := n.GetSandboxRuntimes()
-	if runtimes == nil {
-		runtimes = []string{}
+	runtimes, err := normalizeRuntimes(n.GetSandboxRuntimes())
+	if err != nil {
+		return err
 	}
 	// 单条 UPDATE 同时完成"节点仍存在"的检查与写入：与删除并发时不会把已删除的节点标记为在线。
 	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -143,8 +145,9 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 }
 
 // NodeDisconnected 记录断开；节点状态按心跳时间计算，宽限期内仍为 Ready（需求文档 §7.5）。
-func (s *NodeService) NodeDisconnected(nodeID string) {
-	ctx := context.Background()
+func (s *NodeService) NodeDisconnected(ctx context.Context, nodeID string) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		return q.MarkNodeDisconnected(ctx, nodeID)
 	}); err != nil {
@@ -164,7 +167,23 @@ func resources(r *tunnelv1.Resources) resourceJSON {
 
 func truncate(s string, n int) string {
 	if len(s) > n {
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
 		return s[:n]
 	}
 	return s
+}
+
+const maxSandboxRuntimes = 64
+
+func normalizeRuntimes(in []string) ([]string, error) {
+	if len(in) > maxSandboxRuntimes {
+		return nil, fmt.Errorf("node reports too many sandbox runtimes: %d (maximum %d)", len(in), maxSandboxRuntimes)
+	}
+	out := make([]string, len(in))
+	for i, runtime := range in {
+		out[i] = truncate(runtime, 64)
+	}
+	return out, nil
 }

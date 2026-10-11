@@ -113,20 +113,7 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 		case authz.CanTenant(p, authz.TargetListAll) == nil:
 			targets, err = q.ListTargets(ctx, sc.TenantID)
 		default:
-			rows, lerr := q.ListProjectsForMemberPage(ctx, sqlc.ListProjectsForMemberPageParams{
-				TenantID: sc.TenantID, UserID: p.UserID, PageLimit: 1000,
-			})
-			if lerr != nil {
-				return lerr
-			}
-			if len(rows) == 0 {
-				return nil
-			}
-			ids := make([]string, 0, len(rows))
-			for _, r := range rows {
-				ids = append(ids, r.ID)
-			}
-			targets, err = q.ListTargetsForProjects(ctx, sqlc.ListTargetsForProjectsParams{TenantID: sc.TenantID, ProjectIds: ids})
+			targets, err = q.ListTargetsForMember(ctx, sqlc.ListTargetsForMemberParams{TenantID: sc.TenantID, UserID: p.UserID})
 		}
 		if err != nil {
 			return err
@@ -163,16 +150,34 @@ func projectVisible(ctx context.Context, q *sqlc.Queries, tenantID, projectID st
 
 // Get 返回机器详情。普通成员只能看到所属项目可用的机器，否则 NOT_FOUND。
 func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, error) {
-	views, err := s.List(ctx, "")
+	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, v := range views {
-		if v.ID == targetID {
-			return v, nil
-		}
+	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
+		return nil, err
 	}
-	return nil, errs.NotFound("target")
+	var out *TargetView
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		var t sqlc.ExecutionTarget
+		if authz.CanTenant(p, authz.TargetListAll) == nil {
+			t, err = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.TenantID, ID: targetID})
+		} else {
+			t, err = q.GetTargetForMember(ctx, sqlc.GetTargetForMemberParams{TenantID: sc.TenantID, ID: targetID, UserID: p.UserID})
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("target")
+		}
+		if err != nil {
+			return err
+		}
+		out, err = s.view(ctx, q, t)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("get target %s: %w", targetID, err)
+	}
+	return out, nil
 }
 
 // CreateTargetInput 是接入机器的参数。
@@ -333,6 +338,11 @@ func (s *TargetService) SetVisibility(ctx context.Context, targetID, mode string
 // TODO(B5): 机器上仍有实例时拒绝删除。
 func (s *TargetService) Delete(ctx context.Context, targetID string) error {
 	return s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		if _, err := q.LockTarget(ctx, sqlc.LockTargetParams{TenantID: sc.tenantID, ID: targetID}); errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("target")
+		} else if err != nil {
+			return err
+		}
 		n, err := q.CountTargetNodes(ctx, sqlc.CountTargetNodesParams{TenantID: sc.tenantID, TargetID: targetID})
 		if err != nil {
 			return err

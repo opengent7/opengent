@@ -134,6 +134,9 @@ func (ca *CA) SignNode(csrDER []byte, nodeID string, ttl time.Duration) (*x509.C
 
 // IssueServer 签发 TLS 服务端证书（Tunnel Hub、注册服务），私钥在本地生成，证书链附带 CA 证书。
 func (ca *CA) IssueServer(dnsNames []string, ttl time.Duration) (tls.Certificate, error) {
+	if len(dnsNames) == 0 || dnsNames[0] == "" {
+		return tls.Certificate{}, errors.New("at least one DNS name is required")
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, err
@@ -162,6 +165,38 @@ func (ca *CA) sign(tmpl *x509.Certificate, pub any) (*x509.Certificate, error) {
 		return nil, fmt.Errorf("sign certificate: %w", err)
 	}
 	return x509.ParseCertificate(der)
+}
+
+// IssuePlatformClient 签发平台组件（控制面、Gateway）访问实例 Runtime Agent 时使用的客户端证书，
+// 身份写在 URI SAN（opengent://platform/<名称>）中；私钥在本地生成。
+func (ca *CA) IssuePlatformClient(name string, ttl time.Duration) (tls.Certificate, error) {
+	if name == "" {
+		return tls.Certificate{}, errors.New("platform client name is required")
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	now := ca.clock.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: randomSerial(),
+		Subject:      pkix.Name{CommonName: "opengent-" + name, Organization: []string{"OpenGent Platform"}},
+		URIs:         []*url.URL{PlatformURI(name)},
+		NotBefore:    now.Add(-clockSkew),
+		NotAfter:     now.Add(ttl),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	cert, err := ca.sign(tmpl, key.Public())
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: key, Leaf: cert}, nil
+}
+
+// PlatformURI 返回平台组件证书中的 URI SAN。
+func PlatformURI(name string) *url.URL {
+	return &url.URL{Scheme: nodeURIScheme, Host: "platform", Path: "/" + name}
 }
 
 // NodeURI 返回节点证书中的 URI SAN。

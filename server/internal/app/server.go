@@ -297,15 +297,21 @@ func writeSecretFile(path, content string) error {
 	if err != nil {
 		return fmt.Errorf("create %s: %w", path, err)
 	}
-	if _, err := f.WriteString(content); err != nil {
+	cleanup := func() {
 		_ = f.Close()
 		_ = os.Remove(path)
+	}
+	if _, err := f.WriteString(content); err != nil {
+		cleanup()
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
+		cleanup()
 		return fmt.Errorf("sync %s: %w", path, err)
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("close %s: %w", path, err)
+	}
+	return nil
 }

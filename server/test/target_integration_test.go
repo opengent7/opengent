@@ -7,6 +7,7 @@ package test
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -21,7 +22,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -249,6 +252,105 @@ func TestTargetsAndVisibility(t *testing.T) {
 	}
 	if n := auditCount(t, "setTargetVisibility", hostB, "success"); n != 3 {
 		t.Errorf("setTargetVisibility audits: %d", n)
+	}
+}
+
+func TestMemberTargetsBeyondProjectPageLimit(t *testing.T) {
+	c, _ := newNodeClient(t)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	targetID := ids.New(ids.Target)
+	lastProjectID := ""
+	var memberID string
+	ctx := context.Background()
+	if err := db.DB().QueryRowContext(ctx, `SELECT id FROM users WHERE lower(email) = lower($1)`, "member-"+w.slugA+"@example.com").Scan(&memberID); err != nil {
+		t.Fatal(err)
+	}
+	err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		for i := 0; i < 1001; i++ {
+			projectID := ids.New(ids.Project)
+			lastProjectID = projectID
+			if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{
+				ID: projectID, TenantID: w.tenantA, Name: fmt.Sprintf("bulk-%d", i), Slug: fmt.Sprintf("bulk-%d", i),
+			}); err != nil {
+				return err
+			}
+			if _, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
+				ProjectID: projectID, TenantID: w.tenantA, UserID: memberID, Role: "project_member",
+			}); err != nil {
+				return err
+			}
+		}
+		if _, err := q.CreateTarget(ctx, sqlc.CreateTargetParams{
+			ID: targetID, TenantID: w.tenantA, Name: "bulk-target", Type: "docker", MinSandboxLevel: "standard", Labels: []byte(`{}`),
+		}); err != nil {
+			return err
+		}
+		if err := q.SetTargetVisibility(ctx, sqlc.SetTargetVisibilityParams{TenantID: w.tenantA, ID: targetID, Visibility: "projects"}); err != nil {
+			return err
+		}
+		return q.AddTargetAssignment(ctx, sqlc.AddTargetAssignmentParams{TargetID: targetID, ProjectID: lastProjectID, TenantID: w.tenantA})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := c.do(http.MethodGet, "/targets", nil, bearer(w.memberA), h)
+	expect(t, list, http.StatusOK, "")
+	if !containsID(targetIDs(list), targetID) {
+		t.Fatalf("member cannot see target assigned to project 1001: %v", targetIDs(list))
+	}
+	expect(t, c.do(http.MethodGet, "/targets/"+targetID, nil, bearer(w.memberA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/targets/"+targetID, nil, bearer(w.memberA), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+}
+
+func containsID(ids []string, want string) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTargetDeleteWaitsForNodeRegistration(t *testing.T) {
+	c, _ := newNodeClient(t)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	targetID := c.do(http.MethodPost, "/targets", map[string]any{"name": "locked-target", "type": "docker"}, bearer(w.adminA), h).str("id")
+
+	ctx := context.Background()
+	tx, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	nodeID := ids.New(ids.Node)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id) VALUES ($1, $2, $3)`, nodeID, w.tenantA, targetID); err != nil {
+		t.Fatal(err)
+	}
+
+	deleteDone := make(chan response, 1)
+	go func() {
+		deleteDone <- c.do(http.MethodDelete, "/targets/"+targetID, nil, bearer(w.adminA), h)
+	}()
+	select {
+	case r := <-deleteDone:
+		t.Fatalf("delete completed before registration committed: %v", r.body)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	r := <-deleteDone
+	expect(t, r, http.StatusConflict, "INVALID_STATE")
+	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		_, err := q.GetNodeByID(ctx, nodeID)
+		return err
+	}); err != nil {
+		t.Fatalf("registered node %q disappeared: %v", nodeID, err)
 	}
 }
 

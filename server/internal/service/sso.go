@@ -454,6 +454,11 @@ func (s *SSOService) linkUser(ctx context.Context, t sqlc.Tenant, email, name, r
 		if user.Status != "active" {
 			return ssoErr("account_disabled", nil)
 		}
+		// 与后台成员更新使用同一租户级锁；必须在读取成员前加锁，
+		// 否则等待锁期间成员可能已被并发更新，后续检查会基于旧角色放行。
+		if err := q.LockTenantAdmins(ctx, t.ID); err != nil {
+			return err
+		}
 		m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: t.ID, UserID: user.ID})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
@@ -465,9 +470,6 @@ func (s *SSOService) linkUser(ctx context.Context, t sqlc.Tenant, email, name, r
 			return ssoErr("membership_disabled", nil)
 		case m.Role == role:
 			return nil
-		}
-		if err := q.LockTenantAdmins(ctx, t.ID); err != nil {
-			return err
 		}
 		admins, err := q.CountActiveTenantAdmins(ctx, t.ID)
 		if err != nil {

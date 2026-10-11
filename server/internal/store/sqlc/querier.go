@@ -65,6 +65,8 @@ type Querier interface {
 	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
+	// 普通成员读取单个机器时在数据库内完成可见性判断，避免先全量列举目标。
+	GetTargetForMember(ctx context.Context, arg GetTargetForMemberParams) (ExecutionTarget, error)
 	GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (TargetNode, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
@@ -92,10 +94,14 @@ type Querier interface {
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
 	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
+	// 普通成员可见的机器：租户共享机器，或分配给成员所属项目的机器。
+	ListTargetsForMember(ctx context.Context, arg ListTargetsForMemberParams) ([]ExecutionTarget, error)
 	// 项目可用的机器 = 本租户 visibility=tenant 的机器 + 通过 target_project_assignments 指定给这些项目的机器
 	// （需求文档 §6.8.7）。机器列表与调度器（M1a 任务 B5）都使用本查询。
 	ListTargetsForProjects(ctx context.Context, arg ListTargetsForProjectsParams) ([]ExecutionTarget, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
+	// 删除目标时锁定目标行，和 target_nodes 的外键检查串行化，避免并发注册后被级联删除。
+	LockTarget(ctx context.Context, arg LockTargetParams) (ExecutionTarget, error)
 	// 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间
 	// 不会被并发的降级或停用穿插（两人同时互相降级时只有一个成功）。
 	LockTenantAdmins(ctx context.Context, tenantID string) error
