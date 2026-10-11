@@ -47,6 +47,8 @@ type Server struct {
 type Tunnel struct {
 	// EnrollListenAddr 是控制面注册服务（gRPC over TLS）的监听地址；为空表示不启用节点接入。
 	EnrollListenAddr string `koanf:"enroll_listen_addr"`
+	// HubListenAddr 是 Gateway 中 Tunnel Hub（gRPC over mTLS）的监听地址；为空表示不承载 Hub。
+	HubListenAddr string `koanf:"hub_listen_addr"`
 	// EnrollPublicAddr 与 HubPublicAddr 是节点访问注册服务与 Tunnel Hub 的 host:port，写入安装命令。
 	EnrollPublicAddr string `koanf:"enroll_public_addr"`
 	HubPublicAddr    string `koanf:"hub_public_addr"`
@@ -176,13 +178,22 @@ var serverDefaults = map[string]any{
 
 // LoadServer 读取控制面配置。configFile 为空时只使用环境变量与默认值。
 func LoadServer(configFile string) (*Server, error) {
-	k := koanf.New(".")
-	if err := k.Load(confmap.Provider(serverDefaults, "."), nil); err != nil {
+	var cfg Server
+	if err := load(serverDefaults, configFile, &cfg); err != nil {
 		return nil, err
+	}
+	return &cfg, cfg.Validate()
+}
+
+// load 按"默认值 < 配置文件 < 环境变量"的顺序读取配置到 out。
+func load(defaults map[string]any, configFile string, out any) error {
+	k := koanf.New(".")
+	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
+		return err
 	}
 	if configFile != "" {
 		if err := k.Load(file.Provider(configFile), yaml.Parser()); err != nil {
-			return nil, fmt.Errorf("load config file %s: %w", configFile, err)
+			return fmt.Errorf("load config file %s: %w", configFile, err)
 		}
 	}
 	envProvider := env.Provider(".", env.Opt{
@@ -196,13 +207,58 @@ func LoadServer(configFile string) (*Server, error) {
 		},
 	})
 	if err := k.Load(envProvider, nil); err != nil {
+		return err
+	}
+	if err := k.Unmarshal("", out); err != nil {
+		return fmt.Errorf("decode config: %w", err)
+	}
+	return nil
+}
+
+// Gateway 是 Gateway 组件的配置。M1a 中 Gateway 承载 Tunnel Hub（D-019）；平台入口与实例代理在任务 C1–C3 接入。
+type Gateway struct {
+	Mode     string   `koanf:"mode"`
+	Database Database `koanf:"database"`
+	Log      Log      `koanf:"log"`
+	Tunnel   Tunnel   `koanf:"tunnel"`
+}
+
+var gatewayDefaults = map[string]any{
+	"mode":                   ModeProduction,
+	"database.max_conns":     10,
+	"database.app_role":      "opengent_app",
+	"log.level":              "info",
+	"log.format":             "json",
+	"tunnel.hub_listen_addr": ":8444",
+	"tunnel.server_name":     "localhost",
+	"tunnel.node_cert_ttl":   "720h",
+}
+
+// LoadGateway 读取 Gateway 配置。
+func LoadGateway(configFile string) (*Gateway, error) {
+	var cfg Gateway
+	if err := load(gatewayDefaults, configFile, &cfg); err != nil {
 		return nil, err
 	}
-	var cfg Server
-	if err := k.Unmarshal("", &cfg); err != nil {
-		return nil, fmt.Errorf("decode config: %w", err)
-	}
 	return &cfg, cfg.Validate()
+}
+
+// Validate 校验 Gateway 配置。
+func (c *Gateway) Validate() error {
+	var errs []error
+	if c.Database.URL == "" {
+		errs = append(errs, errors.New("database.url is required (OPENGENT_DATABASE__URL)"))
+	}
+	if c.Database.MaxConns <= 0 {
+		errs = append(errs, errors.New("database.max_conns must be positive"))
+	}
+	if c.Tunnel.HubListenAddr != "" && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
+		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.hub_listen_addr is set"))
+	}
+	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
+		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
+	}
+	return errors.Join(errs...)
 }
 
 // Validate 校验配置。

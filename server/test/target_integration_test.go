@@ -68,6 +68,12 @@ type nodePlatform struct {
 
 func startNodePlatform(t *testing.T, built *app.Server) *nodePlatform {
 	t.Helper()
+	return startNodePlatformWith(t, built, built.Nodes)
+}
+
+// startNodePlatformWith 与 startNodePlatform 相同，但 Hub 使用指定的节点事件处理器。
+func startNodePlatformWith(t *testing.T, built *app.Server, handler tunnel.NodeHandler) *nodePlatform {
+	t.Helper()
 	np := &nodePlatform{t: t, built: built}
 	cert, err := built.CA.IssueServer([]string{"localhost"}, time.Hour)
 	if err != nil {
@@ -83,7 +89,7 @@ func startNodePlatform(t *testing.T, built *app.Server) *nodePlatform {
 	go func() { _ = enroll.Serve(lis) }()
 	t.Cleanup(enroll.Stop)
 
-	np.hub = tunnel.NewHub(tunnel.HubConfig{Logger: discard, Handler: built.Nodes, CA: built.CA, HeartbeatInterval: time.Second})
+	np.hub = tunnel.NewHub(tunnel.HubConfig{Logger: discard, Handler: handler, CA: built.CA, HeartbeatInterval: time.Second})
 	np.serveHub("127.0.0.1:0")
 	t.Cleanup(func() { np.hubSrv.Stop() })
 	return np
@@ -260,7 +266,8 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	token, cmd := rt.str("token"), rt.str("install_command")
 	fp := tunnel.CertificateFingerprint(built.CA.Certificate())
 	if !strings.HasPrefix(token, "ogn_") || !strings.Contains(cmd, "--token "+token) || !strings.Contains(cmd, "--ca-fingerprint "+fp) ||
-		!strings.Contains(cmd, "--mode docker") || !strings.HasPrefix(cmd, "curl -fsSL https://opengent.test/install/node.sh") {
+		!strings.Contains(cmd, "--mode docker") || !strings.Contains(cmd, "--url https://opengent.test ") ||
+		!strings.HasPrefix(cmd, "curl -fsSL https://opengent.test/install/node.sh") {
 		t.Fatalf("install command: %q", cmd)
 	}
 

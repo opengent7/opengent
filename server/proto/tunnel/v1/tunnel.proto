@@ -125,14 +125,22 @@ message HelloAck {
 message EnsureInstance {
   string operation_id = 1;
   string instance_id = 2;
+  // 固定 digest 的 Runtime 镜像引用。
   string image = 3;
   Resources limits = 4;
+  // 容器运行时：runc（standard）、runsc（gvisor），空表示节点默认。
   string sandbox_runtime = 5;
+  // 实例所属租户，决定接入的租户网络（Docker：og-{tenant}）。
+  string tenant_id = 6;
+  // 传给实例的非敏感环境变量；密钥由 Runtime Agent 启动后经隧道拉取，不经此下发。
+  map<string, string> env = 7;
 }
 
 message StopInstance {
   string operation_id = 1;
   string instance_id = 2;
+  // 优雅停止的等待秒数，超时后强制停止；0 表示节点默认（30 秒）。
+  int32 grace_seconds = 3;
 }
 
 message DeleteInstance {

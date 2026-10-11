@@ -33,8 +33,10 @@ migrate: ## goose up（数据库连接串取自 OPENGENT_DATABASE__URL）
 test: ## 单元测试
 	cd $(SERVER_DIR) && go test ./...
 
-test-int: ## 集成测试（testcontainers）
-	cd $(SERVER_DIR) && go test -tags=integration ./...
+test-int: ## 集成测试（testcontainers + 本机 Docker）
+	@# -p 1：多个包同时创建 / 删除 Docker 网络时，macOS 上（OrbStack / Docker Desktop）到新网络的路由会滞后，
+	@# 导致经容器 IP 访问超时；Linux 上不受影响。串行执行包，测试时间略长但稳定。
+	cd $(SERVER_DIR) && go test -tags=integration -p 1 ./...
 
 e2e: ## admin-web Playwright 用例
 	@echo "e2e：尚未实现（admin-web 建立后接入）"; exit 1

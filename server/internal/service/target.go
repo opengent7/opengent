@@ -396,8 +396,8 @@ func (s *TargetService) CreateRegistrationToken(ctx context.Context, targetID st
 // installCommand 生成节点安装命令（需求文档 §8.4.1）。安装脚本随 Node Agent 发布（M1a 任务 B3）。
 func (s *TargetService) installCommand(targetType, token string) string {
 	i := s.install
-	return fmt.Sprintf("curl -fsSL %s/install/node.sh | sudo bash -s -- --mode %s --enroll %s --hub %s --server-name %s --ca-fingerprint %s --token %s",
-		i.PublicURL, targetType, i.EnrollAddr, i.HubAddr, i.ServerName, i.CAFingerprint, token)
+	return fmt.Sprintf("curl -fsSL %s/install/node.sh | sudo bash -s -- --url %s --mode %s --enroll %s --hub %s --server-name %s --ca-fingerprint %s --token %s",
+		i.PublicURL, i.PublicURL, targetType, i.EnrollAddr, i.HubAddr, i.ServerName, i.CAFingerprint, token)
 }
 
 // ListNodes 返回机器的节点。

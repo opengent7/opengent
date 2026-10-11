@@ -932,14 +932,20 @@ func (x *HelloAck) GetHeartbeatIntervalSeconds() int32 {
 
 // EnsureInstance 声明实例的期望状态；节点据此幂等地创建或更新资源（B3 扩展规格字段）。
 type EnsureInstance struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	OperationId    string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
-	InstanceId     string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
-	Image          string                 `protobuf:"bytes,3,opt,name=image,proto3" json:"image,omitempty"`
-	Limits         *Resources             `protobuf:"bytes,4,opt,name=limits,proto3" json:"limits,omitempty"`
-	SandboxRuntime string                 `protobuf:"bytes,5,opt,name=sandbox_runtime,json=sandboxRuntime,proto3" json:"sandbox_runtime,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	InstanceId  string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	// 固定 digest 的 Runtime 镜像引用。
+	Image  string     `protobuf:"bytes,3,opt,name=image,proto3" json:"image,omitempty"`
+	Limits *Resources `protobuf:"bytes,4,opt,name=limits,proto3" json:"limits,omitempty"`
+	// 容器运行时：runc（standard）、runsc（gvisor），空表示节点默认。
+	SandboxRuntime string `protobuf:"bytes,5,opt,name=sandbox_runtime,json=sandboxRuntime,proto3" json:"sandbox_runtime,omitempty"`
+	// 实例所属租户，决定接入的租户网络（Docker：og-{tenant}）。
+	TenantId string `protobuf:"bytes,6,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// 传给实例的非敏感环境变量；密钥由 Runtime Agent 启动后经隧道拉取，不经此下发。
+	Env           map[string]string `protobuf:"bytes,7,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EnsureInstance) Reset() {
@@ -1007,10 +1013,26 @@ func (x *EnsureInstance) GetSandboxRuntime() string {
 	return ""
 }
 
+func (x *EnsureInstance) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *EnsureInstance) GetEnv() map[string]string {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
 type StopInstance struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
-	InstanceId    string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	InstanceId  string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	// 优雅停止的等待秒数，超时后强制停止；0 表示节点默认（30 秒）。
+	GraceSeconds  int32 `protobuf:"varint,3,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1057,6 +1079,13 @@ func (x *StopInstance) GetInstanceId() string {
 		return x.InstanceId
 	}
 	return ""
+}
+
+func (x *StopInstance) GetGraceSeconds() int32 {
+	if x != nil {
+		return x.GraceSeconds
+	}
+	return 0
 }
 
 type DeleteInstance struct {
@@ -1416,18 +1445,24 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\apayload\"a\n" +
 	"\bHelloAck\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12<\n" +
-	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xc1\x01\n" +
+	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xcc\x02\n" +
 	"\x0eEnsureInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12\x14\n" +
 	"\x05image\x18\x03 \x01(\tR\x05image\x12,\n" +
 	"\x06limits\x18\x04 \x01(\v2\x14.tunnel.v1.ResourcesR\x06limits\x12'\n" +
-	"\x0fsandbox_runtime\x18\x05 \x01(\tR\x0esandboxRuntime\"R\n" +
+	"\x0fsandbox_runtime\x18\x05 \x01(\tR\x0esandboxRuntime\x12\x1b\n" +
+	"\ttenant_id\x18\x06 \x01(\tR\btenantId\x124\n" +
+	"\x03env\x18\a \x03(\v2\".tunnel.v1.EnsureInstance.EnvEntryR\x03env\x1a6\n" +
+	"\bEnvEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"w\n" +
 	"\fStopInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
-	"instanceId\"u\n" +
+	"instanceId\x12#\n" +
+	"\rgrace_seconds\x18\x03 \x01(\x05R\fgraceSeconds\"u\n" +
 	"\x0eDeleteInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -1470,7 +1505,7 @@ func file_tunnel_v1_tunnel_proto_rawDescGZIP() []byte {
 	return file_tunnel_v1_tunnel_proto_rawDescData
 }
 
-var file_tunnel_v1_tunnel_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_tunnel_v1_tunnel_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_tunnel_v1_tunnel_proto_goTypes = []any{
 	(*RegisterRequest)(nil),          // 0: tunnel.v1.RegisterRequest
 	(*RegisterResponse)(nil),         // 1: tunnel.v1.RegisterResponse
@@ -1491,11 +1526,12 @@ var file_tunnel_v1_tunnel_proto_goTypes = []any{
 	(*DataFrame)(nil),                // 16: tunnel.v1.DataFrame
 	(*RenewCertificateRequest)(nil),  // 17: tunnel.v1.RenewCertificateRequest
 	(*RenewCertificateResponse)(nil), // 18: tunnel.v1.RenewCertificateResponse
-	(*timestamppb.Timestamp)(nil),    // 19: google.protobuf.Timestamp
+	nil,                              // 19: tunnel.v1.EnsureInstance.EnvEntry
+	(*timestamppb.Timestamp)(nil),    // 20: google.protobuf.Timestamp
 }
 var file_tunnel_v1_tunnel_proto_depIdxs = []int32{
 	2,  // 0: tunnel.v1.RegisterRequest.node:type_name -> tunnel.v1.NodeInfo
-	19, // 1: tunnel.v1.RegisterResponse.expires_at:type_name -> google.protobuf.Timestamp
+	20, // 1: tunnel.v1.RegisterResponse.expires_at:type_name -> google.protobuf.Timestamp
 	3,  // 2: tunnel.v1.NodeInfo.capacity:type_name -> tunnel.v1.Resources
 	5,  // 3: tunnel.v1.AgentMessage.hello:type_name -> tunnel.v1.Hello
 	6,  // 4: tunnel.v1.AgentMessage.heartbeat:type_name -> tunnel.v1.Heartbeat
@@ -1511,20 +1547,21 @@ var file_tunnel_v1_tunnel_proto_depIdxs = []int32{
 	14, // 14: tunnel.v1.ControlMessage.delete:type_name -> tunnel.v1.DeleteInstance
 	15, // 15: tunnel.v1.ControlMessage.open_stream:type_name -> tunnel.v1.OpenStream
 	3,  // 16: tunnel.v1.EnsureInstance.limits:type_name -> tunnel.v1.Resources
-	19, // 17: tunnel.v1.RenewCertificateResponse.expires_at:type_name -> google.protobuf.Timestamp
-	0,  // 18: tunnel.v1.EnrollmentService.Register:input_type -> tunnel.v1.RegisterRequest
-	4,  // 19: tunnel.v1.TunnelService.Connect:input_type -> tunnel.v1.AgentMessage
-	16, // 20: tunnel.v1.TunnelService.OpenData:input_type -> tunnel.v1.DataFrame
-	17, // 21: tunnel.v1.TunnelService.RenewCertificate:input_type -> tunnel.v1.RenewCertificateRequest
-	1,  // 22: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
-	10, // 23: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
-	16, // 24: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
-	18, // 25: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
-	22, // [22:26] is the sub-list for method output_type
-	18, // [18:22] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	19, // 17: tunnel.v1.EnsureInstance.env:type_name -> tunnel.v1.EnsureInstance.EnvEntry
+	20, // 18: tunnel.v1.RenewCertificateResponse.expires_at:type_name -> google.protobuf.Timestamp
+	0,  // 19: tunnel.v1.EnrollmentService.Register:input_type -> tunnel.v1.RegisterRequest
+	4,  // 20: tunnel.v1.TunnelService.Connect:input_type -> tunnel.v1.AgentMessage
+	16, // 21: tunnel.v1.TunnelService.OpenData:input_type -> tunnel.v1.DataFrame
+	17, // 22: tunnel.v1.TunnelService.RenewCertificate:input_type -> tunnel.v1.RenewCertificateRequest
+	1,  // 23: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
+	10, // 24: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
+	16, // 25: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
+	18, // 26: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
+	23, // [23:27] is the sub-list for method output_type
+	19, // [19:23] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_tunnel_v1_tunnel_proto_init() }
@@ -1552,7 +1589,7 @@ func file_tunnel_v1_tunnel_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tunnel_v1_tunnel_proto_rawDesc), len(file_tunnel_v1_tunnel_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
