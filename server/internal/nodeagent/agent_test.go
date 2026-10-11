@@ -103,7 +103,7 @@ func (f *fakeProvider) Dial(context.Context, string, uint32) (net.Conn, error) {
 }
 
 func (f *fakeProvider) Info(context.Context) (docker.Capacity, error) {
-	return docker.Capacity{CPUMillis: 4000, MemoryBytes: 8 << 30, SandboxRuntimes: []string{"runc", "runsc"}, CgroupVersion: "2", Kernel: "6.8"}, nil
+	return docker.Capacity{CPUMillis: 4000, MemoryBytes: 8 << 30, SandboxRuntimes: []string{"runc", "runsc"}, CgroupVersion: "2", Kernel: "6.8", DockerRootDir: "/"}, nil
 }
 
 func (f *fakeProvider) RunningUsage(context.Context) (int64, int64, int, error) {
@@ -192,7 +192,8 @@ func TestReconcileHeartbeatAndNodeInfo(t *testing.T) {
 		t.Fatalf("heartbeat: %v", hb)
 	}
 	n := a.NodeInfo()
-	if n.GetAgentVersion() != "1.2.3" || n.GetCapacity().GetCpuMillis() != 4000 || len(n.GetSandboxRuntimes()) != 2 || n.GetFormFactor() == "" {
+	if n.GetAgentVersion() != "1.2.3" || n.GetCapacity().GetCpuMillis() != 4000 || len(n.GetSandboxRuntimes()) != 2 || n.GetFormFactor() == "" ||
+		n.GetCapacity().GetDiskBytes() <= 0 {
 		t.Fatalf("node info: %v", n)
 	}
 }

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -182,7 +184,7 @@ func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
 	}
 	if c, err := a.prov.Info(ctx); err == nil {
 		n.Kernel, n.SandboxRuntimes, n.CgroupVersion = c.Kernel, c.SandboxRuntimes, c.CgroupVersion
-		n.Capacity = &tunnelv1.Resources{CpuMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes}
+		n.Capacity = &tunnelv1.Resources{CpuMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes, DiskBytes: diskBytes(c.DockerRootDir)}
 	} else {
 		a.logger.Warn("docker info", "error", err)
 	}
@@ -231,3 +233,16 @@ func errorCode(err error) string {
 }
 
 func typeName(msg *tunnelv1.ControlMessage) string { return fmt.Sprintf("%T", msg.GetPayload()) }
+
+// diskBytes 返回 path 所在文件系统的总容量（Node Agent 与 Docker 在同一主机上，实例卷位于 Docker 数据目录）。
+// 读取失败时返回 0（容量未知），不影响节点接入。
+func diskBytes(path string) int64 {
+	if path == "" {
+		return 0
+	}
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return 0
+	}
+	return int64(min(uint64(st.Blocks)*uint64(st.Bsize), 1<<62)) //nolint:gosec // 已限制范围
+}

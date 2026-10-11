@@ -233,3 +233,33 @@ func getJSON(t *testing.T, c *http.Client, url string, v any) {
 		t.Fatal(err)
 	}
 }
+
+// TestReadinessRequiresAResponse 端口可连接但不响应时不算就绪。
+func TestReadinessRequiresAResponse(t *testing.T) {
+	ca, _, _, _ := pki.GenerateCA("test", clock.Real{})
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	go func() {
+		for {
+			c, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.Close() }() // 接受连接但永不回应
+		}
+	}()
+	a, err := New(Config{RuntimeAddr: silent.Addr().String(), CA: ca.Certificate(), Init: &fakeInit{}, Logger: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if a.runtimeAnswers() {
+		t.Fatal("a runtime that accepts but never answers must not be ready")
+	}
+	if time.Since(start) > 4*time.Second {
+		t.Fatal("readiness probe must be bounded")
+	}
+}

@@ -398,6 +398,8 @@ type Capacity struct {
 	OS              string
 	Arch            string
 	ServerVersion   string
+	// DockerRootDir 是 Docker 数据目录，实例卷所在的文件系统，用于统计磁盘容量。
+	DockerRootDir string
 }
 
 // Info 读取节点资源与 Docker 能力（需求文档 §8.7"能力上报"）。
@@ -415,6 +417,7 @@ func (p *Provider) Info(ctx context.Context) (Capacity, error) {
 	return Capacity{
 		CPUMillis: int64(i.NCPU) * 1000, MemoryBytes: i.MemTotal, SandboxRuntimes: runtimes,
 		CgroupVersion: i.CgroupVersion, Kernel: i.KernelVersion, OS: i.OSType, Arch: i.Architecture, ServerVersion: i.ServerVersion,
+		DockerRootDir: i.DockerRootDir,
 	}, nil
 }
 

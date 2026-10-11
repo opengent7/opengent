@@ -398,6 +398,9 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 		node["used"].(map[string]any)["cpu_millis"] != float64(1200) {
 		t.Fatalf("node capabilities: %v", node)
 	}
+	if ts, _ := node["last_heartbeat_at"].(string); !strings.HasSuffix(ts, "Z") {
+		t.Fatalf("API timestamps must be UTC (RFC 3339 with Z), got %q", ts)
+	}
 	tg := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h)
 	if tg.str("status") != "ready" || tg.body["nodes_ready"] != float64(1) {
 		t.Fatalf("target: %v", tg.body)

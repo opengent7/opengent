@@ -230,12 +230,27 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 		out.RuntimeRunning, out.Restarts = resp.Status.RuntimeRunning, resp.Status.Restarts
 	}
 	if out.RuntimeRunning {
-		if c, err := net.DialTimeout("tcp", a.cfg.RuntimeAddr, time.Second); err == nil {
-			_ = c.Close()
-			out.Ready = true
-		}
+		out.Ready = a.runtimeAnswers()
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// runtimeAnswers 判断 T3 Runtime 是否已能响应请求：发送一个 HTTP 请求并在短时间内收到任何响应字节。
+// 只检查端口可连接是不够的：T3 先开始监听，首个请求要等内部初始化完成（真实主机上实测约 10 秒），
+// 此时报告就绪会让随后的 :connect 超时。
+func (a *Agent) runtimeAnswers() bool {
+	c, err := net.DialTimeout("tcp", a.cfg.RuntimeAddr, time.Second)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
+		return false
+	}
+	var b [1]byte
+	n, _ := c.Read(b[:])
+	return n == 1
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -37,12 +39,23 @@ func Open(ctx context.Context, url string, maxConns int32, appRole string) (*Sto
 	if maxConns > 0 {
 		cfg.MaxConns = maxConns
 	}
+	// 会话时区固定为 UTC：API 时间一律为 RFC 3339 UTC（AGENTS.md §3.3），不随数据库服务器的时区设置变化。
+	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
+	setRole := ""
 	if appRole != "" {
-		setRole := "SET ROLE " + pgx.Identifier{appRole}.Sanitize()
-		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-			_, err := conn.Exec(ctx, setRole)
-			return err
+		setRole = "SET ROLE " + pgx.Identifier{appRole}.Sanitize()
+	}
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		// pgx 默认把 timestamptz 扫描为进程本地时区，这里统一为 UTC。
+		conn.TypeMap().RegisterType(&pgtype.Type{
+			Name: "timestamptz", OID: pgtype.TimestamptzOID,
+			Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC},
+		})
+		if setRole == "" {
+			return nil
 		}
+		_, err := conn.Exec(ctx, setRole)
+		return err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
