@@ -9,6 +9,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -55,8 +56,18 @@ func main() {
 	case "run":
 		fs := flag.NewFlagSet("run", flag.ExitOnError)
 		stateDir := fs.String("state-dir", defaultStateDir, "directory for the node identity and certificates")
+		pool := fs.String("subnet-pool", "", "address pool for tenant networks, e.g. 10.213.0.0/16 (default: Docker's pools)")
 		_ = fs.Parse(os.Args[2:])
-		if err := app.RunNode(ctx, *stateDir, logger); err != nil {
+		opts := app.NodeOptions{StateDir: *stateDir}
+		if *pool != "" {
+			p, err := netip.ParsePrefix(*pool)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "run: invalid --subnet-pool:", err)
+				os.Exit(2)
+			}
+			opts.SubnetPool = p
+		}
+		if err := app.RunNode(ctx, opts, logger); err != nil {
 			logger.Error("node agent exited", "error", err)
 			os.Exit(1)
 		}

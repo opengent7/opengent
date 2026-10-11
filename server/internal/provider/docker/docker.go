@@ -8,14 +8,17 @@ package docker
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net"
 	"net/netip"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -72,6 +75,9 @@ type Options struct {
 	ReadOnlyRootfs bool
 	// StopGrace 是默认的优雅停止等待时间。
 	StopGrace time.Duration
+	// SubnetPool 是租户网络的地址池（例如 10.213.0.0/16），每个租户网络分配其中一个 /24。
+	// 为空时由 Docker 默认地址池分配；Docker 默认池可能与宿主机所在局域网冲突，导致 Node Agent 访问不到实例。
+	SubnetPool netip.Prefix
 }
 
 // Provider 管理本节点上的 Docker 实例。
@@ -201,15 +207,55 @@ func (p *Provider) ensureNetwork(ctx context.Context, tenantID string) error {
 	} else if !errdefs.IsNotFound(err) {
 		return fmt.Errorf("inspect network %s: %w", name, err)
 	}
-	_, err := p.cli.NetworkCreate(ctx, name, client.NetworkCreateOptions{
+	opts := client.NetworkCreateOptions{
 		Driver:  "bridge",
 		Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"},
 		Labels:  map[string]string{LabelManaged: "true", LabelTenant: tenantID},
-	})
-	if err != nil && !errdefs.IsConflict(err) {
-		return fmt.Errorf("create network %s: %w", name, err)
 	}
-	return nil
+	candidates := subnetCandidates(p.opts.SubnetPool, tenantID)
+	if len(candidates) == 0 {
+		_, err := p.cli.NetworkCreate(ctx, name, opts)
+		if err != nil && !errdefs.IsConflict(err) {
+			return fmt.Errorf("create network %s: %w", name, err)
+		}
+		return nil
+	}
+	var lastErr error
+	for _, subnet := range candidates {
+		opts.IPAM = &network.IPAM{Config: []network.IPAMConfig{{Subnet: subnet}}}
+		_, err := p.cli.NetworkCreate(ctx, name, opts)
+		if err == nil || errdefs.IsConflict(err) {
+			return nil
+		}
+		// 子网与已有网络重叠时换下一个；其他错误直接返回。
+		if !strings.Contains(strings.ToLower(err.Error()), "overlap") {
+			return fmt.Errorf("create network %s: %w", name, err)
+		}
+		lastErr = err
+	}
+	return fmt.Errorf("create network %s: no free /24 in %s: %w", name, p.opts.SubnetPool, lastErr)
+}
+
+// subnetCandidates 返回从地址池中为租户挑选 /24 的候选顺序：起点由租户 ID 的哈希决定（同一租户在各节点上倾向于
+// 相同子网，便于排查），依次向后尝试，最多 64 个。地址池为空或小于 /24 时返回 nil。
+func subnetCandidates(pool netip.Prefix, tenantID string) []netip.Prefix {
+	if !pool.IsValid() || !pool.Addr().Is4() || pool.Bits() > 24 {
+		return nil
+	}
+	count := 1 << (24 - pool.Bits())
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(tenantID))
+	start := int(h.Sum32() % uint32(count)) //nolint:gosec // count <= 2^24
+	base := pool.Masked().Addr().As4()
+	baseN := uint32(base[0])<<24 | uint32(base[1])<<16 | uint32(base[2])<<8
+	out := make([]netip.Prefix, 0, min(count, 64))
+	for i := 0; i < min(count, 64); i++ {
+		n := baseN + uint32((start+i)%count)<<8 //nolint:gosec // 同上
+		var b [4]byte
+		binary.BigEndian.PutUint32(b[:], n)
+		out = append(out, netip.PrefixFrom(netip.AddrFrom4(b), 24))
+	}
+	return out
 }
 
 func (p *Provider) ensureVolume(ctx context.Context, name string, spec Spec) error {

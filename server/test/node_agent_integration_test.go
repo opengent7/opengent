@@ -11,6 +11,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +25,9 @@ import (
 )
 
 const echoImage = "opengent-test-echo:latest"
+
+// testSubnetPool 固定租户网络的地址池：Docker 默认池在部分开发机（macOS 上的 OrbStack 等）分配到宿主机无法路由的网段。
+var testSubnetPool = netip.MustParsePrefix("10.213.0.0/16")
 
 // buildEchoImage 在本机构建测试镜像：默认命令在 7443 端口回显（模拟 Runtime Agent 的转发端口）。
 func buildEchoImage(t *testing.T, cli *dockerclient.Client) {
@@ -106,7 +110,10 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 	startRun := func() {
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { _ = app.RunNode(runCtx, stateDir, discard); close(done) }()
+		go func() {
+			_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool}, discard)
+			close(done)
+		}()
 		runMu.Lock()
 		stopRun = func() { cancel(); <-done }
 		runMu.Unlock()

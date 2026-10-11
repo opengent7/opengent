@@ -1,0 +1,120 @@
+package oginit
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"time"
+)
+
+// Runtime 管理 T3 Runtime 进程。
+type Runtime interface {
+	// Start 以给定环境变量（重新）启动 T3 Runtime。
+	Start(env map[string]string) error
+	Status() Status
+}
+
+// Agent 以 agent 身份执行操作。
+type Agent interface {
+	WriteFiles(ctx context.Context, files []File) error
+	IssuePairing(ctx context.Context, scopes []string) (*Pairing, error)
+	RevokeSessions(ctx context.Context) (int, error)
+}
+
+// PeerUID 返回 Unix 套接字对端进程的 uid（Linux 上为 SO_PEERCRED）。
+type PeerUID func(conn net.Conn) (uint32, error)
+
+// Server 处理 init.sock 请求。
+type Server struct {
+	Runtime    Runtime
+	Agent      Agent
+	PeerUID    PeerUID
+	AllowedUID uint32
+	Logger     *slog.Logger
+}
+
+// Serve 接受连接直到监听关闭。
+func (s *Server) Serve(lis net.Listener) error {
+	for {
+		conn, err := lis.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		go s.handle(conn)
+	}
+}
+
+func (s *Server) handle(conn net.Conn) {
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
+	// 授权依据是内核提供的对端 uid：套接字文件本身对所有人可连接（og-init 没有 CAP_CHOWN，无法改属组）。
+	uid, err := s.PeerUID(conn)
+	if err != nil || uid != s.AllowedUID {
+		s.Logger.Warn("rejected init.sock connection", "peer_uid", uid, "error", err)
+		_ = json.NewEncoder(conn).Encode(Response{Error: "forbidden"})
+		return
+	}
+	line, err := bufio.NewReader(io.LimitReader(conn, 4<<20)).ReadBytes('\n')
+	if err != nil && len(line) == 0 {
+		return
+	}
+	var req Request
+	if err := json.Unmarshal(line, &req); err != nil {
+		_ = json.NewEncoder(conn).Encode(Response{Error: "invalid request"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	_ = json.NewEncoder(conn).Encode(s.Handle(ctx, req))
+}
+
+// Handle 执行一个请求。错误信息只包含原因，不包含任何密钥或凭据。
+func (s *Server) Handle(ctx context.Context, req Request) Response {
+	fail := func(err error) Response {
+		s.Logger.Warn("init.sock request failed", "op", req.Op, "error", err)
+		return Response{Error: err.Error()}
+	}
+	switch req.Op {
+	case OpStartRuntime:
+		if err := ValidateEnv(req.Env); err != nil {
+			return fail(err)
+		}
+		if err := ValidateFiles(req.Files); err != nil {
+			return fail(err)
+		}
+		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
+			return fail(err)
+		}
+		if err := s.Runtime.Start(req.Env); err != nil {
+			return fail(err)
+		}
+		s.Logger.Info("runtime (re)started", "env_keys", len(req.Env), "files", len(req.Files))
+		return Response{OK: true}
+	case OpIssuePairing:
+		p, err := s.Agent.IssuePairing(ctx, MemberScopes)
+		if err != nil {
+			return fail(err)
+		}
+		// 凭据只出现在响应中，不写日志。
+		s.Logger.Info("pairing credential issued", "pairing_id", p.ID)
+		return Response{OK: true, Pairing: p}
+	case OpRevokeSessions:
+		n, err := s.Agent.RevokeSessions(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		s.Logger.Info("sessions revoked", "count", n)
+		return Response{OK: true, Revoked: n}
+	case OpStatus:
+		st := s.Runtime.Status()
+		return Response{OK: true, Status: &st}
+	}
+	return fail(errors.New("unknown operation"))
+}

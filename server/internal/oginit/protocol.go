@@ -1,0 +1,114 @@
+// Package oginit 是实例内 init 进程 og-init 的逻辑（需求文档 §7.3；布局见 docs/design/plan-execution-runtime.md 第 2 节）。
+//
+// og-init 在 tini 之后以 root 运行，只保留 CAP_SETUID / CAP_SETGID：以 og-runtime 身份启动 Runtime Agent，
+// 以 agent 身份启动 T3 Runtime，并通过本地套接字 init.sock 只向 Runtime Agent 开放固定的几个操作：
+//   - start_runtime：写入 agent 家目录下的配置文件并（重新）启动 T3 Runtime，密钥只经环境变量传给 T3；
+//   - issue_pairing：以 agent 身份执行 `t3 auth pairing create`，签发固定权限范围的一次性配对凭据（D-010）；
+//   - revoke_sessions：吊销全部 T3 会话；
+//   - status：查询 T3 Runtime 是否在运行。
+package oginit
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+)
+
+// 操作名。
+const (
+	OpStartRuntime   = "start_runtime"
+	OpIssuePairing   = "issue_pairing"
+	OpRevokeSessions = "revoke_sessions"
+	OpStatus         = "status"
+)
+
+// MemberScopes 是平台为成员签发的固定权限范围：T3 标准客户端权限去掉 relay:read，不含 access:* 与 relay:*
+// （需求文档 §7.3）。调用方不能指定其他范围。
+var MemberScopes = []string{
+	"orchestration:read", "orchestration:operate", "settings:write", "providers:manage",
+	"environment:maintain", "preview:operate", "diagnostics:read", "terminal:read",
+	"terminal:operate", "source-control:write", "filesystem:read", "filesystem:write",
+}
+
+// Request 是 init.sock 上的一个请求（一行 JSON）。
+type Request struct {
+	Op    string            `json:"op"`
+	Env   map[string]string `json:"env,omitempty"`
+	Files []File            `json:"files,omitempty"`
+}
+
+// File 是写入 agent 家目录的文件；Path 是相对家目录的路径。
+type File struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Mode    uint32 `json:"mode,omitempty"`
+}
+
+// Response 是 init.sock 上的响应（一行 JSON）。
+type Response struct {
+	OK      bool     `json:"ok"`
+	Error   string   `json:"error,omitempty"`
+	Pairing *Pairing `json:"pairing,omitempty"`
+	Revoked int      `json:"revoked,omitempty"`
+	Status  *Status  `json:"status,omitempty"`
+}
+
+// Pairing 是签发的一次性配对凭据（`t3 auth pairing create --json` 的输出）。
+type Pairing struct {
+	ID         string   `json:"id"`
+	Credential string   `json:"credential"`
+	Scopes     []string `json:"scopes"`
+	ExpiresAt  string   `json:"expiresAt"`
+}
+
+// Status 是 T3 Runtime 的运行状态。
+type Status struct {
+	RuntimeRunning bool `json:"runtime_running"`
+	Restarts       int  `json:"restarts"`
+}
+
+var envKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
+
+// deniedEnv 是不允许由配置注入的环境变量：会改变动态链接、解释器加载或进程身份。
+var deniedEnv = map[string]bool{
+	"HOME": true, "USER": true, "PATH": true, "SHELL": true, "T3CODE_HOME": true,
+	"NODE_OPTIONS": true, "NODE_PATH": true, "PYTHONPATH": true, "PYTHONSTARTUP": true, "BASH_ENV": true, "ENV": true,
+}
+
+// ValidateEnv 校验要注入 T3 Runtime 的环境变量。
+func ValidateEnv(env map[string]string) error {
+	if len(env) > 256 {
+		return errors.New("too many environment variables")
+	}
+	for k, v := range env {
+		if !envKey.MatchString(k) || deniedEnv[k] || strings.HasPrefix(k, "LD_") || strings.HasPrefix(k, "DYLD_") {
+			return fmt.Errorf("environment variable %q is not allowed", k)
+		}
+		if strings.ContainsRune(v, 0) || len(v) > 64*1024 {
+			return fmt.Errorf("environment variable %q has an invalid value", k)
+		}
+	}
+	return nil
+}
+
+// ValidateFiles 校验要写入家目录的文件：路径必须是家目录内的相对路径。
+func ValidateFiles(files []File) error {
+	if len(files) > 64 {
+		return errors.New("too many files")
+	}
+	for _, f := range files {
+		p := path.Clean(f.Path)
+		if f.Path == "" || path.IsAbs(f.Path) || p == "." || p == ".." || strings.HasPrefix(p, "../") || strings.ContainsRune(f.Path, 0) {
+			return fmt.Errorf("file path %q must stay inside the home directory", f.Path)
+		}
+		if len(f.Content) > 1<<20 {
+			return fmt.Errorf("file %q is too large", f.Path)
+		}
+		if f.Mode&^0o777 != 0 {
+			return fmt.Errorf("file %q has an invalid mode", f.Path)
+		}
+	}
+	return nil
+}

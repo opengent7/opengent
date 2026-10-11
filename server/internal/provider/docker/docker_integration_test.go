@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -20,7 +21,8 @@ var echoCmd = []string{"sh", "-c", "while true; do nc -l -p 7443 -e cat; done"}
 
 func newProvider(t *testing.T) *Provider {
 	t.Helper()
-	p, err := New(Options{ReadOnlyRootfs: true, StopGrace: 2 * time.Second})
+	// 固定地址池：Docker 默认池在部分开发机上分配到宿主机无法路由的网段。
+	p, err := New(Options{ReadOnlyRootfs: true, StopGrace: 2 * time.Second, SubnetPool: netip.MustParsePrefix("10.214.0.0/16")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,34 +140,28 @@ func TestInstanceLifecycle(t *testing.T) {
 	}
 }
 
+// echo 经实例端口验证回显。新建网络后宿主机到该网段的路由可能稍后才生效，被丢弃的 SYN 会让单次连接
+// 一直挂起，因此每次尝试使用短超时并在总时限内反复重试。
 func echo(t *testing.T, p *Provider, instanceID string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	deadline := time.Now().Add(30 * time.Second)
 	var lastErr error
-	for time.Now().Add(0).Before(time.Now().Add(5 * time.Second)) {
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		conn, err := p.Dial(ctx, instanceID, 7443)
-		if err != nil {
-			lastErr = err
-			time.Sleep(200 * time.Millisecond)
-			if ctx.Err() != nil {
-				break
+		cancel()
+		if err == nil {
+			_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+			_, _ = conn.Write([]byte("ping\n"))
+			buf := make([]byte, 5)
+			_, err = io.ReadFull(conn, buf)
+			_ = conn.Close()
+			if err == nil && bytes.Equal(buf, []byte("ping\n")) {
+				return
 			}
-			continue
-		}
-		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-		_, _ = conn.Write([]byte("ping\n"))
-		buf := make([]byte, 5)
-		_, err = io.ReadFull(conn, buf)
-		_ = conn.Close()
-		if err == nil && bytes.Equal(buf, []byte("ping\n")) {
-			return
 		}
 		lastErr = err
 		time.Sleep(200 * time.Millisecond)
-		if ctx.Err() != nil {
-			break
-		}
 	}
 	t.Fatalf("echo through instance port failed: %v", lastErr)
 }

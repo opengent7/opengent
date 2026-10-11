@@ -1,0 +1,268 @@
+// Package runtimeagent 是实例内的 Runtime Agent（以 og-runtime 身份运行，需求文档 §7.3、§8.2；D-011）。
+//
+//   - 转发端口（默认 :7443，mTLS）：把入站连接转到沙箱内 T3 Runtime 的 127.0.0.1:3773。gVisor 下宿主侧访问不到
+//     沙箱内回环，入站因此一律经 Runtime Agent；T3 本身只监听回环。
+//   - 控制端口（默认 :7444，mTLS + HTTP）：平台经隧道下发配置（PUT /v1/config）、代签配对凭据（POST /v1/pairing）、
+//     吊销会话（POST /v1/sessions:revoke）、查询就绪状态（GET /v1/status）。签发与写入家目录都委托 og-init。
+//
+// 两个端口都只接受平台 CA 签发的客户端证书；配置、签发与吊销只允许平台组件（opengent://platform/*），
+// 节点证书只能查询状态。Runtime Agent 不执行任何 agent 用户可控的文件。
+package runtimeagent
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/oginit"
+)
+
+// Config 是 Runtime Agent 的配置。
+type Config struct {
+	ForwardAddr string
+	ControlAddr string
+	// RuntimeAddr 是 T3 Runtime 的监听地址（沙箱内回环）。
+	RuntimeAddr string
+	// CA 是平台内部 CA，用于校验客户端证书。
+	CA      *x509.Certificate
+	Init    InitClient
+	Version string
+	Logger  *slog.Logger
+}
+
+// Agent 是 Runtime Agent。
+type Agent struct {
+	cfg  Config
+	tls  *tls.Config
+	fwd  net.Listener
+	ctl  net.Listener
+	http *http.Server
+}
+
+// New 创建 Agent：生成本进程的服务端证书，并只信任平台 CA 签发的客户端证书。
+func New(cfg Config) (*Agent, error) {
+	if cfg.CA == nil {
+		return nil, errors.New("platform CA is required")
+	}
+	cert, err := selfSigned()
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(cfg.CA)
+	return &Agent{cfg: cfg, tls: &tls.Config{
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert},
+		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool,
+	}}, nil
+}
+
+// Listen 打开两个监听端口（测试中可用 :0 后读取地址）。
+func (a *Agent) Listen() error {
+	var err error
+	if a.fwd, err = tls.Listen("tcp", a.cfg.ForwardAddr, a.tls); err != nil {
+		return fmt.Errorf("listen forward %s: %w", a.cfg.ForwardAddr, err)
+	}
+	if a.ctl, err = tls.Listen("tcp", a.cfg.ControlAddr, a.tls); err != nil {
+		_ = a.fwd.Close()
+		return fmt.Errorf("listen control %s: %w", a.cfg.ControlAddr, err)
+	}
+	return nil
+}
+
+// Addrs 返回实际监听地址。
+func (a *Agent) Addrs() (forward, control string) {
+	return a.fwd.Addr().String(), a.ctl.Addr().String()
+}
+
+// Serve 运行直到 ctx 取消。
+func (a *Agent) Serve(ctx context.Context) error {
+	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /v1/config", a.platformOnly(a.putConfig))
+	mux.HandleFunc("POST /v1/pairing", a.platformOnly(a.issuePairing))
+	mux.HandleFunc("POST /v1/sessions:revoke", a.platformOnly(a.revokeSessions))
+	mux.HandleFunc("GET /v1/status", a.status)
+	a.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 2)
+	go func() { errc <- a.http.Serve(a.ctl) }()
+	go func() { errc <- a.forward(ctx) }()
+	a.cfg.Logger.Info("runtime agent listening", "forward", a.fwd.Addr().String(), "control", a.ctl.Addr().String())
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+			return err
+		}
+	}
+	_ = a.fwd.Close()
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return a.http.Shutdown(sctx)
+}
+
+// forward 接受转发端口上的连接，转到 T3 Runtime。
+func (a *Agent) forward(ctx context.Context) error {
+	for {
+		c, err := a.fwd.Accept()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		go a.pipe(ctx, c)
+	}
+}
+
+func (a *Agent) pipe(ctx context.Context, c net.Conn) {
+	defer func() { _ = c.Close() }()
+	// 先完成握手（校验客户端证书），未通过的连接不碰 T3。
+	if tc, ok := c.(*tls.Conn); ok {
+		hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := tc.HandshakeContext(hctx)
+		cancel()
+		if err != nil {
+			return
+		}
+	}
+	var d net.Dialer
+	up, err := d.DialContext(ctx, "tcp", a.cfg.RuntimeAddr)
+	if err != nil {
+		a.cfg.Logger.Warn("runtime is not reachable", "error", err)
+		return
+	}
+	defer func() { _ = up.Close() }()
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
+	<-done
+}
+
+// platformOnly 只允许平台组件（控制面、Gateway）的客户端证书调用。
+func (a *Agent) platformOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !isPlatformClient(r.TLS) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "platform client certificate required"})
+			return
+		}
+		h(w, r)
+	}
+}
+
+func isPlatformClient(cs *tls.ConnectionState) bool {
+	if cs == nil || len(cs.VerifiedChains) == 0 || len(cs.VerifiedChains[0]) == 0 {
+		return false
+	}
+	for _, u := range cs.VerifiedChains[0][0].URIs {
+		if u.Scheme == "opengent" && u.Host == "platform" && strings.TrimPrefix(u.Path, "/") != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ConfigRequest 是平台下发的期望配置（PUT /v1/config）。env 中可含模型 API Key，只经 og-init 进入 T3 进程环境。
+type ConfigRequest struct {
+	Env   map[string]string `json:"env"`
+	Files []oginit.File     `json:"files"`
+}
+
+func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
+	var req ConfigRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid config"})
+		return
+	}
+	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: req.Env, Files: req.Files}); err != nil {
+		a.cfg.Logger.Warn("apply config", "error", err)
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	a.cfg.Logger.Info("config applied", "env_keys", len(req.Env), "files", len(req.Files))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *Agent) issuePairing(w http.ResponseWriter, r *http.Request) {
+	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpIssuePairing})
+	if err != nil || resp.Pairing == nil {
+		a.cfg.Logger.Warn("issue pairing", "error", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "pairing failed"})
+		return
+	}
+	// 凭据只出现在响应体中，不写日志。
+	p := resp.Pairing
+	writeJSON(w, http.StatusOK, map[string]any{"id": p.ID, "credential": p.Credential, "scopes": p.Scopes, "expires_at": p.ExpiresAt})
+}
+
+func (a *Agent) revokeSessions(w http.ResponseWriter, r *http.Request) {
+	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpRevokeSessions})
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "revoke failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"revoked": resp.Revoked})
+}
+
+// StatusResponse 是 GET /v1/status 的响应：ready 表示 T3 Runtime 已在回环端口接受连接。
+type StatusResponse struct {
+	Ready          bool   `json:"ready"`
+	RuntimeRunning bool   `json:"runtime_running"`
+	Restarts       int    `json:"restarts"`
+	Version        string `json:"version"`
+}
+
+func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
+	out := StatusResponse{Version: a.cfg.Version}
+	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp.Status != nil {
+		out.RuntimeRunning, out.Restarts = resp.Status.RuntimeRunning, resp.Status.Restarts
+	}
+	if out.RuntimeRunning {
+		if c, err := net.DialTimeout("tcp", a.cfg.RuntimeAddr, time.Second); err == nil {
+			_ = c.Close()
+			out.Ready = true
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// selfSigned 生成本进程的服务端证书（ECDSA P-256，30 天）。M1a 中客户端不校验它（D-020）：
+// 安全边界是 Runtime Agent 对客户端证书的校验；实例证书由平台签发在后续阶段提供。
+func selfSigned() (tls.Certificate, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial, Subject: pkix.Name{CommonName: "opengent-runtime-agent"},
+		NotBefore: time.Now().Add(-5 * time.Minute), NotAfter: time.Now().Add(30 * 24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}

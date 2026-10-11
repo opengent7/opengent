@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/netip"
 
 	"github.com/opengent7/opengent/server/internal/nodeagent"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
@@ -40,14 +41,21 @@ func RegisterNode(ctx context.Context, r NodeRegistration, logger *slog.Logger) 
 	return e.NodeID, nil
 }
 
+// NodeOptions 是 Node Agent 运行参数。
+type NodeOptions struct {
+	StateDir string
+	// SubnetPool 是租户网络的地址池（例如 10.213.0.0/16）；为空时使用 Docker 默认地址池。
+	SubnetPool netip.Prefix
+}
+
 // RunNode 运行 Node Agent：连接 Tunnel Hub 并保持连接，执行实例操作，直到 ctx 取消。
 // Node Agent 退出或重启不影响运行中的实例（容器由 Docker 管理，重连后按标签对账）。
-func RunNode(ctx context.Context, stateDir string, logger *slog.Logger) error {
-	st, ca, certs, err := nodeagent.Load(stateDir)
+func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
+	st, ca, certs, err := nodeagent.Load(opts.StateDir)
 	if err != nil {
 		return err
 	}
-	prov, err := docker.New(docker.Options{ReadOnlyRootfs: true})
+	prov, err := docker.New(docker.Options{ReadOnlyRootfs: true, SubnetPool: opts.SubnetPool})
 	if err != nil {
 		return err
 	}

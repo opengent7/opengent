@@ -6,6 +6,16 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-020 实例内控制采用"平台推送"：Runtime Agent 开放 mTLS 控制端口，og-init 以目标用户身份完成特权之外的操作（2026-10-11，有效）
+
+- 背景：B4 需要下发配置与模型 Key、代签配对凭据、上报就绪。接口初稿（plan-api-and-data-model 第 3 节）是 Runtime Agent 经节点隧道主动拉取（GetDesiredConfig / FetchSecrets / ReportReady），这要求实例具备到控制面的出站通道与实例身份证书。D-011 已确定实例只有入站（经 Runtime Agent）。
+- 决策：
+  1. Runtime Agent 监听两个 mTLS 端口：7443 转发到 T3（回环 3773），7444 为控制 API（`PUT /v1/config`、`POST /v1/pairing`、`POST /v1/sessions:revoke`、`GET /v1/status`）。只接受平台 CA 签发的客户端证书；配置、签发、吊销只允许平台组件证书（URI `opengent://platform/*`，`pki.IssuePlatformClient`），节点证书只能查询状态。控制面经 Tunnel Hub 的 OpenStream 访问这些端口，就绪状态由控制面查询 `/v1/status` 获得。
+  2. og-init 只有 CAP_SETUID / CAP_SETGID，没有 CAP_DAC_OVERRIDE / CAP_CHOWN / CAP_KILL：家目录写入、T3 CLI 调用、向子进程发信号都以 og-init 重新执行自身（`write-files` / `signal`）并切换到目标用户完成；init.sock 对所有人可连接，授权依据是 SO_PEERCRED 给出的对端 uid（只允许 og-runtime）。密钥只经套接字进入 og-init 内存与 T3 进程环境，不落盘、不进入进程参数与日志；T3 启动时打印的凭据行由 og-init 过滤（私有镜像去掉该输出之前）。
+  3. M1a 中 Runtime Agent 的服务端证书由进程启动时自签生成，客户端不校验它：安全边界是 Runtime Agent 对客户端证书的校验与租户网络隔离（icc=false）。由平台签发实例证书在后续阶段提供。
+- 放弃：Runtime Agent 主动拉取（需要实例出站通道、节点侧代理与实例证书，M1a 收益不大）；给 og-init 加 CAP_KILL / CAP_DAC_OVERRIDE（扩大 root 在容器内的能力，与加固基线相悖）。
+- 影响：plan-api-and-data-model 第 3 节的 Runtime Agent 接口按本条改为推送模型（B5 / B6 接入时同步修订）；Docker 节点新增 `--subnet-pool`，为租户网络分配固定地址池中的 /24，避免 Docker 默认地址池与宿主机所在网段冲突。
+
 ## D-019 Tunnel Hub 由 Gateway 承载，节点事件经共享的 NodeService 写库（2026-10-11，有效）
 
 - 背景：B1 交付了隧道库，承载位置留待后续任务；B2 需要把节点心跳与能力写入数据库。
