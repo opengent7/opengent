@@ -24,6 +24,24 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for CreateTenantRequestDefaultLocale.
+const (
+	CreateTenantRequestDefaultLocaleEnUS CreateTenantRequestDefaultLocale = "en-US"
+	CreateTenantRequestDefaultLocaleZhCN CreateTenantRequestDefaultLocale = "zh-CN"
+)
+
+// Valid indicates whether the value is a known member of the CreateTenantRequestDefaultLocale enum.
+func (e CreateTenantRequestDefaultLocale) Valid() bool {
+	switch e {
+	case CreateTenantRequestDefaultLocaleEnUS:
+		return true
+	case CreateTenantRequestDefaultLocaleZhCN:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LoginRequestRefreshTokenDelivery.
 const (
 	Body   LoginRequestRefreshTokenDelivery = "body"
@@ -180,6 +198,41 @@ type ChangePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
+// CreateTenantRequest defines model for CreateTenantRequest.
+type CreateTenantRequest struct {
+	Admin struct {
+		Email string  `json:"email"`
+		Name  *string `json:"name,omitempty"`
+	} `json:"admin"`
+	DefaultLocale   *CreateTenantRequestDefaultLocale `json:"default_locale,omitempty"`
+	DefaultTimezone *string                           `json:"default_timezone,omitempty"`
+	Name            string                            `json:"name"`
+
+	// PlanId 缺省使用默认套餐
+	PlanId *string `json:"plan_id,omitempty"`
+
+	// Slug 小写字母、数字与连字符，用于 URL；部分保留字不可用
+	Slug string `json:"slug"`
+}
+
+// CreateTenantRequestDefaultLocale defines model for CreateTenantRequest.DefaultLocale.
+type CreateTenantRequestDefaultLocale string
+
+// CreateTenantResponse defines model for CreateTenantResponse.
+type CreateTenantResponse struct {
+	Admin struct {
+		// Created 是否新建了账号
+		Created bool   `json:"created"`
+		Email   string `json:"email"`
+
+		// InitialPassword 仅在新建账号时返回一次，首次登录后必须修改
+		InitialPassword *string `json:"initial_password,omitempty"`
+		UserId          string  `json:"user_id"`
+	} `json:"admin"`
+	DefaultProjectId string `json:"default_project_id"`
+	Tenant           Tenant `json:"tenant"`
+}
+
 // ErrorBody defines model for ErrorBody.
 type ErrorBody struct {
 	Error struct {
@@ -211,6 +264,19 @@ type Me struct {
 	User         User               `json:"user"`
 }
 
+// Plan defines model for Plan.
+type Plan struct {
+	// DefaultQuotas 配额（需求文档 §6.6）。缺少的键表示不限制（或在覆盖中表示不覆盖）。
+	DefaultQuotas Quotas `json:"default_quotas"`
+	Id            string `json:"id"`
+	IsDefault     bool   `json:"is_default"`
+	Key           string `json:"key"`
+
+	// MaxProjects 项目数上限；缺省表示不限
+	MaxProjects *int   `json:"max_projects,omitempty"`
+	Name        string `json:"name"`
+}
+
 // Project defines model for Project.
 type Project struct {
 	CreatedAt   time.Time     `json:"created_at"`
@@ -236,6 +302,30 @@ type ProjectUpdate struct {
 	Name        *string `json:"name,omitempty"`
 }
 
+// Quotas 配额（需求文档 §6.6）。缺少的键表示不限制（或在覆盖中表示不覆盖）。
+type Quotas struct {
+	// CpuCores 运行中实例的 CPU 核数总量上限
+	CpuCores *int64 `json:"cpu_cores,omitempty"`
+
+	// Instances 租户实例总数上限
+	Instances *int64 `json:"instances,omitempty"`
+
+	// MemberInstances 每个成员的实例数默认上限
+	MemberInstances *int64 `json:"member_instances,omitempty"`
+
+	// MemberRunningInstances 每个成员同时运行实例数默认上限
+	MemberRunningInstances *int64 `json:"member_running_instances,omitempty"`
+
+	// MemoryGib 运行中实例的内存总量上限（GiB）
+	MemoryGib *int64 `json:"memory_gib,omitempty"`
+
+	// RunningInstances 租户同时运行实例数上限
+	RunningInstances *int64 `json:"running_instances,omitempty"`
+
+	// StorageGib 存储总量上限（GiB，含休眠实例）
+	StorageGib *int64 `json:"storage_gib,omitempty"`
+}
+
 // RefreshRequest defines model for RefreshRequest.
 type RefreshRequest struct {
 	RefreshToken *string `json:"refresh_token,omitempty"`
@@ -258,18 +348,32 @@ type Session struct {
 	UserAgent  string    `json:"user_agent"`
 }
 
+// SetTenantPlanRequest defines model for SetTenantPlanRequest.
+type SetTenantPlanRequest struct {
+	PlanId string `json:"plan_id"`
+
+	// QuotaOverrides 配额（需求文档 §6.6）。缺少的键表示不限制（或在覆盖中表示不覆盖）。
+	QuotaOverrides Quotas `json:"quota_overrides"`
+}
+
 // Tenant defines model for Tenant.
 type Tenant struct {
 	CreatedAt     time.Time           `json:"created_at"`
 	DefaultLocale TenantDefaultLocale `json:"default_locale"`
 
 	// DefaultTimezone IANA 时区名
-	DefaultTimezone string       `json:"default_timezone"`
-	Id              string       `json:"id"`
-	Name            string       `json:"name"`
-	PlanId          string       `json:"plan_id"`
-	Slug            string       `json:"slug"`
-	Status          TenantStatus `json:"status"`
+	DefaultTimezone string `json:"default_timezone"`
+	Id              string `json:"id"`
+	Name            string `json:"name"`
+	PlanId          string `json:"plan_id"`
+
+	// QuotaOverrides 配额（需求文档 §6.6）。缺少的键表示不限制（或在覆盖中表示不覆盖）。
+	QuotaOverrides Quotas `json:"quota_overrides"`
+
+	// Quotas 生效配额（套餐默认值叠加覆盖）；缺少的键表示不限制
+	Quotas Quotas       `json:"quotas"`
+	Slug   string       `json:"slug"`
+	Status TenantStatus `json:"status"`
 }
 
 // TenantDefaultLocale defines model for Tenant.DefaultLocale.
@@ -277,6 +381,12 @@ type TenantDefaultLocale string
 
 // TenantStatus defines model for Tenant.Status.
 type TenantStatus string
+
+// TenantList defines model for TenantList.
+type TenantList struct {
+	Items         []Tenant `json:"items"`
+	NextPageToken *string  `json:"next_page_token,omitempty"`
+}
 
 // TenantMembership defines model for TenantMembership.
 type TenantMembership struct {
@@ -294,6 +404,12 @@ type TenantMembershipRole string
 
 // TenantMembershipStatus 租户状态
 type TenantMembershipStatus string
+
+// TenantStatusChange defines model for TenantStatusChange.
+type TenantStatusChange struct {
+	// Reason 写入审计
+	Reason *string `json:"reason,omitempty"`
+}
 
 // TenantUpdate defines model for TenantUpdate.
 type TenantUpdate struct {
@@ -387,6 +503,14 @@ type UpdateProjectParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListTenantsParams defines parameters for ListTenants.
+type ListTenantsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+}
+
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
 
@@ -402,8 +526,20 @@ type ChangeMyPasswordJSONRequestBody = ChangePasswordRequest
 // UpdateProjectJSONRequestBody defines body for UpdateProject for application/json ContentType.
 type UpdateProjectJSONRequestBody = ProjectUpdate
 
+// CreateTenantJSONRequestBody defines body for CreateTenant for application/json ContentType.
+type CreateTenantJSONRequestBody = CreateTenantRequest
+
 // UpdateTenantJSONRequestBody defines body for UpdateTenant for application/json ContentType.
 type UpdateTenantJSONRequestBody = TenantUpdate
+
+// ResumeTenantJSONRequestBody defines body for ResumeTenant for application/json ContentType.
+type ResumeTenantJSONRequestBody = TenantStatusChange
+
+// SuspendTenantJSONRequestBody defines body for SuspendTenant for application/json ContentType.
+type SuspendTenantJSONRequestBody = TenantStatusChange
+
+// SetTenantPlanJSONRequestBody defines body for SetTenantPlan for application/json ContentType.
+type SetTenantPlanJSONRequestBody = SetTenantPlanRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -431,6 +567,9 @@ type ServerInterface interface {
 	// RevokeMySession 注销登录设备
 	// (DELETE /me/sessions/{session})
 	RevokeMySession(c *gin.Context, session string)
+	// ListPlans 套餐列表
+	// (GET /plans)
+	ListPlans(c *gin.Context)
 	// ListProjects 项目列表
 	// (GET /projects)
 	ListProjects(c *gin.Context, params ListProjectsParams)
@@ -440,12 +579,27 @@ type ServerInterface interface {
 	// UpdateProject 修改项目
 	// (PATCH /projects/{project})
 	UpdateProject(c *gin.Context, project string, params UpdateProjectParams)
+	// ListTenants 租户列表
+	// (GET /tenants)
+	ListTenants(c *gin.Context, params ListTenantsParams)
+	// CreateTenant 创建租户
+	// (POST /tenants)
+	CreateTenant(c *gin.Context)
 	// GetTenant 租户详情
 	// (GET /tenants/{tenant})
 	GetTenant(c *gin.Context, tenant TenantPath)
 	// UpdateTenant 修改租户
 	// (PATCH /tenants/{tenant})
 	UpdateTenant(c *gin.Context, tenant TenantPath)
+	// ResumeTenant 恢复租户
+	// (POST /tenants/{tenant}/_actions/resume)
+	ResumeTenant(c *gin.Context, tenant TenantPath)
+	// SuspendTenant 停用租户
+	// (POST /tenants/{tenant}/_actions/suspend)
+	SuspendTenant(c *gin.Context, tenant TenantPath)
+	// SetTenantPlan 绑定套餐与配额覆盖
+	// (PUT /tenants/{tenant}/plan)
+	SetTenantPlan(c *gin.Context, tenant TenantPath)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -615,6 +769,19 @@ func (siw *ServerInterfaceWrapper) RevokeMySession(c *gin.Context) {
 	siw.Handler.RevokeMySession(c, session)
 }
 
+// ListPlans operation middleware
+func (siw *ServerInterfaceWrapper) ListPlans(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListPlans(c)
+}
+
 // ListProjects operation middleware
 func (siw *ServerInterfaceWrapper) ListProjects(c *gin.Context) {
 
@@ -778,6 +945,54 @@ func (siw *ServerInterfaceWrapper) UpdateProject(c *gin.Context) {
 	siw.Handler.UpdateProject(c, project, params)
 }
 
+// ListTenants operation middleware
+func (siw *ServerInterfaceWrapper) ListTenants(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTenantsParams
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", c.Request.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter page_size: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "page_token" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_token", c.Request.URL.Query(), &params.PageToken, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter page_token: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListTenants(c, params)
+}
+
+// CreateTenant operation middleware
+func (siw *ServerInterfaceWrapper) CreateTenant(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateTenant(c)
+}
+
 // GetTenant operation middleware
 func (siw *ServerInterfaceWrapper) GetTenant(c *gin.Context) {
 
@@ -828,6 +1043,81 @@ func (siw *ServerInterfaceWrapper) UpdateTenant(c *gin.Context) {
 	siw.Handler.UpdateTenant(c, tenant)
 }
 
+// ResumeTenant operation middleware
+func (siw *ServerInterfaceWrapper) ResumeTenant(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant" -------------
+	var tenant TenantPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant", c.Param("tenant"), &tenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tenant: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ResumeTenant(c, tenant)
+}
+
+// SuspendTenant operation middleware
+func (siw *ServerInterfaceWrapper) SuspendTenant(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant" -------------
+	var tenant TenantPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant", c.Param("tenant"), &tenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tenant: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SuspendTenant(c, tenant)
+}
+
+// SetTenantPlan operation middleware
+func (siw *ServerInterfaceWrapper) SetTenantPlan(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "tenant" -------------
+	var tenant TenantPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "tenant", c.Param("tenant"), &tenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter tenant: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SetTenantPlan(c, tenant)
+}
+
 // GinServerOptions provides options for the Gin server.
 type GinServerOptions struct {
 	BaseURL      string
@@ -863,6 +1153,12 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.PUT(options.BaseURL+"/me/password", wrapper.ChangeMyPassword)
 	router.GET(options.BaseURL+"/me/sessions", wrapper.ListMySessions)
 	router.DELETE(options.BaseURL+"/me/sessions/:session", wrapper.RevokeMySession)
+	router.GET(options.BaseURL+"/plans", wrapper.ListPlans)
+	router.GET(options.BaseURL+"/tenants", wrapper.ListTenants)
+	router.POST(options.BaseURL+"/tenants", wrapper.CreateTenant)
+	router.POST(options.BaseURL+"/tenants/:tenant/_actions/suspend", wrapper.SuspendTenant)
+	router.POST(options.BaseURL+"/tenants/:tenant/_actions/resume", wrapper.ResumeTenant)
+	router.PUT(options.BaseURL+"/tenants/:tenant/plan", wrapper.SetTenantPlan)
 	router.GET(options.BaseURL+"/tenants/:tenant", wrapper.GetTenant)
 	router.PATCH(options.BaseURL+"/tenants/:tenant", wrapper.UpdateTenant)
 	router.GET(options.BaseURL+"/projects", wrapper.ListProjects)
@@ -1243,6 +1539,57 @@ func (response RevokeMySession404JSONResponse) VisitRevokeMySessionResponse(w ht
 	return err
 }
 
+type ListPlansRequestObject struct {
+}
+
+type ListPlansResponseObject interface {
+	VisitListPlansResponse(w http.ResponseWriter) error
+}
+
+type ListPlans200JSONResponse struct {
+	Items []Plan `json:"items"`
+}
+
+func (response ListPlans200JSONResponse) VisitListPlansResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlans401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListPlans401JSONResponse) VisitListPlansResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPlans403JSONResponse ErrorBody
+
+func (response ListPlans403JSONResponse) VisitListPlansResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListProjectsRequestObject struct {
 	Params ListProjectsParams
 }
@@ -1466,6 +1813,162 @@ func (response UpdateProject404JSONResponse) VisitUpdateProjectResponse(w http.R
 	return err
 }
 
+type ListTenantsRequestObject struct {
+	Params ListTenantsParams
+}
+
+type ListTenantsResponseObject interface {
+	VisitListTenantsResponse(w http.ResponseWriter) error
+}
+
+type ListTenants200JSONResponse TenantList
+
+func (response ListTenants200JSONResponse) VisitListTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTenants400JSONResponse struct{ ErrorJSONResponse }
+
+func (response ListTenants400JSONResponse) VisitListTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTenants401JSONResponse ErrorBody
+
+func (response ListTenants401JSONResponse) VisitListTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTenants403JSONResponse ErrorBody
+
+func (response ListTenants403JSONResponse) VisitListTenantsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTenantRequestObject struct {
+	Body *CreateTenantJSONRequestBody
+}
+
+type CreateTenantResponseObject interface {
+	VisitCreateTenantResponse(w http.ResponseWriter) error
+}
+
+type CreateTenant201JSONResponse CreateTenantResponse
+
+func (response CreateTenant201JSONResponse) VisitCreateTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTenant400JSONResponse struct{ ErrorJSONResponse }
+
+func (response CreateTenant400JSONResponse) VisitCreateTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTenant401JSONResponse ErrorBody
+
+func (response CreateTenant401JSONResponse) VisitCreateTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTenant403JSONResponse ErrorBody
+
+func (response CreateTenant403JSONResponse) VisitCreateTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTenant404JSONResponse ErrorBody
+
+func (response CreateTenant404JSONResponse) VisitCreateTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTenant409JSONResponse ErrorBody
+
+func (response CreateTenant409JSONResponse) VisitCreateTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetTenantRequestObject struct {
 	Tenant TenantPath `json:"tenant"`
 }
@@ -1609,6 +2112,243 @@ func (response UpdateTenant404JSONResponse) VisitUpdateTenantResponse(w http.Res
 	return err
 }
 
+type ResumeTenantRequestObject struct {
+	Tenant TenantPath `json:"tenant"`
+	Body   *ResumeTenantJSONRequestBody
+}
+
+type ResumeTenantResponseObject interface {
+	VisitResumeTenantResponse(w http.ResponseWriter) error
+}
+
+type ResumeTenant200JSONResponse Tenant
+
+func (response ResumeTenant200JSONResponse) VisitResumeTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResumeTenant401JSONResponse struct{ ErrorJSONResponse }
+
+func (response ResumeTenant401JSONResponse) VisitResumeTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResumeTenant403JSONResponse ErrorBody
+
+func (response ResumeTenant403JSONResponse) VisitResumeTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResumeTenant404JSONResponse ErrorBody
+
+func (response ResumeTenant404JSONResponse) VisitResumeTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResumeTenant409JSONResponse ErrorBody
+
+func (response ResumeTenant409JSONResponse) VisitResumeTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendTenantRequestObject struct {
+	Tenant TenantPath `json:"tenant"`
+	Body   *SuspendTenantJSONRequestBody
+}
+
+type SuspendTenantResponseObject interface {
+	VisitSuspendTenantResponse(w http.ResponseWriter) error
+}
+
+type SuspendTenant200JSONResponse Tenant
+
+func (response SuspendTenant200JSONResponse) VisitSuspendTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendTenant401JSONResponse struct{ ErrorJSONResponse }
+
+func (response SuspendTenant401JSONResponse) VisitSuspendTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendTenant403JSONResponse ErrorBody
+
+func (response SuspendTenant403JSONResponse) VisitSuspendTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendTenant404JSONResponse ErrorBody
+
+func (response SuspendTenant404JSONResponse) VisitSuspendTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendTenant409JSONResponse ErrorBody
+
+func (response SuspendTenant409JSONResponse) VisitSuspendTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTenantPlanRequestObject struct {
+	Tenant TenantPath `json:"tenant"`
+	Body   *SetTenantPlanJSONRequestBody
+}
+
+type SetTenantPlanResponseObject interface {
+	VisitSetTenantPlanResponse(w http.ResponseWriter) error
+}
+
+type SetTenantPlan200JSONResponse Tenant
+
+func (response SetTenantPlan200JSONResponse) VisitSetTenantPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTenantPlan400JSONResponse struct{ ErrorJSONResponse }
+
+func (response SetTenantPlan400JSONResponse) VisitSetTenantPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTenantPlan401JSONResponse ErrorBody
+
+func (response SetTenantPlan401JSONResponse) VisitSetTenantPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTenantPlan403JSONResponse ErrorBody
+
+func (response SetTenantPlan403JSONResponse) VisitSetTenantPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetTenantPlan404JSONResponse ErrorBody
+
+func (response SetTenantPlan404JSONResponse) VisitSetTenantPlanResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// Login 账号密码登录
@@ -1635,6 +2375,9 @@ type StrictServerInterface interface {
 	// RevokeMySession 注销登录设备
 	// (DELETE /me/sessions/{session})
 	RevokeMySession(ctx context.Context, request RevokeMySessionRequestObject) (RevokeMySessionResponseObject, error)
+	// ListPlans 套餐列表
+	// (GET /plans)
+	ListPlans(ctx context.Context, request ListPlansRequestObject) (ListPlansResponseObject, error)
 	// ListProjects 项目列表
 	// (GET /projects)
 	ListProjects(ctx context.Context, request ListProjectsRequestObject) (ListProjectsResponseObject, error)
@@ -1644,12 +2387,27 @@ type StrictServerInterface interface {
 	// UpdateProject 修改项目
 	// (PATCH /projects/{project})
 	UpdateProject(ctx context.Context, request UpdateProjectRequestObject) (UpdateProjectResponseObject, error)
+	// ListTenants 租户列表
+	// (GET /tenants)
+	ListTenants(ctx context.Context, request ListTenantsRequestObject) (ListTenantsResponseObject, error)
+	// CreateTenant 创建租户
+	// (POST /tenants)
+	CreateTenant(ctx context.Context, request CreateTenantRequestObject) (CreateTenantResponseObject, error)
 	// GetTenant 租户详情
 	// (GET /tenants/{tenant})
 	GetTenant(ctx context.Context, request GetTenantRequestObject) (GetTenantResponseObject, error)
 	// UpdateTenant 修改租户
 	// (PATCH /tenants/{tenant})
 	UpdateTenant(ctx context.Context, request UpdateTenantRequestObject) (UpdateTenantResponseObject, error)
+	// ResumeTenant 恢复租户
+	// (POST /tenants/{tenant}/_actions/resume)
+	ResumeTenant(ctx context.Context, request ResumeTenantRequestObject) (ResumeTenantResponseObject, error)
+	// SuspendTenant 停用租户
+	// (POST /tenants/{tenant}/_actions/suspend)
+	SuspendTenant(ctx context.Context, request SuspendTenantRequestObject) (SuspendTenantResponseObject, error)
+	// SetTenantPlan 绑定套餐与配额覆盖
+	// (PUT /tenants/{tenant}/plan)
+	SetTenantPlan(ctx context.Context, request SetTenantPlanRequestObject) (SetTenantPlanResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx *gin.Context, request any) (any, error)
@@ -1941,6 +2699,30 @@ func (sh *strictHandler) RevokeMySession(ctx *gin.Context, session string) {
 	}
 }
 
+// ListPlans operation middleware
+func (sh *strictHandler) ListPlans(ctx *gin.Context) {
+	var request ListPlansRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListPlans(ctx, request.(ListPlansRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPlans")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListPlansResponseObject); ok {
+		if err := validResponse.VisitListPlansResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListProjects operation middleware
 func (sh *strictHandler) ListProjects(ctx *gin.Context, params ListProjectsParams) {
 	var request ListProjectsRequestObject
@@ -2028,6 +2810,63 @@ func (sh *strictHandler) UpdateProject(ctx *gin.Context, project string, params 
 	}
 }
 
+// ListTenants operation middleware
+func (sh *strictHandler) ListTenants(ctx *gin.Context, params ListTenantsParams) {
+	var request ListTenantsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTenants(ctx, request.(ListTenantsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTenants")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListTenantsResponseObject); ok {
+		if err := validResponse.VisitListTenantsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateTenant operation middleware
+func (sh *strictHandler) CreateTenant(ctx *gin.Context) {
+	var request CreateTenantRequestObject
+
+	var body CreateTenantJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateTenant(ctx, request.(CreateTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateTenant")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateTenantResponseObject); ok {
+		if err := validResponse.VisitCreateTenantResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetTenant operation middleware
 func (sh *strictHandler) GetTenant(ctx *gin.Context, tenant TenantPath) {
 	var request GetTenantRequestObject
@@ -2087,83 +2926,215 @@ func (sh *strictHandler) UpdateTenant(ctx *gin.Context, tenant TenantPath) {
 	}
 }
 
+// ResumeTenant operation middleware
+func (sh *strictHandler) ResumeTenant(ctx *gin.Context, tenant TenantPath) {
+	var request ResumeTenantRequestObject
+
+	request.Tenant = tenant
+
+	var body ResumeTenantJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ResumeTenant(ctx, request.(ResumeTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResumeTenant")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ResumeTenantResponseObject); ok {
+		if err := validResponse.VisitResumeTenantResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SuspendTenant operation middleware
+func (sh *strictHandler) SuspendTenant(ctx *gin.Context, tenant TenantPath) {
+	var request SuspendTenantRequestObject
+
+	request.Tenant = tenant
+
+	var body SuspendTenantJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.SuspendTenant(ctx, request.(SuspendTenantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SuspendTenant")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(SuspendTenantResponseObject); ok {
+		if err := validResponse.VisitSuspendTenantResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetTenantPlan operation middleware
+func (sh *strictHandler) SetTenantPlan(ctx *gin.Context, tenant TenantPath) {
+	var request SetTenantPlanRequestObject
+
+	request.Tenant = tenant
+
+	var body SetTenantPlanJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.SetTenantPlan(ctx, request.(SetTenantPlanRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetTenantPlan")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(SetTenantPlanResponseObject); ok {
+		if err := validResponse.VisitSetTenantPlanResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // Base64 encoded, compressed with deflate, json marshaled OpenAPI spec.
 // Stored as a slice of fixed-width chunks rather than one concatenated
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

@@ -24,6 +24,8 @@ tags:
     description: 租户
   - name: projects
     description: 项目
+  - name: plans
+    description: 套餐
 paths:
   /healthz:
     get:
@@ -265,6 +267,276 @@ paths:
         "204":
           description: 已注销
         "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /plans:
+    get:
+      operationId: listPlans
+      tags: [plans]
+      summary: 套餐列表
+      description: 超级管理员。错误码：`PERMISSION_DENIED`、`UNAUTHENTICATED`。
+      responses:
+        "200":
+          description: 套餐
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Plan"
+              example:
+                items:
+                  - id: pln_default
+                    key: default
+                    name: Default
+                    default_quotas:
+                      member_instances: 3
+                      member_running_instances: 2
+                    is_default: true
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /tenants:
+    get:
+      operationId: listTenants
+      tags: [tenants]
+      summary: 租户列表
+      description: 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantList"
+              example:
+                items:
+                  - id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    slug: acme
+                    name: Acme
+                    status: active
+                    plan_id: pln_default
+                    default_locale: zh-CN
+                    default_timezone: Asia/Shanghai
+                    quota_overrides: {}
+                    quotas:
+                      member_instances: 3
+                      member_running_instances: 2
+                    created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createTenant
+      tags: [tenants]
+      summary: 创建租户
+      description: |
+        超级管理员。同时指定首个租户管理员并自动创建 `default` 项目（需求文档 §6.8.2、§6.8.6）。
+        首个管理员的邮箱尚未注册时创建本地账号，响应中一次性返回初始密码（首次登录后必须修改）；已注册时直接加入租户。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（slug 已被占用）、`NOT_FOUND`（套餐）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTenantRequest"
+            example:
+              name: Acme
+              slug: acme
+              admin:
+                email: alice@acme.com
+                name: Alice
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateTenantResponse"
+              example:
+                tenant:
+                  id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  slug: acme
+                  name: Acme
+                  status: active
+                  plan_id: pln_default
+                  default_locale: zh-CN
+                  default_timezone: Asia/Shanghai
+                  quota_overrides: {}
+                  quotas:
+                    member_instances: 3
+                    member_running_instances: 2
+                  created_at: "2026-10-10T08:00:00Z"
+                admin:
+                  user_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  email: alice@acme.com
+                  created: true
+                  initial_password: Xk3mP9qR2sT7vW4yZ8bC6dF5
+                default_project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}:suspend:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    post:
+      operationId: suspendTenant
+      tags: [tenants]
+      summary: 停用租户
+      description: |
+        超级管理员。停用后成员无法进入该租户（`TENANT_SUSPENDED`）。停用本身同步完成，返回 200；
+        实例转为 `Stopped` 在实例生命周期就绪后（M1a 任务 B5）由各实例的操作异步执行。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是 active）。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantStatusChange"
+            example:
+              reason: 合同到期
+      responses:
+        "200":
+          description: 已停用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+              example:
+                id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: acme
+                name: Acme
+                status: suspended
+                plan_id: pln_default
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                quota_overrides: {}
+                quotas:
+                  member_instances: 3
+                  member_running_instances: 2
+                created_at: "2026-10-10T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}:resume:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    post:
+      operationId: resumeTenant
+      tags: [tenants]
+      summary: 恢复租户
+      description: 超级管理员。实例保持 `Stopped`，由成员手动启动（需求文档 §6.8.2）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是 suspended）。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantStatusChange"
+            example:
+              reason: 已续约
+      responses:
+        "200":
+          description: 已恢复
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+              example:
+                id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: acme
+                name: Acme
+                status: active
+                plan_id: pln_default
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                quota_overrides: {}
+                quotas:
+                  member_instances: 3
+                  member_running_instances: 2
+                created_at: "2026-10-10T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}/plan:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    put:
+      operationId: setTenantPlan
+      tags: [tenants]
+      summary: 绑定套餐与配额覆盖
+      description: |
+        超级管理员。`quota_overrides` 整体替换：未出现的键不覆盖，沿用套餐默认值。
+        响应中返回保存后的覆盖值，未识别的键会被忽略。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户或套餐）、`INVALID_ARGUMENT`（负数）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetTenantPlanRequest"
+            example:
+              plan_id: pln_default
+              quota_overrides:
+                instances: 200
+                member_instances: 5
+      responses:
+        "200":
+          description: 修改后的租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+              example:
+                id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: acme
+                name: Acme
+                status: active
+                plan_id: pln_default
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                quota_overrides: {}
+                quotas:
+                  member_instances: 3
+                  member_running_instances: 2
+                created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
@@ -662,7 +934,7 @@ components:
 
     Tenant:
       type: object
-      required: [id, slug, name, status, plan_id, default_locale, default_timezone, created_at]
+      required: [id, slug, name, status, plan_id, default_locale, default_timezone, quota_overrides, quotas, created_at]
       properties:
         id:
           type: string
@@ -681,6 +953,12 @@ components:
         default_timezone:
           type: string
           description: IANA 时区名
+        quota_overrides:
+          $ref: "#/components/schemas/Quotas"
+        quotas:
+          allOf:
+            - $ref: "#/components/schemas/Quotas"
+          description: 生效配额（套餐默认值叠加覆盖）；缺少的键表示不限制
         created_at:
           type: string
           format: date-time
@@ -739,3 +1017,147 @@ components:
             $ref: "#/components/schemas/Project"
         next_page_token:
           type: string
+
+    Quotas:
+      type: object
+      additionalProperties: false
+      description: 配额（需求文档 §6.6）。缺少的键表示不限制（或在覆盖中表示不覆盖）。
+      properties:
+        instances:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 租户实例总数上限
+        running_instances:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 租户同时运行实例数上限
+        cpu_cores:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 运行中实例的 CPU 核数总量上限
+        memory_gib:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 运行中实例的内存总量上限（GiB）
+        storage_gib:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 存储总量上限（GiB，含休眠实例）
+        member_instances:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 每个成员的实例数默认上限
+        member_running_instances:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 每个成员同时运行实例数默认上限
+
+    Plan:
+      type: object
+      required: [id, key, name, default_quotas, is_default]
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+        name:
+          type: string
+        default_quotas:
+          $ref: "#/components/schemas/Quotas"
+        max_projects:
+          type: integer
+          description: 项目数上限；缺省表示不限
+        is_default:
+          type: boolean
+
+    TenantList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tenant"
+        next_page_token:
+          type: string
+
+    CreateTenantRequest:
+      type: object
+      required: [name, slug, admin]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        slug:
+          type: string
+          minLength: 2
+          maxLength: 63
+          description: 小写字母、数字与连字符，用于 URL；部分保留字不可用
+        plan_id:
+          type: string
+          description: 缺省使用默认套餐
+        default_locale:
+          type: string
+          enum: [zh-CN, en-US]
+          default: zh-CN
+        default_timezone:
+          type: string
+          default: Asia/Shanghai
+        admin:
+          type: object
+          required: [email]
+          properties:
+            email:
+              type: string
+              maxLength: 254
+            name:
+              type: string
+              maxLength: 100
+
+    CreateTenantResponse:
+      type: object
+      required: [tenant, admin, default_project_id]
+      properties:
+        tenant:
+          $ref: "#/components/schemas/Tenant"
+        admin:
+          type: object
+          required: [user_id, email, created]
+          properties:
+            user_id:
+              type: string
+            email:
+              type: string
+            created:
+              type: boolean
+              description: 是否新建了账号
+            initial_password:
+              type: string
+              description: 仅在新建账号时返回一次，首次登录后必须修改
+        default_project_id:
+          type: string
+
+    TenantStatusChange:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+          description: 写入审计
+
+    SetTenantPlanRequest:
+      type: object
+      required: [plan_id, quota_overrides]
+      properties:
+        plan_id:
+          type: string
+        quota_overrides:
+          $ref: "#/components/schemas/Quotas"

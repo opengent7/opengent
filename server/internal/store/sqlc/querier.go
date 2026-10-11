@@ -26,6 +26,7 @@ type Querier interface {
 	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
 	GetDefaultPlan(ctx context.Context) (Plan, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
+	GetPlan(ctx context.Context, id string) (Plan, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
@@ -37,6 +38,7 @@ type Querier interface {
 	// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
+	ListPlans(ctx context.Context) ([]Plan, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
 	// 用户所属的项目（成员视图）。
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]Project, error)
@@ -51,6 +53,7 @@ type Querier interface {
 	RevokeOtherAuthSessionFamilies(ctx context.Context, arg RevokeOtherAuthSessionFamiliesParams) error
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
 	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)
+	UpdateTenantPlan(ctx context.Context, arg UpdateTenantPlanParams) (Tenant, error)
 	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (Tenant, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error

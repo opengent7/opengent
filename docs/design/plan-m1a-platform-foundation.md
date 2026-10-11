@@ -17,6 +17,7 @@
 | A3 | 已完成 | 见 git log | Access Token 用 Ed25519（D-014）；新增 `PUT /me/password`、`/me/sessions`；首次启动生成的初始密码输出到日志；顺带建立 `audit.Recorder` |
 | A4 | 已完成 | 见 git log | 认证、租户解析、审计三个中间件都从 openapi.yaml 读取规则（`security: []`、`X-OpenGent-Tenant` 头或 `{tenant}` 路径参数）；租户可用 ID 或 slug 指定；看不到的项目与跨租户一样返回 404；为验证授权提前提供了 `GET/PATCH /tenants/{tenant}`、`GET /projects`、`GET/PATCH /projects/{project}` |
 | A9 | 已完成 | 见 git log | 成功由 service 在业务事务内记录，失败由中间件补记；成功的写操作没有审计时记错误日志，集成测试据此失败；审计动作名即 operationId |
+| A5 | 进行中 | 见 git log | 已完成：`POST/GET /tenants`（同一事务内建租户、首个租户管理员、`default` 项目；邮箱未注册时新建账号并一次性返回初始密码，A7 / A8 就绪后可改为邀请邮件）、`:suspend` / `:resume`（同步返回 200）、`PUT /tenants/{tenant}/plan`、`GET /plans`；生效配额 = 套餐默认值叠加租户覆盖，缺失的键表示不限。**剩余**：停用时实例转 `Stopped`，依赖 B5 的实例生命周期 |
 
 ## 一、目标与完成标准
 

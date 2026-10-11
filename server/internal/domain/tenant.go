@@ -61,3 +61,52 @@ func ValidateTimezone(tz string) error {
 	}
 	return nil
 }
+
+// 租户状态，与 tenants.status 的 CHECK 约束一致。
+const (
+	TenantActive    = "active"
+	TenantSuspended = "suspended"
+	TenantDeleting  = "deleting"
+)
+
+// 租户状态与 slug 错误。
+var (
+	ErrInvalidTenantTransition = errors.New("tenant status does not allow this operation")
+	ErrInvalidSlug             = errors.New("slug must be 2-63 characters of lowercase letters, digits and hyphens, starting with a letter or digit")
+	ErrReservedSlug            = errors.New("slug is reserved")
+)
+
+// NextTenantStatus 返回执行停用（suspend）或恢复（resume）后的状态（需求文档 §6.8.2）。
+// 只允许 active → suspended 与 suspended → active；删除宽限期（deleting）中的租户只能走删除流程（P1）。
+func NextTenantStatus(current, op string) (string, error) {
+	switch {
+	case op == "suspend" && current == TenantActive:
+		return TenantSuspended, nil
+	case op == "resume" && current == TenantSuspended:
+		return TenantActive, nil
+	}
+	return "", ErrInvalidTenantTransition
+}
+
+// reservedTenantSlugs 会与平台路由或常见子域名冲突。
+var reservedTenantSlugs = map[string]bool{
+	"admin": true, "api": true, "app": true, "assets": true, "auth": true, "login": true,
+	"new": true, "platform": true, "settings": true, "static": true, "www": true,
+}
+
+// ValidateTenantSlug 校验租户 slug（与 tenants.slug 的 CHECK 约束一致，另排除保留字）。
+func ValidateTenantSlug(slug string) error {
+	if len(slug) < 2 || len(slug) > 63 {
+		return ErrInvalidSlug
+	}
+	for i, r := range slug {
+		ok := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || (r == '-' && i > 0)
+		if !ok {
+			return ErrInvalidSlug
+		}
+	}
+	if reservedTenantSlugs[slug] {
+		return ErrReservedSlug
+	}
+	return nil
+}

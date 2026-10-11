@@ -40,10 +40,12 @@ var principals = map[string]Principal{
 
 func TestCanTenantMatrix(t *testing.T) {
 	want := map[TenantAction]map[string]outcome{
-		TenantRead:     {"super_admin": allow, "tenant_admin": allow, "member": allow, "auditor": allow, "outsider": notFound},
-		TenantUpdate:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
-		ProjectListAll: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
-		ProjectCreate:  {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		TenantRead:         {"super_admin": allow, "tenant_admin": allow, "member": allow, "auditor": allow, "outsider": notFound},
+		TenantUpdate:       {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		ProjectListAll:     {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		ProjectCreate:      {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		TenantChangeStatus: {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
+		TenantSetPlan:      {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
 	}
 	for action, row := range want {
 		for name, exp := range row {
@@ -85,5 +87,19 @@ func TestCanProjectMatrix(t *testing.T) {
 	}
 	if outcomeOf(CanProject(principals["tenant_admin"], "", ProjectAction("unknown"))) != forbid {
 		t.Error("unknown actions must be denied even for tenant admins")
+	}
+}
+
+func TestCanPlatform(t *testing.T) {
+	for _, a := range []PlatformAction{PlatformListTenants, PlatformCreateTenant, PlatformListPlans} {
+		for name, p := range principals {
+			want := forbid
+			if name == "super_admin" {
+				want = allow
+			}
+			if got := outcomeOf(CanPlatform(p, a)); got != want {
+				t.Errorf("%s / %s: got %s, want %s", a, name, got, want)
+			}
+		}
 	}
 }

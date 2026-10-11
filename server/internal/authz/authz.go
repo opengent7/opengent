@@ -51,7 +51,13 @@ const (
 	// ProjectListAll 表示能看到租户内全部项目；没有该权限时只能看到自己所属的项目。
 	ProjectListAll TenantAction = "project.list_all"
 	ProjectCreate  TenantAction = "project.create"
+	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
+	TenantChangeStatus TenantAction = "tenant.change_status"
+	TenantSetPlan      TenantAction = "tenant.set_plan"
 )
+
+// superAdminOnly 是只有超级管理员能执行的租户级动作；租户内角色一律 403。
+var superAdminOnly = map[TenantAction]bool{TenantChangeStatus: true, TenantSetPlan: true}
 
 var tenantRules = map[TenantAction]map[string]bool{
 	TenantRead:     {TenantAdmin: true, Member: true, Auditor: true},
@@ -65,6 +71,12 @@ func CanTenant(p Principal, a TenantAction) error {
 	role := p.effectiveTenantRole()
 	if role == "" {
 		return errs.NotFound("tenant")
+	}
+	if superAdminOnly[a] {
+		if p.SuperAdmin {
+			return nil
+		}
+		return denied(string(a))
 	}
 	if !tenantRules[a][role] {
 		return denied(string(a))
@@ -115,4 +127,22 @@ func CanProject(p Principal, projectRole string, a ProjectAction) error {
 
 func denied(action string) error {
 	return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": action})
+}
+
+// PlatformAction 是不属于任何租户的平台级动作。
+type PlatformAction string
+
+// 平台级动作，只允许超级管理员。
+const (
+	PlatformListTenants  PlatformAction = "platform.list_tenants"
+	PlatformCreateTenant PlatformAction = "platform.create_tenant"
+	PlatformListPlans    PlatformAction = "platform.list_plans"
+)
+
+// CanPlatform 判定平台级动作。平台资源的存在不是秘密，因此非超级管理员返回 403 而不是 404。
+func CanPlatform(p Principal, a PlatformAction) error {
+	if !p.SuperAdmin {
+		return denied(string(a))
+	}
+	return nil
 }

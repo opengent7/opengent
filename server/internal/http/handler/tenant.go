@@ -3,18 +3,18 @@ package handler
 import (
 	"context"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // GetTenant 返回租户详情。租户由租户中间件按路径参数解析，handler 不再读取 req.Tenant。
 func (a *API) GetTenant(ctx context.Context, _ gen.GetTenantRequestObject) (gen.GetTenantResponseObject, error) {
-	t, err := a.Tenants.Get(ctx)
+	v, err := a.Tenants.Get(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetTenant200JSONResponse(tenantDTO(t)), nil
+	return gen.GetTenant200JSONResponse(tenantDTO(v)), nil
 }
 
 // UpdateTenant 修改租户。
@@ -27,17 +27,143 @@ func (a *API) UpdateTenant(ctx context.Context, req gen.UpdateTenantRequestObjec
 		l := string(*req.Body.DefaultLocale)
 		in.DefaultLocale = &l
 	}
-	t, err := a.Tenants.Update(ctx, in)
+	v, err := a.Tenants.Update(ctx, in)
 	if err != nil {
 		return nil, err
 	}
-	return gen.UpdateTenant200JSONResponse(tenantDTO(t)), nil
+	return gen.UpdateTenant200JSONResponse(tenantDTO(v)), nil
 }
 
-func tenantDTO(t sqlc.Tenant) gen.Tenant {
+// ListTenants 跨租户列出租户（超级管理员）。
+func (a *API) ListTenants(ctx context.Context, req gen.ListTenantsRequestObject) (gen.ListTenantsResponseObject, error) {
+	page, err := a.Tenants.List(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.ListTenants200JSONResponse{Items: make([]gen.Tenant, 0, len(page.Items))}
+	for _, v := range page.Items {
+		resp.Items = append(resp.Items, tenantDTO(v))
+	}
+	if page.NextPageToken != "" {
+		resp.NextPageToken = &page.NextPageToken
+	}
+	return resp, nil
+}
+
+// CreateTenant 创建租户（超级管理员）。
+func (a *API) CreateTenant(ctx context.Context, req gen.CreateTenantRequestObject) (gen.CreateTenantResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	in := service.CreateTenantInput{
+		Name: b.Name, Slug: b.Slug, PlanID: deref(b.PlanId), DefaultTimezone: deref(b.DefaultTimezone),
+		AdminEmail: b.Admin.Email, AdminName: deref(b.Admin.Name),
+	}
+	if b.DefaultLocale != nil {
+		in.DefaultLocale = string(*b.DefaultLocale)
+	}
+	res, err := a.Tenants.Create(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.CreateTenant201JSONResponse{Tenant: tenantDTO(res.Tenant), DefaultProjectId: res.DefaultProjectID}
+	resp.Admin.UserId, resp.Admin.Email, resp.Admin.Created = res.AdminUserID, res.AdminEmail, res.AdminCreated
+	if res.AdminInitialPassword != "" {
+		resp.Admin.InitialPassword = &res.AdminInitialPassword
+	}
+	return resp, nil
+}
+
+// SuspendTenant 停用租户（超级管理员）。
+func (a *API) SuspendTenant(ctx context.Context, req gen.SuspendTenantRequestObject) (gen.SuspendTenantResponseObject, error) {
+	v, err := a.Tenants.ChangeStatus(ctx, "suspend", statusReason(req.Body))
+	if err != nil {
+		return nil, err
+	}
+	return gen.SuspendTenant200JSONResponse(tenantDTO(v)), nil
+}
+
+// ResumeTenant 恢复租户（超级管理员）。
+func (a *API) ResumeTenant(ctx context.Context, req gen.ResumeTenantRequestObject) (gen.ResumeTenantResponseObject, error) {
+	v, err := a.Tenants.ChangeStatus(ctx, "resume", statusReason(req.Body))
+	if err != nil {
+		return nil, err
+	}
+	return gen.ResumeTenant200JSONResponse(tenantDTO(v)), nil
+}
+
+// SetTenantPlan 绑定套餐与配额覆盖（超级管理员）。
+func (a *API) SetTenantPlan(ctx context.Context, req gen.SetTenantPlanRequestObject) (gen.SetTenantPlanResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	v, err := a.Tenants.SetPlan(ctx, req.Body.PlanId, quotasFromDTO(req.Body.QuotaOverrides))
+	if err != nil {
+		return nil, err
+	}
+	return gen.SetTenantPlan200JSONResponse(tenantDTO(v)), nil
+}
+
+// ListPlans 返回套餐（超级管理员）。
+func (a *API) ListPlans(ctx context.Context, _ gen.ListPlansRequestObject) (gen.ListPlansResponseObject, error) {
+	plans, err := a.Tenants.ListPlans(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.ListPlans200JSONResponse{Items: make([]gen.Plan, 0, len(plans))}
+	for _, p := range plans {
+		q, err := domain.ParseQuotas(p.DefaultQuotas)
+		if err != nil {
+			return nil, err
+		}
+		item := gen.Plan{Id: p.ID, Key: p.Key, Name: p.Name, DefaultQuotas: quotasDTO(q), IsDefault: p.IsDefault}
+		if p.MaxProjects.Valid {
+			n := int(p.MaxProjects.Int32)
+			item.MaxProjects = &n
+		}
+		resp.Items = append(resp.Items, item)
+	}
+	return resp, nil
+}
+
+func statusReason(b *gen.TenantStatusChange) string {
+	if b == nil {
+		return ""
+	}
+	return deref(b.Reason)
+}
+
+func tenantDTO(v *service.TenantView) gen.Tenant {
+	t := v.Tenant
 	return gen.Tenant{
 		Id: t.ID, Slug: t.Slug, Name: t.Name, Status: gen.TenantStatus(t.Status), PlanId: t.PlanID,
 		DefaultLocale: gen.TenantDefaultLocale(t.DefaultLocale), DefaultTimezone: t.DefaultTimezone,
-		CreatedAt: t.CreatedAt.Time,
+		QuotaOverrides: quotasDTO(v.Overrides), Quotas: quotasDTO(v.Quotas), CreatedAt: t.CreatedAt.Time,
 	}
+}
+
+func quotasDTO(q domain.Quotas) gen.Quotas {
+	return gen.Quotas{
+		Instances: q.Instances, RunningInstances: q.RunningInstances, CpuCores: q.CPUCores,
+		MemoryGib: q.MemoryGiB, StorageGib: q.StorageGiB,
+		MemberInstances: q.MemberInstances, MemberRunningInstances: q.MemberRunningInstances,
+	}
+}
+
+func quotasFromDTO(q gen.Quotas) domain.Quotas {
+	return domain.Quotas{
+		Instances: q.Instances, RunningInstances: q.RunningInstances, CPUCores: q.CpuCores,
+		MemoryGiB: q.MemoryGib, StorageGiB: q.StorageGib,
+		MemberInstances: q.MemberInstances, MemberRunningInstances: q.MemberRunningInstances,
+	}
+}
+
+// deref 返回指针指向的值；nil 时返回零值。
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
 }

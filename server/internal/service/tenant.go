@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -14,20 +17,60 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-// TenantService 解析请求的租户并提供租户读写。
+// PasswordHasher 生成密码哈希（*auth.Hasher 满足该接口）。
+type PasswordHasher interface {
+	Hash(password string) (string, error)
+}
+
+// TenantService 解析请求的租户并提供租户管理（需求文档 §6.8.2、§6.8.4）。
 type TenantService struct {
-	store Store
-	audit *audit.Recorder
+	store  Store
+	audit  *audit.Recorder
+	hasher PasswordHasher
 }
 
 // NewTenantService 创建 TenantService。
-func NewTenantService(s Store, rec *audit.Recorder) *TenantService {
-	return &TenantService{store: s, audit: rec}
+func NewTenantService(s Store, rec *audit.Recorder, h PasswordHasher) *TenantService {
+	return &TenantService{store: s, audit: rec, hasher: h}
+}
+
+// TenantView 是租户及其生效配额。
+type TenantView struct {
+	Tenant    sqlc.Tenant
+	Overrides domain.Quotas
+	// Quotas 是套餐默认值叠加租户覆盖后的生效配额。
+	Quotas domain.Quotas
+}
+
+func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
+	defaults, err := domain.ParseQuotas(plan.DefaultQuotas)
+	if err != nil {
+		return nil, fmt.Errorf("plan %s default quotas: %w", plan.ID, err)
+	}
+	overrides, err := domain.ParseQuotas(t.QuotaOverrides)
+	if err != nil {
+		return nil, fmt.Errorf("tenant %s quota overrides: %w", t.ID, err)
+	}
+	return &TenantView{Tenant: t, Overrides: overrides, Quotas: defaults.Overlay(overrides)}, nil
+}
+
+// loadView 在查询对象上读取租户与其套餐。
+func loadView(ctx context.Context, q *sqlc.Queries, tenantID string) (*TenantView, error) {
+	t, err := q.GetTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := q.GetPlan(ctx, t.PlanID)
+	if err != nil {
+		return nil, err
+	}
+	return newTenantView(t, plan)
 }
 
 // Resolve 按 ID 或 slug 解析租户并校验调用者的成员关系（租户中间件调用）。
@@ -73,30 +116,30 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 	if role == "" && !id.IsSuperAdmin {
 		return tenant.Scope{}, errs.NotFound("tenant")
 	}
-	if t.Status != "active" && !id.IsSuperAdmin {
+	if t.Status != domain.TenantActive && !id.IsSuperAdmin {
 		return tenant.Scope{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
 	}
 	return tenant.Scope{TenantID: t.ID, Slug: t.Slug, Role: role, SuperAdmin: id.IsSuperAdmin}, nil
 }
 
 // Get 返回当前租户。
-func (s *TenantService) Get(ctx context.Context) (sqlc.Tenant, error) {
+func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.Tenant{}, err
+		return nil, err
 	}
 	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return sqlc.Tenant{}, err
+		return nil, err
 	}
-	var t sqlc.Tenant
+	var v *TenantView
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		t, err = q.GetTenant(ctx, sc.TenantID)
+		v, err = loadView(ctx, q, sc.TenantID)
 		return err
 	})
 	if err != nil {
-		return sqlc.Tenant{}, fmt.Errorf("get tenant %s: %w", sc.TenantID, err)
+		return nil, fmt.Errorf("get tenant %s: %w", sc.TenantID, err)
 	}
-	return t, nil
+	return v, nil
 }
 
 // TenantUpdate 是租户的可修改字段；nil 表示不修改。
@@ -107,48 +150,350 @@ type TenantUpdate struct {
 }
 
 // Update 修改当前租户（租户管理员）。
-func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (sqlc.Tenant, error) {
+func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return sqlc.Tenant{}, err
+		return nil, err
 	}
 	if err := authz.CanTenant(p, authz.TenantUpdate); err != nil {
-		return sqlc.Tenant{}, err
+		return nil, err
 	}
 	arg := sqlc.UpdateTenantParams{ID: sc.TenantID}
 	changed := map[string]any{}
 	if in.Name != nil {
 		name, err := domain.NormalizeName(*in.Name)
 		if err != nil {
-			return sqlc.Tenant{}, invalidArgument("name", err)
+			return nil, invalidArgument("name", err)
 		}
 		arg.Name, changed["name"] = text(name), name
 	}
 	if in.DefaultLocale != nil {
 		if err := domain.ValidateLocale(*in.DefaultLocale); err != nil {
-			return sqlc.Tenant{}, invalidArgument("default_locale", err)
+			return nil, invalidArgument("default_locale", err)
 		}
 		arg.DefaultLocale, changed["default_locale"] = text(*in.DefaultLocale), *in.DefaultLocale
 	}
 	if in.DefaultTimezone != nil {
 		if err := domain.ValidateTimezone(*in.DefaultTimezone); err != nil {
-			return sqlc.Tenant{}, invalidArgument("default_timezone", err)
+			return nil, invalidArgument("default_timezone", err)
 		}
 		arg.DefaultTimezone, changed["default_timezone"] = text(*in.DefaultTimezone), *in.DefaultTimezone
 	}
-	var t sqlc.Tenant
+	var v *TenantView
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		if t, err = q.UpdateTenant(ctx, arg); err != nil {
+		if _, err := q.UpdateTenant(ctx, arg); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateTenant", ResourceType: "tenant", ResourceID: sc.TenantID, Params: changed,
-		})
+		}); err != nil {
+			return err
+		}
+		v, err = loadView(ctx, q, sc.TenantID)
+		return err
 	})
 	if err != nil {
-		return sqlc.Tenant{}, fmt.Errorf("update tenant %s: %w", sc.TenantID, err)
+		return nil, fmt.Errorf("update tenant %s: %w", sc.TenantID, err)
 	}
-	return t, nil
+	return v, nil
+}
+
+// ChangeStatus 停用（op = "suspend"）或恢复（op = "resume"）当前租户，只允许超级管理员。
+// TODO(B5): 停用时把租户内实例转为 Stopped 并暂停回收计时（需求文档 §6.8.2）；恢复时实例保持 Stopped。
+func (s *TenantService) ChangeStatus(ctx context.Context, op, reason string) (*TenantView, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.TenantChangeStatus); err != nil {
+		return nil, err
+	}
+	if len([]rune(reason)) > 500 {
+		return nil, invalidArgument("reason", errors.New("reason must be at most 500 characters"))
+	}
+	var v *TenantView
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		t, err := q.GetTenant(ctx, sc.TenantID)
+		if err != nil {
+			return err
+		}
+		next, err := domain.NextTenantStatus(t.Status, op)
+		if err != nil {
+			return errs.Wrap(errs.CodeInvalidState, "tenant is "+t.Status, err).
+				WithDetails(map[string]any{"status": t.Status})
+		}
+		if _, err := q.UpdateTenantStatus(ctx, sqlc.UpdateTenantStatusParams{ID: t.ID, Status: next}); err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: op + "Tenant", ResourceType: "tenant", ResourceID: t.ID,
+			Params: map[string]any{"from": t.Status, "to": next, "reason": reason},
+		}); err != nil {
+			return err
+		}
+		v, err = loadView(ctx, q, t.ID)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%s tenant %s: %w", op, sc.TenantID, err)
+	}
+	return v, nil
+}
+
+// SetPlan 为当前租户绑定套餐并整体替换配额覆盖，只允许超级管理员。
+func (s *TenantService) SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*TenantView, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.TenantSetPlan); err != nil {
+		return nil, err
+	}
+	if err := overrides.Validate(); err != nil {
+		return nil, invalidArgument("quota_overrides", err)
+	}
+	var v *TenantView
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if _, err := q.GetPlan(ctx, planID); errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("plan")
+		} else if err != nil {
+			return err
+		}
+		if _, err := q.UpdateTenantPlan(ctx, sqlc.UpdateTenantPlanParams{
+			ID: sc.TenantID, PlanID: planID, QuotaOverrides: overrides.JSON(),
+		}); err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "setTenantPlan", ResourceType: "tenant", ResourceID: sc.TenantID,
+			Params: map[string]any{"plan_id": planID, "quota_overrides": overrides},
+		}); err != nil {
+			return err
+		}
+		v, err = loadView(ctx, q, sc.TenantID)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("set plan for tenant %s: %w", sc.TenantID, err)
+	}
+	return v, nil
+}
+
+// ListPlans 返回全部套餐（超级管理员）。
+func (s *TenantService) ListPlans(ctx context.Context) ([]sqlc.Plan, error) {
+	if err := s.platform(ctx, authz.PlatformListPlans); err != nil {
+		return nil, err
+	}
+	plans, err := s.store.Queries().ListPlans(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list plans: %w", err)
+	}
+	return plans, nil
+}
+
+// TenantPage 是一页租户。
+type TenantPage struct {
+	Items         []*TenantView
+	NextPageToken string
+}
+
+// List 跨租户列出全部租户（超级管理员）。
+func (s *TenantService) List(ctx context.Context, pageSize int, pageToken string) (*TenantPage, error) {
+	if err := s.platform(ctx, authz.PlatformListTenants); err != nil {
+		return nil, err
+	}
+	cur, err := pagination.Decode(pageToken)
+	if err != nil {
+		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+	}
+	afterAt, afterID, err := cursorArgs(cur)
+	if err != nil {
+		return nil, err
+	}
+	size := pagination.PageSize(pageSize)
+	page := &TenantPage{}
+	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		rows, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
+			AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+		})
+		if err != nil {
+			return err
+		}
+		plans, err := q.ListPlans(ctx)
+		if err != nil {
+			return err
+		}
+		byID := make(map[string]sqlc.Plan, len(plans))
+		for _, pl := range plans {
+			byID[pl.ID] = pl
+		}
+		if len(rows) > size {
+			rows = rows[:size]
+			last := rows[size-1]
+			page.NextPageToken = pagination.Encode(pagination.Cursor{
+				CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
+			})
+		}
+		for _, t := range rows {
+			v, err := newTenantView(t, byID[t.PlanID])
+			if err != nil {
+				return err
+			}
+			page.Items = append(page.Items, v)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list tenants: %w", err)
+	}
+	return page, nil
+}
+
+// CreateTenantInput 是创建租户的参数。
+type CreateTenantInput struct {
+	Name            string
+	Slug            string
+	PlanID          string
+	DefaultLocale   string
+	DefaultTimezone string
+	AdminEmail      string
+	AdminName       string
+}
+
+// CreateTenantResult 是创建租户的结果。AdminInitialPassword 只在新建了管理员账号时非空。
+type CreateTenantResult struct {
+	Tenant               *TenantView
+	AdminUserID          string
+	AdminEmail           string
+	AdminCreated         bool
+	AdminInitialPassword string
+	DefaultProjectID     string
+}
+
+// Create 创建租户，并在同一事务中指定首个租户管理员、创建 default 项目（需求文档 §6.8.2、§6.8.6）。
+// 管理员邮箱尚未注册时新建本地账号，生成一次性初始密码（首次登录后必须修改）。
+func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*CreateTenantResult, error) {
+	if err := s.platform(ctx, authz.PlatformCreateTenant); err != nil {
+		return nil, err
+	}
+	actor, _ := auth.FromContext(ctx)
+	name, err := domain.NormalizeName(in.Name)
+	if err != nil {
+		return nil, invalidArgument("name", err)
+	}
+	if err := domain.ValidateTenantSlug(in.Slug); err != nil {
+		return nil, invalidArgument("slug", err)
+	}
+	if in.DefaultLocale == "" {
+		in.DefaultLocale = "zh-CN"
+	}
+	if err := domain.ValidateLocale(in.DefaultLocale); err != nil {
+		return nil, invalidArgument("default_locale", err)
+	}
+	if in.DefaultTimezone == "" {
+		in.DefaultTimezone = "Asia/Shanghai"
+	}
+	if err := domain.ValidateTimezone(in.DefaultTimezone); err != nil {
+		return nil, invalidArgument("default_timezone", err)
+	}
+	email := domain.NormalizeEmail(in.AdminEmail)
+	if !validEmail(email) {
+		return nil, invalidArgument("admin.email", errors.New("invalid email address"))
+	}
+	adminName := strings.TrimSpace(in.AdminName)
+	if adminName == "" {
+		adminName = email[:strings.IndexByte(email, '@')]
+	}
+	if adminName, err = domain.NormalizeName(adminName); err != nil {
+		return nil, invalidArgument("admin.name", err)
+	}
+	// 初始密码在事务外生成与哈希，避免 Argon2 计算期间持有事务；账号已存在时不使用。
+	password, err := randomPassword()
+	if err != nil {
+		return nil, err
+	}
+	hash, err := s.hasher.Hash(password)
+	if err != nil {
+		return nil, err
+	}
+
+	res := &CreateTenantResult{AdminEmail: email}
+	tenantID := ids.New(ids.Tenant)
+	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var plan sqlc.Plan
+		var err error
+		if in.PlanID == "" {
+			plan, err = q.GetDefaultPlan(ctx)
+		} else {
+			plan, err = q.GetPlan(ctx, in.PlanID)
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("plan")
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
+			ID: tenantID, Name: name, Slug: in.Slug, PlanID: plan.ID,
+			DefaultLocale: in.DefaultLocale, DefaultTimezone: in.DefaultTimezone,
+		}); err != nil {
+			if isUniqueViolation(err) {
+				return errs.New(errs.CodeConflict, "slug is already taken").WithDetails(map[string]any{"field": "slug"})
+			}
+			return err
+		}
+		user, err := q.GetUserByEmail(ctx, email)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			user, err = q.CreateUser(ctx, sqlc.CreateUserParams{
+				ID: ids.New(ids.User), Email: email, Name: adminName,
+				PasswordHash: pgtype.Text{String: hash, Valid: true}, MustChangePassword: true,
+			})
+			if err != nil {
+				return fmt.Errorf("create admin user: %w", err)
+			}
+			res.AdminCreated, res.AdminInitialPassword = true, password
+		case err != nil:
+			return err
+		}
+		res.AdminUserID = user.ID
+		if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{
+			TenantID: tenantID, UserID: user.ID, Role: authz.TenantAdmin,
+		}); err != nil {
+			return err
+		}
+		res.DefaultProjectID = ids.New(ids.Project)
+		if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{
+			ID: res.DefaultProjectID, TenantID: tenantID, Name: "default", Slug: "default",
+			CreatedBy: pgtype.Text{String: actor.UserID, Valid: actor.UserID != ""},
+		}); err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			TenantID: tenantID, Action: "createTenant", ResourceType: "tenant", ResourceID: tenantID,
+			Params: map[string]any{
+				"slug": in.Slug, "plan_id": plan.ID, "admin_user_id": user.ID,
+				"admin_email": email, "admin_created": res.AdminCreated,
+			},
+		}); err != nil {
+			return err
+		}
+		res.Tenant, err = loadView(ctx, q, tenantID)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create tenant %q: %w", in.Slug, err)
+	}
+	return res, nil
+}
+
+// platform 判定平台级动作。
+func (s *TenantService) platform(ctx context.Context, a authz.PlatformAction) error {
+	id, ok := auth.FromContext(ctx)
+	if !ok {
+		return errs.New(errs.CodeUnauthenticated, "authentication required")
+	}
+	return authz.CanPlatform(authz.Principal{UserID: id.UserID, SuperAdmin: id.IsSuperAdmin}, a)
 }
 
 // scopeAndPrincipal 取出租户中间件写入的作用域与授权主体。缺失属于路由配置错误。
@@ -159,6 +504,18 @@ func scopeAndPrincipal(ctx context.Context) (tenant.Scope, authz.Principal, erro
 		return tenant.Scope{}, authz.Principal{}, errors.New("tenant scope missing from context")
 	}
 	return sc, p, nil
+}
+
+// validEmail 做最基本的格式检查：恰好一个 @，两侧非空，域名含点，总长不超过 254。
+func validEmail(email string) bool {
+	local, domainPart, ok := strings.Cut(email, "@")
+	return ok && local != "" && strings.Contains(domainPart, ".") && !strings.ContainsAny(domainPart, "@ ") &&
+		!strings.ContainsAny(local, " ") && len(email) <= 254
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func invalidArgument(field string, err error) error {

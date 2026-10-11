@@ -76,6 +76,27 @@ func (q *Queries) GetDefaultPlan(ctx context.Context) (Plan, error) {
 	return i, err
 }
 
+const getPlan = `-- name: GetPlan :one
+SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at FROM plans WHERE id = $1
+`
+
+func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
+	row := q.db.QueryRow(ctx, getPlan, id)
+	var i Plan
+	err := row.Scan(
+		&i.ID,
+		&i.Key,
+		&i.Name,
+		&i.DefaultQuotas,
+		&i.MaxProjects,
+		&i.Features,
+		&i.IsDefault,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getTenant = `-- name: GetTenant :one
 SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at FROM tenants WHERE id = $1
 `
@@ -126,6 +147,40 @@ func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (Tenant, err
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listPlans = `-- name: ListPlans :many
+SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at FROM plans ORDER BY is_default DESC, key
+`
+
+func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
+	rows, err := q.db.Query(ctx, listPlans)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Plan{}
+	for rows.Next() {
+		var i Plan
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Name,
+			&i.DefaultQuotas,
+			&i.MaxProjects,
+			&i.Features,
+			&i.IsDefault,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTenants = `-- name: ListTenants :many
@@ -201,6 +256,38 @@ func (q *Queries) UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Ten
 		arg.DefaultTimezone,
 		arg.ID,
 	)
+	var i Tenant
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Status,
+		&i.PlanID,
+		&i.QuotaOverrides,
+		&i.Branding,
+		&i.DefaultLocale,
+		&i.DefaultTimezone,
+		&i.SecurityPolicy,
+		&i.Settings,
+		&i.DeleteAfter,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateTenantPlan = `-- name: UpdateTenantPlan :one
+UPDATE tenants SET plan_id = $2, quota_overrides = $3, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at
+`
+
+type UpdateTenantPlanParams struct {
+	ID             string
+	PlanID         string
+	QuotaOverrides []byte
+}
+
+func (q *Queries) UpdateTenantPlan(ctx context.Context, arg UpdateTenantPlanParams) (Tenant, error) {
+	row := q.db.QueryRow(ctx, updateTenantPlan, arg.ID, arg.PlanID, arg.QuotaOverrides)
 	var i Tenant
 	err := row.Scan(
 		&i.ID,

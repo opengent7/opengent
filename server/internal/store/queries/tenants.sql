@@ -30,3 +30,12 @@ SET name = coalesce(sqlc.narg('name'), name),
     updated_at = now()
 WHERE id = sqlc.arg('id')
 RETURNING *;
+
+-- name: UpdateTenantPlan :one
+UPDATE tenants SET plan_id = $2, quota_overrides = $3, updated_at = now() WHERE id = $1 RETURNING *;
+
+-- name: GetPlan :one
+SELECT * FROM plans WHERE id = $1;
+
+-- name: ListPlans :many
+SELECT * FROM plans ORDER BY is_default DESC, key;

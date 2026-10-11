@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -36,8 +37,13 @@ type MeService interface {
 
 // TenantService 是租户接口依赖的用例；当前租户取自 context（租户中间件写入）。
 type TenantService interface {
-	Get(ctx context.Context) (sqlc.Tenant, error)
-	Update(ctx context.Context, in service.TenantUpdate) (sqlc.Tenant, error)
+	Get(ctx context.Context) (*service.TenantView, error)
+	Update(ctx context.Context, in service.TenantUpdate) (*service.TenantView, error)
+	List(ctx context.Context, pageSize int, pageToken string) (*service.TenantPage, error)
+	Create(ctx context.Context, in service.CreateTenantInput) (*service.CreateTenantResult, error)
+	ChangeStatus(ctx context.Context, op, reason string) (*service.TenantView, error)
+	SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*service.TenantView, error)
+	ListPlans(ctx context.Context) ([]sqlc.Plan, error)
 }
 
 // ProjectService 是项目接口依赖的用例。

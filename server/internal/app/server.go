@@ -111,7 +111,7 @@ func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
 		logger.WarnContext(ctx, "super admin created", attrs...)
 	}
 
-	tenants := service.NewTenantService(db, rec)
+	tenants := service.NewTenantService(db, rec, hasher)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec),

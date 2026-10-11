@@ -50,6 +50,8 @@ func TestOperationsFromSpec(t *testing.T) {
 	want := map[string]tenantSource{
 		"GetMe": tenantNone, "GetTenant": tenantFromPath, "UpdateTenant": tenantFromPath,
 		"ListProjects": tenantFromHeader, "GetProject": tenantFromHeader, "UpdateProject": tenantFromHeader,
+		"SuspendTenant": tenantFromPath, "ResumeTenant": tenantFromPath, "SetTenantPlan": tenantFromPath,
+		"CreateTenant": tenantNone, "ListTenants": tenantNone, "ListPlans": tenantNone,
 	}
 	for op, src := range want {
 		if ops[op].tenant != src {
@@ -58,6 +60,9 @@ func TestOperationsFromSpec(t *testing.T) {
 	}
 	if u := ops["UpdateProject"]; !u.write || u.id != "updateProject" || u.resourceType != "project" || u.resourceParam != "project" {
 		t.Errorf("UpdateProject metadata: %+v", u)
+	}
+	if s := ops["SuspendTenant"]; !s.write || s.id != "suspendTenant" || s.resourceParam != "tenant" {
+		t.Errorf("SuspendTenant metadata: %+v", s)
 	}
 	if ops["GetProject"].write {
 		t.Error("GET must not be a write operation")

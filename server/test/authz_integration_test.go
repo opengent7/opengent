@@ -6,6 +6,7 @@ package test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -32,7 +33,7 @@ func setupWorld(t *testing.T, c *client) world {
 	worldSeq++
 	w := world{
 		tenantA: ids.New(ids.Tenant), tenantB: ids.New(ids.Tenant),
-		slugA: "acme-" + string(rune('a'+worldSeq)), slugB: "globex-" + string(rune('a'+worldSeq)),
+		slugA: fmt.Sprintf("acme-%d", worldSeq), slugB: fmt.Sprintf("globex-%d", worldSeq),
 		p1: ids.New(ids.Project), p2: ids.New(ids.Project), p3: ids.New(ids.Project), pB: ids.New(ids.Project),
 	}
 	mail := func(name string) string { return name + "-" + w.slugA + "@example.com" }
