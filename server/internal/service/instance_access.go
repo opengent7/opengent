@@ -71,8 +71,13 @@ func (s *InstanceAccessService) AuthorizeTicket(ctx context.Context, ticket, ins
 	}
 	var t sqlc.ConsumeGatewayTicketRow
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		t, err = q.ConsumeGatewayTicket(ctx, sqlc.ConsumeGatewayTicketParams{TokenHash: auth.HashToken(ticket), Now: ts(s.clock.Now())})
+		target, err := q.GetInstanceRoute(ctx, instanceID)
+		if err != nil {
+			return err
+		}
+		t, err = q.ConsumeGatewayTicket(ctx, sqlc.ConsumeGatewayTicketParams{
+			TenantID: target.TenantID, InstanceID: instanceID, TokenHash: auth.HashToken(ticket), Now: ts(s.clock.Now()),
+		})
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

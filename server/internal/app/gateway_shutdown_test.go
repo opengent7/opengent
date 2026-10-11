@@ -1,0 +1,111 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+type gatewayShutdownLogHandler struct {
+	addr chan string
+}
+
+func (h *gatewayShutdownLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *gatewayShutdownLogHandler) Handle(_ context.Context, r slog.Record) error {
+	if r.Message != "gateway http listening" {
+		return nil
+	}
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "addr" {
+			h.addr <- a.Value.String()
+			return false
+		}
+		return true
+	})
+	return nil
+}
+
+func (h *gatewayShutdownLogHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h *gatewayShutdownLogHandler) WithGroup(string) slog.Handler { return h }
+
+func TestServeHTTPWaitsForActiveRequestBeforeStopping(t *testing.T) {
+	addrCh := make(chan string, 1)
+	logger := slog.New(&gatewayShutdownLogHandler{addr: addrCh})
+	started := make(chan struct{})
+	release := make(chan struct{})
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	})
+	stop, _, err := serveHTTP(h, "127.0.0.1:0", time.Second, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := waitGatewayListener(t, addrCh)
+
+	requestDone := make(chan error, 1)
+	go func() {
+		resp, err := (&http.Client{}).Get("http://" + addr)
+		if err == nil {
+			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode != http.StatusNoContent {
+				err = errors.New("unexpected HTTP status")
+			}
+		}
+		requestDone <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("active request did not reach handler")
+	}
+
+	stopDone := make(chan struct{})
+	go func() {
+		stop()
+		close(stopDone)
+	}()
+	select {
+	case <-stopDone:
+		t.Fatal("stop returned before active request completed")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+
+	select {
+	case err := <-requestDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("active request did not complete")
+	}
+	select {
+	case <-stopDone:
+	case <-time.After(time.Second):
+		t.Fatal("stop did not return after active request completed")
+	}
+}
+
+func waitGatewayListener(t *testing.T, addrCh <-chan string) string {
+	t.Helper()
+	select {
+	case addr := <-addrCh:
+		if addr == "" || strings.HasSuffix(addr, ":0") {
+			t.Fatalf("invalid listener address %q", addr)
+		}
+		return addr
+	case <-time.After(time.Second):
+		t.Fatal("gateway listener did not start")
+		return ""
+	}
+}
+
+var _ slog.Handler = (*gatewayShutdownLogHandler)(nil)

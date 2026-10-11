@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,6 +20,30 @@ func TestLoadServerFromEnv(t *testing.T) {
 	}
 	if cfg.HTTP.ShutdownTimeout != 20*time.Second || !cfg.Database.MigrateOnStart {
 		t.Fatalf("defaults not applied: %+v", cfg)
+	}
+}
+
+func TestGatewayValidateRequiresShutdownTimeout(t *testing.T) {
+	c := Gateway{
+		Mode:     ModeProduction,
+		HTTP:     GatewayHTTP{ShutdownTimeout: 0},
+		Database: Database{URL: "postgres://u:p@localhost/db", MaxConns: 1}, //nolint:gosec // 测试用连接串
+	}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "http.shutdown_timeout") {
+		t.Fatalf("expected shutdown timeout validation error, got %v", err)
+	}
+}
+
+func TestLoadGatewayDefaultsMatchServerEnvironment(t *testing.T) {
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	cfg, err := LoadGateway("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.EnvDomain != serverDefaults["http.env_domain"] || cfg.HTTP.PublicScheme != "https" || cfg.HTTP.ShutdownTimeout != 20*time.Second {
+		t.Fatalf("gateway defaults: %+v", cfg.HTTP)
 	}
 }
 

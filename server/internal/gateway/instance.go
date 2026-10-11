@@ -116,6 +116,9 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 		FlushInterval:  -1,
 		ModifyResponse: p.modifyResponse,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() != nil {
+				return // 客户端已断开（例如页面跳转取消了请求），不记录也不响应
+			}
 			o.Logger.WarnContext(r.Context(), "instance proxy", "host", r.Host, "error", err)
 			p.writeError(w, r, errs.New(errs.CodeInstanceUnavailable, "the instance did not respond"))
 		},
@@ -258,9 +261,14 @@ func (p *instanceProxy) session(w http.ResponseWriter, r *http.Request, id strin
 
 func (p *instanceProxy) setSessionCookie(w http.ResponseWriter, route Route) {
 	exp := p.o.Now().Add(SessionTTL)
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec // HttpOnly、SameSite=None；Secure 只在公开协议为 http（本地开发）时关闭
-		Name: SessionCookie, Path: "/", HttpOnly: true, Secure: p.o.PublicScheme == "https",
-		SameSite: http.SameSiteNoneMode, MaxAge: int(SessionTTL / time.Second), Expires: exp,
+	// 浏览器拒绝不带 Secure 的 SameSite=None Cookie；公开协议为 http（只用于本地开发）时退回 Lax，同源访问不受影响。
+	secure, sameSite := p.o.PublicScheme == "https", http.SameSiteNoneMode
+	if !secure {
+		sameSite = http.SameSiteLaxMode
+	}
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // HttpOnly；Secure 只在公开协议为 http（本地开发）时关闭
+		Name: SessionCookie, Path: "/", HttpOnly: true, Secure: secure,
+		SameSite: sameSite, MaxAge: int(SessionTTL / time.Second), Expires: exp,
 		Value: p.cookies.encode(sessionClaims{
 			InstanceID: route.InstanceID, UserID: route.UserID, SessionID: route.SessionID, Expires: exp.Unix(),
 		}),
@@ -363,9 +371,45 @@ func (p *instanceProxy) dial(ctx context.Context, _, _ string) (net.Conn, error)
 
 // modifyResponse 合并 CORS 头并为实例响应补齐 nosniff（需求文档 §7.7）。
 func (p *instanceProxy) modifyResponse(resp *http.Response) error {
-	p.corsHeaders(resp.Header, resp.Request.Header.Get("Origin"))
+	clearInstanceCORSHeaders(resp.Header)
+	origin := ""
+	if resp.Request != nil {
+		origin = resp.Request.Header.Get("Origin")
+	}
+	p.corsHeaders(resp.Header, origin)
+	stripGatewayCookie(resp.Header)
 	resp.Header.Set("X-Content-Type-Options", "nosniff")
 	return nil
+}
+
+// clearInstanceCORSHeaders prevents Runtime from widening the Gateway's origin policy.
+func clearInstanceCORSHeaders(h http.Header) {
+	for _, name := range []string{
+		"Access-Control-Allow-Origin",
+		"Access-Control-Allow-Credentials",
+		"Access-Control-Allow-Headers",
+		"Access-Control-Allow-Methods",
+		"Access-Control-Allow-Private-Network",
+		"Access-Control-Max-Age",
+	} {
+		h.Del(name)
+	}
+}
+
+// stripGatewayCookie prevents an instance Runtime from setting the Gateway's host-only session cookie.
+func stripGatewayCookie(h http.Header) {
+	values := h.Values("Set-Cookie")
+	if len(values) == 0 {
+		return
+	}
+	h.Del("Set-Cookie")
+	for _, value := range values {
+		name, _, ok := strings.Cut(strings.TrimSpace(value), "=")
+		if ok && strings.TrimSpace(name) == SessionCookie {
+			continue
+		}
+		h.Add("Set-Cookie", value)
+	}
 }
 
 func (p *instanceProxy) originAllowed(origin string) bool {
@@ -397,6 +441,9 @@ func (p *instanceProxy) preflight(w http.ResponseWriter, _ *http.Request, origin
 
 // writeError 以统一错误格式响应（需求文档 §7.4）；启动中的实例附带 Retry-After。
 func (p *instanceProxy) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() != nil {
+		return // 客户端已断开，鉴权查询因此被取消：不是服务端错误
+	}
 	e := errs.From(err)
 	if e.Code == errs.CodeInternal {
 		p.o.Logger.ErrorContext(r.Context(), "instance access", "host", r.Host, "error", err)

@@ -78,8 +78,12 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 	if line := upgrade(host, "?og_ticket="+tk); !strings.Contains(line, "401") {
 		t.Fatalf("replayed ticket must be rejected: %q", line)
 	}
-	if line := upgrade(other+"."+envDomain, "?og_ticket="+ticket(id)); !strings.Contains(line, "401") {
+	crossInstanceTicket := ticket(id)
+	if line := upgrade(other+"."+envDomain, "?og_ticket="+crossInstanceTicket); !strings.Contains(line, "401") {
 		t.Fatalf("ticket for another instance must be rejected: %q", line)
+	}
+	if line := upgrade(host, "?og_ticket="+crossInstanceTicket); !strings.Contains(line, "101") {
+		t.Fatalf("cross-instance rejection must not burn the ticket: %q", line)
 	}
 	// 票据不能代替请求头用于普通请求。
 	if resp, _ := gwRequest(t, gw, http.MethodGet, host, "/api?og_ticket="+ticket(id), nil); resp.StatusCode != http.StatusUnauthorized {

@@ -211,6 +211,9 @@ func (a accessAuthorizer) AuthorizeSession(ctx context.Context, userID, sessionI
 // serveHTTP 在 addr 上运行 h，返回停止函数（优雅关闭，受 timeout 约束）与错误通道。
 // 不设置写超时：WebSocket 与事件流是长连接，HTTP 请求的超时由反向代理与上游控制。
 func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.Logger) (func(), <-chan error, error) {
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen %s: %w", addr, err)
@@ -226,6 +229,11 @@ func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		_ = srv.Shutdown(ctx)
+		if err := srv.Shutdown(ctx); err != nil {
+			logger.Warn("gateway http shutdown incomplete", "error", err)
+			if closeErr := srv.Close(); closeErr != nil && !errors.Is(closeErr, http.ErrServerClosed) {
+				logger.Warn("gateway http force close failed", "error", closeErr)
+			}
+		}
 	}, errc, nil
 }

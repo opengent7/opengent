@@ -16,7 +16,7 @@ type Querier interface {
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
-	// Gateway 兑换票据（平台作用域，按全局唯一的哈希查询）：原子地标记为已使用，只有未使用且未过期的票据成功。
+	// Gateway 兑换票据：原子地标记为已使用，并绑定租户与实例，只有未使用且未过期的票据成功。
 	ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTicketParams) (ConsumeGatewayTicketRow, error)
 	// 一次性：取出即删除。
 	ConsumeOIDCLoginState(ctx context.Context, stateHash string) (OidcLoginState, error)

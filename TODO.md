@@ -26,3 +26,21 @@
 本轮三项修复验证：相关包单元测试与 race、`go vet ./...`、gofmt、`git diff --check` 通过。
 全量单元测试最终通过；此前 `TestControlClientThroughGateway` 曾出现离线节点超时，单独运行与最终全量运行均通过。本轮未运行 Docker / PostgreSQL 集成测试。
 生命周期配置快照只在当前进程内复用，并在阶段完成或就绪超时后释放；进程重启或切换 worker 进程会重新生成配置并记录密钥使用审计。
+
+## 2026-10-11 C1–C3 Gateway 新 Go 代码审查
+
+依据：[ECC golang-patterns](https://github.com/affaan-m/ECC/blob/main/skills/golang-patterns/SKILL.md) 与仓库 `AGENTS.md`。以下问题已修复。
+
+| 优先级 | 待办 | 关联文件 | 验收标准 | 状态 |
+| --- | --- | --- | --- | --- |
+| P1 | Gateway 未清理 Runtime 返回的 CORS 响应头；不在 `AllowedOrigins` 的来源仍可能继承上游允许来源与凭据头，导致实例跨站响应读取绕过白名单 | [`instance.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/gateway/instance.go:372) | 先删除上游 `Access-Control-Allow-*`，再按白名单生成 CORS；恶意来源携带 `og_gw` 时不能读取或修改实例响应 | 已修复 |
+| P2 | Runtime 可通过 `Set-Cookie` 注入父域 `og_gw`，影响其他实例的 Gateway 会话并造成会话拒绝服务 | [`instance.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/gateway/instance.go:399) | 转发响应不接受 Runtime 设置的 `og_gw`（至少拒绝带 `Domain` 的同名 Cookie），并有 Cookie 注入回归测试 | 已修复 |
+| P2 | 一次性票据在校验实例 ID 前就被消费；把实例 A 的票据发到实例 B 会先标记已使用，随后对 A 的合法连接也失败 | [`instance_access.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/service/instance_access.go:67)、[`gateway_tickets.sql`](/Users/huang/devel/project/huang/business/opengent/server/internal/store/queries/gateway_tickets.sql:11) | 消费条件同时绑定目标实例；错误实例请求不能烧毁票据，正确实例仍能兑换 | 已修复 |
+| P2 | Server 默认返回 `*.env.localhost`，Gateway 却没有对应 `http.env_domain` 默认值或一致性校验；只启用 Gateway HTTP 时，`:connect` 返回的实例地址不会被 Gateway 路由 | [`config.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/config/config.go:186)、[`config.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/config/config.go:279)、[`instance_connect.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/service/instance_connect.go:115) | 两端共享或校验同一 `env_domain` / scheme；不一致时启动失败而不是返回不可用地址 | 已修复 |
+| P2 | Gateway `http.shutdown_timeout` 没有默认值或正数校验；未配置时关闭上下文立即过期，现有 HTTP/WebSocket 连接不会优雅排空 | [`config.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/config/config.go:279)、[`gateway.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/app/gateway.go:213) | 配置默认正数超时并拒绝非正值；关闭测试验证连接在期限内完成 | 已修复 |
+| P2 | 控制面反向代理使用默认 Transport，没有上游响应头期限；控制面可长时间不返回，持续占用 Gateway 请求与连接 | [`gateway.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/gateway/gateway.go:93) | 为上游设置有界的连接/响应头超时，同时保留 SSE 已建立连接的持续传输语义 | 已修复 |
+| P2 | `ConsumeGatewayTicket` 更新租户表时只按全局 token hash 过滤，没有 `tenant_id` 条件，违反租户 SQL 纵深防御约定 | [`gateway_tickets.sql`](/Users/huang/devel/project/huang/business/opengent/server/internal/store/queries/gateway_tickets.sql:11) | 查询参数和 `WHERE` 带租户作用域；跨租户票据兑换测试返回未认证且不改变其他租户数据 | 已修复 |
+
+审查时验证：`go test -count=1 ./...`、相关包 `go test -race`、`go vet ./...` 均通过；当时未运行 Docker/PostgreSQL 集成测试。
+
+本轮修复验证：全量单元测试、相关包 race、`go vet ./...`、Gateway 票据 Docker 集成测试、`gofmt` 与 `git diff --check` 均通过。

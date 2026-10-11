@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type seen struct {
@@ -84,6 +86,50 @@ func TestAPIProxyControlPlaneDown(t *testing.T) {
 	}
 }
 
+func TestAPIProxyResponseHeaderTimeout(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(upstream.Close)
+	u, _ := url.Parse(upstream.URL)
+	p := apiProxy(u, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	transport := p.Transport.(*http.Transport)
+	transport.ResponseHeaderTimeout = 50 * time.Millisecond
+	t.Cleanup(transport.CloseIdleConnections)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/healthz", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	p.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadGateway || time.Since(start) >= time.Second {
+		t.Fatalf("got status %d after %s", rec.Code, time.Since(start))
+	}
+}
+
+func TestAPIProxyResponseHeaderTimeoutAllowsSSE(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: first\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(150 * time.Millisecond)
+		_, _ = io.WriteString(w, "data: second\n\n")
+	}))
+	t.Cleanup(upstream.Close)
+	u, _ := url.Parse(upstream.URL)
+	p := apiProxy(u, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	transport := p.Transport.(*http.Transport)
+	transport.ResponseHeaderTimeout = 50 * time.Millisecond
+	t.Cleanup(transport.CloseIdleConnections)
+
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/events", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "data: first\n\ndata: second\n\n" {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestInstallFiles(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "install-node.sh"), []byte("#!/bin/sh\necho install\n"), 0o600)
@@ -151,4 +197,34 @@ func TestEnvDomainRouting(t *testing.T) {
 	if rec := serve(h2, http.MethodGet, "https://ins_01abc.env.opengent.test/", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("instance proxy disabled: %d", rec.Code)
 	}
+}
+
+func TestCanceledInstanceRequestIsNotAnError(t *testing.T) {
+	var logs bytes.Buffer
+	p := NewInstanceProxy(InstanceOptions{
+		Logger: slog.New(slog.NewJSONHandler(&logs, nil)), EnvDomain: "env.test", Authorizer: cancelAuthorizer{},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "http://ins_01abc.env.test/", nil).WithContext(ctx)
+	req.Header.Set("X-OpenGent-Authorization", "Bearer x")
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, req)
+	if strings.Contains(logs.String(), "ERROR") || rec.Body.Len() != 0 {
+		t.Fatalf("a canceled request must not be logged or answered: %q %q", logs.String(), rec.Body.String())
+	}
+}
+
+type cancelAuthorizer struct{}
+
+func (cancelAuthorizer) AuthorizeToken(ctx context.Context, _, _ string) (Route, error) {
+	return Route{}, ctx.Err()
+}
+
+func (cancelAuthorizer) AuthorizeTicket(ctx context.Context, _, _ string) (Route, error) {
+	return Route{}, ctx.Err()
+}
+
+func (cancelAuthorizer) AuthorizeSession(ctx context.Context, _, _, _ string) (Route, error) {
+	return Route{}, ctx.Err()
 }

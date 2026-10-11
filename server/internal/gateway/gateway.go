@@ -92,8 +92,11 @@ func isEnvHost(host, envDomain string) bool {
 
 // apiProxy 把 /api/v1/* 原样转发到控制面。客户端带来的 X-Forwarded-* 被丢弃，由 Gateway 重新设置，
 // 控制面只信任来自 Gateway 的转发头（http.trusted_proxies）。
-func apiProxy(target *url.URL, logger *slog.Logger) http.Handler {
+func apiProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 30 * time.Second
 	return &httputil.ReverseProxy{
+		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = pr.In.Host

@@ -14,13 +14,19 @@ import (
 const consumeGatewayTicket = `-- name: ConsumeGatewayTicket :one
 UPDATE gateway_tickets
 SET used_at = $1::timestamptz
-WHERE token_hash = $2 AND used_at IS NULL AND expires_at > $1::timestamptz
+WHERE tenant_id = $2
+  AND instance_id = $3
+  AND token_hash = $4
+  AND used_at IS NULL
+  AND expires_at > $1::timestamptz
 RETURNING instance_id, user_id, session_id
 `
 
 type ConsumeGatewayTicketParams struct {
-	Now       pgtype.Timestamptz
-	TokenHash string
+	Now        pgtype.Timestamptz
+	TenantID   string
+	InstanceID string
+	TokenHash  string
 }
 
 type ConsumeGatewayTicketRow struct {
@@ -29,9 +35,14 @@ type ConsumeGatewayTicketRow struct {
 	SessionID  string
 }
 
-// Gateway 兑换票据（平台作用域，按全局唯一的哈希查询）：原子地标记为已使用，只有未使用且未过期的票据成功。
+// Gateway 兑换票据：原子地标记为已使用，并绑定租户与实例，只有未使用且未过期的票据成功。
 func (q *Queries) ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTicketParams) (ConsumeGatewayTicketRow, error) {
-	row := q.db.QueryRow(ctx, consumeGatewayTicket, arg.Now, arg.TokenHash)
+	row := q.db.QueryRow(ctx, consumeGatewayTicket,
+		arg.Now,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.TokenHash,
+	)
 	var i ConsumeGatewayTicketRow
 	err := row.Scan(&i.InstanceID, &i.UserID, &i.SessionID)
 	return i, err

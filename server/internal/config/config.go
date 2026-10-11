@@ -28,6 +28,12 @@ const (
 	ModeDevelopment = "development"
 )
 
+// 控制面生成的实例地址必须与 Gateway 的默认路由一致。
+const (
+	defaultEnvDomain = "env.localhost"
+	defaultEnvScheme = "https"
+)
+
 // Server 是控制面（server 组件）的配置。
 type Server struct {
 	// Mode 是运行模式，默认 production；本地开发显式设置 OPENGENT_MODE=development。
@@ -184,8 +190,8 @@ var serverDefaults = map[string]any{
 	"auth.login_rate_limit":         20,
 	"auth.login_rate_window":        "1m",
 	"http.public_url":               "http://localhost:8080",
-	"http.env_domain":               "env.localhost",
-	"http.env_scheme":               "https",
+	"http.env_domain":               defaultEnvDomain,
+	"http.env_scheme":               defaultEnvScheme,
 	"mail.from":                     "OpenGent <noreply@opengent.local>",
 	"tunnel.enroll_public_addr":     "localhost:8443",
 	"tunnel.hub_public_addr":        "localhost:8444",
@@ -282,6 +288,9 @@ var gatewayDefaults = map[string]any{
 	"database.app_role":          "opengent_app",
 	"log.level":                  "info",
 	"log.format":                 "json",
+	"http.env_domain":            defaultEnvDomain,
+	"http.public_scheme":         defaultEnvScheme,
+	"http.shutdown_timeout":      "20s",
 	"tunnel.hub_listen_addr":     ":8444",
 	"tunnel.control_listen_addr": "127.0.0.1:8445",
 	"tunnel.server_name":         "localhost",
@@ -306,6 +315,9 @@ func (c *Gateway) Validate() error {
 	if c.Database.MaxConns <= 0 {
 		errs = append(errs, errors.New("database.max_conns must be positive"))
 	}
+	if c.HTTP.ShutdownTimeout <= 0 {
+		errs = append(errs, errors.New("http.shutdown_timeout must be positive"))
+	}
 	if (c.Tunnel.HubListenAddr != "" || c.Tunnel.ControlListenAddr != "") && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
 		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.hub_listen_addr or tunnel.control_listen_addr is set"))
 	}
@@ -314,10 +326,10 @@ func (c *Gateway) Validate() error {
 			errs = append(errs, errors.New("http.control_plane_url must be an absolute http(s) URL"))
 		}
 	}
-	if c.HTTP.EnvDomain != "" && (strings.Contains(c.HTTP.EnvDomain, "/") || strings.Contains(c.HTTP.EnvDomain, ":")) {
-		errs = append(errs, errors.New("http.env_domain must be a domain name such as env.example.com"))
+	if err := validateEnvironment(c.HTTP.EnvDomain, c.HTTP.PublicScheme, "http.public_scheme"); err != nil {
+		errs = append(errs, err)
 	}
-	if c.HTTP.EnvDomain != "" {
+	if c.HTTP.Addr != "" && c.HTTP.EnvDomain != "" {
 		if c.Auth.SigningKey == "" {
 			errs = append(errs, errors.New("auth.signing_key is required when http.env_domain is set (same key as the control plane)"))
 		} else if _, err := (Auth{SigningKey: c.Auth.SigningKey}).SigningKeySeed(); err != nil {
@@ -344,6 +356,9 @@ func (c *Server) Validate() error {
 	}
 	if c.HTTP.Addr == "" {
 		errs = append(errs, errors.New("http.addr is required"))
+	}
+	if err := validateEnvironment(c.HTTP.EnvDomain, c.HTTP.EnvScheme, "http.env_scheme"); err != nil {
+		errs = append(errs, err)
 	}
 	if c.Database.MaxConns <= 0 {
 		errs = append(errs, errors.New("database.max_conns must be positive"))
@@ -393,6 +408,30 @@ func (c *Server) Validate() error {
 		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
 	}
 	return errors.Join(errs...)
+}
+
+func validateEnvironment(domain, scheme, schemeKey string) error {
+	if domain == "" {
+		return nil // 允许只提供平台入口、不启用实例代理。
+	}
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("%s must be http or https", schemeKey)
+	}
+	invalid := errors.New("http.env_domain must be a DNS name such as env.example.com (without scheme, port or leading dot)")
+	if len(domain) > 253 {
+		return invalid
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return invalid
+		}
+		for _, c := range label {
+			if c != '-' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+				return invalid
+			}
+		}
+	}
+	return nil
 }
 
 func splitList(s string) []string {

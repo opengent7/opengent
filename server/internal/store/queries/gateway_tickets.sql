@@ -9,8 +9,12 @@ VALUES ($1, $2, $3, $4, $5, $6, $7);
 DELETE FROM gateway_tickets WHERE tenant_id = $1 AND expires_at < sqlc.arg('before')::timestamptz;
 
 -- name: ConsumeGatewayTicket :one
--- Gateway 兑换票据（平台作用域，按全局唯一的哈希查询）：原子地标记为已使用，只有未使用且未过期的票据成功。
+-- Gateway 兑换票据：原子地标记为已使用，并绑定租户与实例，只有未使用且未过期的票据成功。
 UPDATE gateway_tickets
 SET used_at = sqlc.arg('now')::timestamptz
-WHERE token_hash = sqlc.arg('token_hash') AND used_at IS NULL AND expires_at > sqlc.arg('now')::timestamptz
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND instance_id = sqlc.arg('instance_id')
+  AND token_hash = sqlc.arg('token_hash')
+  AND used_at IS NULL
+  AND expires_at > sqlc.arg('now')::timestamptz
 RETURNING instance_id, user_id, session_id;
