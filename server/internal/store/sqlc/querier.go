@@ -15,6 +15,8 @@ type Querier interface {
 	AcquireBootstrapLock(ctx context.Context) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	ClearDefaultRuntimeVersion(ctx context.Context) error
+	// 一次性：取出即删除。
+	ConsumeOIDCLoginState(ctx context.Context, stateHash string) (OidcLoginState, error)
 	CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error)
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
@@ -26,10 +28,12 @@ type Querier interface {
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
 	// 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
 	CreateNotification(ctx context.Context, arg CreateNotificationParams) error
+	CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginStateParams) error
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteExpiredOIDCLoginStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
@@ -50,6 +54,7 @@ type Querier interface {
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
+	GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error)
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
@@ -95,6 +100,7 @@ type Querier interface {
 	UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatusParams) (Tenant, error)
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
+	UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantSSOProviderParams) (TenantSsoProvider, error)
 }
 
 var _ Querier = (*Queries)(nil)

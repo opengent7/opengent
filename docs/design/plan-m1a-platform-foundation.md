@@ -4,7 +4,7 @@
 > 最后核对：2026-10-11（基线提交 f40a16d）
 > 关联代码：server/、deploy/compose/、t3code/
 
-本文把需求文档（`prd-opengent.md` v1.18）§17.1 中的 M1a 阶段拆成可执行的任务。需求与验收口径以 PRD 为准，工程约定以 `AGENTS.md` 为准；接口与数据模型的初版设计见 `plan-api-and-data-model.md`，执行层设计见 `plan-execution-runtime.md`；M0 结论见 `research-t3code-poc.md`。
+本文把需求文档（`prd-opengent.md` v1.19）§17.1 中的 M1a 阶段拆成可执行的任务。需求与验收口径以 PRD 为准，工程约定以 `AGENTS.md` 为准；接口与数据模型的初版设计见 `plan-api-and-data-model.md`，执行层设计见 `plan-execution-runtime.md`；M0 结论见 `research-t3code-poc.md`。
 
 ## 〇、进度
 
@@ -14,20 +14,33 @@
 | T1 | 已完成 | 0dba609 | |
 | A1 | 已完成 | 见 git log | River 推迟到 B5（首次需要异步任务时接入）；`:action` 路径对外保留冒号，生成代码与运行时统一改写为 `/_actions/` |
 | A2 | 已完成 | 见 git log | 应用以 `opengent_app` 角色查询（超级用户会绕过 RLS）；审计日志靠撤销该角色的 UPDATE / DELETE 权限实现只追加 |
-| A3 | 已完成 | 见 git log | Access Token 用 Ed25519（D-014）；新增 `PUT /me/password`、`/me/sessions`；首次启动生成的初始密码仅在受控的首启输出中交付，首次登录强制修改且不得进入集中持久日志；顺带建立 `audit.Recorder` |
+| A3 | 已完成 | 见 git log | Access Token 用 Ed25519（D-014）；新增 `PUT /me/password`、`/me/sessions`；首次启动生成的初始密码写入 `bootstrap.initial_password_file`（0600，已存在则拒绝覆盖，与创建账号同事务，写入失败即回滚），日志只记路径，首次登录强制修改；运行模式 `mode` 默认 `production`，此时缺少 `auth.signing_key`、或既无预置密码又无密码文件时拒绝启动，只有 `development` 允许临时签名密钥并在日志中输出初始密码；顺带建立 `audit.Recorder` |
 | A4 | 已完成 | 见 git log | 认证、租户解析、审计三个中间件都从 openapi.yaml 读取规则（`security: []`、`X-OpenGent-Tenant` 头或 `{tenant}` 路径参数）；租户可用 ID 或 slug 指定；看不到的项目与跨租户一样返回 404；为验证授权提前提供了 `GET/PATCH /tenants/{tenant}`、`GET /projects`、`GET/PATCH /projects/{project}` |
 | A9 | 已完成 | 见 git log | 成功由 service 在业务事务内记录，失败由中间件补记；成功的写操作没有审计时记错误日志，集成测试据此失败；审计动作名即 operationId |
-| A5 | 进行中 | 见 git log | 已完成：`POST/GET /tenants`（同一事务内建租户、首个租户管理员、`default` 项目；邮箱未注册时新建账号并一次性返回初始密码，A7 / A8 就绪后可改为邀请邮件）、`:suspend` / `:resume`（同步返回 200）、`PUT /tenants/{tenant}/plan`、`GET /plans`；生效配额 = 套餐默认值叠加租户覆盖，缺失的键表示不限。**剩余**：停用时实例转 `Stopped`，依赖 B5 的实例生命周期 |
+| A5 | 进行中 | 见 git log | 已完成：`POST/GET /tenants`（同一事务内建租户、首个租户管理员、`default` 项目；邮箱未注册时新建账号并一次性返回初始密码，A7 / A8 就绪后可改为邀请邮件）、`:suspend` / `:resume`（同步返回 200，属于 PRD §15.1 登记的同步例外）、`PUT /tenants/{tenant}/plan`、`GET /plans`；生效配额 = 套餐默认值叠加租户覆盖，缺失的键表示不限。**剩余**：停用时实例转 `Stopped`，依赖 B5 的实例生命周期 |
 | B1 | 已完成 | 见 git log | 交付库而非可执行程序（D-015）：`proto/tunnel/v1`、`internal/pki`（内部 CA）、`internal/tunnel`（Hub、Agent、注册服务）；注册令牌的数据库实现在 B2，Hub 在 Gateway 中的部署在 C1。验收：Hub 重启后节点按退避自动重连（测试中约 1 秒），默认退避上限 30 秒，保证 2 分钟内恢复 |
 | A7 | 进行中 | 见 git log | 已完成：项目创建（受套餐 `max_projects` 限制）/ 删除 / 归档 / 恢复、项目成员与项目管理员、租户成员目录、角色与停用（保留至少一个有效租户管理员）、邀请（已确认口径：已注册邮箱在邀请时直接加入，未注册邮箱获得 7 天一次性链接，接受时设置姓名与密码）。**剩余**：邀请邮件发送（A8）；归档 / 移出成员 / 删除项目时的实例处理（B5） |
 | B7 | 已完成 | 见 git log | `agent_definitions`（内置 Claude Code、Codex、OpenCode、Cursor CLI）、`agent_versions`（discovered → verified → published(stable/beta) → deprecated → blocked，P0 手动标记验证）、`runtime_versions`（镜像必须固定 digest，唯一默认版本，默认版本不能弃用 / 拉黑）；读取对所有登录用户开放，写操作仅超级管理员。`CatalogService.DefaultRuntime` 供 B5 创建实例时使用，"实例记录实际版本"随 B5 的实例表落地；制品拉取（`:fetch`）与租户通道指针在 M1b |
 | A8 | 已完成 | 见 git log | 站内通知（`/me/notifications`、标记已读）+ SMTP 邮件（本地用 Mailpit），文案用 go-i18n（`internal/i18n`，zh-CN / en-US，测试检查两种语言键一致、每个错误码都有文案），错误 message 同时按 `Accept-Language` 本地化。邀请邮件在事务提交后同步发送，令牌只在内存中出现（D-016）；邀请响应带 `email_sent`。已注册用户被加入租户时收到邮件与站内通知 |
+| A6 | 已完成 | 见 git log | 租户级 OIDC：`GET/PUT /tenants/{tenant}/sso`、`:test`，Client Secret 信封加密（`internal/secret`，主密钥 `secrets.master_key`，D-018）只写不读；`/auth/oidc/{tenant_slug}/authorize`（授权码 + PKCE S256、一次性 state / nonce、`return_to` 只接受站内路径）与 `/callback`（只信任 `email_verified`，组声明按映射顺序取角色、否则 `default_role`、否则拒绝；按邮箱关联或新建用户，每次登录同步角色但保留最后一个租户管理员）。用 Dex（mockCallback）跑通端到端登录与失败路径。桌面端 / 命令行的 SSO（回环地址或设备码）在 M3 客户端改造时提供 |
 
 ## 一、目标与完成标准
 
 **目标**：认证、租户、项目、Docker 实例端到端跑通。
 
 **完成标准**（PRD §17.1）：在 Docker Compose 环境中跑通"超级管理员建租户 → 租户管理员建项目、接入 Docker 机器、邀请成员 → 成员创建实例并通过 T3 Web 对话"。该流程以脚本形式固化为 `make e2e-m1a`，在 CI 中可重复执行。
+
+**负向验收（安全矩阵）**：正向流程之外，`make e2e-m1a` 与集成测试还必须证明以下请求被拒绝，任何一项不通过都不算 M1a 完成：
+
+| 场景 | 期望结果 |
+| --- | --- |
+| 跨租户读写项目、成员、实例、机器（含用 ID 猜测） | `404`，不泄露资源是否存在 |
+| 同租户非项目成员访问项目资源；项目成员执行管理操作 | 不可见的资源 `404`，可见但无权限 `403` |
+| 租户管理员 / 超级管理员对他人实例调用 `:connect`、经 Gateway 访问他人实例 | 拒绝（成员私有，Break-glass 为 P1） |
+| Gateway 转发到实例的请求 | 已剥离 `X-OpenGent-Authorization`、`og_ticket`、`og_gw`；`og_ticket` 重放、跨实例使用被拒绝；状态变更请求仅凭 Cookie 被拒绝 |
+| 所有写操作与敏感读操作 | 成功与失败都有审计记录；`audit_logs` 无法被应用角色修改或删除 |
+| 日志、错误响应、审计参数 | 不出现密码、令牌、配对凭据、邀请令牌、初始密码（生产模式） |
+| 生产模式缺少签名密钥或初始密码交付方式 | 拒绝启动 |
 
 **前置**：M0 已完成（`research-t3code-poc.md`）。
 
@@ -87,14 +100,14 @@ M1a 完成标准中的端到端流程，用到了 PRD 排在后续阶段的能�
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
 | C1 | 平台入口：`/api/v1` 反向代理到控制面、静态资源占位、Tunnel Hub 接入 | 经 Gateway 调用平台 API 正常 | A1、B1 |
-| C2 | 实例代理：`{instanceId}.{env_domain}` 路由、经隧道 OpenStream 到实例转发端口、WebSocket 透传、剥离平台凭据头、CORS（含桌面端自定义协议来源） | T3 Web 经 Gateway 完成配对与对话 | C1、B4 |
+| C2 | 实例代理：`{instanceId}.{env_domain}` 路由、经隧道 OpenStream 到实例转发端口、WebSocket 透传、转发前剥离 `X-OpenGent-Authorization`、`og_ticket`、`og_gw`、CORS（含桌面端自定义协议来源） | T3 Web 经 Gateway 完成配对与对话，Runtime 看不到平台凭据 | C1、B4 |
 | C3 | 两层鉴权：`X-OpenGent-Authorization`、`og_ticket`（60 秒一次性）、`og_gw`（host-only、绑定实例）、平台 Cookie `__Host-` 前缀；`:connect` 与 `gateway-tickets` 接口 | 跨实例访问返回 403 / 404；状态变更请求仅凭 Cookie 被拒绝 | C2、A4、B4 |
 
 ### E：部署与测试
 
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
-| E1 | Compose 部署：server、gateway、postgres、mailpit；同机 Docker 目标（本机安装 Node Agent）；首次启动以受控的一次性方式交付超级管理员初始密码，首次登录强制改密且不进入集中持久日志 | `make dev` 后 10 分钟内可创建第一个可对话实例 | A–C |
+| E1 | Compose 部署：server、gateway、postgres、mailpit；同机 Docker 目标（本机安装 Node Agent）；首次启动把超级管理员初始密码写入 0600 文件（Compose 中挂载到数据卷），首次登录强制改密；`.env.example` 给出 `OPENGENT_AUTH__SIGNING_KEY` 的生成方法 | `make dev` 后 10 分钟内可创建第一个可对话实例 | A–C |
 | E2 | `ogctl` 命令行与 `make e2e-m1a`：按完成标准脚本化执行端到端流程 | CI 中端到端流程通过 | E1 |
 | E3 | 运行时文档：`docs/runtime/ops-local-dev.md`、`ops-deploy-compose.md`，以及 `spec-instance-state-machine.md`、`spec-api-errors.md` | 按文档可从零搭起本地环境 | E1 |
 

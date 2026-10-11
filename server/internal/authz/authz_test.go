@@ -45,6 +45,7 @@ func TestCanTenantMatrix(t *testing.T) {
 		ProjectListAll:     {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		ProjectCreate:      {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		MemberList:         {"super_admin": allow, "tenant_admin": allow, "member": allow, "auditor": allow, "outsider": notFound},
+		SSOManage:          {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		MemberManage:       {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		TenantChangeStatus: {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
 		TenantSetPlan:      {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},

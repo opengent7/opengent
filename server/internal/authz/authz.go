@@ -55,6 +55,8 @@ const (
 	MemberList TenantAction = "member.list"
 	// MemberManage 包括邀请、修改角色、停用成员与管理邀请。
 	MemberManage TenantAction = "member.manage"
+	// SSOManage 是查看与修改租户 OIDC 配置。
+	SSOManage TenantAction = "sso.manage"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -70,6 +72,7 @@ var tenantRules = map[TenantAction]map[string]bool{
 	ProjectCreate:  {TenantAdmin: true},
 	MemberList:     {TenantAdmin: true, Member: true, Auditor: true},
 	MemberManage:   {TenantAdmin: true},
+	SSOManage:      {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。

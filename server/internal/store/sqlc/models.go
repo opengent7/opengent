@@ -91,6 +91,16 @@ type Notification struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type OidcLoginState struct {
+	StateHash    string
+	TenantID     string
+	CodeVerifier string
+	Nonce        string
+	ReturnTo     string
+	ExpiresAt    pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+}
+
 type Plan struct {
 	ID            string
 	Key           string
@@ -178,6 +188,21 @@ type TenantInvitation struct {
 	RevokedAt  pgtype.Timestamptz
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type TenantSsoProvider struct {
+	ID                string
+	TenantID          string
+	Issuer            string
+	ClientID          string
+	ClientSecretEnc   []byte
+	ClientSecretLast4 string
+	GroupsClaim       string
+	RoleMappings      []byte
+	DefaultRole       pgtype.Text
+	Enabled           bool
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type User struct {

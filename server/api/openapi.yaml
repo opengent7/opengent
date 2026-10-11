@@ -1971,6 +1971,202 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /tenants/{tenant}/sso:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    get:
+      operationId: getTenantSSO
+      tags: [tenants]
+      summary: 租户 OIDC 配置
+      description: 租户管理员。Client Secret 只返回末 4 位。未配置时返回 404。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SSOConfig"
+              example:
+                issuer: https://login.acme.com
+                client_id: opengent
+                client_secret_last4: "9f3a"
+                groups_claim: groups
+                role_mappings:
+                  - group: opengent-admins
+                    role: tenant_admin
+                  - group: engineering
+                    role: member
+                default_role: ""
+                enabled: true
+                callback_url: https://opengent.example.com/api/v1/auth/oidc/acme/callback
+                login_url: https://opengent.example.com/api/v1/auth/oidc/acme/authorize
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putTenantSSO
+      tags: [tenants]
+      summary: 保存租户 OIDC 配置
+      description: |
+        租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
+        组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SSOConfigInput"
+            example:
+              issuer: https://login.acme.com
+              client_id: opengent
+              client_secret: s3cr3t-value-9f3a
+              role_mappings:
+                - group: opengent-admins
+                  role: tenant_admin
+              default_role: member
+              enabled: true
+      responses:
+        "200":
+          description: 保存后的配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SSOConfig"
+              example:
+                issuer: https://login.acme.com
+                client_id: opengent
+                client_secret_last4: "9f3a"
+                groups_claim: groups
+                role_mappings:
+                  - group: opengent-admins
+                    role: tenant_admin
+                  - group: engineering
+                    role: member
+                default_role: ""
+                enabled: true
+                callback_url: https://opengent.example.com/api/v1/auth/oidc/acme/callback
+                login_url: https://opengent.example.com/api/v1/auth/oidc/acme/authorize
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}/sso:test:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    post:
+      operationId: testTenantSSO
+      tags: [tenants]
+      summary: 测试租户 OIDC
+      description: 租户管理员。检查已保存的 Issuer 能否完成 OIDC 发现；失败原因放在响应中，不作为接口错误。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SSOTestResult"
+              example:
+                ok: true
+                authorization_endpoint: https://login.acme.com/authorize
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /auth/oidc/{tenant_slug}/authorize:
+    parameters:
+      - name: tenant_slug
+        in: path
+        required: true
+        schema:
+          type: string
+          example: acme
+    get:
+      operationId: oidcAuthorize
+      tags: [auth]
+      summary: 发起 SSO 登录
+      description: |
+        公开接口，供浏览器直接访问。跳转到租户身份提供方（授权码 + PKCE S256）。
+        失败时跳转到 `{public_url}/login?sso_error=<原因>`（not_configured、idp_unavailable、rate_limited 等）。
+      security: []
+      parameters:
+        - name: return_to
+          in: query
+          required: false
+          description: 登录完成后返回的站内相对路径；非站内路径一律改为 `/`
+          schema:
+            type: string
+      responses:
+        "302":
+          description: 跳转
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+            Set-Cookie:
+              description: 登录成功时下发 `__Host-og_refresh`
+              schema:
+                type: string
+
+  /auth/oidc/{tenant_slug}/callback:
+    parameters:
+      - name: tenant_slug
+        in: path
+        required: true
+        schema:
+          type: string
+          example: acme
+    get:
+      operationId: oidcCallback
+      tags: [auth]
+      summary: SSO 回调
+      description: |
+        公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
+        失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "302":
+          description: 跳转
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+            Set-Cookie:
+              description: 登录成功时下发 `__Host-og_refresh`
+              schema:
+                type: string
+
 components:
   securitySchemes:
     bearerAuth:
@@ -2823,3 +3019,80 @@ components:
         unread_count:
           type: integer
           format: int64
+
+    RoleMapping:
+      type: object
+      required: [group, role]
+      properties:
+        group:
+          type: string
+        role:
+          type: string
+          enum: [tenant_admin, member, auditor]
+
+    SSOConfig:
+      type: object
+      required: [issuer, client_id, client_secret_last4, groups_claim, role_mappings, default_role, enabled, callback_url, login_url]
+      properties:
+        issuer:
+          type: string
+        client_id:
+          type: string
+        client_secret_last4:
+          type: string
+        groups_claim:
+          type: string
+        role_mappings:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoleMapping"
+        default_role:
+          type: string
+          description: 为空表示没有映射匹配时拒绝登录
+        enabled:
+          type: boolean
+        callback_url:
+          type: string
+          description: 需要在身份提供方登记的回调地址
+        login_url:
+          type: string
+          description: 本租户成员的 SSO 登录入口
+
+    SSOConfigInput:
+      type: object
+      required: [issuer, client_id, role_mappings, enabled]
+      properties:
+        issuer:
+          type: string
+          maxLength: 512
+        client_id:
+          type: string
+          maxLength: 256
+        client_secret:
+          type: string
+          maxLength: 1024
+        groups_claim:
+          type: string
+          maxLength: 64
+          default: groups
+        role_mappings:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/RoleMapping"
+        default_role:
+          type: string
+          enum: ["", tenant_admin, member, auditor]
+        enabled:
+          type: boolean
+
+    SSOTestResult:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+        authorization_endpoint:
+          type: string
+        error:
+          type: string

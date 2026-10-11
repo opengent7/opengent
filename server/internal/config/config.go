@@ -18,16 +18,33 @@ import (
 	"github.com/knadh/koanf/providers/env/v2"
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
+
+	"github.com/opengent7/opengent/server/internal/secret"
+)
+
+// 运行模式。production 下拒绝只适合本地开发的降级行为（临时签名密钥、日志输出初始密码）。
+const (
+	ModeProduction  = "production"
+	ModeDevelopment = "development"
 )
 
 // Server 是控制面（server 组件）的配置。
 type Server struct {
+	// Mode 是运行模式，默认 production；本地开发显式设置 OPENGENT_MODE=development。
+	Mode      string    `koanf:"mode"`
 	HTTP      HTTP      `koanf:"http"`
 	Database  Database  `koanf:"database"`
 	Log       Log       `koanf:"log"`
 	Auth      Auth      `koanf:"auth"`
 	Bootstrap Bootstrap `koanf:"bootstrap"`
 	Mail      Mail      `koanf:"mail"`
+	Secrets   Secrets   `koanf:"secrets"`
+}
+
+// Secrets 是密钥加密配置。MasterKey 是 32 字节主密钥（标准 Base64），用于信封加密（internal/secret）；
+// 为空时保存密钥类配置（如租户 SSO 的 Client Secret）的接口返回 UNAVAILABLE。主密钥丢失后已保存的密钥无法解密。
+type Secrets struct {
+	MasterKey string `koanf:"master_key"`
 }
 
 // Mail 是邮件配置（需求文档 §6.8.3；本地开发用 Mailpit）。SMTPAddr 为空表示不发送邮件。
@@ -53,8 +70,8 @@ type HTTP struct {
 
 // Auth 是认证配置（需求文档 §6.2）。
 type Auth struct {
-	// SigningKey 是 Access Token 的 Ed25519 私钥种子（32 字节，标准 Base64）。为空时启动时临时生成，
-	// 重启后已签发的令牌全部失效，且多副本之间无法互认，只适合本地开发。
+	// SigningKey 是 Access Token 的 Ed25519 私钥种子（32 字节，标准 Base64）。production 模式必填；
+	// development 模式为空时启动时临时生成，重启后已签发的令牌全部失效，且多副本之间无法互认。
 	SigningKey        string        `koanf:"signing_key"`
 	AccessTokenTTL    time.Duration `koanf:"access_token_ttl"`
 	RefreshTokenTTL   time.Duration `koanf:"refresh_token_ttl"`
@@ -81,13 +98,18 @@ func (a Auth) SigningKeySeed() ([]byte, error) {
 	return seed, nil
 }
 
-// Bootstrap 是首次启动时创建超级管理员的配置。AdminPassword 为空时生成随机初始密码并输出到日志，
-// 首次登录后必须修改。
+// Bootstrap 是首次启动时创建超级管理员的配置。AdminPassword 为空时生成随机初始密码，首次登录后必须修改：
+// 配置了 InitialPasswordFile 时写入该文件（权限 0600，文件已存在则拒绝覆盖）；否则只有 development
+// 模式会输出到日志。production 模式必须二选一，避免初始密码进入集中持久日志。
 type Bootstrap struct {
-	AdminEmail    string `koanf:"admin_email"`
-	AdminName     string `koanf:"admin_name"`
-	AdminPassword string `koanf:"admin_password"`
+	AdminEmail          string `koanf:"admin_email"`
+	AdminName           string `koanf:"admin_name"`
+	AdminPassword       string `koanf:"admin_password"`
+	InitialPasswordFile string `koanf:"initial_password_file"`
 }
+
+// IsDevelopment 报告是否运行在 development 模式。
+func (c *Server) IsDevelopment() bool { return c.Mode == ModeDevelopment }
 
 // Database 是 PostgreSQL 配置。
 type Database struct {
@@ -126,6 +148,7 @@ var serverDefaults = map[string]any{
 	"mail.timeout":              "15s",
 	"bootstrap.admin_email":     "admin@opengent.local",
 	"bootstrap.admin_name":      "Super Admin",
+	"mode":                      ModeProduction,
 }
 
 // LoadServer 读取控制面配置。configFile 为空时只使用环境变量与默认值。
@@ -178,6 +201,9 @@ func (c *Server) Validate() error {
 			}
 		}
 	}
+	if _, err := secret.ParseMasterKey(c.Secrets.MasterKey); err != nil {
+		errs = append(errs, err)
+	}
 	if _, err := c.Auth.SigningKeySeed(); err != nil {
 		errs = append(errs, err)
 	}
@@ -193,6 +219,18 @@ func (c *Server) Validate() error {
 	}
 	if !strings.Contains(c.Bootstrap.AdminEmail, "@") {
 		errs = append(errs, errors.New("bootstrap.admin_email must be an email address"))
+	}
+	switch c.Mode {
+	case ModeDevelopment:
+	case ModeProduction:
+		if c.Auth.SigningKey == "" {
+			errs = append(errs, errors.New("auth.signing_key is required in production mode (OPENGENT_AUTH__SIGNING_KEY)"))
+		}
+		if c.Bootstrap.AdminPassword == "" && c.Bootstrap.InitialPasswordFile == "" {
+			errs = append(errs, errors.New("bootstrap.admin_password or bootstrap.initial_password_file is required in production mode"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
 	}
 	return errors.Join(errs...)
 }

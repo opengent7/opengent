@@ -122,25 +122,34 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 		return nil, s.loginFailed(ctx, user.ID, email, "disabled", errAccountDisabled)
 	}
 
+	return s.StartSession(ctx, user, in.Device, actionLogin, nil)
+}
+
+// StartSession 为已通过认证的用户开始一次登录：清除失败计数、写入登录会话并签发令牌，审计动作为 action。
+// 密码登录与 SSO 登录共用。
+func (s *AuthService) StartSession(ctx context.Context, user sqlc.User, device, action string, params map[string]any) (*Tokens, error) {
 	var tokens *Tokens
-	err = s.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		if err := q.RecordLoginSuccess(ctx, sqlc.RecordLoginSuccessParams{ID: user.ID, Now: ts(now)}); err != nil {
+	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+		if err := q.RecordLoginSuccess(ctx, sqlc.RecordLoginSuccessParams{ID: user.ID, Now: ts(s.clock.Now())}); err != nil {
 			return err
 		}
 		id := ids.New(ids.Session)
-		t, err := s.createSession(ctx, q, user, id, id, "", in.Device)
+		t, err := s.createSession(ctx, q, user, id, id, "", device)
 		if err != nil {
 			return err
 		}
 		tokens = t
+		p := map[string]any{"session_id": id}
+		for k, v := range params {
+			p[k] = v
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorType: audit.ActorUser, ActorID: user.ID,
-			Action: actionLogin, ResourceType: "user", ResourceID: user.ID,
-			Params: map[string]any{"session_id": id},
+			Action: action, ResourceType: "user", ResourceID: user.ID, Params: p,
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("login %s: %w", user.ID, err)
+		return nil, fmt.Errorf("start session for %s: %w", user.ID, err)
 	}
 	return tokens, nil
 }
@@ -448,6 +457,9 @@ type BootstrapInput struct {
 	Email    string
 	Name     string
 	Password string
+	// DeliverPassword 在事务提交前交付生成的初始密码（如写入 0600 文件）；返回错误时回滚，
+	// 避免出现无人知道密码的超级管理员。为 nil 时由调用方通过 BootstrapResult 自行处理。
+	DeliverPassword func(password string) error
 }
 
 // BootstrapResult 是首次启动的结果。GeneratedPassword 只在本次生成了初始密码时非空。
@@ -491,13 +503,23 @@ func (s *AuthService) EnsureSuperAdmin(ctx context.Context, in BootstrapInput) (
 			return fmt.Errorf("create super admin: %w", err)
 		}
 		res = BootstrapResult{Created: true, UserID: user.ID}
-		if generated {
-			res.GeneratedPassword = password
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "bootstrapSuperAdmin", ResourceType: "user", ResourceID: user.ID,
 			Params: map[string]any{"email": user.Email},
-		})
+		}); err != nil {
+			return err
+		}
+		if !generated {
+			return nil
+		}
+		if in.DeliverPassword != nil {
+			if err := in.DeliverPassword(password); err != nil {
+				return fmt.Errorf("deliver initial password: %w", err)
+			}
+			return nil
+		}
+		res.GeneratedPassword = password
+		return nil
 	})
 	if err != nil {
 		return BootstrapResult{}, fmt.Errorf("ensure super admin: %w", err)

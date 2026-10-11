@@ -5,7 +5,6 @@
 package test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -37,9 +36,11 @@ var fastArgon = auth.Argon2Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen:
 
 var (
 	db *store.Store
-	// bootstrapLog 是首次组装处理链时的日志输出，用于验证初始密码。
+	// bootstrapLog 是首次组装处理链时的日志输出，用于验证初始密码不进入日志。
 	bootstrapLog bytes.Buffer
-	discard      = slog.New(slog.NewTextHandler(io.Discard, nil))
+	// initialPasswordFile 是首次启动写入超级管理员初始密码的文件。
+	initialPasswordFile string
+	discard             = slog.New(slog.NewTextHandler(io.Discard, nil))
 )
 
 func TestMain(m *testing.M) {
@@ -54,6 +55,13 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer terminate()
+	dir, err := os.MkdirTemp("", "opengent-bootstrap-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	initialPasswordFile = dir + "/initial-admin-password"
 	if err := store.Migrate(ctx, url, discard); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -63,7 +71,7 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer db.Close()
-	// 首次组装：没有超级管理员，应生成初始密码并写入日志。
+	// 首次组装：没有超级管理员，应生成初始密码并写入文件（不进入日志）。
 	if _, err := app.NewServerHandler(ctx, testConfig(), db, fastArgon, slog.New(slog.NewJSONHandler(&bootstrapLog, nil))); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -80,7 +88,9 @@ func testConfig() *config.Server {
 			// 固定签名密钥，使多个处理链实例签发的令牌互认。
 			SigningKey: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
 		},
-		Bootstrap: config.Bootstrap{AdminEmail: "admin@opengent.test", AdminName: "Admin"},
+		Bootstrap: config.Bootstrap{
+			AdminEmail: "admin@opengent.test", AdminName: "Admin", InitialPasswordFile: initialPasswordFile,
+		},
 	}
 }
 
@@ -263,17 +273,22 @@ func auditCount(t *testing.T, action, resourceID, result string) int {
 
 func initialPassword(t *testing.T) string {
 	t.Helper()
-	sc := bufio.NewScanner(bytes.NewReader(bootstrapLog.Bytes()))
-	for sc.Scan() {
-		var rec map[string]any
-		if json.Unmarshal(sc.Bytes(), &rec) == nil && rec["msg"] == "super admin created" {
-			if p, _ := rec["initial_password"].(string); p != "" {
-				return p
-			}
-		}
+	info, err := os.Stat(initialPasswordFile)
+	if err != nil {
+		t.Fatalf("initial password file: %v", err)
 	}
-	t.Fatalf("initial password not found in bootstrap log: %s", bootstrapLog.String())
-	return ""
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("initial password file mode = %o, want 600", perm)
+	}
+	raw, err := os.ReadFile(initialPasswordFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := strings.TrimSpace(string(raw))
+	if p == "" || strings.Contains(bootstrapLog.String(), p) {
+		t.Fatalf("initial password must be delivered only via file; log: %s", bootstrapLog.String())
+	}
+	return p
 }
 
 func TestBootstrapSuperAdminAndForcedPasswordChange(t *testing.T) {

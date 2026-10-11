@@ -143,7 +143,7 @@
 | CRUD | `/service-accounts` | 服务账号（租户管理员，P1） |
 | POST | `/service-accounts/{id}/keys` | 生成新 Key（只返回一次） |
 | DELETE | `/service-accounts/{id}/keys/{key}` | 吊销 Key |
-| POST/PATCH/DELETE | `/secrets` | 密钥创建、轮换、吊销（`scope` 取 `tenant`、`project` 或 `user`）；读取仅返回元数据与 `last4`，不返回明文或密文 |
+| POST/PATCH/DELETE | `/secrets` | 仅支持创建、轮换、撤销（`scope` 取 `tenant`、`project` 或 `user`）；读取接口仅返回元数据与 `last4`，不返回明文或密文 |
 | CRUD | `/model-providers` | 模型供应商 |
 | CRUD | `/skills` | Skill（`scope` 取 `tenant` 或 `project`）；`POST /skills/{id}/versions` 上传新版本 |
 | CRUD | `/mcp-servers` | MCP Server（`scope` 同上） |
@@ -169,6 +169,8 @@
 | OPTIONS | `{instanceId}.env.{domain}/*` | Gateway 处理 CORS 预检 |
 | ANY | `{instanceId}.env.{domain}/mcp` | 默认拒绝（P2 策略开启） |
 | ANY | `{port}-{instanceId}.preview.{domain}/*`（P2） | 端口预览 |
+
+实例请求到达 Runtime 前，Gateway 必须移除 `X-OpenGent-Authorization`、`og_ticket` 与 `og_gw`，只向 Runtime 透传实例自身所需的 `Authorization` 等请求信息；平台凭据不得进入实例日志或应用层。
 
 ## 3. 隧道与内部协议（原 PRD §15.4）
 

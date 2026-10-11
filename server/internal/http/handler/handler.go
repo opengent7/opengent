@@ -91,6 +91,15 @@ type NotificationService interface {
 	MarkAllRead(ctx context.Context, id auth.Identity) error
 }
 
+// SSOService 是租户 OIDC 接口依赖的用例。
+type SSOService interface {
+	Get(ctx context.Context) (*service.SSOConfig, error)
+	Put(ctx context.Context, in service.SSOConfigInput) (*service.SSOConfig, error)
+	Test(ctx context.Context) (*service.SSOTestResult, error)
+	Authorize(ctx context.Context, slug, returnTo string) (string, error)
+	Callback(ctx context.Context, slug, code, state, idpError string) (*service.CallbackResult, error)
+}
+
 // API 是平台 API 的实现。
 type API struct {
 	DB       Pinger
@@ -102,6 +111,9 @@ type API struct {
 	Catalog  CatalogService
 	// Notifications 是站内通知。
 	Notifications NotificationService
+	SSO           SSOService
+	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。
+	PublicURL string
 	// Clock 用于计算令牌剩余有效期。
 	Clock interface{ Now() time.Time }
 }

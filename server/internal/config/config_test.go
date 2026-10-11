@@ -6,6 +6,7 @@ import (
 )
 
 func TestLoadServerFromEnv(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
 	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
 	t.Setenv("OPENGENT_HTTP__ADDR", ":9999")
 	t.Setenv("OPENGENT_LOG__LEVEL", "debug")
@@ -29,6 +30,7 @@ func TestLoadServerRequiresDatabaseURL(t *testing.T) {
 }
 
 func TestLoadServerAuthSettings(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
 	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
 	t.Setenv("OPENGENT_HTTP__TRUSTED_PROXIES", "10.0.0.0/8, 192.168.1.10")
 	t.Setenv("OPENGENT_AUTH__SIGNING_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
@@ -55,10 +57,54 @@ func TestLoadServerRejectsInvalidAuthSettings(t *testing.T) {
 	}
 	for key, value := range cases {
 		t.Run(key, func(t *testing.T) {
+			t.Setenv("OPENGENT_MODE", "development")
 			t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
 			t.Setenv(key, value)
 			if _, err := LoadServer(""); err == nil {
 				t.Fatalf("%s=%s must be rejected", key, value)
+			}
+		})
+	}
+}
+
+func TestLoadServerProductionMode(t *testing.T) {
+	const key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+	cases := []struct {
+		name    string
+		env     map[string]string
+		wantErr bool
+	}{
+		{"default mode is production and requires signing key", map[string]string{
+			"OPENGENT_BOOTSTRAP__INITIAL_PASSWORD_FILE": "/tmp/pw",
+		}, true},
+		{"production requires a way to deliver the initial password", map[string]string{
+			"OPENGENT_AUTH__SIGNING_KEY": key,
+		}, true},
+		{"production with password file", map[string]string{
+			"OPENGENT_AUTH__SIGNING_KEY": key, "OPENGENT_BOOTSTRAP__INITIAL_PASSWORD_FILE": "/tmp/pw",
+		}, false},
+		{"production with fixed admin password", map[string]string{
+			"OPENGENT_AUTH__SIGNING_KEY": key, "OPENGENT_BOOTSTRAP__ADMIN_PASSWORD": "a-strong-password",
+		}, false},
+		{"development allows ephemeral key and logged password", map[string]string{
+			"OPENGENT_MODE": "development",
+		}, false},
+		{"unknown mode", map[string]string{
+			"OPENGENT_MODE": "staging", "OPENGENT_AUTH__SIGNING_KEY": key, "OPENGENT_BOOTSTRAP__INITIAL_PASSWORD_FILE": "/tmp/pw",
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := LoadServer("")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if err == nil && tc.env["OPENGENT_MODE"] == "" && cfg.Mode != ModeProduction {
+				t.Fatalf("default mode = %q", cfg.Mode)
 			}
 		})
 	}
