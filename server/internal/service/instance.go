@@ -43,9 +43,10 @@ type PairingIssuer interface {
 // ConnectOptions 是 :connect 与 Gateway 票据所需的配置（任务 C3）。
 type ConnectOptions struct {
 	Pairing PairingIssuer
-	// EnvDomain 与 EnvScheme 组成实例地址 {scheme}://{instanceId}.{env_domain}。
+	// EnvDomain、EnvScheme 与 EnvPort 组成实例地址 {scheme}://{instanceId}.{env_domain}[:port]。
 	EnvDomain string
 	EnvScheme string
+	EnvPort   int
 }
 
 // NewInstanceService 创建 InstanceService。

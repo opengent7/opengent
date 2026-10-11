@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -113,7 +114,11 @@ func connectStateErr(inst sqlc.AgentInstance) error {
 }
 
 func (s *InstanceService) environmentURL(instanceID string) string {
-	return s.conn.EnvScheme + "://" + instanceID + "." + s.conn.EnvDomain
+	host := instanceID + "." + s.conn.EnvDomain
+	if s.conn.EnvPort != 0 {
+		host += ":" + strconv.Itoa(s.conn.EnvPort)
+	}
+	return s.conn.EnvScheme + "://" + host
 }
 
 // IssueGatewayTicket 为实例所有者签发 WebSocket 升级用的一次性票据（60 秒，只能使用一次，绑定实例与当前登录会话）。

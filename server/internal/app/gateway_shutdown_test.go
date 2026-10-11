@@ -48,6 +48,7 @@ func TestServeHTTPWaitsForActiveRequestBeforeStopping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(stop)
 	addr := waitGatewayListener(t, addrCh)
 
 	requestDone := make(chan error, 1)

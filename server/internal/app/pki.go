@@ -11,12 +11,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
 // loadCA 加载平台内部 CA。未配置文件时返回 nil（节点接入未启用）；文件不存在时，
-// development 模式生成新的 CA 并写入（私钥 0600），production 模式报错，避免每次启动换 CA 导致所有节点证书失效。
+// development 模式或显式开启 tunnel.ca_generate 时生成新的 CA 并写入（私钥 0600），否则报错，
+// 避免误用新 CA 导致所有节点证书失效。
 func loadCA(cfg *config.Server, logger *slog.Logger) (*pki.CA, error) {
-	return loadCAFiles(cfg.Tunnel, cfg.IsDevelopment(), logger)
+	return loadCAFiles(cfg.Tunnel, cfg.IsDevelopment() || cfg.Tunnel.CAGenerate, logger)
 }
 
 // loadCAFiles 加载 CA 文件；allowGenerate 为 true 时文件不存在则生成（只有控制面在 development 模式下生成，
@@ -64,7 +66,8 @@ func loadCAFiles(t config.Tunnel, allowGenerate bool, logger *slog.Logger) (*pki
 			return nil, fmt.Errorf("install %s: %w", t.CAKeyFile, err)
 		}
 		keyInstalled = true
-		logger.Warn("generated a new platform CA (development mode)", "cert", t.CACertFile)
+		logger.Warn("generated a new platform CA", "cert", t.CACertFile,
+			"fingerprint", tunnelFingerprint(ca))
 		return ca, nil
 	default:
 		return nil, fmt.Errorf("load platform CA (%s, %s): %w", t.CACertFile, t.CAKeyFile, errors.Join(certErr, keyErr))
@@ -99,3 +102,5 @@ func writeTempFile(path string, content []byte, mode fs.FileMode) (string, error
 	}
 	return tmp, nil
 }
+
+func tunnelFingerprint(ca *pki.CA) string { return tunnel.CertificateFingerprint(ca.Certificate()) }

@@ -220,7 +220,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		PublicURL: cfg.HTTP.PublicURL,
 		Targets:   service.NewTargetService(db, rec, clk, install),
 		Instances: service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
-			Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme,
+			Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
 		}),
 
 		ModelProviders: providers,

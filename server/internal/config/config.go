@@ -76,9 +76,12 @@ type Tunnel struct {
 	// CACertFile / CAKeyFile 是平台内部 CA。development 模式下文件不存在时自动生成；production 模式必须预先提供。
 	// ControlListenAddr 是 Gateway 中 NodeControlService（gRPC over mTLS，只接受平台组件证书）的监听地址；
 	// ControlAddr 是控制面访问它的 host:port（D-021）。控制面未配置 ControlAddr 时无法向节点下发实例操作。
-	ControlListenAddr    string        `koanf:"control_listen_addr"`
-	ControlAddr          string        `koanf:"control_addr"`
-	CACertFile           string        `koanf:"ca_cert_file"`
+	ControlListenAddr string `koanf:"control_listen_addr"`
+	ControlAddr       string `koanf:"control_addr"`
+	CACertFile        string `koanf:"ca_cert_file"`
+	// CAGenerate 允许控制面在 CA 文件不存在时生成（单机 Compose 部署：CA 保存在数据卷中）。多副本或已有节点的部署
+	// 应预先提供 CA 文件并关闭本项。
+	CAGenerate           bool          `koanf:"ca_generate"`
 	CAKeyFile            string        `koanf:"ca_key_file"`
 	NodeCertTTL          time.Duration `koanf:"node_cert_ttl"`
 	RegistrationTokenTTL time.Duration `koanf:"registration_token_ttl"`
@@ -113,6 +116,8 @@ type HTTP struct {
 	// （与 Gateway 的 http.env_domain 一致，需求文档 §7.7）。
 	EnvDomain string `koanf:"env_domain"`
 	EnvScheme string `koanf:"env_scheme"`
+	// EnvPort 是实例地址中的端口；0 表示协议默认端口（本地部署 Gateway 监听 8080 时设置）。
+	EnvPort int `koanf:"env_port"`
 }
 
 // Auth 是认证配置（需求文档 §6.2）。
@@ -356,6 +361,9 @@ func (c *Server) Validate() error {
 	}
 	if c.HTTP.Addr == "" {
 		errs = append(errs, errors.New("http.addr is required"))
+	}
+	if c.HTTP.EnvPort < 0 || c.HTTP.EnvPort > 65535 {
+		errs = append(errs, errors.New("http.env_port must be between 0 and 65535"))
 	}
 	if err := validateEnvironment(c.HTTP.EnvDomain, c.HTTP.EnvScheme, "http.env_scheme"); err != nil {
 		errs = append(errs, err)

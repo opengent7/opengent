@@ -7,14 +7,28 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: dev down build gen migrate test test-int e2e sdk lint fmt runtime-image
+.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a sdk lint fmt runtime-image runtime-image-push
 
-dev: ## 启动本地依赖（目前只有 PostgreSQL）
+dev: ## 构建并启动单机部署：PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway（http://localhost:8080）
+	@test -f deploy/compose/.env || { echo "请先复制 deploy/compose/.env.example 为 deploy/compose/.env 并填写密钥"; exit 1; }
+	$(COMPOSE) up -d --build --wait postgres mailpit registry server gateway
+
+deps: ## 只启动 PostgreSQL 与 Mailpit（本地 go run 控制面时使用）
 	@test -f deploy/compose/.env || { echo "请先复制 deploy/compose/.env.example 为 deploy/compose/.env"; exit 1; }
-	$(COMPOSE) up -d --wait
+	$(COMPOSE) up -d --wait postgres mailpit
 
-down: ## 停止本地依赖
-	$(COMPOSE) down
+down: ## 停止单机部署（保留数据卷；彻底清理用 docker compose down -v）
+	$(COMPOSE) --profile node down
+
+admin-password: ## 显示首次启动生成的超级管理员初始密码（首次登录后必须修改）
+	@$(COMPOSE) cp server:/var/lib/opengent/initial-admin-password - | tar -xO
+
+# 用安装命令中的参数把本机注册为 Docker 机器并启动 Node Agent：make node-up ARGS='--enroll … --token …'
+node-up: ## 注册并启动同机 Node Agent（ARGS 取自控制台生成的安装命令）
+	@test -n "$(ARGS)" || { echo "用法：make node-up ARGS='--enroll HOST:PORT --hub HOST:PORT --server-name NAME --ca-fingerprint HEX --token TOKEN'"; exit 1; }
+	$(COMPOSE) --profile node build node
+	$(COMPOSE) --profile node run --rm --no-deps node register --state-dir /var/lib/opengent-node $(ARGS)
+	$(COMPOSE) --profile node up -d node
 
 build: ## 构建全部 Go 组件到 bin/
 	@mkdir -p bin
@@ -56,3 +70,9 @@ runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + og-in
 	@mkdir -p runtime/.build
 	@for c in og-init runtime-agent; do (cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$(RUNTIME_ARCH) go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o ../runtime/.build/$$c ./cmd/$$c) || exit 1; done
 	docker build -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
+
+RUNTIME_REGISTRY ?= localhost:$(or $(OPENGENT_REGISTRY_PORT),5000)
+runtime-image-push: runtime-image ## 构建 Runtime 镜像并推送到本地仓库，输出固定 digest 的引用（用于登记 Runtime 版本）
+	docker tag $(RUNTIME_IMAGE) $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION)
+	docker push -q $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) >/dev/null
+	@docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) | grep '^$(RUNTIME_REGISTRY)/'
