@@ -1,0 +1,114 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/netip"
+	"strconv"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/opengent7/opengent/server/internal/egress"
+)
+
+// EgressConfig 是出站代理 opengent-egress 的启动参数（需求文档 §8.6.7）。
+type EgressConfig struct {
+	// PolicyFile 是"来源地址 → 实例与规则"的策略文件，由 Node Agent 写入并热加载。
+	PolicyFile string
+	// ListenIP 是监听地址（代理在租户内部网络中的地址，或 0.0.0.0）。
+	ListenIP netip.Addr
+	// ProxyIP 是 DNS 应答给实例的地址（代理在内部网络中的 IPv4 地址）。
+	ProxyIP netip.Addr
+	// Ports 是透明转发的端口（实例按 DNS 应答直接连接这些端口）。
+	Ports []uint16
+	// ConnectPort 是 HTTP CONNECT 端口；0 表示不提供。
+	ConnectPort uint16
+	DNSPort     uint16
+	// UpstreamDNS 是解析真实地址的上游 DNS（host:port）；为空时使用系统解析器。
+	UpstreamDNS    string
+	ReloadInterval time.Duration
+}
+
+// Validate 校验参数。
+func (c EgressConfig) Validate() error {
+	switch {
+	case c.PolicyFile == "":
+		return errors.New("policy file is required")
+	case !c.ProxyIP.Is4():
+		return errors.New("proxy ip must be an IPv4 address")
+	case !c.ListenIP.IsValid():
+		return errors.New("listen ip is required")
+	case len(c.Ports) == 0:
+		return errors.New("at least one port is required")
+	case c.ReloadInterval <= 0 || c.ReloadInterval > 30*time.Second:
+		return errors.New("reload interval must be between 0 and 30s (rules must apply within 60s)")
+	}
+	return nil
+}
+
+// RunEgress 启动 DNS 与转发端口并持续热加载策略，直到 ctx 结束。
+func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	tables := &egress.Tables{}
+	report := egress.LogReporter{Logger: logger}
+	now := func() time.Time { return time.Now().UTC() }
+	resolver := net.DefaultResolver
+	if cfg.UpstreamDNS != "" {
+		resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, cfg.UpstreamDNS)
+		}}
+	}
+	dialer := &net.Dialer{KeepAlive: 30 * time.Second}
+	proxy := &egress.Proxy{
+		Tables: tables,
+		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return resolver.LookupNetIP(ctx, "ip4", host)
+		},
+		Dial: dialer.DialContext, Report: report, Now: now, Logger: logger,
+		SniffTimeout: 10 * time.Second, DialTimeout: 10 * time.Second,
+	}
+	dns := &egress.DNSServer{Tables: tables, ProxyIP: cfg.ProxyIP, TTL: 30, Report: report, Now: now, Logger: logger}
+
+	addr := func(port uint16) string { return net.JoinHostPort(cfg.ListenIP.String(), strconv.Itoa(int(port))) }
+	var lc net.ListenConfig
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error { tables.Watch(gctx, cfg.PolicyFile, cfg.ReloadInterval, logger); return nil })
+	udpAddr, err := net.ResolveUDPAddr("udp", addr(cfg.DNSPort))
+	if err != nil {
+		return err
+	}
+	udp, err := net.ListenUDP("udp", udpAddr)
+	if err != nil {
+		return fmt.Errorf("listen dns/udp: %w", err)
+	}
+	g.Go(func() error { return dns.ServeUDP(gctx, udp) })
+	tcpDNS, err := lc.Listen(ctx, "tcp", addr(cfg.DNSPort))
+	if err != nil {
+		return fmt.Errorf("listen dns/tcp: %w", err)
+	}
+	g.Go(func() error { return dns.ServeTCP(gctx, tcpDNS) })
+	for _, port := range cfg.Ports {
+		l, err := lc.Listen(ctx, "tcp", addr(port))
+		if err != nil {
+			return fmt.Errorf("listen %d: %w", port, err)
+		}
+		g.Go(func() error { return proxy.ServeTransparent(gctx, l, port) })
+	}
+	if cfg.ConnectPort != 0 {
+		l, err := lc.Listen(ctx, "tcp", addr(cfg.ConnectPort))
+		if err != nil {
+			return fmt.Errorf("listen connect %d: %w", cfg.ConnectPort, err)
+		}
+		g.Go(func() error { return proxy.ServeConnect(gctx, l) })
+	}
+	logger.InfoContext(ctx, "egress proxy listening", "listen_ip", cfg.ListenIP, "proxy_ip", cfg.ProxyIP,
+		"ports", cfg.Ports, "connect_port", cfg.ConnectPort, "dns_port", cfg.DNSPort)
+	return g.Wait()
+}

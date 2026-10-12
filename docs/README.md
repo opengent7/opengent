@@ -127,6 +127,7 @@ flowchart LR
 | [spec-api-errors.md](runtime/spec-api-errors.md) | 有效 | 平台 API 与 Gateway 的错误格式、错误码与实例失败原因 |
 | [spec-access-control.md](runtime/spec-access-control.md) | 有效 | 角色与权限矩阵、跨租户与成员私有规则、审计、凭据与日志、生产模式启动检查、安全矩阵 |
 | [arch-platform.md](runtime/arch-platform.md) | 有效 | 平台组件与通信路径、节点隧道、实例容器、模型供应商、认证与数据、当前范围与限制 |
+| [arch-egress.md](runtime/arch-egress.md) | 有效 | 出站代理：DNS 引流、SNI / Host 判定、CONNECT、规则判定、策略文件、拦截记录与已知限制 |
 | [arch-gateway-auth.md](runtime/arch-gateway-auth.md) | 有效 | Gateway 路由、实例访问的两层鉴权（请求头、一次性票据、og_gw）、转发与 CORS |
 
 后续预计建立：`ops-deploy-helm.md`（M2）。
