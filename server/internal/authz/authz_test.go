@@ -51,6 +51,7 @@ func TestCanTenantMatrix(t *testing.T) {
 		MemberManage:          {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		InstanceListAll:       {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		QuotaManage:           {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		EgressManage:          {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		LifecyclePolicyManage: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		AuditRead:             {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": allow, "outsider": notFound},
 		InstanceClassManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},

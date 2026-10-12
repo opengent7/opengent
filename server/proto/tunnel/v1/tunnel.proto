@@ -104,7 +104,27 @@ message AgentMessage {
     InstanceStatus status = 3;
     OperationResult result = 4;
     ReconcileReport reconcile = 5;
+    EgressBlocks egress_blocks = 6;
   }
+}
+
+// EgressBlocks 是出站代理的拦截记录（需求文档 §8.6.7"可观测"；M1b N5）。节点合并相同的记录后批量上报，只含目标，不含内容。
+message EgressBlocks {
+  repeated EgressBlock blocks = 1;
+}
+
+message EgressBlock {
+  string instance_id = 1;
+  string tenant_id = 2;
+  // 目标域名（DNS 或 SNI / Host）；直连 IP 时为空。
+  string host = 3;
+  string addr = 4;
+  uint32 port = 5;
+  string reason = 6;
+  // 合并的次数与时间范围（Unix 秒）。
+  uint32 count = 7;
+  int64 first_at_unix = 8;
+  int64 last_at_unix = 9;
 }
 
 message Hello {
@@ -143,7 +163,39 @@ message ControlMessage {
     StopInstance stop = 3;
     DeleteInstance delete = 4;
     OpenStream open_stream = 5;
+    EgressPolicy egress_policy = 6;
   }
+}
+
+// EgressPolicy 是节点上全部实例的出站规则（需求文档 §8.6.7；M1b N2 / N3）。整体替换：节点把实例 ID 换成
+// 容器在租户网络中的地址后写入出站代理的策略文件。version 是内容摘要，节点重复收到相同版本时不重写。
+message EgressPolicy {
+  string version = 1;
+  repeated EgressInstance instances = 2;
+  map<string, EgressRules> policies = 3;
+}
+
+message EgressInstance {
+  string instance_id = 1;
+  string tenant_id = 2;
+  string project_id = 3;
+  // policies 中的键。
+  string policy = 4;
+}
+
+message EgressRules {
+  repeated EgressRule rules = 1;
+}
+
+message EgressRule {
+  // domain 与 cidr 二选一。
+  string domain = 1;
+  string cidr = 2;
+  repeated uint32 ports = 3;
+  // allow 或 deny。
+  string action = 4;
+  // 到期时间（Unix 秒）；0 表示永久。
+  int64 expires_at_unix = 5;
 }
 
 message HelloAck {

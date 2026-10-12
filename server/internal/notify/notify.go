@@ -128,3 +128,23 @@ func formatTime(t time.Time, tz string) string {
 	}
 	return t.In(loc).Format("2006-01-02 15:04 MST")
 }
+
+// Render 渲染站内通知 notification.{key} 的标题与正文（按接收人语言）。
+func (n *Notifier) Render(key, locale string, data map[string]any) (title, body string, err error) {
+	var ok bool
+	if title, ok = n.tr.T("notification."+key+".title", data, locale); !ok {
+		return "", "", fmt.Errorf("render notification.%s.title", key)
+	}
+	if body, ok = n.tr.T("notification."+key+".body", data, locale); !ok {
+		return "", "", fmt.Errorf("render notification.%s.body", key)
+	}
+	return title, body, nil
+}
+
+// SendTemplate 发送邮件模板 mail.{key}（未配置 SMTP 时返回 ErrMailDisabled）。
+func (n *Notifier) SendTemplate(ctx context.Context, to, locale, key string, data map[string]any) error {
+	return n.send(ctx, to, locale, "mail."+key, data)
+}
+
+// Link 返回平台内页面的地址。
+func (n *Notifier) Link(path string) string { return n.link(path, nil) }

@@ -128,3 +128,15 @@ func (ts *Tables) Watch(ctx context.Context, path string, interval time.Duration
 		}
 	}
 }
+
+// LocalAddrFor 返回与 client 同一网段的本机 IPv4 地址（代理接入多个租户网络时用于 DNS 应答）；找不到时返回无效地址。
+// addrs 为本机接口地址（net.InterfaceAddrs 的结果）。
+func LocalAddrFor(client netip.Addr, addrs []netip.Prefix) netip.Addr {
+	client = client.Unmap()
+	for _, p := range addrs {
+		if p.Addr().Is4() && p.Contains(client) {
+			return p.Addr()
+		}
+	}
+	return netip.Addr{}
+}

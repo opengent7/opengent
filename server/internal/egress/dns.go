@@ -17,12 +17,15 @@ import (
 // DNSServer 是实例的 DNS（需求文档 §8.6.7"DNS 引流"）：只为允许的域名应答，应答地址是代理自身；
 // AAAA 返回空结果以强制 IPv4；其余返回 NXDOMAIN。未知来源返回 REFUSED。
 type DNSServer struct {
-	Tables  *Tables
-	ProxyIP netip.Addr
-	TTL     uint32
-	Report  Reporter
-	Now     func() time.Time
-	Logger  *slog.Logger
+	Tables *Tables
+	// ProxyIP 是应答给实例的代理地址；ProxyIPFor 非空时按来源地址选择（代理同时接入多个租户网络时，
+	// 应答与来源同一网段的本机地址）。
+	ProxyIP    netip.Addr
+	ProxyIPFor func(client netip.Addr) netip.Addr
+	TTL        uint32
+	Report     Reporter
+	Now        func() time.Time
+	Logger     *slog.Logger
 }
 
 // Answer 处理一个 DNS 请求并返回应答。无法解析的请求返回错误（调用方丢弃）。
@@ -64,9 +67,13 @@ func (s *DNSServer) Answer(client netip.Addr, req []byte) ([]byte, error) {
 	if err := b.StartAnswers(); err != nil {
 		return nil, err
 	}
-	if resp.RCode == dnsmessage.RCodeSuccess && q.Type == dnsmessage.TypeA && s.ProxyIP.Is4() {
+	proxyIP := s.ProxyIP
+	if s.ProxyIPFor != nil {
+		proxyIP = s.ProxyIPFor(client)
+	}
+	if resp.RCode == dnsmessage.RCodeSuccess && q.Type == dnsmessage.TypeA && proxyIP.Is4() {
 		rh := dnsmessage.ResourceHeader{Name: q.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: s.TTL}
-		if err := b.AResource(rh, dnsmessage.AResource{A: s.ProxyIP.As4()}); err != nil {
+		if err := b.AResource(rh, dnsmessage.AResource{A: proxyIP.As4()}); err != nil {
 			return nil, err
 		}
 	}

@@ -163,6 +163,67 @@ type BrandAsset struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type EgressBlock struct {
+	ID          string
+	TenantID    string
+	ProjectID   string
+	InstanceID  string
+	OwnerID     string
+	Host        string
+	Addr        string
+	Port        int32
+	Reason      string
+	Count       int32
+	FirstSeenAt pgtype.Timestamptz
+	LastSeenAt  pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type EgressPresetSetting struct {
+	TenantID  string
+	Preset    string
+	Enabled   bool
+	UpdatedBy string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type EgressRule struct {
+	ID          string
+	TenantID    string
+	ProjectID   pgtype.Text
+	Domain      string
+	Cidr        string
+	Ports       []int32
+	Action      string
+	ExpiresAt   pgtype.Timestamptz
+	Description string
+	Source      string
+	CreatedBy   string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type EgressRuleRequest struct {
+	ID             string
+	TenantID       string
+	ProjectID      string
+	RequestedBy    string
+	Domain         string
+	Cidr           string
+	Ports          []int32
+	ExpiresAt      pgtype.Timestamptz
+	Reason         string
+	Status         string
+	DecidedBy      pgtype.Text
+	DecidedAt      pgtype.Timestamptz
+	DecisionReason string
+	RuleID         pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type ExecutionTarget struct {
 	ID              string
 	TenantID        string
@@ -441,6 +502,7 @@ type TargetNode struct {
 	ConnectedAt      pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	EgressPolicyHash string
 }
 
 type TargetProjectAssignment struct {

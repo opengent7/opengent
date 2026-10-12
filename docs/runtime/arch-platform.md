@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-12（M1b L2）
+> 最后核对：2026-10-12（M1b N2）
 > 关联代码：server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
 本文描述 M1a 完成时（2026-10-11）已实现的平台结构。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md` 的 D-014 至 D-023。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 控制面 | `server/cmd/server` | 平台 API（`/api/v1`）、认证与授权、租户 / 项目 / 成员、机器与节点、Agent 目录与 Runtime 版本、模型供应商、实例生命周期控制器（River 任务队列）、节点注册服务 |
 | Gateway | `server/cmd/gateway` | 统一入口：`/api/v1` 反向代理、节点安装文件下载、实例域名代理与平台层鉴权；承载 Tunnel Hub 与 NodeControlService（D-019、D-021） |
-| Node Agent | `server/cmd/node` | `opengent-node register / run`：经隧道接收指令，用 Docker Provider 管理实例容器、卷与租户网络，上报心跳、实例状态与对账结果 |
+| Node Agent | `server/cmd/node` | `opengent-node register / run`：经隧道接收指令，用 Docker Provider 管理实例容器、卷与网络，上报心跳、实例状态与对账结果 |
 | og-init | `server/cmd/og-init` | 实例容器的 PID 1 之后的极小 root 进程：以对应用户启动 Runtime Agent 与 T3，代签配对凭据（D-010、D-020） |
 | Runtime Agent | `server/cmd/runtime-agent` | 实例内伴随进程：转发端口与控制 API，把平台配置交给 og-init 启动 T3 |
 | ogctl | `server/cmd/ogctl` | 命令行工具：登录、调用 API、M1a 端到端检查 |
@@ -59,7 +59,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 ## 实例容器（Docker）
 
-- 每个租户一个网络 `og-{tenant}`，`icc=false`；Node Agent 的 `--subnet-pool` 为租户网络分配固定地址池中的 /24。
+- 出站代理模式（默认）下每个实例一个内部网络 `og-{instance}-net`（/28），网络中只有实例与本节点的出站代理（arch-egress.md）；开放模式（仅开发）下每个租户一个网络 `og-{tenant}`，`icc=false`，分配 /24。地址都来自 Node Agent `--subnet-pool` 指定的固定地址池。
 - 两个持久卷：`og-{实例}-home`（`/home/agent`）与 `og-{实例}-workspace`（`/workspace`）。
 - 加固：cap-drop ALL 只加 SETUID / SETGID、no-new-privileges、只读根文件系统 + tmpfs、pids / CPU / 内存限制、可选沙箱运行时（runsc）；不发布端口，不使用 `docker cp`；规格摘要变化时重建容器、保留卷；`unless-stopped`。
 - 进程身份：og-init（root，只有 SETUID / SETGID）→ Runtime Agent（og-runtime，uid 10002）与 T3（agent，uid 10001）。init.sock 按对端 uid 只对 og-runtime 开放；家目录写入与发信号都以目标用户身份执行。密钥只经套接字进入 og-init 内存与 T3 进程环境，不进入进程参数、文件与日志。

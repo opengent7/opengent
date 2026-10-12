@@ -50,6 +50,11 @@ const (
 	BrandAsset Kind = "ast"
 	// LifecyclePolicy 是生命周期策略。
 	LifecyclePolicy Kind = "lcp"
+	// EgressRule 是出站规则；EgressRequest 是项目的出站放行申请。
+	EgressRule    Kind = "egr"
+	EgressRequest Kind = "egq"
+	// EgressBlock 是出站拦截记录。
+	EgressBlock Kind = "egb"
 )
 
 var prefixes = map[Kind]bool{
@@ -57,7 +62,7 @@ var prefixes = map[Kind]bool{
 	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, SSOProvider: true, RegistrationToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
-	BrandAsset: true, LifecyclePolicy: true,
+	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

@@ -14,11 +14,25 @@ ENV_FILE=$WORK/e2e.env
 STATE=$WORK/state.json
 compose() { docker compose -p "$PROJECT" -f deploy/compose/docker-compose.yml --env-file "$ENV_FILE" "$@"; }
 
+# egress_diagnostics 输出出站隔离的排障信息：Docker 版本、代理容器状态与日志，以及实例绕过内嵌 DNS 直接查询代理的结果。
+egress_diagnostics() {
+  echo "--- docker $(docker version --format '{{.Server.Version}}')"
+  docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^og-' || true
+  docker logs --tail 40 opengent-egress 2>&1 || true
+  docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft opengent/node:local list table inet opengent 2>&1 || true
+  docker inspect opengent-egress --format '{{json .NetworkSettings.Networks}}' 2>&1 || true
+  for c in $(docker ps -q --filter label=opengent.managed=true); do
+    echo "--- instance $c: $(docker inspect "$c" --format '{{json .HostConfig.DNS}}')"
+    docker exec "$c" sh -c 'p=${OPENGENT_EGRESS_PROXY#http://}; nslookup github.com "${p%:*}"' 2>&1 || true
+  done
+}
+
 cleanup() {
   status=$?
   if [ $status -ne 0 ]; then
     echo "e2e failed; recent logs:" >&2
     compose --profile node logs --tail 80 server gateway node >&2 || true
+    egress_diagnostics >&2 || true
   fi
   if [ "${E2E_KEEP:-}" != 1 ]; then
     compose --profile node down -v >/dev/null 2>&1 || true
@@ -26,7 +40,11 @@ cleanup() {
     if [ "${CI:-}" = true ] || [ "${E2E_CLEAN_INSTANCES:-}" = 1 ]; then
       docker ps -aq --filter label=opengent.managed=true | xargs -r docker rm -f >/dev/null 2>&1 || true
       docker volume ls -q | grep '^og-ins_' | xargs -r docker volume rm >/dev/null 2>&1 || true
-      docker network ls --format '{{.Name}}' | grep '^og-tnt_' | xargs -r docker network rm >/dev/null 2>&1 || true
+      docker rm -f opengent-egress >/dev/null 2>&1 || true
+      docker network ls --format '{{.Name}}' | grep -E '^(og-(tnt_|ins_.*-net$)|opengent-egress-out$)' | xargs -r docker network rm >/dev/null 2>&1 || true
+      docker volume rm "${PROJECT}-egress" >/dev/null 2>&1 || true
+      # Node Agent 安装的宿主机侧防火墙表。
+      docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft opengent/node:local delete table inet opengent >/dev/null 2>&1 || true
     fi
   fi
   rm -rf "$WORK"
@@ -40,6 +58,7 @@ cp deploy/compose/.env.example "$ENV_FILE"
   echo "OPENGENT_SECRETS__MASTER_KEY=$(openssl rand -base64 32)"
   echo "OPENGENT_DB_PASSWORD=$(openssl rand -hex 16)"
   echo "OPENGENT_DB_PORT=${E2E_DB_PORT:-55432}"
+  echo "OPENGENT_EGRESS_VOLUME=${PROJECT}-egress"
   echo "GOPROXY=${GOPROXY:-https://proxy.golang.org,direct}"
 } >> "$ENV_FILE"
 chmod 600 "$ENV_FILE"
@@ -63,13 +82,13 @@ ARGS=$(compose cp server:/var/lib/opengent/initial-admin-password - 2>/dev/null 
   "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" --mailpit "http://localhost:${OPENGENT_MAILPIT_PORT:-8025}")
 
 echo "==> registering this host as a Docker machine"
-compose --profile node build -q node
+compose --profile node build -q node egress
 # shellcheck disable=SC2086 # ARGS 是多个参数
 compose --profile node run --rm --no-deps node register --state-dir /var/lib/opengent-node $ARGS
 compose --profile node up -d node
 
 echo "==> verify: instance lifecycle, connect, gateway access, security matrix"
-"$WORK/ogctl" e2e-m1a verify --state "$STATE"
+"$WORK/ogctl" e2e-m1a verify --state "$STATE" --check-egress
 
 # TypeScript SDK 契约测试（sdk/testdata/contract.json）：CI 中或 E2E_SDK=1 时运行，需要 Node.js 24 与 pnpm。
 if [ "${CI:-}" = true ] || [ "${E2E_SDK:-}" = 1 ]; then

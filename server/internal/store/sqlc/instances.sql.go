@@ -805,7 +805,7 @@ func (q *Queries) ListInstancesToStop(ctx context.Context, arg ListInstancesToSt
 }
 
 const listSchedulableNodes = `-- name: ListSchedulableNodes :many
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at,
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash,
        coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
                  WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY($1::text[])), 0)::bigint AS allocated_cpu_millis,
        coalesce((SELECT sum(i.memory_bytes) FROM agent_instances i
@@ -843,6 +843,7 @@ type ListSchedulableNodesRow struct {
 	ConnectedAt          pgtype.Timestamptz
 	CreatedAt            pgtype.Timestamptz
 	UpdatedAt            pgtype.Timestamptz
+	EgressPolicyHash     string
 	AllocatedCpuMillis   int64
 	AllocatedMemoryBytes int64
 }
@@ -879,6 +880,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 			&i.ConnectedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.EgressPolicyHash,
 			&i.AllocatedCpuMillis,
 			&i.AllocatedMemoryBytes,
 		); err != nil {

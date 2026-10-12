@@ -26,6 +26,18 @@ export const operations = {
     getPublic: { method: "get", path: "/branding", operationId: "getPublicBranding" },
     setTenant: { method: "put", path: "/tenants/{tenant}/branding", operationId: "setTenantBranding" },
   },
+  egress: {
+    approveRuleRequest: { method: "post", path: "/egress-rule-requests/{egress_request}:approve", operationId: "approveEgressRuleRequest" },
+    createRule: { method: "post", path: "/egress-rules", operationId: "createEgressRule" },
+    createRuleRequest: { method: "post", path: "/egress-rule-requests", operationId: "createEgressRuleRequest" },
+    deleteRule: { method: "delete", path: "/egress-rules/{rule}", operationId: "deleteEgressRule" },
+    listBlocks: { method: "get", path: "/egress-blocks", operationId: "listEgressBlocks" },
+    listPresets: { method: "get", path: "/egress-presets", operationId: "listEgressPresets" },
+    listRuleRequests: { method: "get", path: "/egress-rule-requests", operationId: "listEgressRuleRequests" },
+    listRules: { method: "get", path: "/egress-rules", operationId: "listEgressRules" },
+    rejectRuleRequest: { method: "post", path: "/egress-rule-requests/{egress_request}:reject", operationId: "rejectEgressRuleRequest" },
+    setPreset: { method: "put", path: "/egress-presets/{preset}", operationId: "setEgressPreset" },
+  },
   instanceClasses: {
     create: { method: "post", path: "/instance-classes", operationId: "createInstanceClass" },
     delete: { method: "delete", path: "/instance-classes/{class}", operationId: "deleteInstanceClass" },

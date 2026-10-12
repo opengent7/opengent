@@ -6,6 +6,19 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-031 Docker 出站隔离：每个实例一个内部网络 + 每节点一个出站代理容器，DNS 经 Docker 内置 DNS 转发到代理（2026-10-12，有效）
+
+- 背景：N2 把 Docker 目标的租户网络改为只能经出站代理出站（PRD §8.6.7）。需要确认 Node Agent 仍能经宿主机访问实例、实例的 DNS 能指向代理、代理能按来源地址区分实例。在 Docker 26（Linux）上实测：宿主机可以访问 `--internal` 网络中的容器、容器无外网路由；`--dns` 指向同一内部网络中的代理时，Docker 内置 DNS（127.0.0.11）会转发，且到达代理的查询来源是实例自身地址；根文件系统只读时 `/etc/resolv.conf` 也只读，og-init 无法改写。`enable_icc=false` 在 Docker 26 与 28 上都会同时挡住实例到代理的流量，且无法只放行代理（CI 的 Docker 28 上发现，OrbStack 不执行该限制）；不同内部网络之间互不可达，多宿主的代理不转发。
+- 决策：
+  1. 出站代理模式（Node Agent 默认）下每个实例一个内部网络 `og-{实例}-net`（网络中只有实例与代理，实例之间靠网络隔离而不是 icc），固定 /28 子网（地址池默认 10.213.0.0/16，起点按实例 ID 哈希），网关 `.1`，实例地址从前半段分配（`--ip-range`），代理固定为 `.14`；删除实例时删除其网络。开放模式仍是租户网络 `og-{租户}`（icc=false）：切换模式后旧实例在下次启动时重建到新网络（卷保留）。
+  2. 每个节点一个出站代理容器 `opengent-egress`：接入外网网络 `opengent-egress-out`，并以固定地址 `.14` 接入每个实例网络；非 root、只保留 `NET_BIND_SERVICE`、根文件系统只读；`--proxy-ip auto` 按查询来源选择同网段的本机地址作为 DNS 应答。
+  3. 实例 `--dns` 指向代理（经 Docker 内置 DNS 转发），并获得环境变量 `OPENGENT_EGRESS_PROXY`（CONNECT 端口，D-027）。Docker 目标只运行 standard 沙箱（G1），没有 gVisor 下内置 DNS 不可用的问题；K8s 在 M2 用 `dnsConfig` 直接指向代理。
+  4. 策略文件由 Node Agent 写入：控制面按节点下发 `EgressPolicy`（实例 ID → 规则，内容摘要作为版本，规则变化时立即下发、另每 30 秒周期补发），Node Agent 换成容器地址后原子写入。Node Agent 以 systemd 运行时用宿主机目录，在容器中运行（Compose）时用与代理共用的命名卷。
+  5. 开放模式（实例直接出站）只用于本地开发：需要 `OPENGENT_NODE_DEV=1`，否则 Node Agent 拒绝启动。宿主机侧补充防线：Node Agent 在宿主机上维护 nftables 表 `inet opengent`（`--host-firewall=nftables`，默认；需要 `nft` 与 `CAP_NET_ADMIN`，缺少时拒绝启动，`off` 显式关闭）。forward 链只放行"实例地址 . 其代理地址"集合中的流量（启用 br_netfilter 时同一网桥内的流量也经过 forward），其余进出实例地址池的转发一律丢弃；input 链丢弃实例主动连接宿主机的流量（内部网络的容器可以经网关地址访问宿主机上的 SSH、数据库等端口，测试主机上实测可达）。优先级 `filter - 10`，不依赖 Docker 的规则，策略文件更新时一起原子替换。
+  6. 代理容器与外网网络命名为 `opengent-egress` / `opengent-egress-out`，并且只管理带 `opengent.egress` 标签的同名容器，避免误删宿主机上手工创建的容器。
+- 放弃：每租户一个内部网络并开启 icc（同租户的实例可以互访，违反成员私有）；保留 icc=false 并在宿主机 iptables 中放行代理（Node Agent 需要宿主机网络命名空间与 NET_ADMIN，且依赖 iptables / nftables 后端）；og-init 改写 resolv.conf（只读根文件系统下不可行）；绑定挂载生成的 resolv.conf（Node Agent 在容器中运行时宿主机路径不可得）。
+- 影响：节点需要能拉取出站代理镜像。平台组件镜像发布到 `registry.cn-hangzhou.aliyuncs.com/opengent/{server,gateway,node,egress}:{版本}`（每个组件一个仓库，2026-10-12 确认），由 CI 工作流 `images` 发布；Node Agent 默认拉取同版本的 `egress:{版本}`（开发构建为 `latest`），`--egress-image` 可覆盖。
+
 ## D-030 活跃度：Gateway 记录访问时间，Runtime Agent 以只读会话读取 T3 编排状态并扫描终端前台进程（2026-10-12，有效）
 
 - 背景：L2 需要 PRD §5.3.1 的条件 1（WebSocket 连接）、2（进行中的回合）、3（待处理的权限确认）、4（终端前台进程）。计划中的风险：读取 T3 编排状态依赖其内部接口。

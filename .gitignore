@@ -239,3 +239,4 @@ go.work.sum
 /.idea/
 /bin/
 /tmp/
+/server/ogctl

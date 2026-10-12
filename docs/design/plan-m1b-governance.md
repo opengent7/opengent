@@ -20,6 +20,10 @@
 | K2 | 已完成 | 见 git log | `GET /events/stream`（SSE）：触发器写 `instance_events` 并 NOTIFY，`pubsub.Bus`（PostgreSQL LISTEN）分发；`scope=mine` / `tenant` 可见范围与实例列表一致；`Last-Event-ID` 续传、24 小时保留、`resync`、心跳（D-026） |
 | L1 | 已完成 | 见 git log | `:hibernate`、`:wake`、`:restart`（复用停止 / 启动阶段，D-025）、`:keep-awake`（≤ 49 小时，休眠中同时唤醒）、`:pin` / `:unpin`（暂限管理员）；补充三条失败边；休眠实例的停止同步完成；唤醒检查运行配额；Docker 集成测试覆盖休眠、唤醒、重启 |
 | N1 | 已完成 | 见 git log | `opengent-egress`（Go）：DNS 引流（UDP / TCP，AAAA 为空）、SNI / Host 透明转发、HTTP CONNECT 端口（非 HTTP 协议，D-027）；拒绝优先、元数据永不放行、私有地址需显式 CIDR、解析结果二次判定；策略文件热加载；拦截记录写日志；镜像 target `egress` |
+| N2 | 已完成 | 见 git log | Docker 实例改为每个实例一个内部网络 `og-{实例}-net`（/28，`.14` 为代理；icc=false 会挡住到代理的流量）、每节点 `opengent-egress` 容器、实例 DNS 指向代理；Node Agent 写策略文件（宿主机目录或共用卷）；开放模式只用于开发；Compose 与 e2e 改为代理模式，e2e 在实例内验证 DNS 引流与直连拦截（D-031）；宿主机侧 nftables 补充防线（表 `inet opengent`：只放行实例与其代理，实例不能主动连接宿主机），e2e 验证实例连不上宿主机端口 |
+| N3 | 已完成 | 见 git log | `egress_rules`、`egress_preset_settings`（RLS）；`/egress-rules`、`/egress-presets`；项目管理员超出租户白名单返回 `EGRESS_APPROVAL_REQUIRED`；按节点生成 `EgressPolicy`（内容摘要版本），变更立即 + 每 30 秒下发。Agent 服务端点预设暂时为 `opengent.com`（2026-10-12 确认） |
+| N4 | 已完成 | 见 git log | `egress_rule_requests`（RLS）；提交（理由必填、元数据不受理、已覆盖的返回冲突）、批准（可收窄或升级为租户级）、拒绝（原因必填）；租户管理员与申请人的站内信与邮件；临时规则到期前 1 天提醒；全过程审计 |
+| N5 | 已完成 | 见 git log | 代理日志 → Node Agent 合并上报（新的隧道消息 `EgressBlocks`，10 秒一批）→ 控制面只接受本节点实例的记录 → `egress_blocks`（RLS，7 天清理）；`GET /egress-blocks` 按角色可见、按实例 / 目标 / 时间筛选；e2e 验证真实链路 |
 | G2 | 已完成 | 见 git log | `lifecycle_policies`（RLS）五层保存、按字段合并并记录来源（32 种层级组合的表驱动测试）；写入者规则（租户管理员任意值、项目管理员不超过租户值、实例层不超过上级且需可调，D-029）；`/lifecycle-policies` 增删改查与 `:effective` 预览；保持唤醒上限、成员钉住、删除宽限期按策略生效 |
 | L2 | 已完成 | 见 git log | Gateway 按请求与 WebSocket 连接更新 `last_active_at`（30 秒节流）；Runtime Agent `GET /v1/activity`：经 og-init 签发只读会话读取 T3 `/api/orchestration/shell`（进行中的回合、待处理确认），扫描 `/proc` 统计终端前台进程，读取失败按活跃处理（D-030） |
 | L3 | 已完成 | 见 git log | River 周期任务（选主节点，默认每分钟）按生效存活时间筛选空闲实例，查询 Runtime Agent 活跃度（回合、终端、待处理确认按策略、未知按活跃）后发起系统休眠并审计；修改策略从修改时刻重新计时；`:effective` 返回 `hibernate_at`；集成测试用注入时间推进 |

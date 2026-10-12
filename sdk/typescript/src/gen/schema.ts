@@ -2362,6 +2362,195 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/egress-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 出站规则
+         * @description 不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
+         *     项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listEgressRules"];
+        put?: never;
+        /**
+         * 新增出站规则
+         * @description `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
+         *     放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
+         *     域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
+         *     规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
+         */
+        post: operations["createEgressRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/egress-rules/{rule}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除出站规则
+         * @description 权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        delete: operations["deleteEgressRule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/egress-presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 内置出站预设
+         * @description 内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 服务端点、Git 托管、包管理器、
+         *     系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
+         */
+        get: operations["listEgressPresets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/egress-presets/{preset}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 启用或停用内置预设
+         * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        put: operations["setEgressPreset"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/egress-rule-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 出站放行申请
+         * @description 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listEgressRuleRequests"];
+        put?: never;
+        /**
+         * 提交出站放行申请
+         * @description 项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
+         *     到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+         *     提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+         */
+        post: operations["createEgressRuleRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/egress-rule-requests/{egress_request}:approve": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                egress_request: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批准出站放行申请
+         * @description 租户管理员。按申请的范围创建规则，也可以在批准时修改范围（例如收窄）或升级为租户级规则（`to_tenant`）；规则 60 秒内生效，通知申请人。申请私有地址段时 `private` 为真，界面应提示风险。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（已处理）。
+         */
+        post: operations["approveEgressRuleRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/egress-rule-requests/{egress_request}:reject": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                egress_request: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 拒绝出站放行申请
+         * @description 租户管理员，必须填写原因；通知申请人。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（已处理）。
+         */
+        post: operations["rejectEgressRuleRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/egress-blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 出站拦截记录
+         * @description 出站代理拦截的访问（需求文档 §8.6.7"可观测"），保存 7 天，用来排查"npm install 失败"一类问题。只含目标与原因，
+         *     不含内容；同一实例、目标、端口与原因在节点上合并（`count`）。租户管理员看本租户全部；其他成员看自己的实例，
+         *     项目管理员另看所管理项目中的实例。按最近一次出现倒序，游标分页。错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+         */
+        get: operations["listEgressBlocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2371,7 +2560,7 @@ export interface components {
          *     `ErrorBody.error.code` 不限定为该枚举，以便旧客户端兼容新增的错误码。
          * @enum {string}
          */
-        ErrorCode: "INVALID_ARGUMENT" | "UNAUTHENTICATED" | "PERMISSION_DENIED" | "NOT_FOUND" | "CONFLICT" | "INVALID_STATE" | "OPERATION_IN_PROGRESS" | "QUOTA_EXCEEDED" | "RATE_LIMITED" | "UNAVAILABLE" | "INTERNAL" | "PAYLOAD_TOO_LARGE" | "INVALID_CREDENTIALS" | "INVALID_CURRENT_PASSWORD" | "ACCOUNT_LOCKED" | "ACCOUNT_DISABLED" | "PASSWORD_CHANGE_REQUIRED" | "WEAK_PASSWORD" | "TENANT_SUSPENDED" | "INVITATION_INVALID" | "INSTANCE_WAKING" | "INSTANCE_STOPPED" | "INSTANCE_UNAVAILABLE" | "INSTANCE_WAKE_FAILED";
+        ErrorCode: "INVALID_ARGUMENT" | "UNAUTHENTICATED" | "PERMISSION_DENIED" | "NOT_FOUND" | "CONFLICT" | "INVALID_STATE" | "OPERATION_IN_PROGRESS" | "QUOTA_EXCEEDED" | "RATE_LIMITED" | "UNAVAILABLE" | "INTERNAL" | "PAYLOAD_TOO_LARGE" | "INVALID_CREDENTIALS" | "INVALID_CURRENT_PASSWORD" | "ACCOUNT_LOCKED" | "ACCOUNT_DISABLED" | "PASSWORD_CHANGE_REQUIRED" | "WEAK_PASSWORD" | "TENANT_SUSPENDED" | "INVITATION_INVALID" | "INSTANCE_WAKING" | "INSTANCE_STOPPED" | "INSTANCE_UNAVAILABLE" | "INSTANCE_WAKE_FAILED" | "EGRESS_APPROVAL_REQUIRED";
         ErrorBody: {
             error: {
                 /** @example QUOTA_EXCEEDED */
@@ -2503,6 +2692,129 @@ export interface components {
             security_policy: components["schemas"]["TenantSecurityPolicy"];
             /** Format: date-time */
             created_at: string;
+        };
+        EgressBlock: {
+            id: string;
+            instance_id: string;
+            project_id: string;
+            /** @description 目标域名（DNS、SNI 或 Host）；直连地址时为空 */
+            host: string;
+            /** @description 目标地址（解析结果或直连 IP） */
+            addr: string;
+            /** @description 目标端口；DNS 查询时为 0 */
+            port: number;
+            /** @description dns_not_allowed、domain_not_allowed、address_not_allowed、no_target_host、resolve_failed */
+            reason: string;
+            count: number;
+            /** Format: date-time */
+            first_seen_at: string;
+            /** Format: date-time */
+            last_seen_at: string;
+        };
+        EgressBlockList: {
+            items: components["schemas"]["EgressBlock"][];
+            next_page_token?: string;
+        };
+        EgressRuleRequestInput: {
+            project_id: string;
+            domain?: string;
+            cidr?: string;
+            ports?: number[];
+            /**
+             * Format: date-time
+             * @description 临时放行的到期时间；缺省为永久
+             */
+            expires_at?: string;
+            reason: string;
+        };
+        /** @description 均为可选：提供 domain 或 cidr 时替换申请的范围；to_tenant 为真时创建租户级规则 */
+        EgressRuleApproval: {
+            domain?: string;
+            cidr?: string;
+            ports?: number[];
+            /** Format: date-time */
+            expires_at?: string;
+            to_tenant?: boolean;
+        };
+        EgressRuleRejection: {
+            reason: string;
+        };
+        EgressRuleRequest: {
+            id: string;
+            project_id: string;
+            requested_by: string;
+            domain: string;
+            cidr: string;
+            ports: number[];
+            /** Format: date-time */
+            expires_at?: string;
+            reason: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected";
+            /** @description 申请的是私有地址段（审批时高亮风险） */
+            private: boolean;
+            decided_by?: string;
+            /** Format: date-time */
+            decided_at?: string;
+            decision_reason: string;
+            /** @description 批准后创建的规则 */
+            rule_id?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        EgressRuleRequestList: {
+            items: components["schemas"]["EgressRuleRequest"][];
+        };
+        EgressRuleInput: {
+            /** @description 为空表示租户级规则 */
+            project_id?: string;
+            /** @description 域名，支持 `*.` 通配；与 cidr 二选一 */
+            domain?: string;
+            /** @description IP 或 CIDR；与 domain 二选一 */
+            cidr?: string;
+            /** @description 缺省为 80、443 */
+            ports?: number[];
+            /** @enum {string} */
+            action: "allow" | "deny";
+            /**
+             * Format: date-time
+             * @description 临时规则的到期时间；缺省为永久
+             */
+            expires_at?: string;
+            description?: string;
+        };
+        EgressRule: {
+            id: string;
+            /** @description 租户级规则缺省 */
+            project_id?: string;
+            domain: string;
+            cidr: string;
+            ports: number[];
+            /** @enum {string} */
+            action: "allow" | "deny";
+            /** Format: date-time */
+            expires_at?: string;
+            description: string;
+            /**
+             * @description manual 为直接添加；request 为审批通过的申请
+             * @enum {string}
+             */
+            source: "manual" | "request";
+            /** @description 放行了私有地址段（风险提示） */
+            private: boolean;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        EgressRuleList: {
+            items: components["schemas"]["EgressRule"][];
+        };
+        EgressPresetList: {
+            items: {
+                key: string;
+                enabled: boolean;
+                domains: string[];
+            }[];
         };
         /** @enum {string} */
         LifecyclePolicyLevel: "tenant" | "project" | "target" | "instance_class" | "instance";
@@ -8834,6 +9146,478 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["EffectiveLifecyclePolicy"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listEgressRules: {
+        parameters: {
+            query?: {
+                project_id?: string;
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 规则 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "egr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "domain": "*.example.com",
+                     *           "cidr": "",
+                     *           "ports": [
+                     *             443
+                     *           ],
+                     *           "action": "allow",
+                     *           "description": "内部 API",
+                     *           "source": "manual",
+                     *           "private": false,
+                     *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "created_at": "2026-10-12T08:00:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["EgressRuleList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    createEgressRule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                 *       "domain": "*.example.com",
+                 *       "ports": [
+                 *         443
+                 *       ],
+                 *       "action": "allow",
+                 *       "description": "内部 API"
+                 *     }
+                 */
+                "application/json": components["schemas"]["EgressRuleInput"];
+            };
+        };
+        responses: {
+            /** @description 新增的规则 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "egr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "domain": "*.example.com",
+                     *       "cidr": "",
+                     *       "ports": [
+                     *         443
+                     *       ],
+                     *       "action": "allow",
+                     *       "description": "内部 API",
+                     *       "source": "manual",
+                     *       "private": false,
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-12T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["EgressRule"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteEgressRule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                rule: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listEgressPresets: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 预设 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "key": "package_managers",
+                     *           "enabled": true,
+                     *           "domains": [
+                     *             "registry.npmjs.org",
+                     *             "pypi.org"
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["EgressPresetList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    setEgressPreset: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                preset: "model_providers" | "agent_endpoints" | "git_hosting" | "package_managers" | "system_sources";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "enabled": false
+                 *     }
+                 */
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description 全部预设 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "key": "package_managers",
+                     *           "enabled": false,
+                     *           "domains": [
+                     *             "registry.npmjs.org",
+                     *             "pypi.org"
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["EgressPresetList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listEgressRuleRequests: {
+        parameters: {
+            query?: {
+                project_id?: string;
+                status?: "pending" | "approved" | "rejected";
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 申请 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressRuleRequestList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    createEgressRuleRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                 *       "domain": "api.partner.test",
+                 *       "ports": [
+                 *         443
+                 *       ],
+                 *       "reason": "对接合作方接口"
+                 *     }
+                 */
+                "application/json": components["schemas"]["EgressRuleRequestInput"];
+            };
+        };
+        responses: {
+            /** @description 新的申请 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "egq_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "requested_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "domain": "api.partner.test",
+                     *       "cidr": "",
+                     *       "ports": [
+                     *         443
+                     *       ],
+                     *       "reason": "对接合作方接口",
+                     *       "status": "pending",
+                     *       "private": false,
+                     *       "decision_reason": "",
+                     *       "created_at": "2026-10-12T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["EgressRuleRequest"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    approveEgressRuleRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                egress_request: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EgressRuleApproval"];
+            };
+        };
+        responses: {
+            /** @description 处理后的申请 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "egq_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "requested_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "domain": "api.partner.test",
+                     *       "cidr": "",
+                     *       "ports": [
+                     *         443
+                     *       ],
+                     *       "reason": "对接合作方接口",
+                     *       "status": "pending",
+                     *       "private": false,
+                     *       "decision_reason": "",
+                     *       "created_at": "2026-10-12T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["EgressRuleRequest"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    rejectEgressRuleRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                egress_request: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EgressRuleRejection"];
+            };
+        };
+        responses: {
+            /** @description 处理后的申请 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "egq_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "requested_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "domain": "api.partner.test",
+                     *       "cidr": "",
+                     *       "ports": [
+                     *         443
+                     *       ],
+                     *       "reason": "对接合作方接口",
+                     *       "status": "pending",
+                     *       "private": false,
+                     *       "decision_reason": "",
+                     *       "created_at": "2026-10-12T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["EgressRuleRequest"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listEgressBlocks: {
+        parameters: {
+            query?: {
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 上一页响应中的 `next_page_token` */
+                page_token?: components["parameters"]["PageToken"];
+                instance_id?: string;
+                /** @description 目标域名或地址 */
+                host?: string;
+                /** @description 起始时间（含） */
+                since?: components["parameters"]["AuditSince"];
+                /** @description 结束时间（不含） */
+                until?: components["parameters"]["AuditUntil"];
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 拦截记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "egb_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "host": "registry.npmjs.org",
+                     *           "addr": "",
+                     *           "port": 0,
+                     *           "reason": "dns_not_allowed",
+                     *           "count": 3,
+                     *           "first_seen_at": "2026-10-12T08:00:00Z",
+                     *           "last_seen_at": "2026-10-12T08:00:05Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["EgressBlockList"];
                 };
             };
             400: components["responses"]["Error"];

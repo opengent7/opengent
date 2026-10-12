@@ -119,7 +119,8 @@ SELECT * FROM target_nodes WHERE id = $1;
 -- name: UpdateNodeOnConnect :execrows
 UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
-    sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12, updated_at = now()
+    sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12,
+    egress_policy_hash = '', updated_at = now()
 WHERE id = $1;
 
 -- name: UpdateNodeHeartbeat :execrows

@@ -33,7 +33,7 @@ func main() {
 		fs := flag.NewFlagSet("run", flag.ExitOnError)
 		policy := fs.String("policy-file", envOr("OPENGENT_EGRESS_POLICY_FILE", "/etc/opengent-egress/policy.json"), "policy file written by the node agent")
 		listen := fs.String("listen-ip", envOr("OPENGENT_EGRESS_LISTEN_IP", "0.0.0.0"), "address to listen on")
-		proxyIP := fs.String("proxy-ip", envOr("OPENGENT_EGRESS_PROXY_IP", ""), "IPv4 address returned in DNS answers")
+		proxyIP := fs.String("proxy-ip", envOr("OPENGENT_EGRESS_PROXY_IP", ""), "IPv4 address returned in DNS answers, or auto (the local address on the client's network)")
 		ports := fs.String("ports", envOr("OPENGENT_EGRESS_PORTS", "80,443"), "comma-separated ports forwarded by SNI / Host")
 		connect := fs.Uint("connect-port", envUint("OPENGENT_EGRESS_CONNECT_PORT", 3128), "HTTP CONNECT port (0 disables)")
 		dnsPort := fs.Uint("dns-port", envUint("OPENGENT_EGRESS_DNS_PORT", 53), "DNS port")
@@ -65,7 +65,9 @@ func buildConfig(policy, listen, proxyIP, ports string, connect, dnsPort uint, u
 	if cfg.ListenIP, err = netip.ParseAddr(listen); err != nil {
 		return cfg, fmt.Errorf("listen-ip: %w", err)
 	}
-	if cfg.ProxyIP, err = netip.ParseAddr(proxyIP); err != nil {
+	if proxyIP == "auto" {
+		cfg.AutoProxyIP = true
+	} else if cfg.ProxyIP, err = netip.ParseAddr(proxyIP); err != nil {
 		return cfg, fmt.Errorf("proxy-ip: %w", err)
 	}
 	for _, p := range strings.Split(ports, ",") {
