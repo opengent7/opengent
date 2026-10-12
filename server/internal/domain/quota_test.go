@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -118,6 +119,49 @@ func TestCheckInstanceQuota(t *testing.T) {
 	var qe *QuotaExceededError
 	if err := CheckInstanceQuota(tenant, project, member, InstanceUsage{Tenant: ScopeUsage{CPUMillis: 7000}}, class, false); !errors.As(err, &qe) || qe.Limit != 8 {
 		t.Fatalf("limits are reported in their own unit: %v", err)
+	}
+}
+
+func TestCheckInstanceQuotaDoesNotOverflow(t *testing.T) {
+	class := InstanceClass{}
+	if err := CheckInstanceQuota(
+		Limits{CPUCores: i64(1 << 62)},
+		Limits{},
+		Limits{},
+		InstanceUsage{Tenant: ScopeUsage{CPUMillis: 1}},
+		class,
+		false,
+	); err != nil {
+		t.Fatalf("large limit must not wrap and reject a small usage: %v", err)
+	}
+
+	var qe *QuotaExceededError
+	if err := CheckInstanceQuota(
+		Limits{RunningInstances: i64(1)},
+		Limits{},
+		Limits{},
+		InstanceUsage{Tenant: ScopeUsage{Running: math.MaxInt64}},
+		class,
+		false,
+	); !errors.As(err, &qe) || qe.Quota != "running_instances" {
+		t.Fatalf("usage increment overflow must still exceed the limit: %v", err)
+	}
+
+	gibBoundary := int64(math.MaxInt64/(1<<30) + 1)
+	for _, tc := range []struct {
+		name     string
+		limits   Limits
+		usage    ScopeUsage
+		creating bool
+	}{
+		{"memory GiB", Limits{MemoryGiB: i64(gibBoundary)}, ScopeUsage{MemoryBytes: math.MaxInt64}, false},
+		{"storage GiB", Limits{StorageGiB: i64(gibBoundary)}, ScopeUsage{DiskBytes: math.MaxInt64}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := CheckInstanceQuota(tc.limits, Limits{}, Limits{}, InstanceUsage{Tenant: tc.usage}, class, tc.creating); err != nil {
+				t.Fatalf("GiB limit multiplication must not wrap: %v", err)
+			}
+		})
 	}
 }
 

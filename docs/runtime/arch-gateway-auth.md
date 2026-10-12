@@ -1,7 +1,7 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-12（提交 3cb808c）
+> 最后核对：2026-10-12（M1b L4）
 > 关联代码：server/internal/gateway/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023。错误码见 `spec-api-errors.md`。
@@ -40,7 +40,9 @@ Gateway 按 `Host` 分流：
 | 所有者已被停用或移出项目 | `403 PERMISSION_DENIED` |
 | 租户已停用 | `403 TENANT_SUSPENDED` |
 | 只有 Cookie 的状态变更请求（非 GET / HEAD），且 `Origin` 不是实例自身地址（或 `Sec-Fetch-Site` 不是 same-origin） | `403 PERMISSION_DENIED` |
+| 实例休眠 | 通过平台层鉴权（所有者）后发起唤醒，返回 `503 INSTANCE_WAKING`，`Retry-After: 3`；并发访问只唤醒一次。唤醒被拒绝（配额不足、项目已归档）返回 `409 INSTANCE_WAKE_FAILED` 与 `details.reason` |
 | 实例启动 / 唤醒中 | `503 INSTANCE_WAKING`，`Retry-After: 3` |
+| 唤醒失败（实例因唤醒操作失败进入 `failed`） | `409 INSTANCE_WAKE_FAILED`，`details.reason` 为失败原因码 |
 | 实例已停止 | `409 INSTANCE_STOPPED` |
 | 其他不可访问的状态，或实例未响应 | `409 INSTANCE_UNAVAILABLE` |
 

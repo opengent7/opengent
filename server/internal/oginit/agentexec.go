@@ -99,6 +99,24 @@ func (a *AgentExec) IssuePairing(ctx context.Context, scopes []string) (*Pairing
 	return &p, nil
 }
 
+// IssueSession 签发指定权限范围的 T3 Bearer 会话（`t3 auth session issue --token-only`），返回令牌。
+func (a *AgentExec) IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error) {
+	args := []string{"auth", "session", "issue", "--token-only", "--ttl", ttl, "--label", label}
+	for _, s := range scopes {
+		args = append(args, "--scope", s)
+	}
+	out, err := a.run(ctx, nil, a.T3Bin, args...)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Fields(strings.TrimSpace(string(out)))
+	if len(lines) == 0 {
+		return "", errors.New("unexpected output from t3 auth session issue")
+	}
+	// 令牌是最后一个字段（容忍之前的提示行）；令牌不含空白。
+	return lines[len(lines)-1], nil
+}
+
 // RevokeSessions 吊销全部 T3 会话（成员被移出项目、实例转移等，需求文档 §7.3）。
 func (a *AgentExec) RevokeSessions(ctx context.Context) (int, error) {
 	out, err := a.run(ctx, nil, a.T3Bin, "auth", "session", "list", "--json")

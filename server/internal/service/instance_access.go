@@ -27,11 +27,17 @@ type InstanceAccessService struct {
 	store  Store
 	tokens TokenVerifier
 	clock  clock.Clock
+	waker  Waker
 }
 
-// NewInstanceAccessService 创建 InstanceAccessService。
-func NewInstanceAccessService(s Store, tokens TokenVerifier, c clock.Clock) *InstanceAccessService {
-	return &InstanceAccessService{store: s, tokens: tokens, clock: c}
+// Waker 唤醒休眠的实例（*InstanceService 满足）。返回 INSTANCE_WAKING 或 INSTANCE_WAKE_FAILED。
+type Waker interface {
+	WakeForAccess(ctx context.Context, tenantID, instanceID, userID string) error
+}
+
+// NewInstanceAccessService 创建 InstanceAccessService。waker 为 nil 时不自动唤醒（休眠的实例返回 INSTANCE_WAKING）。
+func NewInstanceAccessService(s Store, tokens TokenVerifier, c clock.Clock, waker Waker) *InstanceAccessService {
+	return &InstanceAccessService{store: s, tokens: tokens, clock: c, waker: waker}
 }
 
 // InstanceRoute 是通过授权的实例访问：经隧道转发到 NodeID 上的 InstanceID。
@@ -135,6 +141,26 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 	case r.MembershipStatus != "active" || !r.OwnerInProject:
 		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
 	}
+	// 访问休眠的实例时唤醒它（需求文档 §5.3.3、§7.4），只在完成上面的授权之后进行。
+	if r.State == string(domain.StateHibernated) && s.waker != nil {
+		return InstanceRoute{}, s.waker.WakeForAccess(ctx, r.TenantID, r.ID, userID)
+	}
+	if r.State == string(domain.StateFailed) {
+		var failure error
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries) error {
+			inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: r.TenantID, ID: r.ID})
+			if err != nil {
+				return err
+			}
+			failure = wakeFailure(ctx, q, inst)
+			return nil
+		}); err != nil {
+			return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
+		}
+		if failure != nil {
+			return InstanceRoute{}, failure
+		}
+	}
 	if err := InstanceReachable(r.ID, domain.InstanceState(r.State)); err != nil {
 		return InstanceRoute{}, err
 	}
@@ -159,4 +185,15 @@ func InstanceReachable(instanceID string, state domain.InstanceState) error {
 		return errs.New(errs.CodeInstanceStopped, "the instance is stopped").WithDetails(details)
 	}
 	return errs.New(errs.CodeInstanceUnavailable, "the instance is not available").WithDetails(details)
+}
+
+// TouchActivity 记录实例最近一次被访问的时间（Gateway 调用，系统组件，平台作用域）。
+func (s *InstanceAccessService) TouchActivity(ctx context.Context, tenantID, instanceID string) error {
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		return q.TouchInstanceActivity(ctx, sqlc.TouchInstanceActivityParams{TenantID: tenantID, ID: instanceID, At: ts(s.clock.Now())})
+	})
+	if err != nil {
+		return fmt.Errorf("touch instance %s: %w", instanceID, err)
+	}
+	return nil
 }

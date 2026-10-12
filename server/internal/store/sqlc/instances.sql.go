@@ -385,6 +385,44 @@ func (q *Queries) GetInstanceRoute(ctx context.Context, id string) (GetInstanceR
 	return i, err
 }
 
+const getLatestOperation = `-- name: GetLatestOperation :one
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1
+`
+
+type GetLatestOperationParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+// 实例最近一次的操作（判断失败是否来自唤醒）。
+func (q *Queries) GetLatestOperation(ctx context.Context, arg GetLatestOperationParams) (Operation, error) {
+	row := q.db.QueryRow(ctx, getLatestOperation, arg.TenantID, arg.InstanceID)
+	var i Operation
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.InstanceID,
+		&i.Type,
+		&i.Status,
+		&i.Phase,
+		&i.PhaseStartedAt,
+		&i.ActorType,
+		&i.RequestedBy,
+		&i.IdempotencyKey,
+		&i.Attempts,
+		&i.NodeResult,
+		&i.NodeError,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getOperation = `-- name: GetOperation :one
 SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at FROM operations WHERE tenant_id = $1 AND id = $2
 `
@@ -547,6 +585,70 @@ func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (I
 		&i.MemberDiskBytes,
 	)
 	return i, err
+}
+
+const listIdleCandidates = `-- name: ListIdleCandidates :many
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances
+WHERE state = 'running'
+  AND GREATEST(coalesce(last_active_at, '-infinity'), state_changed_at, coalesce(keep_awake_until, '-infinity')) < $1
+ORDER BY state_changed_at
+LIMIT $2
+`
+
+type ListIdleCandidatesParams struct {
+	Cutoff  pgtype.Timestamptz
+	MaxRows int32
+}
+
+// 空闲休眠的候选（平台作用域的系统任务，跨租户）：运行中、且最近活跃时间（访问、转为运行、保持唤醒截止中最晚者）
+// 早于 cutoff 的实例。是否真正空闲由调用方按生效策略与实例内活跃度判定。
+func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error) {
+	rows, err := q.db.Query(ctx, listIdleCandidates, arg.Cutoff, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentInstance{}
+	for rows.Next() {
+		var i AgentInstance
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.State,
+			&i.DesiredState,
+			&i.TargetID,
+			&i.NodeID,
+			&i.InstanceClass,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.DiskBytes,
+			&i.RuntimeVersionID,
+			&i.Image,
+			&i.SandboxRuntime,
+			&i.ActualState,
+			&i.ActualDetail,
+			&i.StatusReason,
+			&i.StatusMessage,
+			&i.DeleteAfter,
+			&i.Pinned,
+			&i.LastActiveAt,
+			&i.StateChangedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SandboxLevel,
+			&i.KeepAwakeUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listInstancesPage = `-- name: ListInstancesPage :many
@@ -960,6 +1062,38 @@ func (q *Queries) RecordOperationNodeResult(ctx context.Context, arg RecordOpera
 	return result.RowsAffected(), nil
 }
 
+const resetIdleClock = `-- name: ResetIdleClock :exec
+UPDATE agent_instances SET last_active_at = $1
+WHERE tenant_id = $2 AND state = 'running'
+  AND ($3::text IS NULL OR project_id = $3)
+  AND ($4::text IS NULL OR target_id = $4)
+  AND ($5::text IS NULL OR instance_class = $5)
+  AND ($6::text IS NULL OR id = $6)
+  AND (last_active_at IS NULL OR last_active_at < $1)
+`
+
+type ResetIdleClockParams struct {
+	At            pgtype.Timestamptz
+	TenantID      string
+	ProjectID     pgtype.Text
+	TargetID      pgtype.Text
+	InstanceClass pgtype.Text
+	ID            pgtype.Text
+}
+
+// 修改生命周期策略后，从修改时刻重新计算受影响的运行中实例的空闲时长（需求文档 §5.3.1）。为空的条件不过滤。
+func (q *Queries) ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error {
+	_, err := q.db.Exec(ctx, resetIdleClock,
+		arg.At,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.TargetID,
+		arg.InstanceClass,
+		arg.ID,
+	)
+	return err
+}
+
 const setInstanceDeleteAfter = `-- name: SetInstanceDeleteAfter :exec
 UPDATE agent_instances SET delete_after = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
@@ -1162,6 +1296,24 @@ func (q *Queries) SetOperationPhase(ctx context.Context, arg SetOperationPhasePa
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const touchInstanceActivity = `-- name: TouchInstanceActivity :exec
+UPDATE agent_instances SET last_active_at = $1
+WHERE tenant_id = $2 AND id = $3
+  AND (last_active_at IS NULL OR last_active_at < $1)
+`
+
+type TouchInstanceActivityParams struct {
+	At       pgtype.Timestamptz
+	TenantID string
+	ID       string
+}
+
+// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
+func (q *Queries) TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error {
+	_, err := q.db.Exec(ctx, touchInstanceActivity, arg.At, arg.TenantID, arg.ID)
+	return err
 }
 
 const updateInstanceState = `-- name: UpdateInstanceState :one

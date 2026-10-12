@@ -68,29 +68,34 @@ func (q *Queries) ListInstanceEventsAfter(ctx context.Context, arg ListInstanceE
 	return items, nil
 }
 
-const listProjectsAdministeredBy = `-- name: ListProjectsAdministeredBy :many
-SELECT project_id FROM project_members WHERE tenant_id = $1 AND user_id = $2 AND role = 'project_admin'
+const listProjectRolesOfUser = `-- name: ListProjectRolesOfUser :many
+SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = $2
 `
 
-type ListProjectsAdministeredByParams struct {
+type ListProjectRolesOfUserParams struct {
 	TenantID string
 	UserID   string
 }
 
-// 用户担任项目管理员的项目（事件流 scope=tenant 的可见范围）。
-func (q *Queries) ListProjectsAdministeredBy(ctx context.Context, arg ListProjectsAdministeredByParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listProjectsAdministeredBy, arg.TenantID, arg.UserID)
+type ListProjectRolesOfUserRow struct {
+	ProjectID string
+	Role      string
+}
+
+// 用户所在的项目与角色：自己的实例要求仍是该项目成员（移出项目后不再可见）。
+func (q *Queries) ListProjectRolesOfUser(ctx context.Context, arg ListProjectRolesOfUserParams) ([]ListProjectRolesOfUserRow, error) {
+	rows, err := q.db.Query(ctx, listProjectRolesOfUser, arg.TenantID, arg.UserID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListProjectRolesOfUserRow{}
 	for rows.Next() {
-		var project_id string
-		if err := rows.Scan(&project_id); err != nil {
+		var i ListProjectRolesOfUserRow
+		if err := rows.Scan(&i.ProjectID, &i.Role); err != nil {
 			return nil, err
 		}
-		items = append(items, project_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

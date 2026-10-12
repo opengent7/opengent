@@ -71,6 +71,8 @@ const (
 	QuotaManage TenantAction = "quota.manage"
 	// AuditRead 是查看租户审计日志（租户管理员与审计员，需求文档 §3.2）。
 	AuditRead TenantAction = "audit.read"
+	// LifecyclePolicyManage 是维护租户、执行目标、实例规格层的生命周期策略与查看全部策略（需求文档 §10.2.7）。
+	LifecyclePolicyManage TenantAction = "lifecycle_policy.manage"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -90,11 +92,12 @@ var tenantRules = map[TenantAction]map[string]bool{
 	TargetManage:   {TenantAdmin: true},
 	TargetListAll:  {TenantAdmin: true},
 
-	InstanceListAll:     {TenantAdmin: true},
-	ModelProviderManage: {TenantAdmin: true},
-	InstanceClassManage: {TenantAdmin: true},
-	QuotaManage:         {TenantAdmin: true},
-	AuditRead:           {TenantAdmin: true, Auditor: true},
+	InstanceListAll:       {TenantAdmin: true},
+	ModelProviderManage:   {TenantAdmin: true},
+	InstanceClassManage:   {TenantAdmin: true},
+	QuotaManage:           {TenantAdmin: true},
+	AuditRead:             {TenantAdmin: true, Auditor: true},
+	LifecyclePolicyManage: {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。

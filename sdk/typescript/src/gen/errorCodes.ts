@@ -24,6 +24,7 @@ export const ErrorCodes = {
   INSTANCE_WAKING: "INSTANCE_WAKING",
   INSTANCE_STOPPED: "INSTANCE_STOPPED",
   INSTANCE_UNAVAILABLE: "INSTANCE_UNAVAILABLE",
+  INSTANCE_WAKE_FAILED: "INSTANCE_WAKE_FAILED",
 } as const;
 
 /** 已知的错误码；服务端可能返回更新版本新增的错误码，因此 OpenGentApiError.code 的类型是 string。 */

@@ -44,3 +44,20 @@
 审查时验证：`go test -count=1 ./...`、相关包 `go test -race`、`go vet ./...` 均通过；当时未运行 Docker/PostgreSQL 集成测试。
 
 本轮修复验证：全量单元测试、相关包 race、`go vet ./...`、完整 `server/test` Docker 集成测试、`gofmt` 与 `git diff --check` 均通过。
+
+## 2026-10-12 新增 Go 代码审查
+
+依据：[ECC golang-patterns](https://github.com/affaan-m/ECC/blob/main/skills/golang-patterns/SKILL.md) 与仓库 `AGENTS.md`。本轮审查覆盖 M1b N1 出站代理、K2 实例事件流、G3 配额，以及当前 `ogctl` 客户端改动。以下问题已修复。
+
+| 优先级 | 待办 | 关联文件 | 验收标准 | 状态 |
+| --- | --- | --- | --- | --- |
+| P1 | 出站代理镜像以 `nonroot` 运行，却默认绑定 DNS `53`、透明代理 `80/443`，没有 `NET_BIND_SERVICE` 或部署侧的低端口配置；在保持默认 `ip_unprivileged_port_start=1024` 的容器运行时会启动失败 | [`Dockerfile`](/Users/huang/devel/project/huang/business/opengent/deploy/docker/Dockerfile:35)、[`main.go`](/Users/huang/devel/project/huang/business/opengent/server/cmd/egress/main.go:31) | 构建阶段只给 egress 可执行文件授予 `CAP_NET_BIND_SERVICE`，镜像继续以非 root 运行 | 已修复 |
+| P2 | 出站代理取消 context 时只关闭监听 socket，`pipe` 中的活动连接仍会阻塞在 `io.Copy`，`wg.Wait` 因而可能永久阻塞，进程无法有界关闭 | [`proxy.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/egress/proxy.go:49)、[`proxy.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/egress/proxy.go:249) | 取消 context 会关闭活动客户端和 upstream 连接，CONNECT/透明连接在有界时间内退出；空闲连接测试通过 | 已修复 |
+| P2 | SSE 事件流只在 `Open` 时快照项目成员与角色，实时事件只使用这个快照；项目成员、项目管理员或租户管理员被撤销后，已有长连接仍可继续收到原范围内事件 | [`event.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/service/event.go:99)、[`event.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/service/event.go:226) | 每次事件/心跳前在有界 context 内重新校验用户、租户、成员和项目管理员范围；撤销后关闭或 resync，集成测试通过 | 已修复 |
+| P2 | 配额检查把 `int64` 限额乘以 `1000` 或 `1<<30` 后再比较，`Limits.Validate` 没有限制上限；大合法 JSON 值会整数溢出，导致错误拒绝或放行 | [`quota.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/domain/quota.go:101)、[`quota.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/domain/quota.go:211) | 使用无溢出的 128 位比较和无溢出累加；CPU、内存、存储边界回归测试通过 | 已修复 |
+| P2 | `RunEgress` 在 UDP/TCP/透明监听逐个创建后，后续任一监听失败都会直接返回；此前创建的 listener、策略 watcher 和 goroutine 没有统一取消清理。`Validate` 也未拒绝 0、重复或冲突端口 | [`egress.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/app/egress.go:37)、[`egress.go`](/Users/huang/devel/project/huang/business/opengent/server/internal/app/egress.go:96) | 启动前完整校验端口；任一启动失败都关闭已创建资源并停止 watcher；清理和端口校验测试通过 | 已修复 |
+| P2 | `ogctl` 忽略响应体 `ReadAll` 和 JSON 解码错误；HTTP 200 返回损坏 JSON 时仍返回空响应，登录可能以空 token 成功，掩盖网关/协议错误 | [`client.go`](/Users/huang/devel/project/huang/business/opengent/server/cmd/ogctl/client.go:101) | 控制面 JSON 解码、读取、响应体上限和 `access_token` 均显式校验；Runtime HTML/纯文本和 204 兼容测试通过 | 已修复 |
+
+本轮修复验证：定向单测、`go test -race`、`go vet ./...`、完整 `go test -count=1 ./...`、事件流集成测试、`git diff --check` 与 `gofmt` 均通过；备用代理下 Docker egress 镜像构建及非 root 绑定 53/80/443 smoke test 通过。完整集成套件当前被并发新增的生命周期策略测试 `TestLifecyclePolicies` 审计断言失败阻断，失败不在本轮六项修复范围内。`golangci-lint` 未运行。
+
+修复说明：出站代理镜像为可执行文件授予 `cap_net_bind_service`，已在 `net.ipv4.ip_unprivileged_port_start=1024` 的容器中验证以 UID 65532 绑定 53 / 80 / 443；`serve` 退出时关闭全部活动连接；`RunEgress` 启动前校验端口冲突、任一监听失败时清理已创建的资源；配额比较改为无溢出的 128 位比较；`ogctl` 读取与解码失败返回错误。SSE 访问权：成员关系、项目成员、用户状态、租户状态变化时由触发器在事件频道发送 `access.changed`（迁移 00022），事件流收到涉及自己的通知或心跳时重新计算可见范围，可见范围变化先推送 `resync`、失去访问权时结束；自己的实例另要求仍是该项目成员。集成测试覆盖项目管理员降级、租户管理员降级与所有者被移出项目。

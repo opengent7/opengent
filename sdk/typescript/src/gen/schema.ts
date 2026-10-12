@@ -2280,6 +2280,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/lifecycle-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 生命周期策略列表
+         * @description 租户管理员查看本租户各层级保存的策略（需求文档 §10.2.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+         */
+        get: operations["listLifecyclePolicies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/lifecycle-policies/{level}/{scope_id}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                level: components["schemas"]["LifecyclePolicyLevel"];
+                /** @description 该层级的对象 ID：租户、项目、执行目标、实例规格或实例 */
+                scope_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 某一层的策略
+         * @description 返回该层保存的设置（没有保存时 `settings` 为空对象、不含 `id`）。可读范围：租户、执行目标、实例规格层为租户管理员；
+         *     项目层为项目成员与管理员；实例层为实例所有者与管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["getLifecyclePolicy"];
+        /**
+         * 设置某一层的策略
+         * @description 整体替换该层的设置（未提供的字段继承上一层）。租户管理员可以在租户、项目、执行目标、实例规格层设置平台范围内的任意值；
+         *     项目管理员只能在本项目设置存活时间、保持唤醒上限与成员是否可调整，数值不超过租户的生效值；实例层（所有者或管理员）
+         *     只能设置存活时间，不超过上级生效值，且需要上级允许成员调整（需求文档 §5.3.1、§5.3.6，D-029）。
+         *     存活时间 `idle_timeout_minutes` 为 0 表示不自动休眠，否则为 10 分钟 – 30 天。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+         */
+        put: operations["setLifecyclePolicy"];
+        post?: never;
+        /**
+         * 删除某一层的策略
+         * @description 删除后该层继承上一层。权限同设置。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        delete: operations["deleteLifecyclePolicy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/lifecycle-policies:effective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 生效策略预览
+         * @description 按层级合并后的最终值与每个值的来源（需求文档 §10.2.7"生效策略预览"）。指定 `instance_id` 时为该实例（所有者或管理员）；
+         *     否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
+         *     给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+         */
+        get: operations["getEffectiveLifecyclePolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2289,7 +2371,7 @@ export interface components {
          *     `ErrorBody.error.code` 不限定为该枚举，以便旧客户端兼容新增的错误码。
          * @enum {string}
          */
-        ErrorCode: "INVALID_ARGUMENT" | "UNAUTHENTICATED" | "PERMISSION_DENIED" | "NOT_FOUND" | "CONFLICT" | "INVALID_STATE" | "OPERATION_IN_PROGRESS" | "QUOTA_EXCEEDED" | "RATE_LIMITED" | "UNAVAILABLE" | "INTERNAL" | "PAYLOAD_TOO_LARGE" | "INVALID_CREDENTIALS" | "INVALID_CURRENT_PASSWORD" | "ACCOUNT_LOCKED" | "ACCOUNT_DISABLED" | "PASSWORD_CHANGE_REQUIRED" | "WEAK_PASSWORD" | "TENANT_SUSPENDED" | "INVITATION_INVALID" | "INSTANCE_WAKING" | "INSTANCE_STOPPED" | "INSTANCE_UNAVAILABLE";
+        ErrorCode: "INVALID_ARGUMENT" | "UNAUTHENTICATED" | "PERMISSION_DENIED" | "NOT_FOUND" | "CONFLICT" | "INVALID_STATE" | "OPERATION_IN_PROGRESS" | "QUOTA_EXCEEDED" | "RATE_LIMITED" | "UNAVAILABLE" | "INTERNAL" | "PAYLOAD_TOO_LARGE" | "INVALID_CREDENTIALS" | "INVALID_CURRENT_PASSWORD" | "ACCOUNT_LOCKED" | "ACCOUNT_DISABLED" | "PASSWORD_CHANGE_REQUIRED" | "WEAK_PASSWORD" | "TENANT_SUSPENDED" | "INVITATION_INVALID" | "INSTANCE_WAKING" | "INSTANCE_STOPPED" | "INSTANCE_UNAVAILABLE" | "INSTANCE_WAKE_FAILED";
         ErrorBody: {
             error: {
                 /** @example QUOTA_EXCEEDED */
@@ -2421,6 +2503,95 @@ export interface components {
             security_policy: components["schemas"]["TenantSecurityPolicy"];
             /** Format: date-time */
             created_at: string;
+        };
+        /** @enum {string} */
+        LifecyclePolicyLevel: "tenant" | "project" | "target" | "instance_class" | "instance";
+        /** @description 一层策略中设置的值；未出现的字段继承上一层 */
+        LifecycleSettings: {
+            /**
+             * Format: int64
+             * @description 存活时间（分钟）；0 表示不自动休眠，否则 10 – 43200
+             */
+            idle_timeout_minutes?: number;
+            member_adjustable?: boolean;
+            /** Format: int64 */
+            keep_awake_max_hours?: number;
+            /**
+             * Format: int64
+             * @description 待处理的权限确认阻止休眠的最长时间；0 表示不阻止
+             */
+            pending_approval_hold_minutes?: number;
+            /** Format: int64 */
+            hibernate_grace_seconds?: number;
+            member_pin_allowed?: boolean;
+            /** Format: int64 */
+            deletion_grace_hours?: number;
+            /**
+             * Format: int64
+             * @description 长期未用回收（M4 实现，当前只保存与展示）
+             */
+            reclaim_after_days?: number;
+            reclaim_notice_days?: number[];
+            snapshot_on_reclaim?: boolean;
+            /** Format: int64 */
+            archive_retention_days?: number;
+        };
+        LifecycleValues: {
+            /** Format: int64 */
+            idle_timeout_minutes: number;
+            member_adjustable: boolean;
+            /** Format: int64 */
+            keep_awake_max_hours: number;
+            /** Format: int64 */
+            pending_approval_hold_minutes: number;
+            /** Format: int64 */
+            hibernate_grace_seconds: number;
+            member_pin_allowed: boolean;
+            /** Format: int64 */
+            deletion_grace_hours: number;
+            /** Format: int64 */
+            reclaim_after_days: number;
+            reclaim_notice_days: number[];
+            snapshot_on_reclaim: boolean;
+            /** Format: int64 */
+            archive_retention_days: number;
+        };
+        LifecyclePolicy: {
+            /** @description 该层没有保存策略时缺省 */
+            id?: string;
+            level: components["schemas"]["LifecyclePolicyLevel"];
+            scope_id: string;
+            settings: components["schemas"]["LifecycleSettings"];
+            /** @description 由项目管理员设置，数值不能超过租户的生效值 */
+            bounded: boolean;
+            updated_by?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        LifecyclePolicyList: {
+            items: components["schemas"]["LifecyclePolicy"][];
+        };
+        EffectiveLifecyclePolicy: {
+            values: components["schemas"]["LifecycleValues"];
+            /** @description 每个字段的值来自哪一层（platform 为平台默认） */
+            sources: {
+                [key: string]: "platform" | "tenant" | "project" | "target" | "instance_class" | "instance";
+            };
+            member_idle_timeout: {
+                adjustable: boolean;
+                /** Format: int64 */
+                min_minutes: number;
+                /**
+                 * Format: int64
+                 * @description 上限；0 表示不限（上级为"不自动休眠"）
+                 */
+                max_minutes: number;
+            };
+            /**
+             * Format: date-time
+             * @description 按 instance_id 查询且实例运行中、会自动休眠时，按最近活跃时间与存活时间预计的休眠时间；实例内仍有回合、终端命令等活跃时会推迟
+             */
+            hibernate_at?: string;
         };
         Branding: {
             /** @description 产品显示名 */
@@ -3035,6 +3206,11 @@ export interface components {
              * @description 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
              */
             keep_awake_until?: string;
+            /**
+             * Format: date-time
+             * @description 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
+             */
+            last_active_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -8425,6 +8601,239 @@ export interface operations {
                      *     data: {"id":"ins_01j9z3k6x8q2w5e7r9t1y3u5i7","project_id":"prj_01j9z3k6x8q2w5e7r9t1y3u5i7","owner_id":"usr_01j9z3k6x8q2w5e7r9t1y3u5i7","name":"dev","state":"running","desired_state":"running","status_reason":"","status_message":"","pinned":false,"updated_at":"2026-10-12T08:00:00Z"}
                      */
                     "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listLifecyclePolicies: {
+        parameters: {
+            query?: {
+                level?: components["schemas"]["LifecyclePolicyLevel"];
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 策略 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "lcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "level": "tenant",
+                     *           "scope_id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "settings": {
+                     *             "idle_timeout_minutes": 240
+                     *           },
+                     *           "bounded": false,
+                     *           "updated_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "updated_at": "2026-10-12T08:00:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["LifecyclePolicyList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getLifecyclePolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                level: components["schemas"]["LifecyclePolicyLevel"];
+                /** @description 该层级的对象 ID：租户、项目、执行目标、实例规格或实例 */
+                scope_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 策略 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "lcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "level": "project",
+                     *       "scope_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "settings": {
+                     *         "idle_timeout_minutes": 60,
+                     *         "keep_awake_max_hours": 12
+                     *       },
+                     *       "bounded": true,
+                     *       "updated_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "updated_at": "2026-10-12T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["LifecyclePolicy"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    setLifecyclePolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                level: components["schemas"]["LifecyclePolicyLevel"];
+                /** @description 该层级的对象 ID：租户、项目、执行目标、实例规格或实例 */
+                scope_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "idle_timeout_minutes": 60,
+                 *       "keep_awake_max_hours": 12
+                 *     }
+                 */
+                "application/json": components["schemas"]["LifecycleSettings"];
+            };
+        };
+        responses: {
+            /** @description 保存后的策略 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "lcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "level": "project",
+                     *       "scope_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "settings": {
+                     *         "idle_timeout_minutes": 60,
+                     *         "keep_awake_max_hours": 12
+                     *       },
+                     *       "bounded": true,
+                     *       "updated_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "updated_at": "2026-10-12T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["LifecyclePolicy"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteLifecyclePolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                level: components["schemas"]["LifecyclePolicyLevel"];
+                /** @description 该层级的对象 ID：租户、项目、执行目标、实例规格或实例 */
+                scope_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getEffectiveLifecyclePolicy: {
+        parameters: {
+            query?: {
+                instance_id?: string;
+                project_id?: string;
+                target_id?: string;
+                /** @description 实例规格的 key */
+                instance_class?: string;
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 生效策略 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "values": {
+                     *         "idle_timeout_minutes": 60,
+                     *         "member_adjustable": true,
+                     *         "keep_awake_max_hours": 49,
+                     *         "pending_approval_hold_minutes": 0,
+                     *         "hibernate_grace_seconds": 60,
+                     *         "member_pin_allowed": false,
+                     *         "deletion_grace_hours": 24,
+                     *         "reclaim_after_days": 30,
+                     *         "reclaim_notice_days": [
+                     *           7,
+                     *           1
+                     *         ],
+                     *         "snapshot_on_reclaim": true,
+                     *         "archive_retention_days": 30
+                     *       },
+                     *       "sources": {
+                     *         "idle_timeout_minutes": "instance",
+                     *         "member_adjustable": "platform"
+                     *       },
+                     *       "member_idle_timeout": {
+                     *         "adjustable": true,
+                     *         "min_minutes": 10,
+                     *         "max_minutes": 240
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["EffectiveLifecyclePolicy"];
                 };
             };
             400: components["responses"]["Error"];

@@ -439,6 +439,7 @@ func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d ti
 	if d < 0 || d > domain.MaxKeepAwake {
 		return nil, invalidArgument("hours", fmt.Errorf("hours must be between 0 and %d", int(domain.MaxKeepAwake.Hours())))
 	}
+	// 生效策略的上限（不超过 49 小时）在事务中按实例计算。
 	if err := validIdempotencyKey(idempotencyKey); err != nil {
 		return nil, err
 	}
@@ -469,6 +470,14 @@ func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d ti
 		if err := domain.CheckAction(domain.InstanceState(inst.State), domain.ActionKeepAwake, admin); err != nil {
 			return stateErr(err, inst.State)
 		}
+		policy, err := instanceLifecycle(ctx, q, inst)
+		if err != nil {
+			return err
+		}
+		if d > time.Duration(policy.KeepAwakeMaxHours)*time.Hour {
+			return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("hours must not exceed %d (lifecycle policy)", policy.KeepAwakeMaxHours)).
+				WithDetails(map[string]any{"field": "hours", "max": policy.KeepAwakeMaxHours})
+		}
 		var until pgtype.Timestamptz
 		if d > 0 {
 			until = ts(s.clock.Now().Add(d))
@@ -494,8 +503,8 @@ func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d ti
 	return out, nil
 }
 
-// SetPinned 钉住或取消钉住实例（需求文档 §5.3.4，豁免长期未用回收）。只有项目管理员、租户管理员可以操作；
-// 成员自行钉住随生命周期策略（G2）提供。
+// SetPinned 钉住或取消钉住实例（需求文档 §5.3.4，豁免长期未用回收）。项目管理员、租户管理员可以操作；
+// 生命周期策略允许时（member_pin_allowed）所有者也可以操作。
 func (s *InstanceService) SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -522,8 +531,14 @@ func (s *InstanceService) SetPinned(ctx context.Context, instanceID string, pinn
 			return stateErr(err, inst.State)
 		}
 		if !admin {
-			return errs.New(errs.CodePermissionDenied, "only project or tenant admins can pin instances").
-				WithDetails(map[string]any{"action": string(action)})
+			policy, err := instanceLifecycle(ctx, q, inst)
+			if err != nil {
+				return err
+			}
+			if !policy.MemberPinAllowed {
+				return errs.New(errs.CodePermissionDenied, "the lifecycle policy does not allow members to pin instances").
+					WithDetails(map[string]any{"action": string(action)})
+			}
 		}
 		if out, err = q.SetInstancePinned(ctx, sqlc.SetInstancePinnedParams{TenantID: inst.TenantID, ID: inst.ID, Pinned: pinned}); err != nil {
 			return err
@@ -546,7 +561,11 @@ func (s *InstanceService) delete(ctx context.Context, q *sqlc.Queries, tx pgx.Tx
 	}
 	deleteAfter := s.clock.Now().UTC()
 	if !force {
-		deleteAfter = deleteAfter.Add(domain.DeletionGrace)
+		policy, err := instanceLifecycle(ctx, q, inst)
+		if err != nil {
+			return sqlc.Operation{}, inst, err
+		}
+		deleteAfter = deleteAfter.Add(time.Duration(policy.DeletionGraceHours) * time.Hour)
 	}
 	if err := q.SetInstanceDeleteAfter(ctx, sqlc.SetInstanceDeleteAfterParams{TenantID: inst.TenantID, ID: inst.ID, DeleteAfter: ts(deleteAfter)}); err != nil {
 		return sqlc.Operation{}, inst, err

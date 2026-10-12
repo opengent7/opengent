@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -295,5 +296,148 @@ func TestProxyUnknownClient(t *testing.T) {
 	}
 	if e := env.rep.last(); e.Reason != ReasonUnknownClient || e.ClientIP != loopback {
 		t.Fatalf("block event: %+v", e)
+	}
+}
+
+func TestProxyServeStopsActiveTransparentTransfer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stop    func(context.CancelFunc, net.Listener)
+		wantErr bool
+	}{
+		{name: "context cancellation", stop: func(cancel context.CancelFunc, _ net.Listener) { cancel() }},
+		{name: "listener failure", stop: func(_ context.CancelFunc, l net.Listener) { _ = l.Close() }, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = l.Close() }()
+
+			upstreamReady := make(chan struct{})
+			upstreamDone := make(chan error, 1)
+			proxy := &Proxy{
+				Tables: testTables(t, loopback),
+				Resolve: func(context.Context, string) ([]netip.Addr, error) {
+					return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
+				},
+				Dial: func(context.Context, string, string) (net.Conn, error) {
+					proxyConn, upstream := net.Pipe()
+					go func() {
+						defer func() { _ = upstream.Close() }()
+						buf := make([]byte, 512)
+						n, err := upstream.Read(buf)
+						if err != nil || !strings.Contains(string(buf[:n]), "Host: github.com") {
+							upstreamDone <- fmt.Errorf("read forwarded request: %q: %w", buf[:n], err)
+							return
+						}
+						close(upstreamReady)
+						_, err = upstream.Read(buf[:1])
+						if err == nil {
+							err = errors.New("upstream connection remained open")
+						}
+						upstreamDone <- err
+					}()
+					return proxyConn, nil
+				},
+				Report: &recordingReporter{}, Now: func() time.Time { return now }, Logger: slog.Default(),
+				SniffTimeout: time.Second, DialTimeout: time.Second,
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- proxy.ServeTransparent(ctx, l, 443) }()
+
+			conn, err := net.Dial("tcp", l.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: github.com\r\n\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-upstreamReady:
+			case <-time.After(time.Second):
+				t.Fatal("transparent transfer did not reach upstream")
+			}
+			tc.stop(cancel, l)
+
+			select {
+			case err := <-done:
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("ServeTransparent error = %v, want error %v", err, tc.wantErr)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("ServeTransparent did not stop with an idle upstream")
+			}
+			select {
+			case err := <-upstreamDone:
+				if err == nil {
+					t.Fatal("upstream read unexpectedly succeeded")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("upstream connection was not closed")
+			}
+		})
+	}
+}
+
+func TestProxyServeConnectClosesIdleUpstreamOnCancel(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+
+	upstreamClosed := make(chan error, 1)
+	rep := &recordingReporter{}
+	proxy := &Proxy{
+		Tables: testTables(t, loopback),
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			proxyConn, upstream := net.Pipe()
+			go func() {
+				defer func() { _ = upstream.Close() }()
+				_, err := upstream.Read(make([]byte, 1))
+				upstreamClosed <- err
+			}()
+			return proxyConn, nil
+		},
+		Report: rep, Now: func() time.Time { return now }, Logger: slog.Default(), SniffTimeout: time.Second, DialTimeout: time.Second,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- proxy.ServeConnect(ctx, l) }()
+
+	conn, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := io.WriteString(conn, "CONNECT 10.20.3.4:22 HTTP/1.1\r\nHost: 10.20.3.4:22\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || !strings.Contains(line, "200") {
+		t.Fatalf("CONNECT response = %q, %v (last block: %+v)", line, err, rep.last())
+	}
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ServeConnect after cancellation: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ServeConnect did not stop after cancellation")
+	}
+	select {
+	case err := <-upstreamClosed:
+		if err == nil {
+			t.Fatal("idle upstream was not closed")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("idle upstream connection was not closed")
 	}
 }

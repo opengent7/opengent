@@ -216,6 +216,18 @@ type InstanceEvent struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type LifecyclePolicy struct {
+	ID        string
+	TenantID  string
+	Level     string
+	ScopeID   string
+	Settings  []byte
+	Bounded   bool
+	UpdatedBy string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
 type Membership struct {
 	TenantID       string
 	UserID         string

@@ -103,6 +103,67 @@ func TestRunEgressDNSAndReload(t *testing.T) {
 	}
 }
 
+func TestEgressConfigValidatePorts(t *testing.T) {
+	base := EgressConfig{
+		PolicyFile:     "policy.json",
+		ListenIP:       netip.MustParseAddr("127.0.0.1"),
+		ProxyIP:        netip.MustParseAddr("172.30.0.2"),
+		Ports:          []uint16{8443},
+		DNSPort:        5353,
+		ReloadInterval: time.Second,
+	}
+	for name, mutate := range map[string]func(*EgressConfig){
+		"zero dns port":                      func(c *EgressConfig) { c.DNSPort = 0 },
+		"zero transparent port":              func(c *EgressConfig) { c.Ports = []uint16{0} },
+		"duplicate transparent port":         func(c *EgressConfig) { c.Ports = []uint16{8443, 8443} },
+		"transparent conflicts with dns":     func(c *EgressConfig) { c.Ports = []uint16{5353} },
+		"connect conflicts with dns":         func(c *EgressConfig) { c.ConnectPort = 5353 },
+		"connect conflicts with transparent": func(c *EgressConfig) { c.ConnectPort = 8443 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := base
+			mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatal("Validate unexpectedly accepted conflicting port configuration")
+			}
+		})
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+}
+
+func TestRunEgressCleansUpAfterListenFailure(t *testing.T) {
+	dir := t.TempDir()
+	policy := filepath.Join(dir, "policy.json")
+	writePolicy(t, policy, "github.com")
+	blocked, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockedPort := uint16(blocked.Addr().(*net.TCPAddr).Port) //nolint:gosec // ephemeral test port is in range
+	dnsPort := freePort(t)
+	cfg := EgressConfig{
+		PolicyFile: policy, ListenIP: netip.MustParseAddr("127.0.0.1"), ProxyIP: netip.MustParseAddr("172.30.0.2"),
+		Ports: []uint16{blockedPort}, DNSPort: dnsPort, ReloadInterval: time.Second,
+	}
+	if err := RunEgress(context.Background(), cfg, slog.New(slog.DiscardHandler)); err == nil {
+		t.Fatal("RunEgress unexpectedly succeeded with an occupied transparent port")
+	}
+	_ = blocked.Close()
+
+	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: int(dnsPort)})
+	if err != nil {
+		t.Fatalf("DNS UDP listener leaked after startup failure: %v", err)
+	}
+	_ = udp.Close()
+	tcp, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(dnsPort))))
+	if err != nil {
+		t.Fatalf("DNS TCP listener leaked after startup failure: %v", err)
+	}
+	_ = tcp.Close()
+}
+
 // queryA 直接发送 A 查询（不经过系统解析器）；NXDOMAIN 等返回错误。
 func queryA(network, server, host string) ([]netip.Addr, error) {
 	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 1, RecursionDesired: true})

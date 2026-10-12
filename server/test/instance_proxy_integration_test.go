@@ -133,6 +133,8 @@ func TestInstanceProxy(t *testing.T) {
 	if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("instance responses must carry nosniff")
 	}
+	// 经 Gateway 的访问记录为实例的最近活跃时间（空闲判定的条件 1）。
+	eventually(t, "last_active_at recorded", func() bool { return lp.instance(w.memberA, id).str("last_active_at") != "" })
 
 	// 成员私有：租户管理员、超级管理员与其他租户成员都看不到实例；缺少或伪造凭据 401。
 	for name, token := range map[string]string{"tenant admin": w.adminA, "super admin": w.super, "other tenant": w.memberB, "auditor": w.auditorA} {

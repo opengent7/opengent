@@ -59,6 +59,8 @@ type Lifecycle struct {
 	ReadyTimeout time.Duration `koanf:"ready_timeout"`
 	// StopGrace 是优雅停止的等待时间（需求文档 §5.3.2 graceful_timeout）。
 	StopGrace time.Duration `koanf:"stop_grace"`
+	// IdleCheckInterval 是空闲休眠检查的间隔。
+	IdleCheckInterval time.Duration `koanf:"idle_check_interval"`
 }
 
 // Tunnel 是节点接入配置（需求文档 §7.5、§8.4.1；M1a 任务 B1、B2）。控制面提供注册服务（用注册令牌换节点证书），
@@ -211,6 +213,7 @@ var serverDefaults = map[string]any{
 	"lifecycle.ensure_timeout":      "15m",
 	"lifecycle.ready_timeout":       "5m",
 	"lifecycle.stop_grace":          "60s",
+	"lifecycle.idle_check_interval": "1m",
 	"mail.timeout":                  "15s",
 	"bootstrap.admin_email":         "admin@opengent.local",
 	"bootstrap.admin_name":          "Super Admin",

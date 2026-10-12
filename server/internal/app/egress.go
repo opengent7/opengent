@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -44,8 +45,25 @@ func (c EgressConfig) Validate() error {
 		return errors.New("listen ip is required")
 	case len(c.Ports) == 0:
 		return errors.New("at least one port is required")
+	case c.DNSPort == 0:
+		return errors.New("dns port is required")
 	case c.ReloadInterval <= 0 || c.ReloadInterval > 30*time.Second:
 		return errors.New("reload interval must be between 0 and 30s (rules must apply within 60s)")
+	}
+	seen := map[uint16]string{c.DNSPort: "dns port"}
+	for _, port := range c.Ports {
+		if port == 0 {
+			return errors.New("transparent port must be between 1 and 65535")
+		}
+		if owner, ok := seen[port]; ok {
+			return fmt.Errorf("port %d conflicts with %s", port, owner)
+		}
+		seen[port] = "transparent port"
+	}
+	if c.ConnectPort != 0 {
+		if owner, ok := seen[c.ConnectPort]; ok {
+			return fmt.Errorf("connect port %d conflicts with %s", c.ConnectPort, owner)
+		}
 	}
 	return nil
 }
@@ -78,7 +96,16 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 
 	addr := func(port uint16) string { return net.JoinHostPort(cfg.ListenIP.String(), strconv.Itoa(int(port))) }
 	var lc net.ListenConfig
-	g, gctx := errgroup.WithContext(ctx)
+	runCtx, cancel := context.WithCancel(ctx)
+	g, gctx := errgroup.WithContext(runCtx)
+	var listeners []io.Closer
+	defer func() {
+		cancel()
+		for _, listener := range listeners {
+			_ = listener.Close()
+		}
+		_ = g.Wait()
+	}()
 	g.Go(func() error { tables.Watch(gctx, cfg.PolicyFile, cfg.ReloadInterval, logger); return nil })
 	udpAddr, err := net.ResolveUDPAddr("udp", addr(cfg.DNSPort))
 	if err != nil {
@@ -88,24 +115,28 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 	if err != nil {
 		return fmt.Errorf("listen dns/udp: %w", err)
 	}
+	listeners = append(listeners, udp)
 	g.Go(func() error { return dns.ServeUDP(gctx, udp) })
-	tcpDNS, err := lc.Listen(ctx, "tcp", addr(cfg.DNSPort))
+	tcpDNS, err := lc.Listen(runCtx, "tcp", addr(cfg.DNSPort))
 	if err != nil {
 		return fmt.Errorf("listen dns/tcp: %w", err)
 	}
+	listeners = append(listeners, tcpDNS)
 	g.Go(func() error { return dns.ServeTCP(gctx, tcpDNS) })
 	for _, port := range cfg.Ports {
-		l, err := lc.Listen(ctx, "tcp", addr(port))
+		l, err := lc.Listen(runCtx, "tcp", addr(port))
 		if err != nil {
 			return fmt.Errorf("listen %d: %w", port, err)
 		}
+		listeners = append(listeners, l)
 		g.Go(func() error { return proxy.ServeTransparent(gctx, l, port) })
 	}
 	if cfg.ConnectPort != 0 {
-		l, err := lc.Listen(ctx, "tcp", addr(cfg.ConnectPort))
+		l, err := lc.Listen(runCtx, "tcp", addr(cfg.ConnectPort))
 		if err != nil {
 			return fmt.Errorf("listen connect %d: %w", cfg.ConnectPort, err)
 		}
+		listeners = append(listeners, l)
 		g.Go(func() error { return proxy.ServeConnect(gctx, l) })
 	}
 	logger.InfoContext(ctx, "egress proxy listening", "listen_ip", cfg.ListenIP, "proxy_ip", cfg.ProxyIP,

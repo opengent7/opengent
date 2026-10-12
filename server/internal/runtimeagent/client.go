@@ -112,3 +112,10 @@ func (c *Client) RevokeSessions(ctx context.Context) (int, error) {
 	err := c.do(ctx, http.MethodPost, "/v1/sessions:revoke", nil, &out, http.StatusOK)
 	return out.Revoked, err
 }
+
+// Activity 读取实例内的活跃度（进行中的回合、待处理的权限确认、终端前台进程）。
+func (c *Client) Activity(ctx context.Context) (Activity, error) {
+	var out Activity
+	err := c.do(ctx, http.MethodGet, "/v1/activity", nil, &out, http.StatusOK)
+	return out, err
+}

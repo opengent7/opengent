@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -26,6 +27,7 @@ type fakeInit struct {
 	mu      sync.Mutex
 	reqs    []oginit.Request
 	running bool
+	tokens  int
 }
 
 func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
@@ -42,6 +44,9 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		return &oginit.Response{OK: true, Revoked: 2}, nil
 	case oginit.OpStatus:
 		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: f.running}}, nil
+	case oginit.OpIssueReaderSession:
+		f.tokens++
+		return &oginit.Response{OK: true, Token: fmt.Sprintf("reader-%d", f.tokens)}, nil
 	}
 	return &oginit.Response{Error: "unknown"}, nil
 }

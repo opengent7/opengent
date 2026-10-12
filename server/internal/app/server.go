@@ -252,12 +252,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
 		}),
 
-		ModelProviders:  providers,
-		InstanceClasses: service.NewInstanceClassService(db, rec),
-		Quotas:          service.NewQuotaService(db, rec),
-		AuditLogs:       service.NewAuditLogService(db, rec),
-		BrandAssets:     service.NewBrandAssetService(db),
-		Events:          service.NewEventService(db, bus, logger),
+		ModelProviders:    providers,
+		InstanceClasses:   service.NewInstanceClassService(db, rec),
+		Quotas:            service.NewQuotaService(db, rec),
+		AuditLogs:         service.NewAuditLogService(db, rec),
+		BrandAssets:       service.NewBrandAssetService(db),
+		Events:            service.NewEventService(db, bus, logger),
+		LifecyclePolicies: service.NewLifecyclePolicyService(db, rec, clk),
 		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
 			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain,
 		}),
@@ -270,6 +271,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, err
 	}
+	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
 	return &Server{Handler: h, Nodes: nodes, CA: ca, Lifecycle: lc, Bus: bus, DB: db}, nil
 }
 
@@ -291,6 +293,7 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 	opts := lifecycle.Options{
 		Logger: logger.With("component", "lifecycle"), Store: db, Audit: rec, Nodes: offlineNodes{}, Config: config,
 		EnsureTimeout: cfg.Lifecycle.EnsureTimeout, ReadyTimeout: cfg.Lifecycle.ReadyTimeout, StopGrace: cfg.Lifecycle.StopGrace,
+		IdleCheckInterval: cfg.Lifecycle.IdleCheckInterval,
 	}
 	if ca != nil {
 		cert, err := ca.IssuePlatformClient("control-plane", 90*24*time.Hour)

@@ -80,5 +80,7 @@ other = "审计员"
 other = "实例正在启动，请稍后重试"
 [error.INSTANCE_STOPPED]
 other = "实例已停止，请先启动实例"
+[error.INSTANCE_WAKE_FAILED]
+other = "实例唤醒失败"
 [error.INSTANCE_UNAVAILABLE]
 other = "实例当前不可访问"

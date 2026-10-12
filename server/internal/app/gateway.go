@@ -17,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -176,11 +177,17 @@ func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (
 	if err != nil {
 		return nil, err
 	}
-	access := service.NewInstanceAccessService(deps.DB, verifier, clk)
+	// 访问唤醒（L4）：在事务中放入唤醒操作，由控制面的 worker 执行。
+	queue, err := lifecycle.NewInsertOnlyQueue(deps.DB.Pool(), logger.With("component", "river"))
+	if err != nil {
+		return nil, err
+	}
+	waker := service.NewInstanceService(deps.DB, audit.NewRecorder(clk), clk, queue, service.ConnectOptions{})
+	access := service.NewInstanceAccessService(deps.DB, verifier, clk, waker)
 	return gateway.NewInstanceProxy(gateway.InstanceOptions{
 		Logger: logger, EnvDomain: cfg.HTTP.EnvDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
 		ClientCert: cert, AllowedOrigins: cfg.HTTP.AllowedOrigins, PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
-		CookieKey: gateway.DeriveCookieKey(seed),
+		CookieKey: gateway.DeriveCookieKey(seed), Activity: access,
 	}), nil
 }
 
@@ -193,7 +200,7 @@ func toRoute(r service.InstanceRoute, err error) (gateway.Route, error) {
 	if err != nil {
 		return gateway.Route{}, err
 	}
-	return gateway.Route{InstanceID: r.InstanceID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID}, nil
+	return gateway.Route{InstanceID: r.InstanceID, TenantID: r.TenantID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID}, nil
 }
 
 func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string) (gateway.Route, error) {

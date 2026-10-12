@@ -52,6 +52,8 @@ tags:
     description: 平台管理（超级管理员）
   - name: events
     description: 事件流
+  - name: lifecycle-policies
+    description: 生命周期策略
 paths:
   /healthz:
     get:
@@ -4455,6 +4457,201 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /lifecycle-policies:
+    get:
+      operationId: listLifecyclePolicies
+      tags: [lifecycle-policies]
+      summary: 生命周期策略列表
+      description: 租户管理员查看本租户各层级保存的策略（需求文档 §10.2.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: level
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/LifecyclePolicyLevel"
+      responses:
+        "200":
+          description: 策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifecyclePolicyList"
+              example:
+                items:
+                  - id: lcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    level: tenant
+                    scope_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    settings: {idle_timeout_minutes: 240}
+                    bounded: false
+                    updated_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    updated_at: "2026-10-12T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /lifecycle-policies/{level}/{scope_id}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: level
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/LifecyclePolicyLevel"
+      - name: scope_id
+        in: path
+        required: true
+        description: 该层级的对象 ID：租户、项目、执行目标、实例规格或实例
+        schema:
+          type: string
+          example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getLifecyclePolicy
+      tags: [lifecycle-policies]
+      summary: 某一层的策略
+      description: |
+        返回该层保存的设置（没有保存时 `settings` 为空对象、不含 `id`）。可读范围：租户、执行目标、实例规格层为租户管理员；
+        项目层为项目成员与管理员；实例层为实例所有者与管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifecyclePolicy"
+              example:
+                id: lcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                level: project
+                scope_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                settings: {idle_timeout_minutes: 60, keep_awake_max_hours: 12}
+                bounded: true
+                updated_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                updated_at: "2026-10-12T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setLifecyclePolicy
+      tags: [lifecycle-policies]
+      summary: 设置某一层的策略
+      description: |
+        整体替换该层的设置（未提供的字段继承上一层）。租户管理员可以在租户、项目、执行目标、实例规格层设置平台范围内的任意值；
+        项目管理员只能在本项目设置存活时间、保持唤醒上限与成员是否可调整，数值不超过租户的生效值；实例层（所有者或管理员）
+        只能设置存活时间，不超过上级生效值，且需要上级允许成员调整（需求文档 §5.3.1、§5.3.6，D-029）。
+        存活时间 `idle_timeout_minutes` 为 0 表示不自动休眠，否则为 10 分钟 – 30 天。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LifecycleSettings"
+            example: {idle_timeout_minutes: 60, keep_awake_max_hours: 12}
+      responses:
+        "200":
+          description: 保存后的策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifecyclePolicy"
+              example:
+                id: lcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                level: project
+                scope_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                settings: {idle_timeout_minutes: 60, keep_awake_max_hours: 12}
+                bounded: true
+                updated_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                updated_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteLifecyclePolicy
+      tags: [lifecycle-policies]
+      summary: 删除某一层的策略
+      description: 删除后该层继承上一层。权限同设置。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /lifecycle-policies:effective:
+    get:
+      operationId: getEffectiveLifecyclePolicy
+      tags: [lifecycle-policies]
+      summary: 生效策略预览
+      description: |
+        按层级合并后的最终值与每个值的来源（需求文档 §10.2.7"生效策略预览"）。指定 `instance_id` 时为该实例（所有者或管理员）；
+        否则按 `project_id`（必填）与可选的 `target_id`、`instance_class` 计算（项目成员可查看）。`member_idle_timeout`
+        给出成员可设置的存活时间范围。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: instance_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: target_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: instance_class
+          in: query
+          required: false
+          description: 实例规格的 key
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 生效策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EffectiveLifecyclePolicy"
+              example:
+                values:
+                  idle_timeout_minutes: 60
+                  member_adjustable: true
+                  keep_awake_max_hours: 49
+                  pending_approval_hold_minutes: 0
+                  hibernate_grace_seconds: 60
+                  member_pin_allowed: false
+                  deletion_grace_hours: 24
+                  reclaim_after_days: 30
+                  reclaim_notice_days: [7, 1]
+                  snapshot_on_reclaim: true
+                  archive_retention_days: 30
+                sources: {idle_timeout_minutes: instance, member_adjustable: platform}
+                member_idle_timeout: {adjustable: true, min_minutes: 10, max_minutes: 240}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -4672,6 +4869,7 @@ components:
         - INSTANCE_WAKING
         - INSTANCE_STOPPED
         - INSTANCE_UNAVAILABLE
+        - INSTANCE_WAKE_FAILED
     ErrorBody:
       type: object
       required: [error]
@@ -4896,6 +5094,147 @@ components:
           type: string
           format: date-time
 
+    LifecyclePolicyLevel:
+      type: string
+      enum: [tenant, project, target, instance_class, instance]
+    LifecycleSettings:
+      type: object
+      description: 一层策略中设置的值；未出现的字段继承上一层
+      properties:
+        idle_timeout_minutes:
+          type: integer
+          format: int64
+          description: 存活时间（分钟）；0 表示不自动休眠，否则 10 – 43200
+        member_adjustable:
+          type: boolean
+        keep_awake_max_hours:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 49
+        pending_approval_hold_minutes:
+          type: integer
+          format: int64
+          description: 待处理的权限确认阻止休眠的最长时间；0 表示不阻止
+        hibernate_grace_seconds:
+          type: integer
+          format: int64
+          minimum: 10
+          maximum: 600
+        member_pin_allowed:
+          type: boolean
+        deletion_grace_hours:
+          type: integer
+          format: int64
+        reclaim_after_days:
+          type: integer
+          format: int64
+          description: 长期未用回收（M4 实现，当前只保存与展示）
+        reclaim_notice_days:
+          type: array
+          items:
+            type: integer
+            format: int64
+        snapshot_on_reclaim:
+          type: boolean
+        archive_retention_days:
+          type: integer
+          format: int64
+    LifecycleValues:
+      type: object
+      required: [idle_timeout_minutes, member_adjustable, keep_awake_max_hours, pending_approval_hold_minutes, hibernate_grace_seconds,
+                 member_pin_allowed, deletion_grace_hours, reclaim_after_days, reclaim_notice_days, snapshot_on_reclaim, archive_retention_days]
+      properties:
+        idle_timeout_minutes:
+          type: integer
+          format: int64
+        member_adjustable:
+          type: boolean
+        keep_awake_max_hours:
+          type: integer
+          format: int64
+        pending_approval_hold_minutes:
+          type: integer
+          format: int64
+        hibernate_grace_seconds:
+          type: integer
+          format: int64
+        member_pin_allowed:
+          type: boolean
+        deletion_grace_hours:
+          type: integer
+          format: int64
+        reclaim_after_days:
+          type: integer
+          format: int64
+        reclaim_notice_days:
+          type: array
+          items:
+            type: integer
+            format: int64
+        snapshot_on_reclaim:
+          type: boolean
+        archive_retention_days:
+          type: integer
+          format: int64
+    LifecyclePolicy:
+      type: object
+      required: [level, scope_id, settings, bounded]
+      properties:
+        id:
+          type: string
+          description: 该层没有保存策略时缺省
+        level:
+          $ref: "#/components/schemas/LifecyclePolicyLevel"
+        scope_id:
+          type: string
+        settings:
+          $ref: "#/components/schemas/LifecycleSettings"
+        bounded:
+          type: boolean
+          description: 由项目管理员设置，数值不能超过租户的生效值
+        updated_by:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+    LifecyclePolicyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LifecyclePolicy"
+    EffectiveLifecyclePolicy:
+      type: object
+      required: [values, sources, member_idle_timeout]
+      properties:
+        values:
+          $ref: "#/components/schemas/LifecycleValues"
+        sources:
+          type: object
+          description: 每个字段的值来自哪一层（platform 为平台默认）
+          additionalProperties:
+            type: string
+            enum: [platform, tenant, project, target, instance_class, instance]
+        member_idle_timeout:
+          type: object
+          required: [adjustable, min_minutes, max_minutes]
+          properties:
+            adjustable:
+              type: boolean
+            min_minutes:
+              type: integer
+              format: int64
+            max_minutes:
+              type: integer
+              format: int64
+              description: 上限；0 表示不限（上级为"不自动休眠"）
+        hibernate_at:
+          type: string
+          format: date-time
+          description: 按 instance_id 查询且实例运行中、会自动休眠时，按最近活跃时间与存活时间预计的休眠时间；实例内仍有回合、终端命令等活跃时会推迟
     Branding:
       type: object
       properties:
@@ -6061,6 +6400,10 @@ components:
           type: string
           format: date-time
           description: 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
+        last_active_at:
+          type: string
+          format: date-time
+          description: 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
         created_at:
           type: string
           format: date-time

@@ -45,6 +45,7 @@
 | `INVITATION_INVALID` | 410 | 邀请无效、过期、已使用或已吊销 | — |
 | `INSTANCE_WAKING` | 503 | 实例正在启动或唤醒，带 `Retry-After: 3`，客户端稍后重试 | `instance_id`、`state` |
 | `INSTANCE_STOPPED` | 409 | 实例已停止，需要手动启动（不会自动唤醒） | `instance_id`、`state` |
+| `INSTANCE_WAKE_FAILED` | 409 | 访问触发的唤醒没有成功：被拒绝（配额不足、项目已归档），或唤醒操作在节点上失败 | `instance_id`、`state`、`reason`（`QUOTA_EXCEEDED`、`INVALID_STATE` 或失败原因码）、`message` |
 | `INSTANCE_UNAVAILABLE` | 409 | 实例处于其他不可访问的状态（失败、删除中），或未能响应 | `instance_id`、`state` |
 
 ## 实例操作失败原因

@@ -167,6 +167,10 @@ func instanceDTO(i sqlc.AgentInstance) gen.Instance {
 		t := i.KeepAwakeUntil.Time.UTC()
 		out.KeepAwakeUntil = &t
 	}
+	if i.LastActiveAt.Valid {
+		t := i.LastActiveAt.Time.UTC()
+		out.LastActiveAt = &t
+	}
 	return out
 }
 

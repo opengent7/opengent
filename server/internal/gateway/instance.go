@@ -33,6 +33,7 @@ const ForwardPort = 7443
 // Route 是通过授权的实例访问。
 type Route struct {
 	InstanceID string
+	TenantID   string
 	NodeID     string
 	UserID     string
 	// SessionID 是凭据所属的平台登录会话（写入 og_gw Cookie）。
@@ -59,6 +60,14 @@ type Authorizer interface {
 	AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (Route, error)
 }
 
+// ActivityRecorder 记录实例最近一次被访问的时间（空闲判定的条件 1，需求文档 §5.3.1）。
+type ActivityRecorder interface {
+	TouchActivity(ctx context.Context, tenantID, instanceID string) error
+}
+
+// activityInterval 是记录访问时间的最短间隔：同一实例的请求在该间隔内只写一次；WebSocket 连接期间按该间隔持续记录。
+const activityInterval = 30 * time.Second
+
 // StreamOpener 打开到实例端口的数据流（tunnel.Hub）。
 type StreamOpener interface {
 	OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error)
@@ -84,6 +93,8 @@ type InstanceOptions struct {
 	CookieKey []byte
 	// Now 返回当前时间，默认 time.Now（测试可替换）。
 	Now func() time.Time
+	// Activity 记录实例的访问时间；为 nil 时不记录。
+	Activity ActivityRecorder
 }
 
 type routeKey struct{}
@@ -102,7 +113,7 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	p := &instanceProxy{o: o, ws: map[string]int{}, cookies: cookieCodec{key: o.CookieKey}}
+	p := &instanceProxy{o: o, ws: map[string]int{}, touched: map[string]time.Time{}, cookies: cookieCodec{key: o.CookieKey}}
 	transport := &http.Transport{
 		DialTLSContext:        p.dial,
 		ForceAttemptHTTP2:     false,
@@ -132,6 +143,8 @@ type instanceProxy struct {
 	cookies cookieCodec
 	mu      sync.Mutex
 	ws      map[string]int
+	// touched 是每个实例最近一次记录访问时间的时刻（节流）。
+	touched map[string]time.Time
 }
 
 // sessionPath 是 Gateway 在实例域名上的自有端点：用 Access Token 或一次性票据建立 og_gw Cookie，不转发。
@@ -171,6 +184,7 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.writeError(w, r, err)
 		return
 	}
+	p.touch(route, false)
 	if isUpgrade(r) {
 		release, ok := p.acquireWebSocket(id)
 		if !ok {
@@ -179,6 +193,21 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
+		// 连接期间持续记录访问时间，断开时再记录一次（空闲从最后一个连接断开时开始计算）。
+		stop := make(chan struct{})
+		defer func() { close(stop); p.touch(route, true) }()
+		go func() {
+			t := time.NewTicker(activityInterval)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					p.touch(route, true)
+				}
+			}
+		}()
 	}
 	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), routeKey{}, route)))
 }
@@ -295,6 +324,35 @@ func credentialsOf(r *http.Request) Credentials {
 
 func isUpgrade(r *http.Request) bool {
 	return strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
+// touch 异步记录实例的访问时间；force 为 false 时同一实例在 activityInterval 内只记录一次。
+func (p *instanceProxy) touch(route Route, force bool) {
+	if p.o.Activity == nil || route.TenantID == "" {
+		return
+	}
+	now := p.o.Now()
+	p.mu.Lock()
+	if last, ok := p.touched[route.InstanceID]; ok && !force && now.Sub(last) < activityInterval {
+		p.mu.Unlock()
+		return
+	}
+	p.touched[route.InstanceID] = now
+	if len(p.touched) > 10000 { // 防止长期运行时无限增长：清理过期的记录
+		for k, v := range p.touched {
+			if now.Sub(v) > activityInterval {
+				delete(p.touched, k)
+			}
+		}
+	}
+	p.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := p.o.Activity.TouchActivity(ctx, route.TenantID, route.InstanceID); err != nil {
+			p.o.Logger.Warn("record instance activity", "instance_id", route.InstanceID, "error", err)
+		}
+	}()
 }
 
 func (p *instanceProxy) acquireWebSocket(id string) (func(), bool) {

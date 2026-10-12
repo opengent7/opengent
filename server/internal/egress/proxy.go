@@ -38,25 +38,50 @@ type Proxy struct {
 
 // ServeTransparent 在 l 上接受实例连接；port 是该监听对应的目标端口。
 func (p *Proxy) ServeTransparent(ctx context.Context, l net.Listener, port uint16) error {
-	return p.serve(ctx, l, func(conn net.Conn) { p.handleTransparent(ctx, conn, port) })
+	return p.serve(ctx, l, func(ctx context.Context, conn net.Conn) { p.handleTransparent(ctx, conn, port) })
 }
 
 // ServeConnect 在 l 上接受 HTTP CONNECT 请求。
 func (p *Proxy) ServeConnect(ctx context.Context, l net.Listener) error {
-	return p.serve(ctx, l, func(conn net.Conn) { p.handleConnect(ctx, conn) })
+	return p.serve(ctx, l, func(ctx context.Context, conn net.Conn) { p.handleConnect(ctx, conn) })
 }
 
-func (p *Proxy) serve(ctx context.Context, l net.Listener, handle func(net.Conn)) error {
-	go func() {
-		<-ctx.Done()
-		_ = l.Close()
-	}()
+func (p *Proxy) serve(ctx context.Context, l net.Listener, handle func(context.Context, net.Conn)) error {
+	runCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	var activeMu sync.Mutex
+	active := make(map[net.Conn]struct{})
+	closeActive := func() {
+		activeMu.Lock()
+		conns := make([]net.Conn, 0, len(active))
+		for conn := range active {
+			conns = append(conns, conn)
+		}
+		activeMu.Unlock()
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+	}
+	stop := make(chan struct{})
+	go func() {
+		select {
+		case <-runCtx.Done():
+			_ = l.Close()
+			closeActive()
+		case <-stop:
+		}
+	}()
+	defer func() {
+		cancel()
+		close(stop)
+		_ = l.Close()
+		closeActive()
+		wg.Wait()
+	}()
 	for {
 		conn, err := l.Accept()
 		if err != nil {
-			if ctx.Err() != nil {
+			if runCtx.Err() != nil {
 				return nil
 			}
 			var ne net.Error
@@ -65,11 +90,24 @@ func (p *Proxy) serve(ctx context.Context, l net.Listener, handle func(net.Conn)
 			}
 			return fmt.Errorf("accept: %w", err)
 		}
+		activeMu.Lock()
+		if runCtx.Err() != nil {
+			activeMu.Unlock()
+			_ = conn.Close()
+			continue
+		}
+		active[conn] = struct{}{}
+		activeMu.Unlock()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				activeMu.Lock()
+				delete(active, conn)
+				activeMu.Unlock()
+			}()
 			defer func() { _ = conn.Close() }()
-			handle(conn)
+			handle(runCtx, conn)
 		}()
 	}
 }
@@ -104,6 +142,8 @@ func (p *Proxy) handleTransparent(ctx context.Context, conn net.Conn, port uint1
 		return
 	}
 	defer func() { _ = upstream.Close() }()
+	stopClose := context.AfterFunc(ctx, func() { _ = upstream.Close() })
+	defer stopClose()
 	if _, err := upstream.Write(prefix); err != nil {
 		return
 	}
@@ -138,6 +178,8 @@ func (p *Proxy) handleConnect(ctx context.Context, conn net.Conn) {
 		return
 	}
 	defer func() { _ = upstream.Close() }()
+	stopClose := context.AfterFunc(ctx, func() { _ = upstream.Close() })
+	defer stopClose()
 	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}

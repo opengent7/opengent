@@ -161,6 +161,8 @@ type fakeRuntime struct {
 	configs atomic.Int32
 	mu      sync.Mutex
 	last    runtimeagent.ConfigRequest
+	// activity 是 GET /v1/activity 的响应；为 nil 时为"已知且空闲"。
+	activity atomic.Pointer[runtimeagent.Activity]
 }
 
 func (r *fakeRuntime) lastConfig() runtimeagent.ConfigRequest {
@@ -191,6 +193,13 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			ID: "pair-1", Credential: "PAIRING-SECRET-" + ids.New(ids.Session)[4:12], Scopes: make([]string, 12),
 			ExpiresAt: "2026-10-11T08:05:00Z",
 		})
+	})
+	mux.HandleFunc("GET /v1/activity", func(w http.ResponseWriter, _ *http.Request) {
+		a := runtimeagent.Activity{Known: true}
+		if p := rt.activity.Load(); p != nil {
+			a = *p
+		}
+		_ = json.NewEncoder(w).Encode(a)
 	})
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0})
