@@ -31,6 +31,7 @@ export const operations = {
     createRule: { method: "post", path: "/egress-rules", operationId: "createEgressRule" },
     createRuleRequest: { method: "post", path: "/egress-rule-requests", operationId: "createEgressRuleRequest" },
     deleteRule: { method: "delete", path: "/egress-rules/{rule}", operationId: "deleteEgressRule" },
+    listBlocks: { method: "get", path: "/egress-blocks", operationId: "listEgressBlocks" },
     listPresets: { method: "get", path: "/egress-presets", operationId: "listEgressPresets" },
     listRuleRequests: { method: "get", path: "/egress-rule-requests", operationId: "listEgressRuleRequests" },
     listRules: { method: "get", path: "/egress-rules", operationId: "listEgressRules" },

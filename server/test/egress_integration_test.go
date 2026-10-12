@@ -274,3 +274,61 @@ func TestEgressRuleExpiryNotice(t *testing.T) {
 		t.Fatalf("expiry notice: %v, count %d", err, count())
 	}
 }
+
+// 拦截记录（M1b 任务 N5）：节点上报、只接受本节点实例的记录、按角色可见、保存 7 天。
+func TestEgressBlocks(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "blocked", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	lp.waitState(t, id, "running")
+
+	now := time.Now().Unix()
+	err := f.agent.Send(context.Background(), &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_EgressBlocks{EgressBlocks: &tunnelv1.EgressBlocks{Blocks: []*tunnelv1.EgressBlock{
+		{InstanceId: id, TenantId: w.tenantA, Host: "registry.npmjs.org", Reason: "dns_not_allowed", Count: 3, FirstAtUnix: now - 5, LastAtUnix: now},
+		{InstanceId: id, TenantId: w.tenantA, Addr: "10.0.0.5", Port: 5432, Reason: "address_not_allowed", Count: 1, FirstAtUnix: now, LastAtUnix: now},
+		// 伪造：不在该节点上的实例、错误的租户，都被忽略。
+		{InstanceId: "ins_01m4zzzzzzzzzzzzzzzzzzzzzz", TenantId: w.tenantA, Host: "x.test", Reason: "dns_not_allowed", Count: 1, FirstAtUnix: now, LastAtUnix: now},
+		{InstanceId: id, TenantId: w.tenantB, Host: "y.test", Reason: "dns_not_allowed", Count: 1, FirstAtUnix: now, LastAtUnix: now},
+	}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(token, query string, hdr opt) []any {
+		t.Helper()
+		r := c.do(http.MethodGet, "/egress-blocks"+query, nil, bearer(token), hdr)
+		expect(t, r, http.StatusOK, "")
+		return r.body["items"].([]any)
+	}
+	eventually(t, "blocks stored", func() bool { return len(list(w.adminA, "", h)) == 2 })
+	mine := list(w.memberA, "?host=registry.npmjs.org", h)
+	if len(mine) != 1 || mine[0].(map[string]any)["count"] != float64(3) || mine[0].(map[string]any)["instance_id"] != id {
+		t.Fatalf("owner view: %v", mine)
+	}
+	if n := len(list(w.auditorA, "", h)); n != 0 {
+		t.Fatalf("other members must not see the blocks: %d", n)
+	}
+	if n := len(list(w.memberB, "", tenantHeader(w.slugB))); n != 0 {
+		t.Fatalf("other tenants must not see the blocks: %d", n)
+	}
+	expect(t, c.do(http.MethodGet, "/egress-blocks", nil, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
+	if n := len(list(w.adminA, "?host=10.0.0.5", h)); n != 1 {
+		t.Fatalf("filter by address: %d", n)
+	}
+	// 分页。
+	r = c.do(http.MethodGet, "/egress-blocks?page_size=1", nil, bearer(w.adminA), h)
+	if len(r.body["items"].([]any)) != 1 || r.str("next_page_token") == "" {
+		t.Fatalf("page: %v", r.body)
+	}
+	// 保留 7 天。
+	if n, err := service.PruneEgressBlocks(context.Background(), db, time.Now().Add(8*24*time.Hour)); err != nil || n < 2 {
+		t.Fatalf("prune: %d %v", n, err)
+	}
+	if n := len(list(w.adminA, "", h)); n != 0 {
+		t.Fatalf("pruned blocks still listed: %d", n)
+	}
+}

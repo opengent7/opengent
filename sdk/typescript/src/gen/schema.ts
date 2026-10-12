@@ -2529,6 +2529,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/egress-blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 出站拦截记录
+         * @description 出站代理拦截的访问（需求文档 §8.6.7"可观测"），保存 7 天，用来排查"npm install 失败"一类问题。只含目标与原因，
+         *     不含内容；同一实例、目标、端口与原因在节点上合并（`count`）。租户管理员看本租户全部；其他成员看自己的实例，
+         *     项目管理员另看所管理项目中的实例。按最近一次出现倒序，游标分页。错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+         */
+        get: operations["listEgressBlocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2670,6 +2692,28 @@ export interface components {
             security_policy: components["schemas"]["TenantSecurityPolicy"];
             /** Format: date-time */
             created_at: string;
+        };
+        EgressBlock: {
+            id: string;
+            instance_id: string;
+            project_id: string;
+            /** @description 目标域名（DNS、SNI 或 Host）；直连地址时为空 */
+            host: string;
+            /** @description 目标地址（解析结果或直连 IP） */
+            addr: string;
+            /** @description 目标端口；DNS 查询时为 0 */
+            port: number;
+            /** @description dns_not_allowed、domain_not_allowed、address_not_allowed、no_target_host、resolve_failed */
+            reason: string;
+            count: number;
+            /** Format: date-time */
+            first_seen_at: string;
+            /** Format: date-time */
+            last_seen_at: string;
+        };
+        EgressBlockList: {
+            items: components["schemas"]["EgressBlock"][];
+            next_page_token?: string;
         };
         EgressRuleRequestInput: {
             project_id: string;
@@ -9524,6 +9568,61 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    listEgressBlocks: {
+        parameters: {
+            query?: {
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 上一页响应中的 `next_page_token` */
+                page_token?: components["parameters"]["PageToken"];
+                instance_id?: string;
+                /** @description 目标域名或地址 */
+                host?: string;
+                /** @description 起始时间（含） */
+                since?: components["parameters"]["AuditSince"];
+                /** @description 结束时间（不含） */
+                until?: components["parameters"]["AuditUntil"];
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 拦截记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "egb_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "host": "registry.npmjs.org",
+                     *           "addr": "",
+                     *           "port": 0,
+                     *           "reason": "dns_not_allowed",
+                     *           "count": 3,
+                     *           "first_seen_at": "2026-10-12T08:00:00Z",
+                     *           "last_seen_at": "2026-10-12T08:00:05Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["EgressBlockList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
 }

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"net"
 	"net/netip"
 	"sort"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
@@ -657,4 +659,25 @@ func specHash(s Spec) string {
 	b, _ := json.Marshal(s) // Spec 只含可序列化字段；map 键在 JSON 中按序输出
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
+}
+
+// EgressLogs 跟随出站代理容器的日志（标准输出与标准错误合并），从 since 开始；容器不存在时返回 ErrNotFound。
+// Node Agent 从中读取拦截记录（N5）。
+func (p *Provider) EgressLogs(ctx context.Context, since time.Time) (io.ReadCloser, error) {
+	rc, err := p.cli.ContainerLogs(ctx, egressContainer, client.ContainerLogsOptions{
+		ShowStdout: true, ShowStderr: true, Follow: true, Since: strconv.FormatInt(since.Unix(), 10),
+	})
+	if errdefs.IsNotFound(err) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("follow %s logs: %w", egressContainer, err)
+	}
+	pr, pw := io.Pipe()
+	go func() {
+		_, err := stdcopy.StdCopy(pw, pw, rc)
+		_ = rc.Close()
+		_ = pw.CloseWithError(err)
+	}()
+	return pr, nil
 }

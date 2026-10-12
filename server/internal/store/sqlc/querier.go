@@ -99,6 +99,8 @@ type Querier interface {
 	GetModelProvider(ctx context.Context, arg GetModelProviderParams) (ModelProvider, error)
 	// 平台作用域内调用（隧道连接只知道节点 ID）。
 	GetNodeByID(ctx context.Context, id string) (TargetNode, error)
+	// 拦截记录对应的实例必须在上报的节点上（节点不能伪造其他节点或租户的记录）。
+	GetNodeInstanceForBlock(ctx context.Context, arg GetNodeInstanceForBlockParams) (GetNodeInstanceForBlockRow, error)
 	GetOperation(ctx context.Context, arg GetOperationParams) (Operation, error)
 	// Idempotency-Key 在 24 小时内有效（AGENTS.md §3.3）。
 	GetOperationByIdempotencyKey(ctx context.Context, arg GetOperationByIdempotencyKeyParams) (Operation, error)
@@ -125,6 +127,7 @@ type Querier interface {
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
+	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
 	// 续传位置是否仍在保留期内。
 	InstanceEventExists(ctx context.Context, arg InstanceEventExistsParams) (bool, error)
 	// 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
@@ -138,6 +141,8 @@ type Querier interface {
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
 	// 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
 	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
+	// 拦截记录，按最近一次出现倒序游标分页。owner_id / project_ids 用于成员与项目管理员的可见范围；为空表示不限制。
+	ListEgressBlocks(ctx context.Context, arg ListEgressBlocksParams) ([]EgressBlock, error)
 	// 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 	ListEgressNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListEgressNodesRow, error)
 	ListEgressPresetSettings(ctx context.Context, tenantID string) ([]EgressPresetSetting, error)
@@ -220,6 +225,8 @@ type Querier interface {
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
 	// 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
+	// 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
+	PruneEgressBlocks(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
 	// 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
 	PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
 	// 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。

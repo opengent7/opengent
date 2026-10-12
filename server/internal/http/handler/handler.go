@@ -167,6 +167,8 @@ type API struct {
 	Egress EgressService
 	// EgressRequests 是出站放行申请与审批。
 	EgressRequests EgressRequestService
+	// EgressBlocks 是出站拦截记录。
+	EgressBlocks EgressBlockService
 	// ModelProviders 是模型供应商。
 	ModelProviders ModelProviderService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。

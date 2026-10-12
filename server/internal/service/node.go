@@ -133,6 +133,51 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 		})
 	case *tunnelv1.AgentMessage_Reconcile:
 		return s.reconcile(ctx, nodeID, m.Reconcile)
+	case *tunnelv1.AgentMessage_EgressBlocks:
+		return s.egressBlocks(ctx, nodeID, m.EgressBlocks)
+	}
+	return nil
+}
+
+// maxBlocksPerReport 是一次上报最多保存的拦截记录数（节点每 10 秒上报一次）。
+const maxBlocksPerReport = 500
+
+// egressBlocks 保存节点上报的出站拦截记录（N5）：只接受该节点上的实例的记录，节点不能写入其他租户或节点的记录。
+// 字段长度截断；单条无效的记录跳过。
+func (s *NodeService) egressBlocks(ctx context.Context, nodeID string, m *tunnelv1.EgressBlocks) error {
+	blocks := m.GetBlocks()
+	if len(blocks) > maxBlocksPerReport {
+		blocks = blocks[:maxBlocksPerReport]
+	}
+	for _, b := range blocks {
+		if !ids.Valid(ids.Tenant, b.GetTenantId()) || !ids.Valid(ids.Instance, b.GetInstanceId()) {
+			continue
+		}
+		err := s.store.WithScope(ctx, store.Scope{TenantID: b.GetTenantId()}, func(q *sqlc.Queries) error {
+			inst, err := q.GetNodeInstanceForBlock(ctx, sqlc.GetNodeInstanceForBlockParams{
+				TenantID: b.GetTenantId(), ID: b.GetInstanceId(), NodeID: text(nodeID),
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			first, last := time.Unix(b.GetFirstAtUnix(), 0).UTC(), time.Unix(b.GetLastAtUnix(), 0).UTC()
+			if last.Before(first) {
+				last = first
+			}
+			port := min(b.GetPort(), 65535)
+			return q.InsertEgressBlock(ctx, sqlc.InsertEgressBlockParams{
+				ID: ids.New(ids.EgressBlock), TenantID: inst.TenantID, ProjectID: inst.ProjectID, InstanceID: inst.ID,
+				OwnerID: inst.OwnerID, Host: truncate(b.GetHost(), 253), Addr: truncate(b.GetAddr(), 64),
+				Port: int32(port), Reason: truncate(b.GetReason(), 32), //nolint:gosec // port <= 65535
+				Count: int32(min(b.GetCount(), 1<<30)), FirstSeenAt: ts(first), LastSeenAt: ts(last), //nolint:gosec // 已截断
+			})
+		})
+		if err != nil {
+			return fmt.Errorf("store egress block: %w", err)
+		}
 	}
 	return nil
 }

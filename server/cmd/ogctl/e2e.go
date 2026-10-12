@@ -400,7 +400,7 @@ func verify(c *client, s *e2eState, checkEgress bool) error {
 	}
 
 	if checkEgress {
-		if err := verifyEgress(id); err != nil {
+		if err := verifyEgress(c, member, s.Tenant, id); err != nil {
 			return err
 		}
 	}
@@ -428,7 +428,7 @@ func verify(c *client, s *e2eState, checkEgress bool) error {
 
 // verifyEgress 在实例容器中检查出站代理（需求文档 §8.6.7；M1b N2）：默认预设中的域名解析到代理地址（说明策略已下发），
 // 白名单外的域名解析失败，直连 IP 与云元数据地址无路由。需要本机的 docker 命令（e2e 与 Node Agent 同机）。
-func verifyEgress(instanceID string) error {
+func verifyEgress(c *client, member, tenant, instanceID string) error {
 	step("egress: DNS through the proxy, direct addresses blocked")
 	exec := func(args ...string) (string, error) {
 		cmd := osexec.Command("docker", append([]string{"exec", "og-" + instanceID}, args...)...) //nolint:gosec // 测试工具，参数为固定命令与实例 ID
@@ -448,6 +448,15 @@ func verifyEgress(instanceID string) error {
 		return fmt.Errorf("a domain outside the allowlist resolved: %s", truncate(out, 300))
 	}
 	step("  ok: example.org is not resolvable")
+	// 拦截记录经代理日志 → Node Agent → 控制面，成员可以查到自己实例的记录（N5）。
+	if err := wait("block record", 90*time.Second, func() (bool, string) {
+		r := c.call(http.MethodGet, "/egress-blocks?instance_id="+instanceID+"&host=example.org", nil, as(member, tenant))
+		items, _ := r.body["items"].([]any)
+		return len(items) > 0, fmt.Sprintf("HTTP %d, %d records", r.status, len(items))
+	}); err != nil {
+		return err
+	}
+	step("  ok: the blocked lookup is listed in /egress-blocks")
 	for _, target := range []string{"http://1.1.1.1", "http://169.254.169.254"} {
 		if _, err := exec("wget", "-q", "-T", "5", "-O", "/dev/null", target); err == nil {
 			return fmt.Errorf("direct access to %s must be blocked", target)

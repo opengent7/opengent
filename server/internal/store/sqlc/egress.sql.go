@@ -245,6 +245,75 @@ func (q *Queries) GetEgressRule(ctx context.Context, arg GetEgressRuleParams) (E
 	return i, err
 }
 
+const getNodeInstanceForBlock = `-- name: GetNodeInstanceForBlock :one
+SELECT id, tenant_id, project_id, owner_id FROM agent_instances
+WHERE tenant_id = $1 AND id = $2 AND node_id = $3
+`
+
+type GetNodeInstanceForBlockParams struct {
+	TenantID string
+	ID       string
+	NodeID   pgtype.Text
+}
+
+type GetNodeInstanceForBlockRow struct {
+	ID        string
+	TenantID  string
+	ProjectID string
+	OwnerID   string
+}
+
+// 拦截记录对应的实例必须在上报的节点上（节点不能伪造其他节点或租户的记录）。
+func (q *Queries) GetNodeInstanceForBlock(ctx context.Context, arg GetNodeInstanceForBlockParams) (GetNodeInstanceForBlockRow, error) {
+	row := q.db.QueryRow(ctx, getNodeInstanceForBlock, arg.TenantID, arg.ID, arg.NodeID)
+	var i GetNodeInstanceForBlockRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+	)
+	return i, err
+}
+
+const insertEgressBlock = `-- name: InsertEgressBlock :exec
+INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+`
+
+type InsertEgressBlockParams struct {
+	ID          string
+	TenantID    string
+	ProjectID   string
+	InstanceID  string
+	OwnerID     string
+	Host        string
+	Addr        string
+	Port        int32
+	Reason      string
+	Count       int32
+	FirstSeenAt pgtype.Timestamptz
+	LastSeenAt  pgtype.Timestamptz
+}
+
+func (q *Queries) InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error {
+	_, err := q.db.Exec(ctx, insertEgressBlock,
+		arg.ID,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.InstanceID,
+		arg.OwnerID,
+		arg.Host,
+		arg.Addr,
+		arg.Port,
+		arg.Reason,
+		arg.Count,
+		arg.FirstSeenAt,
+		arg.LastSeenAt,
+	)
+	return err
+}
+
 const listActiveTenantAdmins = `-- name: ListActiveTenantAdmins :many
 SELECT u.id, u.email, u.name, coalesce(u.locale, '')::text AS locale
 FROM memberships m JOIN users u ON u.id = m.user_id
@@ -273,6 +342,81 @@ func (q *Queries) ListActiveTenantAdmins(ctx context.Context, tenantID string) (
 			&i.Email,
 			&i.Name,
 			&i.Locale,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEgressBlocks = `-- name: ListEgressBlocks :many
+SELECT id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at, created_at, updated_at FROM egress_blocks
+WHERE tenant_id = $1
+  AND ($2::text IS NULL OR instance_id = $2)
+  AND ($3::text IS NULL OR host = $3 OR addr = $3)
+  AND ($4::timestamptz IS NULL OR last_seen_at >= $4)
+  AND ($5::timestamptz IS NULL OR last_seen_at < $5)
+  AND ($6::text IS NULL OR owner_id = $6
+       OR project_id = ANY($7::text[]))
+  AND ($8::timestamptz IS NULL
+       OR (last_seen_at, id) < ($8::timestamptz, $9::text))
+ORDER BY last_seen_at DESC, id DESC
+LIMIT $10
+`
+
+type ListEgressBlocksParams struct {
+	TenantID        string
+	InstanceID      pgtype.Text
+	Host            pgtype.Text
+	Since           pgtype.Timestamptz
+	Until           pgtype.Timestamptz
+	VisibleOwner    pgtype.Text
+	VisibleProjects []string
+	BeforeSeenAt    pgtype.Timestamptz
+	BeforeID        pgtype.Text
+	PageLimit       int32
+}
+
+// 拦截记录，按最近一次出现倒序游标分页。owner_id / project_ids 用于成员与项目管理员的可见范围；为空表示不限制。
+func (q *Queries) ListEgressBlocks(ctx context.Context, arg ListEgressBlocksParams) ([]EgressBlock, error) {
+	rows, err := q.db.Query(ctx, listEgressBlocks,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.Host,
+		arg.Since,
+		arg.Until,
+		arg.VisibleOwner,
+		arg.VisibleProjects,
+		arg.BeforeSeenAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EgressBlock{}
+	for rows.Next() {
+		var i EgressBlock
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.InstanceID,
+			&i.OwnerID,
+			&i.Host,
+			&i.Addr,
+			&i.Port,
+			&i.Reason,
+			&i.Count,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -586,6 +730,19 @@ func (q *Queries) LockEgressRequest(ctx context.Context, arg LockEgressRequestPa
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const pruneEgressBlocks = `-- name: PruneEgressBlocks :execrows
+DELETE FROM egress_blocks WHERE created_at < $1
+`
+
+// 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
+func (q *Queries) PruneEgressBlocks(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneEgressBlocks, createdAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setEgressPresetSetting = `-- name: SetEgressPresetSetting :exec

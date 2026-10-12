@@ -199,3 +199,30 @@ func egressRequestDTO(r sqlc.EgressRuleRequest) gen.EgressRuleRequest {
 	}
 	return out
 }
+
+// EgressBlockService 是拦截记录接口依赖的用例。
+type EgressBlockService interface {
+	ListBlocks(ctx context.Context, f service.EgressBlockFilter, pageSize int, pageToken string) (*service.EgressBlockPage, error)
+}
+
+// ListEgressBlocks 返回出站拦截记录。
+func (a *API) ListEgressBlocks(ctx context.Context, req gen.ListEgressBlocksRequestObject) (gen.ListEgressBlocksResponseObject, error) {
+	p := req.Params
+	page, err := a.EgressBlocks.ListBlocks(ctx, service.EgressBlockFilter{
+		InstanceID: deref(p.InstanceId), Host: deref(p.Host), Since: deref(p.Since), Until: deref(p.Until),
+	}, deref(p.PageSize), deref(p.PageToken))
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.ListEgressBlocks200JSONResponse{Items: make([]gen.EgressBlock, 0, len(page.Items))}
+	for _, b := range page.Items {
+		resp.Items = append(resp.Items, gen.EgressBlock{
+			Id: b.ID, InstanceId: b.InstanceID, ProjectId: b.ProjectID, Host: b.Host, Addr: b.Addr, Port: int(b.Port),
+			Reason: b.Reason, Count: int(b.Count), FirstSeenAt: b.FirstSeenAt.Time.UTC(), LastSeenAt: b.LastSeenAt.Time.UTC(),
+		})
+	}
+	if page.NextPageToken != "" {
+		resp.NextPageToken = &page.NextPageToken
+	}
+	return resp, nil
+}

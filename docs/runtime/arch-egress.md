@@ -4,7 +4,7 @@
 > 最后核对：2026-10-12（M1b N2 / N3）
 > 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）
 
-需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）。项目申请与审批（N4）、拦截记录的保存与查询（N5）见后续章节。
+需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）。
 
 ## Docker 节点上的接入（D-031）
 
@@ -53,9 +53,9 @@
 }
 ```
 
-## 拦截记录
+## 拦截记录（N5）
 
-被拦截的访问记录实例、租户、项目、目标域名或地址、端口与原因（`unknown_client`、`dns_not_allowed`、`no_target_host`、`domain_not_allowed`、`address_not_allowed`、`resolve_failed`），不记录内容。目前写入代理的结构化日志（`egress blocked`），N5 改为上报并保存 7 天。
+被拦截的访问记录实例、目标域名或地址、端口与原因（`dns_not_allowed`、`no_target_host`、`domain_not_allowed`、`address_not_allowed`、`resolve_failed`），不记录内容。代理写入结构化日志（`egress blocked`）；Node Agent 跟随 `og-egress` 的日志，合并相同的记录（实例、目标、端口、原因）后每 10 秒经隧道上报；控制面只接受该节点上的实例的记录，保存 7 天。`GET /egress-blocks` 查询：租户管理员看本租户全部，其他成员看自己的实例，项目管理员另看所管理项目中的实例；可按实例、目标、时间筛选。来源未知（不属于任何实例）的访问只留在代理日志中。
 
 ## 已知限制
 

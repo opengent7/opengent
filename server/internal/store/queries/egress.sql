@@ -76,3 +76,31 @@ RETURNING *;
 SELECT u.id, u.email, u.name, coalesce(u.locale, '')::text AS locale
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active';
+
+-- name: GetNodeInstanceForBlock :one
+-- 拦截记录对应的实例必须在上报的节点上（节点不能伪造其他节点或租户的记录）。
+SELECT id, tenant_id, project_id, owner_id FROM agent_instances
+WHERE tenant_id = $1 AND id = $2 AND node_id = $3;
+
+-- name: InsertEgressBlock :exec
+INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
+
+-- name: ListEgressBlocks :many
+-- 拦截记录，按最近一次出现倒序游标分页。owner_id / project_ids 用于成员与项目管理员的可见范围；为空表示不限制。
+SELECT * FROM egress_blocks
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.narg('instance_id')::text IS NULL OR instance_id = sqlc.narg('instance_id'))
+  AND (sqlc.narg('host')::text IS NULL OR host = sqlc.narg('host') OR addr = sqlc.narg('host'))
+  AND (sqlc.narg('since')::timestamptz IS NULL OR last_seen_at >= sqlc.narg('since'))
+  AND (sqlc.narg('until')::timestamptz IS NULL OR last_seen_at < sqlc.narg('until'))
+  AND (sqlc.narg('visible_owner')::text IS NULL OR owner_id = sqlc.narg('visible_owner')
+       OR project_id = ANY(sqlc.arg('visible_projects')::text[]))
+  AND (sqlc.narg('before_seen_at')::timestamptz IS NULL
+       OR (last_seen_at, id) < (sqlc.narg('before_seen_at')::timestamptz, sqlc.narg('before_id')::text))
+ORDER BY last_seen_at DESC, id DESC
+LIMIT sqlc.arg('page_limit');
+
+-- name: PruneEgressBlocks :execrows
+-- 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
+DELETE FROM egress_blocks WHERE created_at < $1;

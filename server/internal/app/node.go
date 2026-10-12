@@ -98,6 +98,10 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 		Handler: agent, Dial: agent.Dial, Logger: logger,
 	})
 	agent.SetSender(tun)
+	if dopts.Egress != nil {
+		collector := &nodeagent.BlockCollector{Source: prov, Send: tun.Send, Logger: logger.With("component", "egress-blocks")}
+		go collector.Run(ctx)
+	}
 	logger.Info("node agent started", "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
 	err = tun.Run(ctx)
 	agent.Wait()

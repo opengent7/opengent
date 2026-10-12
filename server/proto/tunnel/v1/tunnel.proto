@@ -104,7 +104,27 @@ message AgentMessage {
     InstanceStatus status = 3;
     OperationResult result = 4;
     ReconcileReport reconcile = 5;
+    EgressBlocks egress_blocks = 6;
   }
+}
+
+// EgressBlocks 是出站代理的拦截记录（需求文档 §8.6.7"可观测"；M1b N5）。节点合并相同的记录后批量上报，只含目标，不含内容。
+message EgressBlocks {
+  repeated EgressBlock blocks = 1;
+}
+
+message EgressBlock {
+  string instance_id = 1;
+  string tenant_id = 2;
+  // 目标域名（DNS 或 SNI / Host）；直连 IP 时为空。
+  string host = 3;
+  string addr = 4;
+  uint32 port = 5;
+  string reason = 6;
+  // 合并的次数与时间范围（Unix 秒）。
+  uint32 count = 7;
+  int64 first_at_unix = 8;
+  int64 last_at_unix = 9;
 }
 
 message Hello {

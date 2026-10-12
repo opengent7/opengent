@@ -163,6 +163,23 @@ type BrandAsset struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type EgressBlock struct {
+	ID          string
+	TenantID    string
+	ProjectID   string
+	InstanceID  string
+	OwnerID     string
+	Host        string
+	Addr        string
+	Port        int32
+	Reason      string
+	Count       int32
+	FirstSeenAt pgtype.Timestamptz
+	LastSeenAt  pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type EgressPresetSetting struct {
 	TenantID  string
 	Preset    string

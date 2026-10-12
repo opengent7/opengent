@@ -5027,6 +5027,57 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /egress-blocks:
+    get:
+      operationId: listEgressBlocks
+      tags: [egress]
+      summary: 出站拦截记录
+      description: |
+        出站代理拦截的访问（需求文档 §8.6.7"可观测"），保存 7 天，用来排查"npm install 失败"一类问题。只含目标与原因，
+        不含内容；同一实例、目标、端口与原因在节点上合并（`count`）。租户管理员看本租户全部；其他成员看自己的实例，
+        项目管理员另看所管理项目中的实例。按最近一次出现倒序，游标分页。错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+        - name: instance_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: host
+          in: query
+          required: false
+          description: 目标域名或地址
+          schema:
+            type: string
+        - $ref: "#/components/parameters/AuditSince"
+        - $ref: "#/components/parameters/AuditUntil"
+      responses:
+        "200":
+          description: 拦截记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EgressBlockList"
+              example:
+                items:
+                  - id: egb_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    host: registry.npmjs.org
+                    addr: ""
+                    port: 0
+                    reason: dns_not_allowed
+                    count: 3
+                    first_seen_at: "2026-10-12T08:00:00Z"
+                    last_seen_at: "2026-10-12T08:00:05Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
 components:
   securitySchemes:
     bearerAuth:
@@ -5470,6 +5521,46 @@ components:
           type: string
           format: date-time
 
+    EgressBlock:
+      type: object
+      required: [id, instance_id, project_id, host, addr, port, reason, count, first_seen_at, last_seen_at]
+      properties:
+        id:
+          type: string
+        instance_id:
+          type: string
+        project_id:
+          type: string
+        host:
+          type: string
+          description: 目标域名（DNS、SNI 或 Host）；直连地址时为空
+        addr:
+          type: string
+          description: 目标地址（解析结果或直连 IP）
+        port:
+          type: integer
+          description: 目标端口；DNS 查询时为 0
+        reason:
+          type: string
+          description: dns_not_allowed、domain_not_allowed、address_not_allowed、no_target_host、resolve_failed
+        count:
+          type: integer
+        first_seen_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+    EgressBlockList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EgressBlock"
+        next_page_token:
+          type: string
     EgressRuleRequestInput:
       type: object
       required: [project_id, reason]
