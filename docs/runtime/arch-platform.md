@@ -1,0 +1,92 @@
+# 平台组件与通信
+
+> 状态：有效
+> 最后核对：2026-10-12（提交 3cb808c）
+> 关联代码：server/cmd/、server/internal/app/、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
+
+本文描述 M1a 完成时（2026-10-11）已实现的平台结构。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md` 的 D-014 至 D-023。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
+
+## 组件
+
+| 组件 | 命令 | 职责 |
+| --- | --- | --- |
+| 控制面 | `server/cmd/server` | 平台 API（`/api/v1`）、认证与授权、租户 / 项目 / 成员、机器与节点、Agent 目录与 Runtime 版本、模型供应商、实例生命周期控制器（River 任务队列）、节点注册服务 |
+| Gateway | `server/cmd/gateway` | 统一入口：`/api/v1` 反向代理、节点安装文件下载、实例域名代理与平台层鉴权；承载 Tunnel Hub 与 NodeControlService（D-019、D-021） |
+| Node Agent | `server/cmd/node` | `opengent-node register / run`：经隧道接收指令，用 Docker Provider 管理实例容器、卷与租户网络，上报心跳、实例状态与对账结果 |
+| og-init | `server/cmd/og-init` | 实例容器的 PID 1 之后的极小 root 进程：以对应用户启动 Runtime Agent 与 T3，代签配对凭据（D-010、D-020） |
+| Runtime Agent | `server/cmd/runtime-agent` | 实例内伴随进程：转发端口与控制 API，把平台配置交给 og-init 启动 T3 |
+| ogctl | `server/cmd/ogctl` | 命令行工具：登录、调用 API、M1a 端到端检查 |
+
+所有组件共用一个 Go module；PostgreSQL 是唯一必需的有状态依赖（River 也在 PostgreSQL 中）。
+
+## 通信路径
+
+```text
+浏览器 / 客户端 ──HTTPS──► Gateway ──HTTP──► 控制面（/api/v1，Gateway 重设 X-Forwarded-*）
+                             │
+                             ├─ 实例域名 {id}.{env_domain} ──► Tunnel Hub ──OpenData 流──► Node Agent ──► 实例 7443（mTLS）──► 回环 3773 T3
+                             │
+控制面 ──mTLS gRPC──► Gateway NodeControlService（SendControl / Dial）──► Tunnel Hub ──► Node Agent
+                                                         └─ Dial ──► 实例 7444（Runtime Agent 控制 API）
+Node Agent ──mTLS gRPC（出站）──► Tunnel Hub（Connect 控制流 + 每条数据流一个 OpenData 流）
+Node Agent ──TLS（固定 CA 指纹）──► 控制面注册服务（一次性注册令牌换节点证书）
+```
+
+### 节点隧道（D-015）
+
+- 首次接入：安装命令带注册服务地址、Hub 地址、服务名与平台 CA 指纹；`opengent-node register` 用一次性注册令牌（24 小时有效）提交 CSR，换取平台内部 CA 签发的节点证书（URI SAN `opengent://node/<节点 ID>`，30 天有效，剩余不足三分之一时经 Hub 自动续期）。私钥不离开节点。
+- 控制通道：节点先发 Hello（主机、版本、部署形态、沙箱运行时、cgroup 版本、容量），Hub 回 HelloAck（心跳间隔默认 15 秒）。之后节点发心跳、实例状态、指令结果与全量对账；Hub 发 EnsureInstance、StopInstance、DeleteInstance、OpenStream。
+- 断线重连：指数退避，1 秒起、上限 30 秒；节点状态按最后心跳计算，超过 2 分钟为 NotReady，期间实例保持原状态。连上隧道即发送全量对账，控制面把节点上没有的实例标记为 `missing`。
+- 被移除的节点即使证书有效也被拒绝连接；已在线的会话在下一次心跳时断开。
+- 数据流：Hub 发 OpenStream，节点连到实例端口后回连一条 OpenData 流（HTTP/2 多路复用），两端适配为 `net.Conn`；关闭有界（发送 fin 后最多等待 2 秒）。
+
+### 控制面访问节点（D-021）
+
+Tunnel Hub 在 Gateway 中，控制面经 Gateway 的 NodeControlService 访问节点：`SendControl` 转发控制消息，`Dial` 打开到实例端口的数据流。该服务要求 mTLS，只接受平台组件证书（URI SAN `opengent://platform/<名称>`），节点证书即使由同一 CA 签发也被拒绝。多 Gateway 副本时需要按节点选择 Gateway（PRD §7.5，M2）。
+
+### 实例内控制：平台推送（D-020）
+
+Runtime Agent 监听两个 mTLS 端口，只接受平台 CA 签发的客户端证书：
+
+| 端口 | 用途 |
+| --- | --- |
+| 7443 | 转发到回环 `127.0.0.1:3773` 上的 T3 Runtime（Gateway 经此访问 T3） |
+| 7444 | 控制 API：`PUT /v1/config`（下发配置并启动 T3）、`POST /v1/pairing`（签发配对凭据）、`POST /v1/sessions:revoke`、`GET /v1/status`（就绪：T3 已能响应 HTTP 请求）。前三项只允许平台组件证书 |
+
+Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全边界是客户端证书校验与租户网络隔离。
+
+## 实例容器（Docker）
+
+- 每个租户一个网络 `og-{tenant}`，`icc=false`；Node Agent 的 `--subnet-pool` 为租户网络分配固定地址池中的 /24。
+- 两个持久卷：`og-{实例}-home`（`/home/agent`）与 `og-{实例}-workspace`（`/workspace`）。
+- 加固：cap-drop ALL 只加 SETUID / SETGID、no-new-privileges、只读根文件系统 + tmpfs、pids / CPU / 内存限制、可选沙箱运行时（runsc）；不发布端口，不使用 `docker cp`；规格摘要变化时重建容器、保留卷；`unless-stopped`。
+- 进程身份：og-init（root，只有 SETUID / SETGID）→ Runtime Agent（og-runtime，uid 10002）与 T3（agent，uid 10001）。init.sock 按对端 uid 只对 og-runtime 开放；家目录写入与发信号都以目标用户身份执行。密钥只经套接字进入 og-init 内存与 T3 进程环境，不进入进程参数、文件与日志。
+- Runtime 镜像（`runtime/Dockerfile`）：T3 nightly、Codex、Claude Code 预装；入口 tini → og-init。Runtime 版本必须以固定 digest 登记，新实例使用唯一的默认版本。
+
+## 模型供应商（D-022）
+
+租户级，每种类型一条：`anthropic`（Claude Code）、`openai`（Codex，Responses API）。Key 信封加密（D-018）只写不读。实例启动的配置阶段，控制面解密并下发与 Agent 无关的条目（同一操作只解密一次并写一条 `useModelProviderKeys` 审计）；Runtime Agent 的适配层（`internal/runtimeagent/adapter/<agent>`）生成 Claude Code 的 `ANTHROPIC_*` 环境变量、Codex 的 `~/.codex/config.toml`（只引用 `OPENAI_API_KEY`）与 T3 `settings.json` 的 `customModels`（合并，保留其他设置）。修改供应商需要重启实例生效。
+
+## 认证与数据
+
+- Access Token：Ed25519 签名的 JWT（15 分钟，D-014），控制面与 Gateway 共用签名密钥；Refresh Token 为不透明令牌，按登录会话族轮换，宽限期外重放会吊销整个会话族。Web 端 Refresh Token 放在 `__Host-og_refresh` Cookie（Secure、HttpOnly、SameSite=Strict、Path=/）。
+- 本地账号 Argon2id；登录限流与连续失败锁定；首次启动生成超级管理员初始密码（写入 0600 文件，首次登录必须修改）。租户级 OIDC：授权码 + PKCE，组声明映射角色，Client Secret 信封加密。
+- PostgreSQL 行级安全：应用以 `opengent_app` 角色查询，事务内设置作用域（`store.WithScope`）；未设置作用域时读不到租户数据。`audit_logs` 撤销了该角色的 UPDATE / DELETE 权限。
+- 时间一律以 UTC 存取与返回（RFC 3339）。
+- 文案：错误 `message`、邮件、站内通知按 `Accept-Language` 本地化（go-i18n，zh-CN / en-US）。
+
+## 当前范围与限制
+
+M1a 为让端到端流程独立可用，以下能力用简化方式提供（2026-10-10 确认，见 PRD §17.1）；后续阶段替换时同步修改本节：
+
+| 能力 | 当前实现 | 计划 |
+| --- | --- | --- |
+| 管理界面 | 平台 API 与 `ogctl` | Admin Web（M1b） |
+| 成员客户端 | 未改造的 T3 Web，由实例自身提供；`:connect` + 一次性票据建立 `og_gw` 后打开 T3 配对链接；只有 Cookie 的写请求接受实例自身来源（D-023） | T3 平台模式登录（M3），之后收紧为 PRD 的严格规则 |
+| 模型 Key | 租户级模型供应商，每种类型一条，对全部项目可用 | 三作用域密钥与按项目限定（M1b） |
+| Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M1b / M2） |
+| 实例出站 | 普通 bridge 网络，只用于本地开发与测试 | 内部网络 + 出站代理（M1b），生产部署前必须切换 |
+| 生命周期 | 创建、启动、停止、删除（宽限与撤销）、重试 | 休眠、唤醒、重启、升级、快照、重建（M1b 起） |
+| 实例规格 | 平台内置 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g` | 租户自定义规格（M1b） |
+| 执行目标 | 只有 Docker | K8s / K3s、SSH（后续阶段） |
+| 部署 | 单机 Compose；单 Gateway | Helm 多副本（M2） |

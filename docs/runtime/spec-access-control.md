@@ -1,0 +1,86 @@
+# 访问控制、审计与安全矩阵
+
+> 状态：有效
+> 最后核对：2026-10-12（提交 3cb808c）
+> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
+
+需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
+
+## 角色
+
+| 角色 | 范围 | 来源 |
+| --- | --- | --- |
+| 超级管理员 | 全平台；在任一租户中按租户管理员处理 | `users.is_super_admin` |
+| 租户管理员 | 当前租户的全部项目、成员、机器、模型供应商、SSO | `memberships.role = tenant_admin` |
+| 成员 / 审计员 | 当前租户；只能看到自己所属的项目 | `memberships.role = member / auditor`（审计员的只读审计日志为 P1） |
+| 项目管理员 / 项目成员 | 指定项目 | `project_members.role` |
+
+## 判定规则
+
+- 不是租户成员（且不是超级管理员）、看不到的项目或实例：`404 NOT_FOUND`，不泄露资源是否存在。跨租户访问（包括用 ID 猜测）一律如此。
+- 能看到资源但角色不足：`403 PERMISSION_DENIED`。
+- 平台级资源（套餐、租户列表、Agent 目录与 Runtime 版本的写操作）只允许超级管理员；它们的存在不是秘密，非超级管理员返回 403。
+- 租户内资源一律用请求头 `X-OpenGent-Tenant`（ID 或 slug）指定租户，租户管理接口用路径参数；租户 ID 只取自已校验的上下文，不取自请求体。
+- 数据库层兜底：租户表启用 RLS（FORCE），应用以 `opengent_app` 角色查询并在事务内设置作用域；未设置作用域时读不到租户数据。
+
+### 租户级动作
+
+| 动作 | 租户管理员 | 成员 / 审计员 |
+| --- | --- | --- |
+| 读取租户、成员目录 | ✓ | ✓ |
+| 修改租户、管理成员与邀请、管理 SSO、管理机器与节点、管理模型供应商 | ✓ | 403 |
+| 看到全部项目 / 全部机器 / 全部实例 | ✓ | 只看到所属项目与可用的机器、自己的实例（项目管理员还能看到所管理项目的实例） |
+| 新建项目 | ✓ | 403 |
+| 停用 / 恢复租户、修改套餐 | 仅超级管理员 | 403 |
+
+### 项目级动作
+
+| 动作 | 项目管理员 | 项目成员 | 非项目成员（租户成员） |
+| --- | --- | --- | --- |
+| 读取项目、在项目中创建实例 | ✓ | ✓ | 404 |
+| 修改项目、管理项目成员 | ✓ | 403 | 404 |
+| 归档 / 恢复 / 删除项目 | 403（仅租户管理员） | 403 | 404 |
+
+### 实例
+
+| 动作 | 所有者（仍是项目成员） | 项目管理员 / 租户管理员 | 其他人 |
+| --- | --- | --- | --- |
+| 查看、生命周期操作（启动、停止、删除、撤销删除、重试） | ✓ | ✓ | 404 |
+| 立即删除（`?force=true`）、`unavailable` 时删除 | 403 | ✓ | 404 |
+| `:connect`、签发 Gateway 票据 | ✓ | 403 | 404 |
+| 经 Gateway 进入实例 | ✓ | 404 | 404 |
+
+**成员私有**：管理员可以管理他人实例的生命周期与资源，但不能进入他人实例、读取会话或 Workspace（Break-glass 为 P1）。所有者被移出项目或停用后，自己也不能再操作该实例（管理员可以），其实例转为 `stopped`。
+
+## 审计
+
+- 每个成功的写操作在业务事务内写一条审计，动作名为 OpenAPI 的 `operationId`；失败由中间件补记（`result = failure`）。成功的写操作没有审计时记错误日志，集成测试据此失败。
+- 敏感读与系统动作也写审计：`:connect`（只记配对 ID）、实例启动时使用模型供应商 Key（`useModelProviderKeys`）、宽限期到期清除实例（`purgeInstance`，主体为系统）、Idempotency-Key 重放。
+- `audit_logs` 只追加：迁移撤销了应用角色的 UPDATE / DELETE 权限。
+
+## 凭据与日志
+
+- 日志、错误响应、审计参数、队列参数中不得出现：密码、Access / Refresh Token、配对凭据、邀请令牌、Gateway 票据、`og_gw`、模型供应商 Key、生产模式下的初始密码。Gateway 访问日志不记录查询串。
+- 密钥类配置（模型供应商 Key、SSO Client Secret）用主密钥信封加密，只写不读，接口只返回末 4 位。
+- 实例内：Key 只进入 T3 进程环境变量，不写入家目录文件、进程参数与容器日志；平台自身凭据（Runtime Agent 证书）只有 og-runtime 用户可读。
+
+## 生产模式启动检查
+
+`mode=production`（默认）时，以下情况拒绝启动：缺少 `auth.signing_key`；既没有预置超级管理员密码，也没有初始密码文件；Gateway 启用实例代理但缺少签名密钥或平台 CA。development 模式才允许临时签名密钥并在日志中输出初始密码。
+
+## 安全矩阵
+
+M1a 的负向验收。每一项都有自动化测试，任何一项失败都视为阻塞问题：
+
+| 场景 | 期望 | 验证 |
+| --- | --- | --- |
+| 跨租户读写项目、成员、实例、机器、模型供应商（含用 ID 猜测） | 404 | `server/test/authz_integration_test.go` 等各接口的跨租户用例；`make e2e-m1a` |
+| 同租户非项目成员访问项目资源；项目成员执行管理操作 | 404 / 403 | `authz` 单元测试矩阵；`project_member_integration_test.go` |
+| 租户管理员 / 超级管理员对他人实例 `:connect`、经 Gateway 进入他人实例 | 403 / 404 | `gateway_auth_integration_test.go`、`instance_proxy_integration_test.go`；`make e2e-m1a` |
+| 转发到实例的请求不含 `X-OpenGent-Authorization`、`og_ticket`、`og_gw` | Runtime 看不到平台凭据 | `instance_proxy_integration_test.go`；`make e2e-m1a`（T3 替身回报） |
+| `og_ticket` 重放、用于其他实例 | 401 | `gateway_auth_integration_test.go`；`make e2e-m1a` |
+| 只有 Cookie 的状态变更请求来自其他来源 | 403 | `gateway_auth_integration_test.go`；`make e2e-m1a` |
+| 会话吊销后 `og_gw` 失效 | 401 | `gateway_auth_integration_test.go` |
+| 所有写操作有审计；`audit_logs` 不能被应用角色修改或删除 | — | 集成测试的审计日志检查；`store` 集成测试 |
+| 日志、错误、审计参数中不出现凭据 | — | `auth_integration_test.go`、`model_provider_integration_test.go`、`runtime_container_integration_test.go` |
+| 生产模式缺少签名密钥或初始密码交付方式 | 拒绝启动 | `internal/config` 与 `internal/app` 测试 |

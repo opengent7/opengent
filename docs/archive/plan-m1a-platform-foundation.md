@@ -1,8 +1,20 @@
 # M1a 执行计划：平台基础
 
-> 状态：进行中
-> 最后核对：2026-10-11（基线提交 f40a16d）
-> 关联代码：server/、deploy/compose/、t3code/
+> 状态：已完成
+> 最后核对：2026-10-12（提交 3cb808c）
+> 关联代码：server/、deploy/、scripts/e2e-m1a.sh
+
+**M1a 已于 2026-10-11 完成**：全部任务完成，`make e2e-m1a` 在 CI 中通过，真实 T3 Web 与模型的对话已在测试主机验收。本文只供追溯，不再维护。仍然有效的内容已迁移到运行时文档：
+
+| 内容 | 现在的位置 |
+| --- | --- |
+| 组件、通信路径、隧道、实例容器、模型供应商、认证与数据；M1a 的范围边界（当前限制） | `docs/runtime/arch-platform.md` |
+| Gateway 路由、两层鉴权、转发规则、Cookie 写请求的同源例外 | `docs/runtime/arch-gateway-auth.md` |
+| 角色与权限、审计、凭据与日志、生产模式启动检查、负向验收（安全矩阵） | `docs/runtime/spec-access-control.md` |
+| 实例状态机、生命周期操作、调度、配额 | `docs/runtime/spec-instance-state-machine.md` |
+| 错误码 | `docs/runtime/spec-api-errors.md` |
+| 本地开发、单机部署与端到端检查 | `docs/runtime/ops-local-dev.md`、`docs/runtime/ops-deploy-compose.md` |
+| 技术决策的理由 | `docs/design/decisions.md`（D-013 至 D-023） |
 
 本文把需求文档（`prd-opengent.md` v1.19）§17.1 中的 M1a 阶段拆成可执行的任务。需求与验收口径以 PRD 为准，工程约定以 `AGENTS.md` 为准；接口与数据模型的初版设计见 `plan-api-and-data-model.md`，执行层设计见 `plan-execution-runtime.md`；M0 结论见 `research-t3code-poc.md`。
 
