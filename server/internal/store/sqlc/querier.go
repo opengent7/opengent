@@ -113,6 +113,8 @@ type Querier interface {
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
 	ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, error)
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
+	// 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
+	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
 	// 实例规格（M1b 任务 G1）。
 	ListInstanceClasses(ctx context.Context, tenantID string) ([]InstanceClass, error)
 	// 项目可用的规格：未限定项目的规格与指定给该项目的规格。
@@ -131,6 +133,8 @@ type Querier interface {
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
 	ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]TenantInvitation, error)
 	ListPlans(ctx context.Context) ([]Plan, error)
+	// 跨租户审计日志（超级管理员，平台作用域）；tenant_id 为空表示全部租户（含不属于任何租户的记录）。
+	ListPlatformAuditLogsPage(ctx context.Context, arg ListPlatformAuditLogsPageParams) ([]AuditLog, error)
 	ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
 	// 用户所属的项目（成员视图）。

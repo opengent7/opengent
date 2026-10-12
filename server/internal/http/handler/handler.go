@@ -132,6 +132,8 @@ type API struct {
 	InstanceClasses InstanceClassService
 	// Quotas 是三级配额。
 	Quotas QuotaService
+	// AuditLogs 是审计查询。
+	AuditLogs AuditLogService
 	// ModelProviders 是模型供应商。
 	ModelProviders ModelProviderService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。

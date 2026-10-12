@@ -69,6 +69,8 @@ const (
 	InstanceClassManage TenantAction = "instance_class.manage"
 	// QuotaManage 是查看租户配额概览、维护成员默认配额、项目配额与单个成员的配额（需求文档 §10.2.8）。
 	QuotaManage TenantAction = "quota.manage"
+	// AuditRead 是查看租户审计日志（租户管理员与审计员，需求文档 §3.2）。
+	AuditRead TenantAction = "audit.read"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -92,6 +94,7 @@ var tenantRules = map[TenantAction]map[string]bool{
 	ModelProviderManage: {TenantAdmin: true},
 	InstanceClassManage: {TenantAdmin: true},
 	QuotaManage:         {TenantAdmin: true},
+	AuditRead:           {TenantAdmin: true, Auditor: true},
 }
 
 // CanTenant 判定租户级动作。
@@ -169,6 +172,8 @@ const (
 	PlatformListPlans    PlatformAction = "platform.list_plans"
 	// PlatformManageCatalog 是维护 Agent 目录与 Runtime 版本（需求文档 §9.5"职责划分"）。
 	PlatformManageCatalog PlatformAction = "platform.manage_catalog"
+	// PlatformReadAudit 是跨租户查询审计日志（需求文档 §10.2.14）。
+	PlatformReadAudit PlatformAction = "platform.read_audit"
 )
 
 // CanPlatform 判定平台级动作。平台资源的存在不是秘密，因此非超级管理员返回 403 而不是 404。

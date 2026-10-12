@@ -226,6 +226,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		ModelProviders:  providers,
 		InstanceClasses: service.NewInstanceClassService(db, rec),
 		Quotas:          service.NewQuotaService(db, rec),
+		AuditLogs:       service.NewAuditLogService(db, rec),
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
 		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec), Translator: tr,

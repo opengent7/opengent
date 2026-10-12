@@ -44,6 +44,8 @@ tags:
     description: 实例规格
   - name: quotas
     description: 三级配额
+  - name: audit-logs
+    description: 审计日志
 paths:
   /healthz:
     get:
@@ -3587,6 +3589,110 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /audit-logs:
+    get:
+      operationId: listAuditLogs
+      tags: [audit-logs]
+      summary: 审计日志
+      description: |
+        当前租户的审计日志，按时间倒序（最新在前），游标分页（需求文档 §6.7、§10.2.11）。租户管理员与审计员可查看；
+        超级管理员以租户视图查看时，本次查询本身写入审计。审计日志不能通过 API 修改或删除。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+        - $ref: "#/components/parameters/AuditSince"
+        - $ref: "#/components/parameters/AuditUntil"
+        - $ref: "#/components/parameters/AuditActorID"
+        - $ref: "#/components/parameters/AuditAction"
+        - $ref: "#/components/parameters/AuditResourceType"
+        - $ref: "#/components/parameters/AuditResourceID"
+        - $ref: "#/components/parameters/AuditResult"
+      responses:
+        "200":
+          description: 审计日志
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogList"
+              example:
+                items:
+                  - id: aud_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    actor_type: user
+                    actor_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    actor_role: tenant_admin
+                    ip: 203.0.113.10
+                    user_agent: Mozilla/5.0
+                    action: setProjectQuota
+                    resource_type: project
+                    resource_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    params: {instances: 10}
+                    result: success
+                    created_at: "2026-10-12T08:00:00Z"
+                next_page_token: eyJjIjoiMjAyNi0xMC0xMlQwODowMDowMFoiLCJpIjoiYXVkXzAxIn0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /platform/audit-logs:
+    get:
+      operationId: listPlatformAuditLogs
+      tags: [audit-logs]
+      summary: 跨租户审计日志
+      description: |
+        超级管理员跨租户查询审计日志（需求文档 §10.2.14），可按租户筛选；不属于任何租户的记录（如登录失败）只在这里可见。
+        每次查询本身写入审计（指定租户时记在该租户下）。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: tenant_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+        - $ref: "#/components/parameters/AuditSince"
+        - $ref: "#/components/parameters/AuditUntil"
+        - $ref: "#/components/parameters/AuditActorID"
+        - $ref: "#/components/parameters/AuditAction"
+        - $ref: "#/components/parameters/AuditResourceType"
+        - $ref: "#/components/parameters/AuditResourceID"
+        - $ref: "#/components/parameters/AuditResult"
+      responses:
+        "200":
+          description: 审计日志
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogList"
+              example:
+                items:
+                  - id: aud_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    actor_type: user
+                    actor_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    actor_role: tenant_admin
+                    ip: 203.0.113.10
+                    user_agent: Mozilla/5.0
+                    action: setProjectQuota
+                    resource_type: project
+                    resource_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    params: {instances: 10}
+                    result: success
+                    created_at: "2026-10-12T08:00:00Z"
+                next_page_token: eyJjIjoiMjAyNi0xMC0xMlQwODowMDowMFoiLCJpIjoiYXVkXzAxIn0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
 components:
   securitySchemes:
     bearerAuth:
@@ -3595,6 +3701,61 @@ components:
       bearerFormat: JWT
 
   parameters:
+    AuditSince:
+      name: since
+      in: query
+      required: false
+      description: 起始时间（含）
+      schema:
+        type: string
+        format: date-time
+        example: "2026-10-01T00:00:00Z"
+    AuditUntil:
+      name: until
+      in: query
+      required: false
+      description: 结束时间（不含）
+      schema:
+        type: string
+        format: date-time
+        example: "2026-10-13T00:00:00Z"
+    AuditActorID:
+      name: actor_id
+      in: query
+      required: false
+      description: 操作者（用户、服务账号 ID 或 `system`）
+      schema:
+        type: string
+        example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+    AuditAction:
+      name: action
+      in: query
+      required: false
+      description: 动作（operationId，如 `createInstance`）
+      schema:
+        type: string
+        example: createInstance
+    AuditResourceType:
+      name: resource_type
+      in: query
+      required: false
+      schema:
+        type: string
+        example: instance
+    AuditResourceID:
+      name: resource_id
+      in: query
+      required: false
+      schema:
+        type: string
+        example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+    AuditResult:
+      name: result
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [success, failure]
     TenantHeader:
       name: X-OpenGent-Tenant
       in: header
@@ -4863,6 +5024,53 @@ components:
         updated_at:
           type: string
           format: date-time
+    AuditLog:
+      type: object
+      required: [id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params, result, created_at]
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+          description: 不属于任何租户的记录（如登录失败）为空
+        actor_type:
+          type: string
+          enum: [user, service_account, system]
+        actor_id:
+          type: string
+        actor_role:
+          type: string
+        ip:
+          type: string
+        user_agent:
+          type: string
+        action:
+          type: string
+          description: 动作，取接口的 operationId
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+          description: 参数摘要，不含密钥、令牌等明文
+        result:
+          type: string
+          enum: [success, failure]
+        created_at:
+          type: string
+          format: date-time
+    AuditLogList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditLog"
+        next_page_token:
+          type: string
     InstanceList:
       type: object
       required: [items]

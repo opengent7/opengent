@@ -14,6 +14,7 @@
 | --- | --- | --- | --- |
 | G1 | 已完成 | 见 git log | `instance_classes`（RLS）、`/instance-classes` CRUD（租户管理员；成员按项目查询）、按项目限定、唯一默认规格（必须对全部项目可用、不能删除）、沙箱等级校验（不低于租户最低等级；允许 Docker 的规格只能是 standard）；已有租户第一次读取时补齐默认规格，新租户创建时写入；实例记录规格的沙箱等级，调度取规格与目标最低等级中较强者 |
 | G3 | 已完成 | 见 git log | 三级配额统一配额键（实例数、运行数、CPU、内存、存储）；租户管理员设置成员默认配额与单个成员覆盖（`tenants.member_quota_defaults`、`memberships.quota_overrides`）、项目配额；`/quotas`、`/projects/{project}/quota`、`/tenants/{tenant}/members/{user}/quota` 返回上限与用量；写操作审计 |
+| G5 | 已完成 | 见 git log | `GET /audit-logs`（租户管理员、审计员；时间、操作者、动作、资源、结果筛选，倒序游标分页）与 `GET /platform/audit-logs`（超级管理员，可按租户筛选）；超级管理员以租户视图或跨租户的查询本身写审计；新增查询索引 |
 
 ## 一、目标与完成标准
 
