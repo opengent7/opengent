@@ -140,7 +140,8 @@ func TestListTenantsAndPlans(t *testing.T) {
 
 	var seen []string
 	token := ""
-	for range 50 {
+	// 其他测试也会创建租户，页数上限只用于防止死循环，不能依赖租户总数。
+	for range 10000 {
 		path := "/tenants?page_size=2"
 		if token != "" {
 			path += "&page_token=" + token

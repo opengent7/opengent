@@ -60,7 +60,7 @@ func (q *Queries) CreateAuthSession(ctx context.Context, arg CreateAuthSessionPa
 }
 
 const getActiveSessionUser = `-- name: GetActiveSessionUser :one
-SELECT u.id, u.email, u.name, u.password_hash, u.status, u.is_super_admin, u.must_change_password, u.locale, u.timezone, u.preferences, u.last_tenant_id, u.last_login_at, u.created_at, u.updated_at, u.failed_login_count, u.locked_until, u.password_changed_at
+SELECT u.id, u.email, u.name, u.password_hash, u.status, u.is_super_admin, u.must_change_password, u.locale, u.timezone, u.preferences, u.last_tenant_id, u.last_login_at, u.created_at, u.updated_at, u.failed_login_count, u.locked_until, u.password_changed_at, u.preferences_updated_at
 FROM auth_sessions s JOIN users u ON u.id = s.user_id
 WHERE s.family_id = $1 AND s.user_id = $2
   AND s.revoked_at IS NULL AND s.expires_at > $3::timestamptz
@@ -95,6 +95,7 @@ func (q *Queries) GetActiveSessionUser(ctx context.Context, arg GetActiveSession
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
+		&i.PreferencesUpdatedAt,
 	)
 	return i, err
 }

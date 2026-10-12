@@ -52,7 +52,9 @@ type TenantView struct {
 	Tenant    sqlc.Tenant
 	Overrides domain.Quotas
 	// Quotas 是套餐默认值叠加租户覆盖后的生效配额。
-	Quotas domain.Quotas
+	Quotas         domain.Quotas
+	Branding       domain.Branding
+	SecurityPolicy domain.SecurityPolicy
 }
 
 func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
@@ -64,7 +66,17 @@ func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tenant %s quota overrides: %w", t.ID, err)
 	}
-	return &TenantView{Tenant: t, Overrides: overrides, Quotas: defaults.Overlay(overrides)}, nil
+	branding, err := domain.ParseBranding(t.Branding)
+	if err != nil {
+		return nil, fmt.Errorf("tenant %s: %w", t.ID, err)
+	}
+	policy, err := domain.ParseSecurityPolicy(t.SecurityPolicy)
+	if err != nil {
+		return nil, fmt.Errorf("tenant %s: %w", t.ID, err)
+	}
+	return &TenantView{
+		Tenant: t, Overrides: overrides, Quotas: defaults.Overlay(overrides), Branding: branding, SecurityPolicy: policy,
+	}, nil
 }
 
 // loadView 在查询对象上读取租户与其套餐。
@@ -474,6 +486,9 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 		if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{
 			TenantID: tenantID, UserID: user.ID, Role: authz.TenantAdmin,
 		}); err != nil {
+			return err
+		}
+		if err := seedInstanceClasses(ctx, q, tenantID); err != nil {
 			return err
 		}
 		res.DefaultProjectID = ids.New(ids.Project)

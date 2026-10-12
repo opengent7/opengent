@@ -16,6 +16,8 @@ other = "当前状态不允许此操作"
 other = "已有操作正在进行，请稍后再试"
 [error.QUOTA_EXCEEDED]
 other = "已超出配额"
+[error.PAYLOAD_TOO_LARGE]
+other = "请求体过大"
 [error.RATE_LIMITED]
 other = "请求过于频繁，请稍后再试"
 [error.UNAVAILABLE]

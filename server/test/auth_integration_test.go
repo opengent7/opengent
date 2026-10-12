@@ -298,14 +298,23 @@ func initialPassword(t *testing.T) string {
 }
 
 func TestBootstrapSuperAdminAndForcedPasswordChange(t *testing.T) {
+	countSuperAdmins := func() int64 {
+		t.Helper()
+		var n int64
+		if err := db.WithTx(context.Background(), func(q *sqlc.Queries) error {
+			var err error
+			n, err = q.CountSuperAdmins(context.Background())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// 其他测试的夹具也会创建超级管理员，因此比较再次组装前后的数量，而不是假定只有一个。
+	before := countSuperAdmins()
 	c := newClient(t, nil) // 再次组装不应创建第二个超级管理员。
-	var n int64
-	if err := db.WithTx(context.Background(), func(q *sqlc.Queries) error {
-		var err error
-		n, err = q.CountSuperAdmins(context.Background())
-		return err
-	}); err != nil || n != 1 {
-		t.Fatalf("expected exactly one super admin, got %d (%v)", n, err)
+	if n := countSuperAdmins(); before < 1 || n != before {
+		t.Fatalf("re-assembling created a super admin: before %d, after %d", before, n)
 	}
 
 	initial := initialPassword(t)

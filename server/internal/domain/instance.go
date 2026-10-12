@@ -207,10 +207,10 @@ var instanceTransitions = map[InstanceState][]InstanceState{
 	StateProvisioning:  {StateStarting, StateFailed},
 	StateStarting:      {StateRunning, StateFailed},
 	StateRunning:       {StateHibernating, StateRestarting, StateStopping, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
-	StateHibernating:   {StateHibernated},
+	StateHibernating:   {StateHibernated, StateFailed},
 	StateHibernated:    {StateWaking, StateStopped, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
-	StateWaking:        {StateRunning},
-	StateRestarting:    {StateRunning},
+	StateWaking:        {StateRunning, StateFailed},
+	StateRestarting:    {StateRunning, StateFailed},
 	StateStopping:      {StateStopped, StateFailed},
 	StateStopped:       {StateStarting, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
 	StateReclaiming:    {StateArchived},
@@ -228,10 +228,13 @@ func CanTransition(from, to InstanceState) bool {
 	return slices.Contains(instanceTransitions[from], to)
 }
 
+// MaxKeepAwake 是成员单次设置"保持唤醒"的上限（需求文档 §5.3.1；可调上限随生命周期策略 G2 提供）。
+const MaxKeepAwake = 49 * time.Hour
+
 // DeletionGrace 是删除宽限期 deletion_grace 的默认值（需求文档 §5.3.5）。
 const DeletionGrace = 24 * time.Hour
 
-// InstanceClass 是实例规格（需求文档 §6.6）。M1a 使用平台内置规格，租户自定义规格在 M1b。
+// InstanceClass 是实例规格的资源部分（需求文档 §6.6），配额检查与调度使用。
 type InstanceClass struct {
 	Key         string
 	CPUMillis   int64
@@ -239,33 +242,97 @@ type InstanceClass struct {
 	DiskBytes   int64
 }
 
-// DefaultInstanceClass 是成员默认使用的规格 standard-2c4g（2 vCPU、4 GiB 内存、20 GiB 磁盘）。
+// DefaultInstanceClass 是新租户的默认规格 standard-2c4g（2 vCPU、4 GiB 内存、20 GiB 磁盘）。
 const DefaultInstanceClass = "standard-2c4g"
 
-var builtinClasses = []InstanceClass{
-	{Key: "small-1c2g", CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
-	{Key: DefaultInstanceClass, CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30},
-	{Key: "large-4c8g", CPUMillis: 4000, MemoryBytes: 8 << 30, DiskBytes: 40 << 30},
+// SeedInstanceClass 是新租户初始化时写入的规格。
+type SeedInstanceClass struct {
+	InstanceClass
+	Name    string
+	Default bool
 }
 
-// ErrUnknownInstanceClass 表示规格不存在。
-var ErrUnknownInstanceClass = errors.New("unknown instance class")
-
-// LookupInstanceClass 按 key 返回规格；key 为空时返回默认规格。
-func LookupInstanceClass(key string) (InstanceClass, error) {
-	if key == "" {
-		key = DefaultInstanceClass
+// DefaultInstanceClasses 返回新租户初始化时写入的规格（与 M1a 的内置规格相同）。
+func DefaultInstanceClasses() []SeedInstanceClass {
+	return []SeedInstanceClass{
+		{InstanceClass: InstanceClass{Key: "small-1c2g", CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30}, Name: "Small (1 vCPU, 2 GiB)"},
+		{InstanceClass: InstanceClass{Key: DefaultInstanceClass, CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30}, Name: "Standard (2 vCPU, 4 GiB)", Default: true},
+		{InstanceClass: InstanceClass{Key: "large-4c8g", CPUMillis: 4000, MemoryBytes: 8 << 30, DiskBytes: 40 << 30}, Name: "Large (4 vCPU, 8 GiB)"},
 	}
-	for _, c := range builtinClasses {
-		if c.Key == key {
-			return c, nil
+}
+
+// 实例规格的取值范围。
+const (
+	MinClassCPUMillis   = 250
+	MaxClassCPUMillis   = 64_000
+	MinClassMemoryBytes = 512 << 20
+	MaxClassMemoryBytes = 256 << 30
+	MinClassDiskBytes   = 1 << 30
+	MaxClassDiskBytes   = 2 << 40
+)
+
+// 实例规格规则错误。
+var (
+	ErrUnknownInstanceClass  = errors.New("unknown instance class")
+	ErrInvalidClassKey       = errors.New("key must be 1-63 characters of lowercase letters, digits and hyphens, starting with a letter or digit")
+	ErrInvalidClassResources = errors.New("cpu, memory or disk is out of range")
+	ErrInvalidTargetTypes    = errors.New("allowed target types must be a non-empty subset of the supported types")
+	ErrSandboxNotSupported   = errors.New("docker targets only support the standard sandbox level in this release")
+	ErrSandboxBelowMinimum   = errors.New("sandbox level is below the tenant's minimum sandbox level")
+)
+
+// ValidateInstanceClass 校验规格（需求文档 §10.2.6）。tenantMinLevel 为租户安全策略中的最低沙箱等级（空表示 standard）。
+// M1b 只有 Docker 目标，Docker 上的 gVisor 为 P1（M5），因此允许 Docker 的规格只能是 standard。
+func ValidateInstanceClass(key string, c InstanceClass, level string, targetTypes []string, tenantMinLevel string) error {
+	if ValidateProjectSlug(key) != nil {
+		return ErrInvalidClassKey
+	}
+	if c.CPUMillis < MinClassCPUMillis || c.CPUMillis > MaxClassCPUMillis ||
+		c.MemoryBytes < MinClassMemoryBytes || c.MemoryBytes > MaxClassMemoryBytes ||
+		c.DiskBytes < MinClassDiskBytes || c.DiskBytes > MaxClassDiskBytes {
+		return ErrInvalidClassResources
+	}
+	if err := ValidateSandboxLevel(level); err != nil {
+		return err
+	}
+	if len(targetTypes) == 0 {
+		return ErrInvalidTargetTypes
+	}
+	for _, t := range targetTypes {
+		if ValidateTargetType(t) != nil {
+			return ErrInvalidTargetTypes
 		}
 	}
-	return InstanceClass{}, ErrUnknownInstanceClass
+	if slices.Contains(targetTypes, "docker") && level != "standard" {
+		return ErrSandboxNotSupported
+	}
+	if SandboxRank(level) < SandboxRank(tenantMinLevel) {
+		return ErrSandboxBelowMinimum
+	}
+	return nil
 }
 
-// InstanceClasses 返回内置规格列表。
-func InstanceClasses() []InstanceClass { return slices.Clone(builtinClasses) }
+// SandboxRank 返回沙箱等级的强弱顺序：standard < gvisor < kata；空值视为 standard。
+func SandboxRank(level string) int {
+	switch level {
+	case "gvisor":
+		return 1
+	case "kata":
+		return 2
+	}
+	return 0
+}
+
+// StrongerSandbox 返回两个沙箱等级中较强的一个（实例规格与执行目标的最低等级取较强者）。
+func StrongerSandbox(a, b string) string {
+	if SandboxRank(b) > SandboxRank(a) {
+		return b
+	}
+	if a == "" {
+		return "standard"
+	}
+	return a
+}
 
 // NodeCandidate 是调度器看到的一个节点。
 type NodeCandidate struct {

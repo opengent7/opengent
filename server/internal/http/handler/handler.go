@@ -33,6 +33,7 @@ type AuthService interface {
 // MeService 是当前用户视图依赖的用例（*service.MeService 满足该接口）。
 type MeService interface {
 	Get(ctx context.Context, id auth.Identity) (*service.Me, error)
+	Update(ctx context.Context, id auth.Identity, in service.MeUpdate) (*service.Me, error)
 }
 
 // TenantService 是租户接口依赖的用例；当前租户取自 context（租户中间件写入）。
@@ -44,6 +45,26 @@ type TenantService interface {
 	ChangeStatus(ctx context.Context, op, reason string) (*service.TenantView, error)
 	SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*service.TenantView, error)
 	ListPlans(ctx context.Context) ([]sqlc.Plan, error)
+	SetBranding(ctx context.Context, b domain.Branding) (*service.TenantView, error)
+	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy) (*service.TenantView, error)
+	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
+}
+
+// PlatformService 是平台管理接口依赖的用例（超级管理员）。
+type PlatformService interface {
+	Settings(ctx context.Context) (*service.SystemSettings, error)
+	UpdateSettings(ctx context.Context, in service.SystemSettingsUpdate) (*service.SystemSettings, error)
+	PublicBranding(ctx context.Context) (domain.Branding, string, error)
+	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
+	UpdatePlan(ctx context.Context, planID string, in service.PlanUpdate) (sqlc.Plan, error)
+	ListProjects(ctx context.Context, tenantID, query string, pageSize int, pageToken string) (*service.PlatformProjectPage, error)
+	ListUsers(ctx context.Context, query string, pageSize int, pageToken string) (*service.PlatformUserPage, error)
+	EnterTenantView(ctx context.Context) error
+}
+
+// BrandAssetService 是公开读取品牌素材的用例。
+type BrandAssetService interface {
+	Get(ctx context.Context, id string) (sqlc.BrandAsset, error)
 }
 
 // ProjectService 是项目接口依赖的用例。
@@ -128,6 +149,18 @@ type API struct {
 	SSO           SSOService
 	Targets       TargetService
 	Instances     InstanceService
+	// InstanceClasses 是实例规格。
+	InstanceClasses InstanceClassService
+	// Quotas 是三级配额。
+	Quotas QuotaService
+	// AuditLogs 是审计查询。
+	AuditLogs AuditLogService
+	// BrandAssets 是公开的品牌素材读取。
+	BrandAssets BrandAssetService
+	// Platform 是平台管理（系统设置、套餐、跨租户列表）。
+	Platform PlatformService
+	// Events 是实例事件流。
+	Events EventService
 	// ModelProviders 是模型供应商。
 	ModelProviders ModelProviderService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。

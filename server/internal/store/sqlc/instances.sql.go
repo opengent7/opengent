@@ -30,9 +30,9 @@ func (q *Queries) CountProjectInstances(ctx context.Context, arg CountProjectIns
 
 const createInstance = `-- name: CreateInstance :one
 INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class,
-                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image)
-VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12)
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at
+                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
+VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12, $13)
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until
 `
 
 type CreateInstanceParams struct {
@@ -48,6 +48,7 @@ type CreateInstanceParams struct {
 	DiskBytes        int64
 	RuntimeVersionID string
 	Image            string
+	SandboxLevel     string
 }
 
 func (q *Queries) CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error) {
@@ -64,6 +65,7 @@ func (q *Queries) CreateInstance(ctx context.Context, arg CreateInstanceParams) 
 		arg.DiskBytes,
 		arg.RuntimeVersionID,
 		arg.Image,
+		arg.SandboxLevel,
 	)
 	var i AgentInstance
 	err := row.Scan(
@@ -93,6 +95,8 @@ func (q *Queries) CreateInstance(ctx context.Context, arg CreateInstanceParams) 
 		&i.StateChangedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
 	)
 	return i, err
 }
@@ -248,7 +252,7 @@ func (q *Queries) GetActiveOperation(ctx context.Context, arg GetActiveOperation
 }
 
 const getInstance = `-- name: GetInstance :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged'
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged'
 `
 
 type GetInstanceParams struct {
@@ -286,12 +290,14 @@ func (q *Queries) GetInstance(ctx context.Context, arg GetInstanceParams) (Agent
 		&i.StateChangedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
 	)
 	return i, err
 }
 
 const getInstanceAnyState = `-- name: GetInstanceAnyState :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at FROM agent_instances WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances WHERE tenant_id = $1 AND id = $2
 `
 
 type GetInstanceAnyStateParams struct {
@@ -330,6 +336,8 @@ func (q *Queries) GetInstanceAnyState(ctx context.Context, arg GetInstanceAnySta
 		&i.StateChangedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
 	)
 	return i, err
 }
@@ -467,13 +475,19 @@ const instanceUsage = `-- name: InstanceUsage :one
 SELECT
     count(*) FILTER (WHERE state = ANY($1::text[]))::bigint AS tenant_instances,
     count(*) FILTER (WHERE state = ANY($2::text[]))::bigint AS tenant_running,
+    coalesce(sum(cpu_millis) FILTER (WHERE state = ANY($2::text[])), 0)::bigint AS tenant_cpu_millis,
+    coalesce(sum(memory_bytes) FILTER (WHERE state = ANY($2::text[])), 0)::bigint AS tenant_memory_bytes,
+    coalesce(sum(disk_bytes) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS tenant_disk_bytes,
     count(*) FILTER (WHERE project_id = $3 AND state = ANY($1::text[]))::bigint AS project_instances,
     count(*) FILTER (WHERE project_id = $3 AND state = ANY($2::text[]))::bigint AS project_running,
+    coalesce(sum(cpu_millis) FILTER (WHERE project_id = $3 AND state = ANY($2::text[])), 0)::bigint AS project_cpu_millis,
+    coalesce(sum(memory_bytes) FILTER (WHERE project_id = $3 AND state = ANY($2::text[])), 0)::bigint AS project_memory_bytes,
+    coalesce(sum(disk_bytes) FILTER (WHERE project_id = $3 AND state = ANY($1::text[])), 0)::bigint AS project_disk_bytes,
     count(*) FILTER (WHERE owner_id = $4 AND state = ANY($1::text[]))::bigint AS member_instances,
     count(*) FILTER (WHERE owner_id = $4 AND state = ANY($2::text[]))::bigint AS member_running,
-    coalesce(sum(cpu_millis) FILTER (WHERE state = ANY($2::text[])), 0)::bigint AS tenant_running_cpu_millis,
-    coalesce(sum(memory_bytes) FILTER (WHERE state = ANY($2::text[])), 0)::bigint AS tenant_running_memory_bytes,
-    coalesce(sum(disk_bytes) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS tenant_disk_bytes
+    coalesce(sum(cpu_millis) FILTER (WHERE owner_id = $4 AND state = ANY($2::text[])), 0)::bigint AS member_cpu_millis,
+    coalesce(sum(memory_bytes) FILTER (WHERE owner_id = $4 AND state = ANY($2::text[])), 0)::bigint AS member_memory_bytes,
+    coalesce(sum(disk_bytes) FILTER (WHERE owner_id = $4 AND state = ANY($1::text[])), 0)::bigint AS member_disk_bytes
 FROM agent_instances
 WHERE tenant_id = $5
 `
@@ -487,19 +501,25 @@ type InstanceUsageParams struct {
 }
 
 type InstanceUsageRow struct {
-	TenantInstances          int64
-	TenantRunning            int64
-	ProjectInstances         int64
-	ProjectRunning           int64
-	MemberInstances          int64
-	MemberRunning            int64
-	TenantRunningCpuMillis   int64
-	TenantRunningMemoryBytes int64
-	TenantDiskBytes          int64
+	TenantInstances    int64
+	TenantRunning      int64
+	TenantCpuMillis    int64
+	TenantMemoryBytes  int64
+	TenantDiskBytes    int64
+	ProjectInstances   int64
+	ProjectRunning     int64
+	ProjectCpuMillis   int64
+	ProjectMemoryBytes int64
+	ProjectDiskBytes   int64
+	MemberInstances    int64
+	MemberRunning      int64
+	MemberCpuMillis    int64
+	MemberMemoryBytes  int64
+	MemberDiskBytes    int64
 }
 
-// 配额检查用的计数（需求文档 §6.6）：租户、项目、成员三级的实例总数与运行中实例数，以及租户运行中的 CPU / 内存
-// 与全部实例的磁盘。counted_states / running_states 由 domain 层给出。
+// 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
+// CPU / 内存之和与全部实例的磁盘之和。counted_states / running_states 由 domain 层给出。
 func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error) {
 	row := q.db.QueryRow(ctx, instanceUsage,
 		arg.CountedStates,
@@ -512,19 +532,25 @@ func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (I
 	err := row.Scan(
 		&i.TenantInstances,
 		&i.TenantRunning,
+		&i.TenantCpuMillis,
+		&i.TenantMemoryBytes,
+		&i.TenantDiskBytes,
 		&i.ProjectInstances,
 		&i.ProjectRunning,
+		&i.ProjectCpuMillis,
+		&i.ProjectMemoryBytes,
+		&i.ProjectDiskBytes,
 		&i.MemberInstances,
 		&i.MemberRunning,
-		&i.TenantRunningCpuMillis,
-		&i.TenantRunningMemoryBytes,
-		&i.TenantDiskBytes,
+		&i.MemberCpuMillis,
+		&i.MemberMemoryBytes,
+		&i.MemberDiskBytes,
 	)
 	return i, err
 }
 
 const listInstancesPage = `-- name: ListInstancesPage :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at FROM agent_instances i
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until FROM agent_instances i
 WHERE i.tenant_id = $1
   AND i.state <> 'purged'
   AND ($2::text IS NULL OR i.project_id = $2)
@@ -596,6 +622,8 @@ func (q *Queries) ListInstancesPage(ctx context.Context, arg ListInstancesPagePa
 			&i.StateChangedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SandboxLevel,
+			&i.KeepAwakeUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -608,7 +636,7 @@ func (q *Queries) ListInstancesPage(ctx context.Context, arg ListInstancesPagePa
 }
 
 const listInstancesToStop = `-- name: ListInstancesToStop :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances
 WHERE tenant_id = $1
   AND ($2::text IS NULL OR project_id = $2)
   AND ($3::text IS NULL OR owner_id = $3)
@@ -661,6 +689,8 @@ func (q *Queries) ListInstancesToStop(ctx context.Context, arg ListInstancesToSt
 			&i.StateChangedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SandboxLevel,
+			&i.KeepAwakeUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -761,7 +791,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 }
 
 const lockInstance = `-- name: LockInstance :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE
 `
 
 type LockInstanceParams struct {
@@ -799,6 +829,8 @@ func (q *Queries) LockInstance(ctx context.Context, arg LockInstanceParams) (Age
 		&i.StateChangedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
 	)
 	return i, err
 }
@@ -960,6 +992,102 @@ func (q *Queries) SetInstanceDesiredState(ctx context.Context, arg SetInstanceDe
 	return err
 }
 
+const setInstanceKeepAwake = `-- name: SetInstanceKeepAwake :one
+UPDATE agent_instances SET keep_awake_until = $1, updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until
+`
+
+type SetInstanceKeepAwakeParams struct {
+	KeepAwakeUntil pgtype.Timestamptz
+	TenantID       string
+	ID             string
+}
+
+func (q *Queries) SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, setInstanceKeepAwake, arg.KeepAwakeUntil, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+	)
+	return i, err
+}
+
+const setInstancePinned = `-- name: SetInstancePinned :one
+UPDATE agent_instances SET pinned = $1, updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until
+`
+
+type SetInstancePinnedParams struct {
+	Pinned   bool
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) SetInstancePinned(ctx context.Context, arg SetInstancePinnedParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, setInstancePinned, arg.Pinned, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+	)
+	return i, err
+}
+
 const setInstancePlacement = `-- name: SetInstancePlacement :exec
 UPDATE agent_instances
 SET target_id = $1, node_id = $2, sandbox_runtime = $3,
@@ -1044,7 +1172,7 @@ SET state = $1,
     state_changed_at = now(),
     updated_at = now()
 WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until
 `
 
 type UpdateInstanceStateParams struct {
@@ -1091,6 +1219,8 @@ func (q *Queries) UpdateInstanceState(ctx context.Context, arg UpdateInstanceSta
 		&i.StateChangedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
 	)
 	return i, err
 }

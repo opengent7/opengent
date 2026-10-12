@@ -1,8 +1,8 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-11（提交 55b5ed8）
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql
+> 最后核对：2026-10-12
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -11,8 +11,8 @@
 对外 API 与数据库使用小写下划线形式：`pending`、`provisioning`、`starting`、`running`、`hibernating`、`hibernated`、`waking`、`restarting`、`stopping`、`stopped`、`reclaiming`、`archived`、`purged`、`failed`、`unavailable`、`snapshotting`、`rebuilding`、`delete_pending`、`deleting`。
 
 - **过渡状态**：`pending`、`provisioning`、`starting`、`waking`、`restarting`、`hibernating`、`stopping`、`snapshotting`、`rebuilding`、`reclaiming`、`deleting`。期间的变更类操作返回 `OPERATION_IN_PROGRESS`。
-- **M1a 已实现的流转**：创建（`pending → provisioning → starting → running`）、启动（`stopped → starting → running`）、停止（`running → stopping → stopped`）、删除（→ `delete_pending`，宽限期后 `deleting → purged`）、撤销删除（`delete_pending → stopped`）、重试（`failed → pending`）。休眠、唤醒、重启、升级、快照、重建、回收与 `unavailable` 在后续阶段沿用同一控制器。
-- 状态图以 PRD §5.2 为准，另加两条边（D-021）：`provisioning → failed`（拉镜像、建卷失败）、`stopping → failed`（节点失联导致停止失败）。全部边见 `domain.instanceTransitions`，测试逐条核对。
+- **已实现的流转**：创建（`pending → provisioning → starting → running`）、启动（`stopped → starting → running`）、停止（`running → stopping → stopped`；休眠的实例直接 `hibernated → stopped`，同步完成）、休眠（`running → hibernating → hibernated`）、唤醒（`hibernated → waking → running`）、重启（`running → restarting → running`）、删除（→ `delete_pending`，宽限期后 `deleting → purged`）、撤销删除（`delete_pending → stopped`）、重试（`failed → pending`）。升级、快照、重建、回收与 `unavailable` 在后续阶段沿用同一控制器。
+- 状态图以 PRD §5.2 为准，另加失败边：`provisioning → failed`（拉镜像、建卷失败）、`stopping → failed`（节点失联导致停止失败）（D-021）；`hibernating → failed`、`waking → failed`、`restarting → failed`（D-025）。全部边见 `domain.instanceTransitions`，测试逐条核对。
 
 ## 状态 × 操作矩阵
 
@@ -30,7 +30,7 @@
 
 ## 异步操作
 
-- `POST /instances`、`:start`、`:stop`、`:retry`、`DELETE /instances/{id}` 返回 `202` 与 `{instance, operation}`；`:undelete` 同步完成，操作状态直接为 `succeeded`。进度用 `GET /operations/{id}` 查询（`pending → running → succeeded | failed`）。
+- `POST /instances`、`:start`、`:stop`、`:hibernate`、`:wake`、`:restart`、`:keep-awake`、`:retry`、`DELETE /instances/{id}` 返回 `202` 与 `{instance, operation}`；`:undelete`、对休眠实例的 `:stop`、对运行中实例的 `:keep-awake` 同步完成，操作状态直接为 `succeeded`。进度用 `GET /operations/{id}` 查询或订阅事件流（`pending → running → succeeded | failed`）。
 - 同一实例同时只有一个进行中的操作（`operations` 的部分唯一索引）；冲突返回 `OPERATION_IN_PROGRESS`。
 - 写操作支持 `Idempotency-Key`：同一用户 24 小时内用相同的键重复请求，返回第一次创建的操作（重放也写审计）。
 - API 在同一事务中校验矩阵与配额、改变状态、写入 `operations` 并放入 River 队列；控制器按阶段推进：
@@ -38,16 +38,29 @@
 | 操作 | 阶段 |
 | --- | --- |
 | 创建 / 重试 | 调度 → 下发 EnsureInstance → 下发配置（`PUT /v1/config`，含模型供应商）→ 等待 Runtime 就绪 |
-| 启动 | 下发 EnsureInstance → 下发配置 → 等待就绪 |
-| 停止 / 删除 | 下发 StopInstance（优雅停止 `lifecycle.stop_grace`，默认 60 秒） |
+| 启动 / 唤醒 | 下发 EnsureInstance → 下发配置 → 等待就绪 |
+| 停止 / 休眠 / 删除 | 下发 StopInstance（优雅停止 `lifecycle.stop_grace`，默认 60 秒） |
+| 重启 | 下发 StopInstance → 下发 EnsureInstance → 下发配置 → 等待就绪（全程 `restarting`） |
 | 清除 | 下发 DeleteInstance（删除容器与两个持久卷） |
 
 - 每次向节点发送的指令带 `operation_id = <操作 ID>.<发送次数>`，NodeService 只接受当前这一次的结果；同一阶段最多发送 3 次（指数退避），超过后实例转 `failed` 并记录原因（见 `spec-api-errors.md`）。清除不会失败，节点恢复后继续。
 - 时限：等待节点创建并启动容器 `lifecycle.ensure_timeout`（默认 15 分钟，含拉取镜像），等待就绪 `lifecycle.ready_timeout`（默认 5 分钟）。
 
+## 事件流（D-026）
+
+- `GET /events/stream`（SSE）推送当前租户中调用者可见实例的变化：`scope=mine`（默认）只有自己的实例，`scope=tenant` 与实例列表的可见范围一致。事件类型 `instance.updated`（状态、期望状态、节点、失败原因、钉住、保持唤醒、删除期限、名称变化时）与 `operation.updated`（操作创建、阶段或状态变化时），`data` 为摘要 JSON。
+- 事件由数据库触发器在实例与操作变化时写入 `instance_events` 并在提交时 `pg_notify('og_events')`，控制面经 LISTEN 分发；只有提交的变化才会推送，任何代码路径都不会漏发。
+- 事件 `id` 单调递增；断线后用 `Last-Event-ID`（或 `last_event_id`）续传。保留 24 小时；续传位置已被清理或积压超过 1000 条时先发送 `resync`，客户端应重新拉取列表。空闲时每 15 秒发送心跳注释。
+- 订阅者处理过慢或与数据库的监听连接中断时，服务端结束该连接，客户端重连续传。
+
+## 保持唤醒与钉住
+
+- `:keep-awake`（`hours` 0–49，0 取消）：记录 `keep_awake_until`，截止前不因空闲而休眠（空闲休眠在 L3 实现）。对休眠的实例同时唤醒，返回唤醒操作，受运行配额限制。所有者与管理员可以操作。
+- `:pin` / `:unpin`：同步修改 `pinned`（豁免长期未用回收，P1），任何状态（已清除除外）都可以操作；目前只有项目管理员、租户管理员可以操作，成员自行钉住随生命周期策略提供。
+
 ## 调度
 
-候选机器 = 项目可用的机器（租户共享 + 指定给该项目，与机器列表接口同一查询）；候选节点必须 Ready（2 分钟内有心跳）、未封锁、未排空，支持机器要求的沙箱运行时，且剩余 CPU 与内存满足规格（已分配 = 该节点上占用计算资源的实例之和）。在满足条件的节点中选剩余内存最多的；重试时优先原节点（持久卷在原节点上）。同一租户的调度串行进行。
+候选机器 = 项目可用的机器（租户共享 + 指定给该项目，与机器列表接口同一查询）；候选节点必须 Ready（2 分钟内有心跳）、未封锁、未排空，支持实例规格与机器最低沙箱等级中较强者对应的运行时，且剩余 CPU 与内存满足规格（已分配 = 该节点上占用计算资源的实例之和）。在满足条件的节点中选剩余内存最多的；重试时优先原节点（持久卷在原节点上）。同一租户的调度串行进行。
 
 ## 删除与清除
 
@@ -55,9 +68,21 @@
 - 到期清除：宽限期到期的 River 任务把实例转为 `deleting` 并删除容器与卷，完成后为 `purged`（不再出现在列表与详情中，操作记录仍可查询）。
 - 立即删除（`DELETE ?force=true`，仅管理员）：宽限期为零，释放计算资源后立即清除；已在 `delete_pending` 的实例直接开始清除。
 
+## 实例规格
+
+规格由租户定义（`/instance-classes`，租户管理员维护）：CPU、内存、磁盘、沙箱等级、允许的目标类型、可用项目（空表示全部）、是否默认。创建实例时未指定规格则使用租户默认规格（默认规格必须对全部项目可用，不能删除）；实例记录创建时的资源与沙箱等级（规格与租户最低沙箱等级中较强者），之后修改或删除规格、调整租户最低等级都不影响已有实例。已有租户第一次读取规格时补齐 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`。
+
 ## 配额
 
-创建检查实例总数与同时运行数，启动与重试只检查运行相关的配额。三级同时生效：租户级（套餐默认值叠加租户覆盖：`instances`、`running_instances`、`cpu_cores`、`memory_gib`、`storage_gib`）、项目级（项目覆盖：`instances`、`running_instances`）、成员级（`member_instances` 默认 3、`member_running_instances` 默认 2，按租户统计）。计入运行的状态：占用或即将占用计算资源的过渡状态与 `running`；计入总数：除 `purged`、`deleting` 外的全部状态。超限返回 `QUOTA_EXCEEDED`，`details` 给出 `scope`、`quota`、`limit`。
+三级同时生效，任一级超限即拒绝；各级使用同一组配额键：`instances`（实例总数）、`running_instances`（同时运行数）、`cpu_cores`、`memory_gib`、`storage_gib`（运行中实例的规格资源合计；存储按全部计入总数的实例合计）。未设置的键表示不限制。
+
+| 级别 | 来源 | 管理接口 |
+| --- | --- | --- |
+| 租户 | 套餐默认值叠加租户覆盖 | 租户管理（超级管理员） |
+| 项目 | 项目覆盖 | `GET/PUT /projects/{project}/quota`（项目成员可读，租户管理员可写） |
+| 成员 | 套餐的成员默认值（`member_instances` 默认 3、`member_running_instances` 默认 2）叠加租户管理员设置的成员默认值，再叠加单个成员的覆盖；按租户统计 | `GET /quotas`、`PUT /quotas/member-defaults`；`GET/PUT /tenants/{tenant}/members/{user}/quota`（成员本人可读） |
+
+`PUT` 以整体替换方式写入该级覆盖（缺省的键回落到上一层）。创建检查全部配额，启动与重试只检查运行相关的配额。计入运行的状态：占用或即将占用计算资源的过渡状态与 `running`（`hibernated` 不计入，因此唤醒要检查运行配额）；计入总数：除 `purged`、`deleting` 外的全部状态。超限返回 `QUOTA_EXCEEDED`，`details` 给出 `scope`、`quota`、`limit`。
 
 ## 策略触发的停止
 

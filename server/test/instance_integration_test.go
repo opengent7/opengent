@@ -460,7 +460,7 @@ func TestInstanceCreateRules(t *testing.T) {
 	r := create(w.memberA, w.p2, "three")
 	expect(t, r, http.StatusUnprocessableEntity, "QUOTA_EXCEEDED")
 	details, _ := r.body["error"].(map[string]any)["details"].(map[string]any)
-	if details["quota"] != "member_running_instances" || details["scope"] != "member" {
+	if details["quota"] != "running_instances" || details["scope"] != "member" {
 		t.Fatalf("quota details: %v", r.body)
 	}
 

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -11,7 +12,6 @@ import (
 
 // InstanceService 是实例接口依赖的用例。
 type InstanceService interface {
-	Classes(ctx context.Context) ([]domain.InstanceClass, error)
 	List(ctx context.Context, scope, projectID string, pageSize int, pageToken string) (*service.InstancePage, error)
 	Get(ctx context.Context, instanceID string) (sqlc.AgentInstance, error)
 	GetOperation(ctx context.Context, operationID string) (sqlc.Operation, error)
@@ -19,6 +19,8 @@ type InstanceService interface {
 	Act(ctx context.Context, instanceID string, action domain.InstanceAction, opts service.ActionOptions) (*service.InstanceOp, error)
 	Connect(ctx context.Context, instanceID string) (*service.ConnectResult, error)
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
+	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
+	SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error)
 }
 
 // ConnectInstance 签发配对凭据（只有所有者）。
@@ -39,22 +41,6 @@ func (a *API) CreateGatewayTicket(ctx context.Context, req gen.CreateGatewayTick
 		return nil, err
 	}
 	return gen.CreateGatewayTicket201JSONResponse{Ticket: out.Ticket, ExpiresAt: out.ExpiresAt.UTC()}, nil
-}
-
-// ListInstanceClasses 返回实例规格。
-func (a *API) ListInstanceClasses(ctx context.Context, _ gen.ListInstanceClassesRequestObject) (gen.ListInstanceClassesResponseObject, error) {
-	cs, err := a.Instances.Classes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	resp := gen.ListInstanceClasses200JSONResponse{Items: make([]gen.InstanceClass, 0, len(cs))}
-	for _, c := range cs {
-		resp.Items = append(resp.Items, gen.InstanceClass{
-			Key: c.Key, CpuMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes, DiskBytes: c.DiskBytes,
-			Default: c.Key == domain.DefaultInstanceClass,
-		})
-	}
-	return resp, nil
 }
 
 // ListInstances 返回实例列表。
@@ -172,11 +158,74 @@ func instanceDTO(i sqlc.AgentInstance) gen.Instance {
 	if i.NodeID.Valid {
 		out.NodeId = &i.NodeID.String
 	}
+	out.Pinned = i.Pinned
 	if i.DeleteAfter.Valid && i.State == string(domain.StateDeletePending) {
 		t := i.DeleteAfter.Time.UTC()
 		out.DeleteAfter = &t
 	}
+	if i.KeepAwakeUntil.Valid {
+		t := i.KeepAwakeUntil.Time.UTC()
+		out.KeepAwakeUntil = &t
+	}
 	return out
+}
+
+// HibernateInstance 休眠实例。
+func (a *API) HibernateInstance(ctx context.Context, req gen.HibernateInstanceRequestObject) (gen.HibernateInstanceResponseObject, error) {
+	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionHibernate, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
+	if err != nil {
+		return nil, err
+	}
+	return gen.HibernateInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
+}
+
+// WakeInstance 唤醒实例。
+func (a *API) WakeInstance(ctx context.Context, req gen.WakeInstanceRequestObject) (gen.WakeInstanceResponseObject, error) {
+	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionWake, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
+	if err != nil {
+		return nil, err
+	}
+	return gen.WakeInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
+}
+
+// RestartInstance 重启实例。
+func (a *API) RestartInstance(ctx context.Context, req gen.RestartInstanceRequestObject) (gen.RestartInstanceResponseObject, error) {
+	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionRestart, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
+	if err != nil {
+		return nil, err
+	}
+	return gen.RestartInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
+}
+
+// KeepInstanceAwake 设置保持唤醒。
+func (a *API) KeepInstanceAwake(ctx context.Context, req gen.KeepInstanceAwakeRequestObject) (gen.KeepInstanceAwakeResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	hours := min(max(req.Body.Hours, -1), 1000) // 越界值交给 service 校验，这里只防止溢出
+	out, err := a.Instances.KeepAwake(ctx, req.Instance, time.Duration(hours)*time.Hour, deref(req.Params.IdempotencyKey))
+	if err != nil {
+		return nil, err
+	}
+	return gen.KeepInstanceAwake202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
+}
+
+// PinInstance 钉住实例。
+func (a *API) PinInstance(ctx context.Context, req gen.PinInstanceRequestObject) (gen.PinInstanceResponseObject, error) {
+	inst, err := a.Instances.SetPinned(ctx, req.Instance, true)
+	if err != nil {
+		return nil, err
+	}
+	return gen.PinInstance200JSONResponse(instanceDTO(inst)), nil
+}
+
+// UnpinInstance 取消钉住。
+func (a *API) UnpinInstance(ctx context.Context, req gen.UnpinInstanceRequestObject) (gen.UnpinInstanceResponseObject, error) {
+	inst, err := a.Instances.SetPinned(ctx, req.Instance, false)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UnpinInstance200JSONResponse(instanceDTO(inst)), nil
 }
 
 func operationDTO(o sqlc.Operation) gen.Operation {

@@ -1,0 +1,163 @@
+//go:build integration
+
+// 实例事件流（M1b 任务 K2）：状态变化在 1 秒内推送；可见范围与实例列表一致；跨租户不可见；按 Last-Event-ID 续传。
+package test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+type sseEvent struct {
+	id, typ string
+	data    map[string]any
+}
+
+// openStream 以真实 HTTP 连接打开事件流，事件写入返回的通道。
+func openStream(t *testing.T, srv *httptest.Server, token, tenant, query, lastID string) (<-chan sseEvent, int) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/events/stream"+query, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-OpenGent-Tenant", tenant)
+	if lastID != "" {
+		req.Header.Set("Last-Event-ID", lastID)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, resp.StatusCode
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("content type %q", ct)
+	}
+	out := make(chan sseEvent, 256)
+	go func() {
+		defer resp.Body.Close()
+		defer close(out)
+		sc := bufio.NewScanner(resp.Body)
+		var cur sseEvent
+		for sc.Scan() {
+			line := sc.Text()
+			switch {
+			case line == "":
+				if cur.typ != "" {
+					out <- cur
+				}
+				cur = sseEvent{}
+			case strings.HasPrefix(line, "id: "):
+				cur.id = strings.TrimPrefix(line, "id: ")
+			case strings.HasPrefix(line, "event: "):
+				cur.typ = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				_ = json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &cur.data)
+			}
+		}
+	}()
+	return out, http.StatusOK
+}
+
+// nextEvent 等待满足条件的事件。
+func nextEvent(t *testing.T, ch <-chan sseEvent, within time.Duration, match func(sseEvent) bool) sseEvent {
+	t.Helper()
+	deadline := time.After(within)
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				t.Fatal("event stream closed")
+			}
+			if match(e) {
+				return e
+			}
+		case <-deadline:
+			t.Fatalf("no matching event within %s", within)
+		}
+	}
+}
+
+// noEvent 断言一段时间内没有满足条件的事件。
+func noEvent(t *testing.T, ch <-chan sseEvent, within time.Duration, match func(sseEvent) bool) {
+	t.Helper()
+	deadline := time.After(within)
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
+			if match(e) {
+				t.Fatalf("unexpected event: %+v", e)
+			}
+		case <-deadline:
+			return
+		}
+	}
+}
+
+func TestEventStream(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	lp.setupFakeNode(t)
+	srv := httptest.NewServer(c.h)
+	t.Cleanup(srv.Close)
+
+	mine, _ := openStream(t, srv, w.memberA, w.slugA, "", "")
+	adminMine, _ := openStream(t, srv, w.adminA, w.slugA, "", "")
+	adminAll, _ := openStream(t, srv, w.adminA, w.slugA, "?scope=tenant", "")
+	other, _ := openStream(t, srv, w.memberB, w.slugB, "?scope=tenant", "")
+
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "evt", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	forInstance := func(state string) func(sseEvent) bool {
+		return func(e sseEvent) bool {
+			return e.typ == "instance.updated" && e.data["id"] == id && (state == "" || e.data["state"] == state)
+		}
+	}
+
+	// 1 秒内推送创建事件；随后推送到 running 与操作完成。
+	nextEvent(t, mine, time.Second, forInstance("pending"))
+	nextEvent(t, mine, 30*time.Second, forInstance("running"))
+	nextEvent(t, adminAll, 30*time.Second, forInstance("running"))
+	noEvent(t, adminMine, 500*time.Millisecond, forInstance(""))
+	noEvent(t, other, 500*time.Millisecond, func(e sseEvent) bool { return e.data["id"] == id || e.data["instance_id"] == id })
+
+	// 续传：记下位置后断开，期间停止实例；带 Last-Event-ID 重连后补发。
+	r = c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	stopOp := opOf(r)["id"].(string)
+	stopping := nextEvent(t, mine, time.Second, forInstance("stopping"))
+	lp.waitState(t, id, "stopped")
+	resumed, _ := openStream(t, srv, w.memberA, w.slugA, "", stopping.id)
+	var sawOp, sawStopped bool
+	nextEvent(t, resumed, 2*time.Second, func(e sseEvent) bool {
+		sawOp = sawOp || (e.typ == "operation.updated" && e.data["id"] == stopOp && e.data["status"] == "succeeded")
+		sawStopped = sawStopped || forInstance("stopped")(e)
+		return sawOp && sawStopped
+	})
+
+	// 续传位置不在保留期内：resync。
+	gone, _ := openStream(t, srv, w.memberA, w.slugA, "?last_event_id=999999999999", "")
+	nextEvent(t, gone, 2*time.Second, func(e sseEvent) bool { return e.typ == "resync" })
+
+	// 参数错误 400；不是租户成员 404。
+	if _, code := openStream(t, srv, w.memberA, w.slugA, "?last_event_id=abc", ""); code != http.StatusBadRequest {
+		t.Fatalf("invalid last_event_id: %d", code)
+	}
+	if _, code := openStream(t, srv, w.memberB, w.slugA, "", ""); code != http.StatusNotFound {
+		t.Fatalf("cross-tenant stream: %d", code)
+	}
+}

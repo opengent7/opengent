@@ -50,6 +50,9 @@ func TestCanTenantMatrix(t *testing.T) {
 		SSOManage:           {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		MemberManage:        {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		InstanceListAll:     {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		QuotaManage:         {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		AuditRead:           {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": allow, "outsider": notFound},
+		InstanceClassManage: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		ModelProviderManage: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		TenantChangeStatus:  {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
 		TenantSetPlan:       {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
@@ -99,7 +102,10 @@ func TestCanProjectMatrix(t *testing.T) {
 }
 
 func TestCanPlatform(t *testing.T) {
-	for _, a := range []PlatformAction{PlatformListTenants, PlatformCreateTenant, PlatformListPlans, PlatformManageCatalog} {
+	for _, a := range []PlatformAction{
+		PlatformListTenants, PlatformCreateTenant, PlatformListPlans, PlatformManageCatalog, PlatformReadAudit,
+		PlatformManageSettings, PlatformManagePlans, PlatformListAll, PlatformEnterTenantView,
+	} {
 		for name, p := range principals {
 			want := forbid
 			if name == "super_admin" {

@@ -25,6 +25,8 @@ const (
 	CodeRateLimited      Code = "RATE_LIMITED"
 	CodeUnavailable      Code = "UNAVAILABLE"
 	CodeInternal         Code = "INTERNAL"
+	// CodePayloadTooLarge 表示请求体超过大小上限。
+	CodePayloadTooLarge Code = "PAYLOAD_TOO_LARGE"
 
 	// 认证（需求文档 §6.2）。
 	CodeInvalidCredentials     Code = "INVALID_CREDENTIALS" //nolint:gosec // 错误码，不是凭据
@@ -59,6 +61,7 @@ var statusByCode = map[Code]int{
 	CodeRateLimited:      http.StatusTooManyRequests,
 	CodeUnavailable:      http.StatusServiceUnavailable,
 	CodeInternal:         http.StatusInternalServerError,
+	CodePayloadTooLarge:  http.StatusRequestEntityTooLarge,
 
 	// 修改密码时当前密码错误用 400 而不是 401，避免客户端误以为令牌过期而反复刷新。
 	CodeInvalidCredentials:     http.StatusUnauthorized,

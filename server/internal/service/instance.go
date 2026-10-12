@@ -69,18 +69,6 @@ type InstancePage struct {
 	NextPageToken string
 }
 
-// Classes 返回可用的实例规格。
-func (s *InstanceService) Classes(ctx context.Context) ([]domain.InstanceClass, error) {
-	_, p, err := scopeAndPrincipal(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return nil, err
-	}
-	return domain.InstanceClasses(), nil
-}
-
 // List 返回实例。scope 为 mine 时只有自己的实例；为 tenant 时是调用者可管理的实例（租户管理员为全部，
 // 项目管理员为所管理项目中的实例与自己的实例）。projectID 非空时只看该项目，调用者须能看到该项目。
 func (s *InstanceService) List(ctx context.Context, scope, projectID string, pageSize int, pageToken string) (*InstancePage, error) {
@@ -229,10 +217,6 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 	if err != nil {
 		return nil, invalidArgument("name", err)
 	}
-	class, err := domain.LookupInstanceClass(in.InstanceClass)
-	if err != nil {
-		return nil, invalidArgument("instance_class", err)
-	}
 	if err := validIdempotencyKey(in.IdempotencyKey); err != nil {
 		return nil, err
 	}
@@ -261,6 +245,11 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		if err := projectActive(project); err != nil {
 			return err
 		}
+		cls, err := resolveInstanceClass(ctx, q, sc.TenantID, project.ID, in.InstanceClass)
+		if err != nil {
+			return err
+		}
+		class := classResources(cls)
 		var targetID pgtype.Text
 		if in.TargetID != "" {
 			targets, err := q.ListTargetsForProjects(ctx, sqlc.ListTargetsForProjectsParams{TenantID: sc.TenantID, ProjectIds: []string{project.ID}})
@@ -282,10 +271,15 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		if err := s.checkQuota(ctx, q, project, p.UserID, class, true); err != nil {
 			return err
 		}
+		// 实例的沙箱等级取规格与租户最低等级中较强者（规格在租户提高最低等级前保存时可能更弱）。
+		minLevel, err := tenantMinSandboxLevel(ctx, q, sc.TenantID)
+		if err != nil {
+			return err
+		}
 		inst, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
 			ID: ids.New(ids.Instance), TenantID: sc.TenantID, ProjectID: project.ID, OwnerID: p.UserID, Name: name,
 			TargetID: targetID, InstanceClass: class.Key, CpuMillis: class.CPUMillis, MemoryBytes: class.MemoryBytes,
-			DiskBytes: class.DiskBytes, RuntimeVersionID: rv.ID, Image: rv.ImageRef,
+			DiskBytes: class.DiskBytes, RuntimeVersionID: rv.ID, Image: rv.ImageRef, SandboxLevel: domain.StrongerSandbox(cls.SandboxLevel, minLevel),
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "an instance with this name already exists").WithDetails(map[string]any{"field": "name"})
@@ -324,9 +318,10 @@ type ActionOptions struct {
 var auditActions = map[domain.InstanceAction]string{
 	domain.ActionStart: "startInstance", domain.ActionStop: "stopInstance", domain.ActionDelete: "deleteInstance",
 	domain.ActionForceDelete: "deleteInstance", domain.ActionUndelete: "undeleteInstance", domain.ActionRetry: "retryInstance",
+	domain.ActionHibernate: "hibernateInstance", domain.ActionWake: "wakeInstance", domain.ActionRestart: "restartInstance",
 }
 
-// Act 执行生命周期操作：start、stop、delete（opts.Force 时为立即删除）、undelete、retry。
+// Act 执行生命周期操作：start、stop、hibernate、wake、restart、delete（opts.Force 时为立即删除）、undelete、retry。
 func (s *InstanceService) Act(ctx context.Context, instanceID string, action domain.InstanceAction, opts ActionOptions) (*InstanceOp, error) {
 	if action == domain.ActionDelete && opts.Force {
 		action = domain.ActionForceDelete
@@ -366,34 +361,30 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 		}
 		var op sqlc.Operation
 		switch action {
-		case domain.ActionStart, domain.ActionRetry:
-			project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: inst.ProjectID})
-			if err != nil {
-				return err
-			}
-			if err := projectActive(project); err != nil {
-				return err
-			}
-			class := domain.InstanceClass{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
-			if err := s.checkQuota(ctx, q, project, inst.OwnerID, class, false); err != nil {
-				return err
-			}
-			if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "running"}); err != nil {
-				return err
-			}
+		case domain.ActionStart, domain.ActionRetry, domain.ActionWake:
 			opType, to := lifecycle.OpStart, domain.StateStarting
-			if action == domain.ActionRetry {
+			switch action {
+			case domain.ActionRetry:
 				opType, to = lifecycle.OpRetry, domain.StatePending
+			case domain.ActionWake:
+				opType, to = lifecycle.OpWake, domain.StateWaking
 			}
-			op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, opType, to, actor, opts.IdempotencyKey)
-			if err != nil {
+			if op, inst, err = s.beginRunning(ctx, q, tx, inst, opType, to, actor, opts.IdempotencyKey); err != nil {
+				return err
+			}
+		case domain.ActionHibernate, domain.ActionRestart:
+			opType, to := lifecycle.OpHibernate, domain.StateHibernating
+			if action == domain.ActionRestart {
+				opType, to = lifecycle.OpRestart, domain.StateRestarting
+			}
+			if op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, opType, to, actor, opts.IdempotencyKey); err != nil {
 				return err
 			}
 		case domain.ActionStop:
 			if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "stopped"}); err != nil {
 				return err
 			}
-			if op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpStop, domain.StateStopping, actor, opts.IdempotencyKey); err != nil {
+			if op, inst, err = lifecycle.BeginStop(ctx, q, tx, s.queue, inst, actor, opts.IdempotencyKey); err != nil {
 				return err
 			}
 		case domain.ActionDelete, domain.ActionForceDelete:
@@ -417,6 +408,130 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%s instance %s: %w", action, instanceID, instanceErr(err))
+	}
+	return out, nil
+}
+
+// beginRunning 开始让实例重新占用计算资源的操作（启动、重试、唤醒）：项目必须未归档，并检查运行相关的配额。
+func (s *InstanceService) beginRunning(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, opType string,
+	to domain.InstanceState, actor lifecycle.Actor, idempotencyKey string,
+) (sqlc.Operation, sqlc.AgentInstance, error) {
+	project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
+	if err != nil {
+		return sqlc.Operation{}, inst, err
+	}
+	if err := projectActive(project); err != nil {
+		return sqlc.Operation{}, inst, err
+	}
+	class := domain.InstanceClass{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
+	if err := s.checkQuota(ctx, q, project, inst.OwnerID, class, false); err != nil {
+		return sqlc.Operation{}, inst, err
+	}
+	if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "running"}); err != nil {
+		return sqlc.Operation{}, inst, err
+	}
+	return lifecycle.Begin(ctx, q, tx, s.queue, inst, opType, to, actor, idempotencyKey)
+}
+
+// KeepAwake 设置"保持唤醒"（需求文档 §5.3.1 条件 6）：在接下来 d 时间内不因空闲而休眠，d 为 0 时取消。
+// 运行中的实例同步完成；休眠的实例同时唤醒，返回唤醒操作。
+func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*InstanceOp, error) {
+	if d < 0 || d > domain.MaxKeepAwake {
+		return nil, invalidArgument("hours", fmt.Errorf("hours must be between 0 and %d", int(domain.MaxKeepAwake.Hours())))
+	}
+	if err := validIdempotencyKey(idempotencyKey); err != nil {
+		return nil, err
+	}
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	actor := lifecycle.Actor{UserID: p.UserID}
+	var out *InstanceOp
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, idempotencyKey); out != nil || err != nil {
+			if err != nil {
+				return err
+			}
+			return s.auditReplay(ctx, q, "keepInstanceAwake", out)
+		}
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: sc.TenantID, ID: instanceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("instance")
+		}
+		if err != nil {
+			return err
+		}
+		admin, err := instanceAccess(ctx, q, inst, p)
+		if err != nil {
+			return err
+		}
+		if err := domain.CheckAction(domain.InstanceState(inst.State), domain.ActionKeepAwake, admin); err != nil {
+			return stateErr(err, inst.State)
+		}
+		var until pgtype.Timestamptz
+		if d > 0 {
+			until = ts(s.clock.Now().Add(d))
+		}
+		var op sqlc.Operation
+		if inst.State == string(domain.StateHibernated) {
+			if op, inst, err = s.beginRunning(ctx, q, tx, inst, lifecycle.OpWake, domain.StateWaking, actor, idempotencyKey); err != nil {
+				return err
+			}
+		} else if op, err = lifecycle.Note(ctx, q, inst, lifecycle.OpKeepAwake, actor, idempotencyKey); err != nil {
+			return err
+		}
+		if inst, err = q.SetInstanceKeepAwake(ctx, sqlc.SetInstanceKeepAwakeParams{TenantID: inst.TenantID, ID: inst.ID, KeepAwakeUntil: until}); err != nil {
+			return err
+		}
+		out = &InstanceOp{Instance: inst, Operation: op}
+		params := map[string]any{"operation_id": op.ID, "hours": int(d.Hours())}
+		return s.audit.Record(ctx, q, audit.Entry{Action: "keepInstanceAwake", ResourceType: "instance", ResourceID: inst.ID, Params: params})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("keep instance %s awake: %w", instanceID, instanceErr(err))
+	}
+	return out, nil
+}
+
+// SetPinned 钉住或取消钉住实例（需求文档 §5.3.4，豁免长期未用回收）。只有项目管理员、租户管理员可以操作；
+// 成员自行钉住随生命周期策略（G2）提供。
+func (s *InstanceService) SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return sqlc.AgentInstance{}, err
+	}
+	action, auditAction := domain.ActionPin, "pinInstance"
+	if !pinned {
+		action, auditAction = domain.ActionUnpin, "unpinInstance"
+	}
+	var out sqlc.AgentInstance
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: sc.TenantID, ID: instanceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("instance")
+		}
+		if err != nil {
+			return err
+		}
+		admin, err := instanceAccess(ctx, q, inst, p)
+		if err != nil {
+			return err
+		}
+		if err := domain.CheckAction(domain.InstanceState(inst.State), action, admin); err != nil {
+			return stateErr(err, inst.State)
+		}
+		if !admin {
+			return errs.New(errs.CodePermissionDenied, "only project or tenant admins can pin instances").
+				WithDetails(map[string]any{"action": string(action)})
+		}
+		if out, err = q.SetInstancePinned(ctx, sqlc.SetInstancePinnedParams{TenantID: inst.TenantID, ID: inst.ID, Pinned: pinned}); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{Action: auditAction, ResourceType: "instance", ResourceID: inst.ID})
+	})
+	if err != nil {
+		return sqlc.AgentInstance{}, fmt.Errorf("%s instance %s: %w", action, instanceID, instanceErr(err))
 	}
 	return out, nil
 }
@@ -481,27 +596,15 @@ func (s *InstanceService) checkQuota(ctx context.Context, q *sqlc.Queries, proje
 	if err := q.LockTenantInstances(ctx, project.TenantID); err != nil {
 		return err
 	}
-	view, err := loadView(ctx, q, project.TenantID)
+	limits, err := loadLimits(ctx, q, project, ownerID)
 	if err != nil {
 		return err
 	}
-	projectQuotas, err := domain.ParseQuotas(project.QuotaOverrides)
-	if err != nil {
-		return fmt.Errorf("project %s quota overrides: %w", project.ID, err)
-	}
-	u, err := q.InstanceUsage(ctx, sqlc.InstanceUsageParams{
-		TenantID: project.TenantID, ProjectID: project.ID, OwnerID: ownerID,
-		CountedStates: domain.CountedStates(), RunningStates: domain.RunningStates(),
-	})
+	u, err := instanceUsage(ctx, q, project.TenantID, project.ID, ownerID)
 	if err != nil {
 		return err
 	}
-	err = domain.CheckInstanceQuota(view.Quotas, projectQuotas, domain.InstanceUsage{
-		TenantInstances: u.TenantInstances, TenantRunning: u.TenantRunning,
-		ProjectInstances: u.ProjectInstances, ProjectRunning: u.ProjectRunning,
-		MemberInstances: u.MemberInstances, MemberRunning: u.MemberRunning,
-		TenantCPUMillis: u.TenantRunningCpuMillis, TenantMemoryBytes: u.TenantRunningMemoryBytes, TenantDiskBytes: u.TenantDiskBytes,
-	}, class, creating)
+	err = domain.CheckInstanceQuota(limits.tenant, limits.project, limits.member, u, class, creating)
 	var qe *domain.QuotaExceededError
 	if errors.As(err, &qe) {
 		return errs.New(errs.CodeQuotaExceeded, qe.Error()).

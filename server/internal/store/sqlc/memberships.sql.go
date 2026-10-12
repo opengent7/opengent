@@ -25,7 +25,7 @@ func (q *Queries) CountActiveTenantAdmins(ctx context.Context, tenantID string) 
 const createMembership = `-- name: CreateMembership :one
 INSERT INTO memberships (tenant_id, user_id, role)
 VALUES ($1, $2, $3)
-RETURNING tenant_id, user_id, role, status, last_active_at, created_at, updated_at
+RETURNING tenant_id, user_id, role, status, last_active_at, created_at, updated_at, quota_overrides
 `
 
 type CreateMembershipParams struct {
@@ -45,6 +45,7 @@ func (q *Queries) CreateMembership(ctx context.Context, arg CreateMembershipPara
 		&i.LastActiveAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.QuotaOverrides,
 	)
 	return i, err
 }
@@ -84,7 +85,7 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (GetMember
 }
 
 const getMembership = `-- name: GetMembership :one
-SELECT tenant_id, user_id, role, status, last_active_at, created_at, updated_at FROM memberships WHERE tenant_id = $1 AND user_id = $2
+SELECT tenant_id, user_id, role, status, last_active_at, created_at, updated_at, quota_overrides FROM memberships WHERE tenant_id = $1 AND user_id = $2
 `
 
 type GetMembershipParams struct {
@@ -103,6 +104,7 @@ func (q *Queries) GetMembership(ctx context.Context, arg GetMembershipParams) (M
 		&i.LastActiveAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.QuotaOverrides,
 	)
 	return i, err
 }
@@ -166,23 +168,24 @@ func (q *Queries) ListMembersPage(ctx context.Context, arg ListMembersPageParams
 }
 
 const listMembershipsForUser = `-- name: ListMembershipsForUser :many
-SELECT m.tenant_id, m.user_id, m.role, m.status, m.last_active_at, m.created_at, m.updated_at, t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_status
+SELECT m.tenant_id, m.user_id, m.role, m.status, m.last_active_at, m.created_at, m.updated_at, m.quota_overrides, t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_status
 FROM memberships m JOIN tenants t ON t.id = m.tenant_id
 WHERE m.user_id = $1
 ORDER BY t.name
 `
 
 type ListMembershipsForUserRow struct {
-	TenantID     string
-	UserID       string
-	Role         string
-	Status       string
-	LastActiveAt pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
-	TenantName   string
-	TenantSlug   string
-	TenantStatus string
+	TenantID       string
+	UserID         string
+	Role           string
+	Status         string
+	LastActiveAt   pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	QuotaOverrides []byte
+	TenantName     string
+	TenantSlug     string
+	TenantStatus   string
 }
 
 func (q *Queries) ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error) {
@@ -202,6 +205,7 @@ func (q *Queries) ListMembershipsForUser(ctx context.Context, userID string) ([]
 			&i.LastActiveAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.QuotaOverrides,
 			&i.TenantName,
 			&i.TenantSlug,
 			&i.TenantStatus,

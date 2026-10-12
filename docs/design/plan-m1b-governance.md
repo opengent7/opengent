@@ -12,7 +12,12 @@
 
 | 任务 | 状态 | 提交 | 备注 |
 | --- | --- | --- | --- |
-| — | 未开始 | — | 第六节已确认，按第四节顺序开始 |
+| G1 | 已完成 | 见 git log | `instance_classes`（RLS）、`/instance-classes` CRUD（租户管理员；成员按项目查询）、按项目限定、唯一默认规格（必须对全部项目可用、不能删除）、沙箱等级校验（不低于租户最低等级；允许 Docker 的规格只能是 standard）；已有租户第一次读取时补齐默认规格，新租户创建时写入；实例记录规格的沙箱等级，调度取规格与目标最低等级中较强者 |
+| G3 | 已完成 | 见 git log | 三级配额统一配额键（实例数、运行数、CPU、内存、存储）；租户管理员设置成员默认配额与单个成员覆盖（`tenants.member_quota_defaults`、`memberships.quota_overrides`）、项目配额；`/quotas`、`/projects/{project}/quota`、`/tenants/{tenant}/members/{user}/quota` 返回上限与用量；写操作审计 |
+| G5 | 已完成 | 见 git log | `GET /audit-logs`（租户管理员、审计员；时间、操作者、动作、资源、结果筛选，倒序游标分页）与 `GET /platform/audit-logs`（超级管理员，可按租户筛选）；超级管理员以租户视图或跨租户的查询本身写审计；新增查询索引 |
+| G6 | 已完成 | 见 git log | 租户品牌（显示名、主色、浅色 / 深色 Logo）与品牌素材（PostgreSQL 存储，≤ 256 KiB，公开读取，D-024）；租户安全策略（最低沙箱等级，新实例取规格与租户最低等级中较强者；是否允许成员自行添加 Skill / MCP）；`PATCH /me` 个人资料与界面偏好；系统设置（平台品牌、默认语言与时区）、公开品牌、编辑套餐、跨租户项目与用户列表、`enterTenantView` 审计标记；API 请求体上限 1 MiB（`PAYLOAD_TOO_LARGE`） |
+| K2 | 已完成 | 见 git log | `GET /events/stream`（SSE）：触发器写 `instance_events` 并 NOTIFY，`pubsub.Bus`（PostgreSQL LISTEN）分发；`scope=mine` / `tenant` 可见范围与实例列表一致；`Last-Event-ID` 续传、24 小时保留、`resync`、心跳（D-026） |
+| L1 | 已完成 | 见 git log | `:hibernate`、`:wake`、`:restart`（复用停止 / 启动阶段，D-025）、`:keep-awake`（≤ 49 小时，休眠中同时唤醒）、`:pin` / `:unpin`（暂限管理员）；补充三条失败边；休眠实例的停止同步完成；唤醒检查运行配额；Docker 集成测试覆盖休眠、唤醒、重启 |
 
 ## 一、目标与完成标准
 

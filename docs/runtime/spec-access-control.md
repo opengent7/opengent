@@ -1,8 +1,8 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-12（提交 3cb808c）
-> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
+> 最后核对：2026-10-12
+> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
 
@@ -12,14 +12,14 @@
 | --- | --- | --- |
 | 超级管理员 | 全平台；在任一租户中按租户管理员处理 | `users.is_super_admin` |
 | 租户管理员 | 当前租户的全部项目、成员、机器、模型供应商、SSO | `memberships.role = tenant_admin` |
-| 成员 / 审计员 | 当前租户；只能看到自己所属的项目 | `memberships.role = member / auditor`（审计员的只读审计日志为 P1） |
+| 成员 / 审计员 | 当前租户；只能看到自己所属的项目 | `memberships.role = member / auditor`（审计员另可查看审计日志） |
 | 项目管理员 / 项目成员 | 指定项目 | `project_members.role` |
 
 ## 判定规则
 
 - 不是租户成员（且不是超级管理员）、看不到的项目或实例：`404 NOT_FOUND`，不泄露资源是否存在。跨租户访问（包括用 ID 猜测）一律如此。
 - 能看到资源但角色不足：`403 PERMISSION_DENIED`。
-- 平台级资源（套餐、租户列表、Agent 目录与 Runtime 版本的写操作）只允许超级管理员；它们的存在不是秘密，非超级管理员返回 403。
+- 平台级资源（套餐、租户列表、系统设置、跨租户的项目 / 用户 / 审计列表、Agent 目录与 Runtime 版本的写操作）只允许超级管理员；它们的存在不是秘密，非超级管理员返回 403。
 - 租户内资源一律用请求头 `X-OpenGent-Tenant`（ID 或 slug）指定租户，租户管理接口用路径参数；租户 ID 只取自已校验的上下文，不取自请求体。
 - 数据库层兜底：租户表启用 RLS（FORCE），应用以 `opengent_app` 角色查询并在事务内设置作用域；未设置作用域时读不到租户数据。
 
@@ -31,6 +31,7 @@
 | 修改租户、管理成员与邀请、管理 SSO、管理机器与节点、管理模型供应商 | ✓ | 403 |
 | 看到全部项目 / 全部机器 / 全部实例 | ✓ | 只看到所属项目与可用的机器、自己的实例（项目管理员还能看到所管理项目的实例） |
 | 新建项目 | ✓ | 403 |
+| 查看审计日志（`GET /audit-logs`） | ✓ | 成员 403，审计员 ✓ |
 | 停用 / 恢复租户、修改套餐 | 仅超级管理员 | 403 |
 
 ### 项目级动作
@@ -57,6 +58,7 @@
 - 每个成功的写操作在业务事务内写一条审计，动作名为 OpenAPI 的 `operationId`；失败由中间件补记（`result = failure`）。成功的写操作没有审计时记错误日志，集成测试据此失败。
 - 敏感读与系统动作也写审计：`:connect`（只记配对 ID）、实例启动时使用模型供应商 Key（`useModelProviderKeys`）、宽限期到期清除实例（`purgeInstance`，主体为系统）、Idempotency-Key 重放。
 - `audit_logs` 只追加：迁移撤销了应用角色的 UPDATE / DELETE 权限。
+- 查询：`GET /audit-logs` 返回当前租户的记录（时间范围、操作者、动作、资源类型 / ID、结果筛选，按时间倒序游标分页）；`GET /platform/audit-logs` 只允许超级管理员，可按租户筛选，不属于任何租户的记录（如登录失败）只在这里可见。超级管理员的查询本身写审计：以租户视图查询记为 `listAuditLogs`，跨租户查询记为 `listPlatformAuditLogs`（筛选了租户时记在该租户下，该租户管理员可见）；租户管理员与审计员的查询不写审计。
 
 ## 凭据与日志
 

@@ -1,0 +1,16 @@
+-- name: CreateBrandAsset :one
+INSERT INTO brand_assets (id, tenant_id, content_type, data, size_bytes, sha256, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, tenant_id, content_type, size_bytes, sha256, created_by, created_at, updated_at;
+
+-- name: GetBrandAsset :one
+-- 公开读取（RLS 对读取不限制）。
+SELECT * FROM brand_assets WHERE id = $1;
+
+-- name: GetTenantBrandAssetMeta :one
+-- 设置租户品牌时校验 Logo 属于本租户。
+SELECT id FROM brand_assets WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetPlatformBrandAssetMeta :one
+-- 设置平台品牌时校验 Logo 是平台素材。
+SELECT id FROM brand_assets WHERE tenant_id IS NULL AND id = $1;

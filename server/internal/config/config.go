@@ -118,6 +118,8 @@ type HTTP struct {
 	EnvScheme string `koanf:"env_scheme"`
 	// EnvPort 是实例地址中的端口；0 表示协议默认端口（本地部署 Gateway 监听 8080 时设置）。
 	EnvPort int `koanf:"env_port"`
+	// MaxBodyBytes 是 API 请求体大小上限（字节）。
+	MaxBodyBytes int64 `koanf:"max_body_bytes"`
 }
 
 // Auth 是认证配置（需求文档 §6.2）。
@@ -181,6 +183,7 @@ type Log struct {
 var serverDefaults = map[string]any{
 	"http.addr":                     "127.0.0.1:8081",
 	"http.read_timeout":             "30s",
+	"http.max_body_bytes":           1 << 20,
 	"http.shutdown_timeout":         "20s",
 	"database.max_conns":            20,
 	"database.migrate_on_start":     true,
@@ -361,6 +364,9 @@ func (c *Server) Validate() error {
 	}
 	if c.HTTP.Addr == "" {
 		errs = append(errs, errors.New("http.addr is required"))
+	}
+	if c.HTTP.MaxBodyBytes < 1<<10 {
+		errs = append(errs, errors.New("http.max_body_bytes must be at least 1024"))
 	}
 	if c.HTTP.EnvPort < 0 || c.HTTP.EnvPort > 65535 {
 		errs = append(errs, errors.New("http.env_port must be between 0 and 65535"))

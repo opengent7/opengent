@@ -86,8 +86,8 @@ func expect(cell string, admin bool) error {
 
 func TestTransitionsFollowTheStateDiagram(t *testing.T) {
 	// 需求文档 §5.2 状态图的全部边，另加 provisioning>failed 与 stopping>failed：状态图没有画出拉镜像、
-	// 建卷失败与停止失败（节点失联）的去向，失败只能进入 Failed（D-021）。
-	edges := `provisioning>failed stopping>failed
+	// 建卷失败与停止失败（节点失联）的去向，失败只能进入 Failed（D-021）；休眠、唤醒、重启同理（D-025）。
+	edges := `provisioning>failed stopping>failed hibernating>failed waking>failed restarting>failed
 pending>provisioning pending>failed provisioning>starting starting>running starting>failed
 running>hibernating hibernating>hibernated hibernated>waking waking>running running>restarting restarting>running
 running>stopping stopping>stopped hibernated>stopped stopped>starting hibernated>reclaiming stopped>reclaiming
@@ -129,13 +129,53 @@ func TestStateCounting(t *testing.T) {
 	}
 }
 
-func TestLookupInstanceClass(t *testing.T) {
-	c, err := LookupInstanceClass("")
-	if err != nil || c.Key != DefaultInstanceClass || c.CPUMillis != 2000 || c.MemoryBytes != 4<<30 || c.DiskBytes != 20<<30 {
-		t.Fatalf("default class: %+v %v", c, err)
+func TestValidateInstanceClass(t *testing.T) {
+	std := InstanceClass{CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30}
+	docker := []string{"docker"}
+	cases := []struct {
+		name    string
+		key     string
+		c       InstanceClass
+		level   string
+		types   []string
+		min     string
+		wantErr error
+	}{
+		{"valid", "standard-2c4g", std, "standard", docker, "", nil},
+		{"bad key", "Standard", std, "standard", docker, "", ErrInvalidClassKey},
+		{"too little cpu", "x", InstanceClass{CPUMillis: 100, MemoryBytes: 4 << 30, DiskBytes: 20 << 30}, "standard", docker, "", ErrInvalidClassResources},
+		{"too much memory", "x", InstanceClass{CPUMillis: 2000, MemoryBytes: 1 << 40, DiskBytes: 20 << 30}, "standard", docker, "", ErrInvalidClassResources},
+		{"no target types", "x", std, "standard", nil, "", ErrInvalidTargetTypes},
+		{"unknown target type", "x", std, "standard", []string{"lambda"}, "", ErrInvalidTargetTypes},
+		{"gvisor on docker", "x", std, "gvisor", docker, "", ErrSandboxNotSupported},
+		{"below tenant minimum", "x", std, "standard", docker, "gvisor", ErrSandboxBelowMinimum},
 	}
-	if _, err := LookupInstanceClass("huge"); !errors.Is(err, ErrUnknownInstanceClass) {
-		t.Fatalf("unknown class: %v", err)
+	for _, tc := range cases {
+		err := ValidateInstanceClass(tc.key, tc.c, tc.level, tc.types, tc.min)
+		if (tc.wantErr == nil) != (err == nil) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) {
+			t.Errorf("%s: got %v, want %v", tc.name, err, tc.wantErr)
+		}
+	}
+	if StrongerSandbox("standard", "gvisor") != "gvisor" || StrongerSandbox("kata", "gvisor") != "kata" || StrongerSandbox("", "") != "standard" {
+		t.Fatal("StrongerSandbox")
+	}
+}
+
+func TestDefaultInstanceClasses(t *testing.T) {
+	defaults := 0
+	for _, c := range DefaultInstanceClasses() {
+		if err := ValidateInstanceClass(c.Key, c.InstanceClass, "standard", []string{"docker"}, ""); err != nil {
+			t.Errorf("%s: %v", c.Key, err)
+		}
+		if c.Default {
+			defaults++
+			if c.Key != DefaultInstanceClass || c.CPUMillis != 2000 || c.MemoryBytes != 4<<30 || c.DiskBytes != 20<<30 {
+				t.Errorf("default class: %+v", c)
+			}
+		}
+	}
+	if defaults != 1 {
+		t.Fatalf("exactly one default class, got %d", defaults)
 	}
 }
 

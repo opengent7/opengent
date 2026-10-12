@@ -40,6 +40,18 @@ tags:
     description: 实例与异步操作
   - name: model-providers
     description: 模型供应商
+  - name: instance-classes
+    description: 实例规格
+  - name: quotas
+    description: 三级配额
+  - name: audit-logs
+    description: 审计日志
+  - name: branding
+    description: 品牌与品牌素材
+  - name: platform
+    description: 平台管理（超级管理员）
+  - name: events
+    description: 事件流
 paths:
   /healthz:
     get:
@@ -206,6 +218,52 @@ paths:
                 last_tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
         "401":
           $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateMe
+      tags: [me]
+      summary: 修改个人资料与偏好
+      description: |
+        修改姓名、语言、时区与界面偏好（需求文档 §10.4）。未提供的字段保持不变；`locale` / `timezone` 为空字符串表示清除
+        （跟随租户默认）；`preferences` 中未提供的项保持不变。修改偏好后 `preferences_updated_at` 更新为服务器时间，
+        桌面端据此与本机偏好按"最后一次修改"同步。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMeRequest"
+            example:
+              locale: en-US
+              timezone: Europe/Berlin
+              preferences: {theme: dark, color_theme: violet}
+      responses:
+        "200":
+          description: 修改后的当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+              example:
+                user:
+                  id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  email: alice@example.com
+                  name: Alice
+                  is_super_admin: false
+                  must_change_password: false
+                  locale: en-US
+                  timezone: Europe/Berlin
+                  preferences: {theme: dark, color_theme: violet}
+                  preferences_updated_at: "2026-10-12T08:00:00Z"
+                tenants:
+                  - id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    slug: acme
+                    name: Acme
+                    role: member
+                    status: active
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
 
   /me/password:
     put:
@@ -281,6 +339,55 @@ paths:
         "204":
           description: 已注销
         "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /plans/{plan}:
+    patch:
+      operationId: updatePlan
+      tags: [tenants]
+      summary: 修改套餐
+      description: |
+        超级管理员（需求文档 §10.2.14"套餐定义"）。未提供的字段保持不变；`default_quotas` 整体替换；`max_projects` 为 0
+        表示不限。修改对使用该套餐的全部租户立即生效（已有资源不受影响，只影响之后的配额检查）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: plan
+          in: path
+          required: true
+          schema:
+            type: string
+            example: pln_default
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlanUpdate"
+            example:
+              name: 默认套餐
+              default_quotas: {instances: 50, member_instances: 5, member_running_instances: 2}
+              max_projects: 20
+      responses:
+        "200":
+          description: 修改后的套餐
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+              example:
+                id: pln_default
+                key: default
+                name: 默认套餐
+                default_quotas: {instances: 50, member_instances: 5, member_running_instances: 2}
+                max_projects: 20
+                is_default: true
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
@@ -1978,6 +2085,194 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /tenants/{tenant}/branding:
+    put:
+      operationId: setTenantBranding
+      tags: [branding]
+      summary: 设置租户品牌
+      description: |
+        租户管理员（需求文档 §6.8.5、§10.2.13）。整体替换：未提供的字段表示不设置（界面继承平台品牌）。
+        Logo 引用本租户上传的品牌素材；主色为 `#rrggbb`，对比度检查与回退由前端完成（§10.4）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Branding"
+            example:
+              display_name: Acme Cloud Dev
+              primary_color: "#4f46e5"
+              logo_light_asset_id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+      responses:
+        "200":
+          description: 修改后的租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+              example:
+                id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: acme
+                name: Acme
+                status: active
+                plan_id: pln_default
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                quota_overrides: {}
+                quotas: {member_instances: 3, member_running_instances: 2}
+                branding:
+                  display_name: Acme Cloud Dev
+                  primary_color: "#4f46e5"
+                  logo_light_asset_id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                security_policy:
+                  min_sandbox_level: standard
+                  allow_member_capabilities: true
+                created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/security-policy:
+    put:
+      operationId: setTenantSecurityPolicy
+      tags: [tenants]
+      summary: 设置租户安全策略
+      description: |
+        租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
+        已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
+        `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
+        出站网络策略与 Break-glass 审批方式随对应功能提供。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/TenantPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantSecurityPolicy"
+            example:
+              min_sandbox_level: standard
+              allow_member_capabilities: false
+      responses:
+        "200":
+          description: 修改后的租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+              example:
+                id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: acme
+                name: Acme
+                status: active
+                plan_id: pln_default
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                quota_overrides: {}
+                quotas: {member_instances: 3, member_running_instances: 2}
+                branding:
+                  display_name: Acme Cloud Dev
+                  primary_color: "#4f46e5"
+                  logo_light_asset_id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                security_policy:
+                  min_sandbox_level: standard
+                  allow_member_capabilities: true
+                created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/brand-assets:
+    post:
+      operationId: createTenantBrandAsset
+      tags: [branding]
+      summary: 上传租户品牌素材
+      description: |
+        租户管理员上传 Logo 等品牌图片（PNG、JPEG、WebP，不超过 256 KiB；不接受 SVG）。素材公开可读
+        （`GET /brand-assets/{asset}`），不要上传敏感内容。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BrandAssetUpload"
+            example:
+              content_type: image/png
+              data: iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==
+      responses:
+        "201":
+          description: 素材
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrandAsset"
+              example:
+                id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                content_type: image/png
+                size_bytes: 70
+                sha256: 2f1b0e6c6a7c8f3d9e2a1b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80
+                url: /api/v1/brand-assets/ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+  /brand-assets/{asset}:
+    get:
+      operationId: getBrandAsset
+      tags: [branding]
+      summary: 读取品牌素材
+      description: 公开、不可变（内容变化时 ID 也会变化），可长期缓存。错误码：`NOT_FOUND`。
+      security: []
+      parameters:
+        - name: asset
+          in: path
+          required: true
+          schema:
+            type: string
+            example: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+      responses:
+        "200":
+          description: 图片
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            X-Content-Type-Options:
+              schema:
+                type: string
+            Content-Security-Policy:
+              schema:
+                type: string
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/Error"
   /tenants/{tenant}/sso:
     parameters:
       - $ref: "#/components/parameters/TenantPath"
@@ -2688,13 +2983,23 @@ paths:
           $ref: "#/components/responses/Error"
 
   /instance-classes:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
     get:
       operationId: listInstanceClasses
-      tags: [instances]
+      tags: [instance-classes]
       summary: 实例规格列表
-      description: M1a 使用平台内置规格，租户自定义规格在 M1b。错误码：`NOT_FOUND`（租户）。
+      description: |
+        租户的实例规格。指定 `project_id` 时只返回该项目可用的规格（调用者须能看到该项目）；不指定时返回全部规格，
+        只允许租户管理员。首次读取时为已有租户补齐默认规格。
+        错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`（非管理员未指定项目）。
       parameters:
-        - $ref: "#/components/parameters/TenantHeader"
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
       responses:
         "200":
           description: 规格
@@ -2704,10 +3009,142 @@ paths:
                 $ref: "#/components/schemas/InstanceClassList"
               example:
                 items:
-                  - {key: standard-2c4g, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480, default: true}
+                  - id: icl_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    key: standard-2c4g
+                    name: Standard (2 vCPU, 4 GiB)
+                    cpu_millis: 2000
+                    memory_bytes: 4294967296
+                    disk_bytes: 21474836480
+                    sandbox_level: standard
+                    allowed_target_types: [docker]
+                    allowed_project_ids: []
+                    default: true
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createInstanceClass
+      tags: [instance-classes]
+      summary: 新建实例规格
+      description: |
+        租户管理员。沙箱等级不得低于租户最低沙箱等级；允许 Docker 目标的规格在本版本中只能是 `standard`
+        （Docker 上的 gVisor 为 P1）。`default: true` 时成为租户默认规格（默认规格必须对全部项目可用）。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（key 已存在）、`NOT_FOUND`（项目）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InstanceClassInput"
+            example:
+              key: build-8c16g
+              name: Build (8 vCPU, 16 GiB)
+              cpu_millis: 8000
+              memory_bytes: 17179869184
+              disk_bytes: 107374182400
+              allowed_project_ids: [prj_01j9z3k6x8q2w5e7r9t1y3u5i7]
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceClass"
+              example:
+                id: icl_01j9z3k6x8q2w5e7r9t1y3u5i8
+                key: build-8c16g
+                name: Build (8 vCPU, 16 GiB)
+                cpu_millis: 8000
+                memory_bytes: 17179869184
+                disk_bytes: 107374182400
+                sandbox_level: standard
+                allowed_target_types: [docker]
+                allowed_project_ids: [prj_01j9z3k6x8q2w5e7r9t1y3u5i7]
+                default: false
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instance-classes/{class}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: class
+        in: path
+        required: true
+        schema:
+          type: string
+          example: icl_01j9z3k6x8q2w5e7r9t1y3u5i7
+    put:
+      operationId: updateInstanceClass
+      tags: [instance-classes]
+      summary: 修改实例规格
+      description: |
+        租户管理员。整体替换规格内容（`key` 不可修改，请求中的 `key` 被忽略）；已有实例保留创建时的资源。
+        `default: true` 时设为租户默认规格。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InstanceClassInput"
+            example:
+              key: standard-2c4g
+              name: Standard (2 vCPU, 4 GiB)
+              cpu_millis: 2000
+              memory_bytes: 4294967296
+              disk_bytes: 32212254720
+              default: true
+      responses:
+        "200":
+          description: 规格
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceClass"
+              example:
+                id: icl_01j9z3k6x8q2w5e7r9t1y3u5i7
+                key: standard-2c4g
+                name: Standard (2 vCPU, 4 GiB)
+                cpu_millis: 2000
+                memory_bytes: 4294967296
+                disk_bytes: 32212254720
+                sandbox_level: standard
+                allowed_target_types: [docker]
+                allowed_project_ids: []
+                default: true
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteInstanceClass
+      tags: [instance-classes]
+      summary: 删除实例规格
+      description: 租户管理员。默认规格不能删除（`INVALID_STATE`）；已有实例保留创建时的资源。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 
   /instances:
@@ -2906,7 +3343,7 @@ paths:
       tags: [instances]
       summary: 启动实例
       description: |
-        启动 `stopped` 的实例（休眠的实例用 `:wake`，M1b）。受同时运行实例数配额限制。
+        启动 `stopped` 的实例（休眠的实例用 `:wake`）。受同时运行实例数配额限制。
         错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
       responses:
         "202":
@@ -2935,6 +3372,199 @@ paths:
       responses:
         "202":
           $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:hibernate:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: hibernateInstance
+      tags: [instances]
+      summary: 休眠实例
+      description: |
+        休眠 `running` 的实例（需求文档 §5.3.2）：优雅停止后释放计算资源，持久卷保留；用户访问或 `:wake` 时唤醒。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:wake:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: wakeInstance
+      tags: [instances]
+      summary: 唤醒实例
+      description: |
+        唤醒 `hibernated` 的实例（需求文档 §5.3.3），受同时运行实例数配额限制。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:restart:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: restartInstance
+      tags: [instances]
+      summary: 重启实例
+      description: |
+        重启 `running` 的实例：停止后在原节点重新启动，期间为 `restarting`。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:keep-awake:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: keepInstanceAwake
+      tags: [instances]
+      summary: 保持唤醒
+      description: |
+        在接下来 `hours` 小时内不因空闲而休眠（需求文档 §5.3.1 条件 6），最多 49 小时；`hours` 为 0 取消。
+        对 `running` 的实例同步完成（操作状态为 succeeded）；对 `hibernated` 的实例同时唤醒，返回唤醒操作（受运行配额限制）。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KeepAwakeRequest"
+            example: {hours: 8}
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "400":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:pin:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    post:
+      operationId: pinInstance
+      tags: [instances]
+      summary: 钉住实例
+      description: |
+        钉住的实例豁免长期未用回收（需求文档 §5.3.4）。项目管理员、租户管理员可操作（成员自行钉住随生命周期策略提供）；
+        任何状态（已清除除外）都可以操作。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`。
+      responses:
+        "200":
+          description: 修改后的实例
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+              example:
+                id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: my-backend-dev
+                state: hibernated
+                desired_state: running
+                instance_class: standard-2c4g
+                resources: {cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480}
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                status_reason: ""
+                status_message: ""
+                pinned: true
+                created_at: "2026-10-11T08:00:00Z"
+                updated_at: "2026-10-12T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:unpin:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    post:
+      operationId: unpinInstance
+      tags: [instances]
+      summary: 取消钉住
+      description: |
+        取消钉住。权限同 `:pin`。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`。
+      responses:
+        "200":
+          description: 修改后的实例
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+              example:
+                id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: my-backend-dev
+                state: hibernated
+                desired_state: running
+                instance_class: standard-2c4g
+                resources: {cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480}
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                status_reason: ""
+                status_message: ""
+                pinned: true
+                created_at: "2026-10-11T08:00:00Z"
+                updated_at: "2026-10-12T08:00:00Z"
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -3262,6 +3892,569 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /quotas:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: getTenantQuota
+      tags: [quotas]
+      summary: 租户配额概览
+      description: |
+        租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
+        叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+      responses:
+        "200":
+          description: 配额
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantQuota"
+              example:
+                tenant:
+                  limits: {instances: 50, running_instances: 20, cpu_cores: 64}
+                  usage: {instances: 12, running_instances: 5, cpu_millis: 10000, memory_bytes: 21474836480, disk_bytes: 257698037760}
+                member_defaults: {instances: 3, running_instances: 2}
+                admin_member_defaults: {}
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /quotas/member-defaults:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    put:
+      operationId: setMemberQuotaDefaults
+      tags: [quotas]
+      summary: 设置成员默认配额
+      description: 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaLimits"
+            example: {instances: 5, running_instances: 3}
+      responses:
+        "200":
+          description: 配额
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantQuota"
+              example:
+                tenant:
+                  limits: {instances: 50}
+                  usage: {instances: 12, running_instances: 5, cpu_millis: 10000, memory_bytes: 21474836480, disk_bytes: 257698037760}
+                member_defaults: {instances: 5, running_instances: 3}
+                admin_member_defaults: {instances: 5, running_instances: 3}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /projects/{project}/quota:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ProjectPath"
+    get:
+      operationId: getProjectQuota
+      tags: [quotas]
+      summary: 项目配额
+      description: 能看到该项目的成员都可以查看。错误码：`NOT_FOUND`。
+      responses:
+        "200":
+          description: 配额与用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScopeQuota"
+              example:
+                limits: {instances: 10, running_instances: 5}
+                usage: {instances: 3, running_instances: 1, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 64424509440}
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setProjectQuota
+      tags: [quotas]
+      summary: 设置项目配额
+      description: 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaLimits"
+            example: {instances: 10, running_instances: 5, cpu_cores: 16}
+      responses:
+        "200":
+          description: 配额与用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScopeQuota"
+              example:
+                limits: {instances: 10, running_instances: 5, cpu_cores: 16}
+                usage: {instances: 3, running_instances: 1, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 64424509440}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}/members/{user}/quota:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+      - $ref: "#/components/parameters/UserPath"
+    get:
+      operationId: getMemberQuota
+      tags: [quotas]
+      summary: 成员配额
+      description: 租户管理员，或成员本人。`override` 为单独设置的部分，`effective` 为生效值（套餐默认值 < 成员默认配额 < 单独设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 配额与用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberQuota"
+              example:
+                override: {running_instances: 4}
+                effective: {instances: 3, running_instances: 4}
+                usage: {instances: 2, running_instances: 1, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 42949672960}
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setMemberQuota
+      tags: [quotas]
+      summary: 设置成员配额
+      description: 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaLimits"
+            example: {running_instances: 4}
+      responses:
+        "200":
+          description: 配额与用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberQuota"
+              example:
+                override: {running_instances: 4}
+                effective: {instances: 3, running_instances: 4}
+                usage: {instances: 2, running_instances: 1, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 42949672960}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /audit-logs:
+    get:
+      operationId: listAuditLogs
+      tags: [audit-logs]
+      summary: 审计日志
+      description: |
+        当前租户的审计日志，按时间倒序（最新在前），游标分页（需求文档 §6.7、§10.2.11）。租户管理员与审计员可查看；
+        超级管理员以租户视图查看时，本次查询本身写入审计。审计日志不能通过 API 修改或删除。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+        - $ref: "#/components/parameters/AuditSince"
+        - $ref: "#/components/parameters/AuditUntil"
+        - $ref: "#/components/parameters/AuditActorID"
+        - $ref: "#/components/parameters/AuditAction"
+        - $ref: "#/components/parameters/AuditResourceType"
+        - $ref: "#/components/parameters/AuditResourceID"
+        - $ref: "#/components/parameters/AuditResult"
+      responses:
+        "200":
+          description: 审计日志
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogList"
+              example:
+                items:
+                  - id: aud_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    actor_type: user
+                    actor_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    actor_role: tenant_admin
+                    ip: 203.0.113.10
+                    user_agent: Mozilla/5.0
+                    action: setProjectQuota
+                    resource_type: project
+                    resource_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    params: {instances: 10}
+                    result: success
+                    created_at: "2026-10-12T08:00:00Z"
+                next_page_token: eyJjIjoiMjAyNi0xMC0xMlQwODowMDowMFoiLCJpIjoiYXVkXzAxIn0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /platform/audit-logs:
+    get:
+      operationId: listPlatformAuditLogs
+      tags: [audit-logs]
+      summary: 跨租户审计日志
+      description: |
+        超级管理员跨租户查询审计日志（需求文档 §10.2.14），可按租户筛选；不属于任何租户的记录（如登录失败）只在这里可见。
+        每次查询本身写入审计（指定租户时记在该租户下）。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: tenant_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+        - $ref: "#/components/parameters/AuditSince"
+        - $ref: "#/components/parameters/AuditUntil"
+        - $ref: "#/components/parameters/AuditActorID"
+        - $ref: "#/components/parameters/AuditAction"
+        - $ref: "#/components/parameters/AuditResourceType"
+        - $ref: "#/components/parameters/AuditResourceID"
+        - $ref: "#/components/parameters/AuditResult"
+      responses:
+        "200":
+          description: 审计日志
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogList"
+              example:
+                items:
+                  - id: aud_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    actor_type: user
+                    actor_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    actor_role: tenant_admin
+                    ip: 203.0.113.10
+                    user_agent: Mozilla/5.0
+                    action: setProjectQuota
+                    resource_type: project
+                    resource_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    params: {instances: 10}
+                    result: success
+                    created_at: "2026-10-12T08:00:00Z"
+                next_page_token: eyJjIjoiMjAyNi0xMC0xMlQwODowMDowMFoiLCJpIjoiYXVkXzAxIn0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}:enter-view:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    post:
+      operationId: enterTenantView
+      tags: [platform]
+      summary: 记录进入租户视图
+      description: |
+        超级管理员以租户视图管理某个租户前调用（Admin Web 切换到该租户时），写一条审计作为"进入租户视图"的标记
+        （需求文档 §10.2.14）；之后的写操作审计中角色为 `super_admin`。只允许超级管理员。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "204":
+          description: 已记录
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /platform/projects:
+    get:
+      operationId: listPlatformProjects
+      tags: [platform]
+      summary: 全部项目
+      description: |
+        超级管理员跨租户列出项目，可按租户筛选、按名称或 slug 搜索（不区分大小写的包含匹配）。每次查询写审计。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: tenant_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+        - $ref: "#/components/parameters/SearchQuery"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 项目
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformProjectList"
+              example:
+                items:
+                  - id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_slug: acme
+                    tenant_name: Acme
+                    slug: default
+                    name: Default
+                    status: active
+                    member_count: 4
+                    instance_count: 3
+                    created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /platform/users:
+    get:
+      operationId: listPlatformUsers
+      tags: [platform]
+      summary: 全部用户
+      description: |
+        超级管理员跨租户列出用户，可按邮箱或姓名搜索（不区分大小写的包含匹配）。每次查询写审计。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/SearchQuery"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformUserList"
+              example:
+                items:
+                  - id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    email: alice@example.com
+                    name: Alice
+                    status: active
+                    is_super_admin: false
+                    tenants:
+                      - {id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7, slug: acme, role: member}
+                    last_login_at: "2026-10-12T07:00:00Z"
+                    created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /platform/brand-assets:
+    post:
+      operationId: createPlatformBrandAsset
+      tags: [platform]
+      summary: 上传平台品牌素材
+      description: 超级管理员上传平台 Logo（规则同租户素材）。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BrandAssetUpload"
+            example:
+              content_type: image/png
+              data: iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==
+      responses:
+        "201":
+          description: 素材
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrandAsset"
+              example:
+                id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                content_type: image/png
+                size_bytes: 70
+                sha256: 2f1b0e6c6a7c8f3d9e2a1b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80
+                url: /api/v1/brand-assets/ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+
+  /settings:
+    get:
+      operationId: getSystemSettings
+      tags: [platform]
+      summary: 系统设置
+      description: |
+        超级管理员（需求文档 §10.2.12 的 P0 部分）：平台品牌、平台默认语言与时区；`public_url`、`env_domain` 来自部署配置，只读。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 系统设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemSettings"
+              example:
+                branding: {display_name: OpenGent, primary_color: "#18181b"}
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                public_url: https://opengent.example.com
+                env_domain: env.opengent.example.com
+                updated_at: "2026-10-12T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updateSystemSettings
+      tags: [platform]
+      summary: 修改系统设置
+      description: 超级管理员，整体替换可修改的部分。Logo 必须是平台素材。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SystemSettingsUpdate"
+            example:
+              branding: {display_name: OpenGent, primary_color: "#18181b"}
+              default_locale: zh-CN
+              default_timezone: Asia/Shanghai
+      responses:
+        "200":
+          description: 修改后的系统设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemSettings"
+              example:
+                branding: {display_name: OpenGent, primary_color: "#18181b"}
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                public_url: https://opengent.example.com
+                env_domain: env.opengent.example.com
+                updated_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /branding:
+    get:
+      operationId: getPublicBranding
+      tags: [branding]
+      summary: 平台品牌（公开）
+      description: 登录页等未认证页面使用的平台品牌与默认语言。错误码：无。
+      security: []
+      responses:
+        "200":
+          description: 平台品牌
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicBranding"
+              example:
+                branding: {display_name: OpenGent, primary_color: "#18181b"}
+                default_locale: zh-CN
+  /events/stream:
+    get:
+      operationId: streamEvents
+      tags: [events]
+      summary: 实例事件流（SSE）
+      description: |
+        Server-Sent Events：当前租户中调用者可见实例的变化（需求文档 §6.4、§7.4）。`scope=mine`（默认）只推送自己的实例；
+        `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
+
+        事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
+        `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
+        （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
+        错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [mine, tenant]
+            default: mine
+        - name: last_event_id
+          in: query
+          required: false
+          description: 续传位置（与 `Last-Event-ID` 请求头等价，请求头优先）
+          schema:
+            type: string
+            example: "1024"
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema:
+            type: string
+            example: "1024"
+      responses:
+        "200":
+          description: 事件流
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            X-Accel-Buffering:
+              description: 提示反向代理不要缓冲
+              schema:
+                type: string
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |
+                id: 1025
+                event: instance.updated
+                data: {"id":"ins_01j9z3k6x8q2w5e7r9t1y3u5i7","project_id":"prj_01j9z3k6x8q2w5e7r9t1y3u5i7","owner_id":"usr_01j9z3k6x8q2w5e7r9t1y3u5i7","name":"dev","state":"running","desired_state":"running","status_reason":"","status_message":"","pinned":false,"updated_at":"2026-10-12T08:00:00Z"}
+
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
 components:
   securitySchemes:
     bearerAuth:
@@ -3270,6 +4463,70 @@ components:
       bearerFormat: JWT
 
   parameters:
+    SearchQuery:
+      name: q
+      in: query
+      required: false
+      description: 搜索词（不区分大小写的包含匹配）
+      schema:
+        type: string
+        maxLength: 100
+        example: acme
+    AuditSince:
+      name: since
+      in: query
+      required: false
+      description: 起始时间（含）
+      schema:
+        type: string
+        format: date-time
+        example: "2026-10-01T00:00:00Z"
+    AuditUntil:
+      name: until
+      in: query
+      required: false
+      description: 结束时间（不含）
+      schema:
+        type: string
+        format: date-time
+        example: "2026-10-13T00:00:00Z"
+    AuditActorID:
+      name: actor_id
+      in: query
+      required: false
+      description: 操作者（用户、服务账号 ID 或 `system`）
+      schema:
+        type: string
+        example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+    AuditAction:
+      name: action
+      in: query
+      required: false
+      description: 动作（operationId，如 `createInstance`）
+      schema:
+        type: string
+        example: createInstance
+    AuditResourceType:
+      name: resource_type
+      in: query
+      required: false
+      schema:
+        type: string
+        example: instance
+    AuditResourceID:
+      name: resource_id
+      in: query
+      required: false
+      schema:
+        type: string
+        example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+    AuditResult:
+      name: result
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [success, failure]
     TenantHeader:
       name: X-OpenGent-Tenant
       in: header
@@ -3482,6 +4739,40 @@ components:
           type: string
         timezone:
           type: string
+        preferences:
+          $ref: "#/components/schemas/UserPreferences"
+        preferences_updated_at:
+          type: string
+          format: date-time
+          description: 最后一次修改偏好的时间；从未修改时缺省
+
+    UserPreferences:
+      type: object
+      properties:
+        theme:
+          type: string
+          enum: [light, dark, system]
+          description: 明暗模式；缺省表示跟随系统
+        color_theme:
+          type: string
+          enum: [zinc, slate, blue, violet, green, orange]
+          description: 色彩主题；缺省为 zinc
+
+    UpdateMeRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        locale:
+          type: string
+          enum: ["", zh-CN, en-US]
+        timezone:
+          type: string
+          maxLength: 64
+        preferences:
+          $ref: "#/components/schemas/UserPreferences"
 
     TenantMembership:
       type: object
@@ -3543,7 +4834,7 @@ components:
 
     Tenant:
       type: object
-      required: [id, slug, name, status, plan_id, default_locale, default_timezone, quota_overrides, quotas, created_at]
+      required: [id, slug, name, status, plan_id, default_locale, default_timezone, quota_overrides, quotas, branding, security_policy, created_at]
       properties:
         id:
           type: string
@@ -3568,10 +4859,71 @@ components:
           allOf:
             - $ref: "#/components/schemas/Quotas"
           description: 生效配额（套餐默认值叠加覆盖）；缺少的键表示不限制
+        branding:
+          $ref: "#/components/schemas/Branding"
+        security_policy:
+          $ref: "#/components/schemas/TenantSecurityPolicy"
         created_at:
           type: string
           format: date-time
 
+    Branding:
+      type: object
+      properties:
+        display_name:
+          type: string
+          maxLength: 100
+          description: 产品显示名
+        primary_color:
+          type: string
+          pattern: "^#[0-9a-fA-F]{6}$"
+          description: 主色
+        logo_light_asset_id:
+          type: string
+          description: 浅色背景使用的 Logo
+        logo_dark_asset_id:
+          type: string
+          description: 深色背景使用的 Logo
+    TenantSecurityPolicy:
+      type: object
+      required: [min_sandbox_level, allow_member_capabilities]
+      properties:
+        min_sandbox_level:
+          type: string
+          enum: [standard, gvisor, kata]
+        allow_member_capabilities:
+          type: boolean
+          description: 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
+    BrandAssetUpload:
+      type: object
+      required: [content_type, data]
+      properties:
+        content_type:
+          type: string
+          enum: [image/png, image/jpeg, image/webp]
+        data:
+          type: string
+          format: byte
+          description: 图片内容（标准 Base64）
+    BrandAsset:
+      type: object
+      required: [id, content_type, size_bytes, sha256, url, created_at]
+      properties:
+        id:
+          type: string
+        content_type:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+        url:
+          type: string
+          description: 读取地址（相对平台根路径）
+        created_at:
+          type: string
+          format: date-time
     TenantUpdate:
       type: object
       properties:
@@ -3685,6 +5037,147 @@ components:
           description: 项目数上限；缺省表示不限
         is_default:
           type: boolean
+
+    PlanUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        default_quotas:
+          $ref: "#/components/schemas/Quotas"
+        max_projects:
+          type: integer
+          minimum: 0
+          description: 项目数上限；0 表示不限
+
+    PlatformProject:
+      type: object
+      required: [id, tenant_id, tenant_slug, tenant_name, slug, name, status, member_count, instance_count, created_at]
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        tenant_slug:
+          type: string
+        tenant_name:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [active, archived]
+        member_count:
+          type: integer
+        instance_count:
+          type: integer
+          description: 实例数（不含已清除）
+        created_at:
+          type: string
+          format: date-time
+    PlatformProjectList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformProject"
+        next_page_token:
+          type: string
+    PlatformUserTenant:
+      type: object
+      required: [id, slug, role]
+      properties:
+        id:
+          type: string
+        slug:
+          type: string
+        role:
+          type: string
+          enum: [tenant_admin, member, auditor]
+    PlatformUser:
+      type: object
+      required: [id, email, name, status, is_super_admin, tenants, created_at]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [active, disabled]
+        is_super_admin:
+          type: boolean
+        tenants:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformUserTenant"
+        last_login_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    PlatformUserList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformUser"
+        next_page_token:
+          type: string
+    SystemSettings:
+      type: object
+      required: [branding, default_locale, default_timezone, public_url, env_domain, updated_at]
+      properties:
+        branding:
+          $ref: "#/components/schemas/Branding"
+        default_locale:
+          type: string
+          enum: [zh-CN, en-US]
+        default_timezone:
+          type: string
+        public_url:
+          type: string
+          readOnly: true
+          description: 部署配置 `http.public_url`
+        env_domain:
+          type: string
+          readOnly: true
+          description: 部署配置 `http.env_domain`
+        updated_at:
+          type: string
+          format: date-time
+    SystemSettingsUpdate:
+      type: object
+      required: [branding, default_locale, default_timezone]
+      properties:
+        branding:
+          $ref: "#/components/schemas/Branding"
+        default_locale:
+          type: string
+          enum: [zh-CN, en-US]
+        default_timezone:
+          type: string
+          maxLength: 64
+    PublicBranding:
+      type: object
+      required: [branding, default_locale]
+      properties:
+        branding:
+          $ref: "#/components/schemas/Branding"
+        default_locale:
+          type: string
+          enum: [zh-CN, en-US]
 
     TenantList:
       type: object
@@ -4413,9 +5906,13 @@ components:
           format: int64
     InstanceClass:
       type: object
-      required: [key, cpu_millis, memory_bytes, disk_bytes, default]
+      required: [id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, default]
       properties:
+        id:
+          type: string
         key:
+          type: string
+        name:
           type: string
         cpu_millis:
           type: integer
@@ -4426,8 +5923,60 @@ components:
         disk_bytes:
           type: integer
           format: int64
+        sandbox_level:
+          type: string
+          enum: [standard, gvisor, kata]
+        allowed_target_types:
+          type: array
+          items:
+            type: string
+        allowed_project_ids:
+          type: array
+          description: 可用项目；空数组表示全部项目
+          items:
+            type: string
         default:
           type: boolean
+    InstanceClassInput:
+      type: object
+      required: [key, name, cpu_millis, memory_bytes, disk_bytes]
+      properties:
+        key:
+          type: string
+          maxLength: 63
+          description: 小写字母、数字与连字符，租户内唯一；修改时忽略
+        name:
+          type: string
+          maxLength: 100
+        cpu_millis:
+          type: integer
+          format: int64
+          minimum: 250
+          maximum: 64000
+        memory_bytes:
+          type: integer
+          format: int64
+        disk_bytes:
+          type: integer
+          format: int64
+        sandbox_level:
+          type: string
+          enum: [standard, gvisor, kata]
+          default: standard
+        allowed_target_types:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+            enum: [docker, kubernetes, ssh]
+        allowed_project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+        default:
+          type: boolean
+          default: false
     InstanceClassList:
       type: object
       required: [items]
@@ -4439,7 +5988,7 @@ components:
     Instance:
       type: object
       required: [id, project_id, owner_id, name, state, desired_state, instance_class, resources, runtime_version_id,
-                 status_reason, status_message, created_at, updated_at]
+                 status_reason, status_message, pinned, created_at, updated_at]
       properties:
         id:
           type: string
@@ -4476,12 +6025,75 @@ components:
           type: string
           format: date-time
           description: 处于 `delete_pending` 时，宽限期到期的时间
+        pinned:
+          type: boolean
+          description: 是否已钉住（豁免长期未用回收）
+        keep_awake_until:
+          type: string
+          format: date-time
+          description: 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+    KeepAwakeRequest:
+      type: object
+      required: [hours]
+      properties:
+        hours:
+          type: integer
+          minimum: 0
+          maximum: 49
+          description: 保持唤醒的小时数；0 表示取消
+    AuditLog:
+      type: object
+      required: [id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params, result, created_at]
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+          description: 不属于任何租户的记录（如登录失败）为空
+        actor_type:
+          type: string
+          enum: [user, service_account, system]
+        actor_id:
+          type: string
+        actor_role:
+          type: string
+        ip:
+          type: string
+        user_agent:
+          type: string
+        action:
+          type: string
+          description: 动作，取接口的 operationId
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+          description: 参数摘要，不含密钥、令牌等明文
+        result:
+          type: string
+          enum: [success, failure]
+        created_at:
+          type: string
+          format: date-time
+    AuditLogList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditLog"
+        next_page_token:
+          type: string
     InstanceList:
       type: object
       required: [items]
@@ -4504,7 +6116,7 @@ components:
           type: string
         instance_class:
           type: string
-          description: 规格，默认 `standard-2c4g`
+          description: 规格的 key（项目可用的规格之一），默认为租户默认规格
         target_id:
           type: string
           description: 指定机器（必须是项目可用的机器）；省略时由调度器选择
@@ -4518,7 +6130,7 @@ components:
           type: string
         type:
           type: string
-          enum: [create, start, stop, delete, purge, undelete, retry]
+          enum: [create, start, stop, delete, purge, undelete, retry, hibernate, wake, restart, keep_awake]
         status:
           type: string
           enum: [pending, running, succeeded, failed]
@@ -4654,3 +6266,75 @@ components:
         expires_at:
           type: string
           format: date-time
+    QuotaLimits:
+      type: object
+      description: 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+      properties:
+        instances:
+          type: integer
+          format: int64
+          minimum: 0
+        running_instances:
+          type: integer
+          format: int64
+          minimum: 0
+        cpu_cores:
+          type: integer
+          format: int64
+          minimum: 0
+        memory_gib:
+          type: integer
+          format: int64
+          minimum: 0
+        storage_gib:
+          type: integer
+          format: int64
+          minimum: 0
+    QuotaUsage:
+      type: object
+      required: [instances, running_instances, cpu_millis, memory_bytes, disk_bytes]
+      properties:
+        instances:
+          type: integer
+          format: int64
+        running_instances:
+          type: integer
+          format: int64
+          description: 占用或即将占用计算资源的实例数
+        cpu_millis:
+          type: integer
+          format: int64
+        memory_bytes:
+          type: integer
+          format: int64
+        disk_bytes:
+          type: integer
+          format: int64
+    ScopeQuota:
+      type: object
+      required: [limits, usage]
+      properties:
+        limits:
+          $ref: "#/components/schemas/QuotaLimits"
+        usage:
+          $ref: "#/components/schemas/QuotaUsage"
+    TenantQuota:
+      type: object
+      required: [tenant, member_defaults, admin_member_defaults]
+      properties:
+        tenant:
+          $ref: "#/components/schemas/ScopeQuota"
+        member_defaults:
+          $ref: "#/components/schemas/QuotaLimits"
+        admin_member_defaults:
+          $ref: "#/components/schemas/QuotaLimits"
+    MemberQuota:
+      type: object
+      required: [override, effective, usage]
+      properties:
+        override:
+          $ref: "#/components/schemas/QuotaLimits"
+        effective:
+          $ref: "#/components/schemas/QuotaLimits"
+        usage:
+          $ref: "#/components/schemas/QuotaUsage"

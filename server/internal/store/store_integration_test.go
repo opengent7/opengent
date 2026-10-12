@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -210,5 +211,97 @@ func TestAuditLogsAreAppendOnly(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Fatalf("%q must be denied, got %v", stmt, err)
 		}
+	}
+}
+
+// 品牌素材公开读取，但写入受作用域限制：租户作用域不能为其他租户或平台写入素材。
+func TestRLSBrandAssets(t *testing.T) {
+	s, _ := startPostgres(t)
+	ctx := context.Background()
+	tenantA, tenantB, user := seed(t, s)
+	insert := func(scope Scope, tenantID string) (string, error) {
+		id := ids.New(ids.BrandAsset)
+		err := s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			_, err := q.CreateBrandAsset(ctx, sqlc.CreateBrandAssetParams{
+				ID: id, TenantID: pgtype.Text{String: tenantID, Valid: tenantID != ""}, ContentType: "image/png",
+				Data: []byte{1}, SizeBytes: 1, Sha256: "x", CreatedBy: user,
+			})
+			return err
+		})
+		return id, err
+	}
+	own, err := insert(Scope{TenantID: tenantA}, tenantA)
+	if err != nil {
+		t.Fatalf("own tenant insert: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		scope  Scope
+		tenant string
+	}{
+		"other tenant": {Scope{TenantID: tenantA}, tenantB},
+		"platform":     {Scope{TenantID: tenantA}, ""},
+		"no scope":     {Scope{}, tenantA},
+	} {
+		if _, err := insert(tc.scope, tc.tenant); err == nil || !strings.Contains(err.Error(), "row-level security") {
+			t.Errorf("%s: insert must be rejected by RLS, got %v", name, err)
+		}
+	}
+	if _, err := insert(Scope{Platform: true}, ""); err != nil {
+		t.Fatalf("platform insert: %v", err)
+	}
+	// 读取不受作用域限制（素材公开）。
+	if err := s.WithScope(ctx, Scope{TenantID: tenantB}, func(q *sqlc.Queries) error {
+		_, err := q.GetBrandAsset(ctx, own)
+		return err
+	}); err != nil {
+		t.Fatalf("public read: %v", err)
+	}
+}
+
+// 实例事件：租户作用域只能读写本租户的事件，删除（过期清理）只允许平台作用域。
+func TestRLSInstanceEvents(t *testing.T) {
+	s, _ := startPostgres(t)
+	ctx := context.Background()
+	tenantA, tenantB, user := seed(t, s)
+	insert := func(scope Scope, tenantID string) error {
+		return s.WithScopeTx(ctx, scope, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO instance_events (tenant_id, project_id, instance_id, owner_id, type, data)
+				VALUES ($1, 'prj_x', 'ins_x', $2, 'instance.updated', '{}')`, tenantID, user)
+			return err
+		})
+	}
+	if err := insert(Scope{TenantID: tenantB}, tenantB); err != nil {
+		t.Fatalf("own tenant insert: %v", err)
+	}
+	if err := insert(Scope{TenantID: tenantA}, tenantB); err == nil || !strings.Contains(err.Error(), "row-level security") {
+		t.Fatalf("cross-tenant insert must be rejected by RLS, got %v", err)
+	}
+	count := func(scope Scope, tenantID string) int {
+		var n int
+		if err := s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			rows, err := q.ListInstanceEventsAfter(ctx, sqlc.ListInstanceEventsAfterParams{TenantID: tenantID, Seq: 0, Limit: 100})
+			n = len(rows)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if count(Scope{TenantID: tenantA}, tenantB) != 0 || count(Scope{TenantID: tenantB}, tenantB) != 1 {
+		t.Fatal("tenant scope must only read its own events")
+	}
+	pruned := func(scope Scope) int64 {
+		var n int64
+		if err := s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			var err error
+			n, err = q.PruneInstanceEvents(ctx, pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if pruned(Scope{TenantID: tenantB}) != 0 || pruned(Scope{Platform: true}) != 1 {
+		t.Fatal("only the platform scope may prune events")
 	}
 }

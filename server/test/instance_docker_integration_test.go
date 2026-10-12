@@ -149,6 +149,25 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
 
+	// 休眠与唤醒（M1b L1）：休眠停止容器、保留卷；唤醒后经 Gateway 仍可访问。重启后同样可访问。
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "hibernated")
+	if insp, err = cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{}); err != nil || insp.Container.State.Running {
+		t.Fatalf("hibernated container must be stopped: %v", err)
+	}
+	if _, err := cli.VolumeInspect(ctx, name+"-home", dockerclient.VolumeInspectOptions{}); err != nil {
+		t.Fatalf("hibernation must keep the volumes: %v", err)
+	}
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":wake", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "running")
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "running")
+	resp, body = gwRequest(t, gw, http.MethodGet, id+"."+envDomain, "/api/ping",
+		map[string]string{"X-OpenGent-Authorization": "Bearer " + w.memberA})
+	if resp.StatusCode != http.StatusOK || body["t3"] != true {
+		t.Fatalf("request after wake and restart: %d %v", resp.StatusCode, body)
+	}
+
 	// 管理员立即删除：容器与卷都被删除。
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })

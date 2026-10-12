@@ -286,12 +286,17 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 	switch op.Type {
 	case OpCreate, OpRetry:
 		return c.setPhase(ctx, op, phaseSchedule, 0)
-	case OpStart:
+	case OpStart, OpWake:
 		if !hasNode {
 			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
 		}
 		return c.setPhase(ctx, op, phaseEnsure, 0)
-	case OpStop, OpDelete:
+	case OpRestart:
+		if !hasNode {
+			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
+		}
+		return c.setPhase(ctx, op, phaseStop, 0)
+	case OpStop, OpDelete, OpHibernate:
 		if !hasNode {
 			return c.stopped(ctx, op, inst)
 		}
@@ -333,7 +338,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if inst.TargetID.Valid && t.ID != inst.TargetID.String {
 				continue
 			}
-			runtimes[t.ID] = domain.SandboxRuntimeFor(t.MinSandboxLevel)
+			runtimes[t.ID] = domain.SandboxRuntimeFor(domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel))
 			targetIDs = append(targetIDs, t.ID)
 		}
 		nodes, err := q.ListSchedulableNodes(ctx, sqlc.ListSchedulableNodesParams{
@@ -572,18 +577,37 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	return finished, nil
 }
 
-// stopped 完成停止类操作：停止后为 Stopped；删除（释放计算资源）后保持 DeletePending，等待宽限期到期。
+// stopped 完成停止类操作：停止后为 Stopped，休眠后为 Hibernated；删除（释放计算资源）后保持 DeletePending，
+// 等待宽限期到期；重启在停止后继续启动阶段。休眠期间收到停止要求（停用租户等）时紧接着开始停止。
 func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		if op.Type == OpStop {
-			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
-				TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateStopped),
+	if op.Type == OpRestart {
+		return c.setPhase(ctx, op, phaseEnsure, 0)
+	}
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		var to domain.InstanceState
+		switch op.Type {
+		case OpStop:
+			to = domain.StateStopped
+		case OpHibernate:
+			to = domain.StateHibernated
+		}
+		var cur sqlc.AgentInstance
+		if to != "" {
+			var err error
+			if cur, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+				TenantID: inst.TenantID, ID: inst.ID, State: string(to),
 			}); err != nil {
 				return err
 			}
 		}
-		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
-		return err
+		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded}); err != nil {
+			return err
+		}
+		if op.Type == OpHibernate && cur.DesiredState == "stopped" {
+			_, _, err := BeginStop(ctx, q, tx, c.queue, cur, Actor{System: true}, "")
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return next{}, fmt.Errorf("instance %s stopped: %w", inst.ID, err)

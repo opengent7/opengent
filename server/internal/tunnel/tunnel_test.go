@@ -206,7 +206,12 @@ func TestEnrollment(t *testing.T) {
 	// 指纹不符：拒绝与注册服务通信，令牌不被消耗。
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := Enroll(ctx, p.enrollAddr, "localhost", "00"+p.fp[2:], "good-token", &tunnelv1.NodeInfo{}); err == nil {
+	// 改动第一个十六进制字符，保证与真实指纹不同（原先固定替换为 "00"，真实指纹以 00 开头时会误判）。
+	wrong := map[byte]string{'0': "1"}[p.fp[0]]
+	if wrong == "" {
+		wrong = "0"
+	}
+	if _, err := Enroll(ctx, p.enrollAddr, "localhost", wrong+p.fp[1:], "good-token", &tunnelv1.NodeInfo{}); err == nil {
 		t.Fatal("wrong CA fingerprint must fail")
 	}
 	e, err := p.enroll("good-token")

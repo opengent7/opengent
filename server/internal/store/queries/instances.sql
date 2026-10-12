@@ -5,25 +5,31 @@
 SELECT pg_advisory_xact_lock(hashtextextended('opengent.instances:' || sqlc.arg('tenant_id')::text, 0));
 
 -- name: InstanceUsage :one
--- 配额检查用的计数（需求文档 §6.6）：租户、项目、成员三级的实例总数与运行中实例数，以及租户运行中的 CPU / 内存
--- 与全部实例的磁盘。counted_states / running_states 由 domain 层给出。
+-- 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
+-- CPU / 内存之和与全部实例的磁盘之和。counted_states / running_states 由 domain 层给出。
 SELECT
     count(*) FILTER (WHERE state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS tenant_instances,
     count(*) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[]))::bigint AS tenant_running,
+    coalesce(sum(cpu_millis) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS tenant_cpu_millis,
+    coalesce(sum(memory_bytes) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS tenant_memory_bytes,
+    coalesce(sum(disk_bytes) FILTER (WHERE state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS tenant_disk_bytes,
     count(*) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS project_instances,
     count(*) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('running_states')::text[]))::bigint AS project_running,
+    coalesce(sum(cpu_millis) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS project_cpu_millis,
+    coalesce(sum(memory_bytes) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS project_memory_bytes,
+    coalesce(sum(disk_bytes) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS project_disk_bytes,
     count(*) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS member_instances,
     count(*) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('running_states')::text[]))::bigint AS member_running,
-    coalesce(sum(cpu_millis) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS tenant_running_cpu_millis,
-    coalesce(sum(memory_bytes) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS tenant_running_memory_bytes,
-    coalesce(sum(disk_bytes) FILTER (WHERE state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS tenant_disk_bytes
+    coalesce(sum(cpu_millis) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS member_cpu_millis,
+    coalesce(sum(memory_bytes) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS member_memory_bytes,
+    coalesce(sum(disk_bytes) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS member_disk_bytes
 FROM agent_instances
 WHERE tenant_id = sqlc.arg('tenant_id');
 
 -- name: CreateInstance :one
 INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class,
-                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image)
-VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12)
+                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
+VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING *;
 
 -- name: GetInstance :one
@@ -176,3 +182,13 @@ JOIN tenants t ON t.id = i.tenant_id
 LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
 LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
 WHERE i.id = $1 AND i.state <> 'purged';
+
+-- name: SetInstanceKeepAwake :one
+UPDATE agent_instances SET keep_awake_until = sqlc.narg('keep_awake_until'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: SetInstancePinned :one
+UPDATE agent_instances SET pinned = sqlc.arg('pinned'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;

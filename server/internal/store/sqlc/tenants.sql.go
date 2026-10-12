@@ -14,7 +14,7 @@ import (
 const createTenant = `-- name: CreateTenant :one
 INSERT INTO tenants (id, name, slug, plan_id, default_locale, default_timezone)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults
 `
 
 type CreateTenantParams struct {
@@ -51,6 +51,7 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) (Ten
 		&i.DeleteAfter,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MemberQuotaDefaults,
 	)
 	return i, err
 }
@@ -98,7 +99,7 @@ func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
 }
 
 const getTenant = `-- name: GetTenant :one
-SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at FROM tenants WHERE id = $1
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults FROM tenants WHERE id = $1
 `
 
 func (q *Queries) GetTenant(ctx context.Context, id string) (Tenant, error) {
@@ -119,12 +120,13 @@ func (q *Queries) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		&i.DeleteAfter,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MemberQuotaDefaults,
 	)
 	return i, err
 }
 
 const getTenantBySlug = `-- name: GetTenantBySlug :one
-SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at FROM tenants WHERE slug = $1
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults FROM tenants WHERE slug = $1
 `
 
 func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (Tenant, error) {
@@ -145,8 +147,20 @@ func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (Tenant, err
 		&i.DeleteAfter,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MemberQuotaDefaults,
 	)
 	return i, err
+}
+
+const getTenantSecurityPolicy = `-- name: GetTenantSecurityPolicy :one
+SELECT security_policy FROM tenants WHERE id = $1
+`
+
+func (q *Queries) GetTenantSecurityPolicy(ctx context.Context, id string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getTenantSecurityPolicy, id)
+	var security_policy []byte
+	err := row.Scan(&security_policy)
+	return security_policy, err
 }
 
 const listPlans = `-- name: ListPlans :many
@@ -184,7 +198,7 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 }
 
 const listTenants = `-- name: ListTenants :many
-SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at FROM tenants
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults FROM tenants
 WHERE ($1::timestamptz IS NULL
        OR (created_at, id) > ($1::timestamptz, $2::text))
 ORDER BY created_at, id
@@ -221,6 +235,7 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Ten
 			&i.DeleteAfter,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MemberQuotaDefaults,
 		); err != nil {
 			return nil, err
 		}
@@ -232,6 +247,34 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Ten
 	return items, nil
 }
 
+const setTenantBranding = `-- name: SetTenantBranding :exec
+UPDATE tenants SET branding = $2, updated_at = now() WHERE id = $1
+`
+
+type SetTenantBrandingParams struct {
+	ID       string
+	Branding []byte
+}
+
+func (q *Queries) SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error {
+	_, err := q.db.Exec(ctx, setTenantBranding, arg.ID, arg.Branding)
+	return err
+}
+
+const setTenantSecurityPolicy = `-- name: SetTenantSecurityPolicy :exec
+UPDATE tenants SET security_policy = $2, updated_at = now() WHERE id = $1
+`
+
+type SetTenantSecurityPolicyParams struct {
+	ID             string
+	SecurityPolicy []byte
+}
+
+func (q *Queries) SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error {
+	_, err := q.db.Exec(ctx, setTenantSecurityPolicy, arg.ID, arg.SecurityPolicy)
+	return err
+}
+
 const updateTenant = `-- name: UpdateTenant :one
 UPDATE tenants
 SET name = coalesce($1, name),
@@ -239,7 +282,7 @@ SET name = coalesce($1, name),
     default_timezone = coalesce($3, default_timezone),
     updated_at = now()
 WHERE id = $4
-RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults
 `
 
 type UpdateTenantParams struct {
@@ -272,12 +315,13 @@ func (q *Queries) UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Ten
 		&i.DeleteAfter,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MemberQuotaDefaults,
 	)
 	return i, err
 }
 
 const updateTenantPlan = `-- name: UpdateTenantPlan :one
-UPDATE tenants SET plan_id = $2, quota_overrides = $3, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at
+UPDATE tenants SET plan_id = $2, quota_overrides = $3, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults
 `
 
 type UpdateTenantPlanParams struct {
@@ -304,12 +348,13 @@ func (q *Queries) UpdateTenantPlan(ctx context.Context, arg UpdateTenantPlanPara
 		&i.DeleteAfter,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MemberQuotaDefaults,
 	)
 	return i, err
 }
 
 const updateTenantStatus = `-- name: UpdateTenantStatus :one
-UPDATE tenants SET status = $2, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at
+UPDATE tenants SET status = $2, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults
 `
 
 type UpdateTenantStatusParams struct {
@@ -335,6 +380,7 @@ func (q *Queries) UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatus
 		&i.DeleteAfter,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MemberQuotaDefaults,
 	)
 	return i, err
 }

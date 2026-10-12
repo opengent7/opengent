@@ -101,6 +101,8 @@ type AgentInstance struct {
 	StateChangedAt   pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	SandboxLevel     string
+	KeepAwakeUntil   pgtype.Timestamptz
 }
 
 type AgentVersion struct {
@@ -149,6 +151,18 @@ type AuthSession struct {
 	FamilyID         string
 }
 
+type BrandAsset struct {
+	ID          string
+	TenantID    pgtype.Text
+	ContentType string
+	Data        []byte
+	SizeBytes   int64
+	Sha256      string
+	CreatedBy   string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type ExecutionTarget struct {
 	ID              string
 	TenantID        string
@@ -175,14 +189,42 @@ type GatewayTicket struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type InstanceClass struct {
+	ID                 string
+	TenantID           string
+	Key                string
+	Name               string
+	CpuMillis          int64
+	MemoryBytes        int64
+	DiskBytes          int64
+	SandboxLevel       string
+	AllowedTargetTypes []string
+	AllowedProjectIds  []string
+	IsDefault          bool
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type InstanceEvent struct {
+	Seq        int64
+	TenantID   string
+	ProjectID  string
+	InstanceID string
+	OwnerID    string
+	Type       string
+	Data       []byte
+	CreatedAt  pgtype.Timestamptz
+}
+
 type Membership struct {
-	TenantID     string
-	UserID       string
-	Role         string
-	Status       string
-	LastActiveAt pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	TenantID       string
+	UserID         string
+	Role           string
+	Status         string
+	LastActiveAt   pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	QuotaOverrides []byte
 }
 
 type ModelProvider struct {
@@ -254,6 +296,15 @@ type Plan struct {
 	IsDefault     bool
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+}
+
+type PlatformSetting struct {
+	ID              string
+	Branding        []byte
+	DefaultLocale   string
+	DefaultTimezone string
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
 }
 
 type Project struct {
@@ -388,20 +439,21 @@ type TargetProjectAssignment struct {
 }
 
 type Tenant struct {
-	ID              string
-	Name            string
-	Slug            string
-	Status          string
-	PlanID          string
-	QuotaOverrides  []byte
-	Branding        []byte
-	DefaultLocale   string
-	DefaultTimezone string
-	SecurityPolicy  []byte
-	Settings        []byte
-	DeleteAfter     pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
+	ID                  string
+	Name                string
+	Slug                string
+	Status              string
+	PlanID              string
+	QuotaOverrides      []byte
+	Branding            []byte
+	DefaultLocale       string
+	DefaultTimezone     string
+	SecurityPolicy      []byte
+	Settings            []byte
+	DeleteAfter         pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	MemberQuotaDefaults []byte
 }
 
 type TenantInvitation struct {
@@ -435,21 +487,22 @@ type TenantSsoProvider struct {
 }
 
 type User struct {
-	ID                 string
-	Email              string
-	Name               string
-	PasswordHash       pgtype.Text
-	Status             string
-	IsSuperAdmin       bool
-	MustChangePassword bool
-	Locale             pgtype.Text
-	Timezone           pgtype.Text
-	Preferences        []byte
-	LastTenantID       pgtype.Text
-	LastLoginAt        pgtype.Timestamptz
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	FailedLoginCount   int32
-	LockedUntil        pgtype.Timestamptz
-	PasswordChangedAt  pgtype.Timestamptz
+	ID                   string
+	Email                string
+	Name                 string
+	PasswordHash         pgtype.Text
+	Status               string
+	IsSuperAdmin         bool
+	MustChangePassword   bool
+	Locale               pgtype.Text
+	Timezone             pgtype.Text
+	Preferences          []byte
+	LastTenantID         pgtype.Text
+	LastLoginAt          pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	FailedLoginCount     int32
+	LockedUntil          pgtype.Timestamptz
+	PasswordChangedAt    pgtype.Timestamptz
+	PreferencesUpdatedAt pgtype.Timestamptz
 }

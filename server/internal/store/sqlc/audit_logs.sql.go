@@ -50,3 +50,157 @@ func (q *Queries) InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) 
 	)
 	return err
 }
+
+const listAuditLogsPage = `-- name: ListAuditLogsPage :many
+SELECT id, tenant_id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params_digest, result, created_at FROM audit_logs
+WHERE tenant_id = $1
+  AND ($2::timestamptz IS NULL OR created_at >= $2)
+  AND ($3::timestamptz IS NULL OR created_at < $3)
+  AND ($4::text IS NULL OR actor_id = $4)
+  AND ($5::text IS NULL OR action = $5)
+  AND ($6::text IS NULL OR resource_type = $6)
+  AND ($7::text IS NULL OR resource_id = $7)
+  AND ($8::text IS NULL OR result = $8)
+  AND ($9::timestamptz IS NULL
+       OR (created_at, id) < ($9::timestamptz, $10::text))
+ORDER BY created_at DESC, id DESC
+LIMIT $11
+`
+
+type ListAuditLogsPageParams struct {
+	TenantID        pgtype.Text
+	Since           pgtype.Timestamptz
+	Until           pgtype.Timestamptz
+	ActorID         pgtype.Text
+	Action          pgtype.Text
+	ResourceType    pgtype.Text
+	ResourceID      pgtype.Text
+	Result          pgtype.Text
+	BeforeCreatedAt pgtype.Timestamptz
+	BeforeID        pgtype.Text
+	PageLimit       int32
+}
+
+// 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
+func (q *Queries) ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error) {
+	rows, err := q.db.Query(ctx, listAuditLogsPage,
+		arg.TenantID,
+		arg.Since,
+		arg.Until,
+		arg.ActorID,
+		arg.Action,
+		arg.ResourceType,
+		arg.ResourceID,
+		arg.Result,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AuditLog{}
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ActorType,
+			&i.ActorID,
+			&i.ActorRole,
+			&i.Ip,
+			&i.UserAgent,
+			&i.Action,
+			&i.ResourceType,
+			&i.ResourceID,
+			&i.ParamsDigest,
+			&i.Result,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlatformAuditLogsPage = `-- name: ListPlatformAuditLogsPage :many
+SELECT id, tenant_id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params_digest, result, created_at FROM audit_logs
+WHERE ($1::text IS NULL OR tenant_id = $1)
+  AND ($2::timestamptz IS NULL OR created_at >= $2)
+  AND ($3::timestamptz IS NULL OR created_at < $3)
+  AND ($4::text IS NULL OR actor_id = $4)
+  AND ($5::text IS NULL OR action = $5)
+  AND ($6::text IS NULL OR resource_type = $6)
+  AND ($7::text IS NULL OR resource_id = $7)
+  AND ($8::text IS NULL OR result = $8)
+  AND ($9::timestamptz IS NULL
+       OR (created_at, id) < ($9::timestamptz, $10::text))
+ORDER BY created_at DESC, id DESC
+LIMIT $11
+`
+
+type ListPlatformAuditLogsPageParams struct {
+	TenantID        pgtype.Text
+	Since           pgtype.Timestamptz
+	Until           pgtype.Timestamptz
+	ActorID         pgtype.Text
+	Action          pgtype.Text
+	ResourceType    pgtype.Text
+	ResourceID      pgtype.Text
+	Result          pgtype.Text
+	BeforeCreatedAt pgtype.Timestamptz
+	BeforeID        pgtype.Text
+	PageLimit       int32
+}
+
+// 跨租户审计日志（超级管理员，平台作用域）；tenant_id 为空表示全部租户（含不属于任何租户的记录）。
+func (q *Queries) ListPlatformAuditLogsPage(ctx context.Context, arg ListPlatformAuditLogsPageParams) ([]AuditLog, error) {
+	rows, err := q.db.Query(ctx, listPlatformAuditLogsPage,
+		arg.TenantID,
+		arg.Since,
+		arg.Until,
+		arg.ActorID,
+		arg.Action,
+		arg.ResourceType,
+		arg.ResourceID,
+		arg.Result,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AuditLog{}
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ActorType,
+			&i.ActorID,
+			&i.ActorRole,
+			&i.Ip,
+			&i.UserAgent,
+			&i.Action,
+			&i.ResourceType,
+			&i.ResourceID,
+			&i.ParamsDigest,
+			&i.Result,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
