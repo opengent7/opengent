@@ -40,7 +40,7 @@ cleanup() {
       docker ps -aq --filter label=opengent.managed=true | xargs -r docker rm -f >/dev/null 2>&1 || true
       docker volume ls -q | grep '^og-ins_' | xargs -r docker volume rm >/dev/null 2>&1 || true
       docker rm -f og-egress >/dev/null 2>&1 || true
-      docker network ls --format '{{.Name}}' | grep -E '^og-(tnt_|egress-out)' | xargs -r docker network rm >/dev/null 2>&1 || true
+      docker network ls --format '{{.Name}}' | grep -E '^og-(tnt_|ins_.*-net$|egress-out)' | xargs -r docker network rm >/dev/null 2>&1 || true
       docker volume rm "${PROJECT}-egress" >/dev/null 2>&1 || true
     fi
   fi

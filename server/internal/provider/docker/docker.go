@@ -91,10 +91,11 @@ type Options struct {
 	ReadOnlyRootfs bool
 	// StopGrace 是默认的优雅停止等待时间。
 	StopGrace time.Duration
-	// SubnetPool 是租户网络的地址池（例如 10.213.0.0/16），每个租户网络分配其中一个 /24。
-	// 为空时由 Docker 默认地址池分配；Docker 默认池可能与宿主机所在局域网冲突，导致 Node Agent 访问不到实例。
+	// SubnetPool 是实例网络的地址池（例如 10.213.0.0/16）：开放模式下每个租户网络分配其中一个 /24，出站代理模式下
+	// 每个实例网络分配一个 /28。为空时（仅开放模式）由 Docker 默认地址池分配；Docker 默认池可能与宿主机所在局域网冲突，
+	// 导致 Node Agent 访问不到实例。
 	SubnetPool netip.Prefix
-	// Egress 非空时启用出站代理（需求文档 §8.6.7；M1b N2）：租户网络为内部网络，实例只能经本节点的出站代理访问外网。
+	// Egress 非空时启用出站代理（需求文档 §8.6.7；M1b N2）：每个实例一个内部网络，实例只能经本节点的出站代理访问外网。
 	// 为空时为本地开发的开放模式（租户网络可以直接出站），生产模式下 Node Agent 拒绝以开放模式启动。
 	Egress *EgressOptions
 }
@@ -113,8 +114,11 @@ type EgressOptions struct {
 const (
 	egressContainer  = "og-egress"
 	egressOutNetwork = "og-egress-out"
-	// egressHost 是代理在每个租户网络中的固定地址的主机号（/24 中的 .254）；实例地址只从 /24 的前半段分配。
-	egressHost = 254
+	// instanceSubnetBits 是出站代理模式下实例网络的大小：网关 .1，实例从前半段（/29）分配，代理固定为 .14。
+	instanceSubnetBits = 28
+	egressHost         = 14
+	// tenantSubnetBits 是开放模式下租户网络的大小。
+	tenantSubnetBits = 24
 	// LabelEgress 标记出站代理及其外网网络。
 	LabelEgress = "opengent.egress"
 )
@@ -158,13 +162,14 @@ func containerName(id string) string { return "og-" + id }
 func homeVolume(id string) string    { return "og-" + id + "-home" }
 func workVolume(id string) string    { return "og-" + id + "-workspace" }
 
-// tenantNetwork 返回租户网络名：出站代理模式下为内部网络 og-{租户}-int（与开放模式的网络分开命名，
-// 旧网络上的实例在下次启动时重建到新网络）。
-func (p *Provider) tenantNetwork(t string) string {
+// instanceNetwork 返回实例所在的网络名。开放模式下同一租户的实例共用租户网络 og-{租户}（icc=false，实例之间不能互访）。
+// 出站代理模式下每个实例一个内部网络 og-{实例}-net（D-031）：Docker 的 icc=false 会同时挡住实例到代理的流量，
+// 无法只放行代理，因此用"一个实例一个网络"隔离实例，代理接入每个实例网络。
+func (p *Provider) instanceNetwork(instanceID, tenantID string) string {
 	if p.opts.Egress != nil {
-		return "og-" + t + "-int"
+		return "og-" + instanceID + "-net"
 	}
-	return "og-" + t
+	return "og-" + tenantID
 }
 
 // Ensure 幂等地把实例调和到"已创建并运行"：确保网络、卷、镜像与容器存在；规格变化时重建容器（卷保留）。
@@ -172,7 +177,7 @@ func (p *Provider) Ensure(ctx context.Context, spec Spec) error {
 	if spec.InstanceID == "" || spec.TenantID == "" || spec.Image == "" {
 		return errors.New("instance id, tenant id and image are required")
 	}
-	egressIP, err := p.ensureNetwork(ctx, spec.TenantID)
+	egressIP, err := p.ensureNetwork(ctx, spec.InstanceID, spec.TenantID)
 	if err != nil {
 		return err
 	}
@@ -244,7 +249,7 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 			NanoCPUs: spec.CPUMillis * 1_000_000, Memory: spec.MemoryBytes, PidsLimit: &pids,
 		},
 		Runtime:     spec.SandboxRuntime,
-		NetworkMode: container.NetworkMode(p.tenantNetwork(spec.TenantID)),
+		NetworkMode: container.NetworkMode(p.instanceNetwork(spec.InstanceID, spec.TenantID)),
 		DNS:         spec.DNS,
 	}
 	_, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
@@ -252,7 +257,7 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 		Config:     &container.Config{Image: spec.Image, Cmd: spec.Cmd, Env: env, Labels: labels, Hostname: spec.InstanceID},
 		HostConfig: host,
 		NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
-			p.tenantNetwork(spec.TenantID): {},
+			p.instanceNetwork(spec.InstanceID, spec.TenantID): {},
 		}},
 	})
 	if err != nil {
@@ -261,22 +266,26 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 	return nil
 }
 
-// ensureNetwork 确保租户网络存在，返回出站代理在该网络中的地址（开放模式下为无效地址）。容器之间禁止互访
-// （icc=false）。出站代理模式下网络为内部网络（没有外网路由），实例地址只从 /24 的前半段分配，.254 留给代理（D-031）。
-func (p *Provider) ensureNetwork(ctx context.Context, tenantID string) (netip.Addr, error) {
-	name := p.tenantNetwork(tenantID)
+// ensureNetwork 确保实例所在的网络存在，返回出站代理在该网络中的地址（开放模式下为无效地址）。
+func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID string) (netip.Addr, error) {
+	name := p.instanceNetwork(instanceID, tenantID)
 	if insp, err := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{}); err == nil {
 		return p.ensureEgressOn(ctx, name, insp.Network.IPAM.Config)
 	} else if !errdefs.IsNotFound(err) {
 		return netip.Addr{}, fmt.Errorf("inspect network %s: %w", name, err)
 	}
-	opts := client.NetworkCreateOptions{
-		Driver:   "bridge",
-		Internal: p.opts.Egress != nil,
-		Options:  map[string]string{"com.docker.network.bridge.enable_icc": "false"},
-		Labels:   map[string]string{LabelManaged: "true", LabelTenant: tenantID},
+	labels := map[string]string{LabelManaged: "true", LabelTenant: tenantID}
+	opts := client.NetworkCreateOptions{Driver: "bridge", Labels: labels}
+	key, bits := tenantID, tenantSubnetBits
+	if p.opts.Egress != nil {
+		// 网络里只有实例与代理，不能关闭 icc；内部网络没有外网路由，不同网络之间由 Docker 隔离。
+		opts.Internal = true
+		labels[LabelInstance] = instanceID
+		key, bits = instanceID, instanceSubnetBits
+	} else {
+		opts.Options = map[string]string{"com.docker.network.bridge.enable_icc": "false"}
 	}
-	candidates := subnetCandidates(p.opts.SubnetPool, tenantID)
+	candidates := subnetCandidates(p.opts.SubnetPool, key, bits)
 	if len(candidates) == 0 {
 		_, err := p.cli.NetworkCreate(ctx, name, opts)
 		if err != nil && !errdefs.IsConflict(err) {
@@ -288,7 +297,7 @@ func (p *Provider) ensureNetwork(ctx context.Context, tenantID string) (netip.Ad
 	for _, subnet := range candidates {
 		cfg := network.IPAMConfig{Subnet: subnet}
 		if p.opts.Egress != nil {
-			cfg.IPRange = netip.PrefixFrom(subnet.Addr(), 25)
+			cfg.IPRange = netip.PrefixFrom(subnet.Addr(), bits+1)
 			cfg.Gateway = hostAddr(subnet, 1)
 		}
 		opts.IPAM = &network.IPAM{Config: []network.IPAMConfig{cfg}}
@@ -306,23 +315,23 @@ func (p *Provider) ensureNetwork(ctx context.Context, tenantID string) (netip.Ad
 		}
 		lastErr = err
 	}
-	return netip.Addr{}, fmt.Errorf("create network %s: no free /24 in %s: %w", name, p.opts.SubnetPool, lastErr)
+	return netip.Addr{}, fmt.Errorf("create network %s: no free /%d in %s: %w", name, bits, p.opts.SubnetPool, lastErr)
 }
 
-// hostAddr 返回 /24 子网中主机号为 host 的地址。
+// hostAddr 返回子网中主机号为 host 的地址。
 func hostAddr(subnet netip.Prefix, host byte) netip.Addr {
 	b := subnet.Masked().Addr().As4()
-	b[3] = host
+	b[3] += host
 	return netip.AddrFrom4(b)
 }
 
-// ensureEgressOn 确保出站代理容器运行并以固定地址接入租户网络，返回该地址。开放模式下什么也不做。
+// ensureEgressOn 确保出站代理容器运行并以固定地址接入实例网络，返回该地址。开放模式下什么也不做。
 func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []network.IPAMConfig) (netip.Addr, error) {
 	if p.opts.Egress == nil {
 		return netip.Addr{}, nil
 	}
-	if len(ipam) == 0 || !ipam[0].Subnet.IsValid() || ipam[0].Subnet.Bits() != 24 {
-		return netip.Addr{}, fmt.Errorf("network %s must have a /24 subnet for the egress proxy", netName)
+	if len(ipam) == 0 || !ipam[0].Subnet.Addr().Is4() || ipam[0].Subnet.Bits() != instanceSubnetBits {
+		return netip.Addr{}, fmt.Errorf("network %s must have a /%d subnet for the egress proxy", netName, instanceSubnetBits)
 	}
 	addr := hostAddr(ipam[0].Subnet, egressHost)
 	if err := p.ensureEgressContainer(ctx); err != nil {
@@ -346,7 +355,7 @@ func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []ne
 }
 
 // ensureEgressContainer 确保本节点的出站代理容器存在并运行：接入外网网络 og-egress-out，只读挂载策略目录，
-// 非 root、只保留绑定低端口的能力、根文件系统只读。镜像变化时重建（之后按需重新接入各租户网络）。
+// 非 root、只保留绑定低端口的能力、根文件系统只读。镜像变化时重建（之后按需重新接入各实例网络）。
 func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 	e := p.opts.Egress
 	insp, err := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
@@ -409,7 +418,7 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 	return nil
 }
 
-// InstanceAddr 返回实例容器在租户网络中的地址（Node Agent 生成出站代理的策略文件时使用）。
+// InstanceAddr 返回实例容器在其网络中的地址（Node Agent 生成出站代理的策略文件时使用）。
 func (p *Provider) InstanceAddr(ctx context.Context, instanceID, tenantID string) (netip.Addr, error) {
 	insp, err := p.cli.ContainerInspect(ctx, containerName(instanceID), client.ContainerInspectOptions{})
 	if errdefs.IsNotFound(err) {
@@ -418,17 +427,16 @@ func (p *Provider) InstanceAddr(ctx context.Context, instanceID, tenantID string
 	if err != nil {
 		return netip.Addr{}, fmt.Errorf("inspect %s: %w", containerName(instanceID), err)
 	}
-	ep := p.tenantEndpoint(insp.Container.NetworkSettings.Networks, tenantID)
+	ep := p.endpoint(insp.Container.NetworkSettings.Networks, instanceID, tenantID)
 	if ep == nil || !ep.IPAddress.IsValid() {
 		return netip.Addr{}, ErrNotFound
 	}
 	return ep.IPAddress.Unmap(), nil
 }
 
-// tenantEndpoint 返回容器在租户网络上的端点：优先当前模式的网络，其次另一模式的网络（切换模式后、
-// 实例重建前仍在旧网络上运行）。
-func (p *Provider) tenantEndpoint(nets map[string]*network.EndpointSettings, tenantID string) *network.EndpointSettings {
-	for _, name := range []string{p.tenantNetwork(tenantID), "og-" + tenantID, "og-" + tenantID + "-int"} {
+// endpoint 返回容器在其网络上的端点：优先当前模式的网络，其次另一模式的网络（切换模式后、实例重建前仍在旧网络上运行）。
+func (p *Provider) endpoint(nets map[string]*network.EndpointSettings, instanceID, tenantID string) *network.EndpointSettings {
+	for _, name := range []string{p.instanceNetwork(instanceID, tenantID), "og-" + tenantID, "og-" + instanceID + "-net"} {
 		if ep := nets[name]; ep != nil {
 			return ep
 		}
@@ -436,24 +444,23 @@ func (p *Provider) tenantEndpoint(nets map[string]*network.EndpointSettings, ten
 	return nil
 }
 
-// subnetCandidates 返回从地址池中为租户挑选 /24 的候选顺序：起点由租户 ID 的哈希决定（同一租户在各节点上倾向于
-// 相同子网，便于排查），依次向后尝试，最多 64 个。地址池为空或小于 /24 时返回 nil。
-func subnetCandidates(pool netip.Prefix, tenantID string) []netip.Prefix {
-	if !pool.IsValid() || !pool.Addr().Is4() || pool.Bits() > 24 {
+// subnetCandidates 返回从地址池中挑选 /bits 子网的候选顺序：起点由 key（租户或实例 ID）的哈希决定（同一租户在各节点上
+// 倾向于相同子网，便于排查），依次向后尝试，最多 256 个。地址池为空或小于 /bits 时返回 nil。
+func subnetCandidates(pool netip.Prefix, key string, bits int) []netip.Prefix {
+	if !pool.IsValid() || !pool.Addr().Is4() || pool.Bits() > bits || bits > 30 {
 		return nil
 	}
-	count := 1 << (24 - pool.Bits())
+	count := 1 << (bits - pool.Bits())
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(tenantID))
-	start := int(h.Sum32() % uint32(count)) //nolint:gosec // count <= 2^24
-	base := pool.Masked().Addr().As4()
-	baseN := uint32(base[0])<<24 | uint32(base[1])<<16 | uint32(base[2])<<8
-	out := make([]netip.Prefix, 0, min(count, 64))
-	for i := 0; i < min(count, 64); i++ {
-		n := baseN + uint32((start+i)%count)<<8 //nolint:gosec // 同上
+	_, _ = h.Write([]byte(key))
+	start := int(h.Sum32() % uint32(count)) //nolint:gosec // count <= 2^30
+	base := binary.BigEndian.Uint32(pool.Masked().Addr().AsSlice())
+	out := make([]netip.Prefix, 0, min(count, 256))
+	for i := 0; i < min(count, 256); i++ {
+		n := base + uint32((start+i)%count)<<(32-bits) //nolint:gosec // 同上
 		var b [4]byte
 		binary.BigEndian.PutUint32(b[:], n)
-		out = append(out, netip.PrefixFrom(netip.AddrFrom4(b), 24))
+		out = append(out, netip.PrefixFrom(netip.AddrFrom4(b), bits))
 	}
 	return out
 }
@@ -521,6 +528,9 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 	if _, err := p.cli.ContainerRemove(ctx, containerName(instanceID), client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("remove %s: %w", instanceID, err)
 	}
+	if err := p.removeInstanceNetwork(ctx, instanceID); err != nil {
+		return err
+	}
 	if keepVolume {
 		return nil
 	}
@@ -528,6 +538,22 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 		if _, err := p.cli.VolumeRemove(ctx, v, client.VolumeRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 			return fmt.Errorf("remove volume %s: %w", v, err)
 		}
+	}
+	return nil
+}
+
+// removeInstanceNetwork 删除出站代理模式下的实例网络（先断开代理）。开放模式下租户网络保留。
+func (p *Provider) removeInstanceNetwork(ctx context.Context, instanceID string) error {
+	if p.opts.Egress == nil {
+		return nil
+	}
+	name := p.instanceNetwork(instanceID, "")
+	_, err := p.cli.NetworkDisconnect(ctx, name, client.NetworkDisconnectOptions{Container: egressContainer, Force: true})
+	if err != nil && !errdefs.IsNotFound(err) && !strings.Contains(err.Error(), "is not connected") {
+		return fmt.Errorf("disconnect %s from %s: %w", egressContainer, name, err)
+	}
+	if _, err := p.cli.NetworkRemove(ctx, name, client.NetworkRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("remove network %s: %w", name, err)
 	}
 	return nil
 }
@@ -567,7 +593,7 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 	return out, nil
 }
 
-// Dial 经租户网络连到实例容器的端口（Runtime Agent 的 mTLS 转发端口，D-011）。
+// Dial 经实例网络连到实例容器的端口（Runtime Agent 的 mTLS 转发端口，D-011）。
 func (p *Provider) Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
 	insp, err := p.cli.ContainerInspect(ctx, containerName(instanceID), client.ContainerInspectOptions{})
 	if errdefs.IsNotFound(err) {
@@ -579,9 +605,9 @@ func (p *Provider) Dial(ctx context.Context, instanceID string, port uint32) (ne
 	if insp.Container.State == nil || !insp.Container.State.Running {
 		return nil, fmt.Errorf("instance %s is not running", instanceID)
 	}
-	ep := p.tenantEndpoint(insp.Container.NetworkSettings.Networks, insp.Container.Config.Labels[LabelTenant])
+	ep := p.endpoint(insp.Container.NetworkSettings.Networks, instanceID, insp.Container.Config.Labels[LabelTenant])
 	if ep == nil || !ep.IPAddress.IsValid() {
-		return nil, fmt.Errorf("instance %s has no address on its tenant network", instanceID)
+		return nil, fmt.Errorf("instance %s has no address on its network", instanceID)
 	}
 	var d net.Dialer
 	return d.DialContext(ctx, "tcp", netip.AddrPortFrom(ep.IPAddress, uint16(port)).String()) //nolint:gosec // 端口来自 uint32 协议字段，超出范围时连接失败

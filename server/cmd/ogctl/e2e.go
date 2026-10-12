@@ -435,11 +435,16 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
+	out, err := osexec.Command("docker", "inspect", "--format", "{{index .HostConfig.DNS 0}}", "og-"+instanceID).Output() //nolint:gosec // 同上
+	if err != nil {
+		return fmt.Errorf("read the instance's DNS server: %w", err)
+	}
+	proxy := strings.TrimSpace(string(out))
 	var last string
 	if err := wait("allowed domain resolves to the proxy", 90*time.Second, func() (bool, string) {
 		out, err := exec("nslookup", "github.com")
 		last = out
-		return err == nil && strings.Contains(out, ".254"), truncate(out, 200)
+		return err == nil && strings.Contains(out, proxy), truncate(out, 200)
 	}); err != nil {
 		return fmt.Errorf("egress policy was not applied: %w: %s", err, truncate(last, 300))
 	}

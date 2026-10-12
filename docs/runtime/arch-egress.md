@@ -8,8 +8,8 @@
 
 ## Docker 节点上的接入（D-031）
 
-- 租户网络为内部网络 `og-{租户}-int`（没有外网路由），实例地址在 /24 的前半段，出站代理固定为 `.254`；实例的 DNS 指向代理（经 Docker 内置 DNS 转发，来源地址仍是实例），并有环境变量 `OPENGENT_EGRESS_PROXY=http://<代理>:3128`。
-- 每个节点一个代理容器 `og-egress`（Node Agent 按需创建，镜像 `--egress-image`），同时接入外网网络 `og-egress-out` 与各租户网络；以 `--proxy-ip auto` 运行。
+- 每个实例一个内部网络 `og-{实例}-net`（没有外网路由，/28，网关 `.1`），网络里只有实例与出站代理（固定为 `.14`），实例之间互不可达；删除实例时删除其网络。实例的 DNS 指向代理（经 Docker 内置 DNS 转发，来源地址仍是实例），并有环境变量 `OPENGENT_EGRESS_PROXY=http://<代理>:3128`。
+- 每个节点一个代理容器 `og-egress`（Node Agent 按需创建，镜像 `--egress-image`），同时接入外网网络 `og-egress-out` 与各实例网络；以 `--proxy-ip auto` 运行。
 - 平台隧道与 Node Agent 访问实例都不经过代理（宿主机可以直接访问内部网络中的容器）。
 - 开放模式（`--egress=open`）只用于本地开发，需要 `OPENGENT_NODE_DEV=1`。
 

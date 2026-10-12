@@ -20,7 +20,7 @@
 | K2 | 已完成 | 见 git log | `GET /events/stream`（SSE）：触发器写 `instance_events` 并 NOTIFY，`pubsub.Bus`（PostgreSQL LISTEN）分发；`scope=mine` / `tenant` 可见范围与实例列表一致；`Last-Event-ID` 续传、24 小时保留、`resync`、心跳（D-026） |
 | L1 | 已完成 | 见 git log | `:hibernate`、`:wake`、`:restart`（复用停止 / 启动阶段，D-025）、`:keep-awake`（≤ 49 小时，休眠中同时唤醒）、`:pin` / `:unpin`（暂限管理员）；补充三条失败边；休眠实例的停止同步完成；唤醒检查运行配额；Docker 集成测试覆盖休眠、唤醒、重启 |
 | N1 | 已完成 | 见 git log | `opengent-egress`（Go）：DNS 引流（UDP / TCP，AAAA 为空）、SNI / Host 透明转发、HTTP CONNECT 端口（非 HTTP 协议，D-027）；拒绝优先、元数据永不放行、私有地址需显式 CIDR、解析结果二次判定；策略文件热加载；拦截记录写日志；镜像 target `egress` |
-| N2 | 已完成 | 见 git log | Docker 租户网络改为内部网络 `og-{租户}-int`（`.254` 留给代理）、每节点 `og-egress` 容器、实例 DNS 指向代理；Node Agent 写策略文件（宿主机目录或共用卷）；开放模式只用于开发；Compose 与 e2e 改为代理模式，e2e 在实例内验证 DNS 引流与直连拦截（D-031）。主机侧 nftables 补充防线未做 |
+| N2 | 已完成 | 见 git log | Docker 实例改为每个实例一个内部网络 `og-{实例}-net`（/28，`.14` 为代理；icc=false 会挡住到代理的流量）、每节点 `og-egress` 容器、实例 DNS 指向代理；Node Agent 写策略文件（宿主机目录或共用卷）；开放模式只用于开发；Compose 与 e2e 改为代理模式，e2e 在实例内验证 DNS 引流与直连拦截（D-031）。主机侧 nftables 补充防线未做 |
 | N3 | 已完成 | 见 git log | `egress_rules`、`egress_preset_settings`（RLS）；`/egress-rules`、`/egress-presets`；项目管理员超出租户白名单返回 `EGRESS_APPROVAL_REQUIRED`；按节点生成 `EgressPolicy`（内容摘要版本），变更立即 + 每 30 秒下发。Agent 服务端点预设的域名需在真实验收中按拦截记录校准 |
 | N4 | 已完成 | 见 git log | `egress_rule_requests`（RLS）；提交（理由必填、元数据不受理、已覆盖的返回冲突）、批准（可收窄或升级为租户级）、拒绝（原因必填）；租户管理员与申请人的站内信与邮件；临时规则到期前 1 天提醒；全过程审计 |
 | N5 | 已完成 | 见 git log | 代理日志 → Node Agent 合并上报（新的隧道消息 `EgressBlocks`，10 秒一批）→ 控制面只接受本节点实例的记录 → `egress_blocks`（RLS，7 天清理）；`GET /egress-blocks` 按角色可见、按实例 / 目标 / 时间筛选；e2e 验证真实链路 |
