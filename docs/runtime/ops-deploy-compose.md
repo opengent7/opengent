@@ -41,6 +41,8 @@ OPENGENT_API_KEY=<token> bin/ogctl api PUT /me/password '{"current_password":"�
 make node-up ARGS='--enroll 127.0.0.1:8443 --hub 127.0.0.1:8444 --server-name localhost --ca-fingerprint <HEX> --token <TOKEN>'
 ```
 
+Node Agent 默认以出站代理模式运行（`.env` 中 `OPENGENT_NODE_EGRESS=proxy`）：`make node-up` 同时构建出站代理镜像 `opengent/egress:local`，Node Agent 在本机创建 `og-egress` 容器，实例只能访问内置预设与出站规则中的地址（`/egress-presets`、`/egress-rules`）。本地开发需要实例直接出站时设置 `OPENGENT_NODE_EGRESS=open` 与 `OPENGENT_NODE_DEV=1`。其他主机安装时用 `--egress-image` 指定节点可以拉取的出站代理镜像。
+
 节点身份与证书保存在 `node` 数据卷中，之后 `make dev` / `docker compose --profile node up -d node` 直接复用。其他 Linux 主机用 `curl http://<平台>/install/node.sh | sudo bash -s -- …` 安装（`deploy/scripts/install-node.sh`，需要能访问注册服务与 Tunnel Hub 的地址，见 `.env` 中的 `OPENGENT_ENROLL_PUBLIC_ADDR` / `OPENGENT_HUB_PUBLIC_ADDR`）。
 
 ## Runtime 镜像与模型供应商
@@ -87,4 +89,5 @@ make e2e-m1a      # 独立的 Compose 项目 opengent-e2e 与临时 .env，结�
 | 实例 `failed`，`NO_CAPACITY` | 节点未 Ready、已封锁，或剩余 CPU / 内存不足；`GET /targets/{id}/nodes` |
 | 实例 `failed`，`NODE_OPERATION_FAILED` | `status_message` 中是节点的错误（常见：镜像拉取失败，检查 Runtime 版本的镜像地址是否为 `127.0.0.1:5000/…`） |
 | 实例 `failed`，`RUNTIME_NOT_READY` | `docker logs og-<实例 ID>` 查看 og-init / Runtime Agent 日志 |
+| 实例内访问某个域名失败（DNS 解析不到） | 出站默认拒绝：在 `/egress-rules` 放行或启用对应预设；`docker logs og-egress` 中的 `egress blocked` 记录给出实例与目标 |
 | 浏览器访问实例返回 `UNAUTHENTICATED` | 票据 60 秒有效、只能用一次；重新签发 |

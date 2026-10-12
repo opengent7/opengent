@@ -1,10 +1,22 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-12（M1b N1）
-> 关联代码：server/internal/egress/、server/internal/app/egress.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）
+> 最后核对：2026-10-12（M1b N2 / N3）
+> 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）
 
-需求来源为 PRD §8.6.7；设计决策见 D-027。本文描述代理本身的行为。Docker 内部网络与实例 resolv.conf 的接入（N2）、规则模型与下发（N3）、审批（N4）、拦截记录的保存与查询（N5）尚未实现。
+需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）。项目申请与审批（N4）、拦截记录的保存与查询（N5）见后续章节。
+
+## Docker 节点上的接入（D-031）
+
+- 租户网络为内部网络 `og-{租户}-int`（没有外网路由），实例地址在 /24 的前半段，出站代理固定为 `.254`；实例的 DNS 指向代理（经 Docker 内置 DNS 转发，来源地址仍是实例），并有环境变量 `OPENGENT_EGRESS_PROXY=http://<代理>:3128`。
+- 每个节点一个代理容器 `og-egress`（Node Agent 按需创建，镜像 `--egress-image`），同时接入外网网络 `og-egress-out` 与各租户网络；以 `--proxy-ip auto` 运行。
+- 平台隧道与 Node Agent 访问实例都不经过代理（宿主机可以直接访问内部网络中的容器）。
+- 开放模式（`--egress=open`）只用于本地开发，需要 `OPENGENT_NODE_DEV=1`。
+
+## 规则与下发（N3）
+
+- 规则：`/egress-rules`（租户级与项目级；域名或 CIDR、端口、允许 / 拒绝、到期时间），内置预设 `/egress-presets`（模型供应商、Agent 服务端点、Git 托管、包管理器、系统软件源，默认全部启用）。项目管理员可以直接添加拒绝规则与已被租户白名单覆盖的放行规则，超出的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，改为提交申请（N4）。
+- 实例的规则 = 启用的预设 + 租户级规则 + 所在项目的规则（拒绝优先）。控制面按节点生成 `EgressPolicy`（实例 ID 与每个"租户 / 项目"的规则，内容摘要作为版本）：规则或预设变化、实例放到节点时立即下发，另每 30 秒周期执行（覆盖规则到期与补发）；节点重连后重新下发。Node Agent 换成容器地址后原子写入策略文件，容器创建后再次生成；代理 5 秒内加载。
 
 ## 工作方式
 
@@ -26,7 +38,7 @@
 
 ## 策略文件
 
-代理按来源地址识别实例。策略文件（`--policy-file`，JSON）由 Node Agent 根据控制面下发的规则写入（N3）；代理每 5 秒检查修改时间与大小，变化时校验并原子替换，满足"60 秒内生效、不重启实例"。加载失败时保留原有规则并记录错误日志。
+代理按来源地址识别实例。策略文件（`--policy-file`，JSON）由 Node Agent 根据控制面下发的规则写入；代理每 5 秒检查修改时间与大小，变化时校验并原子替换，满足"60 秒内生效、不重启实例"。加载失败时保留原有规则并记录错误日志。
 
 ```json
 {

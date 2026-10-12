@@ -33,6 +33,7 @@ type Querier interface {
 	CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateBrandAsset(ctx context.Context, arg CreateBrandAssetParams) (CreateBrandAssetRow, error)
+	CreateEgressRule(ctx context.Context, arg CreateEgressRuleParams) (EgressRule, error)
 	// Gateway 一次性票据（M1a 任务 C3）。
 	CreateGatewayTicket(ctx context.Context, arg CreateGatewayTicketParams) error
 	CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error)
@@ -51,6 +52,7 @@ type Querier interface {
 	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteEgressRule(ctx context.Context, arg DeleteEgressRuleParams) (int64, error)
 	// 签发新票据时顺带清理本租户一小时前过期的票据。
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
 	DeleteExpiredOIDCLoginStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
@@ -74,6 +76,7 @@ type Querier interface {
 	GetDefaultInstanceClass(ctx context.Context, tenantID string) (InstanceClass, error)
 	GetDefaultPlan(ctx context.Context) (Plan, error)
 	GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error)
+	GetEgressRule(ctx context.Context, arg GetEgressRuleParams) (EgressRule, error)
 	GetInstance(ctx context.Context, arg GetInstanceParams) (AgentInstance, error)
 	// 包含已清除的实例：查询操作进度时，清除完成后仍能看到结果。
 	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
@@ -130,6 +133,13 @@ type Querier interface {
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
 	// 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
 	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
+	// 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
+	ListEgressNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListEgressNodesRow, error)
+	ListEgressPresetSettings(ctx context.Context, tenantID string) ([]EgressPresetSetting, error)
+	// 租户的出站规则。project_id 为空时只列租户级；include_projects 为真时同时列出全部项目级规则。
+	ListEgressRules(ctx context.Context, arg ListEgressRulesParams) ([]EgressRule, error)
+	// 若干项目适用的规则（租户级 + 这些项目的项目级），生成节点策略时使用。
+	ListEgressRulesForProjects(ctx context.Context, arg ListEgressRulesForProjectsParams) ([]EgressRule, error)
 	// 空闲休眠的候选（平台作用域的系统任务，跨租户）：运行中、且最近活跃时间（访问、转为运行、保持唤醒截止中最晚者）
 	// 早于 cutoff 的实例。是否真正空闲由调用方按生效策略与实例内活跃度判定。
 	ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error)
@@ -150,8 +160,11 @@ type Querier interface {
 	ListLifecyclePolicyLayers(ctx context.Context, arg ListLifecyclePolicyLayersParams) ([]LifecyclePolicy, error)
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
+	ListModelProviderBaseURLs(ctx context.Context, tenantID string) ([]string, error)
 	// 模型供应商（M1a 任务 B6）。
 	ListModelProviders(ctx context.Context, tenantID string) ([]ModelProvider, error)
+	// 节点上需要出站策略的实例（占用或即将占用计算资源的状态），生成该节点的策略文件（平台作用域的系统任务）。
+	ListNodeEgressInstances(ctx context.Context, arg ListNodeEgressInstancesParams) ([]ListNodeEgressInstancesRow, error)
 	ListNodesForTargets(ctx context.Context, arg ListNodesForTargetsParams) ([]TargetNode, error)
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
 	ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]TenantInvitation, error)
@@ -221,6 +234,7 @@ type Querier interface {
 	SeedInstanceClass(ctx context.Context, arg SeedInstanceClassParams) error
 	SetDefaultInstanceClass(ctx context.Context, arg SetDefaultInstanceClassParams) (int64, error)
 	SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
+	SetEgressPresetSetting(ctx context.Context, arg SetEgressPresetSettingParams) error
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
 	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
@@ -229,6 +243,7 @@ type Querier interface {
 	// 三级配额的管理（M1b 任务 G3）。
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)
+	SetNodeEgressPolicyHash(ctx context.Context, arg SetNodeEgressPolicyHashParams) error
 	SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingParams) (TargetNode, error)
 	// 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
 	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)

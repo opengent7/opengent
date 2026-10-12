@@ -271,6 +271,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, err
 	}
+	egressSvc := service.NewEgressService(db, rec, clk, lc.Queue, lc.Controller, logger.With("component", "egress"))
+	api.Egress = egressSvc
+	lc.Controller.SetEgressSyncer(egressSvc)
 	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
 	return &Server{Handler: h, Nodes: nodes, CA: ca, Lifecycle: lc, Bus: bus, DB: db}, nil
 }

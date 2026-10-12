@@ -1,0 +1,101 @@
+package domain
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestEgressRuleNormalize(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   EgressRule
+		want EgressRule
+		err  error
+	}{
+		{"domain lowercased", EgressRule{Domain: " API.Example.com. ", Action: "allow"}, EgressRule{Domain: "api.example.com", Action: "allow"}, nil},
+		{"wildcard", EgressRule{Domain: "*.github.com", Action: "allow", Ports: []int32{443, 443, 22}}, EgressRule{Domain: "*.github.com", Action: "allow", Ports: []int32{22, 443}}, nil},
+		{"cidr masked", EgressRule{CIDR: "10.1.2.3/16", Action: "allow", Ports: []int32{5432}}, EgressRule{CIDR: "10.1.0.0/16", Action: "allow", Ports: []int32{5432}}, nil},
+		{"single ip", EgressRule{CIDR: "203.0.113.9", Action: "deny"}, EgressRule{CIDR: "203.0.113.9/32", Action: "deny"}, nil},
+		{"metadata allow", EgressRule{CIDR: "169.254.169.254/32", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
+		{"everything allow", EgressRule{CIDR: "0.0.0.0/0", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
+		{"metadata deny ok", EgressRule{CIDR: "169.254.169.254/32", Action: "deny"}, EgressRule{CIDR: "169.254.169.254/32", Action: "deny"}, nil},
+		{"both", EgressRule{Domain: "a.com", CIDR: "10.0.0.0/8", Action: "allow"}, EgressRule{}, ErrEgressRuleInvalid},
+		{"bad port", EgressRule{Domain: "a.com", Action: "allow", Ports: []int32{70000}}, EgressRule{}, ErrEgressRuleInvalid},
+		{"bad action", EgressRule{Domain: "a.com", Action: "maybe"}, EgressRule{}, ErrEgressRuleInvalid},
+		{"bad cidr", EgressRule{CIDR: "10.0.0.0/40", Action: "allow"}, EgressRule{}, ErrEgressRuleInvalid},
+	} {
+		got, err := tc.in.Normalize()
+		if !errors.Is(err, tc.err) {
+			t.Errorf("%s: err %v, want %v", tc.name, err, tc.err)
+			continue
+		}
+		if err == nil && (got.Domain != tc.want.Domain || got.CIDR != tc.want.CIDR || len(got.Ports) != len(tc.want.Ports)) {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	if !(EgressRule{CIDR: "10.0.0.0/8", Action: "allow"}).Private() || (EgressRule{CIDR: "203.0.113.0/24", Action: "allow"}).Private() {
+		t.Error("Private")
+	}
+}
+
+func TestEgressRuleCoveredBy(t *testing.T) {
+	now := time.Date(2026, 10, 12, 8, 0, 0, 0, time.UTC)
+	past := now.Add(-time.Hour)
+	tenant := []EgressRule{
+		{Domain: "*.example.com", Action: "allow"},
+		{Domain: "git.corp.test", Action: "allow", Ports: []int32{22, 443}},
+		{CIDR: "10.20.0.0/16", Action: "allow", Ports: []int32{5432}},
+		{Domain: "old.test", Action: "allow", ExpiresAt: &past},
+		{Domain: "evil.example.com", Action: "deny"},
+	}
+	for _, tc := range []struct {
+		name string
+		r    EgressRule
+		want bool
+	}{
+		{"subdomain under wildcard", EgressRule{Domain: "api.example.com", Action: "allow"}, true},
+		{"narrower wildcard", EgressRule{Domain: "*.api.example.com", Action: "allow"}, true},
+		{"wildcard does not cover apex", EgressRule{Domain: "example.com", Action: "allow"}, false},
+		{"exact with port subset", EgressRule{Domain: "git.corp.test", Action: "allow", Ports: []int32{22}}, true},
+		{"port not covered", EgressRule{Domain: "git.corp.test", Action: "allow", Ports: []int32{80}}, false},
+		{"cidr inside", EgressRule{CIDR: "10.20.3.0/24", Action: "allow", Ports: []int32{5432}}, true},
+		{"cidr wider", EgressRule{CIDR: "10.0.0.0/8", Action: "allow", Ports: []int32{5432}}, false},
+		{"expired tenant rule", EgressRule{Domain: "old.test", Action: "allow"}, false},
+		{"deny never needs approval", EgressRule{Domain: "anything.test", Action: "deny"}, true},
+		{"uncovered", EgressRule{Domain: "pypi.org", Action: "allow"}, false},
+	} {
+		if got := tc.r.CoveredBy(tenant, now); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+func TestBuildEgressPolicy(t *testing.T) {
+	now := time.Date(2026, 10, 12, 8, 0, 0, 0, time.UTC)
+	past := now.Add(-time.Minute)
+	p := BuildEgressPolicy([]EgressRule{
+		{Domain: "api.example.com", Action: "allow"},
+		{Domain: "old.test", Action: "allow", ExpiresAt: &past},
+		{CIDR: "10.0.0.0/8", Action: "deny"},
+	}, []string{"github.com", "github.com", ""}, now)
+	if len(p.Rules) != 3 || p.Rules[0].Domain != "github.com" {
+		t.Fatalf("policy: %+v", p.Rules)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !p.DomainAllowed("api.example.com", 443, now) || p.DomainAllowed("old.test", 443, now) {
+		t.Fatal("expired rules must not be delivered")
+	}
+	if ModelProviderDomain("https://API.Example.com/v1") != "api.example.com" || ModelProviderDomain("http://10.0.0.5:8080") != "" {
+		t.Fatal("ModelProviderDomain")
+	}
+	for _, preset := range EgressPresets {
+		for _, d := range preset.Domains {
+			if _, err := (EgressRule{Domain: d, Action: "allow"}).Normalize(); err != nil {
+				t.Errorf("preset %s domain %s: %v", preset.Key, d, err)
+			}
+		}
+	}
+}

@@ -58,6 +58,20 @@ type Spec struct {
 	Env            map[string]string
 	// Cmd 覆盖镜像的默认命令；Runtime 镜像以 og-init 为入口，正常情况下为空（测试与诊断时使用）。
 	Cmd []string
+	// DNS 是实例使用的 DNS 服务器（出站代理模式下为代理地址，由 Provider 填写）。
+	DNS []netip.Addr
+}
+
+// withEgress 让实例的 DNS 指向本租户网络中的出站代理，并告知代理的 CONNECT 端口（供 SSH 等显式代理使用，D-027）。
+func withEgress(spec Spec, proxy netip.Addr) Spec {
+	env := make(map[string]string, len(spec.Env)+1)
+	for k, v := range spec.Env {
+		env[k] = v
+	}
+	env["OPENGENT_EGRESS_PROXY"] = "http://" + proxy.String() + ":3128"
+	spec.Env = env
+	spec.DNS = []netip.Addr{proxy}
+	return spec
 }
 
 // Status 是实例的实际状态。
@@ -78,7 +92,33 @@ type Options struct {
 	// SubnetPool 是租户网络的地址池（例如 10.213.0.0/16），每个租户网络分配其中一个 /24。
 	// 为空时由 Docker 默认地址池分配；Docker 默认池可能与宿主机所在局域网冲突，导致 Node Agent 访问不到实例。
 	SubnetPool netip.Prefix
+	// Egress 非空时启用出站代理（需求文档 §8.6.7；M1b N2）：租户网络为内部网络，实例只能经本节点的出站代理访问外网。
+	// 为空时为本地开发的开放模式（租户网络可以直接出站），生产模式下 Node Agent 拒绝以开放模式启动。
+	Egress *EgressOptions
 }
+
+// EgressOptions 是出站代理的配置。
+type EgressOptions struct {
+	// Image 是出站代理镜像（opengent-egress）。
+	Image string
+	// PolicyDir 是宿主机上存放策略文件 policy.json 的目录，只读挂载进代理容器（Node Agent 写入）。
+	PolicyDir string
+	// PolicyVolume 非空时改为把该 Docker 卷只读挂载进代理容器（Node Agent 本身运行在容器中、与代理共用该卷时使用）。
+	PolicyVolume string
+}
+
+// 出站代理的资源命名。
+const (
+	egressContainer  = "og-egress"
+	egressOutNetwork = "og-egress-out"
+	// egressHost 是代理在每个租户网络中的固定地址的主机号（/24 中的 .254）；实例地址只从 /24 的前半段分配。
+	egressHost = 254
+	// LabelEgress 标记出站代理及其外网网络。
+	LabelEgress = "opengent.egress"
+)
+
+// DefaultEgressSubnetPool 是出站代理模式下未配置地址池时使用的地址池（需要固定子网以预留代理地址）。
+var DefaultEgressSubnetPool = netip.MustParsePrefix("10.213.0.0/16")
 
 // Provider 管理本节点上的 Docker 实例。
 type Provider struct {
@@ -98,6 +138,14 @@ func New(opts Options) (*Provider, error) {
 	if opts.StopGrace <= 0 {
 		opts.StopGrace = 30 * time.Second
 	}
+	if opts.Egress != nil {
+		if opts.Egress.Image == "" || (opts.Egress.PolicyDir == "" && opts.Egress.PolicyVolume == "") {
+			return nil, errors.New("egress image and policy directory (or volume) are required")
+		}
+		if !opts.SubnetPool.IsValid() {
+			opts.SubnetPool = DefaultEgressSubnetPool
+		}
+	}
 	return &Provider{cli: cli, opts: opts}, nil
 }
 
@@ -107,14 +155,23 @@ func (p *Provider) Close() error { return p.cli.Close() }
 func containerName(id string) string { return "og-" + id }
 func homeVolume(id string) string    { return "og-" + id + "-home" }
 func workVolume(id string) string    { return "og-" + id + "-workspace" }
-func tenantNetwork(t string) string  { return "og-" + t }
+
+// tenantNetwork 返回租户网络名：出站代理模式下为内部网络 og-{租户}-int（与开放模式的网络分开命名，
+// 旧网络上的实例在下次启动时重建到新网络）。
+func (p *Provider) tenantNetwork(t string) string {
+	if p.opts.Egress != nil {
+		return "og-" + t + "-int"
+	}
+	return "og-" + t
+}
 
 // Ensure 幂等地把实例调和到"已创建并运行"：确保网络、卷、镜像与容器存在；规格变化时重建容器（卷保留）。
 func (p *Provider) Ensure(ctx context.Context, spec Spec) error {
 	if spec.InstanceID == "" || spec.TenantID == "" || spec.Image == "" {
 		return errors.New("instance id, tenant id and image are required")
 	}
-	if err := p.ensureNetwork(ctx, spec.TenantID); err != nil {
+	egressIP, err := p.ensureNetwork(ctx, spec.TenantID)
+	if err != nil {
 		return err
 	}
 	for _, v := range []string{homeVolume(spec.InstanceID), workVolume(spec.InstanceID)} {
@@ -124,6 +181,9 @@ func (p *Provider) Ensure(ctx context.Context, spec Spec) error {
 	}
 	if err := p.ensureImage(ctx, spec.Image); err != nil {
 		return err
+	}
+	if egressIP.IsValid() {
+		spec = withEgress(spec, egressIP)
 	}
 	hash := specHash(spec)
 	name := containerName(spec.InstanceID)
@@ -182,14 +242,15 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 			NanoCPUs: spec.CPUMillis * 1_000_000, Memory: spec.MemoryBytes, PidsLimit: &pids,
 		},
 		Runtime:     spec.SandboxRuntime,
-		NetworkMode: container.NetworkMode(tenantNetwork(spec.TenantID)),
+		NetworkMode: container.NetworkMode(p.tenantNetwork(spec.TenantID)),
+		DNS:         spec.DNS,
 	}
 	_, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name:       containerName(spec.InstanceID),
 		Config:     &container.Config{Image: spec.Image, Cmd: spec.Cmd, Env: env, Labels: labels, Hostname: spec.InstanceID},
 		HostConfig: host,
 		NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
-			tenantNetwork(spec.TenantID): {},
+			p.tenantNetwork(spec.TenantID): {},
 		}},
 	})
 	if err != nil {
@@ -198,42 +259,179 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 	return nil
 }
 
-// ensureNetwork 确保租户网络存在。容器之间禁止互访（icc=false）；M1a 不限制出站，
-// M1b 改为内部网络 + 出站代理（D-012）。
-func (p *Provider) ensureNetwork(ctx context.Context, tenantID string) error {
-	name := tenantNetwork(tenantID)
-	if _, err := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{}); err == nil {
-		return nil
+// ensureNetwork 确保租户网络存在，返回出站代理在该网络中的地址（开放模式下为无效地址）。容器之间禁止互访
+// （icc=false）。出站代理模式下网络为内部网络（没有外网路由），实例地址只从 /24 的前半段分配，.254 留给代理（D-031）。
+func (p *Provider) ensureNetwork(ctx context.Context, tenantID string) (netip.Addr, error) {
+	name := p.tenantNetwork(tenantID)
+	if insp, err := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{}); err == nil {
+		return p.ensureEgressOn(ctx, name, insp.Network.IPAM.Config)
 	} else if !errdefs.IsNotFound(err) {
-		return fmt.Errorf("inspect network %s: %w", name, err)
+		return netip.Addr{}, fmt.Errorf("inspect network %s: %w", name, err)
 	}
 	opts := client.NetworkCreateOptions{
-		Driver:  "bridge",
-		Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"},
-		Labels:  map[string]string{LabelManaged: "true", LabelTenant: tenantID},
+		Driver:   "bridge",
+		Internal: p.opts.Egress != nil,
+		Options:  map[string]string{"com.docker.network.bridge.enable_icc": "false"},
+		Labels:   map[string]string{LabelManaged: "true", LabelTenant: tenantID},
 	}
 	candidates := subnetCandidates(p.opts.SubnetPool, tenantID)
 	if len(candidates) == 0 {
 		_, err := p.cli.NetworkCreate(ctx, name, opts)
 		if err != nil && !errdefs.IsConflict(err) {
-			return fmt.Errorf("create network %s: %w", name, err)
+			return netip.Addr{}, fmt.Errorf("create network %s: %w", name, err)
 		}
-		return nil
+		return netip.Addr{}, nil
 	}
 	var lastErr error
 	for _, subnet := range candidates {
-		opts.IPAM = &network.IPAM{Config: []network.IPAMConfig{{Subnet: subnet}}}
+		cfg := network.IPAMConfig{Subnet: subnet}
+		if p.opts.Egress != nil {
+			cfg.IPRange = netip.PrefixFrom(subnet.Addr(), 25)
+			cfg.Gateway = hostAddr(subnet, 1)
+		}
+		opts.IPAM = &network.IPAM{Config: []network.IPAMConfig{cfg}}
 		_, err := p.cli.NetworkCreate(ctx, name, opts)
 		if err == nil || errdefs.IsConflict(err) {
-			return nil
+			insp, ierr := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+			if ierr != nil {
+				return netip.Addr{}, fmt.Errorf("inspect network %s: %w", name, ierr)
+			}
+			return p.ensureEgressOn(ctx, name, insp.Network.IPAM.Config)
 		}
 		// 子网与已有网络重叠时换下一个；其他错误直接返回。
 		if !strings.Contains(strings.ToLower(err.Error()), "overlap") {
-			return fmt.Errorf("create network %s: %w", name, err)
+			return netip.Addr{}, fmt.Errorf("create network %s: %w", name, err)
 		}
 		lastErr = err
 	}
-	return fmt.Errorf("create network %s: no free /24 in %s: %w", name, p.opts.SubnetPool, lastErr)
+	return netip.Addr{}, fmt.Errorf("create network %s: no free /24 in %s: %w", name, p.opts.SubnetPool, lastErr)
+}
+
+// hostAddr 返回 /24 子网中主机号为 host 的地址。
+func hostAddr(subnet netip.Prefix, host byte) netip.Addr {
+	b := subnet.Masked().Addr().As4()
+	b[3] = host
+	return netip.AddrFrom4(b)
+}
+
+// ensureEgressOn 确保出站代理容器运行并以固定地址接入租户网络，返回该地址。开放模式下什么也不做。
+func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []network.IPAMConfig) (netip.Addr, error) {
+	if p.opts.Egress == nil {
+		return netip.Addr{}, nil
+	}
+	if len(ipam) == 0 || !ipam[0].Subnet.IsValid() || ipam[0].Subnet.Bits() != 24 {
+		return netip.Addr{}, fmt.Errorf("network %s must have a /24 subnet for the egress proxy", netName)
+	}
+	addr := hostAddr(ipam[0].Subnet, egressHost)
+	if err := p.ensureEgressContainer(ctx); err != nil {
+		return netip.Addr{}, err
+	}
+	insp, err := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("inspect %s: %w", egressContainer, err)
+	}
+	if _, ok := insp.Container.NetworkSettings.Networks[netName]; ok {
+		return addr, nil
+	}
+	_, err = p.cli.NetworkConnect(ctx, netName, client.NetworkConnectOptions{
+		Container:      egressContainer,
+		EndpointConfig: &network.EndpointSettings{IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: addr}},
+	})
+	if err != nil && !errdefs.IsConflict(err) && !strings.Contains(err.Error(), "already exists") {
+		return netip.Addr{}, fmt.Errorf("connect %s to %s: %w", egressContainer, netName, err)
+	}
+	return addr, nil
+}
+
+// ensureEgressContainer 确保本节点的出站代理容器存在并运行：接入外网网络 og-egress-out，只读挂载策略目录，
+// 非 root、只保留绑定低端口的能力、根文件系统只读。镜像变化时重建（之后按需重新接入各租户网络）。
+func (p *Provider) ensureEgressContainer(ctx context.Context) error {
+	e := p.opts.Egress
+	insp, err := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
+	switch {
+	case err == nil && insp.Container.Config.Image == e.Image:
+		if insp.Container.State != nil && insp.Container.State.Running {
+			return nil
+		}
+		if _, err := p.cli.ContainerStart(ctx, egressContainer, client.ContainerStartOptions{}); err != nil {
+			return fmt.Errorf("start %s: %w", egressContainer, err)
+		}
+		return nil
+	case err == nil:
+		if _, err := p.cli.ContainerRemove(ctx, egressContainer, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+			return fmt.Errorf("remove outdated %s: %w", egressContainer, err)
+		}
+	case !errdefs.IsNotFound(err):
+		return fmt.Errorf("inspect %s: %w", egressContainer, err)
+	}
+	if _, err := p.cli.NetworkInspect(ctx, egressOutNetwork, client.NetworkInspectOptions{}); errdefs.IsNotFound(err) {
+		_, err := p.cli.NetworkCreate(ctx, egressOutNetwork, client.NetworkCreateOptions{
+			Driver: "bridge", Labels: map[string]string{LabelManaged: "true", LabelEgress: "true"},
+		})
+		if err != nil && !errdefs.IsConflict(err) {
+			return fmt.Errorf("create network %s: %w", egressOutNetwork, err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("inspect network %s: %w", egressOutNetwork, err)
+	}
+	if err := p.ensureImage(ctx, e.Image); err != nil {
+		return err
+	}
+	policyMount := mount.Mount{Type: mount.TypeBind, Source: e.PolicyDir, Target: "/etc/opengent-egress", ReadOnly: true}
+	if e.PolicyVolume != "" {
+		policyMount = mount.Mount{Type: mount.TypeVolume, Source: e.PolicyVolume, Target: "/etc/opengent-egress", ReadOnly: true}
+	}
+	_, err = p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Name: egressContainer,
+		Config: &container.Config{
+			Image:  e.Image,
+			Cmd:    []string{"run", "--proxy-ip", "auto", "--policy-file", "/etc/opengent-egress/policy.json"},
+			Labels: map[string]string{LabelManaged: "true", LabelEgress: "true"},
+		},
+		HostConfig: &container.HostConfig{
+			RestartPolicy:  container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
+			CapDrop:        []string{"ALL"},
+			CapAdd:         []string{"NET_BIND_SERVICE"},
+			SecurityOpt:    []string{"no-new-privileges"},
+			ReadonlyRootfs: true,
+			Mounts:         []mount.Mount{policyMount},
+			NetworkMode:    container.NetworkMode(egressOutNetwork),
+		},
+	})
+	if err != nil && !errdefs.IsConflict(err) {
+		return fmt.Errorf("create %s: %w", egressContainer, err)
+	}
+	if _, err := p.cli.ContainerStart(ctx, egressContainer, client.ContainerStartOptions{}); err != nil {
+		return fmt.Errorf("start %s: %w", egressContainer, err)
+	}
+	return nil
+}
+
+// InstanceAddr 返回实例容器在租户网络中的地址（Node Agent 生成出站代理的策略文件时使用）。
+func (p *Provider) InstanceAddr(ctx context.Context, instanceID, tenantID string) (netip.Addr, error) {
+	insp, err := p.cli.ContainerInspect(ctx, containerName(instanceID), client.ContainerInspectOptions{})
+	if errdefs.IsNotFound(err) {
+		return netip.Addr{}, ErrNotFound
+	}
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("inspect %s: %w", containerName(instanceID), err)
+	}
+	ep := p.tenantEndpoint(insp.Container.NetworkSettings.Networks, tenantID)
+	if ep == nil || !ep.IPAddress.IsValid() {
+		return netip.Addr{}, ErrNotFound
+	}
+	return ep.IPAddress.Unmap(), nil
+}
+
+// tenantEndpoint 返回容器在租户网络上的端点：优先当前模式的网络，其次另一模式的网络（切换模式后、
+// 实例重建前仍在旧网络上运行）。
+func (p *Provider) tenantEndpoint(nets map[string]*network.EndpointSettings, tenantID string) *network.EndpointSettings {
+	for _, name := range []string{p.tenantNetwork(tenantID), "og-" + tenantID, "og-" + tenantID + "-int"} {
+		if ep := nets[name]; ep != nil {
+			return ep
+		}
+	}
+	return nil
 }
 
 // subnetCandidates 返回从地址池中为租户挑选 /24 的候选顺序：起点由租户 ID 的哈希决定（同一租户在各节点上倾向于
@@ -379,8 +577,7 @@ func (p *Provider) Dial(ctx context.Context, instanceID string, port uint32) (ne
 	if insp.Container.State == nil || !insp.Container.State.Running {
 		return nil, fmt.Errorf("instance %s is not running", instanceID)
 	}
-	tenant := insp.Container.Config.Labels[LabelTenant]
-	ep := insp.Container.NetworkSettings.Networks[tenantNetwork(tenant)]
+	ep := p.tenantEndpoint(insp.Container.NetworkSettings.Networks, insp.Container.Config.Labels[LabelTenant])
 	if ep == nil || !ep.IPAddress.IsValid() {
 		return nil, fmt.Errorf("instance %s has no address on its tenant network", instanceID)
 	}

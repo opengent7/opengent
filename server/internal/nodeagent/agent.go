@@ -51,6 +51,35 @@ type Agent struct {
 	sender Sender
 	locks  map[string]*sync.Mutex
 	wg     sync.WaitGroup
+
+	// egress 为空时不写出站策略（开放模式）。egressPolicy 是最近收到的策略，实例创建后据此重新生成文件。
+	egress       *EgressWriter
+	egressMu     sync.Mutex
+	egressPolicy *tunnelv1.EgressPolicy
+}
+
+// SetEgress 启用出站策略文件的写入（出站代理模式）。
+func (a *Agent) SetEgress(w *EgressWriter) { a.egress = w }
+
+// applyEgress 用最近收到的出站策略重新生成策略文件。
+func (a *Agent) applyEgress(ctx context.Context, p *tunnelv1.EgressPolicy) {
+	if a.egress == nil {
+		return
+	}
+	a.egressMu.Lock()
+	defer a.egressMu.Unlock()
+	if p != nil {
+		a.egressPolicy = p
+	}
+	if a.egressPolicy == nil {
+		return
+	}
+	n, err := a.egress.Render(ctx, a.egressPolicy)
+	if err != nil {
+		a.logger.Warn("write egress policy", "version", a.egressPolicy.GetVersion(), "error", err)
+		return
+	}
+	a.logger.Debug("egress policy written", "version", a.egressPolicy.GetVersion(), "instances", n)
 }
 
 // New 创建 Agent。
@@ -105,6 +134,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		opID, instanceID = m.Delete.GetOperationId(), m.Delete.GetInstanceId()
 		keep := m.Delete.GetKeepVolume()
 		run = func(ctx context.Context) error { return a.prov.Delete(ctx, instanceID, keep) }
+	case *tunnelv1.ControlMessage_EgressPolicy:
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), time.Minute)
+		defer cancel()
+		a.applyEgress(ctx, m.EgressPolicy)
+		return
 	default:
 		a.logger.Warn("ignoring unknown control message", "type", typeName(msg))
 		return
@@ -118,6 +152,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), operationTimeout)
 		defer cancel()
 		err := run(ctx)
+		if err == nil && msg.GetEnsure() != nil {
+			a.applyEgress(ctx, nil) // 容器有了地址，补写它的出站规则
+		}
 		res := &tunnelv1.OperationResult{OperationId: opID, Ok: err == nil}
 		if err != nil {
 			res.ErrorCode, res.Message = errorCode(err), err.Error()

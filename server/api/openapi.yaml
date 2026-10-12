@@ -54,6 +54,8 @@ tags:
     description: 事件流
   - name: lifecycle-policies
     description: 生命周期策略
+  - name: egress
+    description: 出站网络
 paths:
   /healthz:
     get:
@@ -4652,6 +4654,196 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /egress-rules:
+    get:
+      operationId: listEgressRules
+      tags: [egress]
+      summary: 出站规则
+      description: |
+        不指定 `project_id` 时返回租户级与全部项目级规则（租户管理员）；指定时返回该项目适用的规则（租户级 + 该项目，
+        项目成员可以查看）。出站默认拒绝，只放行白名单；拒绝规则优先（需求文档 §8.6.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 规则
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EgressRuleList"
+              example:
+                items:
+                  -
+                    id: egr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    domain: "*.example.com"
+                    cidr: ""
+                    ports: [443]
+                    action: allow
+                    description: 内部 API
+                    source: manual
+                    private: false
+                    created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_at: "2026-10-12T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createEgressRule
+      tags: [egress]
+      summary: 新增出站规则
+      description: |
+        `project_id` 为空时为租户级规则（租户管理员）；否则为项目级规则：项目管理员可以添加拒绝规则，以及已被租户白名单覆盖的
+        放行规则，超出租户白名单的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，需要改为提交申请；租户管理员可以直接添加。
+        域名与 `cidr` 二选一，域名支持 `*.` 通配；端口缺省为 80、443。云元数据地址永远不能放行；私有地址段只有显式的 CIDR
+        规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EgressRuleInput"
+            example:
+              project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+              domain: "*.example.com"
+              ports: [443]
+              action: allow
+              description: 内部 API
+      responses:
+        "201":
+          description: 新增的规则
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EgressRule"
+              example:
+                id: egr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                domain: "*.example.com"
+                cidr: ""
+                ports: [443]
+                action: allow
+                description: 内部 API
+                source: manual
+                private: false
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /egress-rules/{rule}:
+    delete:
+      operationId: deleteEgressRule
+      tags: [egress]
+      summary: 删除出站规则
+      description: 权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: rule
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /egress-presets:
+    get:
+      operationId: listEgressPresets
+      tags: [egress]
+      summary: 内置出站预设
+      description: |
+        内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 服务端点、Git 托管、包管理器、
+        系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+      responses:
+        "200":
+          description: 预设
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EgressPresetList"
+              example:
+                items:
+                  - key: package_managers
+                    enabled: true
+                    domains: [registry.npmjs.org, pypi.org]
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /egress-presets/{preset}:
+    put:
+      operationId: setEgressPreset
+      tags: [egress]
+      summary: 启用或停用内置预设
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: preset
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [model_providers, agent_endpoints, git_hosting, package_managers, system_sources]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+            example: {enabled: false}
+      responses:
+        "200":
+          description: 全部预设
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EgressPresetList"
+              example:
+                items:
+                  - key: package_managers
+                    enabled: false
+                    domains: [registry.npmjs.org, pypi.org]
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -4870,6 +5062,7 @@ components:
         - INSTANCE_STOPPED
         - INSTANCE_UNAVAILABLE
         - INSTANCE_WAKE_FAILED
+        - EGRESS_APPROVAL_REQUIRED
     ErrorBody:
       type: object
       required: [error]
@@ -5094,6 +5287,104 @@ components:
           type: string
           format: date-time
 
+    EgressRuleInput:
+      type: object
+      required: [action]
+      properties:
+        project_id:
+          type: string
+          description: 为空表示租户级规则
+        domain:
+          type: string
+          maxLength: 253
+          description: 域名，支持 `*.` 通配；与 cidr 二选一
+        cidr:
+          type: string
+          maxLength: 64
+          description: IP 或 CIDR；与 domain 二选一
+        ports:
+          type: array
+          maxItems: 32
+          items:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 65535
+          description: 缺省为 80、443
+        action:
+          type: string
+          enum: [allow, deny]
+        expires_at:
+          type: string
+          format: date-time
+          description: 临时规则的到期时间；缺省为永久
+        description:
+          type: string
+          maxLength: 500
+    EgressRule:
+      type: object
+      required: [id, domain, cidr, ports, action, description, source, private, created_by, created_at]
+      properties:
+        id:
+          type: string
+        project_id:
+          type: string
+          description: 租户级规则缺省
+        domain:
+          type: string
+        cidr:
+          type: string
+        ports:
+          type: array
+          items:
+            type: integer
+            format: int32
+        action:
+          type: string
+          enum: [allow, deny]
+        expires_at:
+          type: string
+          format: date-time
+        description:
+          type: string
+        source:
+          type: string
+          enum: [manual, request]
+          description: manual 为直接添加；request 为审批通过的申请
+        private:
+          type: boolean
+          description: 放行了私有地址段（风险提示）
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    EgressRuleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EgressRule"
+    EgressPresetList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [key, enabled, domains]
+            properties:
+              key:
+                type: string
+              enabled:
+                type: boolean
+              domains:
+                type: array
+                items:
+                  type: string
     LifecyclePolicyLevel:
       type: string
       enum: [tenant, project, target, instance_class, instance]

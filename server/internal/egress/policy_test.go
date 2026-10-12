@@ -134,3 +134,16 @@ func TestTableLookup(t *testing.T) {
 		t.Fatal("a policy allowing the metadata address must be rejected")
 	}
 }
+
+func TestLocalAddrFor(t *testing.T) {
+	addrs := []netip.Prefix{
+		netip.MustParsePrefix("127.0.0.1/8"), netip.MustParsePrefix("10.213.4.254/24"),
+		netip.MustParsePrefix("10.213.9.254/24"), netip.MustParsePrefix("fd00::1/64"),
+	}
+	if got := LocalAddrFor(netip.MustParseAddr("10.213.9.7"), addrs); got != netip.MustParseAddr("10.213.9.254") {
+		t.Fatalf("got %v", got)
+	}
+	if got := LocalAddrFor(netip.MustParseAddr("192.0.2.1"), addrs); got.IsValid() {
+		t.Fatalf("unknown network must not answer: %v", got)
+	}
+}

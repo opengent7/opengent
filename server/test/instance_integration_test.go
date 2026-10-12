@@ -105,6 +105,8 @@ type fakeNode struct {
 	// forward 是模拟的 Runtime Agent 转发端口（7443）地址；为空表示不提供。
 	forward    string
 	failEnsure atomic.Bool
+	// egress 是最近收到的出站策略。
+	egress     atomic.Pointer[tunnelv1.EgressPolicy]
 	mu         sync.Mutex
 	state      map[string]string
 	ensures    map[string]int
@@ -117,6 +119,10 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 		opID, instanceID, state string
 		ok                      = true
 	)
+	if p := msg.GetEgressPolicy(); p != nil {
+		f.egress.Store(p)
+		return
+	}
 	f.mu.Lock()
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:

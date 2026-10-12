@@ -112,6 +112,7 @@ flowchart LR
 | [plan-api-and-data-model.md](design/plan-api-and-data-model.md) | 进行中 | 平台 API、Gateway 代理、隧道协议与数据模型初版设计（从 PRD §15–16 拆出） |
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |
 | [plan-m1b-governance.md](design/plan-m1b-governance.md) | 进行中 | M1b 执行计划：治理能力与 Admin Web 的任务清单、范围边界、推进顺序与待确认事项 |
+| [plan-magpie-integration.md](design/plan-magpie-integration.md) | 草稿（评审中） | Magpie 模型网关插件接入 OpenGent：企业 Provider、路由组、插件、虚拟 Key、用量成本与 T3Code/Admin Web 计划 |
 | [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 草稿（评审中） | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证结论：T3 Code 改造可行性、gVisor、出站代理、双模式；结论已回写当前 PRD v1.18 |
 | [decisions.md](design/decisions.md) | 有效 | 技术决策日志（D-001 起，只追加） |

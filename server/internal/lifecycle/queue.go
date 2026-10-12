@@ -63,6 +63,34 @@ func (IdleSweepArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+// EgressSyncArgs 是把出站策略下发到节点的任务（规则变化时立即放入；另每 30 秒周期执行，覆盖规则到期与补发）。
+type EgressSyncArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (EgressSyncArgs) Kind() string { return "egress_sync" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：等待或执行中的任务只保留一个（River 要求唯一性状态包含 running）。
+// 执行期间发生的变更由下一个周期（30 秒内）补发，仍满足 60 秒内生效。
+func (EgressSyncArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
+// EgressSyncInterval 是出站策略的周期下发间隔（需求文档 §8.6.7：规则变更 60 秒内生效）。
+const EgressSyncInterval = 30 * time.Second
+
+// EnqueueEgressSync 在事务 tx 中放入一次出站策略下发。
+func (q *Queue) EnqueueEgressSync(ctx context.Context, tx pgx.Tx) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.InsertTx(ctx, tx, EgressSyncArgs{}, nil); err != nil {
+		return fmt.Errorf("enqueue egress sync: %w", err)
+	}
+	return nil
+}
+
 // Queue 在业务事务中写入任务。控制面进程中由 Start 创建的 River 客户端提供；没有启动 worker 时任务留在表中，
 // 下次启动后执行。
 type Queue struct {
@@ -109,6 +137,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &operationWorker{c: c})
 	river.AddWorker(ws, &purgeWorker{c: c})
 	river.AddWorker(ws, &idleSweepWorker{c: c})
+	river.AddWorker(ws, &egressSyncWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -118,6 +147,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		cfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
 			river.PeriodicInterval(c.o.IdleCheckInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return IdleSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(EgressSyncInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return EgressSyncArgs{}, nil },
 			nil,
 		)}
 	}
@@ -170,3 +203,17 @@ func NewInsertOnlyQueue(pool *pgxpool.Pool, logger *slog.Logger) (*Queue, error)
 	q, _, err := NewQueue(pool, NewController(Options{Logger: logger}), 0, logger)
 	return q, err
 }
+
+type egressSyncWorker struct {
+	river.WorkerDefaults[EgressSyncArgs]
+	c *Controller
+}
+
+func (w *egressSyncWorker) Work(ctx context.Context, _ *river.Job[EgressSyncArgs]) error {
+	if w.c.egress == nil {
+		return nil
+	}
+	return w.c.egress.SyncEgress(ctx, timeNow())
+}
+
+func (w *egressSyncWorker) Timeout(*river.Job[EgressSyncArgs]) time.Duration { return 2 * time.Minute }

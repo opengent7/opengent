@@ -26,7 +26,9 @@ cleanup() {
     if [ "${CI:-}" = true ] || [ "${E2E_CLEAN_INSTANCES:-}" = 1 ]; then
       docker ps -aq --filter label=opengent.managed=true | xargs -r docker rm -f >/dev/null 2>&1 || true
       docker volume ls -q | grep '^og-ins_' | xargs -r docker volume rm >/dev/null 2>&1 || true
-      docker network ls --format '{{.Name}}' | grep '^og-tnt_' | xargs -r docker network rm >/dev/null 2>&1 || true
+      docker rm -f og-egress >/dev/null 2>&1 || true
+      docker network ls --format '{{.Name}}' | grep -E '^og-(tnt_|egress-out)' | xargs -r docker network rm >/dev/null 2>&1 || true
+      docker volume rm "${PROJECT}-egress" >/dev/null 2>&1 || true
     fi
   fi
   rm -rf "$WORK"
@@ -40,6 +42,7 @@ cp deploy/compose/.env.example "$ENV_FILE"
   echo "OPENGENT_SECRETS__MASTER_KEY=$(openssl rand -base64 32)"
   echo "OPENGENT_DB_PASSWORD=$(openssl rand -hex 16)"
   echo "OPENGENT_DB_PORT=${E2E_DB_PORT:-55432}"
+  echo "OPENGENT_EGRESS_VOLUME=${PROJECT}-egress"
   echo "GOPROXY=${GOPROXY:-https://proxy.golang.org,direct}"
 } >> "$ENV_FILE"
 chmod 600 "$ENV_FILE"
@@ -63,13 +66,13 @@ ARGS=$(compose cp server:/var/lib/opengent/initial-admin-password - 2>/dev/null 
   "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" --mailpit "http://localhost:${OPENGENT_MAILPIT_PORT:-8025}")
 
 echo "==> registering this host as a Docker machine"
-compose --profile node build -q node
+compose --profile node build -q node egress
 # shellcheck disable=SC2086 # ARGS 是多个参数
 compose --profile node run --rm --no-deps node register --state-dir /var/lib/opengent-node $ARGS
 compose --profile node up -d node
 
 echo "==> verify: instance lifecycle, connect, gateway access, security matrix"
-"$WORK/ogctl" e2e-m1a verify --state "$STATE"
+"$WORK/ogctl" e2e-m1a verify --state "$STATE" --check-egress
 
 # TypeScript SDK 契约测试（sdk/testdata/contract.json）：CI 中或 E2E_SDK=1 时运行，需要 Node.js 24 与 pnpm。
 if [ "${CI:-}" = true ] || [ "${E2E_SDK:-}" = 1 ]; then

@@ -26,6 +26,13 @@ export const operations = {
     getPublic: { method: "get", path: "/branding", operationId: "getPublicBranding" },
     setTenant: { method: "put", path: "/tenants/{tenant}/branding", operationId: "setTenantBranding" },
   },
+  egress: {
+    createRule: { method: "post", path: "/egress-rules", operationId: "createEgressRule" },
+    deleteRule: { method: "delete", path: "/egress-rules/{rule}", operationId: "deleteEgressRule" },
+    listPresets: { method: "get", path: "/egress-presets", operationId: "listEgressPresets" },
+    listRules: { method: "get", path: "/egress-rules", operationId: "listEgressRules" },
+    setPreset: { method: "put", path: "/egress-presets/{preset}", operationId: "setEgressPreset" },
+  },
   instanceClasses: {
     create: { method: "post", path: "/instance-classes", operationId: "createInstanceClass" },
     delete: { method: "delete", path: "/instance-classes/{class}", operationId: "deleteInstanceClass" },

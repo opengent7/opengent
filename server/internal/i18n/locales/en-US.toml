@@ -80,6 +80,8 @@ other = "auditor"
 other = "The instance is starting, please try again shortly"
 [error.INSTANCE_STOPPED]
 other = "The instance is stopped; start it first"
+[error.EGRESS_APPROVAL_REQUIRED]
+other = "This allow rule goes beyond the tenant allowlist and needs approval from a tenant admin"
 [error.INSTANCE_WAKE_FAILED]
 other = "The instance could not be woken up"
 [error.INSTANCE_UNAVAILABLE]

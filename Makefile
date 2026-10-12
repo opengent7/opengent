@@ -26,7 +26,7 @@ admin-password: ## 显示首次启动生成的超级管理员初始密码（首�
 # 用安装命令中的参数把本机注册为 Docker 机器并启动 Node Agent：make node-up ARGS='--enroll … --token …'
 node-up: ## 注册并启动同机 Node Agent（ARGS 取自控制台生成的安装命令）
 	@test -n "$(ARGS)" || { echo "用法：make node-up ARGS='--enroll HOST:PORT --hub HOST:PORT --server-name NAME --ca-fingerprint HEX --token TOKEN'"; exit 1; }
-	$(COMPOSE) --profile node build node
+	$(COMPOSE) --profile node build node egress
 	$(COMPOSE) --profile node run --rm --no-deps node register --state-dir /var/lib/opengent-node $(ARGS)
 	$(COMPOSE) --profile node up -d node
 

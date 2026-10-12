@@ -22,8 +22,10 @@ type EgressConfig struct {
 	PolicyFile string
 	// ListenIP 是监听地址（代理在租户内部网络中的地址，或 0.0.0.0）。
 	ListenIP netip.Addr
-	// ProxyIP 是 DNS 应答给实例的地址（代理在内部网络中的 IPv4 地址）。
-	ProxyIP netip.Addr
+	// ProxyIP 是 DNS 应答给实例的地址（代理在内部网络中的 IPv4 地址）；AutoProxyIP 为真时按来源选择同网段的本机地址
+	// （Docker 节点上代理接入每个租户网络）。
+	ProxyIP     netip.Addr
+	AutoProxyIP bool
 	// Ports 是透明转发的端口（实例按 DNS 应答直接连接这些端口）。
 	Ports []uint16
 	// ConnectPort 是 HTTP CONNECT 端口；0 表示不提供。
@@ -39,8 +41,8 @@ func (c EgressConfig) Validate() error {
 	switch {
 	case c.PolicyFile == "":
 		return errors.New("policy file is required")
-	case !c.ProxyIP.Is4():
-		return errors.New("proxy ip must be an IPv4 address")
+	case !c.AutoProxyIP && !c.ProxyIP.Is4():
+		return errors.New("proxy ip must be an IPv4 address or auto")
 	case !c.ListenIP.IsValid():
 		return errors.New("listen ip is required")
 	case len(c.Ports) == 0:
@@ -93,6 +95,9 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 		SniffTimeout: 10 * time.Second, DialTimeout: 10 * time.Second,
 	}
 	dns := &egress.DNSServer{Tables: tables, ProxyIP: cfg.ProxyIP, TTL: 30, Report: report, Now: now, Logger: logger}
+	if cfg.AutoProxyIP {
+		dns.ProxyIPFor = func(client netip.Addr) netip.Addr { return egress.LocalAddrFor(client, interfacePrefixes()) }
+	}
 
 	addr := func(port uint16) string { return net.JoinHostPort(cfg.ListenIP.String(), strconv.Itoa(int(port))) }
 	var lc net.ListenConfig
@@ -142,4 +147,21 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 	logger.InfoContext(ctx, "egress proxy listening", "listen_ip", cfg.ListenIP, "proxy_ip", cfg.ProxyIP,
 		"ports", cfg.Ports, "connect_port", cfg.ConnectPort, "dns_port", cfg.DNSPort)
 	return g.Wait()
+}
+
+// interfacePrefixes 返回本机接口的地址与网段（每次查询时读取：代理运行中会被接入新的租户网络）。
+func interfacePrefixes() []netip.Prefix {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	out := make([]netip.Prefix, 0, len(addrs))
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if p, err := netip.ParsePrefix(n.String()); err == nil {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
 }

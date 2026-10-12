@@ -163,6 +163,8 @@ type API struct {
 	Events EventService
 	// LifecyclePolicies 是生命周期策略。
 	LifecyclePolicies LifecyclePolicyService
+	// Egress 是出站规则与预设。
+	Egress EgressService
 	// ModelProviders 是模型供应商。
 	ModelProviders ModelProviderService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。

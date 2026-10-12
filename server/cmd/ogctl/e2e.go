@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	osexec "os/exec"
 	"strings"
 	"time"
 )
@@ -67,6 +68,7 @@ func e2e(c *client, args []string) error {
 	image := fs.String("runtime-image", "", "digest-pinned Runtime image (prepare)")
 	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
 	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
+	checkEgress := fs.Bool("check-egress", false, "verify the egress proxy inside the instance with docker exec (verify)")
 	_ = fs.Parse(args[1:])
 	if *stateFile == "" {
 		return errors.New("--state is required")
@@ -90,7 +92,7 @@ func e2e(c *client, args []string) error {
 		if err := json.Unmarshal(b, &s); err != nil {
 			return err
 		}
-		return verify(c, &s)
+		return verify(c, &s, *checkEgress)
 	}
 	usage()
 	return nil
@@ -274,7 +276,7 @@ func wait(what string, timeout time.Duration, cond func() (bool, string)) error 
 	return fmt.Errorf("timed out waiting for %s (last: %s)", what, last)
 }
 
-func verify(c *client, s *e2eState) error {
+func verify(c *client, s *e2eState, checkEgress bool) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
 		return err
@@ -397,6 +399,12 @@ func verify(c *client, s *e2eState) error {
 		step("  ok: %s", ck.what)
 	}
 
+	if checkEgress {
+		if err := verifyEgress(id); err != nil {
+			return err
+		}
+	}
+
 	step("delete: grace period, then immediate purge by the tenant admin")
 	if err := expect("delete instance", c.call(http.MethodDelete, "/instances/"+id, nil, as(member, s.Tenant)), http.StatusAccepted, ""); err != nil {
 		return err
@@ -415,5 +423,36 @@ func verify(c *client, s *e2eState) error {
 		return err
 	}
 	step("M1a end-to-end flow passed")
+	return nil
+}
+
+// verifyEgress 在实例容器中检查出站代理（需求文档 §8.6.7；M1b N2）：默认预设中的域名解析到代理地址（说明策略已下发），
+// 白名单外的域名解析失败，直连 IP 与云元数据地址无路由。需要本机的 docker 命令（e2e 与 Node Agent 同机）。
+func verifyEgress(instanceID string) error {
+	step("egress: DNS through the proxy, direct addresses blocked")
+	exec := func(args ...string) (string, error) {
+		cmd := osexec.Command("docker", append([]string{"exec", "og-" + instanceID}, args...)...) //nolint:gosec // 测试工具，参数为固定命令与实例 ID
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	var last string
+	if err := wait("allowed domain resolves to the proxy", 90*time.Second, func() (bool, string) {
+		out, err := exec("nslookup", "github.com")
+		last = out
+		return err == nil && strings.Contains(out, ".254"), truncate(out, 200)
+	}); err != nil {
+		return fmt.Errorf("egress policy was not applied: %w: %s", err, truncate(last, 300))
+	}
+	step("  ok: github.com (git hosting preset) resolves to the proxy")
+	if out, err := exec("nslookup", "example.org"); err == nil && !strings.Contains(out, "can't find") {
+		return fmt.Errorf("a domain outside the allowlist resolved: %s", truncate(out, 300))
+	}
+	step("  ok: example.org is not resolvable")
+	for _, target := range []string{"http://1.1.1.1", "http://169.254.169.254"} {
+		if _, err := exec("wget", "-q", "-T", "5", "-O", "/dev/null", target); err == nil {
+			return fmt.Errorf("direct access to %s must be blocked", target)
+		}
+		step("  ok: %s is unreachable", target)
+	}
 	return nil
 }

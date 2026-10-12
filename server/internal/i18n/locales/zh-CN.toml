@@ -80,6 +80,8 @@ other = "审计员"
 other = "实例正在启动，请稍后重试"
 [error.INSTANCE_STOPPED]
 other = "实例已停止，请先启动实例"
+[error.EGRESS_APPROVAL_REQUIRED]
+other = "该放行规则超出租户白名单，需要提交申请由租户管理员审批"
 [error.INSTANCE_WAKE_FAILED]
 other = "实例唤醒失败"
 [error.INSTANCE_UNAVAILABLE]

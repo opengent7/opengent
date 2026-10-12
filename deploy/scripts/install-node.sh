@@ -10,7 +10,7 @@
 set -euo pipefail
 
 URL="" MODE="docker" ENROLL="" HUB="" SERVER_NAME="" CA_FP="" TOKEN=""
-BINARY="" FORCE=0 STATE_DIR="/var/lib/opengent-node" SUBNET_POOL=""
+BINARY="" FORCE=0 STATE_DIR="/var/lib/opengent-node" SUBNET_POOL="" EGRESS_IMAGE=""
 BIN_PATH="/usr/local/bin/opengent-node" UNIT="/etc/systemd/system/opengent-node.service"
 MIN_DOCKER_MAJOR=24 MIN_FREE_GB=20
 
@@ -29,6 +29,7 @@ while [ $# -gt 0 ]; do
     --binary) BINARY="$2"; shift 2 ;;          # 使用本地已有的 opengent-node（离线安装）
     --subnet-pool) SUBNET_POOL="$2"; shift 2 ;; # 租户网络地址池，避免与宿主机所在网段冲突（例如 10.213.0.0/16）
     --state-dir) STATE_DIR="$2"; shift 2 ;;
+    --egress-image) EGRESS_IMAGE="$2"; shift 2 ;; # 出站代理镜像（需求文档 §8.6.7），节点需要能拉取
     --force) FORCE=1; shift ;;                 # 已注册时重新注册（需要新的令牌）
     -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) fail "unknown option: $1" ;;
@@ -106,7 +107,7 @@ Wants=network-online.target
 Requires=docker.service
 
 [Service]
-ExecStart=${BIN_PATH} run --state-dir ${STATE_DIR}${SUBNET_POOL:+ --subnet-pool ${SUBNET_POOL}}
+ExecStart=${BIN_PATH} run --state-dir ${STATE_DIR}${SUBNET_POOL:+ --subnet-pool ${SUBNET_POOL}}${EGRESS_IMAGE:+ --egress-image ${EGRESS_IMAGE}}
 Restart=always
 RestartSec=5
 # 停止 Node Agent 不影响实例：实例容器由 Docker 管理（RestartPolicy unless-stopped）。

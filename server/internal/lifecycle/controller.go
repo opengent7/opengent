@@ -102,7 +102,16 @@ type Controller struct {
 	configMu   sync.Mutex
 	configByOp map[string]*configEntry
 	idle       IdleSweeper
+	egress     EgressSyncer
 }
+
+// EgressSyncer 把出站策略下发到节点（N2 / N3，由 service 层实现）。
+type EgressSyncer interface {
+	SyncEgress(ctx context.Context, now time.Time) error
+}
+
+// SetEgressSyncer 设置出站策略下发（应用组装时注入）。
+func (c *Controller) SetEgressSyncer(s EgressSyncer) { c.egress = s }
 
 type configEntry struct {
 	ready chan struct{}
@@ -335,7 +344,7 @@ func (c *Controller) setPhase(ctx context.Context, op sqlc.Operation, phase stri
 // schedule 选择节点（需求文档 §6.8.7：项目可用的机器；容量按占用计算资源的实例之和计算）。
 // 同一租户的调度串行进行，避免并发创建超出节点容量。
 func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if err := q.LockTenantInstances(ctx, inst.TenantID); err != nil {
 			return err
 		}
@@ -409,6 +418,12 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateProvisioning),
 		}); err != nil {
 			return err
+		}
+		// 实例放到节点后立即下发出站策略（不等周期任务），容器启动时 Node Agent 即可写入它的规则。
+		if c.egress != nil {
+			if err := c.queue.EnqueueEgressSync(ctx, tx); err != nil {
+				return err
+			}
 		}
 		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
 		return err
@@ -739,6 +754,11 @@ func (c *Controller) Activity(ctx context.Context, inst sqlc.AgentInstance) (run
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	return c.agent(inst).Activity(ctx)
+}
+
+// SendControl 向节点发送控制消息（出站策略等，经 Gateway 的 NodeControlService）。
+func (c *Controller) SendControl(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
+	return c.o.Nodes.Send(ctx, nodeID, msg)
 }
 
 // SetIdleSweeper 设置空闲休眠检查（应用组装时注入，避免 lifecycle 依赖 service）。

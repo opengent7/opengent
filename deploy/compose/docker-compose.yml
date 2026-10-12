@@ -123,10 +123,30 @@ services:
     profiles: ["node"]
     network_mode: host
     command: ["run", "--state-dir", "/var/lib/opengent-node", "--subnet-pool", "${OPENGENT_SUBNET_POOL:-10.213.0.0/16}"]
+    environment:
+      # 出站代理（需求文档 §8.6.7）：租户网络为内部网络，实例只能经本机的 og-egress 容器出站。
+      # 策略目录是与代理容器共用的命名卷（卷名见下方 volumes.egress）。
+      OPENGENT_NODE_EGRESS: ${OPENGENT_NODE_EGRESS:-proxy}
+      OPENGENT_NODE_EGRESS_IMAGE: opengent/egress:local
+      OPENGENT_NODE_EGRESS_DIR: /var/lib/opengent-egress
+      OPENGENT_NODE_EGRESS_VOLUME: ${OPENGENT_EGRESS_VOLUME:-opengent-egress}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - node:/var/lib/opengent-node
+      - egress:/var/lib/opengent-egress
     restart: unless-stopped
+
+  # 出站代理镜像：只用于构建 opengent/egress:local，由 Node Agent 创建并运行 og-egress 容器。
+  egress:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      target: egress
+      args: *build-args
+    image: opengent/egress:local
+    profiles: ["node"]
+    command: ["version"]
+    restart: "no"
 
 networks:
   default:
@@ -139,3 +159,6 @@ volumes:
   platform:
   registry:
   node:
+  # 出站策略卷：Node Agent 写入，og-egress 容器只读挂载，卷名固定以便 Node Agent 按名称挂载给代理。
+  egress:
+    name: ${OPENGENT_EGRESS_VOLUME:-opengent-egress}

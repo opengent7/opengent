@@ -47,6 +47,8 @@ const (
 	CodeInstanceWaking      Code = "INSTANCE_WAKING"
 	CodeInstanceStopped     Code = "INSTANCE_STOPPED"
 	CodeInstanceUnavailable Code = "INSTANCE_UNAVAILABLE"
+	// CodeEgressApprovalRequired 表示项目管理员添加的放行规则超出租户白名单，需要提交申请由租户管理员审批（需求文档 §8.6.7）。
+	CodeEgressApprovalRequired Code = "EGRESS_APPROVAL_REQUIRED"
 	// CodeInstanceWakeFailed 表示访问触发的唤醒没有成功（配额不足、项目已归档、节点离线、拉取镜像失败等，需求文档 §7.4）。
 	CodeInstanceWakeFailed Code = "INSTANCE_WAKE_FAILED"
 )
@@ -78,6 +80,7 @@ var statusByCode = map[Code]int{
 	CodeInstanceStopped:        http.StatusConflict,
 	CodeInstanceUnavailable:    http.StatusConflict,
 	CodeInstanceWakeFailed:     http.StatusConflict,
+	CodeEgressApprovalRequired: http.StatusForbidden,
 }
 
 // Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。

@@ -111,7 +111,7 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() {
-			_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool}, discard)
+			_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
 			close(done)
 		}()
 		runMu.Lock()
