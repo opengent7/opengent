@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+# 测试自行清理容器；关闭 testcontainers 的 Ryuk 清理容器，避免其在 CI 中启动超时（2026-10 出现过两次）。
+env:
+  TESTCONTAINERS_RYUK_DISABLED: "true"
 jobs:
   server:
     runs-on: ubuntu-latest
