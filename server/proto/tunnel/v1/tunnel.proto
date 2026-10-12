@@ -1,0 +1,205 @@
+// 节点隧道协议（需求文档 §7.5；设计见 docs/design/plan-api-and-data-model.md 第 3 节）。
+//
+// 连接方向始终是 Node Agent / Operator → Tunnel Hub（节点只需出站访问平台）：
+//   1. 首次接入：EnrollmentService.Register 用一次性注册令牌换取 mTLS 客户端证书（服务端 TLS，无客户端证书）。
+//   2. 之后：TunnelService 要求 mTLS，节点身份取自证书。Connect 是控制通道（双向流）；
+//      每条到实例端口的数据流（HTTP / WebSocket）是一条独立的 OpenData 流，由 HTTP/2 在同一连接上多路复用。
+syntax = "proto3";
+
+package tunnel.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/opengent7/opengent/server/proto/gen/tunnel/v1;tunnelv1";
+
+// EnrollmentService 由控制面提供。
+service EnrollmentService {
+  // Register 校验并消费注册令牌，为节点签发 mTLS 客户端证书。
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+}
+
+message RegisterRequest {
+  // 一次性注册令牌（安装命令中的 --token）。
+  string token = 1;
+  // 节点自行生成私钥后提交的 PKCS#10 证书签名请求（DER），私钥不离开节点。
+  bytes csr_der = 2;
+  NodeInfo node = 3;
+}
+
+message RegisterResponse {
+  string node_id = 1;
+  string target_id = 2;
+  bytes certificate_der = 3;
+  // 平台内部 CA 证书，节点用它校验 Tunnel Hub 的服务端证书。
+  bytes ca_certificate_der = 4;
+  google.protobuf.Timestamp expires_at = 5;
+}
+
+// TunnelService 由 Tunnel Hub 提供，要求 mTLS。
+service TunnelService {
+  // Connect 是控制通道。节点连上后先发 Hello，Hub 回 HelloAck。
+  rpc Connect(stream AgentMessage) returns (stream ControlMessage);
+  // OpenData 承载一条数据流。节点收到 OpenStream 后发起，首帧只带 stream_id。
+  rpc OpenData(stream DataFrame) returns (stream DataFrame);
+  // RenewCertificate 用当前有效证书换取新证书（证书 30 天有效，自动轮换）。
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse);
+}
+
+// NodeControlService 由承载 Tunnel Hub 的 Gateway 提供，供控制面向节点下发指令、访问实例端口（D-021）。
+// 要求 mTLS，客户端证书必须是平台内部组件证书（URI SAN opengent://platform/<name>）。
+service NodeControlService {
+  // SendControl 把控制消息转发给节点；节点不在本 Gateway 上时返回 UNAVAILABLE。
+  rpc SendControl(SendControlRequest) returns (SendControlResponse);
+  // Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
+  // 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
+  rpc Dial(stream DialFrame) returns (stream DataFrame);
+}
+
+message SendControlRequest {
+  string node_id = 1;
+  ControlMessage message = 2;
+}
+
+message SendControlResponse {}
+
+message DialTarget {
+  string node_id = 1;
+  string instance_id = 2;
+  uint32 port = 3;
+}
+
+message DialFrame {
+  oneof payload {
+    DialTarget target = 1;
+    DataFrame frame = 2;
+  }
+}
+
+// NodeInfo 是节点身份与能力（需求文档 §8.7"能力上报"）。
+message NodeInfo {
+  string hostname = 1;
+  string agent_version = 2;
+  string os = 3;
+  string arch = 4;
+  string kernel = 5;
+  // bare-metal / kvm-vm / container-vps（来自 systemd-detect-virt）。
+  string form_factor = 6;
+  bool kvm = 7;
+  // 可用的沙箱运行时，例如 runc、runsc。
+  repeated string sandbox_runtimes = 8;
+  string cgroup_version = 9;
+  Resources capacity = 10;
+}
+
+message Resources {
+  int64 cpu_millis = 1;
+  int64 memory_bytes = 2;
+  int64 disk_bytes = 3;
+}
+
+message AgentMessage {
+  oneof payload {
+    Hello hello = 1;
+    Heartbeat heartbeat = 2;
+    InstanceStatus status = 3;
+    OperationResult result = 4;
+    ReconcileReport reconcile = 5;
+  }
+}
+
+message Hello {
+  NodeInfo node = 1;
+}
+
+message Heartbeat {
+  Resources used = 1;
+  int32 running_instances = 2;
+}
+
+// InstanceStatus 是实例在节点上的实际状态。
+message InstanceStatus {
+  string instance_id = 1;
+  // 节点观测到的状态，例如 running、stopped、missing。
+  string state = 2;
+  string detail = 3;
+}
+
+message OperationResult {
+  string operation_id = 1;
+  bool ok = 2;
+  string error_code = 3;
+  string message = 4;
+}
+
+// ReconcileReport 是节点启动或重连后上报的全量实例状态（以容器标签为准）。
+message ReconcileReport {
+  repeated InstanceStatus instances = 1;
+}
+
+message ControlMessage {
+  oneof payload {
+    HelloAck hello_ack = 1;
+    EnsureInstance ensure = 2;
+    StopInstance stop = 3;
+    DeleteInstance delete = 4;
+    OpenStream open_stream = 5;
+  }
+}
+
+message HelloAck {
+  string node_id = 1;
+  int32 heartbeat_interval_seconds = 2;
+}
+
+// EnsureInstance 声明实例的期望状态；节点据此幂等地创建或更新资源（B3 扩展规格字段）。
+message EnsureInstance {
+  string operation_id = 1;
+  string instance_id = 2;
+  // 固定 digest 的 Runtime 镜像引用。
+  string image = 3;
+  Resources limits = 4;
+  // 容器运行时：runc（standard）、runsc（gvisor），空表示节点默认。
+  string sandbox_runtime = 5;
+  // 实例所属租户，决定接入的租户网络（Docker：og-{tenant}）。
+  string tenant_id = 6;
+  // 传给实例的非敏感环境变量；密钥由 Runtime Agent 启动后经隧道拉取，不经此下发。
+  map<string, string> env = 7;
+}
+
+message StopInstance {
+  string operation_id = 1;
+  string instance_id = 2;
+  // 优雅停止的等待秒数，超时后强制停止；0 表示节点默认（30 秒）。
+  int32 grace_seconds = 3;
+}
+
+message DeleteInstance {
+  string operation_id = 1;
+  string instance_id = 2;
+  bool keep_volume = 3;
+}
+
+// OpenStream 让节点打开到实例端口的数据流，并以 OpenData 回连。
+message OpenStream {
+  string stream_id = 1;
+  string instance_id = 2;
+  uint32 port = 3;
+}
+
+message DataFrame {
+  string stream_id = 1;
+  bytes data = 2;
+  // 发送方不再写入（半关闭）。
+  bool fin = 3;
+  // 节点无法打开目标连接时的原因；非空表示数据流失败。
+  string error = 4;
+}
+
+message RenewCertificateRequest {
+  bytes csr_der = 1;
+}
+
+message RenewCertificateResponse {
+  bytes certificate_der = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}

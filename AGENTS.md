@@ -16,9 +16,10 @@ OpenGent 是一个多租户的远程 Coding Agent 控制平台。层级为**平�
 | Node Agent | `server/cmd/node` | Go（Docker SDK、systemd） |
 | K8s / K3s Operator | `server/cmd/operator` | Go（controller-runtime） |
 | Runtime Agent | `server/cmd/runtime-agent` | Go |
+| 实例 init 进程 `og-init` | `server/cmd/og-init` | Go（容器内 PID 1 之后的极小 root 进程：启动进程、代签配对凭据，需求文档 §7.3） |
 | 出站代理 | `server/cmd/egress` | Go（DNS 过滤 + SNI / Host 匹配，需求文档 §8.6.7） |
 | Admin Web | `admin-web/` | 与 T3 Code 相同的前端技术栈（见 §4） |
-| 用户客户端 + 实例 Runtime | `t3code/`（submodule，T3 Code Fork） | 沿用上游：Effect 4 / React 19 / Electron / Node.js |
+| 用户客户端 + 实例 Runtime | `t3code/`（submodule，T3 Code 私有镜像） | 沿用上游：Effect 4 / React 19 / Electron / Node.js |
 | 对外 SDK | `sdk/{go,python,typescript}` | 从 `openapi.yaml` 生成 + 手写封装（见 §7） |
 
 ---
@@ -37,7 +38,8 @@ opengent/
 │   │   ├── gateway/            # Gateway + Tunnel Hub
 │   │   ├── node/               # Node Agent（Docker / SSH 主机）
 │   │   ├── operator/           # K8s / K3s Operator
-│   │   ├── runtime-agent/      # 实例内伴随进程
+│   │   ├── runtime-agent/      # 实例内伴随进程（mTLS 转发端口、密钥落地、Skill / MCP 同步）
+│   │   ├── og-init/            # 实例内 init：以对应用户启动进程，代签配对凭据
 │   │   └── egress/             # 出站代理 opengent-egress
 │   ├── api/openapi.yaml        # 对外 REST 契约（单一事实来源）
 │   ├── proto/                  # gRPC / 隧道协议（buf）
@@ -65,7 +67,7 @@ opengent/
 │   ├── python/                 # PyPI 包 opengent
 │   ├── typescript/             # npm 包 @opengent/sdk，Admin Web 通过 workspace 依赖使用
 │   └── testdata/               # 三种 SDK 共用的契约测试用例与夹具
-├── t3code/                     # T3 Code Fork（git submodule，在其仓库内修改，见 §6）
+├── t3code/                     # T3 Code 私有镜像（git submodule，在其仓库内修改，见 §6）
 ├── runtime/                    # 实例基础镜像 Dockerfile、Runtime tarball 打包（SSH 目标用）
 ├── packages/                   # Agent Package 构建脚本（claude-code、codex、opencode、cursor）
 ├── deploy/
@@ -163,14 +165,15 @@ PostgreSQL 是**唯一必需**的有状态依赖；Redis 和 MQ 都通过接口�
 - 项目授权：涉及项目资源的操作（创建实例、读取项目级密钥、选择机器、提交出站申请等）必须校验调用者是该项目成员 / 项目管理员，或者是租户管理员 / 超级管理员；校验封装在 `authz`，不要在 handler 里手写。
 - 机器可见范围：项目可用的机器 = 本租户 `visibility=tenant` 的机器 + 通过 `target_project_assignments` 指定给该项目的机器。调度器和机器列表接口都调用同一个查询函数。
 - sqlc 查询凡涉及租户表，`WHERE` 必须带 `tenant_id = $1`。code review 中缺少该条件视为阻塞问题。
-- 纵深防御：租户表开启 PostgreSQL **Row Level Security**，策略基于 `current_setting('app.tenant_id')`；事务开始时 `SET LOCAL app.tenant_id = …`。超级管理员的跨租户操作走单独的、显式审计的 `store.WithPlatformScope`。
+- 纵深防御：租户表开启 PostgreSQL **Row Level Security**（`FORCE`），策略读取事务级设置 `app.tenant_id`、`app.user_id`、`app.platform_scope`；一律通过 `store.WithScope` / `WithTenant` / `WithPlatformScope` 设置，未设置作用域时读不到任何租户数据。超级管理员的跨租户操作走显式审计的 `store.WithPlatformScope`。
+- **超级用户会绕过 RLS**：应用连接后切换到无登录权限的角色 `opengent_app`（配置项 `database.app_role`，由迁移创建）再查询；迁移以表所有者身份单独连接执行。因此启动顺序是先迁移、再打开连接池。新增租户表时必须同时写 RLS 策略，并在集成测试中验证跨租户读写被拒绝。
 - 成员私有（需求文档 §3.2 关键约束）：实例访问除了要在同一租户内，还要校验 `owner_id`；管理员默认**不能**进入他人实例（Break-glass 除外）。
 - 策略按 `平台默认 < 租户 < 项目 < 执行目标 < 实例规格 < 实例` 的层级合并（§5.3.6）；配额是租户、项目、成员三级同时校验（§6.6）；密钥分租户、项目、成员三个作用域（§6.5）。合并逻辑集中在 `domain`，并且要有单元测试。
 
 ### 3.6 安全红线
 
 - 密钥：信封加密存储（`internal/secret`），API **只写不读**，只返回 `last4`；日志、错误、审计参数里不得出现明文。
-- 平台不保存会话正文、提示词、Workspace 文件（§4.2、§13.2）；Runtime 系统日志也不能包含这些内容。
+- 平台不保存会话正文、提示词、Workspace 文件的**明文**，也不解析其内容（需求文档 §4.2、§13.2）。唯一例外是快照：只以实例级数据密钥信封加密的密文形式存放在对象存储，加解密在实例侧完成，控制面只保存被封装的数据密钥、不解包快照（需求文档 §5.3.7，D-017）。控制面数据库、Runtime 系统日志、审计参数、队列参数中都不能出现这些内容。
 - Gateway 转发到实例前必须剥离 `X-OpenGent-Authorization`、`og_ticket`、`og_gw`（§7.6）；平台 Cookie 使用 `__Host-` 前缀，`og_gw` 为 host-only 并绑定实例（§7.7）。
 - 出站：云元数据地址（`169.254.169.254` 等）在任何规则下都不能放行；私有地址段默认拒绝（§8.6.7）。
 - Skill / MCP 写入实例时，MCP 所需的密钥只以环境变量引用的形式出现在配置文件中，明文只存在于 tmpfs；托管条目带来源标记且只读（§9.8）。
@@ -184,7 +187,7 @@ PostgreSQL 是**唯一必需**的有状态依赖；Redis 和 MQ 都通过接口�
 
 **格式与命名**
 
-- 格式化：gofumpt + goimports；import 分三组：标准库 / 第三方 / 本仓库。
+- 格式化：gofumpt + goimports；import 分三组：标准库 / 第三方 / 本仓库（`github.com/opengent7/opengent/...`）。服务端模块路径为 `github.com/opengent7/opengent/server`。
 - 包名单数、小写、短词（`project`、`quota`），不用 `util`、`common`、`helpers`；文件名 `snake_case.go`。
 - 缩写保持全大写：`ID`、`URL`、`HTTP`、`API`（`InstanceID`，不写 `InstanceId`）。
 - 构造函数 `NewXxx`；接口按行为命名（`Scheduler`、`InstanceRepo`），不加 `I` 前缀。
@@ -235,7 +238,7 @@ PostgreSQL 是**唯一必需**的有状态依赖；Redis 和 MQ 都通过接口�
 
 ## 4. 前端约定（Admin Web，与 T3 Code 同栈）
 
-Admin Web 与用户客户端（T3 Code Fork）保持**同一套技术栈与设计令牌**，方便共享组件，视觉上也统一。上游基准：`pingdotgg/t3code` 的 `apps/web`。
+Admin Web 与用户客户端（T3 Code 私有镜像）保持**同一套技术栈与设计令牌**，方便共享组件，视觉上也统一。上游基准：`pingdotgg/t3code` 的 `apps/web`。
 
 ### 4.1 技术栈（已定）
 
@@ -355,9 +358,9 @@ admin-web/
 
 ---
 
-## 6. T3 Code Fork（`t3code/`）
+## 6. T3 Code 私有镜像（`t3code/`）
 
-- 这是独立仓库，以 submodule 方式引入，并锁定上游发布标签；**遵循上游自身的 AGENTS.md / 工具链**（Effect 4、`vp`、pnpm）。修改在 t3code 仓库内提交，主仓库只更新 submodule 指针。
+- 这是独立的私有仓库 `opengent7/t3code`（上游镜像加 OpenGent 改动，不是 GitHub Fork），以 submodule 方式引入，并锁定上游提交；同步上游用 `scripts/sync-t3code-upstream.sh`，流程见 `docs/runtime/ops-t3code-sync.md`；**遵循上游自身的 AGENTS.md / 工具链**（Effect 4、`vp`、pnpm）。修改在 t3code 仓库内提交，主仓库只更新 submodule 指针。
 - OpenGent 的改动优先放在新增包 `packages/opengent-*` 和需求文档 §11.7 列出的扩展点；不要零散修改上游业务组件。构建期开关 `OPENGENT_REMOTE=1` 控制是否编入平台模式，关闭时行为等同上游，用于对比回归。
 - **双模式**（需求文档 §11.4.6、§11.10）：本地模式保持上游行为，不得引入对平台的依赖；平台模式代码只放在 OpenGent 新增包与扩展点中；两种模式的数据按模式分区，系统设置共享。
 - 客户端 ↔ Runtime 之间的 RPC 协议保持不变；平台的能力只通过 Gateway、OpenGent 线路和环境描述符的 `opengent` 能力字段接入。
@@ -373,7 +376,7 @@ admin-web/
 
 | 语言 | 目录 | 生成工具 | 包名 | 工具链 |
 | --- | --- | --- | --- | --- |
-| Go | `sdk/go`（独立 module） | `oapi-codegen`（client 模式） | `<module 路径>/sdk/go` | gofumpt、golangci-lint、`go test` |
+| Go | `sdk/go`（独立 module） | `oapi-codegen`（client 模式） | `github.com/opengent7/opengent/sdk/go` | gofumpt、golangci-lint、`go test` |
 | Python | `sdk/python` | `openapi-python-client`（基于 httpx，同步 + 异步） | PyPI `opengent` | uv、ruff、pyright、pytest |
 | TypeScript | `sdk/typescript` | `openapi-typescript` + `openapi-fetch` | npm `@opengent/sdk` | Vite+ 库模式（输出 ESM、CJS 与类型声明）、`vp test` |
 

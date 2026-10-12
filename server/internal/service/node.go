@@ -1,0 +1,255 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+// NodeService 处理节点注册与隧道事件（M1a 任务 B2）：
+//   - 作为 tunnel.TokenRedeemer：校验并消费注册令牌，登记节点；
+//   - 作为 tunnel.NodeHandler：节点连上隧道时更新能力，心跳时更新用量与最后心跳时间。
+//
+// 隧道连接只携带节点 ID，尚无租户作用域，因此在平台作用域内读写节点，写入范围只限于该节点自身的记录。
+type NodeService struct {
+	store  Store
+	audit  *audit.Recorder
+	clock  clock.Clock
+	logger *slog.Logger
+}
+
+// NewNodeService 创建 NodeService。
+func NewNodeService(s Store, rec *audit.Recorder, c clock.Clock, logger *slog.Logger) *NodeService {
+	return &NodeService{store: s, audit: rec, clock: c, logger: logger}
+}
+
+var (
+	_ tunnel.TokenRedeemer = (*NodeService)(nil)
+	_ tunnel.NodeHandler   = (*NodeService)(nil)
+)
+
+// Redeem 校验并消费一次性注册令牌，登记新节点（需求文档 §8.4.1）。令牌不存在、过期或已使用时返回 ErrInvalidToken。
+func (s *NodeService) Redeem(ctx context.Context, token string, node *tunnelv1.NodeInfo) (string, string, error) {
+	if !strings.HasPrefix(token, NodeTokenPrefix) || len(token) > 256 {
+		return "", "", tunnel.ErrInvalidToken
+	}
+	nodeID := ids.New(ids.Node)
+	var targetID string
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		rt, err := q.GetRegistrationTokenByHash(ctx, auth.HashToken(token))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tunnel.ErrInvalidToken
+		}
+		if err != nil {
+			return err
+		}
+		if rt.UsedAt.Valid || !rt.ExpiresAt.Time.After(s.clock.Now()) {
+			return tunnel.ErrInvalidToken
+		}
+		if err := q.CreateTargetNode(ctx, sqlc.CreateTargetNodeParams{
+			ID: nodeID, TenantID: rt.TenantID, TargetID: rt.TargetID,
+			Hostname: truncate(node.GetHostname(), 255), AgentVersion: truncate(node.GetAgentVersion(), 64), Arch: truncate(node.GetArch(), 32),
+		}); err != nil {
+			return err
+		}
+		if err := q.MarkRegistrationTokenUsed(ctx, sqlc.MarkRegistrationTokenUsedParams{ID: rt.ID, UsedAt: ts(s.clock.Now()), NodeID: text(nodeID)}); err != nil {
+			return err
+		}
+		targetID = rt.TargetID
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID: rt.TenantID, ActorType: audit.ActorSystem, ActorID: "node-enrollment",
+			Action: "registerNode", ResourceType: "node", ResourceID: nodeID,
+			Params: map[string]any{"target_id": rt.TargetID, "token_id": rt.ID, "hostname": node.GetHostname()},
+		})
+	})
+	if err != nil {
+		if errors.Is(err, tunnel.ErrInvalidToken) {
+			return "", "", err
+		}
+		return "", "", fmt.Errorf("redeem registration token: %w", err)
+	}
+	return nodeID, targetID, nil
+}
+
+// NodeConnected 在节点连上隧道时调用：节点必须仍然存在（被移除的节点即使证书有效也被拒绝），
+// 并记录 Hello 中上报的能力（需求文档 §8.7"能力上报"）。
+func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello *tunnelv1.Hello) error {
+	n := hello.GetNode()
+	capacity, err := json.Marshal(resources(n.GetCapacity()))
+	if err != nil {
+		return err
+	}
+	runtimes, err := normalizeRuntimes(n.GetSandboxRuntimes())
+	if err != nil {
+		return err
+	}
+	// 单条 UPDATE 同时完成"节点仍存在"的检查与写入：与删除并发时不会把已删除的节点标记为在线。
+	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		n, err := q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
+			ID: nodeID, Hostname: truncate(n.GetHostname(), 255), AgentVersion: truncate(n.GetAgentVersion(), 64),
+			Os: truncate(n.GetOs(), 64), Arch: truncate(n.GetArch(), 32), Kernel: truncate(n.GetKernel(), 128),
+			FormFactor: truncate(n.GetFormFactor(), 32), Kvm: n.GetKvm(), SandboxRuntimes: runtimes,
+			CgroupVersion: truncate(n.GetCgroupVersion(), 16), Capacity: capacity, ConnectedAt: ts(s.clock.Now()),
+		})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("node %s: %w", nodeID, tunnel.ErrNodeRemoved)
+		}
+		return nil
+	})
+}
+
+// NodeMessage 处理心跳、实例实际状态、指令结果与全量对账（B5）。
+// 心跳更新不到节点（已被移除）时返回 ErrNodeRemoved，Hub 随即断开该节点的在线会话。
+// 节点只能影响放置在它自己身上的实例与操作（查询按节点 ID 限定）。
+func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) error {
+	switch m := msg.GetPayload().(type) {
+	case *tunnelv1.AgentMessage_Heartbeat:
+		return s.heartbeat(ctx, nodeID, m.Heartbeat)
+	case *tunnelv1.AgentMessage_Result:
+		return s.result(ctx, nodeID, m.Result)
+	case *tunnelv1.AgentMessage_Status:
+		return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			return recordActual(ctx, q, nodeID, m.Status)
+		})
+	case *tunnelv1.AgentMessage_Reconcile:
+		return s.reconcile(ctx, nodeID, m.Reconcile)
+	}
+	return nil
+}
+
+func (s *NodeService) heartbeat(ctx context.Context, nodeID string, hb *tunnelv1.Heartbeat) error {
+	used, err := json.Marshal(resources(hb.GetUsed()))
+	if err != nil {
+		return err
+	}
+	var rows int64
+	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		rows, err = q.UpdateNodeHeartbeat(ctx, sqlc.UpdateNodeHeartbeatParams{
+			ID: nodeID, Used: used, RunningInstances: hb.GetRunningInstances(), LastHeartbeatAt: ts(s.clock.Now()),
+		})
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("record heartbeat of %s: %w", nodeID, err)
+	}
+	if rows == 0 {
+		return tunnel.ErrNodeRemoved
+	}
+	return nil
+}
+
+// result 记录指令结果。operation_id 的格式为 "<操作 ID>.<发送次数>"（lifecycle 控制器），过期的结果被忽略。
+func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.OperationResult) error {
+	opID, attemptText, ok := strings.Cut(r.GetOperationId(), ".")
+	attempt, err := strconv.ParseInt(attemptText, 10, 32)
+	if !ok || err != nil || !ids.Valid(ids.Operation, opID) {
+		return nil
+	}
+	result, detail := "ok", ""
+	if !r.GetOk() {
+		result, detail = "error", truncate(strings.TrimSpace(r.GetErrorCode()+": "+r.GetMessage()), 500)
+	}
+	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		_, err := q.RecordOperationNodeResult(ctx, sqlc.RecordOperationNodeResultParams{
+			ID: opID, Attempts: int32(attempt), NodeID: text(nodeID), NodeResult: result, NodeError: detail, //nolint:gosec // ParseInt 限定 32 位
+		})
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("record result of %s from %s: %w", opID, nodeID, err)
+	}
+	return nil
+}
+
+func recordActual(ctx context.Context, q *sqlc.Queries, nodeID string, st *tunnelv1.InstanceStatus) error {
+	if !ids.Valid(ids.Instance, st.GetInstanceId()) {
+		return nil
+	}
+	_, err := q.RecordInstanceActualState(ctx, sqlc.RecordInstanceActualStateParams{
+		ID: st.GetInstanceId(), NodeID: text(nodeID),
+		ActualState: truncate(st.GetState(), 32), ActualDetail: truncate(st.GetDetail(), 255),
+	})
+	return err
+}
+
+// reconcile 处理全量对账：更新报告中实例的实际状态，节点上没有的实例标记为 missing。
+func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.ReconcileReport) error {
+	reported := make([]string, 0, len(r.GetInstances()))
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		for _, st := range r.GetInstances() {
+			if err := recordActual(ctx, q, nodeID, st); err != nil {
+				return err
+			}
+			reported = append(reported, st.GetInstanceId())
+		}
+		return q.MarkUnreportedInstancesMissing(ctx, sqlc.MarkUnreportedInstancesMissingParams{NodeID: text(nodeID), ReportedIds: reported})
+	})
+	if err != nil {
+		return fmt.Errorf("reconcile %s: %w", nodeID, err)
+	}
+	return nil
+}
+
+// NodeDisconnected 记录断开；节点状态按心跳时间计算，宽限期内仍为 Ready（需求文档 §7.5）。
+func (s *NodeService) NodeDisconnected(ctx context.Context, nodeID string) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		return q.MarkNodeDisconnected(ctx, nodeID)
+	}); err != nil {
+		s.logger.Warn("record node disconnect", "node_id", nodeID, "error", err)
+	}
+}
+
+type resourceJSON struct {
+	CPUMillis   int64 `json:"cpu_millis"`
+	MemoryBytes int64 `json:"memory_bytes"`
+	DiskBytes   int64 `json:"disk_bytes"`
+}
+
+func resources(r *tunnelv1.Resources) resourceJSON {
+	return resourceJSON{CPUMillis: r.GetCpuMillis(), MemoryBytes: r.GetMemoryBytes(), DiskBytes: r.GetDiskBytes()}
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		return s[:n]
+	}
+	return s
+}
+
+const maxSandboxRuntimes = 64
+
+func normalizeRuntimes(in []string) ([]string, error) {
+	if len(in) > maxSandboxRuntimes {
+		return nil, fmt.Errorf("node reports too many sandbox runtimes: %d (maximum %d)", len(in), maxSandboxRuntimes)
+	}
+	out := make([]string, len(in))
+	for i, runtime := range in {
+		out[i] = truncate(runtime, 64)
+	}
+	return out, nil
+}

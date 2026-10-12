@@ -1,0 +1,158 @@
+# 技术决策日志
+
+> 状态：有效
+> 最后核对：2026-10-11（基线提交 f40a16d）
+> 关联代码：server/、AGENTS.md
+
+所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-023 实例访问的两层鉴权：票据入库、og_gw 由 Gateway 签名；M1a 允许来自实例自身来源的 Cookie 写请求（2026-10-11，有效）
+
+- 背景：C3 实现 PRD §7.3 / §7.7 的平台层凭据：`X-OpenGent-Authorization`、`og_ticket`（60 秒一次性）、`og_gw`（host-only、绑定实例），以及"只有 Cookie 时状态变更请求被拒绝"。M1a 已确认使用**未改造**的 T3 Web（由实例自身提供页面），它兑换配对凭据与调用 RPC 都是同源 POST，无法附加平台请求头。
+- 决策：
+  1. 一次性票据由控制面签发并存入 `gateway_tickets`（只存哈希，绑定实例与签发时的登录会话），Gateway 用一条 `UPDATE … WHERE used_at IS NULL AND expires_at > now() RETURNING` 原子兑换；票据只用于 WebSocket 升级与 `/_og/session`。
+  2. `og_gw` 由 Gateway 签发与校验：内容为实例、用户、登录会话与过期时间，用从平台签名密钥派生的 HMAC 密钥签名（多副本共用）；每次使用都校验登录会话未吊销、用户未停用、仍是所有者与项目成员；剩余不足一半时续期。
+  3. 只有 Cookie 的状态变更请求：M1a 只接受 `Origin` 与实例自身地址完全一致（且 `Sec-Fetch-Site` 为 same-origin 或缺省）的请求，其他来源一律拒绝，包括其他实例与平台域名。这保留了该规则要防的跨实例 CSRF；用户于 2026-10-11 确认。客户端在 M3 改造为平台模式后（请求带平台头），恢复为 PRD 的严格规则。
+  4. `:connect` 与票据只对实例所有者签发：管理员能看到实例但不是所有者时返回 403，看不到时 404（Break-glass 为 P1）。配对凭据只出现在响应中，审计只记录配对 ID。
+- 放弃：严格规则 + 脚本客户端验收（M1a 无法用 T3 Web 对话）；票据也由 Gateway 自行签名（无法保证"只能使用一次"）。
+- 影响：plan-m1a 的完成标准"通过 T3 Web 对话"按本条在 M1a 可行；M3 的客户端改造需要同时收紧该例外。
+
+## D-022 模型供应商：租户级每种类型一条，控制面下发与 Agent 无关的条目，Runtime Agent 适配层生成各 Agent 的配置（2026-10-11，有效）
+
+- 背景：B6 要让实例中的 Claude Code 与 Codex 使用租户配置的模型供应商，并让 T3 的模型选择器只列出供应商提供的模型（PRD §6.5、R7）。各 Agent 的配置方式不同：Claude Code 读 `ANTHROPIC_*` 环境变量，Codex 读 `~/.codex/config.toml` 中的 provider 定义与 `env_key`，T3 读 `settings.json` 的 `providerInstances.<driver>.config.customModels`。
+- 决策：
+  1. `model_providers` 为租户级，每种类型（`anthropic` 供 Claude Code、`openai` 供 Codex）最多一条，对租户内全部项目可用；API Key 用 D-018 的信封加密，用途绑定租户与供应商 ID，接口只返回末 4 位。按项目限定与三作用域密钥在 M1b。
+  2. 控制器在配置阶段向 Runtime Agent 下发与 Agent 无关的 `model_providers`（类型、Base URL、明文 Key、模型列表），同一操作的重试复用同一份配置，每次实际下发写一条 `useModelProviderKeys` 审计。
+  3. Runtime Agent 的适配层（`internal/runtimeagent/adapter/<agent>`，AGENTS.md §3.2）生成环境变量与配置文件：密钥只进入 T3 进程环境，写入家目录的文件只引用环境变量名；`settings.json` 只合并平台托管的 `providerInstances` 字段，保留 T3 的其他设置；删除或替换供应商后，旧的托管配置会被清理。
+  4. 修改供应商对运行中的实例在下次启动时生效（PRD §6.5：P0 要求重启）。
+- 放弃：控制面直接生成各 Agent 的配置文件（Agent 格式差异会进入控制面）；把 Key 写入 `config.toml` 或 `settings.json`（违反"密钥不写入持久卷"）。
+- 影响：平台模式下隐藏 T3 内置的官方模型属于私有镜像改造（C 系列，M3）；当前模型选择器同时显示官方模型与供应商模型。
+
+## D-021 实例生命周期：operations 记录 + River 任务轮询推进；控制面经 Gateway 的 NodeControlService 访问节点（2026-10-11，有效）
+
+- 背景：B5 需要把 API 的生命周期请求异步执行（PRD §6.4），并向节点下发指令、访问实例内 Runtime Agent。Tunnel Hub 在 Gateway 中（D-019），控制面不直接持有节点连接；节点的执行结果经 Hub 到达 Gateway 进程中的 NodeService。
+- 决策：
+  1. API 在一个事务中校验状态矩阵（`domain.CheckAction`）与三级配额、改变实例状态、写入 `operations`，并用 River 的 `InsertTx` 在同一事务中放入任务（River 是 AGENTS.md §3.4 选定的队列，B5 首次接入）。部分唯一索引保证同一实例只有一个进行中的操作。
+  2. 控制器（River worker）按阶段推进操作：调度 → 下发 EnsureInstance → 下发配置（PUT /v1/config）→ 等待就绪；停止、删除、清除同理。下发给节点的 `operation_id` 编入发送次数（`op_x.N`），NodeService 只把当前这一次的结果写回 `operations`，控制器以 `JobSnooze` 轮询（默认 1 秒），不需要 Gateway 回调控制面。每个阶段幂等，失败按次数重发，超过 3 次置 Failed 并记录原因码；清除不会失败，节点恢复后继续。
+  3. Gateway 新增 NodeControlService（`SendControl`、`Dial`，mTLS，只接受平台组件证书 `opengent://platform/*`，节点证书即使由同一 CA 签发也被拒绝），控制面以 `tunnel.control_addr` 访问；`Dial` 复用数据流适配器，控制面经它访问实例内 Runtime Agent 的 7444 端口。同进程时 `tunnel.Hub` 直接满足同一接口（`tunnel.NodeControl`）。
+  4. 停用租户、归档项目、移出项目成员、停用成员时，在同一事务中把相关实例的期望状态置为 stopped 并开始停止；过渡中的实例在当前操作完成后由控制器补做停止。
+  5. 状态图补充两条边：`provisioning → failed`（拉镜像、建卷失败）与 `stopping → failed`（节点失联导致停止失败），PRD §5.2 未画出它们的去向。M1a 使用平台内置实例规格（small-1c2g、standard-2c4g、large-4c8g），租户自定义规格在 M1b。
+- 放弃：Gateway 在收到节点结果后回调控制面或直接写 River 任务（多一条内部通道或让 Gateway 依赖队列，轮询的延迟在可接受范围内）；控制面也承载一个 Hub 直连节点（与 D-019 相悖）。
+- 影响：多 Gateway 副本时控制面需要按 `node_id → gateway` 选择 NodeControlService 地址（PRD §7.5 的 Redis 映射，M2）；当前单 Gateway 只配置一个地址。休眠、唤醒、重启、升级、快照、重建在后续阶段沿用同一控制器。
+
+## D-020 实例内控制采用"平台推送"：Runtime Agent 开放 mTLS 控制端口，og-init 以目标用户身份完成特权之外的操作（2026-10-11，有效）
+
+- 背景：B4 需要下发配置与模型 Key、代签配对凭据、上报就绪。接口初稿（plan-api-and-data-model 第 3 节）是 Runtime Agent 经节点隧道主动拉取（GetDesiredConfig / FetchSecrets / ReportReady），这要求实例具备到控制面的出站通道与实例身份证书。D-011 已确定实例只有入站（经 Runtime Agent）。
+- 决策：
+  1. Runtime Agent 监听两个 mTLS 端口：7443 转发到 T3（回环 3773），7444 为控制 API（`PUT /v1/config`、`POST /v1/pairing`、`POST /v1/sessions:revoke`、`GET /v1/status`）。只接受平台 CA 签发的客户端证书；配置、签发、吊销只允许平台组件证书（URI `opengent://platform/*`，`pki.IssuePlatformClient`），节点证书只能查询状态。控制面经 Tunnel Hub 的 OpenStream 访问这些端口，就绪状态由控制面查询 `/v1/status` 获得。
+  2. og-init 只有 CAP_SETUID / CAP_SETGID，没有 CAP_DAC_OVERRIDE / CAP_CHOWN / CAP_KILL：家目录写入、T3 CLI 调用、向子进程发信号都以 og-init 重新执行自身（`write-files` / `signal`）并切换到目标用户完成；init.sock 对所有人可连接，授权依据是 SO_PEERCRED 给出的对端 uid（只允许 og-runtime）。密钥只经套接字进入 og-init 内存与 T3 进程环境，不落盘、不进入进程参数与日志；T3 启动时打印的凭据行由 og-init 过滤（私有镜像去掉该输出之前）。
+  3. M1a 中 Runtime Agent 的服务端证书由进程启动时自签生成，客户端不校验它：安全边界是 Runtime Agent 对客户端证书的校验与租户网络隔离（icc=false）。由平台签发实例证书在后续阶段提供。
+- 放弃：Runtime Agent 主动拉取（需要实例出站通道、节点侧代理与实例证书，M1a 收益不大）；给 og-init 加 CAP_KILL / CAP_DAC_OVERRIDE（扩大 root 在容器内的能力，与加固基线相悖）。
+- 影响：plan-api-and-data-model 第 3 节的 Runtime Agent 接口按本条改为推送模型（B5 / B6 接入时同步修订）；Docker 节点新增 `--subnet-pool`，为租户网络分配固定地址池中的 /24，避免 Docker 默认地址池与宿主机所在网段冲突。
+
+## D-019 Tunnel Hub 由 Gateway 承载，节点事件经共享的 NodeService 写库（2026-10-11，有效）
+
+- 背景：B1 交付了隧道库，承载位置留待后续任务；B2 需要把节点心跳与能力写入数据库。
+- 决策：按 PRD §7.5（多 Gateway 副本、Redis 记录 `node_id → gateway_pod`）与计划 C1，Tunnel Hub 运行在 Gateway 进程中；控制面只提供注册服务（用注册令牌换节点证书）。节点事件的处理逻辑实现为 `service.NodeService`（`tunnel.NodeHandler`），Gateway 以应用角色连接 PostgreSQL 并复用它，不另设一层控制面回调。两者共用平台内部 CA 文件：控制面签发首张证书，Hub 负责轮换。节点状态不存储，按最后心跳时间计算（宽限 2 分钟），因此不需要后台扫描任务。
+- 放弃：Hub 放在控制面（与多副本 Gateway 的设计相悖，数据流会多绕一跳）；Gateway 经 HTTP 回调控制面上报节点事件（多一个内部接口，收益不大）。
+- 影响：Gateway 需要数据库连接与 CA 私钥；控制面向节点下发指令（B5）、移除节点时断开在线会话，需要控制面到 Gateway 的内部通道，在 C1 / B5 中实现。
+
+## D-018 密钥信封加密：每个密钥独立的数据密钥，主密钥来自配置（2026-10-11，有效）
+
+- 背景：A6 首次需要保存密钥（租户 SSO 的 Client Secret）；AGENTS.md §3.6 要求信封加密、只写不读。完整的密钥管理（三作用域、实例拉取）在 M1b。
+- 决策：`internal/secret` 为每个密钥生成 AES-256-GCM 数据密钥，数据密钥再用主密钥（`secrets.master_key`，32 字节）以 AES-256-GCM 包装，与密文一起存放；加解密都以用途（如 `tenant_sso:<租户 ID>`）作附加认证数据，密文不能挪到别的记录上使用。API 只返回末 4 位；未配置主密钥时，保存密钥的接口返回 `UNAVAILABLE`。
+- 放弃：直接用主密钥加密每个密钥（轮换主密钥需要重新加密全部数据）；在 M1a 接入外部 KMS（私有化部署不一定具备，后续可把主密钥换成 KMS 包装）。
+- 影响：主密钥丢失后已保存的密钥无法解密，部署文档需强调备份；轮换主密钥时只需重新包装数据密钥（工具在 M1b 提供）。
+
+## D-017 平台可以保存快照密文，但不保存明文、不解析内容（2026-10-11，有效）
+
+- 背景：PRD §5.3.7 要求 P0 快照把 `/home/agent`、`/workspace`（含线程事件日志、Agent CLI 会话记录）存入平台对象存储，用于重建与恢复；而 AGENTS.md §3.6 原红线是"平台不保存会话正文、Workspace 文件"，二者冲突。
+- 决策：保留 P0 快照能力，红线改为"平台不保存明文、不解析内容"。快照在实例侧（Runtime Agent / Node Agent）打包并用实例级数据密钥信封加密，上传的只有密文；控制面只保存被封装的数据密钥，恢复时把解封后的数据密钥下发给目标实例，由实例侧解密。控制面进程、数据库、日志、审计与队列中都不出现快照明文；对象存储按租户隔离前缀。
+- 放弃：（1）快照只存实例侧或租户自有存储——节点故障、更换执行目标时无法恢复，P0 的重建能力要降级；租户自带 S3 仍保留为 P2。（2）平台侧解密后再处理（如去重、扫描）——会让控制面接触明文。
+- 影响：平台理论上可以通过解封数据密钥并下载快照还原明文，因此数据密钥的解封必须写审计，且只发生在恢复流程中；快照内可能含有 `/home/agent` 下的持久凭据（如 `gh auth login`），打包前的凭据扫描与剔除在快照阶段设计。PRD 4.2、5.3.7、13.2 与 AGENTS.md §3.6 已同步。
+
+## D-016 邀请邮件在事务提交后同步发送；后端文案用 go-i18n（2026-10-11，有效）
+
+- 背景：A8 需要发送邀请邮件，邮件中含一次性邀请令牌；River 原计划在 B5 首次需要异步任务时接入。
+- 决策：邮件在业务事务提交后、请求返回前同步经 SMTP 发送（超时 15 秒），失败不回滚邀请，响应中以 `email_sent` 告知，管理员可重新邀请。令牌只出现在内存与邮件中，不写入任何队列表；邀请链接把令牌放在 URL 片段（`#token=`）里，不进入服务器访问日志与 Referer。后端文案（错误 message、邮件、站内通知）用 `nicksnyder/go-i18n/v2`，按 AGENTS.md §5 放在 `internal/i18n/locales/*.toml`。
+- 放弃：经 River 或发件箱表异步发送（令牌会以明文落库，除非先实现信封加密）。
+- 影响：SMTP 慢时邀请请求随之变慢；需要可靠重试的通知（例如实例回收提醒）在 B5 引入 River 后走队列，且队列参数中不放令牌。
+
+## D-015 节点隧道：gRPC 控制流 + 每条数据流一个 gRPC 流，平台内部 CA 签发节点证书（2026-10-11，有效）
+
+- 背景：PRD §7.5 要求一条 mTLS 隧道承载控制消息与多条数据流；M1a 计划第五节把隧道列为最大风险，建议先做最小实现。
+- 决策：控制通道是 `TunnelService.Connect` 双向流；每条到实例端口的数据流是独立的 `OpenData` 流（Hub 经控制通道发 `OpenStream`，节点回连），由 HTTP/2 在同一连接上多路复用，不再自建 yamux 帧。平台内部 CA 用 ECDSA P-256，节点证书 30 天，剩余不足三分之一时经 `RenewCertificate` 轮换；节点身份写在证书 CN 与 URI SAN（`opengent://node/<节点 ID>`）中。注册用一次性令牌 + CSR（私钥不离开节点），节点在拿到平台 CA 之前凭安装命令中的 CA 指纹校验注册服务。断线重连为 1 秒起、上限 30 秒的带抖动指数退避。
+- 依赖：`google.golang.org/grpc`、`google.golang.org/protobuf`；代码生成用 `buf` 与 `protoc-gen-go(-grpc)`，以 `go tool` 固定版本。
+- 放弃：yamux（需要自己处理流控与帧格式，gRPC 已经提供）；WebSocket 隧道（需要自定义多路复用协议）。
+- 影响：数据流的 `net.Conn` 不支持读写超时（超时由上层 context 控制）；Hub 的部署位置（Gateway 进程内，C1）与控制面到 Hub 的调用路径（B5 / C1）在对应任务中确定。
+
+## D-014 Access Token 用 Ed25519 签名，Refresh Token 按登录会话族轮换（2026-10-11，有效）
+
+- 背景：PRD §6.2 要求 15 分钟 JWT + 30 天可吊销、可轮换的 Refresh Token；Gateway（C3）也要校验平台 Access Token。
+- 决策：Access Token 用 EdDSA（Ed25519）签名，头部带 `kid`，Gateway 只需公钥；控制面每次请求再查一次登录会话与用户状态，使登出、注销设备、停用账号立即生效。Refresh Token 为不透明随机串，只存 SHA-256；每次刷新写一行新会话（同一次登录共享 `family_id`），已轮换的令牌在 30 秒宽限期外被重放时吊销整次登录。Web 端经 `__Host-og_refresh`（HttpOnly、SameSite=Strict）下发，桌面端与命令行在请求体中取得。登录限流按来源 IP 在进程内计数，账号锁定计数存数据库。
+- 放弃：HS256（Gateway 需要共享密钥，泄露面更大）；纯无状态校验 Access Token（吊销要等 15 分钟过期）。
+- 影响：签名密钥由 `OPENGENT_AUTH__SIGNING_KEY` 配置，未配置时临时生成（仅限本地开发）；多副本部署时登录限流按副本独立计数，需要全局限流时再接入 Redis（§3.4）。
+
+## D-013 T3 Code 使用私有镜像仓库，而不是 GitHub Fork（2026-10-11，有效）
+
+- 背景：GitHub 不允许公开仓库的 Fork 设为私有，OpenGent 对 T3 的改造需要保密。
+- 决策：`opengent7/t3code` 为私有仓库，`main` 是 OpenGent 开发分支，`upstream/main` 与标签由 `scripts/sync-t3code-upstream.sh` 从上游同步；仓库关闭 GitHub Actions，避免触发上游工作流。
+- 放弃：在镜像仓库中用定时 Action 自动同步（`GITHUB_TOKEN` 不能推送修改工作流文件的提交，上游工作流也会被触发）。
+- 影响：同步改为手动执行（与 PRD §11.6"每月合并一次"一致）；早期创建的公开 Fork 改名为 `t3code-public-fork`，确认后删除。
+
+## D-012 实例出站采用"内部网络 + DNS 引流 + SNI 判定"（2026-10-10，有效）
+
+- 背景：PRD 要求出站默认拒绝 + 白名单，且 L1（runc）与 L2（gVisor）都要适用。
+- 决策：实例只接入无外网路由的内部网络；DNS 直接指向出站代理，白名单域名应答为代理地址；代理按 SNI / Host 再次核对后转发。
+- 理由：不需要在实例网络命名空间里配置 iptables，gVisor 下同样有效；M0 原型验证了拦截与放行（`research-t3code-poc.md` 4.6）。
+- 放弃：透明代理 + iptables 重定向（gVisor 用户态网络栈绕过宿主 iptables）；显式 `HTTPS_PROXY`（部分工具不遵守）。
+
+## D-011 实例入站由实例内 Runtime Agent 转发（2026-10-10，有效）
+
+- 决策：T3 Runtime 只监听沙箱内回环；同一容器内的 Runtime Agent 监听容器网卡地址的 mTLS 转发端口。
+- 理由：gVisor 下宿主侧与边车容器都访问不到沙箱内回环（M0 实测）。L1 与 L2 统一一种方式。
+
+## D-010 配对凭据由 og-init 代签，取消 Runtime Agent 保管管理会话（2026-10-10，有效）
+
+- 理由：T3 home 归 `agent` 所有，成员本人即可签发管理会话，T3 权限范围对成员不构成边界；安全边界在 Gateway。`og-runtime` 不执行 `agent` 可控文件，防止成员提权拿到平台凭据。
+
+## D-009 T3 Code 私有镜像基线锁定 main 固定提交（2026-10-10，有效）
+
+- 决策：使用带 npm 制品的 nightly 标签（当前 `v0.0.46-nightly.20261010.2922`），正式标签发布后切换。
+- 理由：v0.0.45 缺少浏览器标签页、细分权限范围与 `pairing create --scopes`。
+
+## D-008 L2 沙箱使用 gVisor 默认 systrap 平台（2026-10-10，有效）
+
+- 理由：在虚拟机（嵌套虚拟化）上 KVM 平台构建慢 135%，systrap 为 +29%（M0 实测）；裸金属上另行测量。
+
+## D-007 对外 SDK 提供 Go / Python / TypeScript，从 OpenAPI 生成（2026-10-10，有效）
+
+- 决策：生成层 + 手写封装层；Go 用 oapi-codegen，Python 用 openapi-python-client，TypeScript 用 openapi-typescript + openapi-fetch；三者同版本发布。Admin Web 直接使用 TypeScript SDK。
+- 理由：接口描述是唯一事实来源，SDK 与 Admin Web 共用生成结果，避免多处维护。
+
+## D-006 Admin Web 与 T3 Code 前端同栈（2026-10-10，有效）
+
+- 决策：React 19、Vite+、Tailwind CSS v4、shadcn/ui（Base UI）、TanStack Router；服务端状态用 TanStack Query。
+- 理由：与用户客户端视觉统一、可共享组件与设计令牌；Admin 是 REST CRUD 场景，不强制使用 Effect。
+
+## D-005 多租户隔离：tenant_id + PostgreSQL 行级安全（2026-10-10，有效）
+
+- 决策：所有租户表带 `tenant_id`，应用层从上下文注入，RLS 兜底；跨租户访问返回 404。
+- 理由：多租户 SaaS 为主，代码缺陷导致的跨租户泄露是最严重的风险，需要数据库层兜底。
+
+## D-004 Redis 与 MQ 按需引入，PostgreSQL 是唯一必需依赖（2026-10-10，有效）
+
+- 决策：任务队列用 River（PG），事件广播用 LISTEN/NOTIFY，锁用 advisory lock；Gateway 多副本时必需 Redis；MQ 只考虑 NATS JetStream。
+- 理由：单机 / Compose 部署保持最少依赖；业务代码只依赖抽象接口，规模化时切换实现。
+
+## D-003 数据访问用 sqlc + pgx，迁移用 goose，不使用 ORM（2026-10-10，有效）
+
+- 理由：类型安全且 SQL 可见，便于审查 `tenant_id` 条件与 RLS；避免 ORM 隐藏查询。
+
+## D-002 对外 API spec-first，oapi-codegen 生成 Gin 接口（2026-10-10，有效）
+
+- 理由：OpenAPI 同时驱动服务端、Admin Web 与三种 SDK；禁止出现 spec 外的路由。
+
+## D-001 后端使用 Go + Gin + PostgreSQL（2026-10-10，有效）
+
+- 理由：K8s 生态（client-go、controller-runtime）、Docker SDK、SSH 库成熟；单二进制易部署；控制面、Gateway、Node Agent、Operator、Runtime Agent 共用一个 Go 模块。

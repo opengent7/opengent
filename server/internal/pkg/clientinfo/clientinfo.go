@@ -1,0 +1,30 @@
+// Package clientinfo 在 context 中携带请求来源信息（客户端 IP、User-Agent），
+// 供审计与登录会话记录使用，使 service 层不依赖 HTTP 框架。
+package clientinfo
+
+import "context"
+
+// maxUserAgent 限制保存的 User-Agent 长度，避免超长请求头写入数据库。
+const maxUserAgent = 512
+
+// Info 是请求来源信息。
+type Info struct {
+	IP        string
+	UserAgent string
+}
+
+type ctxKey struct{}
+
+// With 返回携带 info 的 context。
+func With(ctx context.Context, info Info) context.Context {
+	if len(info.UserAgent) > maxUserAgent {
+		info.UserAgent = info.UserAgent[:maxUserAgent]
+	}
+	return context.WithValue(ctx, ctxKey{}, info)
+}
+
+// From 返回 context 中的来源信息；不存在时返回零值。
+func From(ctx context.Context) Info {
+	info, _ := ctx.Value(ctxKey{}).(Info)
+	return info
+}

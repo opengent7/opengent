@@ -1,0 +1,187 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+// matrixStates 是矩阵测试中列的顺序。
+var matrixStates = []InstanceState{
+	StatePending, StateProvisioning, StateStarting, StateRunning, StateHibernating, StateHibernated, StateWaking,
+	StateRestarting, StateStopping, StateStopped, StateReclaiming, StateArchived, StatePurged, StateFailed,
+	StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending, StateDeleting,
+}
+
+// 需求文档 §5.2.1 的完整矩阵，每个操作一行，列顺序同 matrixStates：
+//
+//	. 允许   x INVALID_STATE   b OPERATION_IN_PROGRESS   A 仅管理员
+//	W :connect 返回 INSTANCE_WAKING   S :connect 返回 INSTANCE_STOPPED
+//
+//	              Pe Pv St Ru Hg Hd Wk Rs Sp So Rc Ar Pu Fa Un Sn Rb DP De
+var expectedMatrix = map[InstanceAction]string{
+	ActionStart:       "b  b  b  x  b  x  b  b  b  .  b  x  x  x  x  b  b  x  b",
+	ActionStop:        "b  b  b  .  b  .  b  b  b  x  b  x  x  x  x  b  b  x  b",
+	ActionHibernate:   "b  b  b  .  b  x  b  b  b  x  b  x  x  x  x  b  b  x  b",
+	ActionWake:        "b  b  b  x  b  .  b  b  b  x  b  x  x  x  x  b  b  x  b",
+	ActionRestart:     "b  b  b  .  b  x  b  b  b  x  b  x  x  x  x  b  b  x  b",
+	ActionUpgrade:     "b  b  b  .  b  .  b  b  b  .  b  x  x  x  x  b  b  x  b",
+	ActionKeepAwake:   "b  b  b  .  b  .  b  b  b  x  b  x  x  x  x  b  b  x  b",
+	ActionConnect:     "x  x  x  .  x  W  W  x  x  S  x  x  x  x  x  x  x  x  x",
+	ActionRetry:       "b  b  b  x  b  x  b  b  b  x  b  x  x  .  x  b  b  x  b",
+	ActionSnapshot:    "b  b  b  .  b  .  b  b  b  .  b  x  x  .  x  b  b  x  b",
+	ActionRebuild:     "b  b  b  .  b  .  b  b  b  .  b  x  x  .  A  b  b  x  b",
+	ActionDelete:      "b  b  b  .  b  .  b  b  b  .  b  .  x  .  A  b  b  x  b",
+	ActionForceDelete: "b  b  b  A  b  A  b  b  b  A  b  A  x  A  A  b  b  A  b",
+	ActionUndelete:    "b  b  b  x  b  x  b  b  b  x  b  x  x  x  x  b  b  .  b",
+	ActionRestore:     "b  b  b  x  b  x  b  b  b  x  b  .  x  x  x  b  b  x  b",
+	ActionPin:         ".  .  .  .  .  .  .  .  .  .  .  .  x  .  .  .  .  x  .",
+	ActionUnpin:       ".  .  .  .  .  .  .  .  .  .  .  .  x  .  .  .  .  x  .",
+}
+
+func TestCheckActionMatrix(t *testing.T) {
+	if len(matrixStates) != len(AllInstanceStates) {
+		t.Fatalf("matrix must cover all %d states", len(AllInstanceStates))
+	}
+	for _, a := range AllInstanceActions {
+		row, ok := expectedMatrix[a]
+		if !ok {
+			t.Fatalf("matrix is missing action %s", a)
+		}
+		cells := strings.Fields(row)
+		if len(cells) != len(matrixStates) {
+			t.Fatalf("%s: %d cells, want %d", a, len(cells), len(matrixStates))
+		}
+		for i, s := range matrixStates {
+			for _, admin := range []bool{false, true} {
+				want := expect(cells[i], admin)
+				if got := CheckAction(s, a, admin); !errors.Is(got, want) || (want == nil) != (got == nil) {
+					t.Errorf("%s in %s (admin=%v): got %v, want %v", a, s, admin, got, want)
+				}
+			}
+		}
+	}
+}
+
+func expect(cell string, admin bool) error {
+	switch cell {
+	case ".":
+		return nil
+	case "x":
+		return ErrInvalidState
+	case "b":
+		return ErrOperationInProgress
+	case "A":
+		if admin {
+			return nil
+		}
+		return ErrAdminOnly
+	case "W":
+		return ErrInstanceWaking
+	case "S":
+		return ErrInstanceStopped
+	}
+	panic("unknown cell " + cell)
+}
+
+func TestTransitionsFollowTheStateDiagram(t *testing.T) {
+	// 需求文档 §5.2 状态图的全部边，另加 provisioning>failed 与 stopping>failed：状态图没有画出拉镜像、
+	// 建卷失败与停止失败（节点失联）的去向，失败只能进入 Failed（D-021）。
+	edges := `provisioning>failed stopping>failed
+pending>provisioning pending>failed provisioning>starting starting>running starting>failed
+running>hibernating hibernating>hibernated hibernated>waking waking>running running>restarting restarting>running
+running>stopping stopping>stopped hibernated>stopped stopped>starting hibernated>reclaiming stopped>reclaiming
+reclaiming>archived archived>provisioning archived>purged failed>pending
+running>unavailable hibernated>unavailable stopped>unavailable unavailable>running unavailable>hibernated unavailable>stopped
+running>snapshotting hibernated>snapshotting stopped>snapshotting failed>snapshotting
+snapshotting>running snapshotting>hibernated snapshotting>stopped
+running>rebuilding hibernated>rebuilding stopped>rebuilding failed>rebuilding unavailable>rebuilding
+rebuilding>starting rebuilding>failed
+running>delete_pending hibernated>delete_pending stopped>delete_pending failed>delete_pending unavailable>delete_pending
+delete_pending>stopped delete_pending>deleting deleting>purged`
+	want := map[[2]InstanceState]bool{}
+	for _, e := range strings.Fields(edges) {
+		from, to, _ := strings.Cut(e, ">")
+		want[[2]InstanceState{InstanceState(from), InstanceState(to)}] = true
+	}
+	for _, from := range AllInstanceStates {
+		for _, to := range AllInstanceStates {
+			if got := CanTransition(from, to); got != want[[2]InstanceState{from, to}] {
+				t.Errorf("CanTransition(%s, %s) = %v", from, to, got)
+			}
+		}
+	}
+}
+
+func TestStateCounting(t *testing.T) {
+	for _, s := range AllInstanceStates {
+		if s.CountsAsRunning() && !s.CountsAsInstance() {
+			t.Errorf("%s counts as running but not as an instance", s)
+		}
+	}
+	for _, s := range []InstanceState{StateStopped, StateHibernated, StateFailed, StateDeletePending, StateArchived} {
+		if s.CountsAsRunning() {
+			t.Errorf("%s must not count as running", s)
+		}
+	}
+	if StatePurged.CountsAsInstance() || StateDeleting.CountsAsInstance() {
+		t.Error("purged and deleting instances must not count")
+	}
+}
+
+func TestLookupInstanceClass(t *testing.T) {
+	c, err := LookupInstanceClass("")
+	if err != nil || c.Key != DefaultInstanceClass || c.CPUMillis != 2000 || c.MemoryBytes != 4<<30 || c.DiskBytes != 20<<30 {
+		t.Fatalf("default class: %+v %v", c, err)
+	}
+	if _, err := LookupInstanceClass("huge"); !errors.Is(err, ErrUnknownInstanceClass) {
+		t.Fatalf("unknown class: %v", err)
+	}
+}
+
+func TestPickNode(t *testing.T) {
+	gi := int64(1 << 30)
+	nodes := []NodeCandidate{
+		{NodeID: "a", Ready: true, CapacityCPU: 4000, CapacityMemory: 8 * gi, AllocatedCPU: 3000, AllocatedMemory: 2 * gi},
+		{NodeID: "b", Ready: true, CapacityCPU: 8000, CapacityMemory: 16 * gi, AllocatedMemory: 10 * gi},
+		{NodeID: "c", Ready: true, CapacityCPU: 8000, CapacityMemory: 16 * gi, AllocatedMemory: 4 * gi, Cordoned: true},
+		{NodeID: "d", Ready: false, CapacityCPU: 8000, CapacityMemory: 32 * gi},
+		{NodeID: "e", Ready: true, CapacityCPU: 8000, CapacityMemory: 16 * gi, AllocatedMemory: 9 * gi, SandboxRuntimes: []string{"runc", "runsc"}},
+		{NodeID: "f", Ready: true, CapacityCPU: 8000, CapacityMemory: 64 * gi, Draining: true},
+	}
+	cases := []struct {
+		name    string
+		cpu     int64
+		mem     int64
+		runtime string
+		want    string
+	}{
+		{"most free memory wins", 2000, 4 * gi, "", "e"},
+		{"cpu excludes a", 2000, 2 * gi, "", "e"},
+		{"sandbox runtime required", 1000, 1 * gi, "runsc", "e"},
+		{"nothing fits", 2000, 20 * gi, "", ""},
+		{"runtime not available", 1000, 1 * gi, "kata-runtime", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := PickNode(nodes, tc.cpu, tc.mem, tc.runtime)
+			if tc.want == "" {
+				if !errors.Is(err, ErrNoCapacity) {
+					t.Fatalf("want ErrNoCapacity, got %v %v", got.NodeID, err)
+				}
+				return
+			}
+			if err != nil || got.NodeID != tc.want {
+				t.Fatalf("got %q %v, want %q", got.NodeID, err, tc.want)
+			}
+		})
+	}
+	// 同分时按节点 ID 选择，结果确定。
+	tie := []NodeCandidate{
+		{NodeID: "z", Ready: true, CapacityCPU: 1000, CapacityMemory: gi},
+		{NodeID: "y", Ready: true, CapacityCPU: 1000, CapacityMemory: gi},
+	}
+	if got, _ := PickNode(tie, 100, 100, ""); got.NodeID != "y" {
+		t.Fatalf("tie must pick the smaller node id, got %s", got.NodeID)
+	}
+}

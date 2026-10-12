@@ -1,0 +1,73 @@
+// Package ids 生成带类型前缀的 ULID（AGENTS.md §3.3），例如 "ins_01j9…"。
+//
+// 新增资源类型时在 prefixes 中登记，未登记的前缀会在 New 时 panic（属于编程错误）。
+package ids
+
+import (
+	"crypto/rand"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+)
+
+// Kind 是资源类型。
+type Kind string
+
+// 已登记的资源类型。
+const (
+	Tenant         Kind = "tnt"
+	Project        Kind = "prj"
+	User           Kind = "usr"
+	Target         Kind = "tgt"
+	Node           Kind = "nod"
+	Instance       Kind = "ins"
+	Snapshot       Kind = "snp"
+	Secret         Kind = "sec"
+	Plan           Kind = "pln"
+	ServiceAccount Kind = "sa"
+	Skill          Kind = "skl"
+	MCPServer      Kind = "mcp"
+	Agent          Kind = "agt"
+	Operation      Kind = "op"
+	Session        Kind = "ses"
+	Invitation     Kind = "inv"
+	AuditLog       Kind = "aud"
+	Notification   Kind = "ntf"
+	AgentVersion   Kind = "agv"
+	RuntimeVersion Kind = "rtv"
+	SSOProvider    Kind = "sso"
+	// RegistrationToken 是节点注册令牌。
+	RegistrationToken Kind = "rgt"
+	// ModelProvider 是模型供应商。
+	ModelProvider Kind = "mdp"
+	// GatewayTicket 是 Gateway 一次性票据（记录 ID，票据本身是不透明令牌）。
+	GatewayTicket Kind = "gtk"
+)
+
+var prefixes = map[Kind]bool{
+	Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
+	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
+	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
+	AgentVersion: true, RuntimeVersion: true, SSOProvider: true, RegistrationToken: true, ModelProvider: true, GatewayTicket: true,
+}
+
+// New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。
+func New(kind Kind) string {
+	if !prefixes[kind] {
+		panic(fmt.Sprintf("ids: unregistered kind %q", kind))
+	}
+	id := ulid.MustNew(ulid.Timestamp(time.Now()), rand.Reader)
+	return string(kind) + "_" + strings.ToLower(id.String())
+}
+
+// Valid 判断 s 是否为指定类型的合法 ID。
+func Valid(kind Kind, s string) bool {
+	prefix := string(kind) + "_"
+	if !strings.HasPrefix(s, prefix) {
+		return false
+	}
+	_, err := ulid.ParseStrict(strings.ToUpper(strings.TrimPrefix(s, prefix)))
+	return err == nil
+}

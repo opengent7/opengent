@@ -1,0 +1,63 @@
+# 平台 API 错误码
+
+> 状态：有效
+> 最后核对：2026-10-11（提交 55b5ed8）
+> 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
+
+## 响应格式
+
+所有平台 API（`/api/v1/*`）与 Gateway 在实例域名上的错误使用同一格式：
+
+```json
+{ "error": { "code": "QUOTA_EXCEEDED", "message": "已超出配额", "details": { "scope": "member", "quota": "member_running_instances", "limit": 2 }, "request_id": "9f86d081884c7d65" } }
+```
+
+- `code` 是稳定的大写常量，永不翻译；客户端与 SDK 只按 `code` 判断。
+- `message` 按请求的 `Accept-Language`（`zh-CN` 默认、`en-US`）本地化，只用于展示，不要解析。
+- `details` 是可选的结构化补充，键名见下表。
+- 跨租户或无权看到的资源一律 `NOT_FOUND`，不泄露资源是否存在；能看到但角色不足时 `PERMISSION_DENIED`。
+
+## 错误码
+
+| code | HTTP | 含义 | 常见 `details` |
+| --- | --- | --- | --- |
+| `INVALID_ARGUMENT` | 400 | 参数不合法（含 `page_token`、请求体字段） | `field` |
+| `UNAUTHENTICATED` | 401 | 未登录、Access Token 无效或会话已吊销；Gateway 上缺少平台层凭据、票据无效或已使用 | — |
+| `PERMISSION_DENIED` | 403 | 能看到资源但无权执行；管理员连接他人实例；只有 Cookie 的跨源写请求 | `action` |
+| `NOT_FOUND` | 404 | 资源不存在，或调用者看不到（跨租户、不是项目成员、不是实例所有者经 Gateway 访问） | `resource` |
+| `CONFLICT` | 409 | 唯一性冲突（同名、同类型的模型供应商等） | `field` |
+| `INVALID_STATE` | 409 | 当前状态不允许该操作（实例状态矩阵、项目已归档、未设置默认 Runtime 版本、项目内仍有实例） | `state`、`project_status`、`instances` |
+| `OPERATION_IN_PROGRESS` | 409 | 实例已有进行中的变更类操作 | `state` |
+| `QUOTA_EXCEEDED` | 422 | 超出配额：租户、项目或成员级 | `scope`、`quota`、`limit` |
+| `RATE_LIMITED` | 429 | 请求过于频繁（登录限流、每实例 WebSocket 上限） | `retry_after_seconds`（登录）、`limit`（WebSocket） |
+| `UNAVAILABLE` | 503 | 服务暂不可用（数据库、控制面不可达、未配置密钥主密钥） | — |
+| `INTERNAL` | 500 | 服务器内部错误；用 `request_id` 排查 | — |
+| `INVALID_CREDENTIALS` | 401 | 邮箱或密码错误 | — |
+| `INVALID_CURRENT_PASSWORD` | 400 | 修改密码时当前密码错误（不用 401，避免客户端误以为令牌过期） | — |
+| `ACCOUNT_LOCKED` | 403 | 连续失败后临时锁定 | `retry_after_seconds` |
+| `ACCOUNT_DISABLED` | 403 | 账号已停用 | — |
+| `PASSWORD_CHANGE_REQUIRED` | 403 | 必须先修改初始密码 | — |
+| `WEAK_PASSWORD` | 400 | 新密码不符合要求 | — |
+| `TENANT_SUSPENDED` | 403 | 租户已停用 | — |
+| `INVITATION_INVALID` | 410 | 邀请无效、过期、已使用或已吊销 | — |
+| `INSTANCE_WAKING` | 503 | 实例正在启动或唤醒，带 `Retry-After: 3`，客户端稍后重试 | `instance_id`、`state` |
+| `INSTANCE_STOPPED` | 409 | 实例已停止，需要手动启动（不会自动唤醒） | `instance_id`、`state` |
+| `INSTANCE_UNAVAILABLE` | 409 | 实例处于其他不可访问的状态（失败、删除中），或未能响应 | `instance_id`、`state` |
+
+## 实例操作失败原因
+
+实例进入 `failed` 时，`status_reason` 与操作的 `error_code` 记录原因（不是 HTTP 错误码）：
+
+| 原因 | 含义 |
+| --- | --- |
+| `NO_CAPACITY` | 项目可用的机器中没有 Ready、未封锁且剩余资源足够的节点 |
+| `NODE_UNAVAILABLE` | 节点未连接，指令多次发送失败 |
+| `NODE_OPERATION_FAILED` | 节点执行失败（拉取镜像、建卷、启动容器等），`status_message` 带节点给出的说明 |
+| `NODE_TIMEOUT` | 节点未在时限内回报结果 |
+| `RUNTIME_NOT_READY` | 容器已启动，但 Runtime Agent 未接受配置或 T3 未在时限内就绪 |
+| `NODE_REMOVED` | 实例所在节点已被移除 |
+
+## 维护规则
+
+- 新增错误码时同时：在 `errs` 登记 HTTP 状态；在 `i18n/locales/zh-CN.toml` 与 `en-US.toml` 补齐 `error.<CODE>`（测试检查每个错误码都有中英文文案）；在 `openapi.yaml` 相关接口的描述中列出；更新本表。
+- 已发布的错误码不改名、不改语义。

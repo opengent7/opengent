@@ -1,0 +1,493 @@
+//go:build integration
+
+// 执行目标与节点的端到端集成测试（M1a 任务 B2）：机器 CRUD 与可见范围、注册令牌换证书、
+// 节点经真实的 mTLS 隧道连上 Hub 后上报能力与心跳、封锁 / 排空，以及移除节点后无法再连上隧道。
+package test
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+
+	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+// newNodeClient 组装带平台 CA 的控制面，返回测试客户端与组件（注册服务、Hub 使用其中的 NodeService 与 CA）。
+func newNodeClient(t *testing.T) (*client, *app.Server) {
+	t.Helper()
+	return newNodeClientWith(t, nil)
+}
+
+// newNodeClientWith 同 newNodeClient，mutate 在组装前修改配置。
+func newNodeClientWith(t *testing.T, mutate func(*config.Server)) (*client, *app.Server) {
+	t.Helper()
+	dir := t.TempDir()
+	_, certPEM, keyPEM, err := pki.GenerateCA("Test Platform CA", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile, keyFile := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "ca-key.pem")
+	if err := os.WriteFile(certFile, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, keyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig()
+	cfg.HTTP.PublicURL = "https://opengent.test"
+	cfg.Tunnel = config.Tunnel{
+		EnrollPublicAddr: "opengent.test:8443", HubPublicAddr: "opengent.test:8444", ServerName: "localhost",
+		CACertFile: certFile, CAKeyFile: keyFile, NodeCertTTL: 720 * time.Hour, RegistrationTokenTTL: 24 * time.Hour,
+	}
+	if mutate != nil {
+		mutate(cfg)
+	}
+	var logs syncBuffer
+	built, err := app.BuildServer(context.Background(), cfg, db, fastArgon, newTestLogger(&logs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { checkAuditLogs(t, &logs) })
+	return &client{t: t, h: built.Handler}, built
+}
+
+// nodePlatform 是测试中运行的注册服务与 Tunnel Hub（生产中 Hub 由 Gateway 承载）。
+type nodePlatform struct {
+	t          *testing.T
+	built      *app.Server
+	hub        *tunnel.Hub
+	enrollAddr string
+	hubAddr    string
+	hubSrv     *grpc.Server
+}
+
+func startNodePlatform(t *testing.T, built *app.Server) *nodePlatform {
+	t.Helper()
+	return startNodePlatformWith(t, built, built.Nodes)
+}
+
+// startNodePlatformWith 与 startNodePlatform 相同，但 Hub 使用指定的节点事件处理器。
+func startNodePlatformWith(t *testing.T, built *app.Server, handler tunnel.NodeHandler) *nodePlatform {
+	t.Helper()
+	np := &nodePlatform{t: t, built: built}
+	cert, err := built.CA.IssueServer([]string{"localhost"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enroll := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}})))
+	tunnelv1.RegisterEnrollmentServiceServer(enroll, &tunnel.EnrollmentServer{CA: built.CA, Redeemer: built.Nodes, CertTTL: 720 * time.Hour, Logger: discard})
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	np.enrollAddr = lis.Addr().String()
+	go func() { _ = enroll.Serve(lis) }()
+	t.Cleanup(enroll.Stop)
+
+	np.hub = tunnel.NewHub(tunnel.HubConfig{Logger: discard, Handler: handler, CA: built.CA, HeartbeatInterval: time.Second})
+	np.serveHub("127.0.0.1:0")
+	t.Cleanup(func() { np.hubSrv.Stop() })
+	return np
+}
+
+func (np *nodePlatform) serveHub(addr string) {
+	np.t.Helper()
+	cert, err := np.built.CA.IssueServer([]string{"localhost"}, time.Hour)
+	if err != nil {
+		np.t.Fatal(err)
+	}
+	var lis net.Listener
+	for range 50 {
+		if lis, err = net.Listen("tcp", addr); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		np.t.Fatal(err)
+	}
+	np.hubAddr = lis.Addr().String()
+	np.hubSrv = grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, np.built.CA))...)
+	np.hub.Register(np.hubSrv)
+	go func() { _ = np.hubSrv.Serve(lis) }()
+}
+
+// runNode 用注册令牌注册节点并保持隧道连接，返回节点 ID 与停止函数。
+func (np *nodePlatform) runNode(token string) (string, func()) {
+	np.t.Helper()
+	fp := tunnel.CertificateFingerprint(np.built.CA.Certificate())
+	info := &tunnelv1.NodeInfo{
+		Hostname: "build-host-1", AgentVersion: "0.1.0-test", Os: "linux", Arch: "amd64", Kernel: "6.8.0",
+		FormFactor: "kvm-vm", Kvm: true, SandboxRuntimes: []string{"runc", "runsc"}, CgroupVersion: "2",
+		Capacity: &tunnelv1.Resources{CpuMillis: 8000, MemoryBytes: 16 << 30, DiskBytes: 200 << 30},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	e, err := tunnel.Enroll(ctx, np.enrollAddr, "localhost", fp, token, info)
+	if err != nil {
+		np.t.Fatalf("enroll: %v", err)
+	}
+	agent := tunnel.NewAgent(tunnel.AgentConfig{
+		Address: np.hubAddr, ServerName: "localhost", CA: e.CA, Certs: tunnel.NewMemoryCertStore(e.Cert),
+		Node: func() *tunnelv1.NodeInfo { return info },
+		Heartbeat: func() *tunnelv1.Heartbeat {
+			return &tunnelv1.Heartbeat{Used: &tunnelv1.Resources{CpuMillis: 1200}, RunningInstances: 2}
+		},
+		Dial:    func(context.Context, string, uint32) (net.Conn, error) { return nil, os.ErrNotExist },
+		Backoff: tunnel.Backoff{Initial: 50 * time.Millisecond, Max: 300 * time.Millisecond},
+		Logger:  discard,
+	})
+	actx, acancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = agent.Run(actx); close(done) }()
+	stop := func() { acancel(); <-done }
+	np.t.Cleanup(stop)
+	return e.NodeID, stop
+}
+
+// eventually 在超时前反复检查条件。
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func targetIDs(r response) []string {
+	var out []string
+	for _, it := range r.body["items"].([]any) {
+		out = append(out, it.(map[string]any)["id"].(string))
+	}
+	return out
+}
+
+func TestTargetsAndVisibility(t *testing.T) {
+	c, _ := newNodeClient(t)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	create := func(token string, body map[string]any) response {
+		return c.do(http.MethodPost, "/targets", body, bearer(token), h)
+	}
+
+	r := create(w.adminA, map[string]any{"name": "host-a", "type": "docker", "labels": map[string]any{"region": "cn-north"}})
+	expect(t, r, http.StatusCreated, "")
+	hostA := r.str("id")
+	if r.str("status") != "pending" || r.str("visibility") != "tenant" || r.str("min_sandbox_level") != "standard" {
+		t.Fatalf("created target: %v", r.body)
+	}
+	expect(t, create(w.memberA, map[string]any{"name": "x", "type": "docker"}), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodPost, "/targets", map[string]any{"name": "x", "type": "docker"}, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
+	expect(t, create(w.adminA, map[string]any{"name": "k8s", "type": "kubernetes"}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, create(w.adminA, map[string]any{"name": "host-a", "type": "docker"}), http.StatusConflict, "CONFLICT")
+	hostB := create(w.adminA, map[string]any{"name": "host-b", "type": "docker"}).str("id")
+
+	list := func(token, query string) response {
+		return c.do(http.MethodGet, "/targets"+query, nil, bearer(token), h)
+	}
+	if ids := targetIDs(list(w.memberA, "")); !sameSet(ids, hostA, hostB) {
+		t.Fatalf("tenant-shared targets are visible to members: %v", ids)
+	}
+
+	// 只指定给 p3（memberA 不在其中）：成员看不到，管理员看得到。
+	vis := func(token, target string, body map[string]any) response {
+		return c.do(http.MethodPut, "/targets/"+target+"/visibility", body, bearer(token), h)
+	}
+	expect(t, vis(w.memberA, hostB, map[string]any{"mode": "projects", "project_ids": []string{w.p3}}), http.StatusForbidden, "PERMISSION_DENIED")
+	r = vis(w.adminA, hostB, map[string]any{"mode": "projects", "project_ids": []string{w.p3}})
+	expect(t, r, http.StatusOK, "")
+	if r.str("visibility") != "projects" || len(r.body["project_ids"].([]any)) != 1 {
+		t.Fatalf("visibility: %v", r.body)
+	}
+	if ids := targetIDs(list(w.memberA, "")); !sameSet(ids, hostA) {
+		t.Fatalf("member must not see a target assigned to another project: %v", ids)
+	}
+	if ids := targetIDs(list(w.adminA, "")); !sameSet(ids, hostA, hostB) {
+		t.Fatalf("admin sees all targets: %v", ids)
+	}
+	expect(t, c.do(http.MethodGet, "/targets/"+hostB, nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
+	if ids := targetIDs(list(w.adminA, "?project_id="+w.p3)); !sameSet(ids, hostA, hostB) {
+		t.Fatalf("targets available to p3: %v", ids)
+	}
+	if ids := targetIDs(list(w.adminA, "?project_id="+w.p1)); !sameSet(ids, hostA) {
+		t.Fatalf("targets available to p1: %v", ids)
+	}
+	expect(t, list(w.memberA, "?project_id="+w.p3), http.StatusNotFound, "NOT_FOUND")
+
+	// 改为指定给 p1：memberA 可见。
+	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "projects", "project_ids": []string{w.p1}}), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/targets/"+hostB, nil, bearer(w.memberA), h), http.StatusOK, "")
+	// 跨租户项目、空项目列表。
+	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "projects", "project_ids": []string{w.pB}}), http.StatusNotFound, "NOT_FOUND")
+	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "projects"}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, vis(w.adminA, hostB, map[string]any{"mode": "tenant"}), http.StatusOK, "")
+
+	// 修改与删除。
+	r = c.do(http.MethodPatch, "/targets/"+hostA, map[string]any{"name": "host-a2", "min_sandbox_level": "gvisor"}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if r.str("name") != "host-a2" || r.str("min_sandbox_level") != "gvisor" {
+		t.Fatalf("update: %v", r.body)
+	}
+	expect(t, c.do(http.MethodDelete, "/targets/"+hostB, nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodDelete, "/targets/"+hostB, nil, bearer(w.adminA), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodDelete, "/targets/"+hostB, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	expect(t, c.do(http.MethodGet, "/targets/"+hostB, nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
+
+	for action, id := range map[string]string{"createTarget": hostA, "updateTarget": hostA, "deleteTarget": hostB} {
+		if n := auditCount(t, action, id, "success"); n != 1 {
+			t.Errorf("%s audits: %d", action, n)
+		}
+	}
+	if n := auditCount(t, "setTargetVisibility", hostB, "success"); n != 3 {
+		t.Errorf("setTargetVisibility audits: %d", n)
+	}
+}
+
+func TestMemberTargetsBeyondProjectPageLimit(t *testing.T) {
+	c, _ := newNodeClient(t)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	targetID := ids.New(ids.Target)
+	lastProjectID := ""
+	var memberID string
+	ctx := context.Background()
+	if err := db.DB().QueryRowContext(ctx, `SELECT id FROM users WHERE lower(email) = lower($1)`, "member-"+w.slugA+"@example.com").Scan(&memberID); err != nil {
+		t.Fatal(err)
+	}
+	err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		for i := 0; i < 1001; i++ {
+			projectID := ids.New(ids.Project)
+			lastProjectID = projectID
+			if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{
+				ID: projectID, TenantID: w.tenantA, Name: fmt.Sprintf("bulk-%d", i), Slug: fmt.Sprintf("bulk-%d", i),
+			}); err != nil {
+				return err
+			}
+			if _, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
+				ProjectID: projectID, TenantID: w.tenantA, UserID: memberID, Role: "project_member",
+			}); err != nil {
+				return err
+			}
+		}
+		if _, err := q.CreateTarget(ctx, sqlc.CreateTargetParams{
+			ID: targetID, TenantID: w.tenantA, Name: "bulk-target", Type: "docker", MinSandboxLevel: "standard", Labels: []byte(`{}`),
+		}); err != nil {
+			return err
+		}
+		if err := q.SetTargetVisibility(ctx, sqlc.SetTargetVisibilityParams{TenantID: w.tenantA, ID: targetID, Visibility: "projects"}); err != nil {
+			return err
+		}
+		return q.AddTargetAssignment(ctx, sqlc.AddTargetAssignmentParams{TargetID: targetID, ProjectID: lastProjectID, TenantID: w.tenantA})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := c.do(http.MethodGet, "/targets", nil, bearer(w.memberA), h)
+	expect(t, list, http.StatusOK, "")
+	if !containsID(targetIDs(list), targetID) {
+		t.Fatalf("member cannot see target assigned to project 1001: %v", targetIDs(list))
+	}
+	expect(t, c.do(http.MethodGet, "/targets/"+targetID, nil, bearer(w.memberA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/targets/"+targetID, nil, bearer(w.memberA), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+}
+
+func containsID(ids []string, want string) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTargetDeleteWaitsForNodeRegistration(t *testing.T) {
+	c, _ := newNodeClient(t)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	targetID := c.do(http.MethodPost, "/targets", map[string]any{"name": "locked-target", "type": "docker"}, bearer(w.adminA), h).str("id")
+
+	ctx := context.Background()
+	tx, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	nodeID := ids.New(ids.Node)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id) VALUES ($1, $2, $3)`, nodeID, w.tenantA, targetID); err != nil {
+		t.Fatal(err)
+	}
+
+	deleteDone := make(chan response, 1)
+	go func() {
+		deleteDone <- c.do(http.MethodDelete, "/targets/"+targetID, nil, bearer(w.adminA), h)
+	}()
+	select {
+	case r := <-deleteDone:
+		t.Fatalf("delete completed before registration committed: %v", r.body)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	r := <-deleteDone
+	expect(t, r, http.StatusConflict, "INVALID_STATE")
+	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		_, err := q.GetNodeByID(ctx, nodeID)
+		return err
+	}); err != nil {
+		t.Fatalf("registered node %q disappeared: %v", nodeID, err)
+	}
+}
+
+func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
+	c, built := newNodeClient(t)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	np := startNodePlatform(t, built)
+	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "host", "type": "docker"}, bearer(w.adminA), h).str("id")
+
+	// 注册令牌：只有租户管理员能生成；安装命令包含 CA 指纹与令牌。
+	expect(t, c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	rt := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h)
+	expect(t, rt, http.StatusCreated, "")
+	token, cmd := rt.str("token"), rt.str("install_command")
+	fp := tunnel.CertificateFingerprint(built.CA.Certificate())
+	if !strings.HasPrefix(token, "ogn_") || !strings.Contains(cmd, "--token "+token) || !strings.Contains(cmd, "--ca-fingerprint "+fp) ||
+		!strings.Contains(cmd, "--mode docker") || !strings.Contains(cmd, "--url https://opengent.test ") ||
+		!strings.HasPrefix(cmd, "curl -fsSL https://opengent.test/install/node.sh") {
+		t.Fatalf("install command: %q", cmd)
+	}
+
+	nodeID, stopNode := np.runNode(token)
+	// 令牌只能使用一次。
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := tunnel.Enroll(ctx, np.enrollAddr, "localhost", fp, token, &tunnelv1.NodeInfo{}); err == nil {
+		t.Fatal("registration token must be single-use")
+	}
+
+	nodes := func() []any {
+		return c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.adminA), h).body["items"].([]any)
+	}
+	var node map[string]any
+	eventually(t, "node ready with a heartbeat", func() bool {
+		items := nodes()
+		if len(items) != 1 {
+			return false
+		}
+		node = items[0].(map[string]any)
+		return node["status"] == "ready" && node["running_instances"] == float64(2)
+	})
+	if node["id"] != nodeID || node["hostname"] != "build-host-1" || node["form_factor"] != "kvm-vm" || node["kvm"] != true ||
+		len(node["sandbox_runtimes"].([]any)) != 2 || node["capacity"].(map[string]any)["cpu_millis"] != float64(8000) ||
+		node["used"].(map[string]any)["cpu_millis"] != float64(1200) {
+		t.Fatalf("node capabilities: %v", node)
+	}
+	if ts, _ := node["last_heartbeat_at"].(string); !strings.HasSuffix(ts, "Z") {
+		t.Fatalf("API timestamps must be UTC (RFC 3339 with Z), got %q", ts)
+	}
+	tg := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h)
+	if tg.str("status") != "ready" || tg.body["nodes_ready"] != float64(1) {
+		t.Fatalf("target: %v", tg.body)
+	}
+	// 成员能看到租户共享机器的节点，但不能运维。
+	expect(t, c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.memberA), h), http.StatusOK, "")
+
+	// 封锁 / 解除 / 排空。
+	op := func(token, name string) response {
+		return c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":"+name, nil, bearer(token), h)
+	}
+	expect(t, op(w.memberA, "cordon"), http.StatusForbidden, "PERMISSION_DENIED")
+	if r := op(w.adminA, "cordon"); r.body["cordoned"] != true {
+		t.Fatalf("cordon: %v", r.body)
+	}
+	if s := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).str("status"); s != "not_ready" {
+		t.Fatalf("target with only a cordoned node must not be schedulable, got %s", s)
+	}
+	expect(t, op(w.adminA, "uncordon"), http.StatusOK, "")
+	if r := op(w.adminA, "drain"); r.body["cordoned"] != true || r.body["draining"] != true {
+		t.Fatalf("drain: %v", r.body)
+	}
+	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/nod_01m4mc4g1cr0jdvt99tx5k8mtn:cordon", nil, bearer(w.adminA), h),
+		http.StatusNotFound, "NOT_FOUND")
+
+	// 有节点时不能删除机器。
+	expect(t, c.do(http.MethodDelete, "/targets/"+target, nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
+
+	// 在线时移除节点：下一次心跳时 Hub 断开会话，之后的重连被拒绝（不会以已删除的身份重新上线）。
+	tok2 := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
+	liveID, stopLive := np.runNode(tok2)
+	eventually(t, "second node connected", func() bool { return np.hub.Connected(liveID) })
+	expect(t, c.do(http.MethodDelete, "/targets/"+target+"/nodes/"+liveID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	eventually(t, "removed node disconnected", func() bool { return !np.hub.Connected(liveID) })
+	time.Sleep(time.Second) // 期间节点按退避重连，必须一直被拒绝
+	if np.hub.Connected(liveID) {
+		t.Fatal("a removed node must not reconnect")
+	}
+	stopLive()
+
+	// 心跳中断超过宽限期：not_ready。
+	stopNode()
+	execPlatform(t, `UPDATE target_nodes SET last_heartbeat_at = now() - interval '3 minutes' WHERE id = $1`, nodeID)
+	if s := nodes()[0].(map[string]any)["status"]; s != "not_ready" {
+		t.Fatalf("stale node status: %v", s)
+	}
+
+	// 移除节点后，即使证书仍有效也连不上隧道。
+	expect(t, c.do(http.MethodDelete, "/targets/"+target+"/nodes/"+nodeID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	if len(nodes()) != 0 {
+		t.Fatal("node must be removed")
+	}
+	if err := built.Nodes.NodeConnected(context.Background(), nodeID, "", &tunnelv1.Hello{Node: &tunnelv1.NodeInfo{}}); err == nil {
+		t.Fatal("a removed node must be rejected when it reconnects")
+	}
+	expect(t, c.do(http.MethodDelete, "/targets/"+target, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+
+	if n := auditCount(t, "registerNode", nodeID, "success"); n != 1 {
+		t.Errorf("registerNode audits: %d", n)
+	}
+	for _, action := range []string{"cordonNode", "drainNode", "deleteNode"} {
+		if n := auditCount(t, action, nodeID, "success"); n != 1 {
+			t.Errorf("%s audits: %d", action, n)
+		}
+	}
+}
+
+func TestRegistrationTokenExpiry(t *testing.T) {
+	c, built := newNodeClient(t)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	np := startNodePlatform(t, built)
+	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "host", "type": "docker"}, bearer(w.adminA), h).str("id")
+	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
+	execPlatform(t, `UPDATE registration_tokens SET expires_at = now() - interval '1 minute' WHERE target_id = $1`, target)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := tunnel.Enroll(ctx, np.enrollAddr, "localhost", tunnel.CertificateFingerprint(built.CA.Certificate()), token, &tunnelv1.NodeInfo{}); err == nil {
+		t.Fatal("expired registration token must be rejected")
+	}
+}

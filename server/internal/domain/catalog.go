@@ -1,0 +1,111 @@
+package domain
+
+import (
+	"errors"
+	"regexp"
+)
+
+// Agent 版本状态（需求文档 §9.1）。
+const (
+	AgentVersionDiscovered = "discovered"
+	AgentVersionTesting    = "testing"
+	AgentVersionVerified   = "verified"
+	AgentVersionPublished  = "published"
+	AgentVersionDeprecated = "deprecated"
+	AgentVersionBlocked    = "blocked"
+)
+
+// Runtime 版本状态（需求文档 §9.1）。
+const (
+	RuntimeTesting    = "testing"
+	RuntimePublished  = "published"
+	RuntimeDeprecated = "deprecated"
+	RuntimeBlocked    = "blocked"
+)
+
+// 目录规则错误。
+var (
+	ErrInvalidVersion          = errors.New("version must be 1-64 characters of letters, digits and . _ + -")
+	ErrInvalidImageRef         = errors.New("image must be pinned by digest, e.g. registry/opengent/runtime@sha256:<64 hex>")
+	ErrInvalidChannel          = errors.New("channel must be stable or beta")
+	ErrInvalidVersionOperation = errors.New("version status does not allow this operation")
+	ErrDefaultRuntimeBlocked   = errors.New("the default runtime cannot be deprecated or blocked; set another default first")
+	ErrBlockReasonRequired     = errors.New("a reason is required to block a version")
+)
+
+var (
+	versionPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+	imageRefPattern = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
+)
+
+// ValidateVersion 校验版本号文本。
+func ValidateVersion(v string) error {
+	if !versionPattern.MatchString(v) {
+		return ErrInvalidVersion
+	}
+	return nil
+}
+
+// ValidateImageRef 校验镜像引用固定了 digest（需求文档 §9.6"镜像必须固定 digest"）。
+func ValidateImageRef(ref string) error {
+	if !imageRefPattern.MatchString(ref) {
+		return ErrInvalidImageRef
+	}
+	return nil
+}
+
+// NextAgentVersionStatus 返回 Agent 版本执行操作后的状态。
+//   - verify：discovered / testing → verified（P0 由超级管理员手动标记，需求文档 §9.4）
+//   - publish：verified / deprecated / published → published（已发布版本可切换通道）
+//   - deprecate：published → deprecated
+//   - block：除 blocked 外任意状态 → blocked（拉黑对所有租户强制生效，§9.5）
+func NextAgentVersionStatus(current, op string) (string, error) {
+	switch op {
+	case "verify":
+		if current == AgentVersionDiscovered || current == AgentVersionTesting {
+			return AgentVersionVerified, nil
+		}
+	case "publish":
+		if current == AgentVersionVerified || current == AgentVersionDeprecated || current == AgentVersionPublished {
+			return AgentVersionPublished, nil
+		}
+	case "deprecate":
+		if current == AgentVersionPublished {
+			return AgentVersionDeprecated, nil
+		}
+	case "block":
+		if current != AgentVersionBlocked {
+			return AgentVersionBlocked, nil
+		}
+	}
+	return "", ErrInvalidVersionOperation
+}
+
+// ValidateChannel 校验发布通道。
+func ValidateChannel(ch string) error {
+	if ch != "stable" && ch != "beta" {
+		return ErrInvalidChannel
+	}
+	return nil
+}
+
+// NextRuntimeStatus 返回 Runtime 版本执行操作后的状态；默认版本不能被弃用或拉黑，避免新实例无版本可用。
+func NextRuntimeStatus(current, op string, isDefault bool) (string, error) {
+	switch op {
+	case "publish":
+		if current == RuntimeTesting || current == RuntimeDeprecated {
+			return RuntimePublished, nil
+		}
+	case "deprecate", "block":
+		if isDefault {
+			return "", ErrDefaultRuntimeBlocked
+		}
+		if op == "deprecate" && current == RuntimePublished {
+			return RuntimeDeprecated, nil
+		}
+		if op == "block" && current != RuntimeBlocked {
+			return RuntimeBlocked, nil
+		}
+	}
+	return "", ErrInvalidVersionOperation
+}

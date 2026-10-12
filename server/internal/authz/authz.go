@@ -1,0 +1,189 @@
+// Package authz 判定调用者能否对租户与项目执行某个动作（需求文档 §3.2）。
+//
+// 规则：
+//   - 不是租户成员（且不是超级管理员）、或看不到该项目时，返回 NOT_FOUND，不泄露资源是否存在；
+//   - 能看到资源但角色不足时，返回 PERMISSION_DENIED。
+//
+// 超级管理员在任一租户中按租户管理员处理；租户管理员能看到并管理本租户全部项目；
+// 其他租户角色只能看到自己所属的项目，并按项目角色授权。
+package authz
+
+import (
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+)
+
+// 租户角色，与 memberships.role 一致。
+const (
+	TenantAdmin = "tenant_admin"
+	Member      = "member"
+	Auditor     = "auditor"
+)
+
+// 项目角色，与 project_members.role 一致。
+const (
+	ProjectAdmin  = "project_admin"
+	ProjectMember = "project_member"
+)
+
+// Principal 是调用者在当前租户中的身份。
+type Principal struct {
+	UserID     string
+	SuperAdmin bool
+	// TenantRole 为空表示不是该租户的成员。
+	TenantRole string
+}
+
+// effectiveTenantRole 返回授权时使用的租户角色：超级管理员视为租户管理员。
+func (p Principal) effectiveTenantRole() string {
+	if p.SuperAdmin {
+		return TenantAdmin
+	}
+	return p.TenantRole
+}
+
+// TenantAction 是租户级动作。
+type TenantAction string
+
+// 租户级动作。
+const (
+	TenantRead   TenantAction = "tenant.read"
+	TenantUpdate TenantAction = "tenant.update"
+	// ProjectListAll 表示能看到租户内全部项目；没有该权限时只能看到自己所属的项目。
+	ProjectListAll TenantAction = "project.list_all"
+	ProjectCreate  TenantAction = "project.create"
+	// MemberList 是查看租户成员目录：项目管理员需要从租户成员中挑选项目成员，因此所有租户角色都可以查看。
+	MemberList TenantAction = "member.list"
+	// MemberManage 包括邀请、修改角色、停用成员与管理邀请。
+	MemberManage TenantAction = "member.manage"
+	// SSOManage 是查看与修改租户 OIDC 配置。
+	SSOManage TenantAction = "sso.manage"
+	// TargetManage 是接入、修改、删除机器，调整可见范围与节点运维（需求文档 §3.2：项目管理员不能接入机器、不能改变分配）。
+	TargetManage TenantAction = "target.manage"
+	// TargetListAll 表示能看到租户内全部机器；没有该权限时只能看到所属项目可用的机器。
+	TargetListAll TenantAction = "target.list_all"
+	// InstanceListAll 表示能看到租户内全部实例；没有该权限时只能看到自己的实例与所管理项目中的实例。
+	InstanceListAll TenantAction = "instance.list_all"
+	// ModelProviderManage 是维护模型供应商与其 API Key（需求文档 §10.2.9）。
+	ModelProviderManage TenantAction = "model_provider.manage"
+	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
+	TenantChangeStatus TenantAction = "tenant.change_status"
+	TenantSetPlan      TenantAction = "tenant.set_plan"
+)
+
+// superAdminOnly 是只有超级管理员能执行的租户级动作；租户内角色一律 403。
+var superAdminOnly = map[TenantAction]bool{TenantChangeStatus: true, TenantSetPlan: true}
+
+var tenantRules = map[TenantAction]map[string]bool{
+	TenantRead:     {TenantAdmin: true, Member: true, Auditor: true},
+	TenantUpdate:   {TenantAdmin: true},
+	ProjectListAll: {TenantAdmin: true},
+	ProjectCreate:  {TenantAdmin: true},
+	MemberList:     {TenantAdmin: true, Member: true, Auditor: true},
+	MemberManage:   {TenantAdmin: true},
+	SSOManage:      {TenantAdmin: true},
+	TargetManage:   {TenantAdmin: true},
+	TargetListAll:  {TenantAdmin: true},
+
+	InstanceListAll:     {TenantAdmin: true},
+	ModelProviderManage: {TenantAdmin: true},
+}
+
+// CanTenant 判定租户级动作。
+func CanTenant(p Principal, a TenantAction) error {
+	role := p.effectiveTenantRole()
+	if role == "" {
+		return errs.NotFound("tenant")
+	}
+	if superAdminOnly[a] {
+		if p.SuperAdmin {
+			return nil
+		}
+		return denied(string(a))
+	}
+	if !tenantRules[a][role] {
+		return denied(string(a))
+	}
+	return nil
+}
+
+// ProjectAction 是项目级动作。
+type ProjectAction string
+
+// 项目级动作。
+const (
+	ProjectRead           ProjectAction = "project.read"
+	ProjectUpdate         ProjectAction = "project.update"
+	ProjectManageMembers  ProjectAction = "project.manage_members"
+	ProjectArchive        ProjectAction = "project.archive"
+	ProjectDelete         ProjectAction = "project.delete"
+	ProjectCreateInstance ProjectAction = "project.create_instance"
+)
+
+// 项目动作所需的项目角色；租户管理员不受此表限制（除 tenantAdminOnly 外都允许）。
+var projectRules = map[ProjectAction]map[string]bool{
+	ProjectRead:           {ProjectAdmin: true, ProjectMember: true},
+	ProjectUpdate:         {ProjectAdmin: true},
+	ProjectManageMembers:  {ProjectAdmin: true},
+	ProjectArchive:        {},
+	ProjectDelete:         {},
+	ProjectCreateInstance: {ProjectAdmin: true, ProjectMember: true},
+}
+
+// CanProject 判定项目级动作。projectRole 为调用者在该项目中的角色，不是项目成员时为空。
+func CanProject(p Principal, projectRole string, a ProjectAction) error {
+	switch p.effectiveTenantRole() {
+	case "":
+		return errs.NotFound("project")
+	case TenantAdmin:
+		if _, known := projectRules[a]; !known {
+			return denied(string(a))
+		}
+		return nil
+	}
+	if projectRole == "" {
+		return errs.NotFound("project")
+	}
+	if !projectRules[a][projectRole] {
+		return denied(string(a))
+	}
+	return nil
+}
+
+func denied(action string) error {
+	return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": action})
+}
+
+// PlatformAction 是不属于任何租户的平台级动作。
+type PlatformAction string
+
+// 平台级动作，只允许超级管理员。
+const (
+	PlatformListTenants  PlatformAction = "platform.list_tenants"
+	PlatformCreateTenant PlatformAction = "platform.create_tenant"
+	PlatformListPlans    PlatformAction = "platform.list_plans"
+	// PlatformManageCatalog 是维护 Agent 目录与 Runtime 版本（需求文档 §9.5"职责划分"）。
+	PlatformManageCatalog PlatformAction = "platform.manage_catalog"
+)
+
+// CanPlatform 判定平台级动作。平台资源的存在不是秘密，因此非超级管理员返回 403 而不是 404。
+func CanPlatform(p Principal, a PlatformAction) error {
+	if !p.SuperAdmin {
+		return denied(string(a))
+	}
+	return nil
+}
+
+// CanInstance 判定对实例的访问（需求文档 §3.2）：项目管理员与租户管理员可以查看并管理项目内任意实例的生命周期
+// （admin 为 true）；所有者在仍是项目成员时可以管理自己的实例；其他人一律 NOT_FOUND，不泄露实例是否存在。
+// 进入实例（:connect、经 Gateway 访问）另有"成员私有"规则，不由本函数放行。
+func CanInstance(p Principal, projectRole string, owner bool) (admin bool, err error) {
+	switch {
+	case p.effectiveTenantRole() == "":
+		return false, errs.NotFound("instance")
+	case p.effectiveTenantRole() == TenantAdmin, projectRole == ProjectAdmin:
+		return true, nil
+	case owner && projectRole != "":
+		return false, nil
+	}
+	return false, errs.NotFound("instance")
+}

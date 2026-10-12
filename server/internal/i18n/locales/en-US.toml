@@ -1,0 +1,82 @@
+# Backend messages (English). Keys must match zh-CN.toml.
+
+[error.INVALID_ARGUMENT]
+other = "The request is invalid"
+[error.UNAUTHENTICATED]
+other = "Please sign in"
+[error.PERMISSION_DENIED]
+other = "You do not have permission to perform this action"
+[error.NOT_FOUND]
+other = "The resource was not found"
+[error.CONFLICT]
+other = "The resource already exists or conflicts with existing data"
+[error.INVALID_STATE]
+other = "This action is not allowed in the current state"
+[error.OPERATION_IN_PROGRESS]
+other = "Another operation is in progress, please try again later"
+[error.QUOTA_EXCEEDED]
+other = "Quota exceeded"
+[error.RATE_LIMITED]
+other = "Too many requests, please try again later"
+[error.UNAVAILABLE]
+other = "The service is temporarily unavailable"
+[error.INTERNAL]
+other = "Internal server error"
+[error.INVALID_CREDENTIALS]
+other = "Incorrect email or password"
+[error.INVALID_CURRENT_PASSWORD]
+other = "The current password is incorrect"
+[error.ACCOUNT_LOCKED]
+other = "The account is temporarily locked, please try again later"
+[error.ACCOUNT_DISABLED]
+other = "The account is disabled"
+[error.PASSWORD_CHANGE_REQUIRED]
+other = "Please change your initial password first"
+[error.WEAK_PASSWORD]
+other = "The password does not meet the requirements (at least 12 characters)"
+[error.TENANT_SUSPENDED]
+other = "This tenant is suspended"
+[error.INVITATION_INVALID]
+other = "The invitation link is invalid, expired or already used"
+
+[mail.invitation.subject]
+other = "{{.TenantName}} invited you to OpenGent"
+[mail.invitation.body]
+other = """Hello,
+
+{{.InviterName}} invited you to join the tenant "{{.TenantName}}" on OpenGent as {{.Role}}.
+
+Open the link below before {{.ExpiresAt}} to accept the invitation and set your password:
+{{.AcceptURL}}
+
+The link can be used only once. If you did not expect this email, you can ignore it.
+"""
+
+[mail.joined.subject]
+other = "You have joined {{.TenantName}}"
+[mail.joined.body]
+other = """Hello,
+
+{{.InviterName}} added you to the tenant "{{.TenantName}}" on OpenGent as {{.Role}}.
+
+Sign in with your existing account to get started:
+{{.LoginURL}}
+"""
+
+[notification.joined.title]
+other = "You have joined {{.TenantName}}"
+[notification.joined.body]
+other = "{{.InviterName}} added you to this tenant as {{.Role}}."
+
+[role.tenant_admin]
+other = "tenant admin"
+[role.member]
+other = "member"
+[role.auditor]
+other = "auditor"
+[error.INSTANCE_WAKING]
+other = "The instance is starting, please try again shortly"
+[error.INSTANCE_STOPPED]
+other = "The instance is stopped; start it first"
+[error.INSTANCE_UNAVAILABLE]
+other = "The instance is not available in its current state"

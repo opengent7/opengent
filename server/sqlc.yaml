@@ -1,0 +1,14 @@
+# sqlc 配置：表结构来自 goose 迁移，查询在 internal/store/queries（AGENTS.md §3.1、§3.8）
+version: "2"
+sql:
+  - engine: postgresql
+    schema: internal/store/migrations
+    queries: internal/store/queries
+    gen:
+      go:
+        package: sqlc
+        out: internal/store/sqlc
+        sql_package: pgx/v5
+        emit_json_tags: false
+        emit_interface: true
+        emit_empty_slices: true

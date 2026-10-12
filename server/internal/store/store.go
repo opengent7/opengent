@@ -1,0 +1,173 @@
+// Package store 封装 PostgreSQL 访问：连接池、内嵌迁移与事务边界（AGENTS.md §3.2、§3.8）。
+//
+// 查询代码由 sqlc 生成在 internal/store/sqlc；service 层通过 WithTx 获取事务内的查询对象。
+package store
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+// Store 持有连接池。
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+// Open 创建连接池并验证连通性。appRole 非空时，每个连接建立后执行 SET ROLE，
+// 使应用以受行级安全约束的角色查询（超级用户与表所有者以外的身份）。
+func Open(ctx context.Context, url string, maxConns int32, appRole string) (*Store, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	if maxConns > 0 {
+		cfg.MaxConns = maxConns
+	}
+	// 会话时区固定为 UTC：API 时间一律为 RFC 3339 UTC（AGENTS.md §3.3），不随数据库服务器的时区设置变化。
+	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
+	setRole := ""
+	if appRole != "" {
+		setRole = "SET ROLE " + pgx.Identifier{appRole}.Sanitize()
+	}
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		// pgx 默认把 timestamptz 扫描为进程本地时区，这里统一为 UTC。
+		conn.TypeMap().RegisterType(&pgtype.Type{
+			Name: "timestamptz", OID: pgtype.TimestamptzOID,
+			Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC},
+		})
+		if setRole == "" {
+			return nil
+		}
+		_, err := conn.Exec(ctx, setRole)
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create pool: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("ping database: %w", err)
+	}
+	return &Store{pool: pool}, nil
+}
+
+// Close 关闭连接池。
+func (s *Store) Close() { s.pool.Close() }
+
+// Ping 检查数据库连通性。
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+
+// Queries 返回不在事务中的查询对象。
+func (s *Store) Queries() *sqlc.Queries { return sqlc.New(s.pool) }
+
+// Migrate 执行内嵌的 goose 迁移到最新版本。迁移使用独立连接，以连接串中的用户
+// （表所有者）身份执行，不切换到应用角色。应用角色由迁移创建，因此必须先迁移再 Open。
+func Migrate(ctx context.Context, url string, logger *slog.Logger) error {
+	connCfg, err := pgx.ParseConfig(url)
+	if err != nil {
+		return fmt.Errorf("parse database url: %w", err)
+	}
+	db := stdlib.OpenDB(*connCfg)
+	defer func() { _ = db.Close() }()
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
+	if err != nil {
+		return fmt.Errorf("create migration provider: %w", err)
+	}
+	results, err := provider.Up(ctx)
+	if err != nil {
+		return fmt.Errorf("run migrations: %w", err)
+	}
+	for _, r := range results {
+		logger.InfoContext(ctx, "migration applied", "version", r.Source.Version, "duration", r.Duration)
+	}
+	return nil
+}
+
+// Scope 是一次数据库访问的作用域，对应行级安全策略读取的事务级设置
+// （app.tenant_id、app.user_id、app.platform_scope，见 00002_core.sql）。
+// 零值表示不访问任何租户数据：租户表在未设置作用域时读不到任何行。
+type Scope struct {
+	TenantID string
+	UserID   string
+	// Platform 表示超级管理员的跨租户操作，必须显式使用并写审计（AGENTS.md §3.5）。
+	Platform bool
+}
+
+// WithTx 在无租户作用域的事务中执行 fn，用于用户、会话等非租户表。
+func (s *Store) WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error {
+	return s.WithScope(ctx, Scope{}, fn)
+}
+
+// WithTenant 在指定租户（与可选用户）的作用域内执行 fn。
+func (s *Store) WithTenant(ctx context.Context, tenantID, userID string, fn func(q *sqlc.Queries) error) error {
+	return s.WithScope(ctx, Scope{TenantID: tenantID, UserID: userID}, fn)
+}
+
+// WithPlatformScope 在跨租户作用域内执行 fn。调用方负责写审计。
+func (s *Store) WithPlatformScope(ctx context.Context, fn func(q *sqlc.Queries) error) error {
+	return s.WithScope(ctx, Scope{Platform: true}, fn)
+}
+
+// WithScope 在一个事务中设置作用域后执行 fn；fn 返回错误或 panic 时回滚。
+func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error {
+	return s.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
+}
+
+// WithScopeTx 同 WithScope，同时把事务交给 fn，用于在同一事务中写入任务队列（River 的 InsertTx）。
+func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			_ = tx.Rollback(ctx)
+			panic(p)
+		}
+		if err != nil {
+			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+				err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
+			}
+		}
+	}()
+	platform := ""
+	if scope.Platform {
+		platform = "on"
+	}
+	// set_config 的第三个参数 true 表示只在当前事务内生效。
+	if _, err = tx.Exec(ctx,
+		"SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.platform_scope', $3, true)",
+		scope.TenantID, scope.UserID, platform); err != nil {
+		return fmt.Errorf("set scope: %w", err)
+	}
+	if err = fn(sqlc.New(tx), tx); err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+	return nil
+}
+
+// Pool 返回连接池（以应用角色查询），供任务队列使用。
+func (s *Store) Pool() *pgxpool.Pool { return s.pool }
+
+// DB 返回 database/sql 句柄，仅供测试与工具使用。
+func (s *Store) DB() *sql.DB { return stdlib.OpenDBFromPool(s.pool) }

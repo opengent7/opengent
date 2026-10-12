@@ -1,0 +1,221 @@
+package tunnel
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
+
+	"github.com/opengent7/opengent/server/internal/pki"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+// NodeControl 是控制面向节点下发指令、访问实例端口所需的能力。同进程时由 Hub 直接满足，
+// 跨进程时由 ControlClient 经 Gateway 的 NodeControlService 满足（D-021）。
+type NodeControl interface {
+	Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error
+	// OpenStream 打开到实例端口的数据流；ctx 只约束建立过程，连接由调用方 Close。
+	OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error)
+}
+
+var _ NodeControl = (*Hub)(nil)
+
+// dialOpenTimeout 是 Gateway 为控制面打开数据流的等待上限。
+const dialOpenTimeout = 15 * time.Second
+
+// ControlServer 在 Gateway 中实现 NodeControlService：只接受平台组件证书，把请求转给本进程的 Hub。
+type ControlServer struct {
+	tunnelv1.UnimplementedNodeControlServiceServer
+	Hub    *Hub
+	Logger *slog.Logger
+}
+
+// Register 把 ControlServer 注册到 gRPC 服务器（服务器须要求并校验客户端证书，见 ServerTLSConfig）。
+func (s *ControlServer) Register(gs *grpc.Server) { tunnelv1.RegisterNodeControlServiceServer(gs, s) }
+
+// SendControl 转发控制消息。
+func (s *ControlServer) SendControl(ctx context.Context, req *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
+	if err := platformPeer(ctx); err != nil {
+		return nil, err
+	}
+	if req.GetNodeId() == "" || req.GetMessage() == nil {
+		return nil, status.Error(codes.InvalidArgument, "node_id and message are required")
+	}
+	if req.GetMessage().GetOpenStream() != nil || req.GetMessage().GetHelloAck() != nil {
+		return nil, status.Error(codes.InvalidArgument, "use Dial to open streams")
+	}
+	if err := s.Hub.Send(ctx, req.GetNodeId(), req.GetMessage()); err != nil {
+		if errors.Is(err, ErrNodeOffline) {
+			return nil, status.Error(codes.Unavailable, ErrNodeOffline.Error())
+		}
+		return nil, status.FromContextError(err).Err()
+	}
+	return &tunnelv1.SendControlResponse{}, nil
+}
+
+// Dial 打开到实例端口的数据流并在两端之间转发。
+func (s *ControlServer) Dial(stream grpc.BidiStreamingServer[tunnelv1.DialFrame, tunnelv1.DataFrame]) error {
+	if err := platformPeer(stream.Context()); err != nil {
+		return err
+	}
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	target := first.GetTarget()
+	if target == nil || target.GetNodeId() == "" || target.GetInstanceId() == "" || target.GetPort() == 0 {
+		return status.Error(codes.InvalidArgument, "first frame must carry the dial target")
+	}
+	octx, cancel := context.WithTimeout(stream.Context(), dialOpenTimeout)
+	conn, err := s.Hub.OpenStream(octx, target.GetNodeId(), target.GetInstanceId(), target.GetPort())
+	cancel()
+	id := newStreamID()
+	if err != nil {
+		s.Logger.WarnContext(stream.Context(), "dial for control plane", "node_id", target.GetNodeId(),
+			"instance_id", target.GetInstanceId(), "port", target.GetPort(), "error", err)
+		msg := "dial failed"
+		if errors.Is(err, ErrNodeOffline) {
+			msg = ErrNodeOffline.Error()
+		}
+		return stream.Send(&tunnelv1.DataFrame{StreamId: id, Error: msg})
+	}
+	if err := stream.Send(&tunnelv1.DataFrame{StreamId: id}); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	done := make(chan struct{})
+	pipe(newStreamConn(id, dialServerStream{stream}, func() { close(done) }, nil), conn)
+	select {
+	case <-done:
+	case <-stream.Context().Done():
+	}
+	return nil
+}
+
+// dialServerStream 把 Dial 的服务端流适配为 frameStream。
+type dialServerStream struct {
+	grpc.BidiStreamingServer[tunnelv1.DialFrame, tunnelv1.DataFrame]
+}
+
+func (d dialServerStream) Recv() (*tunnelv1.DataFrame, error) {
+	m, err := d.BidiStreamingServer.Recv()
+	if err != nil {
+		return nil, err
+	}
+	if m.GetFrame() == nil {
+		return nil, status.Error(codes.InvalidArgument, "expected a data frame")
+	}
+	return m.GetFrame(), nil
+}
+
+// platformPeer 要求对端是平台组件证书（节点证书即使由同一 CA 签发也被拒绝）。
+func platformPeer(ctx context.Context) error {
+	p, ok := peer.FromContext(ctx)
+	if !ok {
+		return status.Error(codes.Unauthenticated, "no peer")
+	}
+	info, ok := p.AuthInfo.(credentials.TLSInfo)
+	if !ok || len(info.State.VerifiedChains) == 0 || len(info.State.VerifiedChains[0]) == 0 {
+		return status.Error(codes.Unauthenticated, "client certificate required")
+	}
+	if _, err := pki.PlatformNameFromCertificate(info.State.VerifiedChains[0][0]); err != nil {
+		return status.Error(codes.PermissionDenied, "platform component certificate required")
+	}
+	return nil
+}
+
+// ControlClient 是控制面访问 Gateway NodeControlService 的客户端，满足 NodeControl。
+type ControlClient struct {
+	conn   *grpc.ClientConn
+	client tunnelv1.NodeControlServiceClient
+}
+
+// NewControlClient 创建客户端（连接按需建立）。cert 是控制面的平台组件证书，ca 用于校验 Gateway 的服务端证书。
+func NewControlClient(address, serverName string, cert tls.Certificate, ca *pki.CA) (*ControlClient, error) {
+	tlsCfg := &tls.Config{
+		MinVersion: tls.VersionTLS13, ServerName: serverName, RootCAs: ca.Pool(),
+		Certificates: []tls.Certificate{cert},
+	}
+	conn, err := grpc.NewClient(address,
+		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
+		grpc.WithKeepaliveParams(clientKeepalive))
+	if err != nil {
+		return nil, fmt.Errorf("create node control client: %w", err)
+	}
+	return &ControlClient{conn: conn, client: tunnelv1.NewNodeControlServiceClient(conn)}, nil
+}
+
+// Close 关闭到 Gateway 的连接。
+func (c *ControlClient) Close() error { return c.conn.Close() }
+
+// Send 经 Gateway 向节点发送控制消息；节点不在线时返回 ErrNodeOffline。
+func (c *ControlClient) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
+	_, err := c.client.SendControl(ctx, &tunnelv1.SendControlRequest{NodeId: nodeID, Message: msg})
+	if status.Code(err) == codes.Unavailable {
+		return fmt.Errorf("%w: %w", ErrNodeOffline, err)
+	}
+	return err
+}
+
+// OpenStream 经 Gateway 打开到实例端口的数据流。
+func (c *ControlClient) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
+	// 数据流的生命周期独立于 ctx（ctx 只约束建立过程），由连接的 Close 或超时结束。
+	sctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stream, err := c.client.Dial(sctx)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("dial %s/%s: %w", nodeID, instanceID, err)
+	}
+	type result struct {
+		f   *tunnelv1.DataFrame
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		if err := stream.Send(&tunnelv1.DialFrame{Payload: &tunnelv1.DialFrame_Target{Target: &tunnelv1.DialTarget{
+			NodeId: nodeID, InstanceId: instanceID, Port: port,
+		}}}); err != nil {
+			ch <- result{err: err}
+			return
+		}
+		f, err := stream.Recv()
+		ch <- result{f, err}
+	}()
+	var r result
+	select {
+	case r = <-ch:
+	case <-ctx.Done():
+		cancel()
+		return nil, fmt.Errorf("dial %s/%s: %w", nodeID, instanceID, ctx.Err())
+	}
+	switch {
+	case r.err != nil:
+		cancel()
+		return nil, fmt.Errorf("dial %s/%s: %w", nodeID, instanceID, r.err)
+	case r.f.GetError() == ErrNodeOffline.Error():
+		cancel()
+		return nil, ErrNodeOffline
+	case r.f.GetError() != "":
+		cancel()
+		return nil, fmt.Errorf("dial %s/%s: %s", nodeID, instanceID, r.f.GetError())
+	}
+	return newStreamConn(r.f.GetStreamId(), dialClientStream{stream}, cancel, func() { _ = stream.CloseSend() }), nil
+}
+
+// dialClientStream 把 Dial 的客户端流适配为 frameStream。
+type dialClientStream struct {
+	grpc.BidiStreamingClient[tunnelv1.DialFrame, tunnelv1.DataFrame]
+}
+
+func (d dialClientStream) Send(f *tunnelv1.DataFrame) error {
+	return d.BidiStreamingClient.Send(&tunnelv1.DialFrame{Payload: &tunnelv1.DialFrame_Frame{Frame: f}})
+}

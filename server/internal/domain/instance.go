@@ -1,0 +1,323 @@
+package domain
+
+import (
+	"errors"
+	"slices"
+	"time"
+)
+
+// InstanceState 是实例状态（需求文档 §5.2）。对外 API 与数据库使用小写下划线形式。
+type InstanceState string
+
+// 实例状态。
+const (
+	StatePending       InstanceState = "pending"
+	StateProvisioning  InstanceState = "provisioning"
+	StateStarting      InstanceState = "starting"
+	StateRunning       InstanceState = "running"
+	StateHibernating   InstanceState = "hibernating"
+	StateHibernated    InstanceState = "hibernated"
+	StateWaking        InstanceState = "waking"
+	StateRestarting    InstanceState = "restarting"
+	StateStopping      InstanceState = "stopping"
+	StateStopped       InstanceState = "stopped"
+	StateReclaiming    InstanceState = "reclaiming"
+	StateArchived      InstanceState = "archived"
+	StatePurged        InstanceState = "purged"
+	StateFailed        InstanceState = "failed"
+	StateUnavailable   InstanceState = "unavailable"
+	StateSnapshotting  InstanceState = "snapshotting"
+	StateRebuilding    InstanceState = "rebuilding"
+	StateDeletePending InstanceState = "delete_pending"
+	StateDeleting      InstanceState = "deleting"
+)
+
+// AllInstanceStates 列出全部状态，供测试与校验使用。
+var AllInstanceStates = []InstanceState{
+	StatePending, StateProvisioning, StateStarting, StateRunning, StateHibernating, StateHibernated, StateWaking,
+	StateRestarting, StateStopping, StateStopped, StateReclaiming, StateArchived, StatePurged, StateFailed,
+	StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending, StateDeleting,
+}
+
+// transitional 是过渡状态（需求文档 §5.2.1 脚注）：期间的变更类操作返回 OPERATION_IN_PROGRESS。
+var transitional = map[InstanceState]bool{
+	StatePending: true, StateProvisioning: true, StateStarting: true, StateWaking: true, StateRestarting: true,
+	StateHibernating: true, StateStopping: true, StateSnapshotting: true, StateRebuilding: true,
+	StateReclaiming: true, StateDeleting: true,
+}
+
+// IsTransitional 报告 s 是否为过渡状态。
+func (s InstanceState) IsTransitional() bool { return transitional[s] }
+
+// CountsAsRunning 报告该状态是否计入"同时运行实例数"配额与节点已分配资源：占用或即将占用计算资源的状态。
+func (s InstanceState) CountsAsRunning() bool {
+	switch s {
+	case StatePending, StateProvisioning, StateStarting, StateRunning, StateWaking, StateRestarting,
+		StateHibernating, StateStopping, StateSnapshotting, StateRebuilding:
+		return true
+	}
+	return false
+}
+
+// CountsAsInstance 报告该状态是否计入"实例总数"配额：已清除或正在清除的实例不计入。
+func (s InstanceState) CountsAsInstance() bool { return s != StatePurged && s != StateDeleting }
+
+// RunningStates 返回计入运行配额与节点已分配资源的状态（字符串形式，供查询使用）。
+func RunningStates() []string { return statesWhere(InstanceState.CountsAsRunning) }
+
+// CountedStates 返回计入实例总数配额的状态。
+func CountedStates() []string { return statesWhere(InstanceState.CountsAsInstance) }
+
+func statesWhere(f func(InstanceState) bool) []string {
+	var out []string
+	for _, s := range AllInstanceStates {
+		if f(s) {
+			out = append(out, string(s))
+		}
+	}
+	return out
+}
+
+// InstanceAction 是对实例的操作（需求文档 §5.2.1 的行）。
+type InstanceAction string
+
+// 实例操作。
+const (
+	ActionStart       InstanceAction = "start"
+	ActionStop        InstanceAction = "stop"
+	ActionHibernate   InstanceAction = "hibernate"
+	ActionWake        InstanceAction = "wake"
+	ActionRestart     InstanceAction = "restart"
+	ActionUpgrade     InstanceAction = "upgrade"
+	ActionKeepAwake   InstanceAction = "keep_awake"
+	ActionConnect     InstanceAction = "connect"
+	ActionRetry       InstanceAction = "retry"
+	ActionSnapshot    InstanceAction = "snapshot"
+	ActionRebuild     InstanceAction = "rebuild"
+	ActionDelete      InstanceAction = "delete"
+	ActionForceDelete InstanceAction = "force_delete"
+	ActionUndelete    InstanceAction = "undelete"
+	ActionRestore     InstanceAction = "restore"
+	ActionPin         InstanceAction = "pin"
+	ActionUnpin       InstanceAction = "unpin"
+)
+
+// AllInstanceActions 列出全部操作，供测试使用。
+var AllInstanceActions = []InstanceAction{
+	ActionStart, ActionStop, ActionHibernate, ActionWake, ActionRestart, ActionUpgrade, ActionKeepAwake,
+	ActionConnect, ActionRetry, ActionSnapshot, ActionRebuild, ActionDelete, ActionForceDelete, ActionUndelete,
+	ActionRestore, ActionPin, ActionUnpin,
+}
+
+// 实例操作的判定结果。
+var (
+	ErrInvalidState        = errors.New("the operation is not allowed in the current state")
+	ErrOperationInProgress = errors.New("another operation is in progress")
+	ErrAdminOnly           = errors.New("only administrators may perform this operation in the current state")
+	// ErrInstanceWaking 表示实例正在唤醒（或 :connect 触发了唤醒），客户端稍后重试。
+	ErrInstanceWaking = errors.New("the instance is waking up")
+	// ErrInstanceStopped 表示实例已停止，需要手动启动后才能连接。
+	ErrInstanceStopped = errors.New("the instance is stopped")
+)
+
+// rule 描述一个操作在各稳定状态下的结果；未列出的稳定状态为 ErrInvalidState。
+type rule struct {
+	allowed   []InstanceState
+	adminOnly []InstanceState
+	// inTransition 为 true 表示过渡状态下也允许（不是变更类操作，如 :pin）。
+	inTransition bool
+}
+
+var actionRules = map[InstanceAction]rule{
+	ActionStart:     {allowed: []InstanceState{StateStopped}},
+	ActionStop:      {allowed: []InstanceState{StateRunning, StateHibernated}},
+	ActionHibernate: {allowed: []InstanceState{StateRunning}},
+	ActionWake:      {allowed: []InstanceState{StateHibernated}},
+	ActionRestart:   {allowed: []InstanceState{StateRunning}},
+	ActionUpgrade:   {allowed: []InstanceState{StateRunning, StateHibernated, StateStopped}},
+	ActionKeepAwake: {allowed: []InstanceState{StateRunning, StateHibernated}},
+	ActionRetry:     {allowed: []InstanceState{StateFailed}},
+	ActionSnapshot:  {allowed: []InstanceState{StateRunning, StateHibernated, StateStopped, StateFailed}},
+	ActionRebuild: {
+		allowed:   []InstanceState{StateRunning, StateHibernated, StateStopped, StateFailed},
+		adminOnly: []InstanceState{StateUnavailable},
+	},
+	ActionDelete: {
+		allowed:   []InstanceState{StateRunning, StateHibernated, StateStopped, StateFailed, StateArchived},
+		adminOnly: []InstanceState{StateUnavailable},
+	},
+	// 立即删除（跳过宽限期）只允许管理员（需求文档 §5.3.5）：经 DeletePending 立即进入 Deleting。
+	ActionForceDelete: {adminOnly: []InstanceState{
+		StateRunning, StateHibernated, StateStopped, StateFailed, StateArchived, StateUnavailable, StateDeletePending,
+	}},
+	ActionUndelete: {allowed: []InstanceState{StateDeletePending}},
+	ActionRestore:  {allowed: []InstanceState{StateArchived}},
+	ActionPin: {
+		allowed:      []InstanceState{StateRunning, StateHibernated, StateStopped, StateFailed, StateArchived, StateUnavailable},
+		inTransition: true,
+	},
+	ActionUnpin: {
+		allowed:      []InstanceState{StateRunning, StateHibernated, StateStopped, StateFailed, StateArchived, StateUnavailable},
+		inTransition: true,
+	},
+}
+
+// CheckAction 按需求文档 §5.2.1 的状态 × 操作矩阵判定操作能否执行。admin 表示调用者是该实例所在项目的
+// 项目管理员、租户管理员或超级管理员。:connect 的结果另见 ErrInstanceWaking / ErrInstanceStopped。
+func CheckAction(s InstanceState, a InstanceAction, admin bool) error {
+	if s == StatePurged {
+		return ErrInvalidState
+	}
+	if a == ActionConnect {
+		switch s {
+		case StateRunning:
+			return nil
+		case StateHibernated, StateWaking:
+			return ErrInstanceWaking
+		case StateStopped:
+			return ErrInstanceStopped
+		}
+		return ErrInvalidState
+	}
+	r, ok := actionRules[a]
+	if !ok {
+		return ErrInvalidState
+	}
+	if s.IsTransitional() {
+		if r.inTransition {
+			return nil
+		}
+		return ErrOperationInProgress
+	}
+	if slices.Contains(r.allowed, s) {
+		return nil
+	}
+	if slices.Contains(r.adminOnly, s) {
+		if admin {
+			return nil
+		}
+		return ErrAdminOnly
+	}
+	return ErrInvalidState
+}
+
+// instanceTransitions 是需求文档 §5.2 状态图中的全部边。控制器只按这些边推进状态。
+var instanceTransitions = map[InstanceState][]InstanceState{
+	StatePending:       {StateProvisioning, StateFailed},
+	StateProvisioning:  {StateStarting, StateFailed},
+	StateStarting:      {StateRunning, StateFailed},
+	StateRunning:       {StateHibernating, StateRestarting, StateStopping, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
+	StateHibernating:   {StateHibernated},
+	StateHibernated:    {StateWaking, StateStopped, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
+	StateWaking:        {StateRunning},
+	StateRestarting:    {StateRunning},
+	StateStopping:      {StateStopped, StateFailed},
+	StateStopped:       {StateStarting, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
+	StateReclaiming:    {StateArchived},
+	StateArchived:      {StateProvisioning, StatePurged},
+	StateFailed:        {StatePending, StateSnapshotting, StateRebuilding, StateDeletePending},
+	StateUnavailable:   {StateRunning, StateHibernated, StateStopped, StateRebuilding, StateDeletePending},
+	StateSnapshotting:  {StateRunning, StateHibernated, StateStopped},
+	StateRebuilding:    {StateStarting, StateFailed},
+	StateDeletePending: {StateStopped, StateDeleting},
+	StateDeleting:      {StatePurged},
+}
+
+// CanTransition 报告 from → to 是否是状态图中的一条边。
+func CanTransition(from, to InstanceState) bool {
+	return slices.Contains(instanceTransitions[from], to)
+}
+
+// DeletionGrace 是删除宽限期 deletion_grace 的默认值（需求文档 §5.3.5）。
+const DeletionGrace = 24 * time.Hour
+
+// InstanceClass 是实例规格（需求文档 §6.6）。M1a 使用平台内置规格，租户自定义规格在 M1b。
+type InstanceClass struct {
+	Key         string
+	CPUMillis   int64
+	MemoryBytes int64
+	DiskBytes   int64
+}
+
+// DefaultInstanceClass 是成员默认使用的规格 standard-2c4g（2 vCPU、4 GiB 内存、20 GiB 磁盘）。
+const DefaultInstanceClass = "standard-2c4g"
+
+var builtinClasses = []InstanceClass{
+	{Key: "small-1c2g", CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
+	{Key: DefaultInstanceClass, CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30},
+	{Key: "large-4c8g", CPUMillis: 4000, MemoryBytes: 8 << 30, DiskBytes: 40 << 30},
+}
+
+// ErrUnknownInstanceClass 表示规格不存在。
+var ErrUnknownInstanceClass = errors.New("unknown instance class")
+
+// LookupInstanceClass 按 key 返回规格；key 为空时返回默认规格。
+func LookupInstanceClass(key string) (InstanceClass, error) {
+	if key == "" {
+		key = DefaultInstanceClass
+	}
+	for _, c := range builtinClasses {
+		if c.Key == key {
+			return c, nil
+		}
+	}
+	return InstanceClass{}, ErrUnknownInstanceClass
+}
+
+// InstanceClasses 返回内置规格列表。
+func InstanceClasses() []InstanceClass { return slices.Clone(builtinClasses) }
+
+// NodeCandidate 是调度器看到的一个节点。
+type NodeCandidate struct {
+	NodeID          string
+	TargetID        string
+	Ready           bool
+	Cordoned        bool
+	Draining        bool
+	CapacityCPU     int64
+	CapacityMemory  int64
+	AllocatedCPU    int64
+	AllocatedMemory int64
+	SandboxRuntimes []string
+}
+
+// ErrNoCapacity 表示没有满足条件的节点。
+var ErrNoCapacity = errors.New("no node has enough free capacity")
+
+// PickNode 从候选节点中选择一个：节点必须 Ready、未封锁、未排空、剩余 CPU 与内存满足规格，
+// 需要特定沙箱运行时时必须支持；满足条件的节点中选剩余内存最多的（同分时按节点 ID，保证结果确定）。
+func PickNode(nodes []NodeCandidate, cpu, memory int64, sandboxRuntime string) (NodeCandidate, error) {
+	var best NodeCandidate
+	found := false
+	var bestFree int64
+	for _, n := range nodes {
+		if !n.Ready || n.Cordoned || n.Draining {
+			continue
+		}
+		if sandboxRuntime != "" && !slices.Contains(n.SandboxRuntimes, sandboxRuntime) {
+			continue
+		}
+		freeCPU, freeMem := n.CapacityCPU-n.AllocatedCPU, n.CapacityMemory-n.AllocatedMemory
+		if freeCPU < cpu || freeMem < memory {
+			continue
+		}
+		if !found || freeMem > bestFree || (freeMem == bestFree && n.NodeID < best.NodeID) {
+			best, bestFree, found = n, freeMem, true
+		}
+	}
+	if !found {
+		return NodeCandidate{}, ErrNoCapacity
+	}
+	return best, nil
+}
+
+// SandboxRuntimeFor 返回沙箱等级对应的 Docker 运行时（需求文档 §8.6.2）：standard 使用节点默认运行时。
+func SandboxRuntimeFor(level string) string {
+	switch level {
+	case "gvisor":
+		return "runsc"
+	case "kata":
+		return "kata-runtime"
+	}
+	return ""
+}

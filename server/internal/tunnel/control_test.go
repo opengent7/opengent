@@ -1,0 +1,158 @@
+package tunnel
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+// serveControl 启动 NodeControlService（与 Gateway 中相同：要求平台 CA 签发的客户端证书）。
+func (p *platform) serveControl() string {
+	p.t.Helper()
+	cert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	gs := grpc.NewServer(ServerOptions(ServerTLSConfig(cert, p.ca))...)
+	(&ControlServer{Hub: p.hub, Logger: quiet}).Register(gs)
+	go func() { _ = gs.Serve(lis) }()
+	p.t.Cleanup(gs.Stop)
+	return lis.Addr().String()
+}
+
+func echoListener(t *testing.T) string {
+	t.Helper()
+	echo, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = echo.Close() })
+	go func() {
+		for {
+			c, err := echo.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
+		}
+	}()
+	return echo.Addr().String()
+}
+
+func TestControlClientThroughGateway(t *testing.T) {
+	p := startPlatform(t)
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	echo := echoListener(t)
+	dial := func(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
+		if instanceID != "ins_echo" || port != 7444 {
+			return nil, errors.New("no such instance")
+		}
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", echo)
+	}
+	_, ctl, _ := p.startAgent(e, dial, nil)
+	waitFor(t, p.rec.connected, "connect")
+	addr := p.serveControl()
+
+	cert, err := p.ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewControlClient(addr, "localhost", cert, p.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	// 控制消息经 Gateway 到达节点。
+	if err := client.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{
+		Stop: &tunnelv1.StopInstance{OperationId: "op_1", InstanceId: "ins_echo"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitFor(t, ctl, "stop"); got.GetStop().GetOperationId() != "op_1" {
+		t.Fatalf("unexpected control message %v", got)
+	}
+	// 节点不在线。
+	if err := client.Send(ctx, "nod_missing", &tunnelv1.ControlMessage{}); !errors.Is(err, ErrNodeOffline) {
+		t.Fatalf("offline node: %v", err)
+	}
+
+	// 数据流：1 MiB 往返。
+	conn, err := client.OpenStream(ctx, e.NodeID, "ins_echo", 7444)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := make([]byte, 1<<20)
+	_, _ = rand.Read(payload)
+	go func() { _, _ = conn.Write(payload) }()
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(conn, got); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("echoed payload differs")
+	}
+	_ = conn.Close()
+
+	if _, err := client.OpenStream(ctx, e.NodeID, "ins_missing", 7444); err == nil {
+		t.Fatal("dial failure on the node must fail OpenStream")
+	}
+	if _, err := client.OpenStream(ctx, "nod_missing", "ins_echo", 7444); !errors.Is(err, ErrNodeOffline) {
+		t.Fatalf("offline node: %v", err)
+	}
+}
+
+func TestControlServiceRejectsNodeCertificates(t *testing.T) {
+	p := startPlatform(t)
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := p.serveControl()
+	// 节点证书由同一 CA 签发，但不是平台组件证书。
+	client, err := NewControlClient(addr, "localhost", e.Cert, p.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = client.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("node certificate must be rejected, got %v", err)
+	}
+	if _, err := client.OpenStream(ctx, e.NodeID, "ins_echo", 7444); err == nil {
+		t.Fatal("node certificate must not open streams")
+	}
+	// 没有客户端证书时 TLS 握手失败。
+	noCert, err := NewControlClient(addr, "localhost", tls.Certificate{}, p.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = noCert.Close() }()
+	if err := noCert.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{}); err == nil {
+		t.Fatal("a client without a certificate must be rejected")
+	}
+}

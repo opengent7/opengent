@@ -1,10 +1,10 @@
 # OpenGent 实施设计：接口与数据模型
 
 > 状态：进行中
-> 最后核对：2026-10-10（基线提交：无，仓库未初始化）
-> 关联代码：无
+> 最后核对：2026-10-11（基线提交：f40a16d）
+> 关联代码：server/api/、server/proto/、server/internal/store/migrations/
 
-本文从需求设计文档 [prd-opengent.md](prd-opengent.md)（v1.9）拆出，已按 v1.15 核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。进入实施后，接口以 `server/api/openapi.yaml`、协议以 `server/proto/`、表结构以迁移 SQL 为准，本文只保留它们表达不了的设计说明。
+本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。表中的 API 路径是相对 `/api/v1` 的简写，最终以 `server/api/openapi.yaml`、`server/proto/` 和迁移 SQL 为准，本文只保留它们表达不了的设计说明。
 
 ## 1. 平台 API（原 PRD §15.2）
 
@@ -15,6 +15,7 @@
 | POST | `/auth/login` | 账号密码登录 |
 | POST | `/auth/refresh` | 刷新令牌 |
 | POST | `/auth/logout` | 登出 |
+| PUT | `/me/password` | 修改当前用户密码 |
 | GET | `/auth/oidc/{provider}/authorize` | 发起 SSO |
 | GET | `/auth/oidc/{provider}/callback` | SSO 回调 |
 | GET | `/me` | 当前用户、所属租户列表与角色、当前租户配额用量 |
@@ -142,7 +143,7 @@
 | CRUD | `/service-accounts` | 服务账号（租户管理员，P1） |
 | POST | `/service-accounts/{id}/keys` | 生成新 Key（只返回一次） |
 | DELETE | `/service-accounts/{id}/keys/{key}` | 吊销 Key |
-| CRUD | `/secrets` | 密钥（`scope` 取 `tenant`、`project` 或 `user`），GET 不返回明文 |
+| POST/PATCH/DELETE | `/secrets` | 仅支持创建、轮换、撤销（`scope` 取 `tenant`、`project` 或 `user`）；读取接口仅返回元数据与 `last4`，不返回明文或密文 |
 | CRUD | `/model-providers` | 模型供应商 |
 | CRUD | `/skills` | Skill（`scope` 取 `tenant` 或 `project`）；`POST /skills/{id}/versions` 上传新版本 |
 | CRUD | `/mcp-servers` | MCP Server（`scope` 同上） |
@@ -168,6 +169,8 @@
 | OPTIONS | `{instanceId}.env.{domain}/*` | Gateway 处理 CORS 预检 |
 | ANY | `{instanceId}.env.{domain}/mcp` | 默认拒绝（P2 策略开启） |
 | ANY | `{port}-{instanceId}.preview.{domain}/*`（P2） | 端口预览 |
+
+实例请求到达 Runtime 前，Gateway 必须移除 `X-OpenGent-Authorization`、`og_ticket` 与 `og_gw`，只向 Runtime 透传实例自身所需的 `Authorization` 等请求信息；平台凭据不得进入实例日志或应用层。
 
 ## 3. 隧道与内部协议（原 PRD §15.4）
 
@@ -202,19 +205,17 @@ message ControlMessage {
 }
 ```
 
-**Runtime Agent ↔ 控制面（经节点隧道转发）**
+**控制面 → Runtime Agent（经 Gateway 的 NodeControlService 与节点隧道，平台推送模型，D-020 / D-021）**
 
 | 接口 | 说明 |
 | --- | --- |
-| `GetDesiredConfig` | 期望的 Agent 列表与版本、Runtime 设置（Provider 路径、MCP 端点开关等）、实例启用的 Skill / MCP 及版本、策略（含存活时间）、受信签发方公钥（P1） |
-| `FetchSecrets` | 拉取绑定密钥（短期凭证认证，每次启动轮换） |
-| `ReportActivity` | 运行中的 run 与收尾工作数、终端前台进程、浏览器标签页、最后活动时间 |
-| `ReportReady` | 启动完成、实际版本、T3 环境 ID 与能力摘要 |
-| `IssueRuntimeSession`（控制面 → Runtime Agent） | 按指定权限范围创建 T3 一次性配对凭据，返回给控制面 |
-| `RevokeRuntimeSessions`（控制面 → Runtime Agent） | 吊销指定主体的 T3 会话 |
-| `Drain`（控制面 → Runtime Agent） | 让 T3 Runtime 进入排空状态，完成后回报 |
-| `SyncCapabilities`（控制面 → Runtime Agent） | Skill / MCP 条目、版本或成员开关变化时推送，Runtime Agent 重新同步并回报结果（9.8） |
-| `ReportCapabilities` | 实际生效的 Skill / MCP 版本、同步失败原因、检测到的非托管条目 |
+| `PUT /v1/config` | 下发期望配置（环境变量、模型供应商、T3 设置文件）并（重新）启动 T3 Runtime；密钥只进入 og-init 内存与 T3 进程环境 |
+| `GET /v1/status` | 就绪状态：T3 Runtime 已能响应 HTTP 请求时 `ready=true`，控制器据此把实例置为 Running |
+| `POST /v1/pairing` | 经 `og-init` 以 `agent` 身份执行 `t3 auth pairing create`，返回一次性配对凭据（12 项成员权限，见 PRD 7.3）；凭据不写日志 |
+| `POST /v1/sessions:revoke` | 吊销实例内的 T3 会话 |
+| 待定（M1b） | 活跃度上报（空闲休眠）、排空（Drain）、Skill / MCP 同步与回报 |
+
+Runtime Agent 的 7444 端口只接受平台 CA 签发的客户端证书，配置、签发与吊销只允许平台组件证书。
 
 ## 4. 数据模型（原 PRD §16）
 
@@ -229,7 +230,7 @@ message ControlMessage {
 | `memberships` | tenant_id, user_id, role(tenant_admin/member/auditor), status, last_active_at |
 | `projects` | id, tenant_id, name, slug, description, status(active/archived), quota_overrides(jsonb), allowed_instance_classes, created_by, created_at |
 | `project_members` | project_id, tenant_id, user_id, role(project_admin/project_member), added_by, created_at |
-| `auth_sessions` | id, user_id, refresh_token_hash, device, ip, expires_at, revoked_at |
+| `auth_sessions` | id, user_id, refresh_token_hash, family_id, rotated_from, device, ip, user_agent, expires_at, revoked_at, created_at, updated_at（轮换令牌 30 秒宽限期外重放时吊销整个 family） |
 | `service_accounts`（P1） | id, tenant_id, name, role(tenant_admin/project_admin/project_member), project_ids, scopes, status, created_by, created_at |
 | `api_tokens` | id, owner_type(user/service_account), owner_id, tenant_id（服务账号时）, name, token_prefix, token_hash, scopes, expires_at, last_used_at, revoked_at |
 | `execution_targets` | id, tenant_id（P2 平台资源池为空）, visibility(tenant/projects), connection_mode(operator/api，仅 K8s), credential_secret_id（API 直连时）, credential_expires_at, class(self-managed/managed，P3), type(kubernetes/docker/ssh/e2b/daytona/…), name, min_sandbox_level, status, labels, config(jsonb), created_by |
@@ -265,3 +266,5 @@ message ControlMessage {
 | `audit_logs` | id, tenant_id, actor_type(user/service_account/system), actor_id, actor_role, ip, ua, action, resource_type, resource_id, params_digest, result, created_at（仅追加） |
 | `notifications` | id, user_id, type, title, body, read_at |
 | `break_glass_grants`（P1） | id, instance_id, admin_id, reason, expires_at, approved_by |
+
+表格只列关键字段；所有租户作用域表必须显式包含 `tenant_id`，项目作用域表同时包含 `tenant_id` 与 `project_id`，并落实 `FORCE RLS`、租户/外键索引、`created_at`/`updated_at` 默认值和参数化查询。未在单行重复列出的作用域字段也不构成继承父表的例外，最终以迁移 SQL 为准。

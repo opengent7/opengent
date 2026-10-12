@@ -1,0 +1,141 @@
+# OpenGent 单机部署（M1a 任务 E1）：PostgreSQL、Mailpit、控制面、Gateway、本地镜像仓库，以及可选的同机 Node Agent。
+# 用法见 docs/runtime/ops-deploy-compose.md：
+#   cp deploy/compose/.env.example deploy/compose/.env   # 填写密钥
+#   make dev                                              # 启动平台
+#   make node-up TOKEN=…                                  # 把本机注册为 Docker 机器（可选）
+name: opengent
+
+x-platform-env: &platform-env
+  OPENGENT_MODE: ${OPENGENT_MODE:-production}
+  OPENGENT_LOG__FORMAT: json
+  OPENGENT_DATABASE__URL: postgres://${OPENGENT_DB_USER:-opengent}:${OPENGENT_DB_PASSWORD}@postgres:5432/${OPENGENT_DB_NAME:-opengent}?sslmode=disable
+  OPENGENT_AUTH__SIGNING_KEY: ${OPENGENT_AUTH__SIGNING_KEY:?请在 deploy/compose/.env 中设置 OPENGENT_AUTH__SIGNING_KEY}
+  OPENGENT_TUNNEL__CA_CERT_FILE: /var/lib/opengent/ca.pem
+  OPENGENT_TUNNEL__CA_KEY_FILE: /var/lib/opengent/ca-key.pem
+  OPENGENT_TUNNEL__SERVER_NAME: localhost
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${OPENGENT_DB_NAME:-opengent}
+      POSTGRES_USER: ${OPENGENT_DB_USER:-opengent}
+      POSTGRES_PASSWORD: ${OPENGENT_DB_PASSWORD:?请在 deploy/compose/.env 中设置 OPENGENT_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${OPENGENT_DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:${OPENGENT_MAILPIT_PORT:-8025}:8025"
+
+  # 本地镜像仓库：Runtime 版本必须固定 digest，本机构建的 Runtime 镜像推送到这里后登记（make runtime-image-push）。
+  registry:
+    image: registry:2
+    ports:
+      - "127.0.0.1:${OPENGENT_REGISTRY_PORT:-5000}:5000"
+    volumes:
+      - registry:/var/lib/registry
+
+  server:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      target: server
+      args: &build-args
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: opengent/server:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *platform-env
+      OPENGENT_HTTP__ADDR: 0.0.0.0:8081
+      OPENGENT_HTTP__PUBLIC_URL: ${OPENGENT_PUBLIC_URL:-http://localhost:8080}
+      OPENGENT_HTTP__TRUSTED_PROXIES: 172.30.42.0/24
+      OPENGENT_HTTP__ENV_DOMAIN: ${OPENGENT_ENV_DOMAIN:-env.localhost}
+      OPENGENT_HTTP__ENV_SCHEME: ${OPENGENT_PUBLIC_SCHEME:-http}
+      OPENGENT_HTTP__ENV_PORT: ${OPENGENT_ENV_PORT:-8080}
+      OPENGENT_SECRETS__MASTER_KEY: ${OPENGENT_SECRETS__MASTER_KEY:?请在 deploy/compose/.env 中设置 OPENGENT_SECRETS__MASTER_KEY}
+      OPENGENT_BOOTSTRAP__INITIAL_PASSWORD_FILE: /var/lib/opengent/initial-admin-password
+      OPENGENT_MAIL__SMTP_ADDR: mailpit:1025
+      OPENGENT_MAIL__REQUIRE_TLS: "false"
+      # 单机部署：首次启动时生成平台内部 CA，保存在数据卷中（Gateway 共用）。
+      OPENGENT_TUNNEL__CA_GENERATE: "true"
+      OPENGENT_TUNNEL__ENROLL_LISTEN_ADDR: 0.0.0.0:8443
+      OPENGENT_TUNNEL__ENROLL_PUBLIC_ADDR: ${OPENGENT_ENROLL_PUBLIC_ADDR:-127.0.0.1:8443}
+      OPENGENT_TUNNEL__HUB_PUBLIC_ADDR: ${OPENGENT_HUB_PUBLIC_ADDR:-127.0.0.1:8444}
+      OPENGENT_TUNNEL__CONTROL_ADDR: gateway:8445
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - platform:/var/lib/opengent
+    networks:
+      default:
+        ipv4_address: 172.30.42.10
+
+  gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      target: gateway
+      args: *build-args
+    image: opengent/gateway:local
+    depends_on:
+      - server
+    environment:
+      <<: *platform-env
+      OPENGENT_HTTP__ADDR: 0.0.0.0:8080
+      OPENGENT_HTTP__CONTROL_PLANE_URL: http://server:8081
+      OPENGENT_HTTP__ENV_DOMAIN: ${OPENGENT_ENV_DOMAIN:-env.localhost}
+      OPENGENT_HTTP__PUBLIC_SCHEME: ${OPENGENT_PUBLIC_SCHEME:-http}
+      OPENGENT_HTTP__ALLOWED_ORIGINS: ${OPENGENT_PUBLIC_URL:-http://localhost:8080}
+      OPENGENT_HTTP__INSTALL_DIR: /opt/opengent/install
+      OPENGENT_TUNNEL__HUB_LISTEN_ADDR: 0.0.0.0:8444
+      OPENGENT_TUNNEL__CONTROL_LISTEN_ADDR: 0.0.0.0:8445
+    ports:
+      - "${OPENGENT_HTTP_BIND:-127.0.0.1}:${OPENGENT_HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:8444:8444"
+    volumes:
+      - platform:/var/lib/opengent:ro
+      - ../scripts:/opt/opengent/install:ro
+    restart: on-failure
+    networks:
+      default:
+        ipv4_address: 172.30.42.11
+
+  # 同机 Docker 机器（可选，profile node）：Node Agent 使用宿主机网络（需要直接访问租户网络中的实例）与 Docker 套接字。
+  # 注册见 make node-up。
+  node:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      target: node
+      args: *build-args
+    image: opengent/node:local
+    profiles: ["node"]
+    network_mode: host
+    command: ["run", "--state-dir", "/var/lib/opengent-node", "--subnet-pool", "${OPENGENT_SUBNET_POOL:-10.213.0.0/16}"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - node:/var/lib/opengent-node
+    restart: unless-stopped
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.42.0/24
+
+volumes:
+  pgdata:
+  platform:
+  registry:
+  node:

@@ -1,0 +1,710 @@
+package lifecycle
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/riverqueue/river"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+// 操作的执行阶段，与 operations.phase 一致。
+const (
+	phaseSchedule    = "schedule"
+	phaseEnsure      = "ensure"
+	phaseAwaitEnsure = "await_ensure"
+	phaseConfigure   = "configure"
+	phaseAwaitReady  = "await_ready"
+	phaseStop        = "stop"
+	phaseAwaitStop   = "await_stop"
+	phaseDelete      = "delete"
+	phaseAwaitDelete = "await_delete"
+)
+
+// 操作失败时写入实例 status_reason 与 operations.error_code 的原因码。
+const (
+	ReasonNoCapacity       = "NO_CAPACITY"
+	ReasonNodeUnavailable  = "NODE_UNAVAILABLE"
+	ReasonNodeFailed       = "NODE_OPERATION_FAILED"
+	ReasonNodeTimeout      = "NODE_TIMEOUT"
+	ReasonRuntimeNotReady  = "RUNTIME_NOT_READY"
+	ReasonNodeRemoved      = "NODE_REMOVED"
+	ReasonInstanceNotFound = "INSTANCE_NOT_FOUND"
+)
+
+// timeNow 是控制器的当前时间。阶段起始时间由数据库写入，控制器与数据库在同一时钟体系下比较。
+var timeNow = func() time.Time { return time.Now().UTC() }
+
+// Store 是控制器使用的存储。
+type Store interface {
+	WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error
+	WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error
+}
+
+// ConfigSource 返回实例启动时下发给 Runtime Agent 的配置（模型供应商等，任务 B6）。
+type ConfigSource func(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error)
+
+// Options 是控制器配置。
+type Options struct {
+	Logger *slog.Logger
+	Store  Store
+	Audit  *audit.Recorder
+	// Nodes 向节点下发指令、打开到实例端口的数据流（经 Gateway 的 NodeControlService，D-021）。
+	Nodes tunnel.NodeControl
+	// PlatformCert 是访问实例 Runtime Agent 控制端口的平台组件证书；PlatformCAPEM 注入实例，
+	// Runtime Agent 只接受该 CA 签发的平台证书。
+	PlatformCert  tls.Certificate
+	PlatformCAPEM string
+	Config        ConfigSource
+
+	// EnsureTimeout 是等待节点创建并启动容器（含拉取镜像）的上限，默认 15 分钟。
+	EnsureTimeout time.Duration
+	// ReadyTimeout 是容器启动后等待 Runtime 就绪的上限，默认 5 分钟。
+	ReadyTimeout time.Duration
+	// StopTimeout 是等待节点停止或删除容器的上限，默认 3 分钟。
+	StopTimeout time.Duration
+	// StopGrace 是优雅停止的等待时间 graceful_timeout，默认 60 秒（需求文档 §5.3.2）。
+	StopGrace time.Duration
+	// MaxAttempts 是同一阶段向节点重发指令的次数上限，默认 3。
+	MaxAttempts int
+	// PollInterval 是等待节点结果与就绪状态的轮询间隔，默认 1 秒。
+	PollInterval time.Duration
+}
+
+// Controller 推进实例操作。
+type Controller struct {
+	o          Options
+	queue      *Queue
+	configMu   sync.Mutex
+	configByOp map[string]*configEntry
+}
+
+type configEntry struct {
+	ready chan struct{}
+	cfg   runtimeagent.ConfigRequest
+	err   error
+	timer *time.Timer
+}
+
+// NewController 创建控制器；队列在 NewQueue 中关联。
+func NewController(o Options) *Controller {
+	if o.EnsureTimeout <= 0 {
+		o.EnsureTimeout = 15 * time.Minute
+	}
+	if o.ReadyTimeout <= 0 {
+		o.ReadyTimeout = 5 * time.Minute
+	}
+	if o.StopTimeout <= 0 {
+		o.StopTimeout = 3 * time.Minute
+	}
+	if o.StopGrace <= 0 {
+		o.StopGrace = 60 * time.Second
+	}
+	if o.MaxAttempts <= 0 {
+		o.MaxAttempts = 3
+	}
+	if o.PollInterval <= 0 {
+		o.PollInterval = time.Second
+	}
+	if o.Config == nil {
+		o.Config = func(context.Context, sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+			return runtimeagent.ConfigRequest{Env: map[string]string{}}, nil
+		}
+	}
+	return &Controller{o: o, configByOp: make(map[string]*configEntry)}
+}
+
+// configFor returns one configuration snapshot for the configure phase. The
+// snapshot stays in memory only so retries do not decrypt keys or repeat the
+// useModelProviderKeys audit entry.
+func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+	c.configMu.Lock()
+	if c.configByOp == nil {
+		c.configByOp = make(map[string]*configEntry)
+	}
+	if entry, ok := c.configByOp[opID]; ok {
+		c.configMu.Unlock()
+		select {
+		case <-entry.ready:
+			return entry.cfg, entry.err
+		case <-ctx.Done():
+			return runtimeagent.ConfigRequest{}, ctx.Err()
+		}
+	}
+	entry := &configEntry{ready: make(chan struct{})}
+	c.configByOp[opID] = entry
+	c.configMu.Unlock()
+
+	cfg, err := c.o.Config(ctx, inst)
+	c.configMu.Lock()
+	entry.cfg, entry.err = cfg, err
+	close(entry.ready)
+	if c.configByOp[opID] == entry {
+		if err != nil {
+			delete(c.configByOp, opID)
+		} else {
+			// shortcut: this process-local snapshot is rebuilt after restart; never persist keys.
+			entry.timer = time.AfterFunc(c.o.ReadyTimeout, func() {
+				c.configMu.Lock()
+				if c.configByOp[opID] == entry {
+					delete(c.configByOp, opID)
+				}
+				c.configMu.Unlock()
+			})
+		}
+	}
+	c.configMu.Unlock()
+	return cfg, err
+}
+
+func (c *Controller) clearConfig(opID string) {
+	c.configMu.Lock()
+	if entry, ok := c.configByOp[opID]; ok {
+		delete(c.configByOp, opID)
+		if entry.timer != nil {
+			entry.timer.Stop()
+		}
+	}
+	c.configMu.Unlock()
+}
+
+// next 是一步执行后的去向：结束、等待一段时间后再推进，或立即进入下一步。
+type next struct {
+	done bool
+	wait time.Duration
+}
+
+var (
+	proceed  = next{}
+	finished = next{done: true}
+)
+
+func waitFor(d time.Duration) next { return next{wait: d} }
+
+// Advance 推进一个操作，直到操作结束或需要等待（返回 river.JobSnooze）。
+func (c *Controller) Advance(ctx context.Context, tenantID, operationID string) error {
+	for range 20 {
+		n, err := c.step(ctx, tenantID, operationID)
+		if err != nil {
+			return err
+		}
+		if n.done {
+			return nil
+		}
+		if n.wait > 0 {
+			return river.JobSnooze(n.wait)
+		}
+	}
+	return river.JobSnooze(c.o.PollInterval)
+}
+
+func (c *Controller) tx(ctx context.Context, tenantID string, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, fn)
+}
+
+func (c *Controller) step(ctx context.Context, tenantID, operationID string) (next, error) {
+	var (
+		op   sqlc.Operation
+		inst sqlc.AgentInstance
+		gone bool
+	)
+	err := c.tx(ctx, tenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var err error
+		if op, err = q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: tenantID, ID: operationID}); err != nil {
+			return err
+		}
+		inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: op.InstanceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			gone = true
+			return nil
+		}
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.clearConfig(operationID)
+		c.o.Logger.WarnContext(ctx, "operation not found", "operation_id", operationID)
+		return finished, nil
+	}
+	if err != nil {
+		return next{}, fmt.Errorf("load operation %s: %w", operationID, err)
+	}
+	if op.Status == OpStatusSucceeded || op.Status == OpStatusFailed {
+		c.clearConfig(op.ID)
+		return finished, nil
+	}
+	if gone {
+		return c.finishOp(ctx, op, OpStatusFailed, ReasonInstanceNotFound, "the instance no longer exists")
+	}
+	if op.Phase != phaseConfigure {
+		c.clearConfig(op.ID)
+	}
+	switch op.Phase {
+	case "":
+		return c.begin(ctx, op, inst)
+	case phaseSchedule:
+		return c.schedule(ctx, op, inst)
+	case phaseEnsure:
+		return c.sendEnsure(ctx, op, inst)
+	case phaseAwaitEnsure:
+		return c.awaitNode(ctx, op, inst, c.o.EnsureTimeout, phaseEnsure, c.ensured)
+	case phaseConfigure:
+		return c.configure(ctx, op, inst)
+	case phaseAwaitReady:
+		return c.awaitReady(ctx, op, inst)
+	case phaseStop:
+		return c.sendStop(ctx, op, inst)
+	case phaseAwaitStop:
+		return c.awaitNode(ctx, op, inst, c.o.StopTimeout, phaseStop, c.stopped)
+	case phaseDelete:
+		return c.sendDelete(ctx, op, inst)
+	case phaseAwaitDelete:
+		return c.awaitNode(ctx, op, inst, c.o.StopTimeout, phaseDelete, c.purged)
+	}
+	return c.fail(ctx, op, inst, "INTERNAL", "unknown operation phase "+op.Phase)
+}
+
+// begin 按操作类型选择第一个阶段。
+func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	hasNode := inst.NodeID.Valid
+	switch op.Type {
+	case OpCreate, OpRetry:
+		return c.setPhase(ctx, op, phaseSchedule, 0)
+	case OpStart:
+		if !hasNode {
+			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
+		}
+		return c.setPhase(ctx, op, phaseEnsure, 0)
+	case OpStop, OpDelete:
+		if !hasNode {
+			return c.stopped(ctx, op, inst)
+		}
+		return c.setPhase(ctx, op, phaseStop, 0)
+	case OpPurge:
+		if !hasNode {
+			return c.purged(ctx, op, inst)
+		}
+		return c.setPhase(ctx, op, phaseDelete, 0)
+	}
+	return c.fail(ctx, op, inst, "INTERNAL", "unknown operation type "+op.Type)
+}
+
+func (c *Controller) setPhase(ctx context.Context, op sqlc.Operation, phase string, attempts int32) (next, error) {
+	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phase, Attempts: attempts})
+		return err
+	})
+	if err != nil {
+		return next{}, fmt.Errorf("set phase %s of %s: %w", phase, op.ID, err)
+	}
+	return proceed, nil
+}
+
+// schedule 选择节点（需求文档 §6.8.7：项目可用的机器；容量按占用计算资源的实例之和计算）。
+// 同一租户的调度串行进行，避免并发创建超出节点容量。
+func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := q.LockTenantInstances(ctx, inst.TenantID); err != nil {
+			return err
+		}
+		targets, err := q.ListTargetsForProjects(ctx, sqlc.ListTargetsForProjectsParams{TenantID: inst.TenantID, ProjectIds: []string{inst.ProjectID}})
+		if err != nil {
+			return err
+		}
+		runtimes := map[string]string{}
+		var targetIDs []string
+		for _, t := range targets {
+			if inst.TargetID.Valid && t.ID != inst.TargetID.String {
+				continue
+			}
+			runtimes[t.ID] = domain.SandboxRuntimeFor(t.MinSandboxLevel)
+			targetIDs = append(targetIDs, t.ID)
+		}
+		nodes, err := q.ListSchedulableNodes(ctx, sqlc.ListSchedulableNodesParams{
+			RunningStates: domain.RunningStates(), TenantID: inst.TenantID, TargetIds: targetIDs,
+		})
+		if err != nil {
+			return err
+		}
+		cands := make([]domain.NodeCandidate, 0, len(nodes))
+		now := timeNow()
+		for _, n := range nodes {
+			var capacity struct {
+				CPUMillis   int64 `json:"cpu_millis"`
+				MemoryBytes int64 `json:"memory_bytes"`
+			}
+			_ = json.Unmarshal(n.Capacity, &capacity)
+			cand := domain.NodeCandidate{
+				NodeID: n.ID, TargetID: n.TargetID, Cordoned: n.Cordoned, Draining: n.Draining,
+				Ready:       domain.NodeStatus(timePtr(n.LastHeartbeatAt), now) == domain.NodeReady,
+				CapacityCPU: capacity.CPUMillis, CapacityMemory: capacity.MemoryBytes,
+				AllocatedCPU: n.AllocatedCpuMillis, AllocatedMemory: n.AllocatedMemoryBytes,
+				SandboxRuntimes: n.SandboxRuntimes,
+			}
+			if inst.NodeID.Valid && inst.NodeID.String == n.ID {
+				// 重试时实例自身已计入该节点的已分配资源。
+				cand.AllocatedCPU -= inst.CpuMillis
+				cand.AllocatedMemory -= inst.MemoryBytes
+			}
+			if rt := runtimes[n.TargetID]; rt != "" && !slices.Contains(n.SandboxRuntimes, rt) {
+				cand.Ready = false
+			}
+			cands = append(cands, cand)
+		}
+		// 重试时优先使用原节点：持久卷在原节点上。
+		var chosen domain.NodeCandidate
+		if inst.NodeID.Valid {
+			for _, cand := range cands {
+				if cand.NodeID == inst.NodeID.String {
+					if picked, perr := domain.PickNode([]domain.NodeCandidate{cand}, inst.CpuMillis, inst.MemoryBytes, ""); perr == nil {
+						chosen = picked
+					}
+				}
+			}
+		}
+		if chosen.NodeID == "" {
+			if chosen, err = domain.PickNode(cands, inst.CpuMillis, inst.MemoryBytes, ""); err != nil {
+				return err
+			}
+		}
+		if err := q.SetInstancePlacement(ctx, sqlc.SetInstancePlacementParams{
+			TenantID: inst.TenantID, ID: inst.ID, TargetID: text(chosen.TargetID), NodeID: text(chosen.NodeID),
+			SandboxRuntime: runtimes[chosen.TargetID],
+		}); err != nil {
+			return err
+		}
+		if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateProvisioning),
+		}); err != nil {
+			return err
+		}
+		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
+		return err
+	})
+	if errors.Is(err, domain.ErrNoCapacity) {
+		return c.fail(ctx, op, inst, ReasonNoCapacity, "no available node has enough free capacity for this instance")
+	}
+	if err != nil {
+		return next{}, fmt.Errorf("schedule %s: %w", inst.ID, err)
+	}
+	return proceed, nil
+}
+
+// nodeOpID 把发送次数编入下发给节点的 operation_id，NodeService 只接受当前这一次发送的结果。
+func nodeOpID(op sqlc.Operation, attempt int32) string { return fmt.Sprintf("%s.%d", op.ID, attempt) }
+
+// send 进入等待阶段并向节点发送指令；发送失败时按重试规则处理。
+func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string,
+	build func(opID string) *tunnelv1.ControlMessage,
+) (next, error) {
+	attempt := op.Attempts + 1
+	if _, err := c.setPhase(ctx, op, awaitPhase, attempt); err != nil {
+		return next{}, err
+	}
+	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := c.o.Nodes.Send(sctx, inst.NodeID.String, build(nodeOpID(op, attempt))); err != nil {
+		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
+			"node_id", inst.NodeID.String, "error", err)
+		op.Attempts = attempt
+		return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
+	}
+	return waitFor(c.o.PollInterval), nil
+}
+
+func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	return c.send(ctx, op, inst, phaseEnsure, phaseAwaitEnsure, func(id string) *tunnelv1.ControlMessage {
+		return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+			OperationId: id, InstanceId: inst.ID, TenantId: inst.TenantID, Image: inst.Image,
+			Limits:         &tunnelv1.Resources{CpuMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
+			SandboxRuntime: inst.SandboxRuntime,
+			Env:            map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID},
+		}}}
+	})
+}
+
+func (c *Controller) sendStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	grace := int32(c.o.StopGrace / time.Second) //nolint:gosec // 配置值，远小于 int32 上限
+	return c.send(ctx, op, inst, phaseStop, phaseAwaitStop, func(id string) *tunnelv1.ControlMessage {
+		return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
+			OperationId: id, InstanceId: inst.ID, GraceSeconds: grace,
+		}}}
+	})
+}
+
+func (c *Controller) sendDelete(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	return c.send(ctx, op, inst, phaseDelete, phaseAwaitDelete, func(id string) *tunnelv1.ControlMessage {
+		return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
+			OperationId: id, InstanceId: inst.ID,
+		}}}
+	})
+}
+
+// awaitNode 等待节点回报本次指令的结果。
+func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, timeout time.Duration,
+	retryPhase string, onOK func(context.Context, sqlc.Operation, sqlc.AgentInstance) (next, error),
+) (next, error) {
+	switch op.NodeResult {
+	case "ok":
+		return onOK(ctx, op, inst)
+	case "error":
+		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, op.NodeError)
+	}
+	if timeNow().Sub(op.PhaseStartedAt.Time) > timeout {
+		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeTimeout, "the node did not report a result in time")
+	}
+	return waitFor(c.o.PollInterval), nil
+}
+
+// retryOrFail 在次数未用完时退避后重新发送，否则使操作失败。清除（purge）不会失败：节点恢复后继续删除。
+func (c *Controller) retryOrFail(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, retryPhase, code, msg string) (next, error) {
+	if int(op.Attempts) >= c.o.MaxAttempts && op.Type != OpPurge {
+		return c.fail(ctx, op, inst, code, msg)
+	}
+	if _, err := c.setPhase(ctx, op, retryPhase, op.Attempts); err != nil {
+		return next{}, err
+	}
+	backoff := min(time.Duration(1<<min(op.Attempts, 6))*time.Second, time.Minute)
+	return waitFor(backoff), nil
+}
+
+// ensured 在容器已启动后进入配置阶段。
+func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if inst.State == string(domain.StateProvisioning) {
+			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+				TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateStarting),
+			}); err != nil {
+				return err
+			}
+		}
+		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseConfigure})
+		return err
+	})
+	if err != nil {
+		return next{}, fmt.Errorf("instance %s started: %w", inst.ID, err)
+	}
+	return proceed, nil
+}
+
+func (c *Controller) agent(inst sqlc.AgentInstance) *runtimeagent.Client {
+	return &runtimeagent.Client{Cert: c.o.PlatformCert, Dial: func(ctx context.Context) (net.Conn, error) {
+		return c.o.Nodes.OpenStream(ctx, inst.NodeID.String, inst.ID, runtimeagent.ControlPort)
+	}}
+}
+
+// configure 向 Runtime Agent 下发配置并启动 T3 Runtime。容器刚启动时 Runtime Agent 可能尚未监听，失败后重试，
+// 直到超过就绪时限。
+func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	cfg, err := c.configFor(ctx, op.ID, inst)
+	if err != nil {
+		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not build the instance configuration")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := c.agent(inst).PutConfig(cctx, cfg); err != nil {
+		if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
+			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "the runtime agent did not accept the configuration in time")
+		}
+		c.o.Logger.DebugContext(ctx, "runtime agent not reachable yet", "instance_id", inst.ID, "error", err)
+		return waitFor(2 * c.o.PollInterval), nil
+	}
+	next, err := c.setPhase(ctx, op, phaseAwaitReady, 0)
+	if err == nil {
+		c.clearConfig(op.ID)
+	}
+	return next, err
+}
+
+func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	st, err := c.agent(inst).Status(sctx)
+	if err == nil && st.Ready {
+		return c.running(ctx, op, inst)
+	}
+	if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
+		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "the runtime did not become ready in time")
+	}
+	return waitFor(c.o.PollInterval), nil
+}
+
+// running 完成创建 / 启动类操作。期间收到停止要求（停用租户等）时紧接着开始停止。
+func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if err != nil {
+			return err
+		}
+		if cur, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateRunning),
+		}); err != nil {
+			return err
+		}
+		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded}); err != nil {
+			return err
+		}
+		if cur.DesiredState == "stopped" {
+			_, _, err = Begin(ctx, q, tx, c.queue, cur, OpStop, domain.StateStopping, Actor{System: true}, "")
+		}
+		return err
+	})
+	if err != nil {
+		return next{}, fmt.Errorf("instance %s running: %w", inst.ID, err)
+	}
+	c.o.Logger.InfoContext(ctx, "instance running", "instance_id", inst.ID, "operation_id", op.ID)
+	return finished, nil
+}
+
+// stopped 完成停止类操作：停止后为 Stopped；删除（释放计算资源）后保持 DeletePending，等待宽限期到期。
+func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if op.Type == OpStop {
+			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+				TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateStopped),
+			}); err != nil {
+				return err
+			}
+		}
+		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
+		return err
+	})
+	if err != nil {
+		return next{}, fmt.Errorf("instance %s stopped: %w", inst.ID, err)
+	}
+	c.o.Logger.InfoContext(ctx, "instance compute released", "instance_id", inst.ID, "operation_id", op.ID, "type", op.Type)
+	return finished, nil
+}
+
+// purged 完成清除：容器与卷已删除。
+func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StatePurged),
+		}); err != nil {
+			return err
+		}
+		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
+		return err
+	})
+	if err != nil {
+		return next{}, fmt.Errorf("instance %s purged: %w", inst.ID, err)
+	}
+	c.o.Logger.InfoContext(ctx, "instance purged", "instance_id", inst.ID, "operation_id", op.ID)
+	return finished, nil
+}
+
+// fail 使操作失败，并按操作类型更新实例：创建、启动、停止失败时实例转 Failed 并记录原因；
+// 删除时释放计算资源失败，实例保持 DeletePending，到期清除时再次删除。
+func (c *Controller) fail(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, code, msg string) (next, error) {
+	c.clearConfig(op.ID)
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && domain.CanTransition(domain.InstanceState(cur.State), domain.StateFailed) {
+			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+				TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateFailed), StatusReason: code, StatusMessage: msg,
+			}); err != nil {
+				return err
+			}
+		}
+		_, err = q.FinishOperation(ctx, sqlc.FinishOperationParams{
+			TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed, ErrorCode: code, ErrorMessage: msg,
+		})
+		return err
+	})
+	if err != nil {
+		return next{}, fmt.Errorf("fail operation %s: %w", op.ID, err)
+	}
+	c.o.Logger.WarnContext(ctx, "instance operation failed", "instance_id", inst.ID, "operation_id", op.ID,
+		"type", op.Type, "reason", code, "message", msg)
+	return finished, nil
+}
+
+func (c *Controller) finishOp(ctx context.Context, op sqlc.Operation, status, code, msg string) (next, error) {
+	c.clearConfig(op.ID)
+	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
+			TenantID: op.TenantID, ID: op.ID, Status: status, ErrorCode: code, ErrorMessage: msg,
+		})
+		return err
+	})
+	if err != nil {
+		return next{}, fmt.Errorf("finish operation %s: %w", op.ID, err)
+	}
+	return finished, nil
+}
+
+// Purge 在删除宽限期到期后开始清除实例（需求文档 §5.3.5）。撤销删除或期限被推后时什么也不做；
+// 释放计算资源的操作仍在进行时稍后再试。
+func (c *Controller) Purge(ctx context.Context, tenantID, instanceID string) error {
+	busy := false
+	err := c.tx(ctx, tenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if inst.State != string(domain.StateDeletePending) || (inst.DeleteAfter.Valid && inst.DeleteAfter.Time.After(timeNow())) {
+			return nil
+		}
+		op, _, err := Begin(ctx, q, tx, c.queue, inst, OpPurge, domain.StateDeleting, Actor{System: true}, "")
+		if errors.Is(err, domain.ErrOperationInProgress) {
+			busy = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return c.o.Audit.Record(ctx, q, audit.Entry{
+			TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "purgeInstance",
+			ResourceType: "instance", ResourceID: instanceID, Params: map[string]any{"operation_id": op.ID},
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("purge %s: %w", instanceID, err)
+	}
+	if busy {
+		return river.JobSnooze(10 * time.Second)
+	}
+	return nil
+}
+
+func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
+
+func timePtr(t pgtype.Timestamptz) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	return &t.Time
+}
+
+// IssuePairing 经实例内 Runtime Agent 签发一次性配对凭据（:connect，需求文档 §7.3）。凭据不写日志。
+func (c *Controller) IssuePairing(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Pairing, error) {
+	if !inst.NodeID.Valid {
+		return runtimeagent.Pairing{}, errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return c.agent(inst).IssuePairing(ctx)
+}

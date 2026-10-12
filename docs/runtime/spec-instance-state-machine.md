@@ -1,0 +1,73 @@
+# 实例状态机与生命周期操作
+
+> 状态：有效
+> 最后核对：2026-10-11（提交 55b5ed8）
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql
+
+本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
+
+## 状态
+
+对外 API 与数据库使用小写下划线形式：`pending`、`provisioning`、`starting`、`running`、`hibernating`、`hibernated`、`waking`、`restarting`、`stopping`、`stopped`、`reclaiming`、`archived`、`purged`、`failed`、`unavailable`、`snapshotting`、`rebuilding`、`delete_pending`、`deleting`。
+
+- **过渡状态**：`pending`、`provisioning`、`starting`、`waking`、`restarting`、`hibernating`、`stopping`、`snapshotting`、`rebuilding`、`reclaiming`、`deleting`。期间的变更类操作返回 `OPERATION_IN_PROGRESS`。
+- **M1a 已实现的流转**：创建（`pending → provisioning → starting → running`）、启动（`stopped → starting → running`）、停止（`running → stopping → stopped`）、删除（→ `delete_pending`，宽限期后 `deleting → purged`）、撤销删除（`delete_pending → stopped`）、重试（`failed → pending`）。休眠、唤醒、重启、升级、快照、重建、回收与 `unavailable` 在后续阶段沿用同一控制器。
+- 状态图以 PRD §5.2 为准，另加两条边（D-021）：`provisioning → failed`（拉镜像、建卷失败）、`stopping → failed`（节点失联导致停止失败）。全部边见 `domain.instanceTransitions`，测试逐条核对。
+
+## 状态 × 操作矩阵
+
+`domain.CheckAction(state, action, admin)` 实现 PRD §5.2.1 的矩阵，`domain/instance_test.go` 以表驱动测试覆盖 19 个状态 × 17 个操作 × 是否管理员。判定结果与错误码：
+
+| 结果 | 错误码 |
+| --- | --- |
+| 不允许 | `INVALID_STATE`（`details.state`） |
+| 过渡状态中的变更类操作 | `OPERATION_IN_PROGRESS` |
+| 只有管理员可以（`unavailable` 时删除 / 重建；立即删除） | 非管理员 `PERMISSION_DENIED` |
+| `:connect` 于 `hibernated` / `waking` | `INSTANCE_WAKING` |
+| `:connect` 于 `stopped` | `INSTANCE_STOPPED` |
+
+"管理员"指实例所在项目的项目管理员、租户管理员或超级管理员。管理员可以管理他人实例的生命周期，但**不能**进入他人实例：`:connect` 与网关票据只签发给所有者（管理员 `PERMISSION_DENIED`），经 Gateway 访问他人实例返回 `NOT_FOUND`。
+
+## 异步操作
+
+- `POST /instances`、`:start`、`:stop`、`:retry`、`DELETE /instances/{id}` 返回 `202` 与 `{instance, operation}`；`:undelete` 同步完成，操作状态直接为 `succeeded`。进度用 `GET /operations/{id}` 查询（`pending → running → succeeded | failed`）。
+- 同一实例同时只有一个进行中的操作（`operations` 的部分唯一索引）；冲突返回 `OPERATION_IN_PROGRESS`。
+- 写操作支持 `Idempotency-Key`：同一用户 24 小时内用相同的键重复请求，返回第一次创建的操作（重放也写审计）。
+- API 在同一事务中校验矩阵与配额、改变状态、写入 `operations` 并放入 River 队列；控制器按阶段推进：
+
+| 操作 | 阶段 |
+| --- | --- |
+| 创建 / 重试 | 调度 → 下发 EnsureInstance → 下发配置（`PUT /v1/config`，含模型供应商）→ 等待 Runtime 就绪 |
+| 启动 | 下发 EnsureInstance → 下发配置 → 等待就绪 |
+| 停止 / 删除 | 下发 StopInstance（优雅停止 `lifecycle.stop_grace`，默认 60 秒） |
+| 清除 | 下发 DeleteInstance（删除容器与两个持久卷） |
+
+- 每次向节点发送的指令带 `operation_id = <操作 ID>.<发送次数>`，NodeService 只接受当前这一次的结果；同一阶段最多发送 3 次（指数退避），超过后实例转 `failed` 并记录原因（见 `spec-api-errors.md`）。清除不会失败，节点恢复后继续。
+- 时限：等待节点创建并启动容器 `lifecycle.ensure_timeout`（默认 15 分钟，含拉取镜像），等待就绪 `lifecycle.ready_timeout`（默认 5 分钟）。
+
+## 调度
+
+候选机器 = 项目可用的机器（租户共享 + 指定给该项目，与机器列表接口同一查询）；候选节点必须 Ready（2 分钟内有心跳）、未封锁、未排空，支持机器要求的沙箱运行时，且剩余 CPU 与内存满足规格（已分配 = 该节点上占用计算资源的实例之和）。在满足条件的节点中选剩余内存最多的；重试时优先原节点（持久卷在原节点上）。同一租户的调度串行进行。
+
+## 删除与清除
+
+- 删除：立即释放计算资源（停止容器），实例进入 `delete_pending`，`delete_after` 为 24 小时后；期间可撤销，撤销后为 `stopped`。
+- 到期清除：宽限期到期的 River 任务把实例转为 `deleting` 并删除容器与卷，完成后为 `purged`（不再出现在列表与详情中，操作记录仍可查询）。
+- 立即删除（`DELETE ?force=true`，仅管理员）：宽限期为零，释放计算资源后立即清除；已在 `delete_pending` 的实例直接开始清除。
+
+## 配额
+
+创建检查实例总数与同时运行数，启动与重试只检查运行相关的配额。三级同时生效：租户级（套餐默认值叠加租户覆盖：`instances`、`running_instances`、`cpu_cores`、`memory_gib`、`storage_gib`）、项目级（项目覆盖：`instances`、`running_instances`）、成员级（`member_instances` 默认 3、`member_running_instances` 默认 2，按租户统计）。计入运行的状态：占用或即将占用计算资源的过渡状态与 `running`；计入总数：除 `purged`、`deleting` 外的全部状态。超限返回 `QUOTA_EXCEEDED`，`details` 给出 `scope`、`quota`、`limit`。
+
+## 策略触发的停止
+
+以下事件在同一事务中把相关实例的期望状态置为 `stopped`：运行中或休眠的实例立即开始停止；过渡中的实例在当前操作完成后由控制器补做停止。
+
+| 事件 | 范围 |
+| --- | --- |
+| 停用租户 | 租户内全部实例；恢复后保持 `stopped` |
+| 归档项目 | 项目内全部实例；归档项目内不能新建或启动实例 |
+| 移出项目成员 | 该成员在该项目中的实例；该成员不能再看到或操作这些实例，管理员可以 |
+| 停用租户成员 | 该成员在租户内的全部实例 |
+
+项目内仍有实例（`purged` 除外）时不能删除项目（`INVALID_STATE`）。

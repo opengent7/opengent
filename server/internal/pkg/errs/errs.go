@@ -1,0 +1,156 @@
+// Package errs 定义对外错误码与统一错误格式（AGENTS.md §3.3）。
+//
+// 领域与服务层返回 *Error 或包装了 *Error 的错误；HTTP 层只在一个位置把错误
+// 映射为状态码与响应体。前端与 SDK 以 Code 判断错误，不解析 Message。
+package errs
+
+import (
+	"errors"
+	"net/http"
+)
+
+// Code 是对外错误码，大写下划线常量，永不翻译。
+type Code string
+
+// 通用错误码。业务错误码在各自领域中定义并在此处登记 HTTP 状态。
+const (
+	CodeInvalidArgument  Code = "INVALID_ARGUMENT"
+	CodeUnauthenticated  Code = "UNAUTHENTICATED"
+	CodePermissionDenied Code = "PERMISSION_DENIED"
+	CodeNotFound         Code = "NOT_FOUND"
+	CodeConflict         Code = "CONFLICT"
+	CodeInvalidState     Code = "INVALID_STATE"
+	CodeOperationPending Code = "OPERATION_IN_PROGRESS"
+	CodeQuotaExceeded    Code = "QUOTA_EXCEEDED"
+	CodeRateLimited      Code = "RATE_LIMITED"
+	CodeUnavailable      Code = "UNAVAILABLE"
+	CodeInternal         Code = "INTERNAL"
+
+	// 认证（需求文档 §6.2）。
+	CodeInvalidCredentials     Code = "INVALID_CREDENTIALS" //nolint:gosec // 错误码，不是凭据
+	CodeInvalidCurrentPassword Code = "INVALID_CURRENT_PASSWORD"
+	CodeAccountLocked          Code = "ACCOUNT_LOCKED"
+	CodeAccountDisabled        Code = "ACCOUNT_DISABLED"
+	CodePasswordChangeRequired Code = "PASSWORD_CHANGE_REQUIRED"
+	CodeWeakPassword           Code = "WEAK_PASSWORD"
+
+	// 租户（需求文档 §6.8.2）。
+	CodeTenantSuspended Code = "TENANT_SUSPENDED"
+
+	// 邀请不存在、已过期、已使用或已吊销（需求文档 §6.8.3）。
+	CodeInvitationInvalid Code = "INVITATION_INVALID"
+
+	// 实例访问（需求文档 §7.4、§5.2.1 的 :connect）：实例正在启动或唤醒，稍后重试；实例已停止，需要手动启动；
+	// 实例处于其他不可访问的状态（失败、删除中等）。
+	CodeInstanceWaking      Code = "INSTANCE_WAKING"
+	CodeInstanceStopped     Code = "INSTANCE_STOPPED"
+	CodeInstanceUnavailable Code = "INSTANCE_UNAVAILABLE"
+)
+
+var statusByCode = map[Code]int{
+	CodeInvalidArgument:  http.StatusBadRequest,
+	CodeUnauthenticated:  http.StatusUnauthorized,
+	CodePermissionDenied: http.StatusForbidden,
+	CodeNotFound:         http.StatusNotFound,
+	CodeConflict:         http.StatusConflict,
+	CodeInvalidState:     http.StatusConflict,
+	CodeOperationPending: http.StatusConflict,
+	CodeQuotaExceeded:    http.StatusUnprocessableEntity,
+	CodeRateLimited:      http.StatusTooManyRequests,
+	CodeUnavailable:      http.StatusServiceUnavailable,
+	CodeInternal:         http.StatusInternalServerError,
+
+	// 修改密码时当前密码错误用 400 而不是 401，避免客户端误以为令牌过期而反复刷新。
+	CodeInvalidCredentials:     http.StatusUnauthorized,
+	CodeInvalidCurrentPassword: http.StatusBadRequest,
+	CodeAccountLocked:          http.StatusForbidden,
+	CodeAccountDisabled:        http.StatusForbidden,
+	CodePasswordChangeRequired: http.StatusForbidden,
+	CodeWeakPassword:           http.StatusBadRequest,
+	CodeTenantSuspended:        http.StatusForbidden,
+	CodeInvitationInvalid:      http.StatusGone,
+	CodeInstanceWaking:         http.StatusServiceUnavailable,
+	CodeInstanceStopped:        http.StatusConflict,
+	CodeInstanceUnavailable:    http.StatusConflict,
+}
+
+// Error 是对外可见的错误。Message 为默认文案，本地化由 HTTP 层按 Accept-Language 完成。
+type Error struct {
+	Code    Code
+	Message string
+	Details map[string]any
+	cause   error
+}
+
+func (e *Error) Error() string {
+	if e.cause != nil {
+		return string(e.Code) + ": " + e.Message + ": " + e.cause.Error()
+	}
+	return string(e.Code) + ": " + e.Message
+}
+
+func (e *Error) Unwrap() error { return e.cause }
+
+// Status 返回该错误对应的 HTTP 状态码；未登记的错误码按 500 处理。
+func (e *Error) Status() int {
+	if s, ok := statusByCode[e.Code]; ok {
+		return s
+	}
+	return http.StatusInternalServerError
+}
+
+// New 创建错误。
+func New(code Code, message string) *Error { return &Error{Code: code, Message: message} }
+
+// Wrap 创建包装了底层原因的错误；底层原因只用于日志，不出现在响应中。
+func Wrap(code Code, message string, cause error) *Error {
+	return &Error{Code: code, Message: message, cause: cause}
+}
+
+// WithDetails 返回附带结构化细节的副本。
+func (e *Error) WithDetails(details map[string]any) *Error {
+	c := *e
+	c.Details = details
+	return &c
+}
+
+// From 从任意错误中取出 *Error；不是 *Error 的错误视为内部错误。
+func From(err error) *Error {
+	var e *Error
+	if errors.As(err, &e) {
+		return e
+	}
+	return Wrap(CodeInternal, "internal error", err)
+}
+
+// NotFound 返回资源不存在错误。跨租户访问也使用它，不泄露资源是否存在。
+func NotFound(resource string) *Error {
+	return New(CodeNotFound, resource+" not found").WithDetails(map[string]any{"resource": resource})
+}
+
+// Body 是统一错误响应体：{"error": {...}}。
+type Body struct {
+	Error BodyError `json:"error"`
+}
+
+// BodyError 是统一错误响应体中的错误对象。
+type BodyError struct {
+	Code      Code           `json:"code"`
+	Message   string         `json:"message"`
+	Details   map[string]any `json:"details,omitempty"`
+	RequestID string         `json:"request_id,omitempty"`
+}
+
+// ToBody 生成响应体。
+func (e *Error) ToBody(requestID string) Body {
+	return Body{Error: BodyError{Code: e.Code, Message: e.Message, Details: e.Details, RequestID: requestID}}
+}
+
+// Codes 返回全部已登记的错误码（用于检查每个错误码都有中英文文案）。
+func Codes() []Code {
+	out := make([]Code, 0, len(statusByCode))
+	for c := range statusByCode {
+		out = append(out, c)
+	}
+	return out
+}

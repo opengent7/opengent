@@ -1,0 +1,272 @@
+package runtimeagent
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/oginit"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pki"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// fakeInit 模拟 og-init：记录请求，start_runtime 后报告运行中。
+type fakeInit struct {
+	mu      sync.Mutex
+	reqs    []oginit.Request
+	running bool
+}
+
+func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reqs = append(f.reqs, req)
+	switch req.Op {
+	case oginit.OpStartRuntime:
+		f.running = true
+		return &oginit.Response{OK: true}, nil
+	case oginit.OpIssuePairing:
+		return &oginit.Response{OK: true, Pairing: &oginit.Pairing{ID: "p1", Credential: "cred-1", Scopes: oginit.MemberScopes}}, nil
+	case oginit.OpRevokeSessions:
+		return &oginit.Response{OK: true, Revoked: 2}, nil
+	case oginit.OpStatus:
+		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: f.running}}, nil
+	}
+	return &oginit.Response{Error: "unknown"}, nil
+}
+
+type harness struct {
+	ca       *pki.CA
+	init     *fakeInit
+	fwd, ctl string
+}
+
+func start(t *testing.T) *harness {
+	t.Helper()
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 假 T3：回显。
+	rt, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	go func() {
+		for {
+			c, err := rt.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
+		}
+	}()
+	h := &harness{ca: ca, init: &fakeInit{}}
+	a, err := New(Config{
+		ForwardAddr: "127.0.0.1:0", ControlAddr: "127.0.0.1:0", RuntimeAddr: rt.Addr().String(),
+		CA: ca.Certificate(), Init: h.init, Version: "test", Logger: quiet,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	h.fwd, h.ctl = a.Addrs()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = a.Serve(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return h
+}
+
+func (h *harness) platformCert(t *testing.T) tls.Certificate {
+	c, err := h.ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (h *harness) nodeCert(t *testing.T) tls.Certificate {
+	key, csr, _ := pki.NewKeyAndCSR("node")
+	leaf, err := h.ca.SignNode(csr, ids.New(ids.Node), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: key, Leaf: leaf}
+}
+
+// clientTLS 不校验服务端证书（M1a 中 Runtime Agent 使用自签名证书，D-020），但出示客户端证书。
+func clientTLS(certs ...tls.Certificate) *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, Certificates: certs} //nolint:gosec // 见上
+}
+
+func (h *harness) http(cert *tls.Certificate) *http.Client {
+	cfg := clientTLS()
+	if cert != nil {
+		cfg = clientTLS(*cert)
+	}
+	return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg}}
+}
+
+func TestForwardRequiresPlatformCertificate(t *testing.T) {
+	h := start(t)
+	pc := h.platformCert(t)
+	conn, err := tls.Dial("tcp", h.fwd, clientTLS(pc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = conn.Write([]byte("hello t3"))
+	buf := make([]byte, 8)
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "hello t3" {
+		t.Fatalf("forward: %q %v", buf, err)
+	}
+	_ = conn.Close()
+
+	// 无客户端证书或证书来自其他 CA：握手失败，不会碰到 T3。
+	other, _, _, _ := pki.GenerateCA("other", clock.Real{})
+	foreign, _ := other.IssuePlatformClient("x", time.Hour)
+	for name, cfg := range map[string]*tls.Config{"no cert": clientTLS(), "foreign CA": clientTLS(foreign)} {
+		c, err := tls.Dial("tcp", h.fwd, cfg)
+		if err == nil {
+			_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+			_, _ = c.Write([]byte("x"))
+			_, err = c.Read(make([]byte, 1))
+			_ = c.Close()
+		}
+		if err == nil {
+			t.Errorf("%s: connection must be rejected", name)
+		}
+	}
+}
+
+func TestControlAPI(t *testing.T) {
+	h := start(t)
+	pc, nc := h.platformCert(t), h.nodeCert(t)
+	platform, node := h.http(&pc), h.http(&nc)
+	base := "https://" + h.ctl
+
+	// 启动前：未就绪。
+	var st StatusResponse
+	getJSON(t, node, base+"/v1/status", &st)
+	if st.Ready || st.RuntimeRunning {
+		t.Fatalf("before config: %+v", st)
+	}
+
+	// 节点证书不能下发配置或签发凭据。
+	body, _ := json.Marshal(ConfigRequest{Env: map[string]string{"OPENAI_API_KEY": "sk-test"}, Files: []oginit.File{{Path: ".codex/config.toml", Content: "x"}}})
+	if code := do(t, node, http.MethodPut, base+"/v1/config", body); code != http.StatusForbidden {
+		t.Fatalf("node put config: %d", code)
+	}
+	if code := do(t, node, http.MethodPost, base+"/v1/pairing", nil); code != http.StatusForbidden {
+		t.Fatalf("node pairing: %d", code)
+	}
+
+	if code := do(t, platform, http.MethodPut, base+"/v1/config", body); code != http.StatusNoContent {
+		t.Fatalf("platform put config: %d", code)
+	}
+	h.init.mu.Lock()
+	last := h.init.reqs[len(h.init.reqs)-1]
+	h.init.mu.Unlock()
+	if last.Op != oginit.OpStartRuntime || last.Env["OPENAI_API_KEY"] != "sk-test" {
+		t.Fatalf("config must be passed to og-init: %+v", last)
+	}
+	files := make(map[string]oginit.File, len(last.Files))
+	for _, f := range last.Files {
+		files[f.Path] = f
+	}
+	if files[".codex/config.toml"].Content != "x" || files[T3SettingsPath].Path == "" || !files[T3SettingsPath].MergeJSON {
+		t.Fatalf("config files must preserve explicit files and merge settings: %+v", last.Files)
+	}
+	getJSON(t, node, base+"/v1/status", &st)
+	if !st.Ready || !st.RuntimeRunning || st.Version != "test" {
+		t.Fatalf("after config: %+v", st)
+	}
+
+	var p map[string]any
+	resp, err := platform.Post(base+"/v1/pairing", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&p)
+	_ = resp.Body.Close()
+	if p["credential"] != "cred-1" || len(p["scopes"].([]any)) != 12 {
+		t.Fatalf("pairing: %v", p)
+	}
+	var rv map[string]int
+	resp, _ = platform.Post(base+"/v1/sessions:revoke", "application/json", nil)
+	_ = json.NewDecoder(resp.Body).Decode(&rv)
+	_ = resp.Body.Close()
+	if rv["revoked"] != 2 {
+		t.Fatalf("revoke: %v", rv)
+	}
+	if _, err := h.http(nil).Get(base + "/v1/status"); err == nil {
+		t.Fatal("control API without a client certificate must be rejected")
+	}
+}
+
+func do(t *testing.T, c *http.Client, method, url string, body []byte) int {
+	t.Helper()
+	req, _ := http.NewRequest(method, url, bytes.NewReader(body))
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+func getJSON(t *testing.T, c *http.Client, url string, v any) {
+	t.Helper()
+	resp, err := c.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestReadinessRequiresAResponse 端口可连接但不响应时不算就绪。
+func TestReadinessRequiresAResponse(t *testing.T) {
+	ca, _, _, _ := pki.GenerateCA("test", clock.Real{})
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	go func() {
+		for {
+			c, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.Close() }() // 接受连接但永不回应
+		}
+	}()
+	a, err := New(Config{RuntimeAddr: silent.Addr().String(), CA: ca.Certificate(), Init: &fakeInit{}, Logger: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if a.runtimeAnswers() {
+		t.Fatal("a runtime that accepts but never answers must not be ready")
+	}
+	if time.Since(start) > 4*time.Second {
+		t.Fatal("readiness probe must be bounded")
+	}
+}

@@ -1,0 +1,82 @@
+# 后端文案（简体中文）。键与 en-US.toml 保持一致。
+
+[error.INVALID_ARGUMENT]
+other = "请求参数无效"
+[error.UNAUTHENTICATED]
+other = "请先登录"
+[error.PERMISSION_DENIED]
+other = "没有权限执行此操作"
+[error.NOT_FOUND]
+other = "资源不存在"
+[error.CONFLICT]
+other = "资源已存在或与现有数据冲突"
+[error.INVALID_STATE]
+other = "当前状态不允许此操作"
+[error.OPERATION_IN_PROGRESS]
+other = "已有操作正在进行，请稍后再试"
+[error.QUOTA_EXCEEDED]
+other = "已超出配额"
+[error.RATE_LIMITED]
+other = "请求过于频繁，请稍后再试"
+[error.UNAVAILABLE]
+other = "服务暂时不可用"
+[error.INTERNAL]
+other = "服务器内部错误"
+[error.INVALID_CREDENTIALS]
+other = "邮箱或密码错误"
+[error.INVALID_CURRENT_PASSWORD]
+other = "当前密码错误"
+[error.ACCOUNT_LOCKED]
+other = "账号已被临时锁定，请稍后再试"
+[error.ACCOUNT_DISABLED]
+other = "账号已停用"
+[error.PASSWORD_CHANGE_REQUIRED]
+other = "请先修改初始密码"
+[error.WEAK_PASSWORD]
+other = "密码不符合要求（至少 12 个字符）"
+[error.TENANT_SUSPENDED]
+other = "该租户已停用"
+[error.INVITATION_INVALID]
+other = "邀请链接无效、已过期或已被使用"
+
+[mail.invitation.subject]
+other = "{{.TenantName}} 邀请你加入 OpenGent"
+[mail.invitation.body]
+other = """你好，
+
+{{.InviterName}} 邀请你以「{{.Role}}」身份加入 OpenGent 上的租户「{{.TenantName}}」。
+
+请在 {{.ExpiresAt}} 之前打开下面的链接接受邀请并设置密码：
+{{.AcceptURL}}
+
+链接只能使用一次。如果你没有预期收到这封邮件，忽略即可。
+"""
+
+[mail.joined.subject]
+other = "你已加入 {{.TenantName}}"
+[mail.joined.body]
+other = """你好，
+
+{{.InviterName}} 已把你以「{{.Role}}」身份加入 OpenGent 上的租户「{{.TenantName}}」。
+
+使用现有账号登录即可访问：
+{{.LoginURL}}
+"""
+
+[notification.joined.title]
+other = "你已加入 {{.TenantName}}"
+[notification.joined.body]
+other = "{{.InviterName}} 已把你以「{{.Role}}」身份加入该租户。"
+
+[role.tenant_admin]
+other = "租户管理员"
+[role.member]
+other = "成员"
+[role.auditor]
+other = "审计员"
+[error.INSTANCE_WAKING]
+other = "实例正在启动，请稍后重试"
+[error.INSTANCE_STOPPED]
+other = "实例已停止，请先启动实例"
+[error.INSTANCE_UNAVAILABLE]
+other = "实例当前不可访问"

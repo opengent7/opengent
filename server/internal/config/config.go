@@ -1,0 +1,453 @@
+// Package config 定义各组件的配置项、默认值与校验（AGENTS.md §3.7）。
+//
+// 配置来源优先级：环境变量（前缀 OPENGENT_，层级用双下划线分隔）> 配置文件（可选，YAML）> 默认值。
+// 例如 OPENGENT_HTTP__ADDR 对应 http.addr。业务代码不直接读取 os.Getenv。
+package config
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/knadh/koanf/parsers/yaml"
+	"github.com/knadh/koanf/providers/confmap"
+	"github.com/knadh/koanf/providers/env/v2"
+	"github.com/knadh/koanf/providers/file"
+	"github.com/knadh/koanf/v2"
+
+	"github.com/opengent7/opengent/server/internal/secret"
+)
+
+// 运行模式。production 下拒绝只适合本地开发的降级行为（临时签名密钥、日志输出初始密码）。
+const (
+	ModeProduction  = "production"
+	ModeDevelopment = "development"
+)
+
+// 控制面生成的实例地址必须与 Gateway 的默认路由一致。
+const (
+	defaultEnvDomain = "env.localhost"
+	defaultEnvScheme = "https"
+)
+
+// Server 是控制面（server 组件）的配置。
+type Server struct {
+	// Mode 是运行模式，默认 production；本地开发显式设置 OPENGENT_MODE=development。
+	Mode      string    `koanf:"mode"`
+	HTTP      HTTP      `koanf:"http"`
+	Database  Database  `koanf:"database"`
+	Log       Log       `koanf:"log"`
+	Auth      Auth      `koanf:"auth"`
+	Bootstrap Bootstrap `koanf:"bootstrap"`
+	Mail      Mail      `koanf:"mail"`
+	Secrets   Secrets   `koanf:"secrets"`
+	Tunnel    Tunnel    `koanf:"tunnel"`
+	Lifecycle Lifecycle `koanf:"lifecycle"`
+}
+
+// Lifecycle 是实例生命周期控制器的配置（M1a 任务 B5）。
+type Lifecycle struct {
+	// Workers 是并发执行的操作数。
+	Workers int `koanf:"workers"`
+	// EnsureTimeout 是等待节点创建并启动容器（含拉取镜像）的上限。
+	EnsureTimeout time.Duration `koanf:"ensure_timeout"`
+	// ReadyTimeout 是容器启动后等待 Runtime 就绪的上限。
+	ReadyTimeout time.Duration `koanf:"ready_timeout"`
+	// StopGrace 是优雅停止的等待时间（需求文档 §5.3.2 graceful_timeout）。
+	StopGrace time.Duration `koanf:"stop_grace"`
+}
+
+// Tunnel 是节点接入配置（需求文档 §7.5、§8.4.1；M1a 任务 B1、B2）。控制面提供注册服务（用注册令牌换节点证书），
+// Tunnel Hub 由 Gateway 承载；两者共用平台内部 CA（证书与私钥文件）。
+type Tunnel struct {
+	// EnrollListenAddr 是控制面注册服务（gRPC over TLS）的监听地址；为空表示不启用节点接入。
+	EnrollListenAddr string `koanf:"enroll_listen_addr"`
+	// HubListenAddr 是 Gateway 中 Tunnel Hub（gRPC over mTLS）的监听地址；为空表示不承载 Hub。
+	HubListenAddr string `koanf:"hub_listen_addr"`
+	// EnrollPublicAddr 与 HubPublicAddr 是节点访问注册服务与 Tunnel Hub 的 host:port，写入安装命令。
+	EnrollPublicAddr string `koanf:"enroll_public_addr"`
+	HubPublicAddr    string `koanf:"hub_public_addr"`
+	// ServerName 是注册服务与 Hub 证书中的主机名，节点据此校验。
+	ServerName string `koanf:"server_name"`
+	// CACertFile / CAKeyFile 是平台内部 CA。development 模式下文件不存在时自动生成；production 模式必须预先提供。
+	// ControlListenAddr 是 Gateway 中 NodeControlService（gRPC over mTLS，只接受平台组件证书）的监听地址；
+	// ControlAddr 是控制面访问它的 host:port（D-021）。控制面未配置 ControlAddr 时无法向节点下发实例操作。
+	ControlListenAddr string `koanf:"control_listen_addr"`
+	ControlAddr       string `koanf:"control_addr"`
+	CACertFile        string `koanf:"ca_cert_file"`
+	// CAGenerate 允许控制面在 CA 文件不存在时生成（单机 Compose 部署：CA 保存在数据卷中）。多副本或已有节点的部署
+	// 应预先提供 CA 文件并关闭本项。
+	CAGenerate           bool          `koanf:"ca_generate"`
+	CAKeyFile            string        `koanf:"ca_key_file"`
+	NodeCertTTL          time.Duration `koanf:"node_cert_ttl"`
+	RegistrationTokenTTL time.Duration `koanf:"registration_token_ttl"`
+}
+
+// Secrets 是密钥加密配置。MasterKey 是 32 字节主密钥（标准 Base64），用于信封加密（internal/secret）；
+// 为空时保存密钥类配置（如租户 SSO 的 Client Secret）的接口返回 UNAVAILABLE。主密钥丢失后已保存的密钥无法解密。
+type Secrets struct {
+	MasterKey string `koanf:"master_key"`
+}
+
+// Mail 是邮件配置（需求文档 §6.8.3；本地开发用 Mailpit）。SMTPAddr 为空表示不发送邮件。
+type Mail struct {
+	SMTPAddr   string        `koanf:"smtp_addr"`
+	From       string        `koanf:"from"`
+	Username   string        `koanf:"username"`
+	Password   string        `koanf:"password"`
+	RequireTLS bool          `koanf:"require_tls"`
+	Timeout    time.Duration `koanf:"timeout"`
+}
+
+// HTTP 是 HTTP 服务配置。
+type HTTP struct {
+	Addr            string        `koanf:"addr"`
+	ReadTimeout     time.Duration `koanf:"read_timeout"`
+	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
+	// PublicURL 是用户访问平台的地址（不带结尾斜杠），用于邮件中的链接。
+	PublicURL string `koanf:"public_url"`
+	// TrustedProxies 是可信反向代理（如 Gateway）的 IP 或 CIDR，逗号分隔；只采信它们给出的 X-Forwarded-For。
+	TrustedProxies []string `koanf:"trusted_proxies"`
+	// EnvDomain 与 EnvScheme 组成实例地址 {scheme}://{instanceId}.{env_domain}，由 :connect 返回给客户端
+	// （与 Gateway 的 http.env_domain 一致，需求文档 §7.7）。
+	EnvDomain string `koanf:"env_domain"`
+	EnvScheme string `koanf:"env_scheme"`
+	// EnvPort 是实例地址中的端口；0 表示协议默认端口（本地部署 Gateway 监听 8080 时设置）。
+	EnvPort int `koanf:"env_port"`
+}
+
+// Auth 是认证配置（需求文档 §6.2）。
+type Auth struct {
+	// SigningKey 是 Access Token 的 Ed25519 私钥种子（32 字节，标准 Base64）。production 模式必填；
+	// development 模式为空时启动时临时生成，重启后已签发的令牌全部失效，且多副本之间无法互认。
+	SigningKey        string        `koanf:"signing_key"`
+	AccessTokenTTL    time.Duration `koanf:"access_token_ttl"`
+	RefreshTokenTTL   time.Duration `koanf:"refresh_token_ttl"`
+	RefreshReuseGrace time.Duration `koanf:"refresh_reuse_grace"`
+	LockoutThreshold  int           `koanf:"lockout_threshold"`
+	LockoutDuration   time.Duration `koanf:"lockout_duration"`
+	// LoginRateLimit 是每个来源 IP 在 LoginRateWindow 内允许的登录请求数。
+	LoginRateLimit  int           `koanf:"login_rate_limit"`
+	LoginRateWindow time.Duration `koanf:"login_rate_window"`
+}
+
+// SigningKeySeed 解码签名密钥种子；未配置时返回 nil。
+func (a Auth) SigningKeySeed() ([]byte, error) {
+	if a.SigningKey == "" {
+		return nil, nil
+	}
+	seed, err := base64.StdEncoding.DecodeString(a.SigningKey)
+	if err != nil {
+		return nil, fmt.Errorf("auth.signing_key is not valid base64: %w", err)
+	}
+	if len(seed) != 32 {
+		return nil, fmt.Errorf("auth.signing_key must decode to 32 bytes, got %d", len(seed))
+	}
+	return seed, nil
+}
+
+// Bootstrap 是首次启动时创建超级管理员的配置。AdminPassword 为空时生成随机初始密码，首次登录后必须修改：
+// 配置了 InitialPasswordFile 时写入该文件（权限 0600，文件已存在则拒绝覆盖）；否则只有 development
+// 模式会输出到日志。production 模式必须二选一，避免初始密码进入集中持久日志。
+type Bootstrap struct {
+	AdminEmail          string `koanf:"admin_email"`
+	AdminName           string `koanf:"admin_name"`
+	AdminPassword       string `koanf:"admin_password"`
+	InitialPasswordFile string `koanf:"initial_password_file"`
+}
+
+// IsDevelopment 报告是否运行在 development 模式。
+func (c *Server) IsDevelopment() bool { return c.Mode == ModeDevelopment }
+
+// Database 是 PostgreSQL 配置。
+type Database struct {
+	URL            string `koanf:"url"`
+	MaxConns       int32  `koanf:"max_conns"`
+	MigrateOnStart bool   `koanf:"migrate_on_start"`
+	// AppRole 是应用查询时切换到的数据库角色，使行级安全生效；为空则不切换（仅限测试）。
+	AppRole string `koanf:"app_role"`
+}
+
+// Log 是日志配置。
+type Log struct {
+	Level  string `koanf:"level"`
+	Format string `koanf:"format"`
+}
+
+var serverDefaults = map[string]any{
+	"http.addr":                     "127.0.0.1:8081",
+	"http.read_timeout":             "30s",
+	"http.shutdown_timeout":         "20s",
+	"database.max_conns":            20,
+	"database.migrate_on_start":     true,
+	"database.app_role":             "opengent_app",
+	"log.level":                     "info",
+	"log.format":                    "json",
+	"auth.access_token_ttl":         "15m",
+	"auth.refresh_token_ttl":        "720h",
+	"auth.refresh_reuse_grace":      "30s",
+	"auth.lockout_threshold":        5,
+	"auth.lockout_duration":         "15m",
+	"auth.login_rate_limit":         20,
+	"auth.login_rate_window":        "1m",
+	"http.public_url":               "http://localhost:8080",
+	"http.env_domain":               defaultEnvDomain,
+	"http.env_scheme":               defaultEnvScheme,
+	"mail.from":                     "OpenGent <noreply@opengent.local>",
+	"tunnel.enroll_public_addr":     "localhost:8443",
+	"tunnel.hub_public_addr":        "localhost:8444",
+	"tunnel.server_name":            "localhost",
+	"tunnel.node_cert_ttl":          "720h",
+	"tunnel.registration_token_ttl": "24h",
+	"mail.require_tls":              true,
+	"lifecycle.workers":             10,
+	"lifecycle.ensure_timeout":      "15m",
+	"lifecycle.ready_timeout":       "5m",
+	"lifecycle.stop_grace":          "60s",
+	"mail.timeout":                  "15s",
+	"bootstrap.admin_email":         "admin@opengent.local",
+	"bootstrap.admin_name":          "Super Admin",
+	"mode":                          ModeProduction,
+}
+
+// LoadServer 读取控制面配置。configFile 为空时只使用环境变量与默认值。
+func LoadServer(configFile string) (*Server, error) {
+	var cfg Server
+	if err := load(serverDefaults, configFile, &cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, cfg.Validate()
+}
+
+// load 按"默认值 < 配置文件 < 环境变量"的顺序读取配置到 out。
+func load(defaults map[string]any, configFile string, out any) error {
+	k := koanf.New(".")
+	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
+		return err
+	}
+	if configFile != "" {
+		if err := k.Load(file.Provider(configFile), yaml.Parser()); err != nil {
+			return fmt.Errorf("load config file %s: %w", configFile, err)
+		}
+	}
+	envProvider := env.Provider(".", env.Opt{
+		Prefix: "OPENGENT_",
+		TransformFunc: func(key, value string) (string, any) {
+			key = strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(key, "OPENGENT_")), "__", ".")
+			if key == "http.trusted_proxies" || key == "http.allowed_origins" {
+				return key, splitList(value)
+			}
+			return key, value
+		},
+	})
+	if err := k.Load(envProvider, nil); err != nil {
+		return err
+	}
+	if err := k.Unmarshal("", out); err != nil {
+		return fmt.Errorf("decode config: %w", err)
+	}
+	return nil
+}
+
+// Gateway 是 Gateway 组件的配置。M1a 中 Gateway 承载 Tunnel Hub（D-019）；平台入口与实例代理在任务 C1–C3 接入。
+type Gateway struct {
+	Mode     string      `koanf:"mode"`
+	HTTP     GatewayHTTP `koanf:"http"`
+	Auth     GatewayAuth `koanf:"auth"`
+	Database Database    `koanf:"database"`
+	Log      Log         `koanf:"log"`
+	Tunnel   Tunnel      `koanf:"tunnel"`
+}
+
+// GatewayAuth 是 Gateway 校验平台 Access Token 所需的配置，与控制面的 auth.signing_key 相同。
+type GatewayAuth struct {
+	SigningKey string `koanf:"signing_key"`
+}
+
+// GatewayHTTP 是 Gateway 的 HTTP 入口配置（需求文档 §7.1、§7.2；M1a 任务 C1）。
+type GatewayHTTP struct {
+	// Addr 是监听地址；为空表示不提供 HTTP 入口（只承载 Tunnel Hub）。
+	Addr string `koanf:"addr"`
+	// ControlPlaneURL 是控制面地址，`/api/v1/*` 转发到这里。控制面应把 Gateway 列入 http.trusted_proxies。
+	ControlPlaneURL string `koanf:"control_plane_url"`
+	// EnvDomain 是实例域名后缀（需求文档 §7.7 env_domain）；为空表示不提供实例代理。
+	EnvDomain string `koanf:"env_domain"`
+	// InstallDir 存放节点安装脚本与二进制，经 /install/ 下载；为空表示不提供。
+	InstallDir string `koanf:"install_dir"`
+	// WebRoot 是用户 Web 静态资源目录；为空时返回占位页。
+	WebRoot string `koanf:"web_root"`
+	// AllowedOrigins 是允许跨域访问实例的来源（用户 Web 的平台地址、桌面端自定义协议源，逗号分隔）。
+	AllowedOrigins []string `koanf:"allowed_origins"`
+	// PublicScheme 是用户访问 Gateway 的协议，写入转发到实例的 X-Forwarded-Proto，默认 https。
+	PublicScheme    string        `koanf:"public_scheme"`
+	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
+}
+
+var gatewayDefaults = map[string]any{
+	"mode":                       ModeProduction,
+	"database.max_conns":         10,
+	"database.app_role":          "opengent_app",
+	"log.level":                  "info",
+	"log.format":                 "json",
+	"http.env_domain":            defaultEnvDomain,
+	"http.public_scheme":         defaultEnvScheme,
+	"http.shutdown_timeout":      "20s",
+	"tunnel.hub_listen_addr":     ":8444",
+	"tunnel.control_listen_addr": "127.0.0.1:8445",
+	"tunnel.server_name":         "localhost",
+	"tunnel.node_cert_ttl":       "720h",
+}
+
+// LoadGateway 读取 Gateway 配置。
+func LoadGateway(configFile string) (*Gateway, error) {
+	var cfg Gateway
+	if err := load(gatewayDefaults, configFile, &cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, cfg.Validate()
+}
+
+// Validate 校验 Gateway 配置。
+func (c *Gateway) Validate() error {
+	var errs []error
+	if c.Database.URL == "" {
+		errs = append(errs, errors.New("database.url is required (OPENGENT_DATABASE__URL)"))
+	}
+	if c.Database.MaxConns <= 0 {
+		errs = append(errs, errors.New("database.max_conns must be positive"))
+	}
+	if c.HTTP.ShutdownTimeout <= 0 {
+		errs = append(errs, errors.New("http.shutdown_timeout must be positive"))
+	}
+	if (c.Tunnel.HubListenAddr != "" || c.Tunnel.ControlListenAddr != "") && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
+		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.hub_listen_addr or tunnel.control_listen_addr is set"))
+	}
+	if c.HTTP.Addr != "" {
+		if u, err := url.Parse(c.HTTP.ControlPlaneURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, errors.New("http.control_plane_url must be an absolute http(s) URL"))
+		}
+	}
+	if err := validateEnvironment(c.HTTP.EnvDomain, c.HTTP.PublicScheme, "http.public_scheme"); err != nil {
+		errs = append(errs, err)
+	}
+	if c.HTTP.Addr != "" && c.HTTP.EnvDomain != "" {
+		if c.Auth.SigningKey == "" {
+			errs = append(errs, errors.New("auth.signing_key is required when http.env_domain is set (same key as the control plane)"))
+		} else if _, err := (Auth{SigningKey: c.Auth.SigningKey}).SigningKeySeed(); err != nil {
+			errs = append(errs, err)
+		}
+		if c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "" {
+			errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when http.env_domain is set"))
+		}
+	}
+	if c.Tunnel.ControlListenAddr != "" && c.Tunnel.HubListenAddr == "" {
+		errs = append(errs, errors.New("tunnel.control_listen_addr requires tunnel.hub_listen_addr"))
+	}
+	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
+		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
+	}
+	return errors.Join(errs...)
+}
+
+// Validate 校验配置。
+func (c *Server) Validate() error {
+	var errs []error
+	if c.Database.URL == "" {
+		errs = append(errs, errors.New("database.url is required (OPENGENT_DATABASE__URL)"))
+	}
+	if c.HTTP.Addr == "" {
+		errs = append(errs, errors.New("http.addr is required"))
+	}
+	if c.HTTP.EnvPort < 0 || c.HTTP.EnvPort > 65535 {
+		errs = append(errs, errors.New("http.env_port must be between 0 and 65535"))
+	}
+	if err := validateEnvironment(c.HTTP.EnvDomain, c.HTTP.EnvScheme, "http.env_scheme"); err != nil {
+		errs = append(errs, err)
+	}
+	if c.Database.MaxConns <= 0 {
+		errs = append(errs, errors.New("database.max_conns must be positive"))
+	}
+	for _, p := range c.HTTP.TrustedProxies {
+		if net.ParseIP(p) == nil {
+			if _, _, err := net.ParseCIDR(p); err != nil {
+				errs = append(errs, fmt.Errorf("http.trusted_proxies: %q is not an IP or CIDR", p))
+			}
+		}
+	}
+	if _, err := secret.ParseMasterKey(c.Secrets.MasterKey); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := c.Auth.SigningKeySeed(); err != nil {
+		errs = append(errs, err)
+	}
+	a := c.Auth
+	if a.AccessTokenTTL <= 0 || a.RefreshTokenTTL <= a.AccessTokenTTL {
+		errs = append(errs, errors.New("auth: access_token_ttl must be positive and shorter than refresh_token_ttl"))
+	}
+	if a.LockoutThreshold <= 0 || a.LockoutDuration <= 0 || a.LoginRateLimit <= 0 || a.LoginRateWindow <= 0 || a.RefreshReuseGrace < 0 {
+		errs = append(errs, errors.New("auth: lockout and rate limit settings must be positive"))
+	}
+	if u, err := url.Parse(c.HTTP.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.HTTP.PublicURL, "/") {
+		errs = append(errs, errors.New("http.public_url must be an absolute http(s) URL without a trailing slash"))
+	}
+	if (c.Tunnel.EnrollListenAddr != "" || c.Tunnel.ControlAddr != "") && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
+		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.enroll_listen_addr or tunnel.control_addr is set"))
+	}
+	if c.Lifecycle.Workers <= 0 || c.Lifecycle.EnsureTimeout <= 0 || c.Lifecycle.ReadyTimeout <= 0 || c.Lifecycle.StopGrace <= 0 {
+		errs = append(errs, errors.New("lifecycle: workers and timeouts must be positive"))
+	}
+	if !strings.Contains(c.Bootstrap.AdminEmail, "@") {
+		errs = append(errs, errors.New("bootstrap.admin_email must be an email address"))
+	}
+	switch c.Mode {
+	case ModeDevelopment:
+	case ModeProduction:
+		if c.Auth.SigningKey == "" {
+			errs = append(errs, errors.New("auth.signing_key is required in production mode (OPENGENT_AUTH__SIGNING_KEY)"))
+		}
+		if c.Bootstrap.AdminPassword == "" && c.Bootstrap.InitialPasswordFile == "" {
+			errs = append(errs, errors.New("bootstrap.admin_password or bootstrap.initial_password_file is required in production mode"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
+	}
+	return errors.Join(errs...)
+}
+
+func validateEnvironment(domain, scheme, schemeKey string) error {
+	if domain == "" {
+		return nil // 允许只提供平台入口、不启用实例代理。
+	}
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("%s must be http or https", schemeKey)
+	}
+	invalid := errors.New("http.env_domain must be a DNS name such as env.example.com (without scheme, port or leading dot)")
+	if len(domain) > 253 {
+		return invalid
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return invalid
+		}
+		for _, c := range label {
+			if c != '-' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+				return invalid
+			}
+		}
+	}
+	return nil
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}

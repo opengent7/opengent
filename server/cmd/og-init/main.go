@@ -1,0 +1,133 @@
+// Command og-init：实例容器内 tini 之后的 init 进程（需求文档 §7.3；D-010）。
+//
+// 以 root 运行，容器只保留 CAP_SETUID / CAP_SETGID：
+//   - 以 og-runtime 身份启动 Runtime Agent；
+//   - 经 /run/opengent/init.sock 只向 Runtime Agent（按对端 uid 校验）开放 start_runtime / issue_pairing /
+//     revoke_sessions / status 四个操作；
+//   - 收到 start_runtime 后以 agent 身份写入家目录配置并启动 T3 Runtime（只监听 127.0.0.1:3773）。
+//
+// `og-init write-files` 是内部子命令：由 og-init 以 agent 身份执行，把配置文件写入 agent 家目录。
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/oginit"
+	"github.com/opengent7/opengent/server/internal/pkg/logx"
+	"github.com/opengent7/opengent/server/internal/version"
+)
+
+// 与 Runtime 镜像中的用户一致（runtime/Dockerfile）。
+const (
+	agentUID, agentGID     = 10001, 10001
+	runtimeUID, runtimeGID = 10002, 10002
+	agentHome              = "/home/agent"
+	t3Home                 = "/home/agent/.t3"
+	runDir                 = "/run/opengent"
+	socketPath             = runDir + "/init.sock"
+)
+
+func main() {
+	if len(os.Args) == 4 && os.Args[1] == "signal" {
+		// 内部子命令：以目标进程的用户身份运行，向其进程组发信号（og-init 本身没有 CAP_KILL）。
+		pgid, err1 := strconv.Atoi(os.Args[2])
+		sig, err2 := strconv.Atoi(os.Args[3])
+		if err1 != nil || err2 != nil || pgid <= 1 {
+			os.Exit(2)
+		}
+		if err := syscall.Kill(-pgid, syscall.Signal(sig)); err != nil && !errors.Is(err, syscall.ESRCH) {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "write-files" {
+		if err := oginit.WriteFilesFromStdin(agentHome, t3Home); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
+	logger := logx.New(os.Stdout, "json", envOr("OPENGENT_LOG_LEVEL", "info")).With("component", "og-init")
+	logger.Info("starting", "version", version.Version)
+	if err := run(logger); err != nil {
+		logger.Error("og-init exited", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	agent := &oginit.AgentExec{
+		UID: agentUID, GID: agentGID, Home: agentHome, T3Home: t3Home,
+		T3Bin: envOr("OPENGENT_T3_BIN", "/usr/local/bin/t3"), Self: self,
+	}
+	t3 := oginit.NewProc("t3", oginit.Stdout, logger)
+	t3.Signal = oginit.SignalAs(self)
+	runtime := &oginit.T3Runtime{Proc: t3, Agent: agent, Grace: 10 * time.Second}
+
+	// /run 是 tmpfs，属 root；套接字对所有人可连接，授权依据是内核提供的对端 uid（没有 CAP_CHOWN，无法改属组）。
+	if err := os.MkdirAll(runDir, 0o755); err != nil { //nolint:gosec // 目录本身不含敏感内容
+		return err
+	}
+	_ = os.Remove(socketPath)
+	lis, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lis.Close() }()
+	if err := os.Chmod(socketPath, 0o666); err != nil { //nolint:gosec // 见上：按对端 uid 授权
+		return err
+	}
+	srv := &oginit.Server{Runtime: runtime, Agent: agent, PeerUID: oginit.UnixPeerUID, AllowedUID: runtimeUID, Logger: logger}
+	go func() {
+		if err := srv.Serve(lis); err != nil {
+			logger.Error("init.sock stopped", "error", err)
+		}
+	}()
+
+	ra := oginit.NewProc("runtime-agent", oginit.Stdout, logger)
+	ra.Signal = oginit.SignalAs(self)
+	ra.Run(oginit.ProcSpec{
+		Path: envOr("OPENGENT_RUNTIME_AGENT_BIN", "/opt/opengent/runtime/runtime-agent"),
+		Env:  runtimeAgentEnv(), UID: runtimeUID, GID: runtimeGID, Dir: "/",
+	}, 0)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	<-ctx.Done()
+	logger.Info("stopping")
+	// 先停 T3（让在途事件落库），再停 Runtime Agent。
+	runtime.Proc.Stop(10 * time.Second)
+	ra.Stop(5 * time.Second)
+	return nil
+}
+
+// runtimeAgentEnv 只把平台引导变量（OPENGENT_*）与基础变量传给 Runtime Agent。
+func runtimeAgentEnv() []string {
+	env := []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/nonexistent", "LANG=C.UTF-8"}
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "OPENGENT_") {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}

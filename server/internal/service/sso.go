@@ -1,0 +1,491 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/oauth2"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/secret"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+const (
+	loginStateTTL = 10 * time.Minute
+	actionSSO     = "oidcLogin"
+)
+
+// SSOService 管理租户级 OIDC 配置并实现授权码 + PKCE 登录（需求文档 §6.2、§6.8.3；M1a 任务 A6）。
+type SSOService struct {
+	store     Store
+	audit     *audit.Recorder
+	box       *secret.Box
+	auth      *AuthService
+	limiter   Limiter
+	clock     clock.Clock
+	publicURL string
+	client    *http.Client
+	logger    *slog.Logger
+}
+
+// NewSSOService 创建 SSOService。publicURL 用于拼接回调地址（Gateway 把 /api/v1 代理到控制面）。
+func NewSSOService(s Store, rec *audit.Recorder, box *secret.Box, a *AuthService, limiter Limiter,
+	c clock.Clock, publicURL string, logger *slog.Logger,
+) *SSOService {
+	return &SSOService{
+		store: s, audit: rec, box: box, auth: a, limiter: limiter, clock: c, publicURL: publicURL,
+		client: &http.Client{Timeout: 10 * time.Second}, logger: logger,
+	}
+}
+
+// SSOConfig 是对外展示的 SSO 配置（不含 Client Secret）。
+type SSOConfig struct {
+	Issuer            string
+	ClientID          string
+	ClientSecretLast4 string
+	GroupsClaim       string
+	RoleMappings      []domain.RoleMapping
+	DefaultRole       string
+	Enabled           bool
+	CallbackURL       string
+	LoginURL          string
+}
+
+func (s *SSOService) view(p sqlc.TenantSsoProvider, slug string) (*SSOConfig, error) {
+	var ms []domain.RoleMapping
+	if err := json.Unmarshal(p.RoleMappings, &ms); err != nil {
+		return nil, err
+	}
+	return &SSOConfig{
+		Issuer: p.Issuer, ClientID: p.ClientID, ClientSecretLast4: p.ClientSecretLast4, GroupsClaim: p.GroupsClaim,
+		RoleMappings: ms, DefaultRole: p.DefaultRole.String, Enabled: p.Enabled,
+		CallbackURL: s.callbackURL(slug), LoginURL: s.publicURL + "/api/v1/auth/oidc/" + slug + "/authorize",
+	}, nil
+}
+
+func (s *SSOService) callbackURL(slug string) string {
+	return s.publicURL + "/api/v1/auth/oidc/" + slug + "/callback"
+}
+
+// Get 返回当前租户的 SSO 配置（租户管理员）；未配置时返回 NOT_FOUND。
+func (s *SSOService) Get(ctx context.Context) (*SSOConfig, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.SSOManage); err != nil {
+		return nil, err
+	}
+	var out *SSOConfig
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		prov, err := q.GetTenantSSOProvider(ctx, sc.TenantID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("sso")
+		}
+		if err != nil {
+			return err
+		}
+		out, err = s.view(prov, sc.Slug)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("get sso of %s: %w", sc.TenantID, err)
+	}
+	return out, nil
+}
+
+// SSOConfigInput 是 SSO 配置。ClientSecret 为 nil 表示沿用已保存的值（首次配置时必填）。
+type SSOConfigInput struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret *string
+	GroupsClaim  string
+	RoleMappings []domain.RoleMapping
+	DefaultRole  string
+	Enabled      bool
+}
+
+// Put 保存当前租户的 SSO 配置（租户管理员）。Client Secret 信封加密存储，审计中不出现。
+func (s *SSOService) Put(ctx context.Context, in SSOConfigInput) (*SSOConfig, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.SSOManage); err != nil {
+		return nil, err
+	}
+	in.Issuer = strings.TrimRight(strings.TrimSpace(in.Issuer), "/")
+	if err := domain.ValidateIssuer(in.Issuer); err != nil {
+		return nil, invalidArgument("issuer", err)
+	}
+	if in.ClientID = strings.TrimSpace(in.ClientID); in.ClientID == "" || len(in.ClientID) > 256 {
+		return nil, invalidArgument("client_id", errors.New("client_id must be 1-256 characters"))
+	}
+	if in.GroupsClaim = strings.TrimSpace(in.GroupsClaim); in.GroupsClaim == "" {
+		in.GroupsClaim = "groups"
+	}
+	if len(in.GroupsClaim) > 64 {
+		return nil, invalidArgument("groups_claim", errors.New("groups_claim is too long"))
+	}
+	if err := domain.ValidateRoleMappings(in.RoleMappings); err != nil {
+		return nil, invalidArgument("role_mappings", err)
+	}
+	if in.DefaultRole != "" {
+		if err := domain.ValidateTenantRole(in.DefaultRole); err != nil {
+			return nil, invalidArgument("default_role", err)
+		}
+	}
+	if in.RoleMappings == nil {
+		in.RoleMappings = []domain.RoleMapping{}
+	}
+	mappings, err := json.Marshal(in.RoleMappings)
+	if err != nil {
+		return nil, err
+	}
+	purpose := "tenant_sso:" + sc.TenantID
+	var out *SSOConfig
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		existing, err := q.GetTenantSSOProvider(ctx, sc.TenantID)
+		hasExisting := err == nil
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		arg := sqlc.UpsertTenantSSOProviderParams{
+			ID: ids.New(ids.SSOProvider), TenantID: sc.TenantID, Issuer: in.Issuer, ClientID: in.ClientID,
+			GroupsClaim: in.GroupsClaim, RoleMappings: mappings, Enabled: in.Enabled,
+			DefaultRole: pgtype.Text{String: in.DefaultRole, Valid: in.DefaultRole != ""},
+		}
+		switch {
+		case in.ClientSecret != nil && *in.ClientSecret != "":
+			if len(*in.ClientSecret) > 1024 {
+				return invalidArgument("client_secret", errors.New("client_secret is too long"))
+			}
+			enc, err := s.box.Seal([]byte(*in.ClientSecret), purpose)
+			if errors.Is(err, secret.ErrNotConfigured) {
+				return errs.Wrap(errs.CodeUnavailable, "secret storage is not configured", err)
+			}
+			if err != nil {
+				return err
+			}
+			arg.ClientSecretEnc, arg.ClientSecretLast4 = enc, secret.Last4(*in.ClientSecret)
+		case hasExisting:
+			arg.ClientSecretEnc, arg.ClientSecretLast4 = existing.ClientSecretEnc, existing.ClientSecretLast4
+		default:
+			return invalidArgument("client_secret", errors.New("client_secret is required"))
+		}
+		prov, err := q.UpsertTenantSSOProvider(ctx, arg)
+		if err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "putTenantSSO", ResourceType: "tenant", ResourceID: sc.TenantID,
+			Params: map[string]any{
+				"issuer": in.Issuer, "client_id": in.ClientID, "secret_changed": in.ClientSecret != nil && *in.ClientSecret != "",
+				"role_mappings": in.RoleMappings, "default_role": in.DefaultRole, "enabled": in.Enabled,
+			},
+		}); err != nil {
+			return err
+		}
+		out, err = s.view(prov, sc.Slug)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("put sso of %s: %w", sc.TenantID, err)
+	}
+	return out, nil
+}
+
+// SSOTestResult 是连接测试的结果。
+type SSOTestResult struct {
+	OK                    bool
+	AuthorizationEndpoint string
+	Error                 string
+}
+
+// Test 检查已保存的 Issuer 能否完成 OIDC 发现（租户管理员）。失败原因返回给管理员排查，不视为接口错误。
+func (s *SSOService) Test(ctx context.Context) (*SSOTestResult, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.SSOManage); err != nil {
+		return nil, err
+	}
+	var prov sqlc.TenantSsoProvider
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		prov, err = q.GetTenantSSOProvider(ctx, sc.TenantID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("sso")
+		}
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{Action: "testTenantSSO", ResourceType: "tenant", ResourceID: sc.TenantID})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("test sso of %s: %w", sc.TenantID, err)
+	}
+	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, s.client), prov.Issuer)
+	if err != nil {
+		return &SSOTestResult{Error: err.Error()}, nil
+	}
+	return &SSOTestResult{OK: true, AuthorizationEndpoint: provider.Endpoint().AuthURL}, nil
+}
+
+// SSOError 是 SSO 登录失败的原因，回调页面据此展示提示（不暴露内部细节）。
+type SSOError struct {
+	Reason string
+	cause  error
+}
+
+func (e *SSOError) Error() string {
+	return "sso login failed: " + e.Reason + ": " + fmt.Sprint(e.cause)
+}
+func (e *SSOError) Unwrap() error { return e.cause }
+
+func ssoErr(reason string, cause error) error { return &SSOError{Reason: reason, cause: cause} }
+
+// loadEnabled 在平台作用域按 slug 读取启用中的租户 SSO 配置（登录时调用方尚未认证）。
+func (s *SSOService) loadEnabled(ctx context.Context, slug string) (sqlc.Tenant, sqlc.TenantSsoProvider, error) {
+	var (
+		t    sqlc.Tenant
+		prov sqlc.TenantSsoProvider
+	)
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		if t, err = q.GetTenantBySlug(ctx, slug); err != nil {
+			return err
+		}
+		prov, err = q.GetTenantSSOProvider(ctx, t.ID)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!prov.Enabled || t.Status != domain.TenantActive)) {
+		return t, prov, ssoErr("not_configured", err)
+	}
+	if err != nil {
+		return t, prov, fmt.Errorf("load sso for %q: %w", slug, err)
+	}
+	return t, prov, nil
+}
+
+func (s *SSOService) oauthConfig(ctx context.Context, slug string, prov sqlc.TenantSsoProvider) (*oidc.Provider, *oauth2.Config, error) {
+	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, s.client), prov.Issuer)
+	if err != nil {
+		return nil, nil, ssoErr("idp_unavailable", err)
+	}
+	clientSecret, err := s.box.Open(prov.ClientSecretEnc, "tenant_sso:"+prov.TenantID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("decrypt client secret for %s: %w", prov.TenantID, err)
+	}
+	return provider, &oauth2.Config{
+		ClientID: prov.ClientID, ClientSecret: string(clientSecret), Endpoint: provider.Endpoint(),
+		RedirectURL: s.callbackURL(slug), Scopes: []string{oidc.ScopeOpenID, "email", "profile", prov.GroupsClaim},
+	}, nil
+}
+
+// Authorize 开始 SSO 登录，返回跳转到身份提供方的地址。state、nonce 与 PKCE verifier 一次性保存 10 分钟。
+func (s *SSOService) Authorize(ctx context.Context, slug, returnTo string) (string, error) {
+	if ok, _ := s.limiter.Allow("sso:ip:" + clientinfo.From(ctx).IP); !ok {
+		return "", ssoErr("rate_limited", nil)
+	}
+	t, prov, err := s.loadEnabled(ctx, slug)
+	if err != nil {
+		return "", err
+	}
+	_, cfg, err := s.oauthConfig(ctx, slug, prov)
+	if err != nil {
+		return "", err
+	}
+	state, nonce, verifier := randomToken(), randomToken(), oauth2.GenerateVerifier()
+	now := s.clock.Now()
+	err = s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+		if err := q.DeleteExpiredOIDCLoginStates(ctx, ts(now)); err != nil {
+			return err
+		}
+		return q.CreateOIDCLoginState(ctx, sqlc.CreateOIDCLoginStateParams{
+			StateHash: auth.HashToken(state), TenantID: t.ID, CodeVerifier: verifier, Nonce: nonce,
+			ReturnTo: domain.SafeReturnTo(returnTo), ExpiresAt: ts(now.Add(loginStateTTL)),
+		})
+	})
+	if err != nil {
+		return "", fmt.Errorf("save login state: %w", err)
+	}
+	return cfg.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), nil
+}
+
+// CallbackResult 是 SSO 登录成功的结果。
+type CallbackResult struct {
+	Tokens   *Tokens
+	ReturnTo string
+}
+
+// Callback 完成 SSO 登录：校验 state、用 PKCE verifier 兑换授权码、校验 ID Token 与 nonce，
+// 按组声明映射租户角色，关联或创建用户与成员关系，然后开始登录会话。
+func (s *SSOService) Callback(ctx context.Context, slug, code, state, idpError string) (*CallbackResult, error) {
+	res, tenantID, email, err := s.callback(ctx, slug, code, state, idpError)
+	if err != nil {
+		reason := "internal"
+		var se *SSOError
+		if errors.As(err, &se) {
+			reason = se.Reason
+		}
+		if aerr := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+			return s.audit.Record(ctx, q, audit.Entry{
+				TenantID: tenantID, ActorType: audit.ActorUser, ActorID: "anonymous",
+				Action: actionSSO, ResourceType: "tenant", ResourceID: tenantID, Result: audit.ResultFailure,
+				Params: map[string]any{"reason": reason, "email": email, "slug": slug},
+			})
+		}); aerr != nil {
+			s.logger.ErrorContext(ctx, "audit sso failure", "error", aerr)
+		}
+		if reason == "internal" {
+			s.logger.ErrorContext(ctx, "sso callback failed", "slug", slug, "error", err)
+		}
+		return nil, err
+	}
+	return res, nil
+}
+
+func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError string) (*CallbackResult, string, string, error) {
+	if idpError != "" {
+		return nil, "", "", ssoErr("idp_denied", errors.New(idpError))
+	}
+	t, prov, err := s.loadEnabled(ctx, slug)
+	if err != nil {
+		return nil, "", "", err
+	}
+	var st sqlc.OidcLoginState
+	err = s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+		var err error
+		st, err = q.ConsumeOIDCLoginState(ctx, auth.HashToken(state))
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (st.TenantID != t.ID || !st.ExpiresAt.Time.After(s.clock.Now()))) {
+		return nil, t.ID, "", ssoErr("invalid_state", err)
+	}
+	if err != nil {
+		return nil, t.ID, "", err
+	}
+	provider, cfg, err := s.oauthConfig(ctx, slug, prov)
+	if err != nil {
+		return nil, t.ID, "", err
+	}
+	tok, err := cfg.Exchange(oidc.ClientContext(ctx, s.client), code, oauth2.VerifierOption(st.CodeVerifier))
+	if err != nil {
+		return nil, t.ID, "", ssoErr("exchange_failed", err)
+	}
+	raw, _ := tok.Extra("id_token").(string)
+	idToken, err := provider.Verifier(&oidc.Config{ClientID: prov.ClientID, Now: s.clock.Now}).Verify(ctx, raw)
+	if err != nil {
+		return nil, t.ID, "", ssoErr("invalid_id_token", err)
+	}
+	if idToken.Nonce != st.Nonce {
+		return nil, t.ID, "", ssoErr("invalid_id_token", errors.New("nonce mismatch"))
+	}
+	var claims map[string]any
+	if err := idToken.Claims(&claims); err != nil {
+		return nil, t.ID, "", ssoErr("invalid_id_token", err)
+	}
+	email, _ := claims["email"].(string)
+	email = domain.NormalizeEmail(email)
+	// 只信任身份提供方确认过的邮箱，否则任何人都能在 IdP 中填写他人的邮箱来接管账号。
+	if verified, _ := claims["email_verified"].(bool); !verified || !validEmail(email) {
+		return nil, t.ID, email, ssoErr("email_not_verified", nil)
+	}
+	var mappings []domain.RoleMapping
+	if err := json.Unmarshal(prov.RoleMappings, &mappings); err != nil {
+		return nil, t.ID, email, err
+	}
+	role, err := domain.MapRole(domain.GroupsFromClaim(claims[prov.GroupsClaim]), mappings, prov.DefaultRole.String)
+	if err != nil {
+		return nil, t.ID, email, ssoErr("no_role", err)
+	}
+	name, _ := claims["name"].(string)
+	user, err := s.linkUser(ctx, t, email, name, role)
+	if err != nil {
+		return nil, t.ID, email, err
+	}
+	tokens, err := s.auth.StartSession(ctx, user, "sso", actionSSO, map[string]any{"tenant_id": t.ID, "role": role})
+	if err != nil {
+		return nil, t.ID, email, err
+	}
+	return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo}, t.ID, email, nil
+}
+
+// linkUser 按已验证邮箱关联或创建用户，并按映射角色创建或同步租户成员关系（身份提供方为准）。
+// 同步时仍保证租户至少保留一个有效的租户管理员；成员关系被停用的用户不能经 SSO 重新进入。
+func (s *SSOService) linkUser(ctx context.Context, t sqlc.Tenant, email, name, role string) (sqlc.User, error) {
+	var user sqlc.User
+	err := s.store.WithScope(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries) error {
+		var err error
+		user, err = q.GetUserByEmail(ctx, email)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			if name, err = domain.NormalizeName(name); err != nil {
+				name = email[:strings.IndexByte(email, '@')]
+			}
+			// SSO 用户没有本地密码，只能经 SSO 登录。
+			if user, err = q.CreateUser(ctx, sqlc.CreateUserParams{ID: ids.New(ids.User), Email: email, Name: name}); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		}
+		if user.Status != "active" {
+			return ssoErr("account_disabled", nil)
+		}
+		// 与后台成员更新使用同一租户级锁；必须在读取成员前加锁，
+		// 否则等待锁期间成员可能已被并发更新，后续检查会基于旧角色放行。
+		if err := q.LockTenantAdmins(ctx, t.ID); err != nil {
+			return err
+		}
+		m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: t.ID, UserID: user.ID})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			_, err = q.CreateMembership(ctx, sqlc.CreateMembershipParams{TenantID: t.ID, UserID: user.ID, Role: role})
+			return err
+		case err != nil:
+			return err
+		case m.Status != "active":
+			return ssoErr("membership_disabled", nil)
+		case m.Role == role:
+			return nil
+		}
+		admins, err := q.CountActiveTenantAdmins(ctx, t.ID)
+		if err != nil {
+			return err
+		}
+		if domain.CheckTenantAdminChange(admins, m.Role, m.Status, role, m.Status) != nil {
+			s.logger.WarnContext(ctx, "sso role sync skipped to keep the last tenant admin", "tenant_id", t.ID, "user_id", user.ID)
+			return nil
+		}
+		return q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{TenantID: t.ID, UserID: user.ID, Role: role, Status: m.Status})
+	})
+	return user, err
+}
+
+func randomToken() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}

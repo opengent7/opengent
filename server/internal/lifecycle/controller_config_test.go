@@ -1,0 +1,105 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+func TestConfigForReusesSnapshotAndWaiterCanCancel(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls int
+	c := NewController(Options{Config: func(context.Context, sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+		calls++
+		close(started)
+		<-release
+		return runtimeagent.ConfigRequest{Env: map[string]string{"OPENAI_API_KEY": "secret"}}, nil
+	}})
+	op := sqlc.AgentInstance{ID: "ins_test"}
+
+	ownerDone := make(chan struct{})
+	var ownerCfg runtimeagent.ConfigRequest
+	var ownerErr error
+	go func() {
+		ownerCfg, ownerErr = c.configFor(context.Background(), "op_test", op)
+		close(ownerDone)
+	}()
+	<-started
+
+	waitCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.configFor(waitCtx, "op_test", op); !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiter error = %v, want context canceled", err)
+	}
+	close(release)
+	<-ownerDone
+	if ownerErr != nil {
+		t.Fatal(ownerErr)
+	}
+	got, err := c.configFor(context.Background(), "op_test", op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || !reflect.DeepEqual(ownerCfg, got) {
+		t.Fatalf("Config calls = %d, configs = %#v and %#v; want one equal snapshot", calls, ownerCfg, got)
+	}
+}
+
+func TestConfigForDifferentOperationsRunInParallel(t *testing.T) {
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	c := NewController(Options{Config: func(_ context.Context, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+		started <- inst.ID
+		<-release
+		return runtimeagent.ConfigRequest{}, nil
+	}})
+
+	var wg sync.WaitGroup
+	for _, id := range []string{"ins_a", "ins_b"} {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			if _, err := c.configFor(context.Background(), "op_"+id, sqlc.AgentInstance{ID: id}); err != nil {
+				t.Errorf("configFor(%s): %v", id, err)
+			}
+		}(id)
+	}
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("second operation did not enter ConfigSource while first was blocked")
+		}
+	}
+	close(release)
+	wg.Wait()
+}
+
+func TestConfigForErrorIsNotCached(t *testing.T) {
+	wantErr := errors.New("temporary config failure")
+	var calls int
+	c := NewController(Options{Config: func(context.Context, sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+		calls++
+		if calls == 1 {
+			return runtimeagent.ConfigRequest{}, wantErr
+		}
+		return runtimeagent.ConfigRequest{Env: map[string]string{"READY": "1"}}, nil
+	}})
+	op := sqlc.AgentInstance{ID: "ins_test"}
+	if _, err := c.configFor(context.Background(), "op_test", op); !errors.Is(err, wantErr) {
+		t.Fatalf("first error = %v, want %v", err, wantErr)
+	}
+	if _, err := c.configFor(context.Background(), "op_test", op); err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("Config calls = %d, want 2", calls)
+	}
+}

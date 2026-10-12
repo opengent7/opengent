@@ -1,0 +1,158 @@
+// Package handler 实现 OpenAPI 生成的 StrictServerInterface。
+//
+// handler 只做参数到服务调用的转换与响应映射，业务判断在 service 层（AGENTS.md §3.2）。
+package handler
+
+import (
+	"context"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// Pinger 用于健康检查。
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// AuthService 是认证相关接口依赖的用例（*service.AuthService 满足该接口）。
+type AuthService interface {
+	Login(ctx context.Context, in service.LoginInput) (*service.Tokens, error)
+	Refresh(ctx context.Context, refreshToken string) (*service.Tokens, error)
+	Logout(ctx context.Context, refreshToken string) error
+	ChangePassword(ctx context.Context, id auth.Identity, current, next string) error
+	ListSessions(ctx context.Context, id auth.Identity) ([]service.Session, error)
+	RevokeSession(ctx context.Context, id auth.Identity, sessionID string) error
+}
+
+// MeService 是当前用户视图依赖的用例（*service.MeService 满足该接口）。
+type MeService interface {
+	Get(ctx context.Context, id auth.Identity) (*service.Me, error)
+}
+
+// TenantService 是租户接口依赖的用例；当前租户取自 context（租户中间件写入）。
+type TenantService interface {
+	Get(ctx context.Context) (*service.TenantView, error)
+	Update(ctx context.Context, in service.TenantUpdate) (*service.TenantView, error)
+	List(ctx context.Context, pageSize int, pageToken string) (*service.TenantPage, error)
+	Create(ctx context.Context, in service.CreateTenantInput) (*service.CreateTenantResult, error)
+	ChangeStatus(ctx context.Context, op, reason string) (*service.TenantView, error)
+	SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*service.TenantView, error)
+	ListPlans(ctx context.Context) ([]sqlc.Plan, error)
+}
+
+// ProjectService 是项目接口依赖的用例。
+type ProjectService interface {
+	List(ctx context.Context, pageSize int, pageToken string) (*service.ProjectPage, error)
+	Get(ctx context.Context, projectID string) (sqlc.Project, error)
+	Update(ctx context.Context, projectID string, in service.ProjectUpdate) (sqlc.Project, error)
+	Create(ctx context.Context, in service.CreateProjectInput) (sqlc.Project, error)
+	ChangeStatus(ctx context.Context, projectID, op string) (sqlc.Project, error)
+	Delete(ctx context.Context, projectID string) error
+	ListMembers(ctx context.Context, projectID string) ([]service.ProjectMember, error)
+	AddMember(ctx context.Context, projectID, userID, role string) (*service.ProjectMember, error)
+	UpdateMemberRole(ctx context.Context, projectID, userID, role string) error
+	RemoveMember(ctx context.Context, projectID, userID string) error
+}
+
+// MemberService 是租户成员与邀请接口依赖的用例。
+type MemberService interface {
+	List(ctx context.Context, pageSize int, pageToken string) (*service.MemberPage, error)
+	Invite(ctx context.Context, in service.InviteInput) (*service.InviteResult, error)
+	Update(ctx context.Context, userID string, in service.MemberUpdate) (*service.TenantMember, error)
+	ListInvitations(ctx context.Context) ([]sqlc.TenantInvitation, error)
+	RevokeInvitation(ctx context.Context, invitationID string) error
+	Preview(ctx context.Context, token string) (*service.InvitationPreview, error)
+	Accept(ctx context.Context, in service.AcceptInput) (*service.AcceptResult, error)
+}
+
+// CatalogService 是 Agent 目录与 Runtime 版本接口依赖的用例。
+type CatalogService interface {
+	ListAgents(ctx context.Context) ([]sqlc.AgentDefinition, error)
+	GetAgent(ctx context.Context, ref string) (sqlc.AgentDefinition, error)
+	UpdateAgent(ctx context.Context, ref string, in service.AgentUpdate) (sqlc.AgentDefinition, error)
+	ListAgentVersions(ctx context.Context, ref string) ([]service.AgentVersionView, error)
+	CreateAgentVersion(ctx context.Context, ref, version, compatibleRuntime string) (*service.AgentVersionView, error)
+	ChangeAgentVersion(ctx context.Context, ref, version string, in service.AgentVersionOp) (*service.AgentVersionView, error)
+	ListRuntimes(ctx context.Context) ([]sqlc.RuntimeVersion, error)
+	CreateRuntime(ctx context.Context, in service.CreateRuntimeInput) (sqlc.RuntimeVersion, error)
+	ChangeRuntime(ctx context.Context, ref, op, reason string) (sqlc.RuntimeVersion, error)
+}
+
+// NotificationService 是站内通知接口依赖的用例。
+type NotificationService interface {
+	List(ctx context.Context, id auth.Identity, unreadOnly bool, pageSize int, pageToken string) (*service.NotificationPage, error)
+	MarkRead(ctx context.Context, id auth.Identity, notificationID string) error
+	MarkAllRead(ctx context.Context, id auth.Identity) error
+}
+
+// SSOService 是租户 OIDC 接口依赖的用例。
+type SSOService interface {
+	Get(ctx context.Context) (*service.SSOConfig, error)
+	Put(ctx context.Context, in service.SSOConfigInput) (*service.SSOConfig, error)
+	Test(ctx context.Context) (*service.SSOTestResult, error)
+	Authorize(ctx context.Context, slug, returnTo string) (string, error)
+	Callback(ctx context.Context, slug, code, state, idpError string) (*service.CallbackResult, error)
+}
+
+// TargetService 是机器与节点接口依赖的用例。
+type TargetService interface {
+	List(ctx context.Context, projectID string) ([]*service.TargetView, error)
+	Get(ctx context.Context, targetID string) (*service.TargetView, error)
+	Create(ctx context.Context, in service.CreateTargetInput) (*service.TargetView, error)
+	Update(ctx context.Context, targetID string, in service.TargetUpdate) (*service.TargetView, error)
+	Delete(ctx context.Context, targetID string) error
+	SetVisibility(ctx context.Context, targetID, mode string, projectIDs []string) (*service.TargetView, error)
+	CreateRegistrationToken(ctx context.Context, targetID string) (*service.RegistrationToken, error)
+	ListNodes(ctx context.Context, targetID string) ([]service.NodeInfo, error)
+	SetNodeScheduling(ctx context.Context, targetID, nodeID, op string) (*service.NodeInfo, error)
+	DeleteNode(ctx context.Context, targetID, nodeID string) error
+}
+
+// API 是平台 API 的实现。
+type API struct {
+	DB       Pinger
+	Auth     AuthService
+	Me       MeService
+	Tenants  TenantService
+	Projects ProjectService
+	Members  MemberService
+	Catalog  CatalogService
+	// Notifications 是站内通知。
+	Notifications NotificationService
+	SSO           SSOService
+	Targets       TargetService
+	Instances     InstanceService
+	// ModelProviders 是模型供应商。
+	ModelProviders ModelProviderService
+	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。
+	PublicURL string
+	// Clock 用于计算令牌剩余有效期。
+	Clock interface{ Now() time.Time }
+}
+
+var _ gen.StrictServerInterface = (*API)(nil)
+
+// GetHealth 返回服务健康状态；数据库不可达时返回 UNAVAILABLE。
+func (a *API) GetHealth(ctx context.Context, _ gen.GetHealthRequestObject) (gen.GetHealthResponseObject, error) {
+	if err := a.DB.Ping(ctx); err != nil {
+		return nil, errs.Wrap(errs.CodeUnavailable, "database unavailable", err)
+	}
+	return gen.GetHealth200JSONResponse{Status: "ok"}, nil
+}
+
+// identity 返回认证中间件写入的调用者身份。
+func identity(ctx context.Context) (auth.Identity, error) {
+	id, ok := auth.FromContext(ctx)
+	if !ok {
+		return auth.Identity{}, errs.New(errs.CodeUnauthenticated, "authentication required")
+	}
+	return id, nil
+}
+
+var errInvalidBody = errs.New(errs.CodeInvalidArgument, "request body is required")

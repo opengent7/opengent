@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-10-10（基线提交：无，仓库未初始化）
+> 最后核对：2026-10-11（基线提交：f40a16d）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -107,18 +107,34 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
-| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求设计文档 v1.15（已确认，当前需求基线） |
+| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求设计文档 v1.18（已确认，当前需求基线，含 M0 结论） |
 | [prd-opengent-overview.html](design/prd-opengent-overview.html) | 有效 | 需求概览页（单文件 HTML，浏览器直接打开）：系统是什么、架构、租户与角色、核心能力、生命周期、典型流程、推进计划；内容随 PRD 更新 |
 | [plan-api-and-data-model.md](design/plan-api-and-data-model.md) | 进行中 | 平台 API、Gateway 代理、隧道协议与数据模型初版设计（从 PRD §15–16 拆出） |
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |
+| [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 草稿（评审中） | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |
+| [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证结论：T3 Code 改造可行性、gVisor、出站代理、双模式；结论已回写当前 PRD v1.18 |
+| [decisions.md](design/decisions.md) | 有效 | 技术决策日志（D-001 起，只追加） |
 
 ### runtime/
 
-暂无。代码落地后，预计首批建立：`spec-api-errors.md`、`spec-instance-state-machine.md`、`spec-rbac-and-tenancy.md`、`ops-local-dev.md`、`ops-deploy-compose.md`、`ops-deploy-helm.md`。
+| 文档 | 状态 | 内容 |
+| --- | --- | --- |
+| [ops-t3code-sync.md](runtime/ops-t3code-sync.md) | 有效 | T3 Code 私有镜像与上游同步流程 |
+| [ops-local-dev.md](runtime/ops-local-dev.md) | 有效 | 本地开发：工具链、常用命令、go run 调试、集成测试注意事项 |
+| [ops-deploy-compose.md](runtime/ops-deploy-compose.md) | 有效 | 单机 Compose 部署：首次启动、接入同机 Docker 机器、Runtime 镜像、使用实例、端到端检查、排障 |
+| [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、配额、策略触发的停止 |
+| [spec-api-errors.md](runtime/spec-api-errors.md) | 有效 | 平台 API 与 Gateway 的错误格式、错误码与实例失败原因 |
+| [spec-access-control.md](runtime/spec-access-control.md) | 有效 | 角色与权限矩阵、跨租户与成员私有规则、审计、凭据与日志、生产模式启动检查、安全矩阵 |
+| [arch-platform.md](runtime/arch-platform.md) | 有效 | 平台组件与通信路径、节点隧道、实例容器、模型供应商、认证与数据、当前范围与限制 |
+| [arch-gateway-auth.md](runtime/arch-gateway-auth.md) | 有效 | Gateway 路由、实例访问的两层鉴权（请求头、一次性票据、og_gw）、转发与 CORS |
+
+后续预计建立：`ops-deploy-helm.md`（M2）。
 
 ### archive/
 
-暂无。
+| 文档 | 状态 | 内容 |
+| --- | --- | --- |
+| [plan-m1a-platform-foundation.md](archive/plan-m1a-platform-foundation.md) | 已完成 | M1a 执行计划：任务清单、进度与验收记录、范围边界；有效内容已迁移到 `runtime/` |
 
 ## 八、维护约定
 

@@ -1,0 +1,239 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"time"
+
+	"google.golang.org/grpc"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+)
+
+// RunGateway 启动 Gateway。M1a 中 Gateway 承载 Tunnel Hub（D-019）：节点经 mTLS 连上，节点事件经
+// NodeService 写库；控制面经 NodeControlService 向节点下发指令（D-021）。平台入口与实例代理在任务 C1–C2 接入。
+// 阻塞直到 ctx 取消。
+func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) error {
+	if cfg.Tunnel.HubListenAddr == "" {
+		return errors.New("nothing to serve: tunnel.hub_listen_addr is not set")
+	}
+	// 数据库由控制面迁移；Gateway 只以应用角色连接。
+	db, err := store.Open(ctx, cfg.Database.URL, cfg.Database.MaxConns, cfg.Database.AppRole)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	ca, err := loadCAFiles(cfg.Tunnel, false, logger)
+	if err != nil {
+		return err
+	}
+	clk := clock.Real{}
+	hub := tunnel.NewHub(tunnel.HubConfig{
+		Logger: logger, Handler: service.NewNodeService(db, audit.NewRecorder(clk), clk, logger),
+		CA: ca, CertTTL: cfg.Tunnel.NodeCertTTL,
+	})
+	stop, errc, err := ServeHub(hub, ca, cfg.Tunnel.ServerName, cfg.Tunnel.HubListenAddr, logger)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	var controlErr <-chan error
+	if cfg.Tunnel.ControlListenAddr != "" {
+		stopControl, errc, err := ServeNodeControl(hub, ca, cfg.Tunnel.ServerName, cfg.Tunnel.ControlListenAddr, logger)
+		if err != nil {
+			return err
+		}
+		defer stopControl()
+		controlErr = errc
+	}
+	var httpErr <-chan error
+	if cfg.HTTP.Addr != "" {
+		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: hub, CA: ca}, logger)
+		if err != nil {
+			return err
+		}
+		stopHTTP, errc, err := serveHTTP(h, cfg.HTTP.Addr, cfg.HTTP.ShutdownTimeout, logger)
+		if err != nil {
+			return err
+		}
+		defer stopHTTP()
+		httpErr = errc
+	}
+	select {
+	case err := <-errc:
+		return fmt.Errorf("tunnel hub: %w", err)
+	case err := <-controlErr:
+		return fmt.Errorf("node control: %w", err)
+	case err := <-httpErr:
+		return fmt.Errorf("gateway http: %w", err)
+	case <-ctx.Done():
+	}
+	logger.Info("shutting down")
+	return nil
+}
+
+// ServeHub 在 addr 上启动 Tunnel Hub（服务端证书由平台 CA 签发，要求节点客户端证书），
+// 返回停止函数与错误通道（Hub 非正常退出时收到错误）。
+func ServeHub(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog.Logger) (func(), <-chan error, error) {
+	if ca == nil {
+		return nil, nil, errors.New("tunnel hub requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
+	}
+	cert, err := ca.IssueServer([]string{serverName}, 90*24*time.Hour)
+	if err != nil {
+		return nil, nil, err
+	}
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, ca))...)
+	hub.Register(gs)
+	stop, errc := serveGRPC(gs, lis, "tunnel hub", logger)
+	return stop, errc, nil
+}
+
+// ServeNodeControl 在 addr 上启动 NodeControlService：控制面经它向本 Gateway 上的节点下发指令、打开到实例端口的
+// 数据流（D-021）。要求 mTLS，只接受平台组件证书。
+func ServeNodeControl(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog.Logger) (func(), <-chan error, error) {
+	if ca == nil {
+		return nil, nil, errors.New("node control requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
+	}
+	cert, err := ca.IssueServer([]string{serverName}, 90*24*time.Hour)
+	if err != nil {
+		return nil, nil, err
+	}
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, ca))...)
+	(&tunnel.ControlServer{Hub: hub, Logger: logger}).Register(gs)
+	stop, errc := serveGRPC(gs, lis, "node control", logger)
+	return stop, errc, nil
+}
+
+// GatewayDeps 是 Gateway HTTP 入口依赖的组件。
+type GatewayDeps struct {
+	DB  *store.Store
+	Hub gateway.StreamOpener
+	CA  *pki.CA
+}
+
+// GatewayHandler 组装 Gateway 的 HTTP 入口：平台域名（C1）与实例域名（C2、C3）。
+func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (http.Handler, error) {
+	cp, err := url.Parse(cfg.HTTP.ControlPlaneURL)
+	if err != nil {
+		return nil, fmt.Errorf("http.control_plane_url: %w", err)
+	}
+	opts := gateway.Options{
+		Logger: logger, ControlPlane: cp, InstallDir: cfg.HTTP.InstallDir, WebRoot: cfg.HTTP.WebRoot,
+		EnvDomain: cfg.HTTP.EnvDomain,
+	}
+	if cfg.HTTP.EnvDomain != "" {
+		if opts.Instances, err = instanceProxy(cfg, deps, logger); err != nil {
+			return nil, err
+		}
+	}
+	return gateway.NewHandler(opts)
+}
+
+// instanceProxy 组装实例代理：平台层鉴权（只有所有者能进入实例）+ 经隧道转发到 Runtime Agent 的转发端口。
+func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (http.Handler, error) {
+	if deps.CA == nil || deps.DB == nil || deps.Hub == nil {
+		return nil, errors.New("instance proxy requires the database, the tunnel hub and the platform CA")
+	}
+	seed, err := (config.Auth{SigningKey: cfg.Auth.SigningKey}).SigningKeySeed()
+	if err != nil {
+		return nil, err
+	}
+	if seed == nil {
+		return nil, errors.New("auth.signing_key is required for the instance proxy")
+	}
+	clk := clock.Real{}
+	verifier, err := auth.NewTokenSigner(seed, time.Minute, clk)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := deps.CA.IssuePlatformClient("gateway", 90*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	tr, err := i18n.New()
+	if err != nil {
+		return nil, err
+	}
+	access := service.NewInstanceAccessService(deps.DB, verifier, clk)
+	return gateway.NewInstanceProxy(gateway.InstanceOptions{
+		Logger: logger, EnvDomain: cfg.HTTP.EnvDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
+		ClientCert: cert, AllowedOrigins: cfg.HTTP.AllowedOrigins, PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
+		CookieKey: gateway.DeriveCookieKey(seed),
+	}), nil
+}
+
+// accessAuthorizer 把 InstanceAccessService 适配为 gateway.Authorizer。
+type accessAuthorizer struct {
+	s *service.InstanceAccessService
+}
+
+func toRoute(r service.InstanceRoute, err error) (gateway.Route, error) {
+	if err != nil {
+		return gateway.Route{}, err
+	}
+	return gateway.Route{InstanceID: r.InstanceID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID}, nil
+}
+
+func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string) (gateway.Route, error) {
+	return toRoute(a.s.AuthorizeToken(ctx, token, instanceID))
+}
+
+func (a accessAuthorizer) AuthorizeTicket(ctx context.Context, ticket, instanceID string) (gateway.Route, error) {
+	return toRoute(a.s.AuthorizeTicket(ctx, ticket, instanceID))
+}
+
+func (a accessAuthorizer) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (gateway.Route, error) {
+	return toRoute(a.s.AuthorizeSession(ctx, userID, sessionID, instanceID))
+}
+
+// serveHTTP 在 addr 上运行 h，返回停止函数（优雅关闭，受 timeout 约束）与错误通道。
+// 不设置写超时：WebSocket 与事件流是长连接，HTTP 请求的超时由反向代理与上游控制。
+func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.Logger) (func(), <-chan error, error) {
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
+	errc := make(chan error, 1)
+	go func() {
+		logger.Info("gateway http listening", "addr", lis.Addr().String())
+		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errc <- err
+		}
+	}()
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			logger.Warn("gateway http shutdown incomplete", "error", err)
+			if closeErr := srv.Close(); closeErr != nil && !errors.Is(closeErr, http.ErrServerClosed) {
+				logger.Warn("gateway http force close failed", "error", closeErr)
+			}
+		}
+	}, errc, nil
+}

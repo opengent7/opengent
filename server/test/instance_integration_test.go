@@ -1,0 +1,569 @@
+//go:build integration
+
+// 实例与生命周期（M1a 任务 B5）的集成测试：真实的控制面、River 任务队列、Gateway 的 NodeControlService 与
+// Tunnel Hub，节点与实例内的 Runtime Agent 用替身模拟（不依赖 Docker）。真实 Docker 节点上的端到端流程见
+// instance_docker_integration_test.go。
+package test
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+
+	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+// lifecyclePlatform 是控制面 + Gateway（Hub 与 NodeControlService）+ 运行中的生命周期控制器。
+type lifecyclePlatform struct {
+	*nodePlatform
+	c *client
+	w world
+}
+
+// startLifecyclePlatform 组装与生产一致的链路：控制面经 tunnel.control_addr 访问 Gateway 的 NodeControlService。
+func startLifecyclePlatform(t *testing.T) *lifecyclePlatform {
+	t.Helper()
+	controlLis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, built := newNodeClientWith(t, func(cfg *config.Server) {
+		cfg.Tunnel.ControlAddr = controlLis.Addr().String()
+		cfg.HTTP.EnvDomain, cfg.HTTP.EnvScheme = "env.opengent.test", "https"
+		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+		cfg.Lifecycle.StopGrace = 2 * time.Second
+		cfg.Lifecycle.ReadyTimeout = 30 * time.Second
+		cfg.Lifecycle.EnsureTimeout = 30 * time.Second
+	})
+	np := startNodePlatform(t, built)
+	cert, err := built.CA.IssueServer([]string{"localhost"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, built.CA))...)
+	(&tunnel.ControlServer{Hub: np.hub, Logger: discard}).Register(gs)
+	go func() { _ = gs.Serve(controlLis) }()
+	t.Cleanup(gs.Stop)
+	startLifecycleWorkers(t, built)
+	return &lifecyclePlatform{nodePlatform: np, c: c, w: setupWorld(t, c)}
+}
+
+func startLifecycleWorkers(t *testing.T, built *app.Server) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := built.Lifecycle.Runner.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stopCancel()
+		_ = built.Lifecycle.Runner.Stop(stopCtx)
+		cancel()
+	})
+}
+
+// useDefaultRuntime 登记并设为默认的 Runtime 版本（平台级，超级管理员）。
+func useDefaultRuntime(t *testing.T, c *client, super, image string) string {
+	t.Helper()
+	version := "test-" + ids.New(ids.RuntimeVersion)[4:16]
+	r := c.do(http.MethodPost, "/runtimes", map[string]any{"version": version, "image": image, "t3_version": "test"}, bearer(super))
+	expect(t, r, http.StatusCreated, "")
+	id := r.str("id")
+	expect(t, c.do(http.MethodPost, "/runtimes/"+id+":publish", nil, bearer(super)), http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/runtimes/"+id+":set-default", nil, bearer(super)), http.StatusOK, "")
+	return id
+}
+
+func fakeDigestImage() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return "registry.test/opengent/runtime@sha256:" + hex.EncodeToString(b)
+}
+
+// fakeNode 模拟 Node Agent：按指令改变"容器"状态并回报结果；7444 端口连到模拟的 Runtime Agent。
+type fakeNode struct {
+	agent   *tunnel.Agent
+	runtime string
+	rt      *fakeRuntime
+	// forward 是模拟的 Runtime Agent 转发端口（7443）地址；为空表示不提供。
+	forward    string
+	failEnsure atomic.Bool
+	mu         sync.Mutex
+	state      map[string]string
+	ensures    map[string]int
+	deletes    map[string]int
+	lastEnsure *tunnelv1.EnsureInstance
+}
+
+func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessage) {
+	var (
+		opID, instanceID, state string
+		ok                      = true
+	)
+	f.mu.Lock()
+	switch m := msg.GetPayload().(type) {
+	case *tunnelv1.ControlMessage_Ensure:
+		opID, instanceID, state = m.Ensure.GetOperationId(), m.Ensure.GetInstanceId(), "running"
+		f.ensures[instanceID]++
+		f.lastEnsure = m.Ensure
+		if f.failEnsure.Load() {
+			ok, state = false, "missing"
+		}
+	case *tunnelv1.ControlMessage_Stop:
+		opID, instanceID, state = m.Stop.GetOperationId(), m.Stop.GetInstanceId(), "stopped"
+	case *tunnelv1.ControlMessage_Delete:
+		opID, instanceID, state = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), "missing"
+		f.deletes[instanceID]++
+	default:
+		f.mu.Unlock()
+		return
+	}
+	f.state[instanceID] = state
+	f.mu.Unlock()
+	go func() {
+		res := &tunnelv1.OperationResult{OperationId: opID, Ok: ok}
+		if !ok {
+			res.ErrorCode, res.Message = "IMAGE_PULL_FAILED", "pull failed"
+		}
+		_ = f.agent.Send(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}})
+		_ = f.agent.Send(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: &tunnelv1.InstanceStatus{
+			InstanceId: instanceID, State: state,
+		}}})
+	}()
+}
+
+func (f *fakeNode) count(m map[string]int, id string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return m[id]
+}
+
+// startFakeRuntimeAgent 模拟实例内 Runtime Agent 的控制 API：只接受平台 CA 签发的客户端证书。
+// fakeRuntime 记录下发的配置。
+type fakeRuntime struct {
+	configs atomic.Int32
+	mu      sync.Mutex
+	last    runtimeagent.ConfigRequest
+}
+
+func (r *fakeRuntime) lastConfig() runtimeagent.ConfigRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.last
+}
+
+func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime) {
+	t.Helper()
+	rt := &fakeRuntime{}
+	configs := &rt.configs
+	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /v1/config", func(w http.ResponseWriter, r *http.Request) {
+		var req runtimeagent.ConfigRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			http.Error(w, "bad config", http.StatusBadRequest)
+			return
+		}
+		rt.mu.Lock()
+		rt.last = req
+		rt.mu.Unlock()
+		configs.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /v1/pairing", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(runtimeagent.Pairing{
+			ID: "pair-1", Credential: "PAIRING-SECRET-" + ids.New(ids.Session)[4:12], Scopes: make([]string, 12),
+			ExpiresAt: "2026-10-11T08:05:00Z",
+		})
+	})
+	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0})
+	})
+	srv := httptest.NewUnstartedServer(mux)
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: np.built.CA.Pool()}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv.Listener.Addr().String(), rt
+}
+
+// runFakeNode 注册并运行一个模拟节点（8 核 16 GiB）。
+func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
+	np.t.Helper()
+	info := &tunnelv1.NodeInfo{
+		Hostname: "fake-node", AgentVersion: "0.1.0-test", Os: "linux", Arch: "amd64", SandboxRuntimes: []string{"runc"},
+		CgroupVersion: "2", Capacity: &tunnelv1.Resources{CpuMillis: 8000, MemoryBytes: 16 << 30, DiskBytes: 200 << 30},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	e, err := tunnel.Enroll(ctx, np.enrollAddr, "localhost", tunnel.CertificateFingerprint(np.built.CA.Certificate()), token, info)
+	if err != nil {
+		np.t.Fatalf("enroll: %v", err)
+	}
+	f.state, f.ensures, f.deletes = map[string]string{}, map[string]int{}, map[string]int{}
+	f.agent = tunnel.NewAgent(tunnel.AgentConfig{
+		Address: np.hubAddr, ServerName: "localhost", CA: e.CA, Certs: tunnel.NewMemoryCertStore(e.Cert),
+		Node:      func() *tunnelv1.NodeInfo { return info },
+		Heartbeat: func() *tunnelv1.Heartbeat { return &tunnelv1.Heartbeat{} },
+		Handler:   f,
+		Dial: func(ctx context.Context, _ string, port uint32) (net.Conn, error) {
+			addr := f.runtime
+			if port == 7443 && f.forward != "" {
+				addr = f.forward
+			} else if port != runtimeagent.ControlPort {
+				return nil, fmt.Errorf("port %d is not served", port)
+			}
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", addr)
+		},
+		Backoff: tunnel.Backoff{Initial: 50 * time.Millisecond, Max: 300 * time.Millisecond},
+		Logger:  discard,
+	})
+	actx, acancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = f.agent.Run(actx); close(done) }()
+	np.t.Cleanup(func() { acancel(); <-done })
+	return e.NodeID
+}
+
+// setupFakeNode 接入一台机器并运行模拟节点，等待节点 Ready。
+func (lp *lifecyclePlatform) setupFakeNode(t *testing.T) (*fakeNode, string, string) {
+	t.Helper()
+	h := tenantHeader(lp.w.slugA)
+	target := lp.c.do(http.MethodPost, "/targets", map[string]any{"name": "docker-" + ids.New(ids.Target)[4:12], "type": "docker"}, bearer(lp.w.adminA), h).str("id")
+	token := lp.c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(lp.w.adminA), h).str("token")
+	f := &fakeNode{}
+	f.runtime, f.rt = startFakeRuntimeAgent(t, lp.nodePlatform)
+	nodeID := lp.runFakeNode(token, f)
+	eventually(t, "node ready", func() bool {
+		items, _ := lp.c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(lp.w.adminA), h).body["items"].([]any)
+		return len(items) == 1 && items[0].(map[string]any)["status"] == "ready"
+	})
+	return f, target, nodeID
+}
+
+func (lp *lifecyclePlatform) instance(token, id string) response {
+	return lp.c.do(http.MethodGet, "/instances/"+id, nil, bearer(token), tenantHeader(lp.w.slugA))
+}
+
+// waitState 等待实例进入指定状态（长于控制器的轮询间隔与重试退避）。
+func (lp *lifecyclePlatform) waitState(t *testing.T, id, state string) response {
+	t.Helper()
+	var last response
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		last = lp.instance(lp.w.adminA, id)
+		if last.str("state") == state {
+			return last
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("instance %s did not reach %s: %v", id, state, last.body)
+	return last
+}
+
+func opOf(r response) map[string]any {
+	op, _ := r.body["operation"].(map[string]any)
+	return op
+}
+
+func instOf(r response) map[string]any {
+	inst, _ := r.body["instance"].(map[string]any)
+	return inst
+}
+
+func TestInstanceLifecycle(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	image := fakeDigestImage()
+	runtimeID := useDefaultRuntime(t, c, w.super, image)
+	f, target, nodeID := lp.setupFakeNode(t)
+
+	// 创建：202，状态 pending，操作 pending；控制器调度到唯一节点并推进到 running。
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "dev", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	inst := instOf(r)
+	id := inst["id"].(string)
+	if inst["state"] != "pending" || opOf(r)["type"] != "create" || opOf(r)["status"] != "pending" ||
+		inst["instance_class"] != "standard-2c4g" || inst["runtime_version_id"] != runtimeID {
+		t.Fatalf("unexpected create response: %v", r.body)
+	}
+	createOp := opOf(r)["id"].(string)
+	running := lp.waitState(t, id, "running")
+	if running.str("node_id") != nodeID || running.str("target_id") != target {
+		t.Fatalf("instance must be placed on the node: %v", running.body)
+	}
+	op := c.do(http.MethodGet, "/operations/"+createOp, nil, bearer(w.memberA), h)
+	expect(t, op, http.StatusOK, "")
+	if op.str("status") != "succeeded" || op.str("finished_at") == "" {
+		t.Fatalf("create operation: %v", op.body)
+	}
+	// 下发给节点的规格：镜像固定 digest、规格资源、注入平台 CA。
+	f.mu.Lock()
+	e := f.lastEnsure
+	f.mu.Unlock()
+	if e.GetImage() != image || e.GetLimits().GetCpuMillis() != 2000 || e.GetEnv()["OPENGENT_PLATFORM_CA"] == "" || e.GetTenantId() != w.tenantA {
+		t.Fatalf("unexpected EnsureInstance: %v", e)
+	}
+	if auditCount(t, "createInstance", id, "success") != 1 {
+		t.Fatal("createInstance must be audited")
+	}
+
+	// 可见性：所有者、项目管理员视角的租户管理员可见；同租户非项目成员与其他租户 404。
+	expect(t, lp.instance(w.memberA, id), http.StatusOK, "")
+	expect(t, lp.instance(w.auditorA, id), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodGet, "/operations/"+createOp, nil, bearer(w.auditorA), h), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodGet, "/operations/"+createOp, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	mine := c.do(http.MethodGet, "/instances", nil, bearer(w.memberA), h)
+	expect(t, mine, http.StatusOK, "")
+	if len(mine.body["items"].([]any)) != 1 {
+		t.Fatalf("member must see own instance: %v", mine.body)
+	}
+	if items := c.do(http.MethodGet, "/instances", nil, bearer(w.adminA), h).body["items"].([]any); len(items) != 0 {
+		t.Fatalf("scope=mine must only list own instances: %v", items)
+	}
+	if items := c.do(http.MethodGet, "/instances?scope=tenant", nil, bearer(w.adminA), h).body["items"].([]any); len(items) != 1 {
+		t.Fatalf("tenant admin must see all instances with scope=tenant: %v", items)
+	}
+	if items := c.do(http.MethodGet, "/instances?scope=tenant", nil, bearer(w.memberB), tenantHeader(w.slugB)).body["items"].([]any); len(items) != 0 {
+		t.Fatalf("cross-tenant listing must be empty: %v", items)
+	}
+
+	// 状态矩阵：运行中不能 start；操作进行中不能再变更。
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusConflict, "INVALID_STATE")
+	r = c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	if instOf(r)["state"] != "stopping" || opOf(r)["type"] != "stop" {
+		t.Fatalf("stop response: %v", r.body)
+	}
+	if got := c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h); got.status != http.StatusConflict {
+		t.Fatalf("start during stop must conflict: %v", got.body)
+	}
+	lp.waitState(t, id, "stopped")
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusConflict, "INVALID_STATE")
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.auditorA), h), http.StatusNotFound, "NOT_FOUND")
+
+	// 启动：再次 Ensure 与下发配置。
+	r = c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	lp.waitState(t, id, "running")
+	if f.count(f.ensures, id) != 2 {
+		t.Fatalf("start must ensure the container again, got %d", f.count(f.ensures, id))
+	}
+
+	// 删除：释放计算资源进入宽限期，可撤销。成员不能立即删除。
+	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	r = c.do(http.MethodDelete, "/instances/"+id, nil, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	deleteAfter, _ := time.Parse(time.RFC3339, instOf(r)["delete_after"].(string))
+	if instOf(r)["state"] != "delete_pending" || time.Until(deleteAfter) < 23*time.Hour {
+		t.Fatalf("delete must enter the 24h grace period: %v", r.body)
+	}
+	deleteOp := opOf(r)["id"].(string)
+	eventually(t, "compute released", func() bool {
+		return c.do(http.MethodGet, "/operations/"+deleteOp, nil, bearer(w.memberA), h).str("status") == "succeeded"
+	})
+	f.mu.Lock()
+	stopped := f.state[id]
+	f.mu.Unlock()
+	if stopped != "stopped" {
+		t.Fatalf("delete must stop the container first, got %q", stopped)
+	}
+	r = c.do(http.MethodPost, "/instances/"+id+":undelete", nil, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	if instOf(r)["state"] != "stopped" || opOf(r)["status"] != "succeeded" || instOf(r)["delete_after"] != nil {
+		t.Fatalf("undelete: %v", r.body)
+	}
+	if f.count(f.deletes, id) != 0 {
+		t.Fatal("undeleted instance must not be purged")
+	}
+
+	// 管理员立即删除：释放后立即清除容器与卷，实例不再可见。
+	r = c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusAccepted, "")
+	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })
+	if f.count(f.deletes, id) != 1 {
+		t.Fatalf("purge must delete the container and volumes once, got %d", f.count(f.deletes, id))
+	}
+	if op := c.do(http.MethodGet, "/operations/"+opOf(r)["id"].(string), nil, bearer(w.adminA), h); op.str("status") != "succeeded" {
+		t.Fatalf("operation of a purged instance stays readable: %v", op.body)
+	}
+	for _, action := range []string{"startInstance", "stopInstance", "deleteInstance", "undeleteInstance"} {
+		if auditCount(t, action, id, "success") == 0 {
+			t.Fatalf("%s must be audited", action)
+		}
+	}
+	if auditCount(t, "purgeInstance", id, "success") != 1 {
+		t.Fatal("purge must be audited as a system action")
+	}
+}
+
+func TestInstanceCreateRules(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	create := func(token, project, name string, opts ...opt) response {
+		return c.do(http.MethodPost, "/instances", map[string]any{"name": name, "project_id": project}, append([]opt{bearer(token), h}, opts...)...)
+	}
+
+	// 没有默认 Runtime 版本时无法创建。
+	if _, err := db.DB().ExecContext(context.Background(), `UPDATE runtime_versions SET is_default = false`); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, create(w.memberA, w.p1, "x"), http.StatusConflict, "INVALID_STATE")
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	_, target, _ := lp.setupFakeNode(t)
+
+	// 项目不可见（不是成员、其他租户的项目）：404；非项目成员 404；未知规格 400。
+	expect(t, create(w.memberA, w.p3, "x"), http.StatusNotFound, "NOT_FOUND")
+	expect(t, create(w.memberA, w.pB, "x"), http.StatusNotFound, "NOT_FOUND")
+	expect(t, create(w.auditorA, w.p1, "x"), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodPost, "/instances", map[string]any{"name": "x", "project_id": w.p1}, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodPost, "/instances", map[string]any{"name": "x", "project_id": w.p1, "instance_class": "huge"}, bearer(w.memberA), h),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
+	// 指定不可用的机器：404。
+	expect(t, c.do(http.MethodPost, "/instances", map[string]any{"name": "x", "project_id": w.p1, "target_id": ids.New(ids.Target)}, bearer(w.memberA), h),
+		http.StatusNotFound, "NOT_FOUND")
+
+	// Idempotency-Key：重复请求返回同一操作，不重复创建。
+	key := func(k string) opt { return func(r *http.Request) { r.Header.Set("Idempotency-Key", k) } }
+	first := create(w.memberA, w.p1, "one", key("create-one"))
+	expect(t, first, http.StatusAccepted, "")
+	again := create(w.memberA, w.p1, "one", key("create-one"))
+	expect(t, again, http.StatusAccepted, "")
+	if opOf(first)["id"] != opOf(again)["id"] || instOf(first)["id"] != instOf(again)["id"] {
+		t.Fatalf("idempotent create must return the same operation: %v vs %v", first.body, again.body)
+	}
+	// 同名实例冲突。
+	expect(t, create(w.memberA, w.p1, "one"), http.StatusConflict, "CONFLICT")
+
+	// 成员配额：默认最多 2 个同时运行（需求文档 §6.6）。
+	expect(t, c.do(http.MethodPost, "/instances", map[string]any{"name": "two", "project_id": w.p1, "target_id": target}, bearer(w.memberA), h),
+		http.StatusAccepted, "")
+	r := create(w.memberA, w.p2, "three")
+	expect(t, r, http.StatusUnprocessableEntity, "QUOTA_EXCEEDED")
+	details, _ := r.body["error"].(map[string]any)["details"].(map[string]any)
+	if details["quota"] != "member_running_instances" || details["scope"] != "member" {
+		t.Fatalf("quota details: %v", r.body)
+	}
+
+	// 项目归档：已有实例转 Stopped，不能再创建或启动。
+	one := instOf(first)["id"].(string)
+	lp.waitState(t, one, "running")
+	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+":archive", nil, bearer(w.adminA), h), http.StatusOK, "")
+	lp.waitState(t, one, "stopped")
+	expect(t, create(w.memberA, w.p1, "four"), http.StatusConflict, "INVALID_STATE")
+	expect(t, c.do(http.MethodPost, "/instances/"+one+":start", nil, bearer(w.memberA), h), http.StatusConflict, "INVALID_STATE")
+	// 项目内仍有实例时不能删除项目。
+	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1, nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
+}
+
+func TestInstanceFailureAndRetry(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, target, nodeID := lp.setupFakeNode(t)
+
+	// 节点创建失败：重发 3 次后实例 Failed，记录原因。
+	f.failEnsure.Store(true)
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "flaky", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	failed := lp.waitState(t, id, "failed")
+	if failed.str("status_reason") != "NODE_OPERATION_FAILED" || f.count(f.ensures, id) != 3 {
+		t.Fatalf("failure: %v, ensures %d", failed.body, f.count(f.ensures, id))
+	}
+	op := c.do(http.MethodGet, "/operations/"+opOf(r)["id"].(string), nil, bearer(w.memberA), h)
+	if op.str("status") != "failed" || op.str("error_code") != "NODE_OPERATION_FAILED" {
+		t.Fatalf("failed operation: %v", op.body)
+	}
+
+	// 重试：回到原节点并运行。
+	f.failEnsure.Store(false)
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":retry", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	if got := lp.waitState(t, id, "running"); got.str("node_id") != nodeID || got.str("status_reason") != "" {
+		t.Fatalf("retry: %v", got.body)
+	}
+
+	// 没有可用节点：封锁唯一节点后新建的实例 Failed（NO_CAPACITY）。
+	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":cordon", nil, bearer(w.adminA), h), http.StatusOK, "")
+	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "nowhere", "project_id": w.p2}, bearer(w.adminA), h)
+	expect(t, r, http.StatusAccepted, "")
+	if got := lp.waitState(t, instOf(r)["id"].(string), "failed"); got.str("status_reason") != "NO_CAPACITY" {
+		t.Fatalf("no capacity: %v", got.body)
+	}
+}
+
+func TestPolicyStopsInstances(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	lp.setupFakeNode(t)
+	create := func(project, name string) string {
+		r := c.do(http.MethodPost, "/instances", map[string]any{"name": name, "project_id": project}, bearer(w.memberA), h)
+		expect(t, r, http.StatusAccepted, "")
+		return instOf(r)["id"].(string)
+	}
+	inP1, inP2 := create(w.p1, "a"), create(w.p2, "b")
+	lp.waitState(t, inP1, "running")
+	lp.waitState(t, inP2, "running")
+
+	// 移出项目：该成员在该项目中的实例转 Stopped，其他项目不受影响。
+	memberID := mustUserID(t, c, w.memberA)
+	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	if got := lp.waitState(t, inP1, "stopped"); got.str("desired_state") != "stopped" {
+		t.Fatalf("removed member's instance: %v", got.body)
+	}
+	if lp.instance(w.adminA, inP2).str("state") != "running" {
+		t.Fatal("instances in other projects keep running")
+	}
+	// 被移出的所有者不能再操作该实例（管理员仍可以）。
+	expect(t, c.do(http.MethodPost, "/instances/"+inP1+":start", nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
+
+	// 停用租户：全部实例转 Stopped（停用期间租户 API 不可访问，直接查库）；恢复后保持 Stopped。
+	expect(t, c.do(http.MethodPost, "/tenants/"+w.slugA+":suspend", map[string]any{"reason": "test"}, bearer(w.super)), http.StatusOK, "")
+	eventually(t, "instances stopped after suspension", func() bool { return instanceStateInDB(t, inP2) == "stopped" })
+	expect(t, c.do(http.MethodPost, "/tenants/"+w.slugA+":resume", map[string]any{}, bearer(w.super)), http.StatusOK, "")
+	time.Sleep(2 * time.Second)
+	if lp.instance(w.adminA, inP2).str("state") != "stopped" {
+		t.Fatal("instances stay stopped after the tenant is resumed")
+	}
+}
+
+// instanceStateInDB 在平台作用域中直接读取实例状态。
+func instanceStateInDB(t *testing.T, id string) string {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err := tx.QueryRowContext(ctx, `SELECT state FROM agent_instances WHERE id = $1`, id).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}

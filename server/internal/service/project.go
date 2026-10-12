@@ -1,0 +1,409 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// ProjectService 提供项目读写，并做项目授权（需求文档 §3.2、§6.8.6）。
+type ProjectService struct {
+	store Store
+	audit *audit.Recorder
+	stops InstanceStopper
+}
+
+// NewProjectService 创建 ProjectService。
+func NewProjectService(s Store, rec *audit.Recorder, stops InstanceStopper) *ProjectService {
+	return &ProjectService{store: s, audit: rec, stops: stops}
+}
+
+// ProjectPage 是一页项目。
+type ProjectPage struct {
+	Items         []sqlc.Project
+	NextPageToken string
+}
+
+// List 返回当前租户中调用者可见的项目：租户管理员看到全部，其他成员只看到自己所属的项目。
+func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken string) (*ProjectPage, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
+		return nil, err
+	}
+	cur, err := pagination.Decode(pageToken)
+	if err != nil {
+		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+	}
+	afterAt, afterID, err := cursorArgs(cur)
+	if err != nil {
+		return nil, err
+	}
+	size := pagination.PageSize(pageSize)
+	listAll := authz.CanTenant(p, authz.ProjectListAll) == nil
+	var rows []sqlc.Project
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		limit := int32(size + 1) //nolint:gosec // size <= pagination.MaxPageSize
+		if listAll {
+			rows, err = q.ListProjectsPage(ctx, sqlc.ListProjectsPageParams{
+				TenantID: sc.TenantID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: limit,
+			})
+		} else {
+			rows, err = q.ListProjectsForMemberPage(ctx, sqlc.ListProjectsForMemberPageParams{
+				TenantID: sc.TenantID, UserID: p.UserID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: limit,
+			})
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list projects in %s: %w", sc.TenantID, err)
+	}
+	page := &ProjectPage{Items: rows}
+	if len(rows) > size {
+		page.Items = rows[:size]
+		last := page.Items[size-1]
+		page.NextPageToken = pagination.Encode(pagination.Cursor{
+			CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
+		})
+	}
+	return page, nil
+}
+
+// Get 返回项目；看不到该项目时返回 NOT_FOUND。
+func (s *ProjectService) Get(ctx context.Context, projectID string) (sqlc.Project, error) {
+	var out sqlc.Project
+	err := s.withProject(ctx, projectID, authz.ProjectRead, func(_ *sqlc.Queries, p sqlc.Project) error {
+		out = p
+		return nil
+	})
+	return out, err
+}
+
+// ProjectUpdate 是项目的可修改字段；nil 表示不修改。
+type ProjectUpdate struct {
+	Name        *string
+	Description *string
+}
+
+// Update 修改项目（项目管理员或租户管理员）。
+func (s *ProjectService) Update(ctx context.Context, projectID string, in ProjectUpdate) (sqlc.Project, error) {
+	arg := sqlc.UpdateProjectParams{ID: projectID}
+	changed := map[string]any{}
+	if in.Name != nil {
+		name, err := domain.NormalizeName(*in.Name)
+		if err != nil {
+			return sqlc.Project{}, invalidArgument("name", err)
+		}
+		arg.Name, changed["name"] = text(name), name
+	}
+	if in.Description != nil {
+		if err := domain.ValidateDescription(*in.Description); err != nil {
+			return sqlc.Project{}, invalidArgument("description", err)
+		}
+		arg.Description, changed["description_changed"] = text(*in.Description), true
+	}
+	var out sqlc.Project
+	err := s.withProject(ctx, projectID, authz.ProjectUpdate, func(q *sqlc.Queries, p sqlc.Project) error {
+		arg.TenantID = p.TenantID
+		var err error
+		if out, err = q.UpdateProject(ctx, arg); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "updateProject", ResourceType: "project", ResourceID: p.ID, Params: changed,
+		})
+	})
+	return out, err
+}
+
+// withProject 在租户作用域的事务中加载项目、做项目授权，再执行 fn。
+// 授权失败时事务回滚；看不到的项目与不存在的项目一样返回 NOT_FOUND。
+func (s *ProjectService) withProject(ctx context.Context, projectID string, action authz.ProjectAction,
+	fn func(q *sqlc.Queries, p sqlc.Project) error,
+) error {
+	return s.withProjectTx(ctx, projectID, action, func(q *sqlc.Queries, _ pgx.Tx, p sqlc.Project) error { return fn(q, p) })
+}
+
+// withProjectTx 同 withProject，同时把事务交给 fn（停止实例时需要在同一事务中写入任务队列）。
+func (s *ProjectService) withProjectTx(ctx context.Context, projectID string, action authz.ProjectAction,
+	fn func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error,
+) error {
+	sc, principal, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: principal.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		p, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("project")
+		}
+		if err != nil {
+			return err
+		}
+		role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+			TenantID: sc.TenantID, ProjectID: p.ID, UserID: principal.UserID,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err := authz.CanProject(principal, role, action); err != nil {
+			return err
+		}
+		return fn(q, tx, p)
+	})
+	if err != nil {
+		return fmt.Errorf("project %s: %w", projectID, err)
+	}
+	return nil
+}
+
+func cursorArgs(c *pagination.Cursor) (at pgtype.Timestamptz, id pgtype.Text, err error) {
+	if c == nil {
+		return at, id, nil
+	}
+	t, perr := time.Parse(time.RFC3339Nano, c.CreatedAt)
+	if perr != nil {
+		return at, id, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", perr)
+	}
+	return ts(t), text(c.ID), nil
+}
+
+// CreateProjectInput 是创建项目的参数。
+type CreateProjectInput struct {
+	Name        string
+	Slug        string
+	Description string
+}
+
+// Create 在当前租户中创建项目（租户管理员），项目数受套餐 max_projects 限制。
+func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (sqlc.Project, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return sqlc.Project{}, err
+	}
+	if err := authz.CanTenant(p, authz.ProjectCreate); err != nil {
+		return sqlc.Project{}, err
+	}
+	name, err := domain.NormalizeName(in.Name)
+	if err != nil {
+		return sqlc.Project{}, invalidArgument("name", err)
+	}
+	if err := domain.ValidateProjectSlug(in.Slug); err != nil {
+		return sqlc.Project{}, invalidArgument("slug", err)
+	}
+	if err := domain.ValidateDescription(in.Description); err != nil {
+		return sqlc.Project{}, invalidArgument("description", err)
+	}
+	var out sqlc.Project
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		v, err := loadView(ctx, q, sc.TenantID)
+		if err != nil {
+			return err
+		}
+		plan, err := q.GetPlan(ctx, v.Tenant.PlanID)
+		if err != nil {
+			return err
+		}
+		if plan.MaxProjects.Valid {
+			n, err := q.CountProjects(ctx, sc.TenantID)
+			if err != nil {
+				return err
+			}
+			if n >= int64(plan.MaxProjects.Int32) {
+				return errs.New(errs.CodeQuotaExceeded, "project limit reached").
+					WithDetails(map[string]any{"limit": plan.MaxProjects.Int32, "resource": "projects"})
+			}
+		}
+		out, err = q.CreateProject(ctx, sqlc.CreateProjectParams{
+			ID: ids.New(ids.Project), TenantID: sc.TenantID, Name: name, Slug: in.Slug, Description: in.Description,
+			CreatedBy: text(p.UserID),
+		})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "slug is already taken").WithDetails(map[string]any{"field": "slug"})
+		}
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "createProject", ResourceType: "project", ResourceID: out.ID,
+			Params: map[string]any{"slug": in.Slug},
+		})
+	})
+	if err != nil {
+		return sqlc.Project{}, fmt.Errorf("create project %q: %w", in.Slug, err)
+	}
+	return out, nil
+}
+
+// ChangeStatus 归档（op = "archive"）或恢复（op = "unarchive"）项目（租户管理员）。
+// TODO(B5): 归档时项目内实例转为 Stopped，并禁止新建实例（需求文档 §6.8.6）。
+func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string) (sqlc.Project, error) {
+	var out sqlc.Project
+	err := s.withProjectTx(ctx, projectID, authz.ProjectArchive, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
+		next, err := domain.NextProjectStatus(p.Status, op)
+		if err != nil {
+			return errs.Wrap(errs.CodeInvalidState, "project is "+p.Status, err).WithDetails(map[string]any{"status": p.Status})
+		}
+		if out, err = q.UpdateProjectStatus(ctx, sqlc.UpdateProjectStatusParams{TenantID: p.TenantID, ID: p.ID, Status: next}); err != nil {
+			return err
+		}
+		// 归档后不能新建实例，已有实例转 Stopped（需求文档 §6.8.5）。
+		stopped := 0
+		if next == domain.ProjectArchived {
+			if stopped, err = s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: p.TenantID, ProjectID: p.ID},
+				lifecycle.Actor{UserID: currentUserID(ctx)}); err != nil {
+				return err
+			}
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: op + "Project", ResourceType: "project", ResourceID: p.ID,
+			Params: map[string]any{"from": p.Status, "to": next, "instances_stopping": stopped},
+		})
+	})
+	return out, err
+}
+
+// Delete 删除项目（租户管理员）。项目内仍有实例（已清除的除外）时拒绝删除（需求文档 §6.8.5）。
+func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
+	return s.withProject(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, p sqlc.Project) error {
+		n, err := q.CountProjectInstances(ctx, sqlc.CountProjectInstancesParams{TenantID: p.TenantID, ProjectID: p.ID})
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			return errs.New(errs.CodeInvalidState, "delete all instances in the project first").WithDetails(map[string]any{"instances": n})
+		}
+		if _, err := q.DeleteProject(ctx, sqlc.DeleteProjectParams{TenantID: p.TenantID, ID: p.ID}); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "deleteProject", ResourceType: "project", ResourceID: p.ID, Params: map[string]any{"slug": p.Slug},
+		})
+	})
+}
+
+// ProjectMember 是项目成员。
+type ProjectMember struct {
+	UserID  string
+	Email   string
+	Name    string
+	Role    string
+	AddedAt time.Time
+}
+
+// ListMembers 返回项目成员。
+func (s *ProjectService) ListMembers(ctx context.Context, projectID string) ([]ProjectMember, error) {
+	var out []ProjectMember
+	err := s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
+		rows, err := q.ListProjectMembers(ctx, sqlc.ListProjectMembersParams{TenantID: p.TenantID, ProjectID: p.ID})
+		if err != nil {
+			return err
+		}
+		out = make([]ProjectMember, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, ProjectMember{UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, AddedAt: r.CreatedAt.Time})
+		}
+		return nil
+	})
+	return out, err
+}
+
+// AddMember 把本租户的有效成员加入项目（项目管理员或租户管理员）。
+func (s *ProjectService) AddMember(ctx context.Context, projectID, userID, role string) (*ProjectMember, error) {
+	if err := domain.ValidateProjectRole(role); err != nil {
+		return nil, invalidArgument("role", err)
+	}
+	var out *ProjectMember
+	err := s.withProject(ctx, projectID, authz.ProjectManageMembers, func(q *sqlc.Queries, p sqlc.Project) error {
+		m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: p.TenantID, UserID: userID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && m.Status != "active") {
+			return errs.NotFound("user")
+		}
+		if err != nil {
+			return err
+		}
+		pm, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
+			ProjectID: p.ID, TenantID: p.TenantID, UserID: userID, Role: role, AddedBy: text(currentUserID(ctx)),
+		})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "user is already a project member")
+		}
+		if err != nil {
+			return err
+		}
+		out = &ProjectMember{UserID: userID, Email: m.Email, Name: m.Name, Role: pm.Role, AddedAt: pm.CreatedAt.Time}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "addProjectMember", ResourceType: "project", ResourceID: p.ID,
+			Params: map[string]any{"user_id": userID, "role": role},
+		})
+	})
+	return out, err
+}
+
+// UpdateMemberRole 修改项目成员的项目内角色。
+func (s *ProjectService) UpdateMemberRole(ctx context.Context, projectID, userID, role string) error {
+	if err := domain.ValidateProjectRole(role); err != nil {
+		return invalidArgument("role", err)
+	}
+	return s.withProject(ctx, projectID, authz.ProjectManageMembers, func(q *sqlc.Queries, p sqlc.Project) error {
+		n, err := q.UpdateProjectMemberRole(ctx, sqlc.UpdateProjectMemberRoleParams{
+			TenantID: p.TenantID, ProjectID: p.ID, UserID: userID, Role: role,
+		})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errs.NotFound("project member")
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "updateProjectMember", ResourceType: "project", ResourceID: p.ID,
+			Params: map[string]any{"user_id": userID, "role": role},
+		})
+	})
+}
+
+// RemoveMember 把成员移出项目。
+// TODO(B5): 按需求文档 §5.3.5 处理被移出成员在该项目中的实例。
+func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID string) error {
+	return s.withProjectTx(ctx, projectID, authz.ProjectManageMembers, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
+		n, err := q.RemoveProjectMember(ctx, sqlc.RemoveProjectMemberParams{TenantID: p.TenantID, ProjectID: p.ID, UserID: userID})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errs.NotFound("project member")
+		}
+		// 被移出项目的成员在该项目中的实例转 Stopped，由租户管理员决定后续处理（需求文档 §5.3.5）。
+		stopped, err := s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: p.TenantID, ProjectID: p.ID, OwnerID: userID},
+			lifecycle.Actor{UserID: currentUserID(ctx)})
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "removeProjectMember", ResourceType: "project", ResourceID: p.ID,
+			Params: map[string]any{"user_id": userID, "instances_stopping": stopped},
+		})
+	})
+}
+
+func currentUserID(ctx context.Context) string {
+	id, _ := auth.FromContext(ctx)
+	return id.UserID
+}

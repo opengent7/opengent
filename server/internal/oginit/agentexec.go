@@ -1,0 +1,207 @@
+package oginit
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// AgentExec 以 agent 身份执行命令（T3 CLI 与写入家目录文件）。root 没有 CAP_DAC_OVERRIDE，进不了 agent 的 0700
+// 家目录，所以家目录下的一切操作都以 agent 身份执行（M0 发现 2）。
+type AgentExec struct {
+	UID, GID uint32
+	Home     string
+	T3Home   string
+	T3Bin    string
+	// Self 是 og-init 自身路径，用于以 agent 身份执行 write-files 子命令。
+	Self string
+}
+
+func (a *AgentExec) baseEnv() []string {
+	return []string{
+		"HOME=" + a.Home, "USER=agent", "LOGNAME=agent", "T3CODE_HOME=" + a.T3Home, "LANG=C.UTF-8",
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	}
+}
+
+// RuntimeSpec 返回以 agent 身份运行 T3 Runtime 的进程规格。T3 只监听回环（D-011）；
+// 密钥只经环境变量传入，不出现在进程参数里（M0 发现 3）。
+func (a *AgentExec) RuntimeSpec(env map[string]string) ProcSpec {
+	e := a.baseEnv()
+	for k, v := range env {
+		e = append(e, k+"="+v)
+	}
+	return ProcSpec{
+		Path: a.T3Bin, Args: []string{"serve", "--host", "127.0.0.1", "--port", "3773", "--no-browser"},
+		Env: e, UID: a.UID, GID: a.GID, Dir: a.Home, DropLine: dropSecretLine,
+	}
+}
+
+// secretLine 匹配 T3 启动时打印的配对凭据与配对地址（M0 发现 4，私有镜像去掉之前在 og-init 过滤）。
+var secretLine = regexp.MustCompile(`(?i)(token|pair|credential|secret|password)`)
+
+func dropSecretLine(line string) bool { return secretLine.MatchString(line) }
+
+func (a *AgentExec) run(ctx context.Context, stdin []byte, path string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // 固定命令与参数，不来自外部输入
+	cmd.Env = a.baseEnv()
+	cmd.Dir = a.Home
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: a.UID, Gid: a.GID, Groups: []uint32{}}}
+	cmd.Stdin = bytes.NewReader(stdin)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		// stderr 只截取少量用于排查；stdout 可能含凭据，不放进错误。
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > 300 {
+			msg = msg[:300]
+		}
+		return nil, fmt.Errorf("%s %s: %w: %s", filepath.Base(path), args[0], err, msg)
+	}
+	return stdout.Bytes(), nil
+}
+
+// WriteFiles 以 agent 身份把文件写入家目录（同时确保 T3 home 存在）。
+func (a *AgentExec) WriteFiles(ctx context.Context, files []File) error {
+	b, err := json.Marshal(files)
+	if err != nil {
+		return err
+	}
+	_, err = a.run(ctx, b, a.Self, "write-files")
+	return err
+}
+
+// IssuePairing 签发一次性配对凭据。
+func (a *AgentExec) IssuePairing(ctx context.Context, scopes []string) (*Pairing, error) {
+	args := []string{"auth", "pairing", "create", "--json", "--label", "opengent"}
+	for _, s := range scopes {
+		args = append(args, "--scope", s)
+	}
+	out, err := a.run(ctx, nil, a.T3Bin, args...)
+	if err != nil {
+		return nil, err
+	}
+	var p Pairing
+	if err := json.Unmarshal(lastJSON(out), &p); err != nil || p.Credential == "" {
+		return nil, errors.New("unexpected output from t3 auth pairing create")
+	}
+	return &p, nil
+}
+
+// RevokeSessions 吊销全部 T3 会话（成员被移出项目、实例转移等，需求文档 §7.3）。
+func (a *AgentExec) RevokeSessions(ctx context.Context) (int, error) {
+	out, err := a.run(ctx, nil, a.T3Bin, "auth", "session", "list", "--json")
+	if err != nil {
+		return 0, err
+	}
+	var sessions []struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(lastJSON(out), &sessions); err != nil {
+		return 0, errors.New("unexpected output from t3 auth session list")
+	}
+	n := 0
+	for _, s := range sessions {
+		if s.SessionID == "" {
+			continue
+		}
+		if _, err := a.run(ctx, nil, a.T3Bin, "auth", "session", "revoke", s.SessionID); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
+// lastJSON 返回输出中从第一个 { 或 [ 开始的部分（容忍 CLI 在 JSON 前打印的提示行）。
+func lastJSON(out []byte) []byte {
+	if i := bytes.IndexAny(out, "{["); i >= 0 {
+		return out[i:]
+	}
+	return out
+}
+
+// WriteFilesFromStdin 是 write-files 子命令（以 agent 身份运行）：从标准输入读取文件列表并写入家目录。
+func WriteFilesFromStdin(home, t3Home string) error {
+	var files []File
+	if err := json.NewDecoder(os.Stdin).Decode(&files); err != nil {
+		return fmt.Errorf("decode files: %w", err)
+	}
+	if err := ValidateFiles(files); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(t3Home, 0o700); err != nil {
+		return err
+	}
+	for _, f := range files {
+		dst := filepath.Join(home, filepath.Clean(f.Path))
+		if !strings.HasPrefix(dst, filepath.Clean(home)+string(filepath.Separator)) {
+			return fmt.Errorf("file path %q escapes the home directory", f.Path)
+		}
+		if f.Delete {
+			if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		content := []byte(f.Content)
+		if f.MergeJSON {
+			merged, err := mergeJSONFile(dst, content)
+			if err != nil {
+				return fmt.Errorf("merge %q: %w", f.Path, err)
+			}
+			content = merged
+		}
+		mode := os.FileMode(f.Mode)
+		if mode == 0 {
+			mode = 0o600
+		}
+		tmp := dst + ".og-tmp"
+		if err := os.WriteFile(tmp, content, mode); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mergeJSONFile(path string, patch []byte) ([]byte, error) {
+	merged := map[string]json.RawMessage{}
+	if existing, err := os.ReadFile(path); err == nil { //nolint:gosec // 路径已校验在 agent 家目录内
+		if err := json.Unmarshal(existing, &merged); err != nil {
+			return nil, fmt.Errorf("existing file is not a JSON object: %w", err)
+		}
+		if merged == nil {
+			return nil, errors.New("existing file is not a JSON object")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var updates map[string]json.RawMessage
+	if err := json.Unmarshal(patch, &updates); err != nil {
+		return nil, fmt.Errorf("patch is not a JSON object: %w", err)
+	}
+	if updates == nil {
+		return nil, errors.New("patch is not a JSON object")
+	}
+	for key, value := range updates {
+		merged[key] = value
+	}
+	return json.MarshalIndent(merged, "", "  ")
+}

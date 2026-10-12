@@ -1,12 +1,12 @@
 # OpenGent 远程 Coding Agent 控制平台：需求设计文档
 
 > 状态：有效
-> 最后核对：2026-10-10（基线提交：无，仓库未初始化）
-> 关联代码：无
+> 最后核对：2026-10-11（基线提交：f40a16d）
+> 关联代码：server/、t3code/、deploy/
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.15（见下方变更记录） |
+| 文档版本 | v1.19（见下方变更记录） |
 | 日期 | 2026-10-10 |
 | 产品代号 | OpenGent |
 | 适用读者 | 产品、后端、前端、运维、测试、安全 |
@@ -16,6 +16,10 @@
 
 | 版本 | 日期 | 摘要 |
 | --- | --- | --- |
+| v1.19 | 2026-10-11 | 数据驻留红线改为"平台不保存明文、不解析内容；快照只以实例级数据密钥信封加密的密文存放"（4.2、5.3.7、13.2，D-017）；修正角色范围与 SDK 优先级的措辞（2.3）；快照完成后 `Failed` 回到 `Stopped`（5.2、5.3.7）；K8s 直连在生产模式下禁止跳过 TLS 校验（8.3）；租户停用 / 恢复与 `:connect` 为同步例外（15.1）；首次启动初始密码改为写入 0600 文件交付（12.2）。 |
+| v1.18 | 2026-10-10 | 回写 M0 补充验证（`research-t3code-poc.md` 4.8）：模型列表由平台写入 T3 设置并隐藏供应商不提供的官方模型（6.5、R7、10.2.9）；C1 / C7 补充平台模式下需隐藏或只读的设置项；离线构建预置 SPDX 许可证缓存（12.4）。 |
+| v1.17 | 2026-10-10 | 回写 M0 技术验证结论（`research-t3code-poc.md`）：安全边界明确为 Gateway 平台层；配对凭据改由实例内 `og-init` 代签；实例入站改为沙箱内转发；L1 / L2 下 Chrome 与 Agent 沙箱默认值；出站代理采用"内部网络 + DNS 引流 + SNI 判定"；构建开销目标调整为 40%；C12 遥测清单、基础镜像依赖、双模式实现方式、移动端兼容性等。 |
+| v1.16 | 2026-10-10 | 私有镜像基线由"锁定 v0.0.45"改为"上游 main 固定提交"（M0 调研发现 PRD 依赖的能力只在 main 上），v0.0.46 正式版发布后切换到正式标签（4.3.3、9.1、11.6）。 |
 | v1.15 | 2026-10-10 | 评审确认，状态改为"有效"，作为当前需求基线；决定记录补充第 17–19 项。 |
 | v1.14 | 2026-10-10 | K8s 接入的 API 直连模式提到 P0，支持 kubeconfig 与"API Server 地址 + CA + Token"两种填写方式；集群内组件由平台自动部署（8.3.1）；同步接入向导、安全、推进计划。 |
 | v1.13 | 2026-10-10 | 明确租户管理员可设置实例无活动后的存活时间（空闲超时）、判定条件与成员可调范围，项目可覆盖（5.3.1）；同步 Admin Web 与客户端。 |
@@ -105,8 +109,8 @@ Agent CLI 进程可以随时退出（空闲、休眠、升级、节点故障）�
 4. 平台自身的 Docker Compose 部署与 Kubernetes（Helm）部署。
 5. 实例在自建的 Docker Host、Kubernetes（含 K3s）上的部署；SSH Host 紧随其后。托管沙箱平台（8.8）允许接入，但不在前期范围。
 6. 用户前端：基于开源项目 T3 Code 改造的双模式客户端——平台模式（登录 OpenGent，连接平台托管的远程实例）与本地模式（等同上游 T3 Code，本机运行、可用个人 Claude/ChatGPT 订阅账号），首次启动选择、之后随时切换，系统设置共享、数据按模式隔离（见 11.10）；提供 Web（仅平台模式）与 Electron 桌面端（双模式）；移动端（T3 Code 自带 iOS/Android 客户端）为 P1。
-7. 多租户 SaaS：层级为"平台 → 租户 → 项目 → 实例"，由超级管理员、租户管理员、项目成员三级角色管理；也支持单租户私有化部署（`single_tenant_mode`，租户数为 1）。提供租户级 SSO、品牌、语言与时区、套餐配额；机器（执行目标）由租户管理员接入，租户内共享或指定给项目（见 6.8）。
-8. 对外 SDK：提供 Go、Python、TypeScript 三种语言的 SDK，供其他系统以服务账号或个人 API Token 对接平台 API（见 15.5）。
+7. 多租户 SaaS：层级为"平台 → 租户 → 项目 → 实例"，由超级管理员、租户管理员、项目管理员、项目成员四类角色管理（审计员为 P1，见 3.2）；也支持单租户私有化部署（`single_tenant_mode`，租户数为 1）。提供租户级 SSO、品牌、语言与时区、套餐配额；机器（执行目标）由租户管理员接入，租户内共享或指定给项目（见 6.8）。
+8. 对外 SDK（P1，随 M5 交付，见 17.1）：提供 Go、Python、TypeScript 三种语言的 SDK，供其他系统以服务账号或个人 API Token 对接平台 API（见 15.5）。
 
 **不在本期范围**
 
@@ -133,11 +137,11 @@ Agent CLI 进程可以随时退出（空闲、休眠、升级、节点故障）�
 | Operator（`opengent-operator`） | 安装在 K8s 目标集群内的控制器，同时承担隧道职责。 |
 | Agent Instance（实例） | 成员私有的常驻 Agent 运行环境，归属某个项目，一个实例 = 一个隔离的容器/Pod/Linux 用户 + 持久卷。 |
 | Runtime | 实例内的服务进程，负责管理 Agent CLI、线程、终端、Git、文件和 RPC。本方案采用改造后的 T3 Code 服务端（`t3 serve`）。在 T3 Code 的术语中，一个运行中的 Runtime 就是一个 Environment（环境）。 |
-| Runtime Agent（`opengent-runtime-agent`） | 实例内的伴随进程，以独立 Linux 用户运行，负责隧道对接、健康上报、活跃度上报、Agent 包安装、密钥落地、为成员签发 Runtime 会话凭据、优雅停止。 |
+| Runtime Agent（`opengent-runtime-agent`） | 实例内的伴随进程，以独立 Linux 用户运行，负责隧道对接（在实例内监听转发端口，把入站流量转给沙箱内的 T3 Runtime）、健康上报、活跃度上报、Agent 包安装、密钥落地、请求 `og-init` 为成员代签 Runtime 会话凭据、优雅停止。 |
 | Agent Definition | 一种 Coding Agent 类型，例如 Claude Code、Codex。 |
 | Agent Version | 某个 Agent 的具体版本，有验证与发布状态。 |
 | Agent Package | Agent 某个版本的可分发制品（tarball / npm 包 / 二进制）。 |
-| Runtime Version | Runtime（T3 Code Fork 服务端）+ Runtime Agent + 基础镜像的组合版本。 |
+| Runtime Version | Runtime（T3 Code 私有镜像服务端）+ Runtime Agent + 基础镜像的组合版本。 |
 | Instance Class（实例规格） | CPU、内存、磁盘、GPU、沙箱等级等资源模板。 |
 | Workspace | 实例内的代码目录（通常是一个 Git 仓库）。对应 T3 Code 的 Project（与平台的"项目"不同）。一个实例可有多个 Workspace，与本地使用 Codex、Claude Code 时"一台电脑打开多个仓库"的方式一致。 |
 | Thread（线程） | 用户与 Agent 围绕一个任务的连续会话，对应 T3 Code 的 Thread，保存在 Runtime。 |
@@ -228,7 +232,7 @@ flowchart LR
 3. **三种执行目标统一抽象**：控制面只面对 `Provider` 接口（create / start / stop / delete / snapshot / exec-proxy / status），差异封装在 Operator 与 Node Agent 中。
 4. **Runtime 与客户端复用 T3 Code**：实例内运行 T3 Code 服务端，客户端复用 T3 Code 的 Web/桌面/移动端，二者之间的 RPC 协议保持不变，平台只在中间插入 Gateway 并接管"环境发现、身份、生命周期"。T3 Code 本身就是"执行在环境、客户端远程控制"的架构，这样能最大化复用上游能力并降低与上游同步的成本。
 5. **Agent 版本与镜像解耦**：基础镜像只含 Runtime；Agent CLI 以 Agent Package 形式按需安装到实例，三种执行目标共用同一套分发机制。
-6. **成员数据私有**：会话内容和 Workspace 文件只存在于实例持久卷，控制面不存储会话正文。
+6. **成员数据私有**：会话内容和 Workspace 文件的明文只存在于实例持久卷；平台不保存明文、不解析内容。快照（5.3.7）只以实例级数据密钥信封加密的密文形式存放在对象存储，控制面不解包。
 
 ### 4.3 开源前端/Runtime 选型
 
@@ -255,7 +259,7 @@ flowchart LR
 
 | 风险 | 应对 |
 | --- | --- |
-| 项目处于早期（0.0.x），上游自述"可能有 bug"，迭代极快（每天多次提交） | Fork 后锁定发布标签，每月合并一次上游；改动集中在少数扩展点（见 11.7） |
+| 项目处于早期（0.0.x），上游自述"可能有 bug"，迭代极快（每天多次提交） | 私有镜像基线锁定上游 main 的固定提交（M0 使用 nightly 标签 `v0.0.46-nightly.20261010.2922`，提交 `bd2346eda`，npm 包同名版本）；上游出现包含所需能力的正式标签（预计 v0.0.46）后改为锁定该标签；之后每月合并一次上游；改动集中在少数扩展点（见 11.7）。依据见 `research-t3code-poc.md` 第二节 |
 | 上游基本不接受大功能贡献，我们的改动需要长期自行维护 | 改动做成独立包与小补丁，避免散落修改业务代码 |
 | 技术栈学习成本高（Effect 4、TypeScript 7、Vite+、pnpm） | 前端与 Runtime 开发预留 1 到 2 周熟悉期 |
 | 支持的 Agent 少于 AionUi，缺少 Gemini CLI、Qwen Code 等 | 本期以 Claude Code、Codex、OpenCode、Cursor 为主；P2 移植 Synara 的适配器或新增通用 ACP 适配器（均为 MIT，可合并，需保留版权声明） |
@@ -272,8 +276,8 @@ flowchart LR
 | 对象存储 | S3 兼容（MinIO / OSS / COS） | Agent Package、快照、日志归档 |
 | 密钥加密 | 信封加密（主密钥来自 KMS 或部署时注入），可选 Vault | 密钥不明文落库 |
 | Admin Web | 与 T3 Code `apps/web` 同栈：React 19 + TypeScript、Vite+、Tailwind CSS v4、shadcn/ui（Base UI）、TanStack Router；SaaS 控制台风格，支持多语言、多主题、多租户（见 10.4） | 管理端与用户端视觉统一，可共享组件与设计令牌 |
-| 用户前端 | T3 Code Fork（Web、Electron 桌面、iOS/Android） | 见 4.3 |
-| 实例内 Runtime | T3 Code Fork 服务端（Node.js，`t3 serve`）+ `opengent-runtime-agent`（Go） | 见 4.3 |
+| 用户前端 | T3 Code 私有镜像（Web、Electron 桌面、iOS/Android） | 见 4.3 |
+| 实例内 Runtime | T3 Code 私有镜像服务端（Node.js，`t3 serve`）+ `opengent-runtime-agent`（Go） | 见 4.3 |
 | 可观测性 | Prometheus 指标、OpenTelemetry 链路、结构化日志（JSON） | 标准生态 |
 | 认证 | 内置账号 + OIDC（P0 通用 OIDC；P1 飞书/钉钉/企业微信/LDAP） | 企业接入 |
 
@@ -391,7 +395,7 @@ stateDiagram-v2
 | Restarting | 重建中 | 有 | 否（显示“重启中 / 升级中”） | 重启与升级共用此状态，客户端 C9 的“升级中”即此状态 |
 | DeletePending | 释放 | 保留 | 否 | 删除宽限期（默认 24 小时），可撤销，撤销后为 `Stopped` |
 | Unavailable | 未知 | 保留（在失联节点上） | 否 | 所在节点失联超过 `node_offline_grace`；不自动迁移，节点恢复后还原失联前状态 |
-| Snapshotting | 释放（运行中实例先停止） | 保留，打包上传中 | 否（显示“快照中”） | 快照进行中，完成后回到快照前状态（5.3.7） |
+| Snapshotting | 释放（运行中实例先停止） | 保留，打包上传中 | 否（显示“快照中”） | 快照进行中，完成后回到快照前状态；快照前为 `Failed` 时回到 `Stopped`（5.3.7） |
 | Rebuilding | 销毁后重新创建 | 销毁后从快照恢复 | 否（显示“重建中”） | `:rebuild` 进行中（5.3.7） |
 
 **Hibernated 与 Stopped 的区别**：休眠是系统行为，用户访问即自动唤醒；停止是人为行为，必须手动启动（防止误唤醒，例如管理员因资源紧张主动停止）。
@@ -497,9 +501,9 @@ Runtime Agent 每 30 秒上报一次活跃度。实例同时满足以下条件�
 
 目标：实例的计算资源和持久卷被销毁并重新创建后，数据可以完整恢复。
 
-- **存储位置**：平台对象存储（S3 兼容），按租户隔离存储前缀；每个实例使用独立的数据密钥做信封加密，对象存储服务方看不到明文。租户自带 S3 为 P2。
+- **存储位置**：平台对象存储（S3 兼容），按租户隔离存储前缀；每个实例使用独立的数据密钥做信封加密，加密在实例侧（Runtime Agent / Node Agent）打包时完成，上传的只有密文。控制面只保存被封装的数据密钥，恢复时把解封后的数据密钥下发给目标实例，由实例侧解密；控制面与对象存储服务方都不接触、不解析快照明文（13.2、D-017）。租户自带 S3 为 P2。
 - **快照内容**：实例持久卷，即 `/home/agent` 与 `/workspace`，包括 Workspace 文件、T3 home（线程事件日志、检查点相关的隐藏 Git 引用、Runtime 设置）、Agent CLI 的会话记录。**不包含**密钥（位于 tmpfs，重建后重新注入）和 Agent Package（重建时重新安装）。
-- **一致性**：运行中的实例先排空（R6）并停止，再打包；完成后恢复到快照前的状态。
+- **一致性**：运行中的实例先排空（R6）并停止，再打包；完成后恢复到快照前的状态（快照前为 `Failed` 时回到 `Stopped`，与 5.2 状态图一致）。
 - **快照类型**：
 
 | 类型 | 触发 | 优先级 |
@@ -593,7 +597,14 @@ Runtime Agent 每 30 秒上报一次活跃度。实例同时满足以下条件�
 - 密钥不写入镜像、不写入持久卷。例外：成员在实例内自行执行的 Git 工具登录（如 `gh auth login`）会把凭据写入持久卷，需在文档中告知；Agent CLI 的订阅登录在平台模式下禁止（见下文）。
 - 密钥更新后，运行中的实例在下一回合前热加载（P1）；P0 要求重启 Runtime 生效。
 - 租户级密钥对成员**可用不可见**（成员在平台界面看不到明文）；但必须告知：实例内的进程能读到注入的密钥，且 T3 Runtime 的 `filesystem:read` 权限可读取服务进程账号能读的任意文件，因此"可用不可见"只防界面泄露，不防恶意成员。需要强保护时使用 P2 的 LLM 代理（真实 Key 不进入实例）。
+- **实例内的安全边界**（M0 实测）：T3 home 归 `agent` 用户所有，成员在终端中可以用 `t3 auth session issue` 为自己签发含 `access:write` 的会话。因此 T3 自身的权限范围只约束客户端，**对成员本人不构成边界**；实例访问的安全边界是 Gateway 的平台层鉴权（7.3），平台凭据必须放在 `agent` 用户读不到的位置（下一条）。
 - **平台自身凭据必须与成员隔离**：Runtime Agent 的隧道证书、与控制面通信的令牌、为成员签发凭据所用的管理会话，存放在 Runtime Agent 专属用户（`og-runtime`）的 `0700` 目录中，`agent` 用户不可读。
+
+**模型列表**（M0 实测）：T3 只内置各 Agent 官方的模型 ID，而租户的模型供应商可能只提供其他模型（例如经兼容接口提供的第三方模型），成员选到供应商不支持的模型时会直接报错。因此：
+
+- 实例可用的模型列表来自绑定到该实例的模型供应商配置（10.2.9 中的"可用模型"），由 Runtime Agent 在启动 T3 前写入 T3 设置文件 `~/.t3/userdata/settings.json` 的 `providerInstances.<driver>.config.customModels`（如 Claude 的 driver 为 `claudeAgent`），同时写入该 Provider 所需的环境变量引用（Base URL 等）。
+- 平台模式下，模型选择器只显示供应商提供的模型，隐藏供应商不提供的官方模型。
+- 供应商配置或可用模型变更后，按 9.8 的方式同步到运行中的实例，在 Provider 空闲时生效。
 
 **个人订阅账号（Claude / ChatGPT 订阅）**：
 
@@ -758,11 +769,11 @@ Runtime Agent 每 30 秒上报一次活跃度。实例同时满足以下条件�
 
 1. 客户端调用 `POST /api/v1/instances/{id}:connect`。
 2. 控制面校验归属与实例状态，经隧道请求 Runtime Agent 签发。
-3. Runtime Agent 使用自己持有的 T3 管理会话，调用 T3 的签发接口（等价于 `t3 auth pairing create --scope ...`），按租户策略生成一次性配对凭据。成员默认权限范围：`orchestration:read`、`orchestration:operate`、`filesystem:read`、`filesystem:write`、`source-control:write`，以及设置与 Provider 管理权限；**不含** `access:write` 与 relay 相关权限（成员不需要自行配对其他设备，其他设备也走平台登录）。
-4. 控制面把配对凭据与环境地址返回客户端；客户端经 Gateway 向 T3 Runtime 兑换为自己的会话凭据（Bearer 或 DPoP），并把该实例保存为一个环境。配对凭据只在响应体中出现，不写日志。
+3. Runtime Agent 请求实例内的 `og-init`（容器内以 root 运行的极小 init 进程）以 `agent` 身份执行 `t3 auth pairing create --scopes …`，按租户策略生成一次性配对凭据；该命令直接读写 T3 home 的数据库，不需要管理会话。`og-init` 只经 `og-runtime` 才能访问的本地套接字，开放"签发固定权限的配对凭据"与"吊销会话"两个操作。成员默认权限范围为 T3 的 `AuthStandardClientScopes` 去掉 `relay:read`，即 `orchestration:read`、`orchestration:operate`、`settings:write`、`providers:manage`、`environment:maintain`、`preview:operate`、`diagnostics:read`、`terminal:read`、`terminal:operate`、`source-control:write`、`filesystem:read`、`filesystem:write`；**不含** `access:*` 与 `relay:*`（成员不需要自行配对其他设备，其他设备也走平台登录）。
+4. 控制面把配对凭据与环境地址返回客户端；客户端经 Gateway 向 T3 Runtime 兑换为自己的会话凭据（Bearer 或 DPoP），并把该实例保存为一个环境。配对凭据只在响应体中出现，不写日志。配对凭据一经兑换即失效，即使客户端没有收到兑换响应（例如网络中断）；客户端兑换失败时应重新调用 `:connect` 获取新凭据。
 5. 吊销：成员被停用、被移出项目、项目归档、实例转移所有权或删除时，Gateway 立即拒绝平台层访问；控制面同时经 Runtime Agent 吊销该实例中对应的 T3 会话。
 
-**P1：受信签发方**。在 T3 Runtime Fork 中增加"受信签发方"配置：Runtime 接受由平台私钥签名的短期令牌，通过 OAuth Token Exchange 直接换取 T3 会话，省掉配对步骤。T3 已采用 Token Exchange 的语义，改动范围集中在 `apps/server/src/auth`。
+**P1：受信签发方**。在 T3 Runtime 私有镜像中增加"受信签发方"配置：Runtime 接受由平台私钥签名的短期令牌，通过 OAuth Token Exchange 直接换取 T3 会话，省掉配对步骤。T3 已采用 Token Exchange 的语义，改动范围集中在 `apps/server/src/auth`。
 
 **Break-glass（P1）**：审批方式是租户级设置，默认"仅通知"：管理员填写原因后立即获得访问权，同时通知实例所有者。租户管理员可以改为"需所有者审批"：所有者在站内信或客户端中批准，超时未批准自动拒绝。该设置每次修改都要通知本租户全体成员（站内信 + 邮件）并写审计。获得授权后，控制面为其签发仅含 `orchestration:read`（可选 `filesystem:read`）的限时 T3 会话，到期自动吊销，全程审计。
 
@@ -781,8 +792,8 @@ T3 的 WebSocket 承载的是 RPC 协议，Gateway 不能在其中插入自定�
 
 ### 7.5 隧道协议
 
-- 传输：WebSocket over TLS 或 HTTP/2（gRPC 双向流），客户端证书 mTLS；证书由注册流程签发，30 天有效，自动轮换。
-- 多路复用：一条隧道承载控制消息（指令/状态）与多条数据流（HTTP 请求、WS 连接、浏览器标签页视频流、端口预览）。可使用 yamux 或 gRPC stream 实现。
+- 传输：HTTP/2 gRPC 双向流，客户端证书 mTLS；证书由注册流程签发，30 天有效，自动轮换。
+- 多路复用：一条隧道承载控制消息（指令/状态）与多条数据流（HTTP 请求、WS 连接、浏览器标签页视频流、端口预览）。统一使用 gRPC 双向流实现，平台内部 RPC 走 mTLS；不再保留 yamux 作为实现分支（D-015）。
 - 多 Gateway 副本：隧道连接到任意副本；Redis 记录 `target_id/node_id → gateway_pod`；请求落到非持有隧道的副本时，内部转发到持有副本。
 - 断线：Node Agent 指数退避重连；控制面在 `node_offline_grace`（默认 2 分钟）后将节点置为 `NotReady`，期间实例保持原状态，不触发重建。
 
@@ -838,7 +849,7 @@ Provider 是执行目标之上**唯一**的抽象边界：控制面、Gateway、
 
 ### 8.2 实例内部布局（三种目标一致）
 
-三种目标的实例内部布局一致：持久数据只有 `/home/agent`（含 T3 home `/home/agent/.t3`）与 `/workspace`；注入的密钥在 tmpfs；Runtime Agent 以独立用户 `og-runtime` 运行，T3 Runtime 及其拉起的 Agent CLI、终端、无头 Chrome 以 `agent` 用户运行，`agent` 用户读不到平台凭据；T3 Runtime 只监听 `127.0.0.1`，T3 Connect、Tailscale、配对链接等对外暴露功能在 Fork 中关闭。目录、用户与端口明细见 [plan-execution-runtime.md](plan-execution-runtime.md) 第 2 节。
+三种目标的实例内部布局一致：持久数据只有 `/home/agent`（含 T3 home `/home/agent/.t3`）与 `/workspace`；注入的密钥在 tmpfs；Runtime Agent 以独立用户 `og-runtime` 运行，T3 Runtime 及其拉起的 Agent CLI、终端、无头 Chrome 以 `agent` 用户运行，`agent` 用户读不到平台凭据；T3 Runtime 只监听 `127.0.0.1`，入站流量由同一容器内的 Runtime Agent 经 mTLS 转发端口转入（8.6.4）；容器内另有以 root 运行的极小 init 进程 `og-init`，负责启动上述进程并代签配对凭据（7.3）；T3 Connect、Tailscale、配对链接等对外暴露功能在私有镜像中关闭。目录、用户与端口明细见 [plan-execution-runtime.md](plan-execution-runtime.md) 第 2 节。
 
 ### 8.3 Kubernetes 目标
 
@@ -870,7 +881,7 @@ Provider 是执行目标之上**唯一**的抽象边界：控制面、Gateway、
 
 1. 管理员在接入向导中选择"API 直连"，凭据支持两种填写方式：
    - 上传或粘贴 **kubeconfig**；
-   - 分别填写 **API Server 地址 + CA 证书 + ServiceAccount Token**（也可以勾选"跳过 TLS 校验"，仅用于测试环境并在界面标红提示）。
+   - 分别填写 **API Server 地址 + CA 证书 + ServiceAccount Token**（可以勾选"跳过 TLS 校验"，但只在平台以开发模式运行时可用；生产模式下服务端拒绝保存跳过 TLS 校验的凭据，kubeconfig 中的 `insecure-skip-tls-verify` 同样拒绝）。
 2. 平台提供最小权限 RBAC 清单（Namespace、ClusterRole、ServiceAccount、Token Secret），管理员可以一键复制后在集群中执行，再把生成的凭据填回来。
 3. 平台校验凭据：连通性、K8s 版本、所需权限是否齐全（逐项列出缺失的权限）、StorageClass 与 RuntimeClass 列表。
 4. 校验通过后，平台通过 K8s API **自动部署**集群内需要的组件：隧道组件（同样主动向平台建立出站 mTLS 连接，让 Gateway 能访问实例端口）与出站代理 DaemonSet（8.6.7）。管理员不需要手动安装；组件升级同样由平台完成。
@@ -902,7 +913,7 @@ Operator 为每个实例生成的 K8s 资源（CRD、命名空间、StatefulSet�
 
 Pod 规范要求：`runAsNonRoot`、`readOnlyRootFilesystem`（可写目录用 emptyDir/PVC）、`allowPrivilegeEscalation: false`、`capabilities.drop: [ALL]`、`seccompProfile: RuntimeDefault`；`runtimeClassName` 按实例规格的沙箱等级映射（见 8.6.3）；支持 `nodeSelector`、`tolerations`、`imagePullSecrets`、节点 Agent Package 缓存（hostPath 或共享 PVC，P1）。
 
-无头 Chrome 的沙箱依赖用户命名空间等内核能力，在 `RuntimeDefault` seccomp 与无特权容器中可能无法启动，在 gVisor/Kata 下也需要单独验证。M0 需验证以下方案并选定默认值：使用允许 Chrome 沙箱的定制 seccomp 配置；使用 gVisor；或设置 `T3CODE_SERVER_BROWSER_SANDBOX=0` 关闭 Chrome 沙箱（依赖容器自身隔离）。验收要求见 8.6.6。
+无头 Chrome（T3 固定版本的 chrome-headless-shell）的沙箱依赖用户命名空间。M0 实测结论（`research-t3code-poc.md` 4.5）：L1（Docker 默认 seccomp）下 Chrome 沙箱无法启动，**默认设置 `T3CODE_SERVER_BROWSER_SANDBOX=0`**，依赖容器自身隔离；L2（gVisor）下 Chrome 沙箱可以正常运行，**保留 Chrome 沙箱**。基础镜像预装 Chrome 依赖库与固定版本的 chrome-headless-shell（见 9.6）。不采用定制 seccomp 放开用户命名空间（会扩大宿主内核攻击面）。
 
 #### 8.3.3 验收标准
 
@@ -938,6 +949,7 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 
 - 一台 4C8G 主机上可稳定运行至少 4 个 1C2G 实例。
 - Node Agent 重启不影响运行中的实例；重启后自动对账（以容器标签为准，清理孤儿资源需管理员确认）。
+- Node Agent 不使用 `docker cp` 向运行中的实例写入文件（gVisor 下沙箱内不可见，M0 实测）；实例所需文件打进镜像，或经挂载卷 / 隧道传递。
 - 主机重启后，状态为 Running 的实例自动恢复运行。
 
 ### 8.5 SSH Host 目标（Linux 裸金属 / VPS）
@@ -1023,25 +1035,29 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 
 | 方向 | K8s | Docker | SSH |
 | --- | --- | --- | --- |
-| 入站 | 仅允许 Operator 隧道访问实例端口（NetworkPolicy ingress） | 容器不发布任何端口，仅 Node Agent 经本机回环访问 | T3 Runtime 只监听 127.0.0.1，主机防火墙不放行实例端口 |
+| 入站 | 仅允许 Operator / 隧道组件访问实例内 Runtime Agent 的转发端口（NetworkPolicy ingress，mTLS） | 容器不发布任何端口，仅 Node Agent 经 mTLS 访问实例内 Runtime Agent 的转发端口 | T3 Runtime 只监听 127.0.0.1，主机防火墙不放行实例端口 |
 | 实例间 | NetworkPolicy 默认 deny（同命名空间也不通） | bridge 网络 `icc=false` | Linux 用户隔离 + 无端口暴露 |
-| 出站 | P0 默认拒绝 + 白名单（NetworkPolicy 只放行出站代理与 DNS，见 8.6.7） | P0 默认拒绝 + 白名单（专用 bridge + nftables，只放行出站代理与 DNS） | P1 默认拒绝 + 白名单（nftables + 出站代理） |
+| 出站 | P0 默认拒绝 + 白名单（NetworkPolicy 只放行出站代理与 DNS，见 8.6.7） | P0 默认拒绝 + 白名单（专用 bridge + nftables 补充防线，只放行出站代理与 DNS） | P1 默认拒绝 + 白名单（nftables 补充防线 + 出站代理） |
 | 到达平台 | 实例只允许经隧道与控制面通信，不直接暴露控制面地址给工作负载进程 | 同左 | 同左 |
+
+入站说明（M0 实测）：gVisor 在沙箱内运行用户态网络栈，宿主侧进程与共享网络命名空间的边车容器都无法访问沙箱内的 `127.0.0.1`。因此 K8s 与 Docker 目标统一采用：T3 Runtime 只监听沙箱内回环，**由同一容器内的 Runtime Agent 监听容器网卡地址的转发端口**（只接受 mTLS），再转发到 `127.0.0.1:{runtime_port}`。L1 与 L2 使用同一方式。
 
 说明：出站白名单只能限制"直接连接"。成员在终端里始终可以通过 Runtime 的隧道收发数据（这本来就是产品功能），因此出站策略的定位是减小 Agent 误判与供应链攻击的暴露面，而不是防恶意成员。
 
 #### 8.6.5 实例内第二道防线（Agent 级沙箱）
 
-容器/虚拟机边界之外，部分 Agent CLI 自带进程级沙箱（例如 Codex 的 Landlock/seccomp 沙箱、Claude Code 的 bubblewrap 沙箱模式）。平台策略：
+容器/虚拟机边界之外，部分 Agent CLI 自带进程级沙箱（例如 Codex 与 Claude Code 在 Linux 上都使用 bubblewrap）。平台策略（依据 M0 实测）：
 
-- Runtime Agent 写入 Runtime 设置时默认开启 Agent 自带的沙箱模式（若该 Agent 支持），租户策略可改为"宽松"。
-- 在 L2（gVisor）下叠加 Agent 自带沙箱可能存在嵌套限制冲突（seccomp 叠加、用户命名空间不可用），M0/M2 必须验证各 Agent 在 gVisor 下的行为，不兼容时按 Agent 逐个降级并在文档中说明。
+- **L2（gVisor）**：默认开启 Agent 自带沙箱，但必须允许联网（Codex：`sandbox_workspace_write.network_access=true`），因为 bubblewrap 无法在 gVisor 中建立独立网络命名空间；网络由平台出站白名单（8.6.7）统一管控。
+- **L1（runc）**：Docker 默认 seccomp 不允许无特权进程创建用户命名空间，bubblewrap 无法启动，Agent 自带沙箱**默认关闭**（T3 中为"完全访问"），依赖容器边界。
+- 租户策略可以改为"宽松"（各级都关闭 Agent 自带沙箱）。基础镜像预装 bubblewrap。
+- 新 Agent 或 Agent 新版本需要在版本验证门禁（9.4）中分别检查 L1、L2 下自带沙箱的行为。
 - 这一层防的是"Agent 误操作/被提示词注入后读写工作区外的文件"，不替代容器边界。
 
 #### 8.6.6 验收与性能基线
 
 - 兼容性：L1/L2/L3 下 T3 Runtime、无头 Chrome、各 Agent CLI（Claude Code、Codex、OpenCode、Cursor）均可正常工作；无头 Chrome 在 gVisor 下的启动与流式画面单独验证（与 8.3.2 的 Chrome 沙箱问题一并验证）。
-- 性能：L2 实例冷启动比 L1 慢 ≤ 3 秒；在 L2 下跑标准构建任务（如 `npm install && npm run build` 中型项目）耗时增幅 ≤ 30%；L3 只要求功能正确，性能记录为参考值。
+- 性能：L2 实例冷启动比 L1 慢 ≤ 3 秒；在 L2 下跑标准构建任务（如 `npm install && npm run build` 中型项目）耗时增幅 ≤ 40%；L3 只要求功能正确，性能记录为参考值。M0 实测（4 核虚拟机，gVisor 默认 systrap 平台）：冷启动 +0.8 秒，构建合计 +37%（其中 `npm install` +38%，`build` +29%）。云主机 / VPS 上使用 gVisor 默认的 systrap 平台；嵌套虚拟化环境下 KVM 平台更慢（构建 +135%），裸金属另行测量。缓解手段：npm / pip 等依赖缓存目录放在持久卷。
 - 隔离：在 L1/L2/L3 下分别执行容器逃逸与跨实例访问的对抗性测试用例（读 `/proc/1/root`、访问宿主设备、访问其他实例 IP、加载内核模块等），全部被拒绝。
 - 调度：把规格设为 `gvisor` 后，只调度到上报支持 gVisor 的节点；无可用节点时报错信息明确（"无支持 gVisor 沙箱的节点"）。
 
@@ -1052,8 +1068,10 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 **实现**
 
 - 每个节点（Docker 由 Node Agent 管理；K8s / K3s 由 Operator 以 DaemonSet 部署）运行出站代理 `opengent-egress`。
-- 网络层（Docker 的 nftables 规则、K8s 的 NetworkPolicy egress）只允许实例访问出站代理与它提供的 DNS，其余流量直接丢弃。
-- DNS 只解析白名单内的域名；HTTP(S) 流量按 Host / SNI 匹配域名规则；非 HTTP 协议（如 Git over SSH 的 22 端口）按 IP / CIDR + 端口规则匹配。
+- 实例只接入没有外网路由的内部网络（Docker：`--internal` 网络；K8s：NetworkPolicy egress 只放行出站代理），直连任何 IP 都会失败。Docker 主机侧 nftables 只作为补充的默认拒绝防线，不做透明代理重定向。
+- **DNS 引流**：实例的 DNS 直接指向出站代理（Docker 挂载 resolv.conf，K8s 设置 Pod `dnsConfig`），不经过 Docker 内置 DNS（gVisor 下不可用，M0 实测）。代理只为白名单域名应答，应答地址是代理自身；其余返回 NXDOMAIN；AAAA 返回空结果以强制 IPv4。
+- **SNI / Host 判定**：实例连到代理后，代理从 TLS SNI 或 HTTP Host 取目标域名，再核对一次白名单，通过后转发到真实地址。非 HTTP 协议（如 Git over SSH 的 22 端口）按 IP / CIDR + 端口规则转发。
+- 这种方式不需要在实例网络命名空间中配置 iptables，L1 与 L2 都适用。M0 原型验证了 Codex、npm、git 正常，白名单外域名、直连 IP、云元数据地址、伪造 SNI 均被拦截。
 - 规则变更在 60 秒内下发生效，不需要重启实例。平台隧道不经过出站代理，不受规则影响。
 
 **规则模型**
@@ -1087,7 +1105,7 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 **内置预设**（租户管理员可以逐项启用或停用，默认全部启用）：
 
 - 模型供应商：根据租户已配置的模型供应商（6.5）自动加入其 Base URL 域名；
-- Agent 服务端点：Claude Code、Codex、OpenCode、Cursor CLI 运行所必需的域名；
+- Agent 服务端点：Claude Code、Codex、OpenCode、Cursor CLI 运行所必需的域名，以出站代理的实测拦截记录为准，并纳入版本验证门禁（9.4）；T3 自身启动时访问的 `github.com`、`raw.githubusercontent.com` 一并列入；
 - Git 托管：github.com、gitlab.com 等，以及租户配置的私有 Git 域名；
 - 包管理器：npm、PyPI、Go proxy、crates.io、Maven Central；
 - 系统软件源：基础镜像对应的 Debian 源。
@@ -1164,7 +1182,7 @@ Agent Definition（claude-code）
         └── 兼容 Runtime 版本范围（>= rt-1.3.0）
 
 Runtime Version（rt-1.3.0）
-  ├── T3 Code Fork 版本（基于上游标签，如 v0.0.45 + OpenGent 补丁）、Runtime Agent 版本、基础镜像 digest
+  ├── T3 Code 私有镜像版本（基于上游 main 固定提交或正式标签，如 `v0.0.46-nightly.20261010.2922` / v0.0.46 + OpenGent 补丁）、Runtime Agent 版本、基础镜像 digest
   ├── 能力声明摘要（来自环境描述符，供兼容判断）
   ├── 最低客户端版本（用户 Web / Electron / 移动端）
   └── 状态：testing → published → deprecated → blocked
@@ -1213,8 +1231,8 @@ P0：超级管理员手动将版本标记为 `verified`。P1：平台自动运�
 
 ### 9.6 Runtime 版本与基础镜像（P0）
 
-- 基础镜像 = Debian slim + Node.js（版本与 T3 Runtime 要求一致）+ Python 3 + git（≥ 2.29，T3 的 Git 功能要求）+ gh 等源码托管 CLI + 常用工具（ripgrep、fd、jq、curl、build-essential 可选）+ 无头 Chrome 依赖库（预下载 Chrome 可缩短首次打开浏览器标签页的时间）+ T3 Runtime + Runtime Agent。
-- T3 Runtime 自带的自更新（`t3 update` 与启动器更新协议）在 Fork 中关闭，版本完全由平台管理。
+- 基础镜像 = Debian slim + Node.js（版本与 T3 Runtime 要求一致）+ Python 3 + git（≥ 2.29，T3 的 Git 功能要求）+ gh 等源码托管 CLI + 常用工具（ripgrep、fd、jq、curl、build-essential 可选）+ `libatomic1`（npm 发布的 `t3` 是原生二进制，依赖它）+ bubblewrap（Agent 自带沙箱）+ 无头 Chrome 依赖库与 T3 固定版本的 chrome-headless-shell（预装，避免首次打开浏览器标签页时下载约 120MB）+ T3 Runtime + Runtime Agent + `og-init`。
+- T3 Runtime 自带的自更新（`t3 update` 与启动器更新协议）在私有镜像中关闭，版本完全由平台管理。
 - 镜像变体：`standard`、`full`（附带常见语言工具链，P1）；租户可基于平台镜像构建**自定义镜像**（在 Admin Web 填写附加 Dockerfile 片段，平台构建并推送，P2）。
 - 镜像必须固定 digest；发布时记录 SBOM 与漏洞扫描结果（P1，Trivy）。
 - SSH 目标使用同内容的 tarball 版本。
@@ -1388,6 +1406,7 @@ Admin Web
 #### 10.2.9 模型供应商与密钥（P0）
 
 - 供应商列表：类型、名称、Base URL、可用模型、可用项目范围、状态（连通性测试）。
+- 可用模型：从供应商接口自动发现（如 OpenAI 兼容的 `/v1/models`）或手工填写；可为模型设置显示名、适用的 Agent（例如只给 Claude Code 使用）与上下文窗口大小。成员在客户端只能选到这里列出的模型（6.5）。
 - 密钥只写不读，显示末 4 位与更新时间。
 - 项目级密钥在项目详情中由项目管理员维护（10.2.15）。
 
@@ -1470,7 +1489,7 @@ Admin Web
 - 色彩主题：默认中性灰主题（与 T3 Code 一致）外，至少再提供 4 个强调色主题；明暗模式与色彩主题可以独立组合。
 - 租户品牌覆盖：租户主色覆盖主题的强调色；与背景的对比度达不到 WCAG AA 时自动回退到默认强调色，并在设置页提示。
 - 偏好保存规则：Admin Web 与用户 Web 保存在用户账号中，多设备同步；桌面端以本机共享配置区为准（两种模式共用，11.4.6），平台模式登录后与账号偏好双向同步，以最后一次修改为准；未登录页面使用浏览器本地偏好；首屏没有主题闪烁。
-- 所有颜色都来自设计令牌，与用户客户端（T3 Code Fork）使用同一套令牌命名。
+- 所有颜色都来自设计令牌，与用户客户端（T3 Code 私有镜像）使用同一套令牌命名。
 
 **界面风格**：SaaS 控制台风格，即侧边栏 + 顶栏（租户切换、⌘K 命令面板、语言与主题切换、通知、用户菜单）；列表统一提供空状态、加载骨架、错误态；状态用颜色 + 图标 + 文案共同表达，不只靠颜色。
 
@@ -1490,24 +1509,24 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 - **用户 Web**（P0）：静态 SPA，由 Gateway 在 `https://{domain}/` 分发，只有平台模式。
 - **Electron 桌面端**（P0）：双模式，首次启动选择、随时切换（11.4.6、11.10）；安装包包含本地服务端。
-- **移动端 iOS/Android**（P1）：平台模式复用同一套连接层与登录流程；另可连接用户自备的远程环境（移动端本身不运行 Runtime，没有本地模式）。
+- **移动端 iOS/Android**（P1）：平台模式复用同一套连接层与登录流程；另可连接用户自备的远程环境（移动端本身不运行 Runtime，没有本地模式）。注意：基于 main 的 nightly 使用新的编排器，应用商店版移动端无法连接，需要上游 beta 版移动端；P1 启动前按当时的上游版本重新评估。
 
 ### 11.2 客户端改造点
 
 | 编号 | T3 原行为 | 改造后 | 优先级 |
 | --- | --- | --- | --- |
-| C1 | 环境来自本地环境、手动添加的远程地址、配对链接/二维码、T3 Connect、Tailscale、SSH | 按模式区分：平台模式下环境列表 = 平台返回的成员实例列表（随平台事件流实时更新），隐藏手动添加、配对、T3 Connect、Tailscale、SSH 入口；本地模式保留上游全部环境来源 | P0 |
+| C1 | 环境来自本地环境、手动添加的远程地址、配对链接/二维码、T3 Connect、Tailscale、SSH | 按模式区分：平台模式下环境列表 = 平台返回的成员实例列表（随平台事件流实时更新），隐藏手动添加、配对、T3 Connect、Tailscale、SSH 入口；本地模式保留上游全部环境来源。平台模式下"连接"设置页需要隐藏的项（M0 实测）：Local environment 开关、Network access、Tailscale HTTPS、Create link（创建配对链接）、Add environment、Authorized clients 的吊销操作；首次设置向导中的"Add a computer" | P0 |
 | C2 | 线路（route）类型为直连地址 | 在 `packages/client-runtime` 新增"OpenGent 线路"：附加 `X-OpenGent-Authorization`、为 WS 升级获取 `og_ticket`、建立 `og_gw` Cookie、识别 `INSTANCE_WAKING` 等 503 响应、订阅平台事件流（见 7.3、7.4） | P0 |
 | C3 | 无平台身份 | 平台模式下 OpenGent 登录：Web 使用平台 Cookie；桌面端通过系统浏览器 OIDC + `opengent://` 深链回调；移动端同桌面（P1）。首次连接实例时调用 `:connect` 取得配对凭据并兑换为 T3 会话；平台登出只清除该平台账号的分区数据，不影响本地模式；本地模式不需要平台身份 | P0 |
-| C4 | 桌面端默认启动本地服务端（本地环境） | 桌面端提供**双模式，随时切换，不要求退出登录**：平台模式（登录 OpenGent，只连接平台实例）与本地模式（保留 T3 原有的本地服务端与本地环境，可使用个人订阅账号）。`localEnvironmentEnabled` 随模式切换；切换时不停止本地服务端，另一模式的后台回合继续运行。安装包包含本地服务端（见 11.10、11.4.6） | P0 |
+| C4 | 桌面端默认启动本地服务端（本地环境） | 桌面端提供**双模式，随时切换，不要求退出登录**：平台模式（登录 OpenGent，只连接平台实例）与本地模式（保留 T3 原有的本地服务端与本地环境，可使用个人订阅账号）。实现方式：桌面端**始终启用**本地服务端，不使用上游 `localEnvironmentEnabled` 开关（修改它会重启应用）；环境目录按模式分区存储（本地模式一个目录，平台模式按平台账号各一个目录），两组连接都保持在线，界面按当前模式过滤显示。安装包包含本地服务端（见 11.10、11.4.6） | P0 |
 | C5 | 无实例概念 | 新增实例列表、创建向导、实例详情、生命周期操作、配额提示、状态横幅（新包 `packages/opengent-instances`） | P0 |
 | C6 | 添加项目时选择本机目录 | 远程目录浏览（经 T3 文件系统 RPC，根目录限定为 `/workspace`）+ 新建 Workspace（空目录 / Git 克隆） | P0 |
-| C7 | Provider 设置页检测本机 CLI，可安装、升级、配置路径 | 平台模式：显示平台安装的 Agent 及版本（只读），隐藏安装、升级与路径配置，模型 Key 引导到平台的个人设置；本地模式：保留上游行为（检测、安装、订阅登录均在本机） | P0 |
+| C7 | Provider 设置页检测本机 CLI，可安装、升级、配置路径 | 平台模式：显示平台安装的 Agent 及版本（只读），隐藏安装、升级与路径配置，模型 Key 引导到平台的个人设置。M0 实测需设为只读或隐藏的项：Binary path、`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / Shadow home path、Launch arguments、Environment variables、Add provider、"Add custom model"、Claude 的"Install"按钮、"Connect another ChatGPT account"（订阅登录）；模型列表只显示平台写入的模型（6.5）。本地模式：保留上游行为（检测、安装、订阅登录均在本机） | P0 |
 | C8 | 附件与文件读写基于环境文件系统 | 复用；新增"上传到 Workspace"（P0）与"下载目录（打包 zip）"（P1） | P0 |
 | C9 | 连接状态：已连接 / 重连中 / 线路冷却 | 增加"唤醒中（带进度）/ 已休眠 / 已停止 / 升级中 / 快照中 / 重建中"；唤醒就绪后立即重连，不等待退避计时器 | P0 |
 | C10 | 通知 | 复用 T3 的回合完成、等待审批通知；Web 使用浏览器通知，桌面端使用系统通知；移动推送 P2 | P0 |
 | C11 | 自动更新与 `t3 update` 指向上游 | 关闭上游更新；桌面端自动更新指向 OpenGent 更新源（见 11.9）；客户端与 Runtime 的兼容性按环境描述符中的能力判断 | P0 |
-| C12 | 上游遥测与崩溃上报 | 移除或改为平台自有遥测（可关闭） | P0 |
+| C12 | 上游遥测、第三方服务与崩溃上报 | 平台模式下移除或改为平台自有遥测（可关闭）。M0 实测需处理的项：PostHog 使用统计（`us.i.posthog.com`）、T3 Connect 的 Clerk 登录（`clerk.t3.codes`）、首次设置向导中的匿名使用数据提示、T3 home 中的 `anonymous-id`；同时隐藏 T3 Connect 登录入口 | P0 |
 | C13 | 品牌 | 替换名称、Logo、关于页；保留 MIT 版权与许可声明；不得暗示上游背书 | P0 |
 | C14 | 终端 | 复用，无需改造；M0 验证经 Gateway 与隧道透传的延迟 | P0 |
 | C15 | 环境内浏览器标签页（无头 Chrome，流式查看） | 复用，无需改造；M0 验证流式画面经隧道的带宽与延迟 | P0 |
@@ -1515,22 +1534,22 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | C17 | 无 IDE 联动 | "在 VS Code 中打开"（Remote Tunnels 或 code-server） | P2 |
 | C18 | Skill / MCP 由用户在本机自行配置 | 平台模式：展示实例中生效的 Skill / MCP，标注来源（租户 / 项目 / 自行添加）与下发方式；所有条目都可以由成员按实例开关（调用平台 API），托管条目的内容只读；T3 现有的相关入口在 M0 确认。本地模式保留上游行为 | P0 |
 
-### 11.3 实例内 Runtime（T3 Code Fork 服务端）改造点
+### 11.3 实例内 Runtime（T3 Code 私有镜像服务端）改造点
 
 | 编号 | 改造 | 优先级 |
 | --- | --- | --- |
 | R1 | 网络：只监听 `127.0.0.1:{runtime_port}`；关闭 T3 Connect、Tailscale、配对链接与二维码展示等对外暴露功能 | P0 |
-| R2 | 管理会话引导：首次启动时 Runtime Agent 通过 bootstrap 机制（一次性令牌，来自实例 Secret）取得一个管理会话（含 `access:write`），保存在 `og-runtime` 私有目录，用于签发和吊销成员会话。若 `t3 auth` 命令可直接离线操作 T3 home，则改为由 Runtime Agent 以受限方式调用，M0 确认 | P0 |
+| R2 | 配对凭据代签：不再由 Runtime Agent 保管管理会话（T3 home 归 `agent` 所有，成员本人即可签发管理会话，保管它没有安全意义）。实例内的 `og-init` 以 `agent` 身份执行 `t3 auth pairing create --scopes …` 与会话吊销，只经 `og-runtime` 可访问的本地套接字接受这两种请求；`og-runtime` 自身不执行任何 `agent` 可控的文件（7.3） | P0 |
 | R3 | 目录：T3 home 指向 `/home/agent/.t3`，Workspace 根目录为 `/workspace`，worktree 创建在 `/workspace` 下 | P0 |
 | R4 | 文件系统 RPC 的可浏览根目录限定为 `/workspace` 与 `HOME`。说明：终端与 Agent 仍能访问 `agent` 用户可读的任意文件，这项限制只用于界面，真正的隔离依赖 `og-runtime` 用户与实例边界（见 6.5、13.1） | P0 |
 | R5 | 活跃度：Runtime Agent 以 `orchestration:read` 订阅获得运行中的 run 与收尾工作；终端前台进程、浏览器标签页使用状态若无法从现有 RPC 获得，新增只读的活跃度 RPC | P0 |
 | R6 | 排空（drain）：新增管理接口，进入排空后拒绝新的 run，等待在途事件与 outbox 提交完成后返回；之后 Runtime Agent 发送 SIGTERM | P0 |
-| R7 | Provider 来源：Agent CLI 路径由 Runtime Agent 写入 Runtime 设置（指向 `/opt/opengent/bin`），禁用 Runtime 内的 CLI 安装、升级与 `t3 update` 自更新 | P0 |
+| R7 | Provider 配置由平台写入：Runtime Agent 在启动 T3 前写入 `~/.t3/userdata/settings.json` 的 `providerInstances.<driver>.config`，包括 CLI 路径（指向 `/opt/opengent/bin`）、模型列表（`customModels`，来自模型供应商配置，见 6.5）与环境变量引用；禁用 Runtime 内的 CLI 安装、升级与 `t3 update` 自更新 | P0 |
 | R8 | 订阅登录：平台模式下禁用，包括隐藏入口、包装脚本拒绝登录子命令、检测并删除订阅凭据文件（见 6.5） | P0 |
 | R9 | 受信签发方：接受平台私钥签名的短期令牌，通过 OAuth Token Exchange 直接换取 T3 会话（见 7.3） | P1 |
 | R10 | 能力声明：在环境描述符中增加 `opengent` 能力字段（Runtime 版本、Runtime Agent 版本、平台特性开关），供客户端判断兼容 | P1 |
 | R11 | MCP 端点默认关闭，由 Runtime 设置控制 | P0 |
-| R12 | 运行日志：stdout/stderr 只输出系统日志，不含会话正文、提示词与密钥，供节点日志采集 | P0 |
+| R12 | 运行日志：stdout/stderr 只输出系统日志，不含会话正文、提示词与密钥，供节点日志采集。平台模式下跳过启动时的配对签发与打印（上游 `t3 serve` 会打印 `Token` 与 `Pairing URL`，`t3 start` 会把配对地址写入日志，位置 `apps/server/src/serverRuntimeStartup.ts`） | P0 |
 | R13 | Skill / MCP 配置变更后，在 Provider 空闲时重建 Agent 会话以加载新配置，不打断进行中的回合（9.8） | P0 |
 
 **不需要改造的部分**：线程事件日志、断线后按订阅补齐状态、回合在客户端离线时继续执行、检查点与回滚、终端、浏览器标签页、Git/PR 流程，均直接复用 T3 现有实现。
@@ -1601,7 +1620,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 ### 11.6 上游同步策略
 
-1. T3 Code Fork 为独立仓库，以 submodule 引入主仓库，保留上游历史；锁定上游发布标签，每月合并一次上游稳定版本。
+1. T3 Code 私有镜像是独立的**私有**仓库（`opengent7/t3code`，上游镜像加 OpenGent 改动；GitHub Fork 不能设为私有，因此不使用 Fork 功能），以 submodule 引入主仓库，保留上游历史；上游同步方式见 `docs/runtime/ops-t3code-sync.md`。基线锁定上游 main 的固定提交，优先选择带 npm 制品的 nightly 标签（当前 `v0.0.46-nightly.20261010.2922`），上游发布包含所需能力的正式标签后改为锁定标签；此后每月合并一次上游，合并目标优先选择正式标签。注意 v0.0.45 不包含环境内浏览器标签页、细分权限范围与 `t3 auth pairing create --scopes`，不能作为基线。
 2. 改动优先放在新增包（`packages/opengent-*`）和少数扩展点（见 11.7），避免散落修改业务组件。
 3. 客户端的 OpenGent 改动用构建期开关（例如 `OPENGENT_REMOTE=1`）控制，便于与上游行为对比回归。
 4. 为改造点建立 E2E 回归用例（Playwright 覆盖 Web 与桌面端），每次合并上游后在真实实例上运行。
@@ -1615,10 +1634,10 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | --- | --- | --- | --- |
 | 连接线路 | `packages/client-runtime` | 新增 OpenGent 线路类型，复用连接驱动与监督器的选路、重连逻辑 | C2、C9 |
 | 环境来源 | `packages/client-runtime` 的已保存环境存储 | 按模式提供环境列表：平台模式为平台实例列表，本地模式为上游环境存储 | C1、C4 |
-| 模式与资料分区 | `packages/client-runtime` 存储层、`apps/desktop` | 双模式数据分区（平台模式内再按平台账号分区）、共享设置区、模式切换器、首次启动向导 | C4、11.4.6 |
+| 模式与资料分区 | `apps/web/src/connection/storage.ts`（IndexedDB `t3code:connection-runtime` 的环境目录文档）、侧边栏环境列表、`apps/desktop` | 环境目录按模式 / 平台账号分区（独立适配层，减少与上游冲突）、界面按模式过滤、共享设置区、模式切换器、首次启动向导 | C4、11.4.6 |
 | 平台登录与实例管理 | 新包 `packages/opengent-auth`、`packages/opengent-instances` | 登录、令牌刷新、实例列表与操作、平台事件流 | C3、C5 |
 | Web 入口 | `apps/web` | 登录拦截、实例页路由、隐藏配对与添加环境界面 | C1、C3、C5 |
-| 桌面主进程 | `apps/desktop` | 按模式启停本地环境（切换不停止本地服务端）、`opengent://` 深链、更新服务地址 | C3、C4、C11 |
+| 桌面主进程 | `apps/desktop` | 始终启用本地服务端（不提供 `localEnvironmentEnabled` 开关）、平台 Refresh Token 存系统钥匙串、`opengent://` 深链、更新服务地址 | C3、C4、C11 |
 | 移动端 | `apps/mobile` | 登录与实例列表，复用连接层 | P1 |
 | 服务端鉴权 | `apps/server/src/auth` | 管理会话引导、受信签发方 | R2、R9 |
 | 服务端启动配置 | `apps/server` 启动参数与设置 | 监听地址、关闭对外暴露功能、Provider 路径、MCP 开关 | R1、R7、R11 |
@@ -1627,11 +1646,11 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 ### 11.8 客户端多语言与主题
 
-- **问题**：T3 Code 上游目前没有 i18n 基础设施。在 Fork 中全量翻译需要修改大量上游组件，与 11.6"改动集中在少数扩展点"的原则冲突，也会放大每月合并上游时的冲突。
+- **问题**：T3 Code 上游目前没有 i18n 基础设施。在私有镜像中全量翻译需要修改大量上游组件，与 11.6"改动集中在少数扩展点"的原则冲突，也会放大每月合并上游时的冲突。
 - **M0 评估以下三个方案并选定**：
   1. 只翻译 OpenGent 新增的包（登录、实例管理、状态横幅、平台相关设置），T3 原有界面保持英文；
   2. 向上游提交 i18n 基础设施 PR（抽取文案、接入 i18n 库），被接受后再翻译；
-  3. 在 Fork 中全量翻译，接受长期维护成本。
+  3. 在私有镜像中全量翻译，接受长期维护成本。
 - **默认倾向**：P0 采用方案 1，同时推进方案 2；方案 2 没有进展时，P1 再评估方案 3。
 - **主题**：客户端沿用 T3 Code 自身的外观设置；OpenGent 新增界面使用同一套设计令牌。租户品牌主色是否作用于客户端，在 M0 根据 T3 的主题机制确认。
 
@@ -1689,7 +1708,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 ### 12.2 Docker Compose 部署（P0，单机/试用/小团队）
 
 - 提供 `deploy/compose/docker-compose.yml` 与 `.env.example`，包含 server、gateway、postgres、minio；redis 作为可选 profile。
-- 一条命令启动：`docker compose up -d`；首次启动自动迁移数据库、创建超级管理员并在日志输出初始密码。
+- 一条命令启动：`docker compose up -d`；首次启动自动迁移数据库、创建超级管理员，生成的初始密码写入 `bootstrap.initial_password_file` 指定的文件（权限 0600，已存在则拒绝覆盖），日志只记录文件路径；也可以通过 `bootstrap.admin_password` 预置密码。首次登录强制改密，初始密码不得进入日志。生产模式（默认）下还必须配置持久的 Access Token 签名密钥 `auth.signing_key`，未配置时拒绝启动；只有开发模式（`OPENGENT_MODE=development`）允许临时签名密钥并在日志中输出初始密码。
 - TLS：内置 ACME（Let's Encrypt）或挂载证书；也可置于用户自有 Nginx 之后。
 - 可选"同机 Docker 目标"：勾选后在本机安装 Node Agent，平台即可在本机创建实例，用于试用。
 - 备份：提供 `backup.sh`（pg_dump + MinIO 同步）。
@@ -1721,6 +1740,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 - 提供离线安装包：平台镜像、Operator 镜像、Node Agent 二进制、Runtime 镜像与 tarball、常用 Agent Package。
 - 支持私有镜像仓库与私有 npm 镜像。
+- 客户端（T3 私有镜像）离线构建：上游 Web 构建插件 `t3code:third-party-licenses` 会在构建时从 `raw.githubusercontent.com` 下载 SPDX 许可证数据，离线 / 内网构建前需要预先填充该插件的缓存；在需要代理的网络中构建时设置 `NODE_USE_ENV_PROXY=1`（Node 内置 `fetch` 默认不读代理环境变量）。
 
 ---
 
@@ -1731,8 +1751,8 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | 威胁 | 对策 |
 | --- | --- |
 | 成员 A 访问成员 B 的实例 | 两层鉴权：Gateway 校验平台身份与实例归属，T3 Runtime 只接受本实例签发的会话凭据（每个实例的签名密钥独立）；每实例独立子域名；实例间网络隔离（NetworkPolicy / icc=false / Linux 用户隔离） |
-| T3 会话凭据泄露 | 单独持有 T3 凭据无法访问实例（还需平台层凭据）；成员凭据不含 `access:write`；优先使用 DPoP 绑定凭据；成员停用、移出项目、项目归档、实例转移或删除时经 Runtime Agent 吊销 |
-| 成员借助 Runtime 提权到平台身份 | Runtime Agent 以独立用户 `og-runtime` 运行，隧道证书与 T3 管理会话放在其 `0700` 目录；Gateway 转发前移除平台凭据头与 Cookie，Runtime 看不到平台令牌 |
+| T3 会话凭据泄露 | 单独持有 T3 凭据无法访问实例（还需平台层凭据）；T3 权限范围对成员本人不构成边界（6.5），实例访问以 Gateway 平台层为准；成员凭据不含 `access:write`；优先使用 DPoP 绑定凭据；成员停用、移出项目、项目归档、实例转移或删除时经 Runtime Agent 吊销 |
+| 成员借助 Runtime 提权到平台身份 | Runtime Agent 以独立用户 `og-runtime` 运行，隧道证书等平台凭据放在其 `0700` 目录；`og-runtime` 不执行 `agent` 可控的文件；配对代签由 `og-init` 经受限套接字完成；Gateway 转发前移除平台凭据头与 Cookie，Runtime 看不到平台令牌 |
 | Agent 执行恶意命令逃逸到宿主 | 分级沙箱（见 8.6）：L1 非 root、drop 所有 capabilities、seccomp、只读根文件系统；L2 gVisor 用户态内核；L3 Kata 轻量虚拟机；租户可设最低等级；SSH 目标标注弱隔离 |
 | 实例内读取其他密钥 | 每实例只注入绑定的密钥；密钥在 tmpfs；文件浏览根目录受限（只防界面，终端仍可读取 `agent` 用户可读的文件，见 6.5） |
 | 外部 Agent 经 MCP 端点操控实例 | `/mcp` 默认在 Runtime 关闭并由 Gateway 拒绝；开启需租户策略（P2） |
@@ -1757,8 +1777,8 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | --- | --- | --- |
 | 账号、租户、实例元数据、策略 | PostgreSQL | 是 |
 | 密钥 | PostgreSQL（加密） | 仅解密注入时 |
-| 线程事件日志、Workspace 文件、Git 检查点、CLI 登录态、T3 会话记录 | 实例持久卷 | 否 |
-| 快照 | 平台对象存储（实例级数据密钥信封加密，P0） | 否（不解包） |
+| 线程事件日志、Workspace 文件、Git 检查点、CLI 登录态、T3 会话记录 | 明文只在实例持久卷 | 否 |
+| 快照（上一行数据的打包） | 平台对象存储，只存实例级数据密钥信封加密的密文（P0，5.3.7） | 否（不保存明文、不解包、不解析；只在恢复时向目标实例下发数据密钥） |
 | Runtime 系统日志 | 节点/采集系统 | 是（不得含会话正文、提示词、密钥） |
 
 ### 13.3 合规
@@ -1806,7 +1826,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
   ```json
   { "error": { "code": "QUOTA_EXCEEDED", "message": "运行中实例已达上限 2", "details": { "limit": 2 } } }
   ```
-- 生命周期操作使用 `POST /resource/{id}:action` 风格，返回 `202` + Operation。
+- 生命周期操作使用 `POST /resource/{id}:action` 风格，返回 `202` + Operation。同步例外（直接返回结果，不产生 Operation）：租户 `:suspend` / `:resume`（只改租户状态；停用连带的实例停止由控制器异步完成，进度在各实例上体现）与实例 `:connect`（返回一次性配对凭据，见 7.3）。新增同步例外须在本条登记。
 - 幂等：写操作支持 `Idempotency-Key` 头。
 - 全部接口以 OpenAPI 3 描述，Admin Web 与三种语言的 SDK 都由其生成（15.5）。因此每个接口都必须有稳定的 `operationId`、`tags`、请求 / 响应示例与错误码说明。
 
@@ -1915,7 +1935,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | 风险 | 影响 | 应对 |
 | --- | --- | --- |
 | T3 Code 内部机制与本文假设不一致（本文基于公开文档，如签发接口、监听端口、排空能力、桌面端纯远程模式） | 改造量增加 | M0 PoC 逐项验证；改造集中在 11.7 扩展点 |
-| T3 Code 处于 0.0.x 早期，上游迭代快且基本不接受大功能贡献 | 合并冲突、维护成本高 | 11.6 同步策略：锁定发布标签、每月合并、改动做成独立包；保留切换到 AionUi 的备选（4.3） |
+| T3 Code 处于 0.0.x 早期，上游迭代快且基本不接受大功能贡献 | 合并冲突、维护成本高 | 11.6 同步策略：锁定 main 固定提交或正式标签、每月合并、改动做成独立包；保留切换到 AionUi 的备选（4.3） |
 | 浏览器标签页流、终端经多层代理与隧道后体验下降 | 体验下降 | M0 测量带宽与延迟；隧道按数据流区分优先级；Gateway 与执行目标同地域部署 |
 | 泛域名 DNS 与证书在部分内网环境难以落地 | 部署受阻 | 支持自备泛域名证书与内网 DNS；P2 评估路径前缀模式（需改造 Runtime 的 URL 生成） |
 | gVisor 与 Agent CLI 自带沙箱（seccomp/bubblewrap）、无头 Chrome 叠加后不兼容或性能超预期 | L2 无法默认启用 | M0/M2 逐项验证（8.6.5、8.6.6）；不兼容时按 Agent 逐个降级；L2 保留为可选等级而非强制 |
@@ -1938,7 +1958,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 ### 18.2 待决问题（需评审确认）
 
-截至 v1.15，待决问题已全部决定：
+截至 v1.18，待决问题已全部决定：
 
 | # | 问题 | 决定 | 见 |
 | --- | --- | --- | --- |
@@ -1961,6 +1981,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | 17 | Skill 与 MCP 的管理方式 | 租户公用 + 项目自用两级条目，下发方式为默认启用 / 可选，成员始终可以按实例开关；P0 | 9.8 |
 | 18 | 实例无活动后的存活时间 | 租户管理员设置，默认 60 分钟，可设 10 分钟 – 24 小时或"不自动休眠"（可由套餐禁止）；项目可覆盖，成员在允许范围内调整 | 5.3.1 |
 | 19 | K8s 接入方式 | Operator 与 API 直连两种模式都为 P0；API 直连支持 kubeconfig 与"API Server 地址 + CA + Token" | 8.3.1 |
+| 20 | T3 Code 私有镜像基线 | 上游 main 固定提交（M0 使用 nightly 标签 `v0.0.46-nightly.20261010.2922`），正式标签发布后切换 | 4.3.3、11.6 |
 
 新的待决问题：暂无。
 

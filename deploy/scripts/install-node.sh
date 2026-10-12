@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# OpenGent Node Agent 安装脚本（Docker 模式，需求文档 §8.4.1）。由 Admin Web / API 生成的安装命令调用：
+#
+#   curl -fsSL https://{domain}/install/node.sh | sudo bash -s -- \
+#     --url https://{domain} --mode docker --enroll HOST:PORT --hub HOST:PORT \
+#     --server-name NAME --ca-fingerprint HEX --token ogn_...
+#
+# 步骤：环境检查 → 下载 opengent-node → 用一次性令牌注册（换取 mTLS 证书）→ 安装并启动 systemd 服务。
+# 重复执行是安全的：已注册的节点不会重复注册（除非 --force），服务会被更新并重启。
+set -euo pipefail
+
+URL="" MODE="docker" ENROLL="" HUB="" SERVER_NAME="" CA_FP="" TOKEN=""
+BINARY="" FORCE=0 STATE_DIR="/var/lib/opengent-node" SUBNET_POOL=""
+BIN_PATH="/usr/local/bin/opengent-node" UNIT="/etc/systemd/system/opengent-node.service"
+MIN_DOCKER_MAJOR=24 MIN_FREE_GB=20
+
+log()  { printf '\033[1;34m[opengent]\033[0m %s\n' "$*"; }
+fail() { printf '\033[1;31m[opengent] error:\033[0m %s\n' "$*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --url) URL="$2"; shift 2 ;;
+    --mode) MODE="$2"; shift 2 ;;
+    --enroll) ENROLL="$2"; shift 2 ;;
+    --hub) HUB="$2"; shift 2 ;;
+    --server-name) SERVER_NAME="$2"; shift 2 ;;
+    --ca-fingerprint) CA_FP="$2"; shift 2 ;;
+    --token) TOKEN="$2"; shift 2 ;;
+    --binary) BINARY="$2"; shift 2 ;;          # 使用本地已有的 opengent-node（离线安装）
+    --subnet-pool) SUBNET_POOL="$2"; shift 2 ;; # 租户网络地址池，避免与宿主机所在网段冲突（例如 10.213.0.0/16）
+    --state-dir) STATE_DIR="$2"; shift 2 ;;
+    --force) FORCE=1; shift ;;                 # 已注册时重新注册（需要新的令牌）
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    *) fail "unknown option: $1" ;;
+  esac
+done
+
+# ---------- 环境检查 ----------
+[ "$(id -u)" -eq 0 ] || fail "must run as root (use sudo)"
+[ "$(uname -s)" = "Linux" ] || fail "only Linux hosts are supported"
+[ "$MODE" = "docker" ] || fail "unsupported mode '$MODE' (this release supports --mode docker)"
+command -v systemctl >/dev/null || fail "systemd is required"
+command -v docker >/dev/null || fail "Docker Engine >= ${MIN_DOCKER_MAJOR} is required (https://docs.docker.com/engine/install/)"
+
+# 容器型 VPS（OpenVZ / LXC）无法可靠运行嵌套容器与沙箱运行时，应改用 SSH 模式（需求文档 §8.4.1）。
+virt="$(systemd-detect-virt 2>/dev/null || true)"
+case "$virt" in
+  openvz|lxc|lxc-libvirt|systemd-nspawn|docker|podman)
+    fail "this host is a container-based VPS ($virt); Docker mode is not supported here, use SSH mode instead" ;;
+esac
+
+docker_version="$(docker version --format '{{.Server.Version}}' 2>/dev/null)" || fail "cannot reach the Docker daemon; is it running?"
+docker_major="${docker_version%%.*}"
+[ "${docker_major:-0}" -ge "$MIN_DOCKER_MAJOR" ] 2>/dev/null || fail "Docker ${docker_version} is too old; >= ${MIN_DOCKER_MAJOR} is required"
+
+cgroup="$(docker info --format '{{.CgroupVersion}}' 2>/dev/null || true)"
+[ "$cgroup" = "2" ] || fail "cgroup v2 is required (Docker reports cgroup version '${cgroup:-unknown}')"
+
+docker_root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)"
+free_gb="$(df -Pk "$docker_root" | awk 'NR==2 {print int($4/1024/1024)}')"
+[ "${free_gb:-0}" -ge "$MIN_FREE_GB" ] || fail "at least ${MIN_FREE_GB} GiB free space is required under ${docker_root} (found ${free_gb} GiB)"
+
+runtimes="$(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}' 2>/dev/null || true)"
+log "host checks passed: docker ${docker_version}, cgroup v${cgroup}, ${free_gb} GiB free, virt=${virt:-unknown}, runtimes: ${runtimes:-runc}"
+[ -e /dev/kvm ] && log "/dev/kvm is available"
+
+# ---------- 安装二进制 ----------
+arch="$(uname -m)"
+case "$arch" in
+  x86_64|amd64) arch=amd64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) fail "unsupported architecture: $arch" ;;
+esac
+if [ -n "$BINARY" ]; then
+  install -m 0755 "$BINARY" "$BIN_PATH"
+else
+  [ -n "$URL" ] || fail "--url is required to download opengent-node"
+  tmp="$(mktemp)"
+  trap 'rm -f "$tmp"' EXIT
+  log "downloading opengent-node (${arch})"
+  curl -fsSL --proto '=https,http' "${URL%/}/install/opengent-node-linux-${arch}" -o "$tmp" || fail "download failed"
+  install -m 0755 "$tmp" "$BIN_PATH"
+fi
+log "installed $("$BIN_PATH" version)"
+
+# ---------- 注册 ----------
+if [ -f "${STATE_DIR}/node.json" ] && [ "$FORCE" -ne 1 ]; then
+  log "node is already registered (${STATE_DIR}/node.json); use --force to register again"
+else
+  for v in ENROLL HUB SERVER_NAME CA_FP TOKEN; do
+    [ -n "${!v}" ] || fail "--$(echo "$v" | tr '[:upper:]_' '[:lower:]-' | sed 's/ca-fp/ca-fingerprint/') is required"
+  done
+  [ "$FORCE" -eq 1 ] && rm -rf "${STATE_DIR}"
+  "$BIN_PATH" register --enroll "$ENROLL" --hub "$HUB" --server-name "$SERVER_NAME" \
+    --ca-fingerprint "$CA_FP" --token "$TOKEN" --state-dir "$STATE_DIR"
+fi
+chmod 0700 "$STATE_DIR"
+
+# ---------- systemd 服务 ----------
+cat > "$UNIT" <<UNIT
+[Unit]
+Description=OpenGent Node Agent
+Documentation=https://github.com/opengent7/opengent
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+ExecStart=${BIN_PATH} run --state-dir ${STATE_DIR}${SUBNET_POOL:+ --subnet-pool ${SUBNET_POOL}}
+Restart=always
+RestartSec=5
+# 停止 Node Agent 不影响实例：实例容器由 Docker 管理（RestartPolicy unless-stopped）。
+KillMode=process
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable opengent-node >/dev/null
+systemctl restart opengent-node
+sleep 2
+systemctl is-active --quiet opengent-node || fail "opengent-node failed to start; see: journalctl -u opengent-node -n 50"
+log "opengent-node is running; it will appear as Ready in the console shortly"

@@ -1,0 +1,160 @@
+// Package http 组装控制面的 HTTP 处理链：路径改写、中间件、生成的路由与统一错误格式。
+package http
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/opengent7/opengent/server/internal/http/actionpath"
+	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/logx"
+)
+
+// BaseURL 是平台 API 前缀（需求文档 §15.1）。
+const BaseURL = "/api/v1"
+
+const requestIDHeader = "X-Request-Id"
+
+var validRequestID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+
+// Options 是 HTTP 处理链的可选配置。
+type Options struct {
+	// Authenticator 校验 Access Token；为 nil 时所有需要认证的接口返回 UNAUTHENTICATED。
+	Authenticator Authenticator
+	// Tenants 解析租户作用域接口的当前租户。
+	Tenants TenantResolver
+	// Audit 记录写操作的失败审计。
+	Audit FailureRecorder
+	// Translator 按 Accept-Language 本地化错误 message；为 nil 时使用内置文案。
+	Translator *i18n.Translator
+	// TrustedProxies 是可信反向代理的 IP 或 CIDR，只有来自它们的 X-Forwarded-For 才被采信；为空表示不信任任何代理。
+	TrustedProxies []string
+}
+
+// NewHandler 返回控制面的 http.Handler。
+func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options) (http.Handler, error) {
+	gin.SetMode(gin.ReleaseMode)
+	tr := opts.Translator
+	if tr == nil {
+		tr = i18n.MustNew()
+	}
+	writeError := func(c *gin.Context, logger *slog.Logger, e *errs.Error) { writeLocalizedError(c, logger, tr, e) }
+	engine := gin.New()
+	engine.ContextWithFallback = true // 让 *gin.Context 透传 request context 中的日志字段
+	if err := engine.SetTrustedProxies(opts.TrustedProxies); err != nil {
+		return nil, fmt.Errorf("trusted proxies: %w", err)
+	}
+	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError))
+
+	ops, err := loadOperations()
+	if err != nil {
+		return nil, err
+	}
+	// 生成代码按列表顺序逐层包裹，最后一个在最外层。执行顺序：认证 → 审计 → 租户解析 → handler。
+	middlewares := []gen.StrictMiddlewareFunc{
+		resolveTenant(opts.Tenants, ops),
+		auditWrites(opts.Audit, logger, ops),
+		authenticate(opts.Authenticator, ops),
+	}
+	strict := gen.NewStrictHandlerWithOptions(api, middlewares, gen.StrictGinServerOptions{
+		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
+			writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, "invalid request", err))
+		},
+		HandlerErrorFunc: func(c *gin.Context, err error) {
+			writeError(c, logger, errs.From(err))
+		},
+		ResponseErrorHandlerFunc: func(c *gin.Context, err error) {
+			writeError(c, logger, errs.Wrap(errs.CodeInternal, "internal error", err))
+		},
+	})
+	gen.RegisterHandlersWithOptions(engine, strict, gen.GinServerOptions{
+		BaseURL: BaseURL,
+		ErrorHandler: func(c *gin.Context, err error, _ int) {
+			writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, err.Error(), err))
+		},
+	})
+	engine.NoRoute(func(c *gin.Context) { writeError(c, logger, errs.New(errs.CodeNotFound, "route not found")) })
+
+	// ":action" 路径在路由之前改写为内部路径（见 actionpath 包）。
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = actionpath.ToInternal(r.URL.Path)
+		r.URL.RawPath = ""
+		engine.ServeHTTP(w, r)
+	}), nil
+}
+
+// writeLocalizedError 输出统一错误响应。message 按 Accept-Language 本地化（错误码不翻译，AGENTS.md §5）；
+// 内部错误记录原因，响应中只包含通用文案。
+func writeLocalizedError(c *gin.Context, logger *slog.Logger, tr *i18n.Translator, e *errs.Error) {
+	status := e.Status()
+	if v, ok := e.Details["retry_after_seconds"].(int); ok && v > 0 {
+		c.Header("Retry-After", strconv.Itoa(v))
+	}
+	if status >= http.StatusInternalServerError {
+		logger.ErrorContext(c.Request.Context(), "request failed", "code", e.Code, "error", e.Error())
+	}
+	body := e.ToBody(c.GetString("request_id"))
+	if msg, ok := tr.T("error."+string(e.Code), nil, c.GetHeader("Accept-Language")); ok {
+		body.Error.Message = msg
+	}
+	c.AbortWithStatusJSON(status, body)
+}
+
+func requestID() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.GetHeader(requestIDHeader)
+		if !validRequestID.MatchString(id) {
+			var b [8]byte
+			_, _ = rand.Read(b[:])
+			id = hex.EncodeToString(b[:])
+		}
+		c.Set("request_id", id)
+		c.Header(requestIDHeader, id)
+		c.Request = c.Request.WithContext(logx.With(c.Request.Context(), slog.String("request_id", id)))
+		c.Next()
+	}
+}
+
+// clientInfo 把客户端 IP（按可信代理解析）与 User-Agent 写入 request context，供审计与会话记录使用。
+func clientInfo() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Request = c.Request.WithContext(clientinfo.With(c.Request.Context(),
+			clientinfo.Info{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()}))
+		c.Next()
+	}
+}
+
+func accessLog(logger *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
+		// 只记录路径，不记录查询串，避免泄露其中的凭据（需求文档 §7.6）。
+		logger.InfoContext(c.Request.Context(), "http request",
+			"method", c.Request.Method, "path", c.Request.URL.Path,
+			"status", c.Writer.Status(), "duration_ms", time.Since(start).Milliseconds(),
+			"bytes", c.Writer.Size())
+	}
+}
+
+func recovery(logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *errs.Error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			if p := recover(); p != nil {
+				logger.ErrorContext(c.Request.Context(), "panic recovered", "panic", p)
+				writeError(c, logger, errs.New(errs.CodeInternal, "internal error"))
+			}
+		}()
+		c.Next()
+	}
+}

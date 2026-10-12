@@ -1,0 +1,10 @@
+# oapi-codegen 配置：生成 Gin strict server 接口与类型（AGENTS.md §3.1）
+package: gen
+output: internal/http/gen/api.gen.go
+generate:
+  gin-server: true
+  strict-server: true
+  models: true
+  embedded-spec: true
+output-options:
+  skip-prune: false
