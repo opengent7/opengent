@@ -192,3 +192,9 @@ RETURNING *;
 UPDATE agent_instances SET pinned = sqlc.arg('pinned'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
+
+-- name: TouchInstanceActivity :exec
+-- 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
+UPDATE agent_instances SET last_active_at = sqlc.arg('at')
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+  AND (last_active_at IS NULL OR last_active_at < sqlc.arg('at'));

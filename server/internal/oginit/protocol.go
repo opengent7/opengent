@@ -5,6 +5,7 @@
 //   - start_runtime：写入 agent 家目录下的配置文件并（重新）启动 T3 Runtime，密钥只经环境变量传给 T3；
 //   - issue_pairing：以 agent 身份执行 `t3 auth pairing create`，签发固定权限范围的一次性配对凭据（D-010）；
 //   - revoke_sessions：吊销全部 T3 会话；
+//   - issue_reader_session：以 agent 身份签发只有 orchestration:read 的 T3 会话，供 Runtime Agent 读取编排状态判定活跃度；
 //   - status：查询 T3 Runtime 是否在运行。
 package oginit
 
@@ -22,7 +23,12 @@ const (
 	OpIssuePairing   = "issue_pairing"
 	OpRevokeSessions = "revoke_sessions"
 	OpStatus         = "status"
+	// OpIssueReaderSession 签发只读的 T3 会话（ReaderScopes），供 Runtime Agent 读取编排状态（需求文档 §5.3.1 条件 2）。
+	OpIssueReaderSession = "issue_reader_session"
 )
+
+// ReaderScopes 是 Runtime Agent 读取编排状态所用会话的权限范围：只读，不能操作。
+var ReaderScopes = []string{"orchestration:read"}
 
 // MemberScopes 是平台为成员签发的固定权限范围：T3 标准客户端权限去掉 relay:read，不含 access:* 与 relay:*
 // （需求文档 §7.3）。调用方不能指定其他范围。
@@ -55,6 +61,8 @@ type Response struct {
 	Pairing *Pairing `json:"pairing,omitempty"`
 	Revoked int      `json:"revoked,omitempty"`
 	Status  *Status  `json:"status,omitempty"`
+	// Token 是 issue_reader_session 签发的 Bearer 令牌（只读权限，只出现在响应中）。
+	Token string `json:"token,omitempty"`
 }
 
 // Pairing 是签发的一次性配对凭据（`t3 auth pairing create --json` 的输出）。

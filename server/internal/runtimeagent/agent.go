@@ -43,15 +43,20 @@ type Config struct {
 	Init    InitClient
 	Version string
 	Logger  *slog.Logger
+	// AgentUID 是运行 T3 与终端的用户（统计终端前台进程只看该用户）；0 或负数表示不按用户过滤。
+	AgentUID int
+	// ProcRoot 是 /proc 的路径（测试可替换），默认 /proc。
+	ProcRoot string
 }
 
 // Agent 是 Runtime Agent。
 type Agent struct {
-	cfg  Config
-	tls  *tls.Config
-	fwd  net.Listener
-	ctl  net.Listener
-	http *http.Server
+	cfg      Config
+	activity *activityReader
+	tls      *tls.Config
+	fwd      net.Listener
+	ctl      net.Listener
+	http     *http.Server
 }
 
 // New 创建 Agent：生成本进程的服务端证书，并只信任平台 CA 签发的客户端证书。
@@ -65,7 +70,14 @@ func New(cfg Config) (*Agent, error) {
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(cfg.CA)
-	return &Agent{cfg: cfg, tls: &tls.Config{
+	if cfg.ProcRoot == "" {
+		cfg.ProcRoot = "/proc"
+	}
+	reader := &activityReader{
+		init: cfg.Init, runtimeAddr: cfg.RuntimeAddr, procRoot: cfg.ProcRoot, agentUID: max(cfg.AgentUID, -1),
+		client: &http.Client{Timeout: 5 * time.Second},
+	}
+	return &Agent{cfg: cfg, activity: reader, tls: &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert},
 		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool,
 	}}, nil
@@ -96,6 +108,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("POST /v1/pairing", a.platformOnly(a.issuePairing))
 	mux.HandleFunc("POST /v1/sessions:revoke", a.platformOnly(a.revokeSessions))
 	mux.HandleFunc("GET /v1/status", a.status)
+	mux.HandleFunc("GET /v1/activity", a.platformOnly(a.getActivity))
 	a.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 2)
 	go func() { errc <- a.http.Serve(a.ctl) }()
@@ -223,6 +236,11 @@ func (a *Agent) revokeSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": resp.Revoked})
+}
+
+// getActivity 返回活跃度（只对平台组件开放：编排状态的细节不对实例内进程公开）。
+func (a *Agent) getActivity(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, a.activity.read(r.Context()))
 }
 
 // StatusResponse 是 GET /v1/status 的响应：ready 表示 T3 Runtime 已在回环端口接受连接。

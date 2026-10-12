@@ -15,6 +15,7 @@ import (
 	"errors"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
@@ -37,6 +38,7 @@ func main() {
 		Init:        &runtimeagent.SocketInit{Path: envOr("OPENGENT_INIT_SOCKET", "/run/opengent/init.sock")},
 		Version:     version.Version,
 		Logger:      logger,
+		AgentUID:    agentUID(),
 	})
 	if err == nil {
 		err = agent.Listen()
@@ -66,4 +68,12 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// agentUID 是实例中 agent 用户的 uid（与 og-init 的固定值一致，可用 OPENGENT_AGENT_UID 覆盖）。
+func agentUID() int {
+	if v, err := strconv.Atoi(os.Getenv("OPENGENT_AGENT_UID")); err == nil {
+		return v
+	}
+	return 10001
 }

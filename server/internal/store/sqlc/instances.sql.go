@@ -1164,6 +1164,24 @@ func (q *Queries) SetOperationPhase(ctx context.Context, arg SetOperationPhasePa
 	return i, err
 }
 
+const touchInstanceActivity = `-- name: TouchInstanceActivity :exec
+UPDATE agent_instances SET last_active_at = $1
+WHERE tenant_id = $2 AND id = $3
+  AND (last_active_at IS NULL OR last_active_at < $1)
+`
+
+type TouchInstanceActivityParams struct {
+	At       pgtype.Timestamptz
+	TenantID string
+	ID       string
+}
+
+// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
+func (q *Queries) TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error {
+	_, err := q.db.Exec(ctx, touchInstanceActivity, arg.At, arg.TenantID, arg.ID)
+	return err
+}
+
 const updateInstanceState = `-- name: UpdateInstanceState :one
 UPDATE agent_instances
 SET state = $1,

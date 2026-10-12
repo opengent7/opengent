@@ -2,6 +2,7 @@ package oginit
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -32,6 +33,13 @@ func (f *fakeAgent) IssuePairing(_ context.Context, scopes []string) (*Pairing, 
 	return &Pairing{ID: "p1", Credential: "secret-cred", Scopes: scopes}, nil
 }
 func (f *fakeAgent) RevokeSessions(context.Context) (int, error) { return 3, nil }
+
+func (f *fakeAgent) IssueSession(_ context.Context, scopes []string, _, _ string) (string, error) {
+	if len(scopes) != 1 || scopes[0] != "orchestration:read" {
+		return "", errors.New("reader sessions must be read-only")
+	}
+	return "reader-token", nil
+}
 
 func TestValidateEnv(t *testing.T) {
 	if err := ValidateEnv(map[string]string{"OPENAI_API_KEY": "sk", "ANTHROPIC_BASE_URL": "https://x"}); err != nil {
@@ -86,6 +94,9 @@ func TestHandle(t *testing.T) {
 	}
 	if r := s.Handle(ctx, Request{Op: OpRevokeSessions}); !r.OK || r.Revoked != 3 {
 		t.Fatalf("revoke: %+v", r)
+	}
+	if r := s.Handle(ctx, Request{Op: OpIssueReaderSession}); !r.OK || r.Token != "reader-token" {
+		t.Fatalf("reader session: %+v", r)
 	}
 	if r := s.Handle(ctx, Request{Op: OpStatus}); !r.OK || !r.Status.RuntimeRunning {
 		t.Fatalf("status: %+v", r)

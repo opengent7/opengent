@@ -23,6 +23,7 @@ type Agent interface {
 	WriteFiles(ctx context.Context, files []File) error
 	IssuePairing(ctx context.Context, scopes []string) (*Pairing, error)
 	RevokeSessions(ctx context.Context) (int, error)
+	IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error)
 }
 
 // PeerUID 返回 Unix 套接字对端进程的 uid（Linux 上为 SO_PEERCRED）。
@@ -112,6 +113,13 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.Logger.Info("sessions revoked", "count", n)
 		return Response{OK: true, Revoked: n}
+	case OpIssueReaderSession:
+		token, err := s.Agent.IssueSession(ctx, ReaderScopes, "24h", "opengent-activity")
+		if err != nil {
+			return fail(err)
+		}
+		s.Logger.Info("reader session issued")
+		return Response{OK: true, Token: token}
 	case OpStatus:
 		st := s.Runtime.Status()
 		return Response{OK: true, Status: &st}

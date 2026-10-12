@@ -160,3 +160,14 @@ func InstanceReachable(instanceID string, state domain.InstanceState) error {
 	}
 	return errs.New(errs.CodeInstanceUnavailable, "the instance is not available").WithDetails(details)
 }
+
+// TouchActivity 记录实例最近一次被访问的时间（Gateway 调用，系统组件，平台作用域）。
+func (s *InstanceAccessService) TouchActivity(ctx context.Context, tenantID, instanceID string) error {
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		return q.TouchInstanceActivity(ctx, sqlc.TouchInstanceActivityParams{TenantID: tenantID, ID: instanceID, At: ts(s.clock.Now())})
+	})
+	if err != nil {
+		return fmt.Errorf("touch instance %s: %w", instanceID, err)
+	}
+	return nil
+}

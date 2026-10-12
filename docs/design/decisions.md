@@ -6,6 +6,17 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-030 活跃度：Gateway 记录访问时间，Runtime Agent 以只读会话读取 T3 编排状态并扫描终端前台进程（2026-10-12，有效）
+
+- 背景：L2 需要 PRD §5.3.1 的条件 1（WebSocket 连接）、2（进行中的回合）、3（待处理的权限确认）、4（终端前台进程）。计划中的风险：读取 T3 编排状态依赖其内部接口。
+- 决策：
+  1. 条件 1：Gateway 在每个经过鉴权的实例请求时（同一实例 30 秒内只记录一次）、WebSocket 连接期间每 30 秒与断开时，更新 `agent_instances.last_active_at`（只前移）。多副本 Gateway 各自写入，不需要共享连接计数。
+  2. 条件 2、3：Runtime Agent 经 og-init 以 agent 身份执行 `t3 auth session issue --scope orchestration:read` 获得只读会话（24 小时，失效时重新签发），读取 T3 的 `GET /api/orchestration/shell`：`activeRunId` 非空的线程计为进行中的回合，`pendingRuntimeRequest` 的最早创建时间作为待处理确认的起点。只用 T3 已发布的 HTTP 契约（`x-t3-orchestration-protocol: 2`），不改 T3。
+  3. 条件 4：Runtime Agent 扫描 `/proc`，统计 agent 用户在伪终端上、属于前台进程组且不是交互式 shell 的进程。
+  4. 控制面经 `GET /v1/activity`（只对平台证书开放）按需查询，只在实例按访问时间已经空闲时才查询（L3）；读取编排状态失败时 `known=false`，控制面按"活跃"处理，宁可不休眠也不误休眠。
+- 放弃：Runtime Agent 订阅 T3 的 WebSocket 编排事件（需要实现 T3 的 RPC 协议，变化面更大）；Gateway 集中统计连接数（多副本时需要共享状态）。
+- 影响：T3 的 shell 快照字段或协议版本变化时，适配集中在 `internal/runtimeagent/activity.go`，并纳入版本验证门禁。
+
 ## D-029 生命周期策略：五层保存、按字段合并，按写入者限定可写字段与上限（2026-10-12，有效）
 
 - 背景：G2 实现 PRD §5.3.6 的六级合并（平台默认 < 租户 < 项目 < 执行目标 < 实例规格 < 实例）与成员可调范围（PRD v1.21、plan-m1b 第六节第 4 项）。PRD 同时说"项目管理员可以在租户允许的范围内为本项目设置不同的存活时间（例如压测项目设得更长）"，范围的含义需要落到规则上。

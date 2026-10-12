@@ -180,7 +180,7 @@ func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (
 	return gateway.NewInstanceProxy(gateway.InstanceOptions{
 		Logger: logger, EnvDomain: cfg.HTTP.EnvDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
 		ClientCert: cert, AllowedOrigins: cfg.HTTP.AllowedOrigins, PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
-		CookieKey: gateway.DeriveCookieKey(seed),
+		CookieKey: gateway.DeriveCookieKey(seed), Activity: access,
 	}), nil
 }
 
@@ -193,7 +193,7 @@ func toRoute(r service.InstanceRoute, err error) (gateway.Route, error) {
 	if err != nil {
 		return gateway.Route{}, err
 	}
-	return gateway.Route{InstanceID: r.InstanceID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID}, nil
+	return gateway.Route{InstanceID: r.InstanceID, TenantID: r.TenantID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID}, nil
 }
 
 func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string) (gateway.Route, error) {
