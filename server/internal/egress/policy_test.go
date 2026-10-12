@@ -1,0 +1,136 @@
+package egress
+
+import (
+	"net/netip"
+	"testing"
+	"time"
+)
+
+var now = time.Date(2026, 10, 12, 8, 0, 0, 0, time.UTC)
+
+func testPolicy() Policy {
+	return Policy{Rules: []Rule{
+		{Domain: "github.com", Action: ActionAllow},
+		{Domain: "*.githubusercontent.com", Action: ActionAllow},
+		{Domain: "registry.npmjs.org", Action: ActionAllow, Ports: []uint16{443}},
+		{Domain: "*.example.com", Action: ActionAllow},
+		{Domain: "evil.example.com", Action: ActionDeny},
+		{Domain: "old.test", Action: ActionAllow, ExpiresAt: now.Add(-time.Minute)},
+		{Domain: "git.corp.test", Action: ActionAllow, Ports: []uint16{443, 22}},
+		{CIDR: netip.MustParsePrefix("10.20.0.0/16"), Action: ActionAllow, Ports: []uint16{22}},
+		{CIDR: netip.MustParsePrefix("203.0.113.0/24"), Action: ActionAllow, Ports: []uint16{5432}},
+		{CIDR: netip.MustParsePrefix("198.51.100.0/24"), Action: ActionDeny},
+	}}
+}
+
+func TestDomainAllowed(t *testing.T) {
+	p := testPolicy()
+	for _, tc := range []struct {
+		host string
+		port uint16
+		want bool
+	}{
+		{"github.com", 443, true},
+		{"GitHub.com.", 80, true},
+		{"github.com:443", 443, true},
+		{"api.github.com", 443, false}, // 精确规则不匹配子域名
+		{"raw.githubusercontent.com", 443, true},
+		{"a.b.githubusercontent.com", 443, true},
+		{"githubusercontent.com", 443, false}, // 通配不匹配自身
+		{"registry.npmjs.org", 443, true},
+		{"registry.npmjs.org", 80, false},
+		{"registry.npmjs.org", 0, true}, // DNS 阶段不看端口
+		{"api.example.com", 443, true},
+		{"evil.example.com", 443, false}, // 拒绝优先
+		{"old.test", 443, false},         // 已过期
+		{"git.corp.test", 22, true},
+		{"example.org", 443, false},
+		{"", 443, false},
+		{"bad host", 443, false},
+		{"*.example.com", 443, false},
+	} {
+		if got := p.DomainAllowed(tc.host, tc.port, now); got != tc.want {
+			t.Errorf("DomainAllowed(%q, %d) = %v, want %v", tc.host, tc.port, got, tc.want)
+		}
+	}
+}
+
+func TestAddressAllowed(t *testing.T) {
+	p := testPolicy()
+	for _, tc := range []struct {
+		addr      string
+		port      uint16
+		viaDomain bool
+		want      bool
+	}{
+		{"140.82.112.3", 443, true, true},    // 域名已放行的公网地址
+		{"140.82.112.3", 443, false, false},  // 直连 IP 需要 CIDR 规则
+		{"10.20.1.5", 22, false, true},       // 私有地址被 CIDR 规则显式放行
+		{"10.20.1.5", 443, false, false},     // 端口不在规则中
+		{"10.20.1.5", 443, true, false},      // 域名解析到私有地址：没有覆盖该端口的显式规则，拒绝
+		{"10.30.1.5", 443, true, false},      // 域名解析到私有地址（DNS 重绑定）
+		{"127.0.0.1", 443, true, false},      // 回环
+		{"169.254.169.254", 80, true, false}, // 元数据永不放行
+		{"100.100.100.200", 80, true, false},
+		{"203.0.113.9", 5432, false, true},
+		{"198.51.100.7", 443, true, false}, // 拒绝规则优先于域名放行
+		{"::ffff:169.254.169.254", 80, true, false},
+	} {
+		if got := p.AddressAllowed(netip.MustParseAddr(tc.addr), tc.port, tc.viaDomain, now); got != tc.want {
+			t.Errorf("AddressAllowed(%s, %d, %v) = %v, want %v", tc.addr, tc.port, tc.viaDomain, got, tc.want)
+		}
+	}
+	// 即使有覆盖元数据地址的允许规则（未经校验），元数据地址仍然拒绝。
+	unsafe := Policy{Rules: []Rule{{CIDR: netip.MustParsePrefix("0.0.0.0/0"), Action: ActionAllow, Ports: []uint16{80}}}}
+	if unsafe.AddressAllowed(netip.MustParseAddr("169.254.169.254"), 80, false, now) {
+		t.Fatal("metadata address must never be allowed")
+	}
+}
+
+func TestRuleValidate(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		r    Rule
+		ok   bool
+	}{
+		{"domain", Rule{Domain: "github.com", Action: ActionAllow}, true},
+		{"wildcard", Rule{Domain: "*.github.com", Action: ActionAllow}, true},
+		{"cidr", Rule{CIDR: netip.MustParsePrefix("10.0.0.0/8"), Action: ActionAllow}, true},
+		{"deny metadata", Rule{CIDR: netip.MustParsePrefix("169.254.169.254/32"), Action: ActionDeny}, true},
+		{"allow metadata", Rule{CIDR: netip.MustParsePrefix("169.254.0.0/16"), Action: ActionAllow}, false},
+		{"allow everything", Rule{CIDR: netip.MustParsePrefix("0.0.0.0/0"), Action: ActionAllow}, false},
+		{"both", Rule{Domain: "a.com", CIDR: netip.MustParsePrefix("10.0.0.0/8"), Action: ActionAllow}, false},
+		{"neither", Rule{Action: ActionAllow}, false},
+		{"bad wildcard", Rule{Domain: "a.*.com", Action: ActionAllow}, false},
+		{"bad action", Rule{Domain: "a.com", Action: "maybe"}, false},
+		{"port zero", Rule{Domain: "a.com", Action: ActionAllow, Ports: []uint16{0}}, false},
+	} {
+		if err := tc.r.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%s: Validate() = %v", tc.name, err)
+		}
+	}
+}
+
+func TestTableLookup(t *testing.T) {
+	ip := netip.MustParseAddr("172.30.0.5")
+	tbl, err := NewTable(PolicyFile{
+		Instances: []Client{{IP: ip, InstanceID: "ins_1", TenantID: "tnt_1", ProjectID: "prj_1", Policy: "prj_1"}},
+		Policies:  map[string]Policy{"prj_1": testPolicy()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _, ok := tbl.Lookup(ip); !ok || c.InstanceID != "ins_1" {
+		t.Fatalf("lookup: %+v %v", c, ok)
+	}
+	if _, _, ok := tbl.Lookup(netip.MustParseAddr("172.30.0.6")); ok {
+		t.Fatal("unknown client must not be found")
+	}
+	if _, err := NewTable(PolicyFile{Instances: []Client{{IP: ip, Policy: "missing"}}}); err == nil {
+		t.Fatal("unknown policy must be rejected")
+	}
+	bad := PolicyFile{Policies: map[string]Policy{"p": {Rules: []Rule{{CIDR: netip.MustParsePrefix("169.254.169.254/32"), Action: ActionAllow}}}}}
+	if _, err := NewTable(bad); err == nil {
+		t.Fatal("a policy allowing the metadata address must be rejected")
+	}
+}

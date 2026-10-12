@@ -1,0 +1,223 @@
+// Package egress 是出站代理 opengent-egress 的实现（需求文档 §8.6.7）：DNS 引流、TLS SNI / HTTP Host 判定、
+// 白名单规则匹配与拦截记录。规则的维护与下发在控制面（N3），代理从策略文件读取并热加载。
+package egress
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+)
+
+// 规则动作。
+const (
+	ActionAllow = "allow"
+	ActionDeny  = "deny"
+)
+
+// DefaultPorts 是规则未指定端口时的默认端口。
+var DefaultPorts = []uint16{80, 443}
+
+// Rule 是一条出站规则：域名（精确或 `*.` 通配）或 IP / CIDR，加端口与动作。ExpiresAt 为零表示永久。
+type Rule struct {
+	Domain    string       `json:"domain,omitempty"`
+	CIDR      netip.Prefix `json:"cidr,omitzero"`
+	Ports     []uint16     `json:"ports,omitempty"`
+	Action    string       `json:"action"`
+	ExpiresAt time.Time    `json:"expires_at,omitzero"`
+}
+
+// Validate 校验规则。云元数据地址不能被任何允许规则覆盖。
+func (r Rule) Validate() error {
+	hasDomain, hasCIDR := r.Domain != "", r.CIDR.IsValid()
+	if hasDomain == hasCIDR {
+		return errors.New("a rule must have exactly one of domain or cidr")
+	}
+	if hasDomain {
+		if err := validDomainPattern(r.Domain); err != nil {
+			return err
+		}
+	}
+	if r.Action != ActionAllow && r.Action != ActionDeny {
+		return fmt.Errorf("unknown action %q", r.Action)
+	}
+	if slices.Contains(r.Ports, 0) {
+		return errors.New("port 0 is not allowed")
+	}
+	if hasCIDR && r.Action == ActionAllow && overlapsMetadata(r.CIDR) {
+		return fmt.Errorf("cidr %s covers a cloud metadata address and cannot be allowed", r.CIDR)
+	}
+	return nil
+}
+
+func (r Rule) ports() []uint16 {
+	if len(r.Ports) == 0 {
+		return DefaultPorts
+	}
+	return r.Ports
+}
+
+func (r Rule) active(now time.Time) bool { return r.ExpiresAt.IsZero() || now.Before(r.ExpiresAt) }
+
+// matchDomain 报告规则的域名模式是否匹配 host（host 已规范化为小写、无结尾点）。
+// `*.example.com` 匹配任意层级的子域名，不匹配 example.com 本身。
+func (r Rule) matchDomain(host string) bool {
+	if r.Domain == "" {
+		return false
+	}
+	p := strings.ToLower(r.Domain)
+	if suffix, ok := strings.CutPrefix(p, "*."); ok {
+		return strings.HasSuffix(host, "."+suffix)
+	}
+	return host == p
+}
+
+// Policy 是一个实例适用的规则集合（租户级 + 项目级，由控制面合并后下发）。
+type Policy struct {
+	Rules []Rule `json:"rules"`
+}
+
+// Validate 校验全部规则。
+func (p Policy) Validate() error {
+	for i, r := range p.Rules {
+		if err := r.Validate(); err != nil {
+			return fmt.Errorf("rule %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// DomainAllowed 报告 host 在 port 上是否允许访问：至少一条生效的允许规则匹配，且没有拒绝规则匹配（拒绝优先）。
+// port 为 0 时只看域名（DNS 应答时尚不知道端口）。
+func (p Policy) DomainAllowed(host string, port uint16, now time.Time) bool {
+	host = NormalizeHost(host)
+	if host == "" {
+		return false
+	}
+	allowed := false
+	for _, r := range p.Rules {
+		if !r.active(now) || !r.matchDomain(host) || (port != 0 && !slices.Contains(r.ports(), port)) {
+			continue
+		}
+		if r.Action == ActionDeny {
+			return false
+		}
+		allowed = true
+	}
+	return allowed
+}
+
+// AddressAllowed 报告目标地址能否连接：云元数据地址永不放行；拒绝规则优先；私有地址段只有被允许规则显式覆盖时才放行；
+// 公网地址在 viaDomain（已通过域名规则）时放行，否则需要 CIDR 允许规则。
+func (p Policy) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now time.Time) bool {
+	addr = addr.Unmap()
+	if IsMetadata(addr) || !addr.IsValid() {
+		return false
+	}
+	explicit := false
+	for _, r := range p.Rules {
+		if !r.active(now) || !r.CIDR.IsValid() || !r.CIDR.Contains(addr) || !slices.Contains(r.ports(), port) {
+			continue
+		}
+		if r.Action == ActionDeny {
+			return false
+		}
+		explicit = true
+	}
+	if explicit {
+		return true
+	}
+	if IsPrivate(addr) {
+		return false
+	}
+	return viaDomain
+}
+
+// NormalizeHost 把主机名规范化为小写、去掉结尾的点与端口；不是合法主机名时返回空字符串。
+func NormalizeHost(h string) string {
+	h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
+	if host, _, ok := strings.Cut(h, ":"); ok && !strings.Contains(host, ":") {
+		h = host
+	}
+	if validDomainPattern(h) != nil || strings.HasPrefix(h, "*.") {
+		return ""
+	}
+	return h
+}
+
+func validDomainPattern(p string) error {
+	name := strings.TrimPrefix(strings.ToLower(p), "*.")
+	if name == "" || len(name) > 253 || strings.Contains(name, "*") {
+		return fmt.Errorf("invalid domain %q", p)
+	}
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return fmt.Errorf("invalid domain %q", p)
+		}
+		for _, c := range label {
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+				return fmt.Errorf("invalid domain %q", p)
+			}
+		}
+	}
+	return nil
+}
+
+// 云元数据地址：任何规则都不能放行（需求文档 §8.6.7）。
+var metadataPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("169.254.169.254/32"), // AWS / GCP / Azure / OpenStack
+	netip.MustParsePrefix("169.254.170.2/32"),   // AWS ECS 任务元数据
+	netip.MustParsePrefix("100.100.100.200/32"), // 阿里云
+	netip.MustParsePrefix("fd00:ec2::254/128"),  // AWS IPv6
+}
+
+// 私有与特殊地址段：默认拒绝，只能被 CIDR 允许规则显式放行。
+var privatePrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/128"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+}
+
+// IsMetadata 报告地址是否是云元数据地址。
+func IsMetadata(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range metadataPrefixes {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsPrivate 报告地址是否属于私有或特殊地址段。
+func IsPrivate(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range privatePrefixes {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func overlapsMetadata(p netip.Prefix) bool {
+	for _, m := range metadataPrefixes {
+		if p.Overlaps(m) {
+			return true
+		}
+	}
+	return false
+}
