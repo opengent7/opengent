@@ -104,3 +104,17 @@ type failingBody struct{}
 func (failingBody) Read([]byte) (int, error) { return 0, errors.New("read failed") }
 
 func (failingBody) Close() error { return nil }
+
+func TestBenchStats(t *testing.T) {
+	v := make([]float64, 20)
+	for i := range v {
+		v[i] = float64(20 - i) // 20..1
+	}
+	s := stats(v)
+	if s.N != 20 || s.P50 != 10 || s.P95 != 19 || s.Max != 20 || s.Mean != 10.5 {
+		t.Fatalf("stats: %+v", s)
+	}
+	if one := stats([]float64{3}); one.P95 != 3 || one.P50 != 3 {
+		t.Fatalf("single sample: %+v", one)
+	}
+}

@@ -73,6 +73,8 @@ make e2e-m1a      # 独立的 Compose 项目 opengent-e2e 与临时 .env，结�
 
 脚本按 M1a 完成标准走完整流程并检查安全矩阵；Runtime 使用 `deploy/e2e/runtime-test.Dockerfile`（真实 og-init 与 runtime-agent，T3 为替身），不调用模型。
 
+休眠 / 唤醒耗时（G5）：`E2E_BENCH=20` 在验证之后测量每种触发方式（经 Gateway 访问唤醒、`:wake`）各 20 次，并输出 P50 / P95 与阶段拆分（排队、启动到就绪、Runtime 首个响应）。用真实 Runtime 镜像测量时加上 `E2E_RUNTIME_IMAGE=opengent/runtime:<版本>`（`make runtime-image` 构建）与 `E2E_BENCH_PATH=/`，此时跳过依赖替身的验证。其他选项：`E2E_HTTP_PORT`（8080 被占用时）、`E2E_OGCTL`（主机上没有 Go 时使用预先编译的 ogctl），见脚本头部。
+
 ## 对外部署注意事项
 
 - 在 Gateway 前放置 TLS 终止，`OPENGENT_PUBLIC_SCHEME=https`，`OPENGENT_ENV_PORT=0`；实例域名使用与平台不同的可注册域名并配置泛域名 DNS 与证书（PRD §7.7），`http` 只用于本机。

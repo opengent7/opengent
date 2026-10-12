@@ -31,6 +31,8 @@ func main() {
 		err = api(c, os.Args[2:])
 	case "e2e-m1a":
 		err = e2e(c, os.Args[2:])
+	case "bench-wake":
+		err = benchWake(c, os.Args[2:])
 	default:
 		usage()
 	}
@@ -45,7 +47,10 @@ func usage() {
   ogctl login --email EMAIL            (password from stdin)
   ogctl api METHOD PATH [JSON]
   ogctl e2e-m1a prepare --state FILE --runtime-image REF --mailpit URL   (super admin initial password from stdin)
-  ogctl e2e-m1a verify --state FILE`)
+  ogctl e2e-m1a verify --state FILE [--check-egress]
+  ogctl e2e-m1a bench --state FILE [--samples 20] [--trigger both] [--path /api/ping] [--json FILE]
+  ogctl bench-wake --email EMAIL --tenant TENANT --instance ID [--samples 20] [--trigger both|access|api] [--path /] [--json FILE]
+                                       (owner password from stdin; hibernate / wake P95, M1b L5)`)
 	os.Exit(2)
 }
 
