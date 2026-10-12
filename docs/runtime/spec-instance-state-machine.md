@@ -2,7 +2,7 @@
 
 > 状态：有效
 > 最后核对：2026-10-12
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -54,10 +54,16 @@
 - 订阅者处理过慢或与数据库的监听连接中断时，服务端结束该连接，客户端重连续传。
 - 访问权随时生效：成员关系、项目成员、用户状态或租户状态变化时，触发器在同一频道发送 `access.changed`（不推送给客户端，迁移 00022）；事件流收到涉及自己的通知或每 15 秒心跳时重新计算可见范围——变化时先推送 `resync`，失去访问权（停用、移出租户、租户停用）时结束连接。自己的实例要求仍是该项目成员，与实例访问规则一致。
 
+## 生命周期策略（D-029）
+
+- 平台默认 < 租户 < 项目 < 执行目标 < 实例规格 < 实例，按字段合并（`/lifecycle-policies/{level}/{scope_id}` 读写，`/lifecycle-policies:effective` 预览最终值与来源）。平台默认：存活时间 120 分钟（0 表示不自动休眠，否则 10 分钟 – 30 天）、成员可调整、保持唤醒上限 49 小时、成员不能钉住、删除宽限 24 小时、休眠宽限 60 秒；回收相关参数先保存与展示。
+- 租户管理员可在租户、项目、执行目标、实例规格层设置任意合法值；项目管理员只能在本项目设置存活时间、保持唤醒上限与成员是否可调整，且不超过租户的生效值；实例层只能设置存活时间，不超过上级生效值并需要上级允许成员调整。
+- 策略立即作用于：保持唤醒上限、成员钉住、删除宽限期（删除时按实例的生效值计算 `delete_after`）与空闲休眠的存活时间。
+
 ## 保持唤醒与钉住
 
-- `:keep-awake`（`hours` 0–49，0 取消）：记录 `keep_awake_until`，截止前不因空闲而休眠（空闲休眠在 L3 实现）。对休眠的实例同时唤醒，返回唤醒操作，受运行配额限制。所有者与管理员可以操作。
-- `:pin` / `:unpin`：同步修改 `pinned`（豁免长期未用回收，P1），任何状态（已清除除外）都可以操作；目前只有项目管理员、租户管理员可以操作，成员自行钉住随生命周期策略提供。
+- `:keep-awake`（`hours` 0 至生效策略的上限，最多 49，0 取消）：记录 `keep_awake_until`，截止前不因空闲而休眠。对休眠的实例同时唤醒，返回唤醒操作，受运行配额限制。所有者与管理员可以操作。
+- `:pin` / `:unpin`：同步修改 `pinned`（豁免长期未用回收，P1），任何状态（已清除除外）都可以操作；项目管理员、租户管理员可以操作，生效策略 `member_pin_allowed` 为真时所有者也可以。
 
 ## 调度
 
@@ -65,7 +71,7 @@
 
 ## 删除与清除
 
-- 删除：立即释放计算资源（停止容器），实例进入 `delete_pending`，`delete_after` 为 24 小时后；期间可撤销，撤销后为 `stopped`。
+- 删除：立即释放计算资源（停止容器），实例进入 `delete_pending`，`delete_after` 为生效策略的删除宽限期之后（默认 24 小时）；期间可撤销，撤销后为 `stopped`。
 - 到期清除：宽限期到期的 River 任务把实例转为 `deleting` 并删除容器与卷，完成后为 `purged`（不再出现在列表与详情中，操作记录仍可查询）。
 - 立即删除（`DELETE ?force=true`，仅管理员）：宽限期为零，释放计算资源后立即清除；已在 `delete_pending` 的实例直接开始清除。
 

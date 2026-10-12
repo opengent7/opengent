@@ -55,6 +55,7 @@ type Querier interface {
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
 	DeleteExpiredOIDCLoginStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	DeleteInstanceClass(ctx context.Context, arg DeleteInstanceClassParams) (int64, error)
+	DeleteLifecyclePolicy(ctx context.Context, arg DeleteLifecyclePolicyParams) (int64, error)
 	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
 	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
@@ -83,6 +84,7 @@ type Querier interface {
 	GetInstanceRoute(ctx context.Context, id string) (GetInstanceRouteRow, error)
 	// 平台作用域内调用（接受邀请时还不知道租户）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
+	GetLifecyclePolicy(ctx context.Context, arg GetLifecyclePolicyParams) (LifecyclePolicy, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
 	GetMembershipQuota(ctx context.Context, arg GetMembershipQuotaParams) ([]byte, error)
@@ -138,6 +140,9 @@ type Querier interface {
 	// 停用租户、归档项目、移出成员、停用账号时需要停止的实例（需求文档 §5.3.5、§6.8.2）：仍可能占用计算资源的实例。
 	// project_id / owner_id 为空表示不按该条件过滤。
 	ListInstancesToStop(ctx context.Context, arg ListInstancesToStopParams) ([]AgentInstance, error)
+	ListLifecyclePolicies(ctx context.Context, arg ListLifecyclePoliciesParams) ([]LifecyclePolicy, error)
+	// 某个实例（或项目 / 目标 / 规格组合）适用的各层策略；空字符串的参数不匹配任何行。
+	ListLifecyclePolicyLayers(ctx context.Context, arg ListLifecyclePolicyLayersParams) ([]LifecyclePolicy, error)
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
 	// 模型供应商（M1a 任务 B6）。
@@ -246,6 +251,7 @@ type Querier interface {
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	// 修改姓名、语言、时区与偏好。set_* 为 false 的字段保持不变；locale / timezone 为 NULL 表示清除。
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
+	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 	UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantSSOProviderParams) (TenantSsoProvider, error)
 }

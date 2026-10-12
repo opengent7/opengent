@@ -1,0 +1,313 @@
+package domain
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// PolicyLevel 是生命周期策略的层级（需求文档 §5.3.6）：平台默认 < 租户 < 项目 < 执行目标 < 实例规格 < 实例。
+type PolicyLevel string
+
+// 策略层级，按合并顺序排列。
+const (
+	PolicyPlatform      PolicyLevel = "platform"
+	PolicyTenant        PolicyLevel = "tenant"
+	PolicyProject       PolicyLevel = "project"
+	PolicyTarget        PolicyLevel = "target"
+	PolicyInstanceClass PolicyLevel = "instance_class"
+	PolicyInstance      PolicyLevel = "instance"
+)
+
+// PolicyLevels 是可以保存策略的层级（平台默认由代码给出）。
+var PolicyLevels = []PolicyLevel{PolicyTenant, PolicyProject, PolicyTarget, PolicyInstanceClass, PolicyInstance}
+
+// 存活时间与保持唤醒的取值范围（需求文档 §5.3.1，PRD v1.21）。
+const (
+	MinIdleTimeoutMinutes = 10
+	MaxIdleTimeoutMinutes = 30 * 24 * 60
+	// NeverHibernate 表示"不自动休眠"。
+	NeverHibernate        = 0
+	MaxKeepAwakeHoursCap  = 49
+	DefaultIdleTimeoutMin = 120
+)
+
+// 策略校验错误。
+var (
+	ErrPolicyIdleTimeout   = fmt.Errorf("idle_timeout_minutes must be 0 (never) or between %d and %d", MinIdleTimeoutMinutes, MaxIdleTimeoutMinutes)
+	ErrPolicyKeepAwake     = fmt.Errorf("keep_awake_max_hours must be between 1 and %d", MaxKeepAwakeHoursCap)
+	ErrPolicyRange         = errors.New("a lifecycle setting is out of range")
+	ErrPolicyFieldNotHere  = errors.New("this setting cannot be set at this level")
+	ErrPolicyAboveUpper    = errors.New("the value exceeds what the upper levels allow")
+	ErrPolicyNotAdjustable = errors.New("members cannot adjust the idle timeout here")
+)
+
+// LifecycleSettings 是一层策略中设置的值；nil 表示该层不设置（继承上一层）。
+type LifecycleSettings struct {
+	// IdleTimeoutMinutes 是存活时间（空闲超时）；0 表示不自动休眠。
+	IdleTimeoutMinutes *int64 `json:"idle_timeout_minutes,omitempty"`
+	// MemberAdjustable 表示成员能否调整自己实例的存活时间（不超过上级生效值）。
+	MemberAdjustable *bool `json:"member_adjustable,omitempty"`
+	// KeepAwakeMaxHours 是成员单次"保持唤醒"的上限（不超过 49 小时）。
+	KeepAwakeMaxHours *int64 `json:"keep_awake_max_hours,omitempty"`
+	// PendingApprovalHoldMinutes 是待处理的权限确认阻止休眠的最长时间；0 表示不阻止（§5.3.1 条件 3）。
+	PendingApprovalHoldMinutes *int64 `json:"pending_approval_hold_minutes,omitempty"`
+	// HibernateGraceSeconds 是休眠时的优雅停止时间（§5.3.2 graceful_timeout）。
+	HibernateGraceSeconds *int64 `json:"hibernate_grace_seconds,omitempty"`
+	// MemberPinAllowed 表示成员能否钉住自己的实例（§5.3.4）。
+	MemberPinAllowed *bool `json:"member_pin_allowed,omitempty"`
+	// DeletionGraceHours 是删除宽限期（§5.3.5）。
+	DeletionGraceHours *int64 `json:"deletion_grace_hours,omitempty"`
+	// 回收相关（§5.3.4，回收在 M4 实现，当前只保存与展示）。
+	ReclaimAfterDays     *int64  `json:"reclaim_after_days,omitempty"`
+	ReclaimNoticeDays    []int64 `json:"reclaim_notice_days,omitempty"`
+	SnapshotOnReclaim    *bool   `json:"snapshot_on_reclaim,omitempty"`
+	ArchiveRetentionDays *int64  `json:"archive_retention_days,omitempty"`
+}
+
+// ParseLifecycleSettings 解析存储的策略。
+func ParseLifecycleSettings(raw []byte) (LifecycleSettings, error) {
+	var s LifecycleSettings
+	if len(raw) == 0 {
+		return s, nil
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return s, fmt.Errorf("parse lifecycle settings: %w", err)
+	}
+	return s, nil
+}
+
+// JSON 返回存储用的 JSON。
+func (s LifecycleSettings) JSON() []byte {
+	raw, _ := json.Marshal(s) // 只含基本类型字段，不会失败
+	return raw
+}
+
+// lifecycleFields 是全部策略字段名（与 JSON 字段一致）。
+var lifecycleFields = []string{
+	"idle_timeout_minutes", "member_adjustable", "keep_awake_max_hours", "pending_approval_hold_minutes",
+	"hibernate_grace_seconds", "member_pin_allowed", "deletion_grace_hours", "reclaim_after_days",
+	"reclaim_notice_days", "snapshot_on_reclaim", "archive_retention_days",
+}
+
+// fields 返回已设置的字段名。
+func (s LifecycleSettings) fields() []string {
+	var out []string
+	add := func(set bool, name string) {
+		if set {
+			out = append(out, name)
+		}
+	}
+	add(s.IdleTimeoutMinutes != nil, "idle_timeout_minutes")
+	add(s.MemberAdjustable != nil, "member_adjustable")
+	add(s.KeepAwakeMaxHours != nil, "keep_awake_max_hours")
+	add(s.PendingApprovalHoldMinutes != nil, "pending_approval_hold_minutes")
+	add(s.HibernateGraceSeconds != nil, "hibernate_grace_seconds")
+	add(s.MemberPinAllowed != nil, "member_pin_allowed")
+	add(s.DeletionGraceHours != nil, "deletion_grace_hours")
+	add(s.ReclaimAfterDays != nil, "reclaim_after_days")
+	add(s.ReclaimNoticeDays != nil, "reclaim_notice_days")
+	add(s.SnapshotOnReclaim != nil, "snapshot_on_reclaim")
+	add(s.ArchiveRetentionDays != nil, "archive_retention_days")
+	return out
+}
+
+func inRange(p *int64, lo, hi int64) bool { return p == nil || (*p >= lo && *p <= hi) }
+
+// Validate 校验取值范围（与层级、写入者无关的部分）。
+func (s LifecycleSettings) Validate() error {
+	if s.IdleTimeoutMinutes != nil && *s.IdleTimeoutMinutes != NeverHibernate &&
+		!inRange(s.IdleTimeoutMinutes, MinIdleTimeoutMinutes, MaxIdleTimeoutMinutes) {
+		return ErrPolicyIdleTimeout
+	}
+	if !inRange(s.KeepAwakeMaxHours, 1, MaxKeepAwakeHoursCap) {
+		return ErrPolicyKeepAwake
+	}
+	if !inRange(s.PendingApprovalHoldMinutes, 0, 7*24*60) || !inRange(s.HibernateGraceSeconds, 10, 600) ||
+		!inRange(s.DeletionGraceHours, 0, 30*24) || !inRange(s.ReclaimAfterDays, 1, 3650) ||
+		!inRange(s.ArchiveRetentionDays, 1, 3650) || len(s.ReclaimNoticeDays) > 5 {
+		return ErrPolicyRange
+	}
+	for _, d := range s.ReclaimNoticeDays {
+		if d < 1 || d > 90 {
+			return ErrPolicyRange
+		}
+	}
+	return nil
+}
+
+// Lifecycle 是合并后的生效策略。
+type Lifecycle struct {
+	IdleTimeoutMinutes         int64
+	MemberAdjustable           bool
+	KeepAwakeMaxHours          int64
+	PendingApprovalHoldMinutes int64
+	HibernateGraceSeconds      int64
+	MemberPinAllowed           bool
+	DeletionGraceHours         int64
+	ReclaimAfterDays           int64
+	ReclaimNoticeDays          []int64
+	SnapshotOnReclaim          bool
+	ArchiveRetentionDays       int64
+	// Sources 记录每个字段的值来自哪一层。
+	Sources map[string]PolicyLevel
+}
+
+// PlatformLifecycleDefaults 是平台默认策略（PRD v1.21）。
+func PlatformLifecycleDefaults() Lifecycle {
+	l := Lifecycle{
+		IdleTimeoutMinutes: DefaultIdleTimeoutMin, MemberAdjustable: true, KeepAwakeMaxHours: MaxKeepAwakeHoursCap,
+		PendingApprovalHoldMinutes: 0, HibernateGraceSeconds: 60, MemberPinAllowed: false,
+		DeletionGraceHours: int64(DeletionGrace / time.Hour), ReclaimAfterDays: 30, ReclaimNoticeDays: []int64{7, 1},
+		SnapshotOnReclaim: true, ArchiveRetentionDays: 30, Sources: map[string]PolicyLevel{},
+	}
+	for _, f := range lifecycleFields {
+		l.Sources[f] = PolicyPlatform
+	}
+	return l
+}
+
+// PolicyLayer 是参与合并的一层策略。Bounded 为 true 表示该层由项目管理员设置，数值不能超过上一层的生效值。
+type PolicyLayer struct {
+	Level    PolicyLevel
+	Settings LifecycleSettings
+	Bounded  bool
+}
+
+// capIdle 返回不超过上级值的存活时间（上级为"不自动休眠"时不限制）。
+func capIdle(v, upper int64) int64 {
+	if upper == NeverHibernate {
+		return v
+	}
+	if v == NeverHibernate || v > upper {
+		return upper
+	}
+	return v
+}
+
+// MergeLifecycle 按层级顺序合并策略：下层设置的字段覆盖上层。项目管理员设置的层（Bounded）与实例层（成员设置）
+// 的存活时间与保持唤醒上限不能超过上级生效值；成员不可调整时实例层的存活时间被忽略。
+func MergeLifecycle(layers []PolicyLayer) Lifecycle {
+	l := PlatformLifecycleDefaults()
+	set := func(field string, level PolicyLevel) { l.Sources[field] = level }
+	for _, layer := range layers {
+		s, lv := layer.Settings, layer.Level
+		bounded := layer.Bounded || lv == PolicyInstance
+		if s.IdleTimeoutMinutes != nil && (lv != PolicyInstance || l.MemberAdjustable) {
+			v := *s.IdleTimeoutMinutes
+			if bounded {
+				v = capIdle(v, l.IdleTimeoutMinutes)
+			}
+			if v != l.IdleTimeoutMinutes || !bounded {
+				l.IdleTimeoutMinutes = v
+				set("idle_timeout_minutes", lv)
+			}
+		}
+		if lv == PolicyInstance {
+			continue // 实例层只有存活时间
+		}
+		if s.MemberAdjustable != nil {
+			l.MemberAdjustable = *s.MemberAdjustable
+			set("member_adjustable", lv)
+		}
+		if s.KeepAwakeMaxHours != nil {
+			v := *s.KeepAwakeMaxHours
+			if bounded {
+				v = min(v, l.KeepAwakeMaxHours)
+			}
+			l.KeepAwakeMaxHours = v
+			set("keep_awake_max_hours", lv)
+		}
+		if layer.Bounded {
+			continue // 项目管理员只能设置上面三项
+		}
+		if s.PendingApprovalHoldMinutes != nil {
+			l.PendingApprovalHoldMinutes = *s.PendingApprovalHoldMinutes
+			set("pending_approval_hold_minutes", lv)
+		}
+		if s.HibernateGraceSeconds != nil {
+			l.HibernateGraceSeconds = *s.HibernateGraceSeconds
+			set("hibernate_grace_seconds", lv)
+		}
+		if s.MemberPinAllowed != nil {
+			l.MemberPinAllowed = *s.MemberPinAllowed
+			set("member_pin_allowed", lv)
+		}
+		if s.DeletionGraceHours != nil {
+			l.DeletionGraceHours = *s.DeletionGraceHours
+			set("deletion_grace_hours", lv)
+		}
+		if s.ReclaimAfterDays != nil {
+			l.ReclaimAfterDays = *s.ReclaimAfterDays
+			set("reclaim_after_days", lv)
+		}
+		if s.ReclaimNoticeDays != nil {
+			l.ReclaimNoticeDays = slices.Clone(s.ReclaimNoticeDays)
+			set("reclaim_notice_days", lv)
+		}
+		if s.SnapshotOnReclaim != nil {
+			l.SnapshotOnReclaim = *s.SnapshotOnReclaim
+			set("snapshot_on_reclaim", lv)
+		}
+		if s.ArchiveRetentionDays != nil {
+			l.ArchiveRetentionDays = *s.ArchiveRetentionDays
+			set("archive_retention_days", lv)
+		}
+	}
+	return l
+}
+
+// PolicyWriter 是写入策略的角色。
+type PolicyWriter int
+
+// 写入者。
+const (
+	WriterTenantAdmin PolicyWriter = iota
+	WriterProjectAdmin
+	WriterMember
+)
+
+// CheckPolicyWrite 校验某个角色能否在该层级写入这些设置。upper 是该层级之上的生效策略：项目管理员的设置与
+// 实例层（无论谁写入）的数值不能超过它；租户管理员在租户、项目、目标、规格层可以设置平台范围内的任意值。
+func CheckPolicyWrite(w PolicyWriter, level PolicyLevel, s LifecycleSettings, upper Lifecycle) error {
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	allowed := map[PolicyWriter][]string{
+		WriterProjectAdmin: {"idle_timeout_minutes", "keep_awake_max_hours", "member_adjustable"},
+		WriterMember:       {"idle_timeout_minutes"},
+	}
+	switch {
+	case level == PolicyInstance:
+		for _, f := range s.fields() {
+			if f != "idle_timeout_minutes" {
+				return fmt.Errorf("%s: %w", f, ErrPolicyFieldNotHere)
+			}
+		}
+	case w == WriterMember:
+		return ErrPolicyFieldNotHere
+	case w == WriterProjectAdmin && level != PolicyProject:
+		return ErrPolicyFieldNotHere
+	}
+	if w == WriterTenantAdmin && level != PolicyInstance {
+		return nil
+	}
+	for _, f := range s.fields() {
+		if w != WriterTenantAdmin && !slices.Contains(allowed[w], f) {
+			return fmt.Errorf("%s: %w", f, ErrPolicyFieldNotHere)
+		}
+	}
+	// 实例层对任何写入者都受"成员可调整"约束（合并时不可调整则忽略实例层），避免写入不生效的值。
+	if level == PolicyInstance && s.IdleTimeoutMinutes != nil && !upper.MemberAdjustable {
+		return ErrPolicyNotAdjustable
+	}
+	if s.IdleTimeoutMinutes != nil && capIdle(*s.IdleTimeoutMinutes, upper.IdleTimeoutMinutes) != *s.IdleTimeoutMinutes {
+		return fmt.Errorf("idle_timeout_minutes: %w", ErrPolicyAboveUpper)
+	}
+	if s.KeepAwakeMaxHours != nil && *s.KeepAwakeMaxHours > upper.KeepAwakeMaxHours {
+		return fmt.Errorf("keep_awake_max_hours: %w", ErrPolicyAboveUpper)
+	}
+	return nil
+}

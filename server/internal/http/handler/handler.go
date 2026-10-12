@@ -161,6 +161,8 @@ type API struct {
 	Platform PlatformService
 	// Events 是实例事件流。
 	Events EventService
+	// LifecyclePolicies 是生命周期策略。
+	LifecyclePolicies LifecyclePolicyService
 	// ModelProviders 是模型供应商。
 	ModelProviders ModelProviderService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。

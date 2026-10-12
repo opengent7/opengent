@@ -55,6 +55,13 @@ export const operations = {
     accept: { method: "post", path: "/invitations:accept", operationId: "acceptInvitation" },
     preview: { method: "post", path: "/invitations:preview", operationId: "previewInvitation" },
   },
+  lifecyclePolicies: {
+    delete: { method: "delete", path: "/lifecycle-policies/{level}/{scope_id}", operationId: "deleteLifecyclePolicy" },
+    get: { method: "get", path: "/lifecycle-policies/{level}/{scope_id}", operationId: "getLifecyclePolicy" },
+    getEffective: { method: "get", path: "/lifecycle-policies:effective", operationId: "getEffectiveLifecyclePolicy" },
+    list: { method: "get", path: "/lifecycle-policies", operationId: "listLifecyclePolicies" },
+    set: { method: "put", path: "/lifecycle-policies/{level}/{scope_id}", operationId: "setLifecyclePolicy" },
+  },
   me: {
     changeMyPassword: { method: "put", path: "/me/password", operationId: "changeMyPassword" },
     get: { method: "get", path: "/me", operationId: "getMe" },
