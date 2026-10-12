@@ -28,11 +28,12 @@ func newClient(base string) *client {
 }
 
 type response struct {
-	status int
-	header http.Header
-	body   map[string]any
-	raw    []byte
-	err    error
+	status    int
+	header    http.Header
+	body      map[string]any
+	raw       []byte
+	err       error
+	decodeErr error
 }
 
 func (r response) str(k string) string {
@@ -66,11 +67,17 @@ func host(h string) opt { return func(r *http.Request) { r.Host = h } }
 
 // call 调用 /api/v1 下的接口。
 func (c *client) call(method, path string, body any, opts ...opt) response {
-	return c.do(method, "/api/v1"+path, body, opts...)
+	r := c.do(method, "/api/v1"+path, body, opts...)
+	if r.err == nil && r.decodeErr != nil {
+		r.err = r.decodeErr
+	}
+	return r
 }
 
 // do 发送请求到 Gateway 的任意路径。
 func (c *client) do(method, path string, body any, opts ...opt) response {
+	const maxResponseBody = 4 << 20
+
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -94,9 +101,20 @@ func (c *client) do(method, path string, body any, opts ...opt) response {
 		return response{err: fmt.Errorf("%s %s: %w", method, path, err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+	if err != nil {
+		return response{status: resp.StatusCode, header: resp.Header, raw: raw, err: fmt.Errorf("read %s %s response: %w", method, path, err)}
+	}
+	if len(raw) > maxResponseBody {
+		return response{status: resp.StatusCode, header: resp.Header, raw: raw[:maxResponseBody], err: fmt.Errorf("read %s %s response: body exceeds %d bytes", method, path, maxResponseBody)}
+	}
 	out := response{status: resp.StatusCode, header: resp.Header, raw: raw}
-	_ = json.Unmarshal(raw, &out.body)
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &out.body); err != nil {
+			// do 也用于 Runtime 的 HTML/纯文本响应；控制面 call 会提升为错误。
+			out.decodeErr = fmt.Errorf("decode %s %s response: %w", method, path, err)
+		}
+	}
 	return out
 }
 
@@ -109,5 +127,9 @@ func (c *client) login(email, password string) (string, error) {
 	if r.status != http.StatusOK {
 		return "", fmt.Errorf("login %s: HTTP %d %s", email, r.status, r.code())
 	}
-	return r.str("access_token"), nil
+	token := r.str("access_token")
+	if strings.TrimSpace(token) == "" {
+		return "", fmt.Errorf("login %s: response missing access_token", email)
+	}
+	return token, nil
 }

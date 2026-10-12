@@ -153,9 +153,9 @@ type Querier interface {
 	// 跨租户用户列表（平台作用域），附带所属租户；q 已转义 LIKE 通配符。
 	ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error)
 	ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error)
+	// 用户所在的项目与角色：自己的实例要求仍是该项目成员（移出项目后不再可见）。
+	ListProjectRolesOfUser(ctx context.Context, arg ListProjectRolesOfUserParams) ([]ListProjectRolesOfUserRow, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
-	// 用户担任项目管理员的项目（事件流 scope=tenant 的可见范围）。
-	ListProjectsAdministeredBy(ctx context.Context, arg ListProjectsAdministeredByParams) ([]string, error)
 	// 用户所属的项目（成员视图）。
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]Project, error)
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。

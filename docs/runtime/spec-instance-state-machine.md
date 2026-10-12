@@ -2,7 +2,7 @@
 
 > 状态：有效
 > 最后核对：2026-10-12
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -52,6 +52,7 @@
 - 事件由数据库触发器在实例与操作变化时写入 `instance_events` 并在提交时 `pg_notify('og_events')`，控制面经 LISTEN 分发；只有提交的变化才会推送，任何代码路径都不会漏发。
 - 事件 `id` 单调递增；断线后用 `Last-Event-ID`（或 `last_event_id`）续传。保留 24 小时；续传位置已被清理或积压超过 1000 条时先发送 `resync`，客户端应重新拉取列表。空闲时每 15 秒发送心跳注释。
 - 订阅者处理过慢或与数据库的监听连接中断时，服务端结束该连接，客户端重连续传。
+- 访问权随时生效：成员关系、项目成员、用户状态或租户状态变化时，触发器在同一频道发送 `access.changed`（不推送给客户端，迁移 00022）；事件流收到涉及自己的通知或每 15 秒心跳时重新计算可见范围——变化时先推送 `resync`，失去访问权（停用、移出租户、租户停用）时结束连接。自己的实例要求仍是该项目成员，与实例访问规则一致。
 
 ## 保持唤醒与钉住
 

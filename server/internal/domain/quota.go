@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/bits"
 )
 
 // Quotas 是租户级配额与成员默认配额（需求文档 §6.6）。字段为 nil 表示不限制（或在覆盖中表示不覆盖）。
@@ -191,26 +192,41 @@ func CheckInstanceQuota(tenant, project, member Limits, u InstanceUsage, c Insta
 func checkScope(scope string, l Limits, u ScopeUsage, c InstanceClass, creating bool) error {
 	const gib = 1 << 30
 	type check struct {
-		quota  string
-		limit  *int64
-		factor int64
-		after  int64
+		quota     string
+		limit     *int64
+		factor    int64
+		current   int64
+		increment int64
 	}
 	checks := []check{
-		{"running_instances", l.RunningInstances, 1, u.Running + 1},
-		{"cpu_cores", l.CPUCores, 1000, u.CPUMillis + c.CPUMillis},
-		{"memory_gib", l.MemoryGiB, gib, u.MemoryBytes + c.MemoryBytes},
+		{"running_instances", l.RunningInstances, 1, u.Running, 1},
+		{"cpu_cores", l.CPUCores, 1000, u.CPUMillis, c.CPUMillis},
+		{"memory_gib", l.MemoryGiB, gib, u.MemoryBytes, c.MemoryBytes},
 	}
 	if creating {
 		checks = append(checks,
-			check{"instances", l.Instances, 1, u.Instances + 1},
-			check{"storage_gib", l.StorageGiB, gib, u.DiskBytes + c.DiskBytes},
+			check{"instances", l.Instances, 1, u.Instances, 1},
+			check{"storage_gib", l.StorageGiB, gib, u.DiskBytes, c.DiskBytes},
 		)
 	}
 	for _, ch := range checks {
-		if ch.limit != nil && ch.after > *ch.limit*ch.factor {
+		if ch.limit != nil && exceedsLimit(*ch.limit, ch.current, ch.increment, ch.factor) {
 			return &QuotaExceededError{Scope: scope, Quota: ch.quota, Limit: *ch.limit}
 		}
 	}
 	return nil
+}
+
+// exceedsLimit compares current+increment with limit*factor without allowing
+// either arithmetic operation to wrap an int64 value.
+func exceedsLimit(limit, current, increment, factor int64) bool {
+	if limit < 0 || current < 0 || increment < 0 || factor < 0 {
+		return true
+	}
+	productHi, productLo := bits.Mul64(uint64(limit), uint64(factor))
+	sumLo, sumCarry := bits.Add64(uint64(current), uint64(increment), 0)
+	if productHi != sumCarry {
+		return sumCarry > productHi
+	}
+	return sumLo > productLo
 }

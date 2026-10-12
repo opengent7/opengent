@@ -160,4 +160,40 @@ func TestEventStream(t *testing.T) {
 	if _, code := openStream(t, srv, w.memberB, w.slugA, "", ""); code != http.StatusNotFound {
 		t.Fatalf("cross-tenant stream: %d", code)
 	}
+
+	// 已建立的流必须重新校验项目角色：项目管理员降级后，不再收到他人实例事件。
+	projectAdmin, _ := openStream(t, srv, w.memberA, w.slugA, "?scope=tenant", "")
+	memberID := mustUserID(t, c, w.memberA)
+	expect(t, c.do(http.MethodPatch, "/projects/"+w.p2+"/members/"+memberID,
+		map[string]any{"role": "project_member"}, bearer(w.adminA), h), http.StatusNoContent, "")
+	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "revoked-project", "project_id": w.p2}, bearer(w.adminA), h)
+	expect(t, r, http.StatusAccepted, "")
+	revokedProjectID := instOf(r)["id"].(string)
+	noEvent(t, projectAdmin, time.Second, func(e sseEvent) bool {
+		return e.data["id"] == revokedProjectID || e.data["instance_id"] == revokedProjectID
+	})
+
+	// 已建立的租户级流也不能保留旧的 tenant_admin 权限。
+	tenantAdmin, _ := openStream(t, srv, w.adminA, w.slugA, "?scope=tenant", "")
+	adminID := mustUserID(t, c, w.adminA)
+	expect(t, c.do(http.MethodPatch, "/tenants/"+w.slugA+"/members/"+memberID,
+		map[string]any{"role": "tenant_admin"}, bearer(w.adminA)), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, "/tenants/"+w.slugA+"/members/"+adminID,
+		map[string]any{"role": "member"}, bearer(w.memberA)), http.StatusOK, "")
+	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "revoked-tenant", "project_id": w.p3}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	revokedTenantID := instOf(r)["id"].(string)
+	noEvent(t, tenantAdmin, time.Second, func(e sseEvent) bool {
+		return e.data["id"] == revokedTenantID || e.data["instance_id"] == revokedTenantID
+	})
+
+	// 所有者被移出项目后，不再收到该项目中自己实例的事件（实例访问规则要求仍是项目成员）。
+	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "owner-removed", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	ownedID := instOf(r)["id"].(string)
+	owner, _ := openStream(t, srv, w.memberA, w.slugA, "", "")
+	// 创建后仍在推进（provisioning → running），移出项目后这些事件都不应再推送。
+	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.memberA), h), http.StatusNoContent, "")
+	nextEvent(t, owner, 2*time.Second, func(e sseEvent) bool { return e.typ == "resync" })
+	noEvent(t, owner, 3*time.Second, func(e sseEvent) bool { return e.data["id"] == ownedID || e.data["instance_id"] == ownedID })
 }
