@@ -210,7 +210,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	tenants := service.NewTenantService(db, rec, hasher, lc.Queue)
 	api := &handler.API{
-		DB: db, Auth: authSvc, Me: service.NewMeService(db), Clock: clk,
+		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
 		Members:       service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue),
 		Catalog:       service.NewCatalogService(db, rec, clk),

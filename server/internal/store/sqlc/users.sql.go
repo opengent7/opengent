@@ -35,7 +35,7 @@ func (q *Queries) CountSuperAdmins(ctx context.Context) (int64, error) {
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (id, email, name, password_hash, is_super_admin, must_change_password)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at
+RETURNING id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at
 `
 
 type CreateUserParams struct {
@@ -75,12 +75,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
+		&i.PreferencesUpdatedAt,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at FROM users WHERE id = $1
+SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id string) (User, error) {
@@ -104,12 +105,13 @@ func (q *Queries) GetUser(ctx context.Context, id string) (User, error) {
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
+		&i.PreferencesUpdatedAt,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at FROM users WHERE lower(email) = lower($1)
+SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at FROM users WHERE lower(email) = lower($1)
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error) {
@@ -133,6 +135,7 @@ func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
+		&i.PreferencesUpdatedAt,
 	)
 	return i, err
 }
@@ -191,4 +194,65 @@ type UpdateUserPasswordParams struct {
 func (q *Queries) UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error {
 	_, err := q.db.Exec(ctx, updateUserPassword, arg.ID, arg.PasswordHash, arg.PasswordChangedAt)
 	return err
+}
+
+const updateUserProfile = `-- name: UpdateUserProfile :one
+UPDATE users
+SET name = CASE WHEN $1::boolean THEN $2::text ELSE name END,
+    locale = CASE WHEN $3::boolean THEN $4::text ELSE locale END,
+    timezone = CASE WHEN $5::boolean THEN $6::text ELSE timezone END,
+    preferences = CASE WHEN $7::boolean THEN $8::jsonb ELSE preferences END,
+    preferences_updated_at = CASE WHEN $7::boolean THEN now() ELSE preferences_updated_at END,
+    updated_at = now()
+WHERE id = $9
+RETURNING id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at
+`
+
+type UpdateUserProfileParams struct {
+	SetName        bool
+	Name           string
+	SetLocale      bool
+	Locale         pgtype.Text
+	SetTimezone    bool
+	Timezone       pgtype.Text
+	SetPreferences bool
+	Preferences    []byte
+	ID             string
+}
+
+// 修改姓名、语言、时区与偏好。set_* 为 false 的字段保持不变；locale / timezone 为 NULL 表示清除。
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUserProfile,
+		arg.SetName,
+		arg.Name,
+		arg.SetLocale,
+		arg.Locale,
+		arg.SetTimezone,
+		arg.Timezone,
+		arg.SetPreferences,
+		arg.Preferences,
+		arg.ID,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.Status,
+		&i.IsSuperAdmin,
+		&i.MustChangePassword,
+		&i.Locale,
+		&i.Timezone,
+		&i.Preferences,
+		&i.LastTenantID,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FailedLoginCount,
+		&i.LockedUntil,
+		&i.PasswordChangedAt,
+		&i.PreferencesUpdatedAt,
+	)
+	return i, err
 }

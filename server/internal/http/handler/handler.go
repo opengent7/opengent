@@ -33,6 +33,7 @@ type AuthService interface {
 // MeService 是当前用户视图依赖的用例（*service.MeService 满足该接口）。
 type MeService interface {
 	Get(ctx context.Context, id auth.Identity) (*service.Me, error)
+	Update(ctx context.Context, id auth.Identity, in service.MeUpdate) (*service.Me, error)
 }
 
 // TenantService 是租户接口依赖的用例；当前租户取自 context（租户中间件写入）。

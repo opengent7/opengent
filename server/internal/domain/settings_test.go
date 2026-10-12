@@ -71,3 +71,24 @@ func TestSecurityPolicy(t *testing.T) {
 		t.Error("unknown sandbox level must be rejected")
 	}
 }
+
+func TestPreferences(t *testing.T) {
+	base := Preferences{Theme: "dark", ColorTheme: "blue"}
+	if got := base.Overlay(Preferences{ColorTheme: "violet"}); got != (Preferences{Theme: "dark", ColorTheme: "violet"}) {
+		t.Errorf("Overlay: %+v", got)
+	}
+	for _, p := range []Preferences{{}, {Theme: "system"}, {Theme: "light", ColorTheme: "zinc"}} {
+		if err := p.Validate(); err != nil {
+			t.Errorf("%+v: %v", p, err)
+		}
+	}
+	for _, p := range []Preferences{{Theme: "sepia"}, {ColorTheme: "pink"}} {
+		if !errors.Is(p.Validate(), ErrInvalidPreferences) {
+			t.Errorf("%+v must be rejected", p)
+		}
+	}
+	got, err := ParsePreferences([]byte(`{"theme":"dark","unknown":1}`))
+	if err != nil || got != (Preferences{Theme: "dark"}) {
+		t.Errorf("ParsePreferences: %+v, %v", got, err)
+	}
+}

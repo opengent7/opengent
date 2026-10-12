@@ -111,3 +111,57 @@ func TestTenantSecurityPolicy(t *testing.T) {
 		t.Fatal("security policy writes must be audited")
 	}
 }
+
+// 用户偏好（需求文档 §10.4）：只修改本人资料，因此没有 403 / 跨租户场景；未认证 401。
+func TestUpdateMe(t *testing.T) {
+	c := newClient(t, nil)
+	w := setupWorld(t, c)
+
+	r := c.do(http.MethodGet, "/me", nil, bearer(w.memberA))
+	expect(t, r, http.StatusOK, "")
+	if u := r.body["user"].(map[string]any); u["preferences_updated_at"] != nil {
+		t.Fatalf("fresh user has no preference timestamp: %v", u)
+	}
+
+	r = c.do(http.MethodPatch, "/me", map[string]any{
+		"locale": "en-US", "timezone": "Europe/Berlin", "preferences": map[string]any{"theme": "dark", "color_theme": "violet"},
+	}, bearer(w.memberA))
+	expect(t, r, http.StatusOK, "")
+	u := r.body["user"].(map[string]any)
+	if u["locale"] != "en-US" || u["timezone"] != "Europe/Berlin" || u["preferences_updated_at"] == nil {
+		t.Fatalf("updated user: %v", u)
+	}
+	firstAt := u["preferences_updated_at"]
+	if p := u["preferences"].(map[string]any); p["theme"] != "dark" || p["color_theme"] != "violet" {
+		t.Fatalf("preferences: %v", p)
+	}
+	if len(r.body["tenants"].([]any)) == 0 {
+		t.Fatal("response must include tenants like GET /me")
+	}
+
+	// 偏好按项合并；只改姓名时不更新偏好时间；空字符串清除语言。
+	r = c.do(http.MethodPatch, "/me", map[string]any{"preferences": map[string]any{"color_theme": "green"}}, bearer(w.memberA))
+	expect(t, r, http.StatusOK, "")
+	if p := r.body["user"].(map[string]any)["preferences"].(map[string]any); p["theme"] != "dark" || p["color_theme"] != "green" {
+		t.Fatalf("merged preferences: %v", p)
+	}
+	secondAt := r.body["user"].(map[string]any)["preferences_updated_at"]
+	r = c.do(http.MethodPatch, "/me", map[string]any{"name": "Member A", "locale": ""}, bearer(w.memberA))
+	expect(t, r, http.StatusOK, "")
+	u = r.body["user"].(map[string]any)
+	if u["name"] != "Member A" || u["locale"] != nil || u["timezone"] != "Europe/Berlin" || u["preferences_updated_at"] != secondAt {
+		t.Fatalf("name-only update: %v (first %v)", u, firstAt)
+	}
+
+	for _, body := range []map[string]any{
+		{"preferences": map[string]any{"theme": "sepia"}},
+		{"timezone": "Mars/Olympus"},
+		{"name": "   "},
+	} {
+		expect(t, c.do(http.MethodPatch, "/me", body, bearer(w.memberA)), http.StatusBadRequest, "INVALID_ARGUMENT")
+	}
+	expect(t, c.do(http.MethodPatch, "/me", map[string]any{"name": "x"}), http.StatusUnauthorized, "UNAUTHENTICATED")
+	if auditCount(t, "updateMe", mustUserID(t, c, w.memberA), "success") != 3 {
+		t.Fatal("updateMe must be audited")
+	}
+}

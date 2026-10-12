@@ -32,6 +32,10 @@ func (fakeMe) Get(_ context.Context, id auth.Identity) (*service.Me, error) {
 	return me, nil
 }
 
+func (f fakeMe) Update(ctx context.Context, id auth.Identity, _ service.MeUpdate) (*service.Me, error) {
+	return f.Get(ctx, id)
+}
+
 func TestOperationsFromSpec(t *testing.T) {
 	ops, err := loadOperations()
 	if err != nil {

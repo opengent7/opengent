@@ -214,6 +214,52 @@ paths:
                 last_tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
         "401":
           $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateMe
+      tags: [me]
+      summary: 修改个人资料与偏好
+      description: |
+        修改姓名、语言、时区与界面偏好（需求文档 §10.4）。未提供的字段保持不变；`locale` / `timezone` 为空字符串表示清除
+        （跟随租户默认）；`preferences` 中未提供的项保持不变。修改偏好后 `preferences_updated_at` 更新为服务器时间，
+        桌面端据此与本机偏好按"最后一次修改"同步。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMeRequest"
+            example:
+              locale: en-US
+              timezone: Europe/Berlin
+              preferences: {theme: dark, color_theme: violet}
+      responses:
+        "200":
+          description: 修改后的当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+              example:
+                user:
+                  id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  email: alice@example.com
+                  name: Alice
+                  is_super_admin: false
+                  must_change_password: false
+                  locale: en-US
+                  timezone: Europe/Berlin
+                  preferences: {theme: dark, color_theme: violet}
+                  preferences_updated_at: "2026-10-12T08:00:00Z"
+                tenants:
+                  - id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    slug: acme
+                    name: Acme
+                    role: member
+                    status: active
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
 
   /me/password:
     put:
@@ -4158,6 +4204,40 @@ components:
           type: string
         timezone:
           type: string
+        preferences:
+          $ref: "#/components/schemas/UserPreferences"
+        preferences_updated_at:
+          type: string
+          format: date-time
+          description: 最后一次修改偏好的时间；从未修改时缺省
+
+    UserPreferences:
+      type: object
+      properties:
+        theme:
+          type: string
+          enum: [light, dark, system]
+          description: 明暗模式；缺省表示跟随系统
+        color_theme:
+          type: string
+          enum: [zinc, slate, blue, violet, green, orange]
+          description: 色彩主题；缺省为 zinc
+
+    UpdateMeRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        locale:
+          type: string
+          enum: ["", zh-CN, en-US]
+        timezone:
+          type: string
+          maxLength: 64
+        preferences:
+          $ref: "#/components/schemas/UserPreferences"
 
     TenantMembership:
       type: object

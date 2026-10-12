@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -124,5 +125,59 @@ func (p SecurityPolicy) Validate() error { return ValidateSandboxLevel(p.MinSand
 // JSON 返回存储用的 JSON。
 func (p SecurityPolicy) JSON() []byte {
 	raw, _ := json.Marshal(p) // 只含基本类型字段，不会失败
+	return raw
+}
+
+// ErrInvalidPreferences 表示界面偏好取值不在允许范围内。
+var ErrInvalidPreferences = errors.New("theme must be light, dark or system; color_theme must be one of the built-in themes")
+
+// ColorThemes 是内置的色彩主题（AGENTS.md §4.4），zinc 为默认。
+var ColorThemes = []string{"zinc", "slate", "blue", "violet", "green", "orange"}
+
+// Preferences 是用户的界面偏好（需求文档 §10.4）。空字段表示未设置（明暗跟随系统、色彩主题为 zinc）。
+type Preferences struct {
+	Theme      string `json:"theme,omitempty"`
+	ColorTheme string `json:"color_theme,omitempty"`
+}
+
+// ParsePreferences 解析存储的偏好，忽略未知字段。
+func ParsePreferences(raw []byte) (Preferences, error) {
+	var p Preferences
+	if len(raw) == 0 {
+		return p, nil
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return p, fmt.Errorf("parse preferences: %w", err)
+	}
+	return p, nil
+}
+
+// Overlay 用 o 中设置了的项覆盖 p。
+func (p Preferences) Overlay(o Preferences) Preferences {
+	if o.Theme != "" {
+		p.Theme = o.Theme
+	}
+	if o.ColorTheme != "" {
+		p.ColorTheme = o.ColorTheme
+	}
+	return p
+}
+
+// Validate 校验偏好取值。
+func (p Preferences) Validate() error {
+	switch p.Theme {
+	case "", "light", "dark", "system":
+	default:
+		return ErrInvalidPreferences
+	}
+	if p.ColorTheme != "" && !slices.Contains(ColorThemes, p.ColorTheme) {
+		return ErrInvalidPreferences
+	}
+	return nil
+}
+
+// JSON 返回存储用的 JSON。
+func (p Preferences) JSON() []byte {
+	raw, _ := json.Marshal(p) // 只含字符串字段，不会失败
 	return raw
 }

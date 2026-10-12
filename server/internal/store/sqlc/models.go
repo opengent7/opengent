@@ -466,21 +466,22 @@ type TenantSsoProvider struct {
 }
 
 type User struct {
-	ID                 string
-	Email              string
-	Name               string
-	PasswordHash       pgtype.Text
-	Status             string
-	IsSuperAdmin       bool
-	MustChangePassword bool
-	Locale             pgtype.Text
-	Timezone           pgtype.Text
-	Preferences        []byte
-	LastTenantID       pgtype.Text
-	LastLoginAt        pgtype.Timestamptz
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	FailedLoginCount   int32
-	LockedUntil        pgtype.Timestamptz
-	PasswordChangedAt  pgtype.Timestamptz
+	ID                   string
+	Email                string
+	Name                 string
+	PasswordHash         pgtype.Text
+	Status               string
+	IsSuperAdmin         bool
+	MustChangePassword   bool
+	Locale               pgtype.Text
+	Timezone             pgtype.Text
+	Preferences          []byte
+	LastTenantID         pgtype.Text
+	LastLoginAt          pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	FailedLoginCount     int32
+	LockedUntil          pgtype.Timestamptz
+	PasswordChangedAt    pgtype.Timestamptz
+	PreferencesUpdatedAt pgtype.Timestamptz
 }

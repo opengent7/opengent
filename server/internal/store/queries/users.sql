@@ -34,3 +34,15 @@ WHERE id = $1;
 -- name: AcquireBootstrapLock :exec
 -- 多副本同时首次启动时，只有一个副本创建超级管理员。
 SELECT pg_advisory_xact_lock(hashtext('opengent.bootstrap_super_admin'));
+
+-- name: UpdateUserProfile :one
+-- 修改姓名、语言、时区与偏好。set_* 为 false 的字段保持不变；locale / timezone 为 NULL 表示清除。
+UPDATE users
+SET name = CASE WHEN sqlc.arg('set_name')::boolean THEN sqlc.arg('name')::text ELSE name END,
+    locale = CASE WHEN sqlc.arg('set_locale')::boolean THEN sqlc.narg('locale')::text ELSE locale END,
+    timezone = CASE WHEN sqlc.arg('set_timezone')::boolean THEN sqlc.narg('timezone')::text ELSE timezone END,
+    preferences = CASE WHEN sqlc.arg('set_preferences')::boolean THEN sqlc.arg('preferences')::jsonb ELSE preferences END,
+    preferences_updated_at = CASE WHEN sqlc.arg('set_preferences')::boolean THEN now() ELSE preferences_updated_at END,
+    updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING *;
