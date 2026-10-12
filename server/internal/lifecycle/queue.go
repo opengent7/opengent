@@ -91,6 +91,40 @@ func (q *Queue) EnqueueEgressSync(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
+// EgressExpiryArgs 是临时出站规则到期前 1 天的提醒（需求文档 §8.6.7）。ExpiresAt 参与去重：规则被重建后得到新任务。
+type EgressExpiryArgs struct {
+	TenantID  string    `json:"tenant_id"`
+	RuleID    string    `json:"rule_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// Kind 实现 river.JobArgs。
+func (EgressExpiryArgs) Kind() string { return "egress_rule_expiry_notice" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts。
+func (EgressExpiryArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 5, UniqueOpts: river.UniqueOpts{ByArgs: true}}
+}
+
+// ScheduleEgressExpiryNotice 在事务 tx 中安排规则到期前 1 天的提醒；距到期不足 1 小时的规则不提醒。
+func (q *Queue) ScheduleEgressExpiryNotice(ctx context.Context, tx pgx.Tx, tenantID, ruleID string, expiresAt, now time.Time) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if expiresAt.Sub(now) < time.Hour {
+		return nil
+	}
+	at := expiresAt.Add(-24 * time.Hour)
+	if at.Before(now) {
+		at = now
+	}
+	args := EgressExpiryArgs{TenantID: tenantID, RuleID: ruleID, ExpiresAt: expiresAt.UTC()}
+	if _, err := q.client.InsertTx(ctx, tx, args, &river.InsertOpts{ScheduledAt: at}); err != nil {
+		return fmt.Errorf("schedule expiry notice of %s: %w", ruleID, err)
+	}
+	return nil
+}
+
 // Queue 在业务事务中写入任务。控制面进程中由 Start 创建的 River 客户端提供；没有启动 worker 时任务留在表中，
 // 下次启动后执行。
 type Queue struct {
@@ -138,6 +172,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &purgeWorker{c: c})
 	river.AddWorker(ws, &idleSweepWorker{c: c})
 	river.AddWorker(ws, &egressSyncWorker{c: c})
+	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -217,3 +252,15 @@ func (w *egressSyncWorker) Work(ctx context.Context, _ *river.Job[EgressSyncArgs
 }
 
 func (w *egressSyncWorker) Timeout(*river.Job[EgressSyncArgs]) time.Duration { return 2 * time.Minute }
+
+type egressExpiryWorker struct {
+	river.WorkerDefaults[EgressExpiryArgs]
+	c *Controller
+}
+
+func (w *egressExpiryWorker) Work(ctx context.Context, job *river.Job[EgressExpiryArgs]) error {
+	if w.c.egress == nil {
+		return nil
+	}
+	return w.c.egress.NotifyEgressExpiry(ctx, job.Args.TenantID, job.Args.RuleID, job.Args.ExpiresAt)
+}

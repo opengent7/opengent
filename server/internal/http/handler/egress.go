@@ -105,3 +105,97 @@ func egressPresetsDTO(views []service.EgressPresetView) gen.EgressPresetList {
 	}
 	return out
 }
+
+// EgressRequestService 是出站放行申请接口依赖的用例。
+type EgressRequestService interface {
+	CreateRequest(ctx context.Context, in service.EgressRequestInput) (sqlc.EgressRuleRequest, error)
+	ListRequests(ctx context.Context, projectID, status string) ([]sqlc.EgressRuleRequest, error)
+	Approve(ctx context.Context, requestID string, d service.EgressDecision) (sqlc.EgressRuleRequest, error)
+	Reject(ctx context.Context, requestID, reason string) (sqlc.EgressRuleRequest, error)
+}
+
+// ListEgressRuleRequests 返回出站放行申请。
+func (a *API) ListEgressRuleRequests(ctx context.Context, req gen.ListEgressRuleRequestsRequestObject) (gen.ListEgressRuleRequestsResponseObject, error) {
+	rows, err := a.EgressRequests.ListRequests(ctx, deref(req.Params.ProjectId), string(deref(req.Params.Status)))
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.ListEgressRuleRequests200JSONResponse{Items: make([]gen.EgressRuleRequest, 0, len(rows))}
+	for _, r := range rows {
+		resp.Items = append(resp.Items, egressRequestDTO(r))
+	}
+	return resp, nil
+}
+
+// CreateEgressRuleRequest 提交出站放行申请。
+func (a *API) CreateEgressRuleRequest(ctx context.Context, req gen.CreateEgressRuleRequestRequestObject) (gen.CreateEgressRuleRequestResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	rule := domain.EgressRule{Domain: deref(b.Domain), CIDR: deref(b.Cidr), ExpiresAt: b.ExpiresAt}
+	if b.Ports != nil {
+		rule.Ports = *b.Ports
+	}
+	r, err := a.EgressRequests.CreateRequest(ctx, service.EgressRequestInput{ProjectID: b.ProjectId, Rule: rule, Reason: b.Reason})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateEgressRuleRequest201JSONResponse(egressRequestDTO(r)), nil
+}
+
+// ApproveEgressRuleRequest 批准申请。
+func (a *API) ApproveEgressRuleRequest(ctx context.Context, req gen.ApproveEgressRuleRequestRequestObject) (gen.ApproveEgressRuleRequestResponseObject, error) {
+	var d service.EgressDecision
+	if b := req.Body; b != nil {
+		d.ToTenant = deref(b.ToTenant)
+		if b.Domain != nil || b.Cidr != nil {
+			rule := domain.EgressRule{Domain: deref(b.Domain), CIDR: deref(b.Cidr), ExpiresAt: b.ExpiresAt}
+			if b.Ports != nil {
+				rule.Ports = *b.Ports
+			}
+			d.Rule = &rule
+		}
+	}
+	r, err := a.EgressRequests.Approve(ctx, req.EgressRequest, d)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ApproveEgressRuleRequest200JSONResponse(egressRequestDTO(r)), nil
+}
+
+// RejectEgressRuleRequest 拒绝申请。
+func (a *API) RejectEgressRuleRequest(ctx context.Context, req gen.RejectEgressRuleRequestRequestObject) (gen.RejectEgressRuleRequestResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	r, err := a.EgressRequests.Reject(ctx, req.EgressRequest, req.Body.Reason)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RejectEgressRuleRequest200JSONResponse(egressRequestDTO(r)), nil
+}
+
+func egressRequestDTO(r sqlc.EgressRuleRequest) gen.EgressRuleRequest {
+	rule := domain.EgressRule{Domain: r.Domain, CIDR: r.Cidr, Ports: r.Ports, Action: "allow"}
+	out := gen.EgressRuleRequest{
+		Id: r.ID, ProjectId: r.ProjectID, RequestedBy: r.RequestedBy, Domain: r.Domain, Cidr: r.Cidr,
+		Ports: append([]int32{}, r.Ports...), Reason: r.Reason, Status: gen.EgressRuleRequestStatus(r.Status),
+		Private: rule.Private(), DecisionReason: r.DecisionReason, CreatedAt: r.CreatedAt.Time.UTC(),
+	}
+	if r.ExpiresAt.Valid {
+		at := r.ExpiresAt.Time.UTC()
+		out.ExpiresAt = &at
+	}
+	if r.DecidedBy.Valid {
+		out.DecidedBy = &r.DecidedBy.String
+	}
+	if r.DecidedAt.Valid {
+		at := r.DecidedAt.Time.UTC()
+		out.DecidedAt = &at
+	}
+	if r.RuleID.Valid {
+		out.RuleId = &r.RuleID.String
+	}
+	return out
+}

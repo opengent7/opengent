@@ -108,6 +108,8 @@ type Controller struct {
 // EgressSyncer 把出站策略下发到节点（N2 / N3，由 service 层实现）。
 type EgressSyncer interface {
 	SyncEgress(ctx context.Context, now time.Time) error
+	// NotifyEgressExpiry 提醒临时规则即将到期（规则已删除或到期时间已变时什么也不做）。
+	NotifyEgressExpiry(ctx context.Context, tenantID, ruleID string, expiresAt time.Time) error
 }
 
 // SetEgressSyncer 设置出站策略下发（应用组装时注入）。

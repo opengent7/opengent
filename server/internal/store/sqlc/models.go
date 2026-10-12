@@ -188,6 +188,25 @@ type EgressRule struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type EgressRuleRequest struct {
+	ID             string
+	TenantID       string
+	ProjectID      string
+	RequestedBy    string
+	Domain         string
+	Cidr           string
+	Ports          []int32
+	ExpiresAt      pgtype.Timestamptz
+	Reason         string
+	Status         string
+	DecidedBy      pgtype.Text
+	DecidedAt      pgtype.Timestamptz
+	DecisionReason string
+	RuleID         pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type ExecutionTarget struct {
 	ID              string
 	TenantID        string

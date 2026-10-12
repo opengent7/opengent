@@ -5,10 +5,18 @@
 package test
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/notify"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/service"
 
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -118,5 +126,151 @@ func TestEgressRules(t *testing.T) {
 		if len(r.body["items"].([]any)) == 0 {
 			t.Fatalf("%s must be audited", a)
 		}
+	}
+}
+
+// notificationTypes 返回用户最近的站内通知类型。
+func notificationTypes(t *testing.T, c *client, token string) []string {
+	t.Helper()
+	r := c.do(http.MethodGet, "/me/notifications", nil, bearer(token))
+	expect(t, r, http.StatusOK, "")
+	var out []string
+	for _, it := range r.body["items"].([]any) {
+		out = append(out, it.(map[string]any)["type"].(string))
+	}
+	return out
+}
+
+// 项目申请与审批（M1b 任务 N4）。
+func TestEgressRequests(t *testing.T) {
+	c := newClient(t, nil)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	expect(t, c.do(http.MethodPost, "/egress-rules", map[string]any{"domain": "*.example.com", "action": "allow"}, bearer(w.adminA), h), http.StatusCreated, "")
+	submit := func(token string, body map[string]any) response {
+		return c.do(http.MethodPost, "/egress-rule-requests", body, bearer(token), h)
+	}
+
+	// 提交：memberA 是 p2 的项目管理员。理由必填；元数据地址不受理；已被租户白名单覆盖的不需要申请。
+	r := submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "api.partner.test", "ports": []int{443}, "reason": "partner API"})
+	expect(t, r, http.StatusCreated, "")
+	reqID := r.str("id")
+	if r.body["status"] != "pending" || r.body["private"] != false {
+		t.Fatalf("request: %v", r.body)
+	}
+	expect(t, submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "x.test", "reason": " "}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, submit(w.memberA, map[string]any{"project_id": w.p2, "cidr": "169.254.169.254", "reason": "x"}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	r = submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "api.example.com", "reason": "x"})
+	expect(t, r, http.StatusConflict, "CONFLICT")
+	expect(t, submit(w.memberA, map[string]any{"project_id": w.p1, "domain": "x.test", "reason": "x"}), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, submit(w.memberA, map[string]any{"project_id": w.p3, "domain": "x.test", "reason": "x"}), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodPost, "/egress-rule-requests", map[string]any{"project_id": w.p2, "domain": "x.test", "reason": "x"}, bearer(w.memberB), tenantHeader(w.slugB)),
+		http.StatusNotFound, "NOT_FOUND")
+	if !slices.Contains(notificationTypes(t, c, w.adminA), "egress.request.created") {
+		t.Fatal("tenant admins must be notified of new requests")
+	}
+
+	// 列表：租户管理员看全部；项目成员看本项目；不指定项目的非管理员 403。
+	r = c.do(http.MethodGet, "/egress-rule-requests?status=pending", nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if len(r.body["items"].([]any)) != 1 {
+		t.Fatalf("pending requests: %v", r.body)
+	}
+	expect(t, c.do(http.MethodGet, "/egress-rule-requests?project_id="+w.p2, nil, bearer(w.memberA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/egress-rule-requests", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+
+	// 批准：只有租户管理员；可以收窄范围；生成来源为 request 的项目级规则；通知申请人；不能重复处理。
+	expect(t, c.do(http.MethodPost, "/egress-rule-requests/"+reqID+":approve", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	r = c.do(http.MethodPost, "/egress-rule-requests/"+reqID+":approve", map[string]any{"domain": "v2.api.partner.test", "ports": []int{443}}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	ruleID := r.str("rule_id")
+	if r.body["status"] != "approved" || ruleID == "" {
+		t.Fatalf("approved: %v", r.body)
+	}
+	rules := c.do(http.MethodGet, "/egress-rules?project_id="+w.p2, nil, bearer(w.memberA), h).body["items"].([]any)
+	var created map[string]any
+	for _, it := range rules {
+		if m := it.(map[string]any); m["id"] == ruleID {
+			created = m
+		}
+	}
+	if created == nil || created["domain"] != "v2.api.partner.test" || created["source"] != "request" || created["project_id"] != w.p2 {
+		t.Fatalf("created rule: %v", created)
+	}
+	expect(t, c.do(http.MethodPost, "/egress-rule-requests/"+reqID+":reject", map[string]any{"reason": "late"}, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
+	if !slices.Contains(notificationTypes(t, c, w.memberA), "egress.request.decided") {
+		t.Fatal("the requester must be notified")
+	}
+
+	// 拒绝必须写原因；升级为租户级规则。
+	r = submit(w.memberA, map[string]any{"project_id": w.p2, "cidr": "10.30.0.0/16", "ports": []int{5432}, "reason": "db"})
+	expect(t, r, http.StatusCreated, "")
+	if r.body["private"] != true {
+		t.Fatalf("private request must be flagged: %v", r.body)
+	}
+	privID := r.str("id")
+	expect(t, c.do(http.MethodPost, "/egress-rule-requests/"+privID+":reject", map[string]any{"reason": ""}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+	r = c.do(http.MethodPost, "/egress-rule-requests/"+privID+":reject", map[string]any{"reason": "use the read replica"}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if r.body["status"] != "rejected" || r.body["decision_reason"] != "use the read replica" {
+		t.Fatalf("rejected: %v", r.body)
+	}
+	r = submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "pkg.partner.test", "reason": "deps"})
+	r = c.do(http.MethodPost, "/egress-rule-requests/"+r.str("id")+":approve", map[string]any{"to_tenant": true}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	tenantRules := c.do(http.MethodGet, "/egress-rules", nil, bearer(w.adminA), h).body["items"].([]any)
+	found := false
+	for _, it := range tenantRules {
+		if m := it.(map[string]any); m["id"] == r.str("rule_id") {
+			_, hasProject := m["project_id"]
+			found = !hasProject
+		}
+	}
+	if !found {
+		t.Fatal("to_tenant must create a tenant-level rule")
+	}
+	for _, a := range []string{"createEgressRuleRequest", "approveEgressRuleRequest", "rejectEgressRuleRequest"} {
+		r := c.do(http.MethodGet, "/audit-logs?action="+a+"&result=success", nil, bearer(w.adminA), h)
+		if len(r.body["items"].([]any)) == 0 {
+			t.Fatalf("%s must be audited", a)
+		}
+	}
+}
+
+// 临时规则到期前 1 天提醒（N4）：创建时安排任务；提醒发给规则创建者；到期时间已变时不提醒。
+func TestEgressRuleExpiryNotice(t *testing.T) {
+	c := newClient(t, nil)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	expires := time.Now().Add(72 * time.Hour).UTC().Truncate(time.Second)
+	r := c.do(http.MethodPost, "/egress-rules", map[string]any{"domain": "tmp.example.test", "action": "allow", "expires_at": expires.Format(time.RFC3339)}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	ruleID := r.str("id")
+	var scheduled time.Time
+	if err := db.Pool().QueryRow(context.Background(),
+		`SELECT scheduled_at FROM river_job WHERE kind = 'egress_rule_expiry_notice' AND args->>'rule_id' = $1`, ruleID).Scan(&scheduled); err != nil {
+		t.Fatalf("expiry notice must be scheduled: %v", err)
+	}
+	if d := expires.Add(-24 * time.Hour).Sub(scheduled); d < -time.Second || d > time.Second {
+		t.Fatalf("scheduled at %v, want one day before %v", scheduled, expires)
+	}
+
+	logger := slog.New(slog.DiscardHandler)
+	svc := service.NewEgressService(db, audit.NewRecorder(clock.Real{}), clock.Real{}, nil, nil,
+		notify.New(nil, i18n.MustNew(), "https://og.test", logger), logger)
+	count := func() int {
+		n := 0
+		for _, typ := range notificationTypes(t, c, w.adminA) {
+			if typ == "egress.rule.expiring" {
+				n++
+			}
+		}
+		return n
+	}
+	if err := svc.NotifyEgressExpiry(context.Background(), w.tenantA, ruleID, expires.Add(time.Hour)); err != nil || count() != 0 {
+		t.Fatalf("a changed expiry must not notify: %v", err)
+	}
+	if err := svc.NotifyEgressExpiry(context.Background(), w.tenantA, ruleID, expires); err != nil || count() != 1 {
+		t.Fatalf("expiry notice: %v, count %d", err, count())
 	}
 }

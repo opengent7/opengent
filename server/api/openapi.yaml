@@ -4844,6 +4844,189 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /egress-rule-requests:
+    get:
+      operationId: listEgressRuleRequests
+      tags: [egress]
+      summary: 出站放行申请
+      description: 不指定 `project_id` 时返回全部申请（租户管理员）；指定时返回该项目的申请（项目成员可以查看）。最新的在前，最多 500 条。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, approved, rejected]
+      responses:
+        "200":
+          description: 申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EgressRuleRequestList"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createEgressRuleRequest
+      tags: [egress]
+      summary: 提交出站放行申请
+      description: |
+        项目管理员为本项目申请租户白名单之外的放行规则（需求文档 §8.6.7）：必须填写理由，可以是临时规则（到期自动失效，
+        到期前 1 天提醒）。云元数据地址不接受申请；已被租户白名单覆盖的规则不需要申请（`CONFLICT`，`details.covered`）。
+        提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EgressRuleRequestInput"
+            example:
+              project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+              domain: api.partner.test
+              ports: [443]
+              reason: 对接合作方接口
+      responses:
+        "201":
+          description: 新的申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EgressRuleRequest"
+              example:
+                id: egq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                domain: api.partner.test
+                cidr: ""
+                ports: [443]
+                reason: 对接合作方接口
+                status: pending
+                private: false
+                decision_reason: ""
+                created_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /egress-rule-requests/{egress_request}:approve:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: egress_request
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: approveEgressRuleRequest
+      tags: [egress]
+      summary: 批准出站放行申请
+      description: |
+        租户管理员。按申请的范围创建规则，也可以在批准时修改范围（例如收窄）或升级为租户级规则（`to_tenant`）；规则 60 秒内生效，通知申请人。申请私有地址段时 `private` 为真，界面应提示风险。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（已处理）。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EgressRuleApproval"
+      responses:
+        "200":
+          description: 处理后的申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EgressRuleRequest"
+              example:
+                id: egq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                domain: api.partner.test
+                cidr: ""
+                ports: [443]
+                reason: 对接合作方接口
+                status: pending
+                private: false
+                decision_reason: ""
+                created_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /egress-rule-requests/{egress_request}:reject:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: egress_request
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: rejectEgressRuleRequest
+      tags: [egress]
+      summary: 拒绝出站放行申请
+      description: |
+        租户管理员，必须填写原因；通知申请人。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（已处理）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EgressRuleRejection"
+      responses:
+        "200":
+          description: 处理后的申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EgressRuleRequest"
+              example:
+                id: egq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                domain: api.partner.test
+                cidr: ""
+                ports: [443]
+                reason: 对接合作方接口
+                status: pending
+                private: false
+                decision_reason: ""
+                created_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
 components:
   securitySchemes:
     bearerAuth:
@@ -5287,6 +5470,107 @@ components:
           type: string
           format: date-time
 
+    EgressRuleRequestInput:
+      type: object
+      required: [project_id, reason]
+      properties:
+        project_id:
+          type: string
+        domain:
+          type: string
+          maxLength: 253
+        cidr:
+          type: string
+          maxLength: 64
+        ports:
+          type: array
+          maxItems: 32
+          items:
+            type: integer
+            format: int32
+        expires_at:
+          type: string
+          format: date-time
+          description: 临时放行的到期时间；缺省为永久
+        reason:
+          type: string
+          maxLength: 1000
+    EgressRuleApproval:
+      type: object
+      description: 均为可选：提供 domain 或 cidr 时替换申请的范围；to_tenant 为真时创建租户级规则
+      properties:
+        domain:
+          type: string
+        cidr:
+          type: string
+        ports:
+          type: array
+          items:
+            type: integer
+            format: int32
+        expires_at:
+          type: string
+          format: date-time
+        to_tenant:
+          type: boolean
+    EgressRuleRejection:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          maxLength: 1000
+    EgressRuleRequest:
+      type: object
+      required: [id, project_id, requested_by, domain, cidr, ports, reason, status, private, decision_reason, created_at]
+      properties:
+        id:
+          type: string
+        project_id:
+          type: string
+        requested_by:
+          type: string
+        domain:
+          type: string
+        cidr:
+          type: string
+        ports:
+          type: array
+          items:
+            type: integer
+            format: int32
+        expires_at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, rejected]
+        private:
+          type: boolean
+          description: 申请的是私有地址段（审批时高亮风险）
+        decided_by:
+          type: string
+        decided_at:
+          type: string
+          format: date-time
+        decision_reason:
+          type: string
+        rule_id:
+          type: string
+          description: 批准后创建的规则
+        created_at:
+          type: string
+          format: date-time
+    EgressRuleRequestList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EgressRuleRequest"
     EgressRuleInput:
       type: object
       required: [action]

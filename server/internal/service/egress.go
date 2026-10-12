@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -34,17 +35,18 @@ type NodeSender interface {
 
 // EgressService 维护出站规则与内置预设，并把各节点的出站策略下发给 Node Agent（需求文档 §8.6.7；M1b N2 / N3）。
 type EgressService struct {
-	store  Store
-	audit  *audit.Recorder
-	clock  clock.Clock
-	queue  *lifecycle.Queue
-	nodes  NodeSender
-	logger *slog.Logger
+	store    Store
+	audit    *audit.Recorder
+	clock    clock.Clock
+	queue    *lifecycle.Queue
+	nodes    NodeSender
+	notifier *notify.Notifier
+	logger   *slog.Logger
 }
 
-// NewEgressService 创建 EgressService。nodes 为 nil 时只维护规则、不下发。
-func NewEgressService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue, nodes NodeSender, logger *slog.Logger) *EgressService {
-	return &EgressService{store: s, audit: rec, clock: c, queue: q, nodes: nodes, logger: logger}
+// NewEgressService 创建 EgressService。nodes 为 nil 时只维护规则、不下发；notifier 为 nil 时不发通知。
+func NewEgressService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue, nodes NodeSender, n *notify.Notifier, logger *slog.Logger) *EgressService {
+	return &EgressService{store: s, audit: rec, clock: c, queue: q, nodes: nodes, notifier: n, logger: logger}
 }
 
 // EgressRuleInput 是新增规则的参数；ProjectID 为空表示租户级规则。
@@ -101,6 +103,9 @@ func (s *EgressService) CreateRule(ctx context.Context, in EgressRuleInput) (sql
 		}
 		out, err = insertEgressRule(ctx, q, sc.TenantID, in.ProjectID, rule, in.Description, "manual", p.UserID)
 		if err != nil {
+			return err
+		}
+		if err := s.scheduleExpiry(ctx, tx, out); err != nil {
 			return err
 		}
 		if err := s.changed(ctx, tx); err != nil {
@@ -330,6 +335,14 @@ func (s *EgressService) SetPreset(ctx context.Context, key string, enabled bool)
 		return nil, fmt.Errorf("set egress preset %s: %w", key, err)
 	}
 	return s.ListPresets(ctx)
+}
+
+// scheduleExpiry 为临时规则安排到期前 1 天的提醒。
+func (s *EgressService) scheduleExpiry(ctx context.Context, tx pgx.Tx, r sqlc.EgressRule) error {
+	if s.queue == nil || !r.ExpiresAt.Valid {
+		return nil
+	}
+	return s.queue.ScheduleEgressExpiryNotice(ctx, tx, r.TenantID, r.ID, r.ExpiresAt.Time, s.clock.Now())
 }
 
 // changed 在事务中安排一次出站策略下发（规则变更 60 秒内生效；没有队列时由周期任务补发）。

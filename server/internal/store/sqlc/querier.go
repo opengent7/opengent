@@ -33,6 +33,7 @@ type Querier interface {
 	CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateBrandAsset(ctx context.Context, arg CreateBrandAssetParams) (CreateBrandAssetRow, error)
+	CreateEgressRequest(ctx context.Context, arg CreateEgressRequestParams) (EgressRuleRequest, error)
 	CreateEgressRule(ctx context.Context, arg CreateEgressRuleParams) (EgressRule, error)
 	// Gateway 一次性票据（M1a 任务 C3）。
 	CreateGatewayTicket(ctx context.Context, arg CreateGatewayTicketParams) error
@@ -52,6 +53,7 @@ type Querier interface {
 	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DecideEgressRequest(ctx context.Context, arg DecideEgressRequestParams) (EgressRuleRequest, error)
 	DeleteEgressRule(ctx context.Context, arg DeleteEgressRuleParams) (int64, error)
 	// 签发新票据时顺带清理本租户一小时前过期的票据。
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
@@ -76,6 +78,7 @@ type Querier interface {
 	GetDefaultInstanceClass(ctx context.Context, tenantID string) (InstanceClass, error)
 	GetDefaultPlan(ctx context.Context) (Plan, error)
 	GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error)
+	GetEgressRequest(ctx context.Context, arg GetEgressRequestParams) (EgressRuleRequest, error)
 	GetEgressRule(ctx context.Context, arg GetEgressRuleParams) (EgressRule, error)
 	GetInstance(ctx context.Context, arg GetInstanceParams) (AgentInstance, error)
 	// 包含已清除的实例：查询操作进度时，清除完成后仍能看到结果。
@@ -129,6 +132,8 @@ type Querier interface {
 	InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error)
 	// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
+	// 租户内有效的租户管理员（审批通知的接收人）。
+	ListActiveTenantAdmins(ctx context.Context, tenantID string) ([]ListActiveTenantAdminsRow, error)
 	ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, error)
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
 	// 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
@@ -136,6 +141,8 @@ type Querier interface {
 	// 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 	ListEgressNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListEgressNodesRow, error)
 	ListEgressPresetSettings(ctx context.Context, tenantID string) ([]EgressPresetSetting, error)
+	// 申请列表：project_id / status 为空表示不过滤。
+	ListEgressRequests(ctx context.Context, arg ListEgressRequestsParams) ([]EgressRuleRequest, error)
 	// 租户的出站规则。project_id 为空时只列租户级；include_projects 为真时同时列出全部项目级规则。
 	ListEgressRules(ctx context.Context, arg ListEgressRulesParams) ([]EgressRule, error)
 	// 若干项目适用的规则（租户级 + 这些项目的项目级），生成节点策略时使用。
@@ -195,6 +202,7 @@ type Querier interface {
 	// （需求文档 §6.8.7）。机器列表与调度器（M1a 任务 B5）都使用本查询。
 	ListTargetsForProjects(ctx context.Context, arg ListTargetsForProjectsParams) ([]ExecutionTarget, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
+	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
 	// 删除目标时锁定目标行，和 target_nodes 的外键检查串行化，避免并发注册后被级联删除。

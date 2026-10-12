@@ -11,6 +11,58 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createEgressRequest = `-- name: CreateEgressRequest :one
+INSERT INTO egress_rule_requests (id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason, status, decided_by, decided_at, decision_reason, rule_id, created_at, updated_at
+`
+
+type CreateEgressRequestParams struct {
+	ID          string
+	TenantID    string
+	ProjectID   string
+	RequestedBy string
+	Domain      string
+	Cidr        string
+	Ports       []int32
+	ExpiresAt   pgtype.Timestamptz
+	Reason      string
+}
+
+func (q *Queries) CreateEgressRequest(ctx context.Context, arg CreateEgressRequestParams) (EgressRuleRequest, error) {
+	row := q.db.QueryRow(ctx, createEgressRequest,
+		arg.ID,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.RequestedBy,
+		arg.Domain,
+		arg.Cidr,
+		arg.Ports,
+		arg.ExpiresAt,
+		arg.Reason,
+	)
+	var i EgressRuleRequest
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.RequestedBy,
+		&i.Domain,
+		&i.Cidr,
+		&i.Ports,
+		&i.ExpiresAt,
+		&i.Reason,
+		&i.Status,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.DecisionReason,
+		&i.RuleID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createEgressRule = `-- name: CreateEgressRule :one
 INSERT INTO egress_rules (id, tenant_id, project_id, domain, cidr, ports, action, expires_at, description, source, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
@@ -64,6 +116,55 @@ func (q *Queries) CreateEgressRule(ctx context.Context, arg CreateEgressRulePara
 	return i, err
 }
 
+const decideEgressRequest = `-- name: DecideEgressRequest :one
+UPDATE egress_rule_requests
+SET status = $3, decided_by = $4, decided_at = $5, decision_reason = $6, rule_id = $7, updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND status = 'pending'
+RETURNING id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason, status, decided_by, decided_at, decision_reason, rule_id, created_at, updated_at
+`
+
+type DecideEgressRequestParams struct {
+	TenantID       string
+	ID             string
+	Status         string
+	DecidedBy      pgtype.Text
+	DecidedAt      pgtype.Timestamptz
+	DecisionReason string
+	RuleID         pgtype.Text
+}
+
+func (q *Queries) DecideEgressRequest(ctx context.Context, arg DecideEgressRequestParams) (EgressRuleRequest, error) {
+	row := q.db.QueryRow(ctx, decideEgressRequest,
+		arg.TenantID,
+		arg.ID,
+		arg.Status,
+		arg.DecidedBy,
+		arg.DecidedAt,
+		arg.DecisionReason,
+		arg.RuleID,
+	)
+	var i EgressRuleRequest
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.RequestedBy,
+		&i.Domain,
+		&i.Cidr,
+		&i.Ports,
+		&i.ExpiresAt,
+		&i.Reason,
+		&i.Status,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.DecisionReason,
+		&i.RuleID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const deleteEgressRule = `-- name: DeleteEgressRule :execrows
 DELETE FROM egress_rules WHERE tenant_id = $1 AND id = $2
 `
@@ -79,6 +180,39 @@ func (q *Queries) DeleteEgressRule(ctx context.Context, arg DeleteEgressRulePara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getEgressRequest = `-- name: GetEgressRequest :one
+SELECT id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason, status, decided_by, decided_at, decision_reason, rule_id, created_at, updated_at FROM egress_rule_requests WHERE tenant_id = $1 AND id = $2
+`
+
+type GetEgressRequestParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetEgressRequest(ctx context.Context, arg GetEgressRequestParams) (EgressRuleRequest, error) {
+	row := q.db.QueryRow(ctx, getEgressRequest, arg.TenantID, arg.ID)
+	var i EgressRuleRequest
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.RequestedBy,
+		&i.Domain,
+		&i.Cidr,
+		&i.Ports,
+		&i.ExpiresAt,
+		&i.Reason,
+		&i.Status,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.DecisionReason,
+		&i.RuleID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const getEgressRule = `-- name: GetEgressRule :one
@@ -109,6 +243,45 @@ func (q *Queries) GetEgressRule(ctx context.Context, arg GetEgressRuleParams) (E
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listActiveTenantAdmins = `-- name: ListActiveTenantAdmins :many
+SELECT u.id, u.email, u.name, coalesce(u.locale, '')::text AS locale
+FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active'
+`
+
+type ListActiveTenantAdminsRow struct {
+	ID     string
+	Email  string
+	Name   string
+	Locale string
+}
+
+// 租户内有效的租户管理员（审批通知的接收人）。
+func (q *Queries) ListActiveTenantAdmins(ctx context.Context, tenantID string) ([]ListActiveTenantAdminsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveTenantAdmins, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveTenantAdminsRow{}
+	for rows.Next() {
+		var i ListActiveTenantAdminsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.Name,
+			&i.Locale,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listEgressNodes = `-- name: ListEgressNodes :many
@@ -160,6 +333,59 @@ func (q *Queries) ListEgressPresetSettings(ctx context.Context, tenantID string)
 			&i.Preset,
 			&i.Enabled,
 			&i.UpdatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEgressRequests = `-- name: ListEgressRequests :many
+SELECT id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason, status, decided_by, decided_at, decision_reason, rule_id, created_at, updated_at FROM egress_rule_requests
+WHERE tenant_id = $1
+  AND ($2::text IS NULL OR project_id = $2)
+  AND ($3::text IS NULL OR status = $3)
+ORDER BY created_at DESC, id DESC
+LIMIT 500
+`
+
+type ListEgressRequestsParams struct {
+	TenantID  string
+	ProjectID pgtype.Text
+	Status    pgtype.Text
+}
+
+// 申请列表：project_id / status 为空表示不过滤。
+func (q *Queries) ListEgressRequests(ctx context.Context, arg ListEgressRequestsParams) ([]EgressRuleRequest, error) {
+	rows, err := q.db.Query(ctx, listEgressRequests, arg.TenantID, arg.ProjectID, arg.Status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EgressRuleRequest{}
+	for rows.Next() {
+		var i EgressRuleRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.RequestedBy,
+			&i.Domain,
+			&i.Cidr,
+			&i.Ports,
+			&i.ExpiresAt,
+			&i.Reason,
+			&i.Status,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.DecisionReason,
+			&i.RuleID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -327,6 +553,39 @@ func (q *Queries) ListNodeEgressInstances(ctx context.Context, arg ListNodeEgres
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockEgressRequest = `-- name: LockEgressRequest :one
+SELECT id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason, status, decided_by, decided_at, decision_reason, rule_id, created_at, updated_at FROM egress_rule_requests WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockEgressRequestParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error) {
+	row := q.db.QueryRow(ctx, lockEgressRequest, arg.TenantID, arg.ID)
+	var i EgressRuleRequest
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.RequestedBy,
+		&i.Domain,
+		&i.Cidr,
+		&i.Ports,
+		&i.ExpiresAt,
+		&i.Reason,
+		&i.Status,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.DecisionReason,
+		&i.RuleID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const setEgressPresetSetting = `-- name: SetEgressPresetSetting :exec

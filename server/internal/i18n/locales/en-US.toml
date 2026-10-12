@@ -70,6 +70,46 @@ other = "You have joined {{.TenantName}}"
 [notification.joined.body]
 other = "{{.InviterName}} added you to this tenant as {{.Role}}."
 
+[notification.egress_request_created.title]
+other = "Egress request: {{.Target}}"
+[notification.egress_request_created.body]
+other = "{{.Requester}} requested access to {{.Target}} (ports {{.Ports}}) for project {{.Project}}. Reason: {{.Reason}}{{if .Private}} (note: a private address range){{end}}"
+[mail.egress_request_created.subject]
+other = "Egress request awaiting approval: {{.Target}}"
+[mail.egress_request_created.body]
+other = """Hello,
+
+{{.Requester}} requested access to {{.Target}} (ports {{.Ports}}) for project {{.Project}}.
+Reason: {{.Reason}}
+{{if .Private}}
+Note: this is a private address range; once approved, instances can reach these internal addresses.
+{{end}}
+Review it in the admin console:
+{{.URL}}
+"""
+[notification.egress_request_decided.title]
+other = "Egress request {{if .Approved}}approved{{else}}rejected{{end}}: {{.Target}}"
+[notification.egress_request_decided.body]
+other = "The request for project {{.Project}} was {{if .Approved}}approved; the rule takes effect within 60 seconds{{else}}rejected. Reason: {{.Reason}}{{end}}."
+[mail.egress_request_decided.subject]
+other = "Egress request {{if .Approved}}approved{{else}}rejected{{end}}: {{.Target}}"
+[mail.egress_request_decided.body]
+other = """Hello,
+
+Your egress request for project {{.Project}} ({{.Target}}) was {{if .Approved}}approved; the rule takes effect within 60 seconds{{else}}rejected. Reason: {{.Reason}}{{end}}.
+"""
+[notification.egress_rule_expiring.title]
+other = "Egress rule expiring: {{.Target}}"
+[notification.egress_rule_expiring.body]
+other = "The temporary rule allowing {{.Target}} expires at {{.ExpiresAt}} and then stops applying."
+[mail.egress_rule_expiring.subject]
+other = "Egress rule expiring: {{.Target}}"
+[mail.egress_rule_expiring.body]
+other = """Hello,
+
+The temporary egress rule allowing {{.Target}} expires at {{.ExpiresAt}} and then stops applying. Request it again if you still need it.
+"""
+
 [role.tenant_admin]
 other = "tenant admin"
 [role.member]

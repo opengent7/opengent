@@ -44,3 +44,35 @@ UPDATE target_nodes SET egress_policy_hash = $3 WHERE tenant_id = $1 AND id = $2
 
 -- name: ListModelProviderBaseURLs :many
 SELECT base_url FROM model_providers WHERE tenant_id = $1;
+
+-- name: CreateEgressRequest :one
+INSERT INTO egress_rule_requests (id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING *;
+
+-- name: GetEgressRequest :one
+SELECT * FROM egress_rule_requests WHERE tenant_id = $1 AND id = $2;
+
+-- name: LockEgressRequest :one
+SELECT * FROM egress_rule_requests WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: ListEgressRequests :many
+-- 申请列表：project_id / status 为空表示不过滤。
+SELECT * FROM egress_rule_requests
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'))
+ORDER BY created_at DESC, id DESC
+LIMIT 500;
+
+-- name: DecideEgressRequest :one
+UPDATE egress_rule_requests
+SET status = $3, decided_by = $4, decided_at = $5, decision_reason = $6, rule_id = $7, updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND status = 'pending'
+RETURNING *;
+
+-- name: ListActiveTenantAdmins :many
+-- 租户内有效的租户管理员（审批通知的接收人）。
+SELECT u.id, u.email, u.name, coalesce(u.locale, '')::text AS locale
+FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active';

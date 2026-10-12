@@ -70,6 +70,46 @@ other = "你已加入 {{.TenantName}}"
 [notification.joined.body]
 other = "{{.InviterName}} 已把你以「{{.Role}}」身份加入该租户。"
 
+[notification.egress_request_created.title]
+other = "出站放行申请：{{.Target}}"
+[notification.egress_request_created.body]
+other = "{{.Requester}} 为项目「{{.Project}}」申请放行 {{.Target}}（端口 {{.Ports}}）。理由：{{.Reason}}{{if .Private}}（注意：私有地址段）{{end}}"
+[mail.egress_request_created.subject]
+other = "出站放行申请待审批：{{.Target}}"
+[mail.egress_request_created.body]
+other = """你好，
+
+{{.Requester}} 为项目「{{.Project}}」申请放行 {{.Target}}（端口 {{.Ports}}）。
+理由：{{.Reason}}
+{{if .Private}}
+注意：申请的是私有地址段，批准后实例可以访问内网中的这些地址。
+{{end}}
+请在管理控制台审批：
+{{.URL}}
+"""
+[notification.egress_request_decided.title]
+other = "出站放行申请{{if .Approved}}已批准{{else}}被拒绝{{end}}：{{.Target}}"
+[notification.egress_request_decided.body]
+other = "项目「{{.Project}}」的申请{{if .Approved}}已批准，规则将在 60 秒内生效{{else}}被拒绝，原因：{{.Reason}}{{end}}。"
+[mail.egress_request_decided.subject]
+other = "出站放行申请{{if .Approved}}已批准{{else}}被拒绝{{end}}：{{.Target}}"
+[mail.egress_request_decided.body]
+other = """你好，
+
+你为项目「{{.Project}}」提交的出站放行申请（{{.Target}}）{{if .Approved}}已批准，规则将在 60 秒内生效{{else}}被拒绝，原因：{{.Reason}}{{end}}。
+"""
+[notification.egress_rule_expiring.title]
+other = "出站规则即将到期：{{.Target}}"
+[notification.egress_rule_expiring.body]
+other = "放行 {{.Target}} 的临时规则将在 {{.ExpiresAt}} 到期，到期后自动失效。"
+[mail.egress_rule_expiring.subject]
+other = "出站规则即将到期：{{.Target}}"
+[mail.egress_rule_expiring.body]
+other = """你好，
+
+放行 {{.Target}} 的临时出站规则将在 {{.ExpiresAt}} 到期，到期后自动失效。如需继续使用，请重新申请。
+"""
+
 [role.tenant_admin]
 other = "租户管理员"
 [role.member]
