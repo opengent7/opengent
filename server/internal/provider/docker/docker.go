@@ -567,6 +567,40 @@ func (p *Provider) removeInstanceNetwork(ctx context.Context, instanceID string)
 	return nil
 }
 
+// VolumeUsage 是一个实例全部持久卷占用的字节数。
+type VolumeUsage struct {
+	InstanceID, TenantID string
+	Bytes                int64
+}
+
+// VolumeUsage 统计本节点上各实例的卷用量（docker system df，按卷标签归属实例；用量计量 G7）。
+// 统计会遍历卷中的文件，开销较大，调用方应低频调用。
+func (p *Provider) VolumeUsage(ctx context.Context) ([]VolumeUsage, error) {
+	res, err := p.cli.DiskUsage(ctx, client.DiskUsageOptions{Volumes: true, Verbose: true})
+	if err != nil {
+		return nil, fmt.Errorf("docker disk usage: %w", err)
+	}
+	byInstance := map[string]*VolumeUsage{}
+	for _, v := range res.Volumes.Items {
+		id, tenant := v.Labels[LabelInstance], v.Labels[LabelTenant]
+		if v.Labels[LabelManaged] != "true" || id == "" || tenant == "" || v.UsageData == nil || v.UsageData.Size < 0 {
+			continue
+		}
+		u := byInstance[id]
+		if u == nil {
+			u = &VolumeUsage{InstanceID: id, TenantID: tenant}
+			byInstance[id] = u
+		}
+		u.Bytes += v.UsageData.Size
+	}
+	out := make([]VolumeUsage, 0, len(byInstance))
+	for _, u := range byInstance {
+		out = append(out, *u)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].InstanceID < out[j].InstanceID })
+	return out, nil
+}
+
 // Status 返回实例的实际状态。
 func (p *Provider) Status(ctx context.Context, instanceID string) (Status, error) {
 	insp, err := p.cli.ContainerInspect(ctx, containerName(instanceID), client.ContainerInspectOptions{})

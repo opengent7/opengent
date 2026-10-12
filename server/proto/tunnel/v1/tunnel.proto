@@ -105,7 +105,21 @@ message AgentMessage {
     OperationResult result = 4;
     ReconcileReport reconcile = 5;
     EgressBlocks egress_blocks = 6;
+    VolumeUsage volume_usage = 7;
   }
+}
+
+// VolumeUsage 是节点上各实例的卷用量采样（用量计量 storage_gib_hours，需求文档 §6.9；M1b G7），约每 30 分钟一次。
+message VolumeUsage {
+  int64 at_unix = 1;
+  repeated InstanceVolumeUsage instances = 2;
+}
+
+message InstanceVolumeUsage {
+  string instance_id = 1;
+  string tenant_id = 2;
+  // 实例全部持久卷（家目录与工作区）占用的字节数。
+  int64 bytes = 3;
 }
 
 // EgressBlocks 是出站代理的拦截记录（需求文档 §8.6.7"可观测"；M1b N5）。节点合并相同的记录后批量上报，只含目标，不含内容。

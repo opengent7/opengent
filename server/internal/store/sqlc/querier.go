@@ -65,6 +65,8 @@ type Querier interface {
 	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
 	DeleteTargetAssignments(ctx context.Context, arg DeleteTargetAssignmentsParams) error
 	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
+	// 第一次汇总从最早的原始事件开始。
+	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
 	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
@@ -124,10 +126,14 @@ type Querier interface {
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
 	GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error)
 	GetTenantSecurityPolicy(ctx context.Context, id string) ([]byte, error)
+	GetUsageRollupState(ctx context.Context) (pgtype.Timestamptz, error)
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
+	// 用量计量（M1b G7，需求文档 §6.9）。
+	// 卷用量采样：实例必须在上报的节点上（节点不能伪造其他节点或租户的用量）。
+	InsertStorageSample(ctx context.Context, arg InsertStorageSampleParams) (int64, error)
 	// 续传位置是否仍在保留期内。
 	InstanceEventExists(ctx context.Context, arg InstanceEventExistsParams) (bool, error)
 	// 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
@@ -161,6 +167,8 @@ type Querier interface {
 	ListInstanceClassesForProject(ctx context.Context, arg ListInstanceClassesForProjectParams) ([]InstanceClass, error)
 	// 续传：租户内 seq 之后的事件（可见范围由调用方按项目与所有者过滤）。
 	ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error)
+	// 实例的小时汇总（报表接口为 P1；目前供对账与测试使用）。
+	ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error)
 	// 实例列表，按 (created_at, id) 游标分页。owner_id 为空表示不按所有者过滤；admin_user_id 非空时
 	// 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
 	ListInstancesPage(ctx context.Context, arg ListInstancesPageParams) ([]AgentInstance, error)
@@ -229,6 +237,10 @@ type Querier interface {
 	PruneEgressBlocks(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
 	// 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
 	PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
+	// 删除超过保留期（30 天）的原始事件；仍在运行的区间保留（平台作用域的系统维护）。
+	PruneUsageEvents(ctx context.Context, endedAt pgtype.Timestamptz) (int64, error)
+	// 删除超过保留期（13 个月）的小时汇总。
+	PruneUsageRecords(ctx context.Context, periodStart pgtype.Timestamptz) (int64, error)
 	// 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
 	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
@@ -266,6 +278,7 @@ type Querier interface {
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
 	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
+	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
@@ -293,6 +306,12 @@ type Querier interface {
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 	UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantSSOProviderParams) (TenantSsoProvider, error)
+	// 同一实例、指标、小时重新汇总时覆盖（汇总可以重复执行）。
+	UpsertUsageRecord(ctx context.Context, arg UpsertUsageRecordParams) error
+	// 某个时间段（一小时）内每个实例的各项用量（平台作用域的系统汇总，跨租户）。运行区间按与时间段的重叠部分计算，
+	// 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
+	// 卷用量：时间段内采样的平均字节数 × 时长（小时）。
+	UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

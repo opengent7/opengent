@@ -1,0 +1,97 @@
+-- 用量计量（M1b G7，需求文档 §6.9）。
+
+-- name: InsertStorageSample :execrows
+-- 卷用量采样：实例必须在上报的节点上（节点不能伪造其他节点或租户的用量）。
+INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, instance_class, sandbox_level,
+                          kind, started_at, value)
+SELECT i.tenant_id, i.project_id, i.owner_id, i.id, coalesce(i.target_id, ''), i.instance_class, i.sandbox_level,
+       'storage', sqlc.arg('at'), sqlc.arg('bytes')::float8
+FROM agent_instances i
+WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id') AND i.node_id = sqlc.arg('node_id')
+  AND i.state <> 'purged';
+
+-- name: UsageForPeriod :many
+-- 某个时间段（一小时）内每个实例的各项用量（平台作用域的系统汇总，跨租户）。运行区间按与时间段的重叠部分计算，
+-- 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
+WITH running AS (
+    SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
+           cpu_millis, memory_bytes,
+           extract(epoch FROM least(coalesce(ended_at, 'infinity'::timestamptz), sqlc.arg('period_end')::timestamptz)
+                              - greatest(started_at, sqlc.arg('period_start')::timestamptz))::float8 AS secs
+    FROM usage_events
+    WHERE kind = 'running' AND started_at < sqlc.arg('period_end')::timestamptz
+      AND (ended_at IS NULL OR ended_at > sqlc.arg('period_start')::timestamptz)
+), metrics AS (
+    SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
+           'instance_running_seconds' AS metric, secs AS value FROM running
+    UNION ALL
+    SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
+           'vcpu_seconds', secs * cpu_millis / 1000.0 FROM running
+    UNION ALL
+    SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
+           'memory_gib_seconds', secs * memory_bytes / 1073741824.0 FROM running
+    UNION ALL
+    SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
+           'wake_count', 1 FROM usage_events
+    WHERE kind = 'wake' AND started_at >= sqlc.arg('period_start')::timestamptz AND started_at < sqlc.arg('period_end')::timestamptz
+)
+SELECT tenant_id, instance_id,
+       (array_agg(project_id ORDER BY started_at DESC))[1]::text AS project_id,
+       (array_agg(user_id ORDER BY started_at DESC))[1]::text AS user_id,
+       (array_agg(target_id ORDER BY started_at DESC))[1]::text AS target_id,
+       (array_agg(instance_class ORDER BY started_at DESC))[1]::text AS instance_class,
+       (array_agg(sandbox_level ORDER BY started_at DESC))[1]::text AS sandbox_level,
+       metric::text AS metric, sum(value)::float8 AS value
+FROM metrics
+GROUP BY tenant_id, instance_id, metric
+UNION ALL
+-- 卷用量：时间段内采样的平均字节数 × 时长（小时）。
+SELECT tenant_id, instance_id,
+       (array_agg(project_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(user_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(target_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(instance_class ORDER BY started_at DESC))[1]::text,
+       (array_agg(sandbox_level ORDER BY started_at DESC))[1]::text,
+       'storage_gib_hours'::text,
+       (avg(value) / 1073741824.0
+        * extract(epoch FROM sqlc.arg('period_end')::timestamptz - sqlc.arg('period_start')::timestamptz) / 3600.0)::float8
+FROM usage_events
+WHERE kind = 'storage' AND started_at >= sqlc.arg('period_start')::timestamptz AND started_at < sqlc.arg('period_end')::timestamptz
+GROUP BY tenant_id, instance_id;
+
+-- name: UpsertUsageRecord :exec
+-- 同一实例、指标、小时重新汇总时覆盖（汇总可以重复执行）。
+INSERT INTO usage_records (id, tenant_id, project_id, user_id, instance_id, target_id, target_scope, instance_class,
+                           sandbox_level, metric, value, period_start, period_end)
+VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('user_id'), sqlc.arg('instance_id'),
+        sqlc.arg('target_id'), sqlc.arg('target_scope'), sqlc.arg('instance_class'), sqlc.arg('sandbox_level'),
+        sqlc.arg('metric'), sqlc.arg('value'), sqlc.arg('period_start'), sqlc.arg('period_end'))
+ON CONFLICT (tenant_id, instance_id, metric, period_start) DO UPDATE SET
+    project_id = EXCLUDED.project_id, user_id = EXCLUDED.user_id, target_id = EXCLUDED.target_id,
+    target_scope = EXCLUDED.target_scope, instance_class = EXCLUDED.instance_class,
+    sandbox_level = EXCLUDED.sandbox_level, value = EXCLUDED.value, period_end = EXCLUDED.period_end, updated_at = now();
+
+-- name: GetUsageRollupState :one
+SELECT last_period FROM usage_rollup_state WHERE id = 1;
+
+-- name: SetUsageRollupState :exec
+INSERT INTO usage_rollup_state (id, last_period) VALUES (1, $1)
+ON CONFLICT (id) DO UPDATE SET last_period = EXCLUDED.last_period, updated_at = now();
+
+-- name: EarliestUsageEvent :one
+-- 第一次汇总从最早的原始事件开始。
+SELECT coalesce(min(started_at), sqlc.arg('fallback')::timestamptz)::timestamptz FROM usage_events;
+
+-- name: ListInstanceUsage :many
+-- 实例的小时汇总（报表接口为 P1；目前供对账与测试使用）。
+SELECT * FROM usage_records
+WHERE tenant_id = $1 AND instance_id = $2 AND period_start >= sqlc.arg('since')
+ORDER BY period_start, metric;
+
+-- name: PruneUsageEvents :execrows
+-- 删除超过保留期（30 天）的原始事件；仍在运行的区间保留（平台作用域的系统维护）。
+DELETE FROM usage_events WHERE coalesce(ended_at, started_at) < $1 AND NOT (kind = 'running' AND ended_at IS NULL);
+
+-- name: PruneUsageRecords :execrows
+-- 删除超过保留期（13 个月）的小时汇总。
+DELETE FROM usage_records WHERE period_start < $1;

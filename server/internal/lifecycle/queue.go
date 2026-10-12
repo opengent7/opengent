@@ -63,6 +63,22 @@ func (IdleSweepArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+// UsageRollupInterval 是用量小时汇总的执行间隔（每次汇总所有已结束的小时并重算最近两小时）。
+const UsageRollupInterval = 10 * time.Minute
+
+// UsageRollupArgs 是用量小时汇总的周期任务（M1b G7，由 River 的选主节点放入）。
+type UsageRollupArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (UsageRollupArgs) Kind() string { return "usage_rollup" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试，下一个周期会补算。
+func (UsageRollupArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
 // EgressSyncArgs 是把出站策略下发到节点的任务（规则变化时立即放入；另每 30 秒周期执行，覆盖规则到期与补发）。
 type EgressSyncArgs struct{}
 
@@ -173,6 +189,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &idleSweepWorker{c: c})
 	river.AddWorker(ws, &egressSyncWorker{c: c})
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
+	river.AddWorker(ws, &usageRollupWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -187,6 +204,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			river.PeriodicInterval(EgressSyncInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return EgressSyncArgs{}, nil },
 			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(UsageRollupInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return UsageRollupArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
 		)}
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), cfg)
@@ -231,6 +252,22 @@ func (w *idleSweepWorker) Work(ctx context.Context, _ *river.Job[IdleSweepArgs])
 }
 
 func (w *idleSweepWorker) Timeout(*river.Job[IdleSweepArgs]) time.Duration { return 5 * time.Minute }
+
+type usageRollupWorker struct {
+	river.WorkerDefaults[UsageRollupArgs]
+	c *Controller
+}
+
+func (w *usageRollupWorker) Work(ctx context.Context, _ *river.Job[UsageRollupArgs]) error {
+	if w.c.usage == nil {
+		return nil
+	}
+	return w.c.usage.RollupUsage(ctx, timeNow())
+}
+
+func (w *usageRollupWorker) Timeout(*river.Job[UsageRollupArgs]) time.Duration {
+	return 10 * time.Minute
+}
 
 // NewInsertOnlyQueue 创建只写入任务、不执行任务的队列：供不运行控制器的进程（Gateway 访问唤醒）在事务中放入操作，
 // 由控制面的 worker 执行。

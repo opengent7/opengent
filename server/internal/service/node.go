@@ -135,6 +135,35 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 		return s.reconcile(ctx, nodeID, m.Reconcile)
 	case *tunnelv1.AgentMessage_EgressBlocks:
 		return s.egressBlocks(ctx, nodeID, m.EgressBlocks)
+	case *tunnelv1.AgentMessage_VolumeUsage:
+		return s.volumeUsage(ctx, nodeID, m.VolumeUsage)
+	}
+	return nil
+}
+
+// maxUsagePerReport 是一次卷用量上报最多保存的实例数。
+const maxUsagePerReport = 2000
+
+// volumeUsage 保存节点上报的卷用量采样（用量计量 G7）：只接受该节点上的实例；采样时间用控制面时钟（不信任节点时钟）。
+func (s *NodeService) volumeUsage(ctx context.Context, nodeID string, m *tunnelv1.VolumeUsage) error {
+	at := ts(s.clock.Now())
+	items := m.GetInstances()
+	if len(items) > maxUsagePerReport {
+		items = items[:maxUsagePerReport]
+	}
+	for _, u := range items {
+		if !ids.Valid(ids.Tenant, u.GetTenantId()) || !ids.Valid(ids.Instance, u.GetInstanceId()) || u.GetBytes() < 0 {
+			continue
+		}
+		err := s.store.WithScope(ctx, store.Scope{TenantID: u.GetTenantId()}, func(q *sqlc.Queries) error {
+			_, err := q.InsertStorageSample(ctx, sqlc.InsertStorageSampleParams{
+				TenantID: u.GetTenantId(), InstanceID: u.GetInstanceId(), NodeID: text(nodeID), At: at, Bytes: float64(u.GetBytes()),
+			})
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("store volume usage: %w", err)
+		}
 	}
 	return nil
 }

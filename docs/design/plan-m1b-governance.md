@@ -28,6 +28,7 @@
 | L2 | 已完成 | 见 git log | Gateway 按请求与 WebSocket 连接更新 `last_active_at`（30 秒节流）；Runtime Agent `GET /v1/activity`：经 og-init 签发只读会话读取 T3 `/api/orchestration/shell`（进行中的回合、待处理确认），扫描 `/proc` 统计终端前台进程，读取失败按活跃处理（D-030） |
 | L3 | 已完成 | 见 git log | River 周期任务（选主节点，默认每分钟）按生效存活时间筛选空闲实例，查询 Runtime Agent 活跃度（回合、终端、待处理确认按策略、未知按活跃）后发起系统休眠并审计；修改策略从修改时刻重新计时；`:effective` 返回 `hibernate_at`；集成测试用注入时间推进 |
 | L4 | 已完成 | 见 git log | 所有者经 Gateway 访问或 `:connect` 休眠的实例时发起唤醒（鉴权之后、行锁内，并发只唤醒一次），返回 `503 INSTANCE_WAKING`；唤醒被拒绝或失败返回新错误码 `INSTANCE_WAKE_FAILED`（含原因）；Gateway 使用只写入的队列，控制面执行 |
+| G7 | 已完成 | 见 git log | 触发器记录运行区间（进入 / 离开 running，带规格快照）与成功唤醒；Node Agent 每 30 分钟上报卷用量（新的隧道消息 `VolumeUsage`，只接受本节点实例）；River 周期任务按小时幂等汇总到 `usage_records`（运行秒数、vCPU 秒、内存 GiB 秒、存储 GiB 小时、唤醒次数），重算最近 2 小时；原始 30 天、汇总 13 个月；集成测试对账与跨小时拆分（`spec-usage-metering.md`） |
 
 ## 一、目标与完成标准
 

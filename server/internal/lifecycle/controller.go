@@ -103,6 +103,12 @@ type Controller struct {
 	configByOp map[string]*configEntry
 	idle       IdleSweeper
 	egress     EgressSyncer
+	usage      UsageRoller
+}
+
+// UsageRoller 把原始用量事件按小时汇总（G7，由 service 层实现）。
+type UsageRoller interface {
+	RollupUsage(ctx context.Context, now time.Time) error
 }
 
 // EgressSyncer 把出站策略下发到节点（N2 / N3，由 service 层实现）。
@@ -762,6 +768,9 @@ func (c *Controller) Activity(ctx context.Context, inst sqlc.AgentInstance) (run
 func (c *Controller) SendControl(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
 	return c.o.Nodes.Send(ctx, nodeID, msg)
 }
+
+// SetUsageRoller 设置用量小时汇总（应用组装时注入）。
+func (c *Controller) SetUsageRoller(r UsageRoller) { c.usage = r }
 
 // SetIdleSweeper 设置空闲休眠检查（应用组装时注入，避免 lifecycle 依赖 service）。
 func (c *Controller) SetIdleSweeper(s IdleSweeper) { c.idle = s }
