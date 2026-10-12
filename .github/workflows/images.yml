@@ -1,6 +1,7 @@
-# 平台组件镜像（server、gateway、node、egress）发布到阿里云镜像仓库，所有组件共用一个仓库，标签为 {组件}-{版本}：
-#   main 上的提交：{组件}-{短提交号} 与 {组件}-latest；标签 v*：{组件}-{标签}。
-# 版本号同时注入二进制（version.Version），Node Agent 默认拉取同版本的出站代理镜像 egress-{版本}。
+# 平台组件镜像（server、gateway、node、egress）发布到阿里云镜像仓库，每个组件一个仓库 {命名空间}/{组件}：
+#   main 上的提交：{短提交号} 与 latest；标签 v*：{标签}。
+# 版本号同时注入二进制（version.Version），Node Agent 默认拉取同版本的出站代理镜像 egress:{版本}。
+# 阿里云仓库不接受 BuildKit 的证明清单（application/vnd.oci.empty.v1+json），构建时关闭 provenance / SBOM。
 # 发布凭据只保存在仓库 Secrets：ALIYUN_REGISTRY_USERNAME、ALIYUN_REGISTRY_PASSWORD。
 name: images
 
@@ -18,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REPOSITORY: registry.cn-hangzhou.aliyuncs.com/opengent7/opengent
+  NAMESPACE: registry.cn-hangzhou.aliyuncs.com/opengent
 
 jobs:
   publish:
@@ -49,9 +50,10 @@ jobs:
           LATEST: ${{ steps.version.outputs.latest }}
         run: |
           for c in server gateway node egress; do
-            tags="-t ${REPOSITORY}:${c}-${VERSION}"
-            [ "$LATEST" = true ] && tags="$tags -t ${REPOSITORY}:${c}-latest"
+            tags="-t ${NAMESPACE}/${c}:${VERSION}"
+            [ "$LATEST" = true ] && tags="$tags -t ${NAMESPACE}/${c}:latest"
             # shellcheck disable=SC2086 # tags 是多个参数
             docker buildx build --platform linux/amd64,linux/arm64 -f deploy/docker/Dockerfile --target "$c" \
+              --provenance=false --sbom=false \
               --build-arg VERSION="$VERSION" --build-arg COMMIT="$GITHUB_SHA" $tags --push .
           done

@@ -41,7 +41,7 @@ OPENGENT_API_KEY=<token> bin/ogctl api PUT /me/password '{"current_password":"�
 make node-up ARGS='--enroll 127.0.0.1:8443 --hub 127.0.0.1:8444 --server-name localhost --ca-fingerprint <HEX> --token <TOKEN>'
 ```
 
-Node Agent 默认以出站代理模式运行（`.env` 中 `OPENGENT_NODE_EGRESS=proxy`）：`make node-up` 同时构建出站代理镜像 `opengent/egress:local`，Node Agent 在本机创建 `opengent-egress` 容器，实例只能访问内置预设与出站规则中的地址（`/egress-presets`、`/egress-rules`）。本地开发需要实例直接出站时设置 `OPENGENT_NODE_EGRESS=open` 与 `OPENGENT_NODE_DEV=1`。其他主机上的 Node Agent 默认拉取与自身同版本的 `registry.cn-hangzhou.aliyuncs.com/opengent7/opengent:egress-{版本}`（CI 工作流 `images` 在 main 与 `v*` 标签上发布 server、gateway、node、egress 四个镜像，需要仓库 Secrets `ALIYUN_REGISTRY_USERNAME` / `ALIYUN_REGISTRY_PASSWORD`）；内网环境用 `--egress-image` 指定可拉取的镜像。
+Node Agent 默认以出站代理模式运行（`.env` 中 `OPENGENT_NODE_EGRESS=proxy`）：`make node-up` 同时构建出站代理镜像 `opengent/egress:local`，Node Agent 在本机创建 `opengent-egress` 容器，实例只能访问内置预设与出站规则中的地址（`/egress-presets`、`/egress-rules`）。本地开发需要实例直接出站时设置 `OPENGENT_NODE_EGRESS=open` 与 `OPENGENT_NODE_DEV=1`。其他主机上的 Node Agent 默认拉取与自身同版本的 `registry.cn-hangzhou.aliyuncs.com/opengent/egress:{版本}`（CI 工作流 `images` 在 main 与 `v*` 标签上发布 `registry.cn-hangzhou.aliyuncs.com/opengent/{server,gateway,node,egress}` 四个镜像，需要仓库 Secrets `ALIYUN_REGISTRY_USERNAME` / `ALIYUN_REGISTRY_PASSWORD`）；内网环境用 `--egress-image` 指定可拉取的镜像。
 
 节点身份与证书保存在 `node` 数据卷中，之后 `make dev` / `docker compose --profile node up -d node` 直接复用。其他 Linux 主机用 `curl http://<平台>/install/node.sh | sudo bash -s -- …` 安装（`deploy/scripts/install-node.sh`，需要能访问注册服务与 Tunnel Hub 的地址，见 `.env` 中的 `OPENGENT_ENROLL_PUBLIC_ADDR` / `OPENGENT_HUB_PUBLIC_ADDR`）。
 
