@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	osexec "os/exec"
@@ -468,5 +469,45 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 		}
 		step("  ok: %s is unreachable", target)
 	}
+	return verifyHostUnreachable(exec, proxy)
+}
+
+// verifyHostUnreachable 检查宿主机侧的补充防线（nftables）：实例不能经网关地址主动连接宿主机上的端口。
+// 在宿主机网络中起一个临时监听，先确认宿主机自身能连上，再确认实例连不上。
+func verifyHostUnreachable(exec func(args ...string) (string, error), proxy string) error {
+	addr, err := netip.ParseAddr(proxy)
+	if err != nil || !addr.Is4() {
+		return fmt.Errorf("unexpected proxy address %q", proxy)
+	}
+	b := addr.As4()
+	b[3] = b[3] - 14 + 1 // 实例网络的网关（宿主机）是 .1，代理是 .14
+	gateway := netip.AddrFrom4(b).String()
+	port := "39" + randDigits(3)
+	const probe = "og-e2e-host-probe"
+	run := osexec.Command("docker", "run", "-d", "--rm", "--name", probe, "--network", "host", "busybox:1.36", //nolint:gosec // 测试工具，固定参数
+		"nc", "-lk", "-p", port, "-e", "echo", "host-probe")
+	if out, err := run.CombinedOutput(); err != nil {
+		return fmt.Errorf("start the host probe: %w: %s", err, truncate(string(out), 200))
+	}
+	defer func() { _ = osexec.Command("docker", "rm", "-f", probe).Run() }() //nolint:gosec // 同上
+	if err := wait("host probe listening", 30*time.Second, func() (bool, string) {
+		out, _ := osexec.Command("docker", "exec", probe, "sh", "-c", "echo | nc -w 2 127.0.0.1 "+port).CombinedOutput() //nolint:gosec // 同上
+		return strings.Contains(string(out), "host-probe"), truncate(string(out), 100)
+	}); err != nil {
+		return err
+	}
+	if out, _ := exec("sh", "-c", "echo | nc -w 3 "+gateway+" "+port); strings.Contains(out, "host-probe") {
+		return fmt.Errorf("the instance reached a host port through its gateway %s (host firewall missing)", gateway)
+	}
+	step("  ok: host ports are unreachable from the instance (gateway %s)", gateway)
 	return nil
+}
+
+func randDigits(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	for i := range b {
+		b[i] = '0' + b[i]%10
+	}
+	return string(b)
 }

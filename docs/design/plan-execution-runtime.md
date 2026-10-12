@@ -89,7 +89,7 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 | Docker 资源 | 说明 |
 | --- | --- |
 | 网络 `og-int-{tenant}` | 内部网络（`--internal`，无外网路由），开启 `icc=false`；实例只接入这个网络 |
-| 出站代理容器 `og-egress` | 每个节点一个，同时接入各租户内部网络与外网，固定内部地址（8.6.7） |
+| 出站代理容器 `opengent-egress` | 每个节点一个，同时接入各租户内部网络与外网，固定内部地址（8.6.7） |
 | resolv.conf | 每个实例挂载，`nameserver` 指向本租户内部网络中的出站代理地址 |
 | 卷 `og-{instanceId}-home`、`og-{instanceId}-workspace` | 持久卷，分别挂载 `/home/agent` 与 `/workspace`（两个卷而不是一个卷的子路径：卷子路径需要 Docker 26+，PRD 要求支持 Docker 24） |
 | 容器 `og-{instanceId}` | 带标签 `opengent.instance_id` 等，用于对账；不发布端口，Node Agent 经内部网络以 mTLS 访问 Runtime Agent 的转发端口；不对运行中的实例使用 `docker cp` |

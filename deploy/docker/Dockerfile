@@ -33,8 +33,9 @@ FROM gcr.io/distroless/static-debian12:nonroot AS gateway
 COPY --from=build /out/gateway /usr/local/bin/opengent-gateway
 ENTRYPOINT ["/usr/local/bin/opengent-gateway"]
 
-# Node Agent 需要访问宿主机的 Docker 套接字，以 root 运行（与 systemd 安装方式一致）。
-FROM gcr.io/distroless/static-debian12 AS node
+# Node Agent 需要访问宿主机的 Docker 套接字，以 root 运行（与 systemd 安装方式一致）；带 nft 用于宿主机侧的补充防线。
+FROM alpine:3.22 AS node
+RUN apk add --no-cache nftables
 COPY --from=build /out/node /usr/local/bin/opengent-node
 ENTRYPOINT ["/usr/local/bin/opengent-node"]
 

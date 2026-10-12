@@ -112,8 +112,9 @@ type EgressOptions struct {
 
 // 出站代理的资源命名。
 const (
-	egressContainer  = "og-egress"
-	egressOutNetwork = "og-egress-out"
+	// 名称不用 og- 前缀，避免与实例资源或宿主机上手工创建的同名容器混淆；只管理带 LabelEgress 标签的容器。
+	egressContainer  = "opengent-egress"
+	egressOutNetwork = "opengent-egress-out"
 	// instanceSubnetBits 是出站代理模式下实例网络的大小：网关 .1，实例从前半段（/29）分配，代理固定为 .14。
 	instanceSubnetBits = 28
 	egressHost         = 14
@@ -318,6 +319,11 @@ func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID strin
 	return netip.Addr{}, fmt.Errorf("create network %s: no free /%d in %s: %w", name, bits, p.opts.SubnetPool, lastErr)
 }
 
+// ProxyAddr 返回出站代理模式下与实例地址同一实例网络中的代理地址。
+func ProxyAddr(instance netip.Addr) netip.Addr {
+	return hostAddr(netip.PrefixFrom(instance.Unmap(), instanceSubnetBits).Masked(), egressHost)
+}
+
 // hostAddr 返回子网中主机号为 host 的地址。
 func hostAddr(subnet netip.Prefix, host byte) netip.Addr {
 	b := subnet.Masked().Addr().As4()
@@ -354,11 +360,14 @@ func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []ne
 	return addr, nil
 }
 
-// ensureEgressContainer 确保本节点的出站代理容器存在并运行：接入外网网络 og-egress-out，只读挂载策略目录，
+// ensureEgressContainer 确保本节点的出站代理容器存在并运行：接入外网网络 opengent-egress-out，只读挂载策略目录，
 // 非 root、只保留绑定低端口的能力、根文件系统只读。镜像变化时重建（之后按需重新接入各实例网络）。
 func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 	e := p.opts.Egress
 	insp, err := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
+	if err == nil && insp.Container.Config.Labels[LabelEgress] != "true" {
+		return fmt.Errorf("container %s exists but is not managed by OpenGent; remove or rename it", egressContainer)
+	}
 	switch {
 	case err == nil && insp.Container.Config.Image == e.Image:
 		if insp.Container.State != nil && insp.Container.State.Running {

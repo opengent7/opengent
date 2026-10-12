@@ -54,6 +54,8 @@ type NodeOptions struct {
 	EgressDir   string
 	// EgressVolume 非空时代理容器挂载该卷（Node Agent 运行在容器中、EgressDir 是同一个卷的挂载点）。
 	EgressVolume string
+	// HostFirewall 是宿主机侧的补充防线：nftables（出站代理模式下的默认值）或 off。
+	HostFirewall string
 	// Development 为真时才允许 open 模式。
 	Development bool
 }
@@ -62,6 +64,12 @@ type NodeOptions struct {
 const (
 	EgressProxy = "proxy"
 	EgressOpen  = "open"
+)
+
+// 宿主机防火墙模式。
+const (
+	HostFirewallNftables = "nftables"
+	HostFirewallOff      = "off"
 )
 
 // RunNode 运行 Node Agent：连接 Tunnel Hub 并保持连接，执行实例操作，直到 ctx 取消。
@@ -90,7 +98,24 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	defer func() { _ = prov.Close() }()
 	agent := nodeagent.New(prov, version.Version, logger.With("node_id", st.NodeID))
 	if dopts.Egress != nil {
-		agent.SetEgress(&nodeagent.EgressWriter{Dir: opts.EgressDir, Addr: prov})
+		writer := &nodeagent.EgressWriter{Dir: opts.EgressDir, Addr: prov}
+		switch opts.HostFirewall {
+		case "", HostFirewallNftables:
+			pool := opts.SubnetPool
+			if !pool.IsValid() {
+				pool = docker.DefaultEgressSubnetPool
+			}
+			writer.Firewall = &nodeagent.HostFirewall{Pool: pool}
+			// 启动时先装上默认拒绝（还没有实例与代理的放行对），失败时拒绝启动：缺少补充防线时不应静默运行。
+			if err := writer.Firewall.Apply(ctx, nil); err != nil {
+				return fmt.Errorf("%w (the node agent needs nft and CAP_NET_ADMIN in the host network namespace; use --host-firewall=off to skip)", err)
+			}
+		case HostFirewallOff:
+			logger.Warn("host firewall is off: only Docker's internal networks isolate instances")
+		default:
+			return fmt.Errorf("unknown host firewall mode %q", opts.HostFirewall)
+		}
+		agent.SetEgress(writer)
 	}
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,

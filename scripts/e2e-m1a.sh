@@ -18,8 +18,9 @@ compose() { docker compose -p "$PROJECT" -f deploy/compose/docker-compose.yml --
 egress_diagnostics() {
   echo "--- docker $(docker version --format '{{.Server.Version}}')"
   docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^og-' || true
-  docker logs --tail 40 og-egress 2>&1 || true
-  docker inspect og-egress --format '{{json .NetworkSettings.Networks}}' 2>&1 || true
+  docker logs --tail 40 opengent-egress 2>&1 || true
+  docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft opengent/node:local list table inet opengent 2>&1 || true
+  docker inspect opengent-egress --format '{{json .NetworkSettings.Networks}}' 2>&1 || true
   for c in $(docker ps -q --filter label=opengent.managed=true); do
     echo "--- instance $c: $(docker inspect "$c" --format '{{json .HostConfig.DNS}}')"
     docker exec "$c" sh -c 'p=${OPENGENT_EGRESS_PROXY#http://}; nslookup github.com "${p%:*}"' 2>&1 || true
@@ -39,9 +40,11 @@ cleanup() {
     if [ "${CI:-}" = true ] || [ "${E2E_CLEAN_INSTANCES:-}" = 1 ]; then
       docker ps -aq --filter label=opengent.managed=true | xargs -r docker rm -f >/dev/null 2>&1 || true
       docker volume ls -q | grep '^og-ins_' | xargs -r docker volume rm >/dev/null 2>&1 || true
-      docker rm -f og-egress >/dev/null 2>&1 || true
-      docker network ls --format '{{.Name}}' | grep -E '^og-(tnt_|ins_.*-net$|egress-out)' | xargs -r docker network rm >/dev/null 2>&1 || true
+      docker rm -f opengent-egress >/dev/null 2>&1 || true
+      docker network ls --format '{{.Name}}' | grep -E '^(og-(tnt_|ins_.*-net$)|opengent-egress-out$)' | xargs -r docker network rm >/dev/null 2>&1 || true
       docker volume rm "${PROJECT}-egress" >/dev/null 2>&1 || true
+      # Node Agent 安装的宿主机侧防火墙表。
+      docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft opengent/node:local delete table inet opengent >/dev/null 2>&1 || true
     fi
   fi
   rm -rf "$WORK"

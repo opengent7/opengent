@@ -41,6 +41,14 @@ done
 [ "$(uname -s)" = "Linux" ] || fail "only Linux hosts are supported"
 [ "$MODE" = "docker" ] || fail "unsupported mode '$MODE' (this release supports --mode docker)"
 command -v systemctl >/dev/null || fail "systemd is required"
+# 宿主机侧补充防线（nftables 表 inet opengent）需要 nft；缺少时尝试用系统包管理器安装。
+if ! command -v nft >/dev/null; then
+  if command -v apt-get >/dev/null; then apt-get install -y -q nftables >/dev/null
+  elif command -v dnf >/dev/null; then dnf install -y -q nftables >/dev/null
+  elif command -v yum >/dev/null; then yum install -y -q nftables >/dev/null
+  fi
+  command -v nft >/dev/null || fail "nft (nftables) is required for the host firewall; install the nftables package"
+fi
 command -v docker >/dev/null || fail "Docker Engine >= ${MIN_DOCKER_MAJOR} is required (https://docs.docker.com/engine/install/)"
 
 # 容器型 VPS（OpenVZ / LXC）无法可靠运行嵌套容器与沙箱运行时，应改用 SSH 模式（需求文档 §8.4.1）。

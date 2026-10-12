@@ -1,7 +1,7 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-12（M1b N2 / N3）
+> 最后核对：2026-10-12（M1b N2 / N3 / N5）
 > 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）。
@@ -9,8 +9,9 @@
 ## Docker 节点上的接入（D-031）
 
 - 每个实例一个内部网络 `og-{实例}-net`（没有外网路由，/28，网关 `.1`），网络里只有实例与出站代理（固定为 `.14`），实例之间互不可达；删除实例时删除其网络。实例的 DNS 指向代理（经 Docker 内置 DNS 转发，来源地址仍是实例），并有环境变量 `OPENGENT_EGRESS_PROXY=http://<代理>:3128`。
-- 每个节点一个代理容器 `og-egress`（Node Agent 按需创建，镜像 `--egress-image`），同时接入外网网络 `og-egress-out` 与各实例网络；以 `--proxy-ip auto` 运行。
+- 每个节点一个代理容器 `opengent-egress`（Node Agent 按需创建，镜像 `--egress-image`），同时接入外网网络 `opengent-egress-out` 与各实例网络；以 `--proxy-ip auto` 运行。
 - 平台隧道与 Node Agent 访问实例都不经过代理（宿主机可以直接访问内部网络中的容器）。
+- 宿主机侧补充防线（`--host-firewall=nftables`，默认）：Node Agent 维护 nftables 表 `inet opengent`。实例只能与自己网络中的代理通信（集合 `instance_proxy`，随策略文件更新），其余进出实例地址池的转发流量丢弃；实例不能主动连接宿主机上的任何端口，宿主机发起的连接（Node Agent 访问实例）不受影响。Node Agent 需要 `nft` 与 `CAP_NET_ADMIN`（Compose 中为 `cap_add: NET_ADMIN`），无法安装规则时拒绝启动；排查用 `nft list table inet opengent`（`counter` 显示丢弃数）。e2e 验证实例连不上宿主机上的临时监听。
 - 开放模式（`--egress=open`）只用于本地开发，需要 `OPENGENT_NODE_DEV=1`。
 
 ## 规则与下发（N3）
@@ -55,7 +56,7 @@
 
 ## 拦截记录（N5）
 
-被拦截的访问记录实例、目标域名或地址、端口与原因（`dns_not_allowed`、`no_target_host`、`domain_not_allowed`、`address_not_allowed`、`resolve_failed`），不记录内容。代理写入结构化日志（`egress blocked`）；Node Agent 跟随 `og-egress` 的日志，合并相同的记录（实例、目标、端口、原因）后每 10 秒经隧道上报；控制面只接受该节点上的实例的记录，保存 7 天。`GET /egress-blocks` 查询：租户管理员看本租户全部，其他成员看自己的实例，项目管理员另看所管理项目中的实例；可按实例、目标、时间筛选。来源未知（不属于任何实例）的访问只留在代理日志中。
+被拦截的访问记录实例、目标域名或地址、端口与原因（`dns_not_allowed`、`no_target_host`、`domain_not_allowed`、`address_not_allowed`、`resolve_failed`），不记录内容。代理写入结构化日志（`egress blocked`）；Node Agent 跟随 `opengent-egress` 的日志，合并相同的记录（实例、目标、端口、原因）后每 10 秒经隧道上报；控制面只接受该节点上的实例的记录，保存 7 天。`GET /egress-blocks` 查询：租户管理员看本租户全部，其他成员看自己的实例，项目管理员另看所管理项目中的实例；可按实例、目标、时间筛选。来源未知（不属于任何实例）的访问只留在代理日志中。
 
 ## 已知限制
 

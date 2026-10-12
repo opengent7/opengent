@@ -25,6 +25,8 @@ type AddrResolver interface {
 type EgressWriter struct {
 	Dir  string
 	Addr AddrResolver
+	// Firewall 非空时随策略文件一起更新宿主机 nftables 规则（实例与其代理地址）。
+	Firewall *HostFirewall
 }
 
 // policyFile 是策略文件的路径。
@@ -81,6 +83,15 @@ func (w *EgressWriter) Render(ctx context.Context, p *tunnelv1.EgressPolicy) (in
 	}
 	if err := os.Rename(tmp.Name(), w.policyFile()); err != nil {
 		return 0, err
+	}
+	if w.Firewall != nil {
+		pairs := make([]Pair, 0, len(file.Instances))
+		for _, c := range file.Instances {
+			pairs = append(pairs, Pair{Instance: c.IP, Proxy: docker.ProxyAddr(c.IP)})
+		}
+		if err := w.Firewall.Apply(ctx, pairs); err != nil {
+			return 0, err
+		}
 	}
 	return len(file.Instances), nil
 }
