@@ -39,7 +39,7 @@ func TestInstanceLifecycle(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = p.Delete(ctx, spec.InstanceID, false)
-		_, _ = p.cli.NetworkRemove(ctx, tenantNetwork(spec.TenantID), client.NetworkRemoveOptions{})
+		_, _ = p.cli.NetworkRemove(ctx, p.tenantNetwork(spec.TenantID), client.NetworkRemoveOptions{})
 	})
 
 	if err := p.Ensure(ctx, spec); err != nil {
