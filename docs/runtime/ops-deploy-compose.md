@@ -1,0 +1,90 @@
+# 单机 Compose 部署
+
+> 状态：有效
+> 最后核对：2026-10-12（提交 55b5ed8）
+> 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/
+
+单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
+
+## 前置条件
+
+- Docker ≥ 24（含 Compose v2）。Linux 主机，或 macOS 上的 OrbStack / Docker Desktop。
+- 同机 Docker 机器需要 cgroup v2；Node Agent 容器使用宿主机网络与 Docker 套接字，直接访问租户网络中的实例。
+- 端口：`8080`（Gateway）只在回环上发布（`OPENGENT_HTTP_BIND`）；`8443`（节点注册）、`8444`（Tunnel Hub）、`5000`（镜像仓库）、`8025`（Mailpit）、`5432`（PostgreSQL）都只在回环上发布。
+
+## 首次启动
+
+```bash
+cp deploy/compose/.env.example deploy/compose/.env
+# 填写 OPENGENT_AUTH__SIGNING_KEY 与 OPENGENT_SECRETS__MASTER_KEY（openssl rand -base64 32），修改数据库密码
+make dev               # 构建镜像并启动；国内网络可在 .env 中设置 GOPROXY=https://goproxy.cn,direct
+make admin-password    # 超级管理员 admin@opengent.local 的初始密码（文件 0600，在数据卷中）
+```
+
+首次启动时控制面执行数据库迁移，生成平台内部 CA（`tunnel.ca_generate`，保存在 `platform` 数据卷中，Gateway 只读共用），并把超级管理员的初始密码写入数据卷中的 0600 文件。首次登录后必须修改密码，之后才能调用其他接口。
+
+M1a 没有 Admin Web，管理操作用平台 API 或 `ogctl`：
+
+```bash
+(cd server && go build -o ../bin/ogctl ./cmd/ogctl)
+export OPENGENT_BASE_URL=http://localhost:8080
+echo '<密码>' | bin/ogctl login --email admin@opengent.local      # 打印 Access Token
+OPENGENT_API_KEY=<token> bin/ogctl api PUT /me/password '{"current_password":"…","new_password":"…"}'
+```
+
+## 接入同机 Docker 机器
+
+1. 租户管理员 `POST /targets` 新建 `docker` 类型的机器，`POST /targets/{id}/registration-tokens` 取得安装命令。
+2. 把安装命令中 `opengent-node register` 需要的参数传给 `make node-up`：
+
+```bash
+make node-up ARGS='--enroll 127.0.0.1:8443 --hub 127.0.0.1:8444 --server-name localhost --ca-fingerprint <HEX> --token <TOKEN>'
+```
+
+节点身份与证书保存在 `node` 数据卷中，之后 `make dev` / `docker compose --profile node up -d node` 直接复用。其他 Linux 主机用 `curl http://<平台>/install/node.sh | sudo bash -s -- …` 安装（`deploy/scripts/install-node.sh`，需要能访问注册服务与 Tunnel Hub 的地址，见 `.env` 中的 `OPENGENT_ENROLL_PUBLIC_ADDR` / `OPENGENT_HUB_PUBLIC_ADDR`）。
+
+## Runtime 镜像与模型供应商
+
+Runtime 版本必须是固定 digest 的镜像引用。本机构建并推送到 Compose 中的镜像仓库：
+
+```bash
+make runtime-image-push       # 输出 localhost:5000/opengent/runtime@sha256:…
+```
+
+超级管理员 `POST /runtimes`（`image` 用 `127.0.0.1:5000/opengent/runtime@sha256:…`，Node Agent 在宿主机网络中拉取），再 `:publish` 与 `:set-default`。租户管理员 `POST /model-providers` 配置 Anthropic 兼容（Claude Code）与 OpenAI Responses 兼容（Codex）的供应商，Key 只写不读；修改后需重启实例生效。
+
+## 使用实例
+
+成员 `POST /instances` 创建实例，`GET /instances/{id}` 等待 `running`，然后：
+
+1. `POST /instances/{id}:connect` 取得 `environment_url`（`http://{实例 ID}.env.localhost:8080`）与 `pairing_url`；
+2. `POST /instances/{id}/gateway-tickets` 取得 60 秒一次性票据；
+3. 浏览器打开 `{environment_url}/_og/session?og_ticket=<票据>&return_to=<pairing_url 的路径与片段，URL 编码>`：Gateway 建立 `og_gw` Cookie 并跳转到 T3 的配对页，T3 Web 完成配对后即可对话。
+
+浏览器把 `*.localhost` 解析到本机，不需要配置 DNS。
+
+## 端到端检查
+
+```bash
+make e2e-m1a      # 独立的 Compose 项目 opengent-e2e 与临时 .env，结束后清理（E2E_KEEP=1 保留）
+```
+
+脚本按 M1a 完成标准走完整流程并检查安全矩阵；Runtime 使用 `deploy/e2e/runtime-test.Dockerfile`（真实 og-init 与 runtime-agent，T3 为替身），不调用模型。
+
+## 对外部署注意事项
+
+- 在 Gateway 前放置 TLS 终止，`OPENGENT_PUBLIC_SCHEME=https`，`OPENGENT_ENV_PORT=0`；实例域名使用与平台不同的可注册域名并配置泛域名 DNS 与证书（PRD §7.7），`http` 只用于本机。
+- `OPENGENT_SECRETS__MASTER_KEY` 丢失后已保存的模型供应商 Key 与 SSO Client Secret 无法解密；与 `platform` 卷（CA 私钥）一起备份。
+- 数据卷：`pgdata`（数据库）、`platform`（CA、初始密码文件）、`registry`、`node`。`make down` 保留数据卷；`docker compose -p opengent … down -v` 删除全部数据。
+- 实例的出站网络在 M1a 为普通 bridge 网络，生产环境须改为内部网络 + 出站代理后才能运行（PRD §8.6.7）。
+
+## 排障
+
+| 现象 | 处理 |
+| --- | --- |
+| `make dev` 构建失败，`proxy.golang.org` 不可达 | `.env` 中设置 `GOPROXY` |
+| Gateway 反复重启 | 首次启动时 CA 尚未生成，等待控制面就绪；`docker compose logs gateway` |
+| 实例 `failed`，`NO_CAPACITY` | 节点未 Ready、已封锁，或剩余 CPU / 内存不足；`GET /targets/{id}/nodes` |
+| 实例 `failed`，`NODE_OPERATION_FAILED` | `status_message` 中是节点的错误（常见：镜像拉取失败，检查 Runtime 版本的镜像地址是否为 `127.0.0.1:5000/…`） |
+| 实例 `failed`，`RUNTIME_NOT_READY` | `docker logs og-<实例 ID>` 查看 og-init / Runtime Agent 日志 |
+| 浏览器访问实例返回 `UNAUTHENTICATED` | 票据 60 秒有效、只能用一次；重新签发 |

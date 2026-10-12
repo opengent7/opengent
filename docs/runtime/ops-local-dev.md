@@ -1,0 +1,56 @@
+# 本地开发环境
+
+> 状态：有效
+> 最后核对：2026-10-12（提交 55b5ed8）
+> 关联代码：Makefile、server/go.mod、deploy/compose/、server/test/、server/internal/config/config.go
+
+## 工具链
+
+- Go：版本以 `server/go.mod` 的 `toolchain` 为准（当前 go1.27.2，`GOTOOLCHAIN=auto` 自动下载）。sqlc、goose、oapi-codegen、golangci-lint、buf 都以 Go `tool` 指令固定版本，不需要单独安装。
+- Docker ≥ 24（含 Compose v2）：集成测试（testcontainers）、Compose 部署与端到端检查都需要。
+- 国内网络：`go env -w GOPROXY=https://goproxy.cn,direct`；构建镜像时在 `deploy/compose/.env` 中设置同名变量。
+
+## 常用命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `make gen` | oapi-codegen + sqlc + buf 生成代码（CI 检查生成后工作区无 diff） |
+| `make lint` | golangci-lint |
+| `make test` | 单元测试 |
+| `make test-int` | 集成测试（`-tags=integration`，testcontainers 启动 PostgreSQL、Mailpit、Dex、本地镜像仓库，部分用例使用本机 Docker） |
+| `make dev` / `make down` | 单机 Compose 部署，见 `ops-deploy-compose.md` |
+| `make deps` | 只启动 PostgreSQL 与 Mailpit，供 `go run` 控制面使用 |
+| `make e2e-m1a` | M1a 端到端流程 |
+| `make runtime-image` | 构建真实 Runtime 镜像（T3、Codex、Claude Code、og-init、runtime-agent） |
+
+## 用 go run 调试控制面与 Gateway
+
+```bash
+make deps
+export OPENGENT_MODE=development                       # 允许临时签名密钥、生成 CA，初始密码输出到日志
+export OPENGENT_DATABASE__URL='postgres://opengent:<密码>@127.0.0.1:5432/opengent?sslmode=disable'
+export OPENGENT_AUTH__SIGNING_KEY=$(openssl rand -base64 32)   # 控制面与 Gateway 用同一个值
+export OPENGENT_TUNNEL__CA_CERT_FILE=$PWD/data/ca.pem OPENGENT_TUNNEL__CA_KEY_FILE=$PWD/data/ca-key.pem
+# 控制面：HTTP 8081，注册服务 8443，经 Gateway 的 NodeControlService 下发指令
+OPENGENT_HTTP__ADDR=127.0.0.1:8081 OPENGENT_HTTP__TRUSTED_PROXIES=127.0.0.1 \
+OPENGENT_HTTP__ENV_SCHEME=http OPENGENT_HTTP__ENV_PORT=8080 \
+OPENGENT_TUNNEL__ENROLL_LISTEN_ADDR=127.0.0.1:8443 OPENGENT_TUNNEL__CONTROL_ADDR=127.0.0.1:8445 \
+  go run ./server/cmd/server
+# Gateway：HTTP 8080，Tunnel Hub 8444，NodeControlService 8445
+OPENGENT_HTTP__ADDR=127.0.0.1:8080 OPENGENT_HTTP__PUBLIC_SCHEME=http \
+OPENGENT_TUNNEL__HUB_LISTEN_ADDR=127.0.0.1:8444 OPENGENT_TUNNEL__CONTROL_LISTEN_ADDR=127.0.0.1:8445 \
+  go run ./server/cmd/gateway
+```
+
+配置项与默认值见 `server/internal/config/config.go`；环境变量用 `OPENGENT_` 前缀，层级之间用双下划线。
+
+## 集成测试注意事项
+
+- 租户网络使用固定地址池（测试中 `10.213.0.0/16`、`10.214.0.0/16`），避免 Docker 默认地址池与开发机网段冲突；Node Agent 用 `--subnet-pool` 指定。
+- 需要从宿主机直接访问容器地址的用例（Docker Provider、Node Agent、Runtime 容器、真实 Docker 上的实例生命周期）依赖宿主机到容器网络的路由。macOS 上的 OrbStack / Docker Desktop 偶尔不提供该路由，此时这些用例失败而其他用例正常；CI（Linux）中稳定运行。`make e2e-m1a` 的 Node Agent 在容器内使用宿主机网络，不受影响。
+- 真实 Runtime 镜像的冒烟测试默认跳过：`OPENGENT_TEST_RUNTIME_IMAGE=<镜像> go test -tags=integration -run TestRealRuntimeImage ./server/test/`。
+- 测试与日志检查约定：每个成功的写操作都必须写审计（集成测试检查审计中间件的告警），日志中不得出现密码、令牌、配对凭据、API Key。
+
+## 系统代理
+
+本机若设置了 `http_proxy` / `https_proxy`，`curl` 等工具访问 `localhost` 与 `*.localhost` 时可能经过代理；使用 `curl --noproxy '*'`。`ogctl` 访问实例时把请求发往 Gateway 地址并只改写 `Host`，不受影响。

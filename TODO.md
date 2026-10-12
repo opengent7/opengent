@@ -43,4 +43,4 @@
 
 审查时验证：`go test -count=1 ./...`、相关包 `go test -race`、`go vet ./...` 均通过；当时未运行 Docker/PostgreSQL 集成测试。
 
-本轮修复验证：全量单元测试、相关包 race、`go vet ./...`、Gateway 票据 Docker 集成测试、`gofmt` 与 `git diff --check` 均通过。
+本轮修复验证：全量单元测试、相关包 race、`go vet ./...`、完整 `server/test` Docker 集成测试、`gofmt` 与 `git diff --check` 均通过。
