@@ -16,6 +16,8 @@ other = "This action is not allowed in the current state"
 other = "Another operation is in progress, please try again later"
 [error.QUOTA_EXCEEDED]
 other = "Quota exceeded"
+[error.PAYLOAD_TOO_LARGE]
+other = "Request body too large"
 [error.RATE_LIMITED]
 other = "Too many requests, please try again later"
 [error.UNAVAILABLE]

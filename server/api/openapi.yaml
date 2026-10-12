@@ -46,6 +46,8 @@ tags:
     description: 三级配额
   - name: audit-logs
     description: 审计日志
+  - name: branding
+    description: 品牌与品牌素材
 paths:
   /healthz:
     get:
@@ -1984,6 +1986,194 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /tenants/{tenant}/branding:
+    put:
+      operationId: setTenantBranding
+      tags: [branding]
+      summary: 设置租户品牌
+      description: |
+        租户管理员（需求文档 §6.8.5、§10.2.13）。整体替换：未提供的字段表示不设置（界面继承平台品牌）。
+        Logo 引用本租户上传的品牌素材；主色为 `#rrggbb`，对比度检查与回退由前端完成（§10.4）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantBranding"
+            example:
+              display_name: Acme Cloud Dev
+              primary_color: "#4f46e5"
+              logo_light_asset_id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+      responses:
+        "200":
+          description: 修改后的租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+              example:
+                id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: acme
+                name: Acme
+                status: active
+                plan_id: pln_default
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                quota_overrides: {}
+                quotas: {member_instances: 3, member_running_instances: 2}
+                branding:
+                  display_name: Acme Cloud Dev
+                  primary_color: "#4f46e5"
+                  logo_light_asset_id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                security_policy:
+                  min_sandbox_level: standard
+                  allow_member_capabilities: true
+                created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/security-policy:
+    put:
+      operationId: setTenantSecurityPolicy
+      tags: [tenants]
+      summary: 设置租户安全策略
+      description: |
+        租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
+        已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
+        `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
+        出站网络策略与 Break-glass 审批方式随对应功能提供。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/TenantPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantSecurityPolicy"
+            example:
+              min_sandbox_level: standard
+              allow_member_capabilities: false
+      responses:
+        "200":
+          description: 修改后的租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+              example:
+                id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                slug: acme
+                name: Acme
+                status: active
+                plan_id: pln_default
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                quota_overrides: {}
+                quotas: {member_instances: 3, member_running_instances: 2}
+                branding:
+                  display_name: Acme Cloud Dev
+                  primary_color: "#4f46e5"
+                  logo_light_asset_id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                security_policy:
+                  min_sandbox_level: standard
+                  allow_member_capabilities: true
+                created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+  /tenants/{tenant}/brand-assets:
+    post:
+      operationId: createTenantBrandAsset
+      tags: [branding]
+      summary: 上传租户品牌素材
+      description: |
+        租户管理员上传 Logo 等品牌图片（PNG、JPEG、WebP，不超过 256 KiB；不接受 SVG）。素材公开可读
+        （`GET /brand-assets/{asset}`），不要上传敏感内容。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BrandAssetUpload"
+            example:
+              content_type: image/png
+              data: iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==
+      responses:
+        "201":
+          description: 素材
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrandAsset"
+              example:
+                id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                content_type: image/png
+                size_bytes: 70
+                sha256: 2f1b0e6c6a7c8f3d9e2a1b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80
+                url: /api/v1/brand-assets/ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+  /brand-assets/{asset}:
+    get:
+      operationId: getBrandAsset
+      tags: [branding]
+      summary: 读取品牌素材
+      description: 公开、不可变（内容变化时 ID 也会变化），可长期缓存。错误码：`NOT_FOUND`。
+      security: []
+      parameters:
+        - name: asset
+          in: path
+          required: true
+          schema:
+            type: string
+            example: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+      responses:
+        "200":
+          description: 图片
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            X-Content-Type-Options:
+              schema:
+                type: string
+            Content-Security-Policy:
+              schema:
+                type: string
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/Error"
   /tenants/{tenant}/sso:
     parameters:
       - $ref: "#/components/parameters/TenantPath"
@@ -4029,7 +4219,7 @@ components:
 
     Tenant:
       type: object
-      required: [id, slug, name, status, plan_id, default_locale, default_timezone, quota_overrides, quotas, created_at]
+      required: [id, slug, name, status, plan_id, default_locale, default_timezone, quota_overrides, quotas, branding, security_policy, created_at]
       properties:
         id:
           type: string
@@ -4054,10 +4244,71 @@ components:
           allOf:
             - $ref: "#/components/schemas/Quotas"
           description: 生效配额（套餐默认值叠加覆盖）；缺少的键表示不限制
+        branding:
+          $ref: "#/components/schemas/TenantBranding"
+        security_policy:
+          $ref: "#/components/schemas/TenantSecurityPolicy"
         created_at:
           type: string
           format: date-time
 
+    TenantBranding:
+      type: object
+      properties:
+        display_name:
+          type: string
+          maxLength: 100
+          description: 产品显示名
+        primary_color:
+          type: string
+          pattern: "^#[0-9a-fA-F]{6}$"
+          description: 主色
+        logo_light_asset_id:
+          type: string
+          description: 浅色背景使用的 Logo
+        logo_dark_asset_id:
+          type: string
+          description: 深色背景使用的 Logo
+    TenantSecurityPolicy:
+      type: object
+      required: [min_sandbox_level, allow_member_capabilities]
+      properties:
+        min_sandbox_level:
+          type: string
+          enum: [standard, gvisor, kata]
+        allow_member_capabilities:
+          type: boolean
+          description: 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
+    BrandAssetUpload:
+      type: object
+      required: [content_type, data]
+      properties:
+        content_type:
+          type: string
+          enum: [image/png, image/jpeg, image/webp]
+        data:
+          type: string
+          format: byte
+          description: 图片内容（标准 Base64）
+    BrandAsset:
+      type: object
+      required: [id, content_type, size_bytes, sha256, url, created_at]
+      properties:
+        id:
+          type: string
+        content_type:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+        url:
+          type: string
+          description: 读取地址（相对平台根路径）
+        created_at:
+          type: string
+          format: date-time
     TenantUpdate:
       type: object
       properties:

@@ -1,8 +1,8 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-12（M1b G1）
-> 关联代码：server/cmd/、server/internal/app/、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
+> 最后核对：2026-10-12（M1b G6）
+> 关联代码：server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
 本文描述 M1a 完成时（2026-10-11）已实现的平台结构。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md` 的 D-014 至 D-023。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
@@ -66,6 +66,13 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 ## 模型供应商（D-022）
 
 租户级，每种类型一条：`anthropic`（Claude Code）、`openai`（Codex，Responses API）。Key 信封加密（D-018）只写不读。实例启动的配置阶段，控制面解密并下发与 Agent 无关的条目（同一操作只解密一次并写一条 `useModelProviderKeys` 审计）；Runtime Agent 的适配层（`internal/runtimeagent/adapter/<agent>`）生成 Claude Code 的 `ANTHROPIC_*` 环境变量、Codex 的 `~/.codex/config.toml`（只引用 `OPENAI_API_KEY`）与 T3 `settings.json` 的 `customModels`（合并，保留其他设置）。修改供应商需要重启实例生效。
+
+## 租户设置（D-024）
+
+- 品牌：`PUT /tenants/{tenant}/branding`（显示名、主色 `#rrggbb`、浅色 / 深色 Logo），未设置的字段由界面继承平台品牌；对比度检查与回退在前端。Logo 先经 `POST /tenants/{tenant}/brand-assets` 上传（PNG / JPEG / WebP，≤ 256 KiB，存 PostgreSQL），通过 `GET /brand-assets/{asset}` 公开读取，素材不可变、可长期缓存。
+- 安全策略：`PUT /tenants/{tenant}/security-policy`，包括最低沙箱等级（默认 `standard`）与是否允许成员自行添加 Skill / MCP（默认允许）。新实例的沙箱等级取规格与租户最低等级中较强者，已有实例保持创建时的等级；提高最低等级前，必须先修改或删除低于该等级的规格（否则 `INVALID_STATE`）。
+- 默认语言与时区沿用 `PATCH /tenants/{tenant}`。所有修改写审计。
+- 控制面 API 请求体上限为 `http.max_body_bytes`（默认 1 MiB），超过返回 `PAYLOAD_TOO_LARGE`。
 
 ## 认证与数据
 

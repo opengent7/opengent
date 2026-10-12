@@ -39,3 +39,12 @@ SELECT * FROM plans WHERE id = $1;
 
 -- name: ListPlans :many
 SELECT * FROM plans ORDER BY is_default DESC, key;
+
+-- name: SetTenantBranding :exec
+UPDATE tenants SET branding = $2, updated_at = now() WHERE id = $1;
+
+-- name: SetTenantSecurityPolicy :exec
+UPDATE tenants SET security_policy = $2, updated_at = now() WHERE id = $1;
+
+-- name: GetTenantSecurityPolicy :one
+SELECT security_policy FROM tenants WHERE id = $1;

@@ -300,7 +300,15 @@ func (s *InstanceClassService) Delete(ctx context.Context, id string) error {
 	})
 }
 
-// tenantMinSandboxLevel 返回租户安全策略中的最低沙箱等级（任务 G6 之前固定为 standard）。
-func tenantMinSandboxLevel(context.Context, *sqlc.Queries, string) (string, error) {
-	return "standard", nil
+// tenantMinSandboxLevel 返回租户安全策略中的最低沙箱等级。
+func tenantMinSandboxLevel(ctx context.Context, q *sqlc.Queries, tenantID string) (string, error) {
+	raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+	if err != nil {
+		return "", fmt.Errorf("load security policy of %s: %w", tenantID, err)
+	}
+	p, err := domain.ParseSecurityPolicy(raw)
+	if err != nil {
+		return "", err
+	}
+	return p.MinSandboxLevel, nil
 }

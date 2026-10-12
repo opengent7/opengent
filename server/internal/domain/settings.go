@@ -1,0 +1,128 @@
+package domain
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+// 品牌与安全策略的校验错误。
+var (
+	ErrInvalidDisplayName  = errors.New("display_name must be at most 100 characters")
+	ErrInvalidPrimaryColor = errors.New("primary_color must be #rrggbb")
+	ErrInvalidBrandImage   = errors.New("image must be PNG, JPEG or WebP and match content_type")
+	ErrBrandImageTooLarge  = errors.New("image must be at most 256 KiB")
+)
+
+// MaxBrandImageBytes 是品牌素材的大小上限。
+const MaxBrandImageBytes = 256 << 10
+
+var primaryColorRE = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// Branding 是租户或平台的品牌（需求文档 §6.8.5、§10.4）。空字段表示不设置（继承上一级）。
+type Branding struct {
+	DisplayName      string `json:"display_name,omitempty"`
+	PrimaryColor     string `json:"primary_color,omitempty"`
+	LogoLightAssetID string `json:"logo_light_asset_id,omitempty"`
+	LogoDarkAssetID  string `json:"logo_dark_asset_id,omitempty"`
+}
+
+// ParseBranding 解析存储的品牌 JSON。
+func ParseBranding(raw []byte) (Branding, error) {
+	var b Branding
+	if len(raw) == 0 {
+		return b, nil
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return b, fmt.Errorf("parse branding: %w", err)
+	}
+	return b, nil
+}
+
+// Normalize 去掉显示名首尾空白、主色统一为小写并校验。
+func (b Branding) Normalize() (Branding, error) {
+	b.DisplayName = strings.TrimSpace(b.DisplayName)
+	if utf8.RuneCountInString(b.DisplayName) > MaxNameLength {
+		return b, ErrInvalidDisplayName
+	}
+	if b.PrimaryColor != "" {
+		if !primaryColorRE.MatchString(b.PrimaryColor) {
+			return b, ErrInvalidPrimaryColor
+		}
+		b.PrimaryColor = strings.ToLower(b.PrimaryColor)
+	}
+	return b, nil
+}
+
+// AssetIDs 返回品牌引用的素材 ID。
+func (b Branding) AssetIDs() []string {
+	var out []string
+	for _, id := range []string{b.LogoLightAssetID, b.LogoDarkAssetID} {
+		if id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// JSON 返回存储用的 JSON。
+func (b Branding) JSON() []byte {
+	raw, _ := json.Marshal(b) // 只含字符串字段，不会失败
+	return raw
+}
+
+// ValidateBrandImage 校验品牌图片：大小不超过上限，实际内容与声明的类型一致且只允许 PNG、JPEG、WebP。
+// 不接受 SVG：素材公开读取，SVG 可以携带脚本。
+func ValidateBrandImage(contentType string, data []byte) error {
+	if len(data) > MaxBrandImageBytes {
+		return ErrBrandImageTooLarge
+	}
+	switch contentType {
+	case "image/png", "image/jpeg", "image/webp":
+	default:
+		return ErrInvalidBrandImage
+	}
+	if len(data) == 0 || http.DetectContentType(data) != contentType {
+		return ErrInvalidBrandImage
+	}
+	return nil
+}
+
+// SecurityPolicy 是租户安全策略（需求文档 §6.8.5）。出站策略与 Break-glass 审批方式随对应功能加入。
+type SecurityPolicy struct {
+	MinSandboxLevel         string `json:"min_sandbox_level"`
+	AllowMemberCapabilities bool   `json:"allow_member_capabilities"`
+}
+
+// DefaultSecurityPolicy 是未设置时的策略：最低沙箱等级 standard，允许成员自行添加 Skill / MCP（§9.8 默认允许）。
+func DefaultSecurityPolicy() SecurityPolicy {
+	return SecurityPolicy{MinSandboxLevel: "standard", AllowMemberCapabilities: true}
+}
+
+// ParseSecurityPolicy 解析存储的策略，缺少的字段取默认值。
+func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
+	p := DefaultSecurityPolicy()
+	if len(raw) == 0 {
+		return p, nil
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return p, fmt.Errorf("parse security policy: %w", err)
+	}
+	if p.MinSandboxLevel == "" {
+		p.MinSandboxLevel = "standard"
+	}
+	return p, nil
+}
+
+// Validate 校验策略。
+func (p SecurityPolicy) Validate() error { return ValidateSandboxLevel(p.MinSandboxLevel) }
+
+// JSON 返回存储用的 JSON。
+func (p SecurityPolicy) JSON() []byte {
+	raw, _ := json.Marshal(p) // 只含基本类型字段，不会失败
+	return raw
+}

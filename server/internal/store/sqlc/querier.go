@@ -32,6 +32,7 @@ type Querier interface {
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
 	CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
+	CreateBrandAsset(ctx context.Context, arg CreateBrandAssetParams) (CreateBrandAssetRow, error)
 	// Gateway 一次性票据（M1a 任务 C3）。
 	CreateGatewayTicket(ctx context.Context, arg CreateGatewayTicketParams) error
 	CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error)
@@ -67,6 +68,8 @@ type Querier interface {
 	GetAgentVersion(ctx context.Context, arg GetAgentVersionParams) (AgentVersion, error)
 	// 加 FOR UPDATE，使同一令牌的并发刷新串行化。
 	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
+	// 公开读取（RLS 对读取不限制）。
+	GetBrandAsset(ctx context.Context, id string) (BrandAsset, error)
 	GetDefaultInstanceClass(ctx context.Context, tenantID string) (InstanceClass, error)
 	GetDefaultPlan(ctx context.Context) (Plan, error)
 	GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error)
@@ -90,6 +93,8 @@ type Querier interface {
 	// Idempotency-Key 在 24 小时内有效（AGENTS.md §3.3）。
 	GetOperationByIdempotencyKey(ctx context.Context, arg GetOperationByIdempotencyKeyParams) (Operation, error)
 	GetPlan(ctx context.Context, id string) (Plan, error)
+	// 设置平台品牌时校验 Logo 是平台素材。
+	GetPlatformBrandAssetMeta(ctx context.Context, id string) (string, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
 	// 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
@@ -101,8 +106,11 @@ type Querier interface {
 	GetTargetForMember(ctx context.Context, arg GetTargetForMemberParams) (ExecutionTarget, error)
 	GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (TargetNode, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
+	// 设置租户品牌时校验 Logo 属于本租户。
+	GetTenantBrandAssetMeta(ctx context.Context, arg GetTenantBrandAssetMetaParams) (string, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
 	GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error)
+	GetTenantSecurityPolicy(ctx context.Context, id string) ([]byte, error)
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
@@ -199,6 +207,8 @@ type Querier interface {
 	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)
 	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
+	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
+	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)
 	UpdateInstanceClass(ctx context.Context, arg UpdateInstanceClassParams) (InstanceClass, error)

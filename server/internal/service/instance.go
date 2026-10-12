@@ -271,10 +271,15 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		if err := s.checkQuota(ctx, q, project, p.UserID, class, true); err != nil {
 			return err
 		}
+		// 实例的沙箱等级取规格与租户最低等级中较强者（规格在租户提高最低等级前保存时可能更弱）。
+		minLevel, err := tenantMinSandboxLevel(ctx, q, sc.TenantID)
+		if err != nil {
+			return err
+		}
 		inst, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
 			ID: ids.New(ids.Instance), TenantID: sc.TenantID, ProjectID: project.ID, OwnerID: p.UserID, Name: name,
 			TargetID: targetID, InstanceClass: class.Key, CpuMillis: class.CPUMillis, MemoryBytes: class.MemoryBytes,
-			DiskBytes: class.DiskBytes, RuntimeVersionID: rv.ID, Image: rv.ImageRef, SandboxLevel: cls.SandboxLevel,
+			DiskBytes: class.DiskBytes, RuntimeVersionID: rv.ID, Image: rv.ImageRef, SandboxLevel: domain.StrongerSandbox(cls.SandboxLevel, minLevel),
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "an instance with this name already exists").WithDetails(map[string]any{"field": "name"})

@@ -4,6 +4,7 @@ package http
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -40,7 +41,12 @@ type Options struct {
 	Translator *i18n.Translator
 	// TrustedProxies 是可信反向代理的 IP 或 CIDR，只有来自它们的 X-Forwarded-For 才被采信；为空表示不信任任何代理。
 	TrustedProxies []string
+	// MaxBodyBytes 是请求体大小上限；超过时返回 413 PAYLOAD_TOO_LARGE。0 表示 DefaultMaxBodyBytes。
+	MaxBodyBytes int64
 }
+
+// DefaultMaxBodyBytes 是请求体大小的默认上限（最大的请求是 256 KiB 品牌图片的 Base64）。
+const DefaultMaxBodyBytes = 1 << 20
 
 // NewHandler 返回控制面的 http.Handler。
 func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options) (http.Handler, error) {
@@ -55,7 +61,11 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	if err := engine.SetTrustedProxies(opts.TrustedProxies); err != nil {
 		return nil, fmt.Errorf("trusted proxies: %w", err)
 	}
-	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError))
+	maxBody := opts.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = DefaultMaxBodyBytes
+	}
+	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError), limitBody(maxBody, logger, writeError))
 
 	ops, err := loadOperations()
 	if err != nil {
@@ -69,6 +79,10 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	}
 	strict := gen.NewStrictHandlerWithOptions(api, middlewares, gen.StrictGinServerOptions{
 		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
+			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+				writeError(c, logger, payloadTooLarge(tooLarge.Limit))
+				return
+			}
 			writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, "invalid request", err))
 		},
 		HandlerErrorFunc: func(c *gin.Context, err error) {
@@ -157,4 +171,23 @@ func recovery(logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *
 		}()
 		c.Next()
 	}
+}
+
+// limitBody 限制请求体大小：声明的 Content-Length 超限时直接拒绝，其余情况在读取时截断（解码失败时映射为 413）。
+func limitBody(limit int64, logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *errs.Error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.ContentLength > limit {
+			writeError(c, logger, payloadTooLarge(limit))
+			c.Abort()
+			return
+		}
+		if c.Request.Body != nil {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		}
+		c.Next()
+	}
+}
+
+func payloadTooLarge(limit int64) *errs.Error {
+	return errs.New(errs.CodePayloadTooLarge, "request body too large").WithDetails(map[string]any{"limit_bytes": limit})
 }

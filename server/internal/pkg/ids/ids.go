@@ -46,6 +46,8 @@ const (
 	GatewayTicket Kind = "gtk"
 	// InstanceClass 是实例规格。
 	InstanceClass Kind = "icl"
+	// BrandAsset 是品牌素材（Logo 图片）。
+	BrandAsset Kind = "ast"
 )
 
 var prefixes = map[Kind]bool{
@@ -53,6 +55,7 @@ var prefixes = map[Kind]bool{
 	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, SSOProvider: true, RegistrationToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
+	BrandAsset: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

@@ -152,6 +152,17 @@ func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (Tenant, err
 	return i, err
 }
 
+const getTenantSecurityPolicy = `-- name: GetTenantSecurityPolicy :one
+SELECT security_policy FROM tenants WHERE id = $1
+`
+
+func (q *Queries) GetTenantSecurityPolicy(ctx context.Context, id string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getTenantSecurityPolicy, id)
+	var security_policy []byte
+	err := row.Scan(&security_policy)
+	return security_policy, err
+}
+
 const listPlans = `-- name: ListPlans :many
 SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at FROM plans ORDER BY is_default DESC, key
 `
@@ -234,6 +245,34 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Ten
 		return nil, err
 	}
 	return items, nil
+}
+
+const setTenantBranding = `-- name: SetTenantBranding :exec
+UPDATE tenants SET branding = $2, updated_at = now() WHERE id = $1
+`
+
+type SetTenantBrandingParams struct {
+	ID       string
+	Branding []byte
+}
+
+func (q *Queries) SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error {
+	_, err := q.db.Exec(ctx, setTenantBranding, arg.ID, arg.Branding)
+	return err
+}
+
+const setTenantSecurityPolicy = `-- name: SetTenantSecurityPolicy :exec
+UPDATE tenants SET security_policy = $2, updated_at = now() WHERE id = $1
+`
+
+type SetTenantSecurityPolicyParams struct {
+	ID             string
+	SecurityPolicy []byte
+}
+
+func (q *Queries) SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error {
+	_, err := q.db.Exec(ctx, setTenantSecurityPolicy, arg.ID, arg.SecurityPolicy)
+	return err
 }
 
 const updateTenant = `-- name: UpdateTenant :one

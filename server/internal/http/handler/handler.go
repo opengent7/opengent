@@ -44,6 +44,14 @@ type TenantService interface {
 	ChangeStatus(ctx context.Context, op, reason string) (*service.TenantView, error)
 	SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*service.TenantView, error)
 	ListPlans(ctx context.Context) ([]sqlc.Plan, error)
+	SetBranding(ctx context.Context, b domain.Branding) (*service.TenantView, error)
+	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy) (*service.TenantView, error)
+	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
+}
+
+// BrandAssetService 是公开读取品牌素材的用例。
+type BrandAssetService interface {
+	Get(ctx context.Context, id string) (sqlc.BrandAsset, error)
 }
 
 // ProjectService 是项目接口依赖的用例。
@@ -134,6 +142,8 @@ type API struct {
 	Quotas QuotaService
 	// AuditLogs 是审计查询。
 	AuditLogs AuditLogService
+	// BrandAssets 是公开的品牌素材读取。
+	BrandAssets BrandAssetService
 	// ModelProviders 是模型供应商。
 	ModelProviders ModelProviderService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。

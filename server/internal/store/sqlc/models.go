@@ -150,6 +150,18 @@ type AuthSession struct {
 	FamilyID         string
 }
 
+type BrandAsset struct {
+	ID          string
+	TenantID    pgtype.Text
+	ContentType string
+	Data        []byte
+	SizeBytes   int64
+	Sha256      string
+	CreatedBy   string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type ExecutionTarget struct {
 	ID              string
 	TenantID        string

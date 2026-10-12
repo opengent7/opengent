@@ -140,6 +140,11 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 		Id: t.ID, Slug: t.Slug, Name: t.Name, Status: gen.TenantStatus(t.Status), PlanId: t.PlanID,
 		DefaultLocale: gen.TenantDefaultLocale(t.DefaultLocale), DefaultTimezone: t.DefaultTimezone,
 		QuotaOverrides: quotasDTO(v.Overrides), Quotas: quotasDTO(v.Quotas), CreatedAt: t.CreatedAt.Time,
+		Branding: brandingDTO(v.Branding),
+		SecurityPolicy: gen.TenantSecurityPolicy{
+			MinSandboxLevel:         gen.TenantSecurityPolicyMinSandboxLevel(v.SecurityPolicy.MinSandboxLevel),
+			AllowMemberCapabilities: v.SecurityPolicy.AllowMemberCapabilities,
+		},
 	}
 }
 
