@@ -14,11 +14,24 @@ ENV_FILE=$WORK/e2e.env
 STATE=$WORK/state.json
 compose() { docker compose -p "$PROJECT" -f deploy/compose/docker-compose.yml --env-file "$ENV_FILE" "$@"; }
 
+# egress_diagnostics 输出出站隔离的排障信息：Docker 版本、代理容器状态与日志，以及实例绕过内嵌 DNS 直接查询代理的结果。
+egress_diagnostics() {
+  echo "--- docker $(docker version --format '{{.Server.Version}}')"
+  docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^og-' || true
+  docker logs --tail 40 og-egress 2>&1 || true
+  docker inspect og-egress --format '{{json .NetworkSettings.Networks}}' 2>&1 || true
+  for c in $(docker ps -q --filter label=opengent.managed=true); do
+    echo "--- instance $c: $(docker inspect "$c" --format '{{json .HostConfig.DNS}}')"
+    docker exec "$c" sh -c 'p=${OPENGENT_EGRESS_PROXY#http://}; nslookup github.com "${p%:*}"' 2>&1 || true
+  done
+}
+
 cleanup() {
   status=$?
   if [ $status -ne 0 ]; then
     echo "e2e failed; recent logs:" >&2
     compose --profile node logs --tail 80 server gateway node >&2 || true
+    egress_diagnostics >&2 || true
   fi
   if [ "${E2E_KEEP:-}" != 1 ]; then
     compose --profile node down -v >/dev/null 2>&1 || true
