@@ -2587,6 +2587,11 @@ export interface components {
                  */
                 max_minutes: number;
             };
+            /**
+             * Format: date-time
+             * @description 按 instance_id 查询且实例运行中、会自动休眠时，按最近活跃时间与存活时间预计的休眠时间；实例内仍有回合、终端命令等活跃时会推迟
+             */
+            hibernate_at?: string;
         };
         Branding: {
             /** @description 产品显示名 */

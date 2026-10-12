@@ -86,6 +86,13 @@ type Options struct {
 	MaxAttempts int
 	// PollInterval 是等待节点结果与就绪状态的轮询间隔，默认 1 秒。
 	PollInterval time.Duration
+	// IdleCheckInterval 是空闲休眠检查的间隔，默认 1 分钟（需求文档 §5.3.1）。
+	IdleCheckInterval time.Duration
+}
+
+// IdleSweeper 检查空闲的运行中实例并发起休眠（L3，由 service 层实现生命周期策略的判定）。
+type IdleSweeper interface {
+	SweepIdle(ctx context.Context, now time.Time) error
 }
 
 // Controller 推进实例操作。
@@ -94,6 +101,7 @@ type Controller struct {
 	queue      *Queue
 	configMu   sync.Mutex
 	configByOp map[string]*configEntry
+	idle       IdleSweeper
 }
 
 type configEntry struct {
@@ -119,6 +127,9 @@ func NewController(o Options) *Controller {
 	}
 	if o.MaxAttempts <= 0 {
 		o.MaxAttempts = 3
+	}
+	if o.IdleCheckInterval <= 0 {
+		o.IdleCheckInterval = time.Minute
 	}
 	if o.PollInterval <= 0 {
 		o.PollInterval = time.Second
@@ -721,6 +732,24 @@ func timePtr(t pgtype.Timestamptz) *time.Time {
 		return nil
 	}
 	return &t.Time
+}
+
+// Activity 查询实例内的活跃度（Runtime Agent 的 GET /v1/activity，D-030）。
+func (c *Controller) Activity(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Activity, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return c.agent(inst).Activity(ctx)
+}
+
+// SetIdleSweeper 设置空闲休眠检查（应用组装时注入，避免 lifecycle 依赖 service）。
+func (c *Controller) SetIdleSweeper(s IdleSweeper) { c.idle = s }
+
+// sweepIdle 执行一次空闲休眠检查；没有注入检查器时什么也不做。
+func (c *Controller) sweepIdle(ctx context.Context) error {
+	if c.idle == nil {
+		return nil
+	}
+	return c.idle.SweepIdle(ctx, timeNow())
 }
 
 // IssuePairing 经实例内 Runtime Agent 签发一次性配对凭据（:connect，需求文档 §7.3）。凭据不写日志。

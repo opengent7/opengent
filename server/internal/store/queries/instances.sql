@@ -198,3 +198,22 @@ RETURNING *;
 UPDATE agent_instances SET last_active_at = sqlc.arg('at')
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
   AND (last_active_at IS NULL OR last_active_at < sqlc.arg('at'));
+
+-- name: ListIdleCandidates :many
+-- 空闲休眠的候选（平台作用域的系统任务，跨租户）：运行中、且最近活跃时间（访问、转为运行、保持唤醒截止中最晚者）
+-- 早于 cutoff 的实例。是否真正空闲由调用方按生效策略与实例内活跃度判定。
+SELECT * FROM agent_instances
+WHERE state = 'running'
+  AND GREATEST(coalesce(last_active_at, '-infinity'), state_changed_at, coalesce(keep_awake_until, '-infinity')) < sqlc.arg('cutoff')
+ORDER BY state_changed_at
+LIMIT sqlc.arg('max_rows');
+
+-- name: ResetIdleClock :exec
+-- 修改生命周期策略后，从修改时刻重新计算受影响的运行中实例的空闲时长（需求文档 §5.3.1）。为空的条件不过滤。
+UPDATE agent_instances SET last_active_at = sqlc.arg('at')
+WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running'
+  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('target_id')::text IS NULL OR target_id = sqlc.narg('target_id'))
+  AND (sqlc.narg('instance_class')::text IS NULL OR instance_class = sqlc.narg('instance_class'))
+  AND (sqlc.narg('id')::text IS NULL OR id = sqlc.narg('id'))
+  AND (last_active_at IS NULL OR last_active_at < sqlc.arg('at'));

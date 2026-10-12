@@ -2,7 +2,7 @@
 
 > 状态：有效
 > 最后核对：2026-10-12
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -64,7 +64,14 @@
 
 - 访问：经 Gateway 的实例请求与 WebSocket 连接更新 `last_active_at`（同一实例 30 秒内只记一次；连接期间每 30 秒、断开时再记一次），实例详情返回该字段。
 - 实例内：Runtime Agent 的 `GET /v1/activity`（只对平台证书开放）返回进行中的 Agent 回合数、最早一个待处理权限确认的时间、终端前台进程数；读取 T3 编排状态失败时 `known=false`，按活跃处理。编排状态用 og-init 签发的只读会话（`orchestration:read`）读取。
-- 空闲休眠如何使用这些信息见下一节（L3）。
+## 空闲休眠
+
+- 控制面每分钟（`lifecycle.idle_check_interval`，由 River 选主的节点执行）检查一次运行中的实例。空闲起点是最近一次访问、转为运行、保持唤醒截止三者中最晚者；超过生效的存活时间（`idle_timeout_minutes`，0 为不自动休眠）后查询实例内活跃度：
+  - 有进行中的回合、终端前台进程，或读取不到实例内状态：仍算活跃，记录为最近活跃并重新计时；
+  - 有待处理的权限确认且未超过策略的 `pending_approval_hold_minutes`（默认 0，不阻止）：仍算活跃；
+  - 否则发起休眠（系统操作，审计 `hibernateInstance`，参数 `reason=idle`）。
+- 修改生命周期策略（设置或删除任一层）时，受影响的运行中实例从修改时刻重新计算空闲时长。
+- `GET /lifecycle-policies:effective?instance_id=` 返回预计休眠时间 `hibernate_at`（实例内活跃会推迟）。
 
 ## 保持唤醒与钉住
 

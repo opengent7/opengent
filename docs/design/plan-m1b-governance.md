@@ -22,6 +22,7 @@
 | N1 | 已完成 | 见 git log | `opengent-egress`（Go）：DNS 引流（UDP / TCP，AAAA 为空）、SNI / Host 透明转发、HTTP CONNECT 端口（非 HTTP 协议，D-027）；拒绝优先、元数据永不放行、私有地址需显式 CIDR、解析结果二次判定；策略文件热加载；拦截记录写日志；镜像 target `egress` |
 | G2 | 已完成 | 见 git log | `lifecycle_policies`（RLS）五层保存、按字段合并并记录来源（32 种层级组合的表驱动测试）；写入者规则（租户管理员任意值、项目管理员不超过租户值、实例层不超过上级且需可调，D-029）；`/lifecycle-policies` 增删改查与 `:effective` 预览；保持唤醒上限、成员钉住、删除宽限期按策略生效 |
 | L2 | 已完成 | 见 git log | Gateway 按请求与 WebSocket 连接更新 `last_active_at`（30 秒节流）；Runtime Agent `GET /v1/activity`：经 og-init 签发只读会话读取 T3 `/api/orchestration/shell`（进行中的回合、待处理确认），扫描 `/proc` 统计终端前台进程，读取失败按活跃处理（D-030） |
+| L3 | 已完成 | 见 git log | River 周期任务（选主节点，默认每分钟）按生效存活时间筛选空闲实例，查询 Runtime Agent 活跃度（回合、终端、待处理确认按策略、未知按活跃）后发起系统休眠并审计；修改策略从修改时刻重新计时；`:effective` 返回 `hibernate_at`；集成测试用注入时间推进 |
 
 ## 一、目标与完成标准
 

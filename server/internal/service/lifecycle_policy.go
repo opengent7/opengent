@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -91,11 +93,32 @@ func instanceLifecycle(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 type LifecyclePolicyService struct {
 	store Store
 	audit *audit.Recorder
+	clock clock.Clock
 }
 
 // NewLifecyclePolicyService 创建 LifecyclePolicyService。
-func NewLifecyclePolicyService(s Store, rec *audit.Recorder) *LifecyclePolicyService {
-	return &LifecyclePolicyService{store: s, audit: rec}
+func NewLifecyclePolicyService(s Store, rec *audit.Recorder, c clock.Clock) *LifecyclePolicyService {
+	return &LifecyclePolicyService{store: s, audit: rec, clock: c}
+}
+
+// resetIdleClock 让受该层策略影响的运行中实例从现在起重新计算空闲时长（修改存活时间立即生效，需求文档 §5.3.1）。
+func (s *LifecyclePolicyService) resetIdleClock(ctx context.Context, q *sqlc.Queries, tenantID string, level domain.PolicyLevel, scopeID string) error {
+	arg := sqlc.ResetIdleClockParams{TenantID: tenantID, At: ts(s.clock.Now())}
+	switch level {
+	case domain.PolicyProject:
+		arg.ProjectID = text(scopeID)
+	case domain.PolicyTarget:
+		arg.TargetID = text(scopeID)
+	case domain.PolicyInstanceClass:
+		c, err := q.GetInstanceClass(ctx, sqlc.GetInstanceClassParams{TenantID: tenantID, ID: scopeID})
+		if err != nil {
+			return err
+		}
+		arg.InstanceClass = text(c.Key)
+	case domain.PolicyInstance:
+		arg.ID = text(scopeID)
+	}
+	return q.ResetIdleClock(ctx, arg)
 }
 
 // LifecyclePolicyView 是一层策略（未保存时 Policy.ID 为空）。
@@ -110,6 +133,8 @@ type EffectiveLifecycle struct {
 	// MemberAdjustable、MemberMaxMinutes 描述成员（实例层）可设置的存活时间；MemberMaxMinutes 为 0 表示不限。
 	MemberAdjustable bool
 	MemberMaxMinutes int64
+	// HibernateAt 是按策略预计的休眠时间（只在按实例查询且实例运行中、会自动休眠时给出）。
+	HibernateAt *time.Time
 }
 
 // policyAccess 是调用者对某一层的读写能力。
@@ -286,6 +311,9 @@ func (s *LifecyclePolicyService) Set(ctx context.Context, level domain.PolicyLev
 			return err
 		}
 		out = &LifecyclePolicyView{Policy: r, Settings: st}
+		if err := s.resetIdleClock(ctx, q, sc.tenantID, level, scopeID); err != nil {
+			return err
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "setLifecyclePolicy", ResourceType: "lifecycle_policy", ResourceID: r.ID,
 			Params: map[string]any{"level": level, "scope_id": scopeID, "settings": st},
@@ -321,6 +349,9 @@ func (s *LifecyclePolicyService) Delete(ctx context.Context, level domain.Policy
 		if _, err := q.DeleteLifecyclePolicy(ctx, sqlc.DeleteLifecyclePolicyParams{TenantID: sc.tenantID, Level: string(level), ScopeID: scopeID}); err != nil {
 			return err
 		}
+		if err := s.resetIdleClock(ctx, q, sc.tenantID, level, scopeID); err != nil {
+			return err
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "deleteLifecyclePolicy", ResourceType: "lifecycle_policy", ResourceID: r.ID,
 			Params: map[string]any{"level": level, "scope_id": scopeID},
@@ -336,22 +367,26 @@ func (s *LifecyclePolicyService) Delete(ctx context.Context, level domain.Policy
 func (s *LifecyclePolicyService) Effective(ctx context.Context, instanceID, projectID, targetID, classKey string) (*EffectiveLifecycle, error) {
 	var out *EffectiveLifecycle
 	err := s.scoped(ctx, func(q *sqlc.Queries, sc policyScope) error {
-		var ref PolicyRef
+		var (
+			ref  PolicyRef
+			inst *sqlc.AgentInstance
+		)
 		switch {
 		case instanceID != "":
-			inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.tenantID, ID: instanceID})
+			i, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.tenantID, ID: instanceID})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errs.NotFound("instance")
 			}
 			if err != nil {
 				return err
 			}
-			if _, err := instanceAccess(ctx, q, inst, sc.p); err != nil {
+			if _, err := instanceAccess(ctx, q, i, sc.p); err != nil {
 				return err
 			}
-			if ref, err = instancePolicyRef(ctx, q, inst); err != nil {
+			if ref, err = instancePolicyRef(ctx, q, i); err != nil {
 				return err
 			}
+			inst = &i
 		case projectID != "":
 			if err := projectVisible(ctx, q, sc.tenantID, projectID, sc.p); err != nil {
 				return err
@@ -381,6 +416,9 @@ func (s *LifecyclePolicyService) Effective(ctx context.Context, instanceID, proj
 		upper := domain.MergeLifecycle(upperLayers)
 		out = &EffectiveLifecycle{
 			Values: domain.MergeLifecycle(layers), MemberAdjustable: upper.MemberAdjustable, MemberMaxMinutes: upper.IdleTimeoutMinutes,
+		}
+		if inst != nil {
+			out.HibernateAt = HibernateAt(*inst, out.Values)
 		}
 		return nil
 	})

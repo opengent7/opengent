@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 )
 
 // OperationArgs 是推进一个操作的任务。
@@ -47,6 +48,19 @@ func (PurgeArgs) Kind() string { return "instance_purge" }
 // InsertOpts 实现 river.JobArgsWithInsertOpts。
 func (PurgeArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{MaxAttempts: 25, UniqueOpts: river.UniqueOpts{ByArgs: true}}
+}
+
+// IdleSweepArgs 是空闲休眠检查的周期任务（由 River 的选主节点按 IdleCheckInterval 放入）。
+type IdleSweepArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (IdleSweepArgs) Kind() string { return "instance_idle_sweep" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试，下一个周期会再次检查。
+func (IdleSweepArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
 }
 
 // Queue 在业务事务中写入任务。控制面进程中由 Start 创建的 River 客户端提供；没有启动 worker 时任务留在表中，
@@ -94,12 +108,18 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	ws := river.NewWorkers()
 	river.AddWorker(ws, &operationWorker{c: c})
 	river.AddWorker(ws, &purgeWorker{c: c})
+	river.AddWorker(ws, &idleSweepWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
 	}
 	if workers > 0 {
 		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: workers}}
+		cfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
+			river.PeriodicInterval(c.o.IdleCheckInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return IdleSweepArgs{}, nil },
+			nil,
+		)}
 	}
 	client, err := river.NewClient(riverpgxv5.New(pool), cfg)
 	if err != nil {
@@ -132,3 +152,14 @@ type purgeWorker struct {
 func (w *purgeWorker) Work(ctx context.Context, job *river.Job[PurgeArgs]) error {
 	return w.c.Purge(ctx, job.Args.TenantID, job.Args.InstanceID)
 }
+
+type idleSweepWorker struct {
+	river.WorkerDefaults[IdleSweepArgs]
+	c *Controller
+}
+
+func (w *idleSweepWorker) Work(ctx context.Context, _ *river.Job[IdleSweepArgs]) error {
+	return w.c.sweepIdle(ctx)
+}
+
+func (w *idleSweepWorker) Timeout(*river.Job[IdleSweepArgs]) time.Duration { return 5 * time.Minute }

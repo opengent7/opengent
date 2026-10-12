@@ -75,6 +75,10 @@ func (a *API) GetEffectiveLifecyclePolicy(ctx context.Context, req gen.GetEffect
 	resp.MemberIdleTimeout.Adjustable = e.MemberAdjustable
 	resp.MemberIdleTimeout.MinMinutes = domain.MinIdleTimeoutMinutes
 	resp.MemberIdleTimeout.MaxMinutes = e.MemberMaxMinutes
+	if e.HibernateAt != nil {
+		at := e.HibernateAt.UTC()
+		resp.HibernateAt = &at
+	}
 	return resp, nil
 }
 
