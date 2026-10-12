@@ -72,7 +72,7 @@ func TestValidateTenantSlug(t *testing.T) {
 
 func TestCheckInstanceQuota(t *testing.T) {
 	n := func(v int64) *int64 { return &v }
-	class, _ := LookupInstanceClass(DefaultInstanceClass)
+	class := InstanceClass{Key: DefaultInstanceClass, CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30}
 	tenant := Quotas{
 		Instances: n(10), RunningInstances: n(4), CPUCores: n(8), MemoryGiB: n(16), StorageGiB: n(100),
 		MemberInstances: n(3), MemberRunningInstances: n(2),

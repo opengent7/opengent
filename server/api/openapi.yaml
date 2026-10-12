@@ -40,6 +40,8 @@ tags:
     description: 实例与异步操作
   - name: model-providers
     description: 模型供应商
+  - name: instance-classes
+    description: 实例规格
 paths:
   /healthz:
     get:
@@ -2688,13 +2690,23 @@ paths:
           $ref: "#/components/responses/Error"
 
   /instance-classes:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
     get:
       operationId: listInstanceClasses
-      tags: [instances]
+      tags: [instance-classes]
       summary: 实例规格列表
-      description: M1a 使用平台内置规格，租户自定义规格在 M1b。错误码：`NOT_FOUND`（租户）。
+      description: |
+        租户的实例规格。指定 `project_id` 时只返回该项目可用的规格（调用者须能看到该项目）；不指定时返回全部规格，
+        只允许租户管理员。首次读取时为已有租户补齐默认规格。
+        错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`（非管理员未指定项目）。
       parameters:
-        - $ref: "#/components/parameters/TenantHeader"
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
       responses:
         "200":
           description: 规格
@@ -2704,10 +2716,142 @@ paths:
                 $ref: "#/components/schemas/InstanceClassList"
               example:
                 items:
-                  - {key: standard-2c4g, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480, default: true}
+                  - id: icl_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    key: standard-2c4g
+                    name: Standard (2 vCPU, 4 GiB)
+                    cpu_millis: 2000
+                    memory_bytes: 4294967296
+                    disk_bytes: 21474836480
+                    sandbox_level: standard
+                    allowed_target_types: [docker]
+                    allowed_project_ids: []
+                    default: true
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createInstanceClass
+      tags: [instance-classes]
+      summary: 新建实例规格
+      description: |
+        租户管理员。沙箱等级不得低于租户最低沙箱等级；允许 Docker 目标的规格在本版本中只能是 `standard`
+        （Docker 上的 gVisor 为 P1）。`default: true` 时成为租户默认规格（默认规格必须对全部项目可用）。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（key 已存在）、`NOT_FOUND`（项目）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InstanceClassInput"
+            example:
+              key: build-8c16g
+              name: Build (8 vCPU, 16 GiB)
+              cpu_millis: 8000
+              memory_bytes: 17179869184
+              disk_bytes: 107374182400
+              allowed_project_ids: [prj_01j9z3k6x8q2w5e7r9t1y3u5i7]
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceClass"
+              example:
+                id: icl_01j9z3k6x8q2w5e7r9t1y3u5i8
+                key: build-8c16g
+                name: Build (8 vCPU, 16 GiB)
+                cpu_millis: 8000
+                memory_bytes: 17179869184
+                disk_bytes: 107374182400
+                sandbox_level: standard
+                allowed_target_types: [docker]
+                allowed_project_ids: [prj_01j9z3k6x8q2w5e7r9t1y3u5i7]
+                default: false
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instance-classes/{class}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: class
+        in: path
+        required: true
+        schema:
+          type: string
+          example: icl_01j9z3k6x8q2w5e7r9t1y3u5i7
+    put:
+      operationId: updateInstanceClass
+      tags: [instance-classes]
+      summary: 修改实例规格
+      description: |
+        租户管理员。整体替换规格内容（`key` 不可修改，请求中的 `key` 被忽略）；已有实例保留创建时的资源。
+        `default: true` 时设为租户默认规格。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InstanceClassInput"
+            example:
+              key: standard-2c4g
+              name: Standard (2 vCPU, 4 GiB)
+              cpu_millis: 2000
+              memory_bytes: 4294967296
+              disk_bytes: 32212254720
+              default: true
+      responses:
+        "200":
+          description: 规格
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceClass"
+              example:
+                id: icl_01j9z3k6x8q2w5e7r9t1y3u5i7
+                key: standard-2c4g
+                name: Standard (2 vCPU, 4 GiB)
+                cpu_millis: 2000
+                memory_bytes: 4294967296
+                disk_bytes: 32212254720
+                sandbox_level: standard
+                allowed_target_types: [docker]
+                allowed_project_ids: []
+                default: true
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteInstanceClass
+      tags: [instance-classes]
+      summary: 删除实例规格
+      description: 租户管理员。默认规格不能删除（`INVALID_STATE`）；已有实例保留创建时的资源。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 
   /instances:
@@ -4413,9 +4557,13 @@ components:
           format: int64
     InstanceClass:
       type: object
-      required: [key, cpu_millis, memory_bytes, disk_bytes, default]
+      required: [id, key, name, cpu_millis, memory_bytes, disk_bytes, sandbox_level, allowed_target_types, allowed_project_ids, default]
       properties:
+        id:
+          type: string
         key:
+          type: string
+        name:
           type: string
         cpu_millis:
           type: integer
@@ -4426,8 +4574,60 @@ components:
         disk_bytes:
           type: integer
           format: int64
+        sandbox_level:
+          type: string
+          enum: [standard, gvisor, kata]
+        allowed_target_types:
+          type: array
+          items:
+            type: string
+        allowed_project_ids:
+          type: array
+          description: 可用项目；空数组表示全部项目
+          items:
+            type: string
         default:
           type: boolean
+    InstanceClassInput:
+      type: object
+      required: [key, name, cpu_millis, memory_bytes, disk_bytes]
+      properties:
+        key:
+          type: string
+          maxLength: 63
+          description: 小写字母、数字与连字符，租户内唯一；修改时忽略
+        name:
+          type: string
+          maxLength: 100
+        cpu_millis:
+          type: integer
+          format: int64
+          minimum: 250
+          maximum: 64000
+        memory_bytes:
+          type: integer
+          format: int64
+        disk_bytes:
+          type: integer
+          format: int64
+        sandbox_level:
+          type: string
+          enum: [standard, gvisor, kata]
+          default: standard
+        allowed_target_types:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+            enum: [docker, kubernetes, ssh]
+        allowed_project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+        default:
+          type: boolean
+          default: false
     InstanceClassList:
       type: object
       required: [items]
@@ -4504,7 +4704,7 @@ components:
           type: string
         instance_class:
           type: string
-          description: 规格，默认 `standard-2c4g`
+          description: 规格的 key（项目可用的规格之一），默认为租户默认规格
         target_id:
           type: string
           description: 指定机器（必须是项目可用的机器）；省略时由调度器选择

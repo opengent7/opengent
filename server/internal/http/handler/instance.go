@@ -11,7 +11,6 @@ import (
 
 // InstanceService 是实例接口依赖的用例。
 type InstanceService interface {
-	Classes(ctx context.Context) ([]domain.InstanceClass, error)
 	List(ctx context.Context, scope, projectID string, pageSize int, pageToken string) (*service.InstancePage, error)
 	Get(ctx context.Context, instanceID string) (sqlc.AgentInstance, error)
 	GetOperation(ctx context.Context, operationID string) (sqlc.Operation, error)
@@ -39,22 +38,6 @@ func (a *API) CreateGatewayTicket(ctx context.Context, req gen.CreateGatewayTick
 		return nil, err
 	}
 	return gen.CreateGatewayTicket201JSONResponse{Ticket: out.Ticket, ExpiresAt: out.ExpiresAt.UTC()}, nil
-}
-
-// ListInstanceClasses 返回实例规格。
-func (a *API) ListInstanceClasses(ctx context.Context, _ gen.ListInstanceClassesRequestObject) (gen.ListInstanceClassesResponseObject, error) {
-	cs, err := a.Instances.Classes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	resp := gen.ListInstanceClasses200JSONResponse{Items: make([]gen.InstanceClass, 0, len(cs))}
-	for _, c := range cs {
-		resp.Items = append(resp.Items, gen.InstanceClass{
-			Key: c.Key, CpuMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes, DiskBytes: c.DiskBytes,
-			Default: c.Key == domain.DefaultInstanceClass,
-		})
-	}
-	return resp, nil
 }
 
 // ListInstances 返回实例列表。

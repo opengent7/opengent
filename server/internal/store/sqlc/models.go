@@ -101,6 +101,7 @@ type AgentInstance struct {
 	StateChangedAt   pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	SandboxLevel     string
 }
 
 type AgentVersion struct {
@@ -173,6 +174,22 @@ type GatewayTicket struct {
 	ExpiresAt  pgtype.Timestamptz
 	UsedAt     pgtype.Timestamptz
 	CreatedAt  pgtype.Timestamptz
+}
+
+type InstanceClass struct {
+	ID                 string
+	TenantID           string
+	Key                string
+	Name               string
+	CpuMillis          int64
+	MemoryBytes        int64
+	DiskBytes          int64
+	SandboxLevel       string
+	AllowedTargetTypes []string
+	AllowedProjectIds  []string
+	IsDefault          bool
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
 }
 
 type Membership struct {

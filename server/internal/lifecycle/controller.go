@@ -333,7 +333,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if inst.TargetID.Valid && t.ID != inst.TargetID.String {
 				continue
 			}
-			runtimes[t.ID] = domain.SandboxRuntimeFor(t.MinSandboxLevel)
+			runtimes[t.ID] = domain.SandboxRuntimeFor(domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel))
 			targetIDs = append(targetIDs, t.ID)
 		}
 		nodes, err := q.ListSchedulableNodes(ctx, sqlc.ListSchedulableNodesParams{

@@ -476,6 +476,9 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 		}); err != nil {
 			return err
 		}
+		if err := seedInstanceClasses(ctx, q, tenantID); err != nil {
+			return err
+		}
 		res.DefaultProjectID = ids.New(ids.Project)
 		if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{
 			ID: res.DefaultProjectID, TenantID: tenantID, Name: "default", Slug: "default",

@@ -223,7 +223,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
 		}),
 
-		ModelProviders: providers,
+		ModelProviders:  providers,
+		InstanceClasses: service.NewInstanceClassService(db, rec),
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
 		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec), Translator: tr,

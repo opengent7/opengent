@@ -22,8 +22,8 @@ WHERE tenant_id = sqlc.arg('tenant_id');
 
 -- name: CreateInstance :one
 INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class,
-                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image)
-VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12)
+                             cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
+VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING *;
 
 -- name: GetInstance :one

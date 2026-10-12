@@ -65,6 +65,8 @@ const (
 	InstanceListAll TenantAction = "instance.list_all"
 	// ModelProviderManage 是维护模型供应商与其 API Key（需求文档 §10.2.9）。
 	ModelProviderManage TenantAction = "model_provider.manage"
+	// InstanceClassManage 是维护实例规格（需求文档 §10.2.6）。
+	InstanceClassManage TenantAction = "instance_class.manage"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -86,6 +88,7 @@ var tenantRules = map[TenantAction]map[string]bool{
 
 	InstanceListAll:     {TenantAdmin: true},
 	ModelProviderManage: {TenantAdmin: true},
+	InstanceClassManage: {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。

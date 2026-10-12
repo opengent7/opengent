@@ -69,18 +69,6 @@ type InstancePage struct {
 	NextPageToken string
 }
 
-// Classes 返回可用的实例规格。
-func (s *InstanceService) Classes(ctx context.Context) ([]domain.InstanceClass, error) {
-	_, p, err := scopeAndPrincipal(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return nil, err
-	}
-	return domain.InstanceClasses(), nil
-}
-
 // List 返回实例。scope 为 mine 时只有自己的实例；为 tenant 时是调用者可管理的实例（租户管理员为全部，
 // 项目管理员为所管理项目中的实例与自己的实例）。projectID 非空时只看该项目，调用者须能看到该项目。
 func (s *InstanceService) List(ctx context.Context, scope, projectID string, pageSize int, pageToken string) (*InstancePage, error) {
@@ -229,10 +217,6 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 	if err != nil {
 		return nil, invalidArgument("name", err)
 	}
-	class, err := domain.LookupInstanceClass(in.InstanceClass)
-	if err != nil {
-		return nil, invalidArgument("instance_class", err)
-	}
 	if err := validIdempotencyKey(in.IdempotencyKey); err != nil {
 		return nil, err
 	}
@@ -261,6 +245,11 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		if err := projectActive(project); err != nil {
 			return err
 		}
+		cls, err := resolveInstanceClass(ctx, q, sc.TenantID, project.ID, in.InstanceClass)
+		if err != nil {
+			return err
+		}
+		class := classResources(cls)
 		var targetID pgtype.Text
 		if in.TargetID != "" {
 			targets, err := q.ListTargetsForProjects(ctx, sqlc.ListTargetsForProjectsParams{TenantID: sc.TenantID, ProjectIds: []string{project.ID}})
@@ -285,7 +274,7 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		inst, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
 			ID: ids.New(ids.Instance), TenantID: sc.TenantID, ProjectID: project.ID, OwnerID: p.UserID, Name: name,
 			TargetID: targetID, InstanceClass: class.Key, CpuMillis: class.CPUMillis, MemoryBytes: class.MemoryBytes,
-			DiskBytes: class.DiskBytes, RuntimeVersionID: rv.ID, Image: rv.ImageRef,
+			DiskBytes: class.DiskBytes, RuntimeVersionID: rv.ID, Image: rv.ImageRef, SandboxLevel: cls.SandboxLevel,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "an instance with this name already exists").WithDetails(map[string]any{"field": "name"})

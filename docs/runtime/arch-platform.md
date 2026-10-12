@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-12（提交 3cb808c）
+> 最后核对：2026-10-12（M1b G1）
 > 关联代码：server/cmd/、server/internal/app/、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
 本文描述 M1a 完成时（2026-10-11）已实现的平台结构。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md` 的 D-014 至 D-023。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -87,6 +87,6 @@ M1a 为让端到端流程独立可用，以下能力用简化方式提供（2026
 | Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M1b / M2） |
 | 实例出站 | 普通 bridge 网络，只用于本地开发与测试 | 内部网络 + 出站代理（M1b），生产部署前必须切换 |
 | 生命周期 | 创建、启动、停止、删除（宽限与撤销）、重试 | 休眠、唤醒、重启、升级、快照、重建（M1b 起） |
-| 实例规格 | 平台内置 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g` | 租户自定义规格（M1b） |
+| 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格只能是 `standard` 沙箱等级 | Docker 上的 gVisor（M5） |
 | 执行目标 | 只有 Docker | K8s / K3s、SSH（后续阶段） |
 | 部署 | 单机 Compose；单 Gateway | Helm 多副本（M2） |
