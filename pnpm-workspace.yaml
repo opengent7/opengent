@@ -1,0 +1,12 @@
+# 只包含 admin-web 与 sdk/typescript；t3code 有自己的 workspace（AGENTS.md §2）。版本跟随 t3code 的 catalog，
+# 例外：typescript 固定 5.9——openapi-typescript 依赖 TypeScript 编译器的 JS API，TypeScript 7（原生实现）不提供。
+packages:
+  - sdk/typescript
+
+catalog:
+  "@types/node": 24.12.4
+  openapi-fetch: 0.17.0
+  openapi-typescript-helpers: 0.1.0
+  openapi-typescript: 7.13.0
+  typescript: 5.9.3
+  vite-plus: 1.0.0
