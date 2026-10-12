@@ -157,11 +157,9 @@ const PresetModelProviders = "model_providers"
 // EgressPresets 是内置预设（模型供应商的域名在运行时根据供应商的 Base URL 生成）。
 var EgressPresets = []EgressPreset{
 	{Key: PresetModelProviders},
-	{Key: "agent_endpoints", Domains: []string{
-		"api.anthropic.com", "statsig.anthropic.com", "console.anthropic.com", "claude.ai",
-		"api.openai.com", "chatgpt.com", "auth.openai.com",
-		"github.com", "raw.githubusercontent.com", "objects.githubusercontent.com",
-	}},
+	// Agent 服务端点暂时只放行 opengent.com（2026-10-12 确认）；Agent 自身的遥测与登录端点不在默认白名单中，
+	// 模型调用经"模型供应商"预设放行。
+	{Key: "agent_endpoints", Domains: []string{"opengent.com", "*.opengent.com"}},
 	{Key: "git_hosting", Domains: []string{
 		"github.com", "*.github.com", "*.githubusercontent.com", "gitlab.com", "*.gitlab.com", "bitbucket.org", "*.bitbucket.org",
 	}},
