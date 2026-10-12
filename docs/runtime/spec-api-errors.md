@@ -19,6 +19,8 @@
 
 ## 错误码
 
+全部错误码同时登记在 `openapi.yaml` 的 `ErrorCode` 枚举中（测试保证与 `internal/pkg/errs` 一致），SDK 的错误码常量由它生成；`error.code` 字段本身不限定为该枚举，客户端应容忍未知的新错误码。
+
 | code | HTTP | 含义 | 常见 `details` |
 | --- | --- | --- | --- |
 | `INVALID_ARGUMENT` | 400 | 参数不合法（含 `page_token`、请求体字段） | `field` |

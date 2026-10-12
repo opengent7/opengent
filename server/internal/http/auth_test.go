@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
+
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/http/handler"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -128,4 +130,30 @@ type lockedAuthn struct{}
 
 func (lockedAuthn) Authenticate(context.Context, string) (auth.Identity, error) {
 	return auth.Identity{}, errs.New(errs.CodeRateLimited, "slow down").WithDetails(map[string]any{"retry_after_seconds": 7})
+}
+
+// openapi.yaml 的 ErrorCode 枚举必须与 errs 中登记的错误码一致（SDK 的错误码常量由它生成）。
+func TestErrorCodeEnumMatchesErrs(t *testing.T) {
+	// 内嵌的 spec 经 oapi-codegen 裁剪，不含未被引用的 ErrorCode，因此读取源文件。
+	spec, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := spec.Components.Schemas["ErrorCode"]
+	if schema == nil {
+		t.Fatal("ErrorCode schema missing")
+	}
+	inSpec := map[string]bool{}
+	for _, v := range schema.Value.Enum {
+		inSpec[v.(string)] = true
+	}
+	for _, c := range errs.Codes() {
+		if !inSpec[string(c)] {
+			t.Errorf("error code %s is not in the ErrorCode enum", c)
+		}
+		delete(inSpec, string(c))
+	}
+	for c := range inSpec {
+		t.Errorf("ErrorCode enum has unknown code %s", c)
+	}
 }

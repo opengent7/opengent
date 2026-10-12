@@ -1,0 +1,12 @@
+{
+  "description": "三种 SDK 共用的契约用例（AGENTS.md §7）。按 operationId 调用，身份取自 e2e 状态文件（scripts/e2e-m1a.sh 生成）：member 为项目成员，other 为另一个租户的成员。tenant 字段为 \"$tenant\" 时取状态文件中的租户。",
+  "cases": [
+    { "name": "current user", "as": "member", "operation": "getMe", "expect": { "ok": true, "has": ["user", "tenants"] } },
+    { "name": "list own instances", "as": "member", "tenant": "$tenant", "operation": "listInstances", "args": { "query": { "scope": "mine" } }, "expect": { "ok": true, "has": ["items"] } },
+    { "name": "list projects", "as": "member", "tenant": "$tenant", "operation": "listProjects", "expect": { "ok": true, "has": ["items"] } },
+    { "name": "unknown instance is not found", "as": "member", "tenant": "$tenant", "operation": "getInstance", "args": { "path": { "instance": "ins_00000000000000000000000000" } }, "expect": { "error": "NOT_FOUND", "status": 404 } },
+    { "name": "member cannot read audit logs", "as": "member", "tenant": "$tenant", "operation": "listAuditLogs", "expect": { "error": "PERMISSION_DENIED", "status": 403 } },
+    { "name": "other tenant is not found", "as": "other", "tenant": "$tenant", "operation": "listProjects", "expect": { "error": "NOT_FOUND", "status": 404 } },
+    { "name": "invalid argument", "as": "member", "tenant": "$tenant", "operation": "listInstances", "args": { "query": { "page_token": "garbage" } }, "expect": { "error": "INVALID_ARGUMENT", "status": 400 } }
+  ]
+}

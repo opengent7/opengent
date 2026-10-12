@@ -70,3 +70,9 @@ compose --profile node up -d node
 
 echo "==> verify: instance lifecycle, connect, gateway access, security matrix"
 "$WORK/ogctl" e2e-m1a verify --state "$STATE"
+
+# TypeScript SDK 契约测试（sdk/testdata/contract.json）：CI 中或 E2E_SDK=1 时运行，需要 Node.js 24 与 pnpm。
+if [ "${CI:-}" = true ] || [ "${E2E_SDK:-}" = 1 ]; then
+  echo "==> SDK contract tests (TypeScript)"
+  OPENGENT_CONTRACT_STATE="$STATE" pnpm -C sdk/typescript contract
+fi

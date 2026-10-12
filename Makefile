@@ -34,11 +34,12 @@ build: ## 构建全部 Go 组件到 bin/
 	@mkdir -p bin
 	@for c in $(COMPONENTS); do (cd $(SERVER_DIR) && go build -ldflags "$(LDFLAGS)" -o ../bin/$$c ./cmd/$$c) || exit 1; done
 
-gen: ## oapi-codegen + sqlc + buf 生成（SDK 在后续任务接入）
+gen: ## oapi-codegen + sqlc + buf 生成；有 pnpm 时同时生成 TypeScript SDK（CI 的 sdk-typescript 任务检查一致性）
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool oapi-codegen -config api/oapi-codegen.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool sqlc generate
 	cd $(SERVER_DIR)/proto && go tool buf lint && go tool buf generate
+	@if command -v pnpm >/dev/null 2>&1; then pnpm -C sdk/typescript gen; else echo "pnpm 不可用，跳过 TypeScript SDK 生成"; fi
 
 migrate: ## goose up（数据库连接串取自 OPENGENT_DATABASE__URL）
 	@test -n "$$OPENGENT_DATABASE__URL" || { echo "请设置 OPENGENT_DATABASE__URL"; exit 1; }
@@ -58,8 +59,13 @@ e2e-m1a: ## M1a 端到端流程：Compose 启动平台、注册本机为 Docker 
 e2e: ## admin-web Playwright 用例
 	@echo "e2e：尚未实现（admin-web 建立后接入）"; exit 1
 
-sdk: ## 生成并测试三种 SDK
-	@echo "sdk：尚未实现（P1，M5）"; exit 1
+sdk: ## 生成并检查 SDK（目前为 TypeScript；Go / Python 在 M5）：类型检查、lint、单元测试、构建
+	pnpm install --frozen-lockfile
+	pnpm -C sdk/typescript gen
+	pnpm -C sdk/typescript typecheck
+	pnpm -C sdk/typescript lint
+	pnpm -C sdk/typescript test
+	pnpm -C sdk/typescript build
 
 lint: ## 静态检查
 	cd $(SERVER_DIR) && go tool golangci-lint run ./...

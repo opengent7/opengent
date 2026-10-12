@@ -6,6 +6,17 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-028 TypeScript SDK：自写资源层包装 openapi-fetch，错误码由 OpenAPI 枚举生成，TypeScript 固定 5.9（2026-10-12，有效）
+
+- 背景：K1 提前实现 TypeScript SDK（`sdk/typescript`，AGENTS.md §7），供 Admin Web（W 系列）与对接方使用。openapi-fetch 的调用形式是 `client.GET("/instances/{instance}", …)`，AGENTS 要求按 tag 分命名空间、方法名来自 operationId。
+- 决策：
+  1. 生成层：`openapi-typescript` 生成 `paths` 类型；`scripts/gen-operations.mjs` 生成"命名空间 → 方法 → 路径与方法"表。方法名取 operationId 去掉资源名词（完整的词），为空或冲突时保留 operationId；只收录 JSON 响应的接口，事件流与二进制由手写封装提供。封装层的参数统一为 `{ path, query, body, headers, signal }`，类型从 `paths` 推导，底层调用 openapi-fetch 的 `request()`。
+  2. 错误码：openapi.yaml 增加 `ErrorCode` 枚举（`ErrorBody.code` 仍为 string，旧客户端兼容新错误码），Go 测试校验它与 `errs` 中登记的错误码一致；SDK 的 `ErrorCodes` 常量由它生成。
+  3. TypeScript 固定 5.9：openapi-typescript 依赖 TypeScript 编译器的 JS API，t3code catalog 中的 TypeScript 7（原生实现）不提供；pnpm 的 overrides 不作用于 peer 依赖。其余版本跟随 t3code catalog（vite-plus 1.0.0、pnpm 11.10）。
+  4. 契约用例放在 `sdk/testdata/contract.json`，按 operationId 描述调用与期望，三种 SDK 共用；TypeScript 的运行器在 CI 的 e2e 任务中对 Compose 环境执行。
+  5. 版本 `1.0.0-alpha.0`，暂不发布（发布只在 CI 中进行，凭据由用户配置）。
+- 影响：方法名在首次发布前可以调整，发布后随 operationId 一起冻结；Go / Python SDK（M5）复用同样的命名规则与契约用例。
+
 ## D-027 出站代理：Go 实现、策略文件热加载、解析结果二次判定、增加 CONNECT 端口（2026-10-12，有效）
 
 - 背景：N1 用 Go 实现 `opengent-egress`，替代 M0 的 Node.js 原型（PRD §8.6.7，research-t3code-poc 4.6）。PRD 要求非 HTTP 协议"按 IP / CIDR + 端口规则转发"，但实例只接入内部网络、DNS 引流只能把域名指向代理，透明端口上取不到 SSH 等协议的目标；PRD 同时明确不做透明代理重定向。

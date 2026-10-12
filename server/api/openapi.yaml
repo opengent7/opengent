@@ -4643,6 +4643,35 @@ components:
               created_at: "2026-10-11T09:00:00Z"
 
   schemas:
+    ErrorCode:
+      type: string
+      description: |
+        错误码（大写下划线常量，永不翻译，AGENTS.md §3.3）。前端与 SDK 以此判断错误类型；含义见 docs/runtime/spec-api-errors.md。
+        `ErrorBody.error.code` 不限定为该枚举，以便旧客户端兼容新增的错误码。
+      enum:
+        - INVALID_ARGUMENT
+        - UNAUTHENTICATED
+        - PERMISSION_DENIED
+        - NOT_FOUND
+        - CONFLICT
+        - INVALID_STATE
+        - OPERATION_IN_PROGRESS
+        - QUOTA_EXCEEDED
+        - RATE_LIMITED
+        - UNAVAILABLE
+        - INTERNAL
+        - PAYLOAD_TOO_LARGE
+        - INVALID_CREDENTIALS
+        - INVALID_CURRENT_PASSWORD
+        - ACCOUNT_LOCKED
+        - ACCOUNT_DISABLED
+        - PASSWORD_CHANGE_REQUIRED
+        - WEAK_PASSWORD
+        - TENANT_SUSPENDED
+        - INVITATION_INVALID
+        - INSTANCE_WAKING
+        - INSTANCE_STOPPED
+        - INSTANCE_UNAVAILABLE
     ErrorBody:
       type: object
       required: [error]

@@ -16,6 +16,7 @@
 | G3 | 已完成 | 见 git log | 三级配额统一配额键（实例数、运行数、CPU、内存、存储）；租户管理员设置成员默认配额与单个成员覆盖（`tenants.member_quota_defaults`、`memberships.quota_overrides`）、项目配额；`/quotas`、`/projects/{project}/quota`、`/tenants/{tenant}/members/{user}/quota` 返回上限与用量；写操作审计 |
 | G5 | 已完成 | 见 git log | `GET /audit-logs`（租户管理员、审计员；时间、操作者、动作、资源、结果筛选，倒序游标分页）与 `GET /platform/audit-logs`（超级管理员，可按租户筛选）；超级管理员以租户视图或跨租户的查询本身写审计；新增查询索引 |
 | G6 | 已完成 | 见 git log | 租户品牌（显示名、主色、浅色 / 深色 Logo）与品牌素材（PostgreSQL 存储，≤ 256 KiB，公开读取，D-024）；租户安全策略（最低沙箱等级，新实例取规格与租户最低等级中较强者；是否允许成员自行添加 Skill / MCP）；`PATCH /me` 个人资料与界面偏好；系统设置（平台品牌、默认语言与时区）、公开品牌、编辑套餐、跨租户项目与用户列表、`enterTenantView` 审计标记；API 请求体上限 1 MiB（`PAYLOAD_TOO_LARGE`） |
+| K1 | 已完成 | 见 git log | `sdk/typescript`（`@opengent/sdk`）：openapi-typescript 生成层 + 命名空间方法表生成；封装层（令牌刷新、租户头、`OpenGentApiError`、`ErrorCodes`、幂等重试、分页、等待操作、事件流重连，D-028）；Vitest 单元测试；`sdk/testdata/contract.json` 契约用例在 CI e2e 中对 Compose 环境运行；`make gen` / `make sdk` 与 CI `sdk-typescript` 任务 |
 | K2 | 已完成 | 见 git log | `GET /events/stream`（SSE）：触发器写 `instance_events` 并 NOTIFY，`pubsub.Bus`（PostgreSQL LISTEN）分发；`scope=mine` / `tenant` 可见范围与实例列表一致；`Last-Event-ID` 续传、24 小时保留、`resync`、心跳（D-026） |
 | L1 | 已完成 | 见 git log | `:hibernate`、`:wake`、`:restart`（复用停止 / 启动阶段，D-025）、`:keep-awake`（≤ 49 小时，休眠中同时唤醒）、`:pin` / `:unpin`（暂限管理员）；补充三条失败边；休眠实例的停止同步完成；唤醒检查运行配额；Docker 集成测试覆盖休眠、唤醒、重启 |
 | N1 | 已完成 | 见 git log | `opengent-egress`（Go）：DNS 引流（UDP / TCP，AAAA 为空）、SNI / Host 透明转发、HTTP CONNECT 端口（非 HTTP 协议，D-027）；拒绝优先、元数据永不放行、私有地址需显式 CIDR、解析结果二次判定；策略文件热加载；拦截记录写日志；镜像 target `egress` |
