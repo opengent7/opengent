@@ -58,7 +58,7 @@ func main() {
 		stateDir := fs.String("state-dir", defaultStateDir, "directory for the node identity and certificates")
 		pool := fs.String("subnet-pool", "", "address pool for tenant networks, e.g. 10.213.0.0/16 (default: Docker's pools; 10.213.0.0/16 with the egress proxy)")
 		egress := fs.String("egress", envOr("OPENGENT_NODE_EGRESS", "proxy"), "egress mode: proxy (default) or open (local development only)")
-		egressImage := fs.String("egress-image", envOr("OPENGENT_NODE_EGRESS_IMAGE", "opengent/egress:"+version.Version), "egress proxy image")
+		egressImage := fs.String("egress-image", envOr("OPENGENT_NODE_EGRESS_IMAGE", version.Image("egress")), "egress proxy image")
 		egressDir := fs.String("egress-dir", envOr("OPENGENT_NODE_EGRESS_DIR", "/var/lib/opengent-egress"), "directory for the egress policy file")
 		hostFirewall := fs.String("host-firewall", envOr("OPENGENT_NODE_HOST_FIREWALL", "nftables"), "host-side default deny for instance networks in egress proxy mode: nftables or off")
 		egressVolume := fs.String("egress-volume", envOr("OPENGENT_NODE_EGRESS_VOLUME", ""), "Docker volume mounted at --egress-dir and shared with the egress proxy (when the node agent runs in a container)")
