@@ -50,6 +50,8 @@ tags:
     description: 品牌与品牌素材
   - name: platform
     description: 平台管理（超级管理员）
+  - name: events
+    description: 事件流
 paths:
   /healthz:
     get:
@@ -4392,6 +4394,67 @@ paths:
               example:
                 branding: {display_name: OpenGent, primary_color: "#18181b"}
                 default_locale: zh-CN
+  /events/stream:
+    get:
+      operationId: streamEvents
+      tags: [events]
+      summary: 实例事件流（SSE）
+      description: |
+        Server-Sent Events：当前租户中调用者可见实例的变化（需求文档 §6.4、§7.4）。`scope=mine`（默认）只推送自己的实例；
+        `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
+
+        事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
+        `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
+        （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
+        错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [mine, tenant]
+            default: mine
+        - name: last_event_id
+          in: query
+          required: false
+          description: 续传位置（与 `Last-Event-ID` 请求头等价，请求头优先）
+          schema:
+            type: string
+            example: "1024"
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema:
+            type: string
+            example: "1024"
+      responses:
+        "200":
+          description: 事件流
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            X-Accel-Buffering:
+              description: 提示反向代理不要缓冲
+              schema:
+                type: string
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |
+                id: 1025
+                event: instance.updated
+                data: {"id":"ins_01j9z3k6x8q2w5e7r9t1y3u5i7","project_id":"prj_01j9z3k6x8q2w5e7r9t1y3u5i7","owner_id":"usr_01j9z3k6x8q2w5e7r9t1y3u5i7","name":"dev","state":"running","desired_state":"running","status_reason":"","status_message":"","pinned":false,"updated_at":"2026-10-12T08:00:00Z"}
+
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
 components:
   securitySchemes:
     bearerAuth:

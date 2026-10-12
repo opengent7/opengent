@@ -2,7 +2,7 @@
 
 > 状态：有效
 > 最后核对：2026-10-12
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、server/internal/domain/quota.go、server/internal/service/quota.go
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -30,7 +30,7 @@
 
 ## 异步操作
 
-- `POST /instances`、`:start`、`:stop`、`:hibernate`、`:wake`、`:restart`、`:keep-awake`、`:retry`、`DELETE /instances/{id}` 返回 `202` 与 `{instance, operation}`；`:undelete`、对休眠实例的 `:stop`、对运行中实例的 `:keep-awake` 同步完成，操作状态直接为 `succeeded`。进度用 `GET /operations/{id}` 查询（`pending → running → succeeded | failed`）。
+- `POST /instances`、`:start`、`:stop`、`:hibernate`、`:wake`、`:restart`、`:keep-awake`、`:retry`、`DELETE /instances/{id}` 返回 `202` 与 `{instance, operation}`；`:undelete`、对休眠实例的 `:stop`、对运行中实例的 `:keep-awake` 同步完成，操作状态直接为 `succeeded`。进度用 `GET /operations/{id}` 查询或订阅事件流（`pending → running → succeeded | failed`）。
 - 同一实例同时只有一个进行中的操作（`operations` 的部分唯一索引）；冲突返回 `OPERATION_IN_PROGRESS`。
 - 写操作支持 `Idempotency-Key`：同一用户 24 小时内用相同的键重复请求，返回第一次创建的操作（重放也写审计）。
 - API 在同一事务中校验矩阵与配额、改变状态、写入 `operations` 并放入 River 队列；控制器按阶段推进：
@@ -45,6 +45,13 @@
 
 - 每次向节点发送的指令带 `operation_id = <操作 ID>.<发送次数>`，NodeService 只接受当前这一次的结果；同一阶段最多发送 3 次（指数退避），超过后实例转 `failed` 并记录原因（见 `spec-api-errors.md`）。清除不会失败，节点恢复后继续。
 - 时限：等待节点创建并启动容器 `lifecycle.ensure_timeout`（默认 15 分钟，含拉取镜像），等待就绪 `lifecycle.ready_timeout`（默认 5 分钟）。
+
+## 事件流（D-026）
+
+- `GET /events/stream`（SSE）推送当前租户中调用者可见实例的变化：`scope=mine`（默认）只有自己的实例，`scope=tenant` 与实例列表的可见范围一致。事件类型 `instance.updated`（状态、期望状态、节点、失败原因、钉住、保持唤醒、删除期限、名称变化时）与 `operation.updated`（操作创建、阶段或状态变化时），`data` 为摘要 JSON。
+- 事件由数据库触发器在实例与操作变化时写入 `instance_events` 并在提交时 `pg_notify('og_events')`，控制面经 LISTEN 分发；只有提交的变化才会推送，任何代码路径都不会漏发。
+- 事件 `id` 单调递增；断线后用 `Last-Event-ID`（或 `last_event_id`）续传。保留 24 小时；续传位置已被清理或积压超过 1000 条时先发送 `resync`，客户端应重新拉取列表。空闲时每 15 秒发送心跳注释。
+- 订阅者处理过慢或与数据库的监听连接中断时，服务端结束该连接，客户端重连续传。
 
 ## 保持唤醒与钉住
 

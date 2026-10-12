@@ -30,6 +30,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -67,6 +68,8 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	if err := built.Lifecycle.Runner.Start(ctx); err != nil {
 		return fmt.Errorf("start lifecycle workers: %w", err)
 	}
+	defer built.Bus.Close()
+	go pruneEvents(ctx, built.DB, logger)
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
 		defer cancel()
@@ -110,6 +113,31 @@ type Server struct {
 	CA *pki.CA
 	// Lifecycle 是实例生命周期控制器。
 	Lifecycle *Lifecycle
+	// Bus 是事件广播（PostgreSQL LISTEN/NOTIFY）；RunServer 退出时关闭。
+	Bus *pubsub.Postgres
+	// DB 用于后台维护任务（事件清理）。
+	DB *store.Store
+}
+
+// eventPruneInterval 是清理过期事件的间隔。
+const eventPruneInterval = 10 * time.Minute
+
+// pruneEvents 定期删除超过保留期的实例事件，直到 ctx 结束。多副本同时执行也无害（删除是幂等的）。
+func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
+	ticker := time.NewTicker(eventPruneInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := service.PruneEvents(ctx, db, clock.Real{}.Now()); err != nil {
+				logger.WarnContext(ctx, "prune instance events", "error", err)
+			} else if n > 0 {
+				logger.DebugContext(ctx, "pruned instance events", "count", n)
+			}
+		}
+	}
 }
 
 // NewServerHandler 组装控制面并返回 HTTP 处理链。
@@ -209,6 +237,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return nil, err
 	}
 	tenants := service.NewTenantService(db, rec, hasher, lc.Queue)
+	bus := pubsub.NewPostgres(db.Pool(), logger)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
@@ -228,6 +257,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Quotas:          service.NewQuotaService(db, rec),
 		AuditLogs:       service.NewAuditLogService(db, rec),
 		BrandAssets:     service.NewBrandAssetService(db),
+		Events:          service.NewEventService(db, bus, logger),
 		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
 			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain,
 		}),
@@ -240,7 +270,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, err
 	}
-	return &Server{Handler: h, Nodes: nodes, CA: ca, Lifecycle: lc}, nil
+	return &Server{Handler: h, Nodes: nodes, CA: ca, Lifecycle: lc, Bus: bus, DB: db}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

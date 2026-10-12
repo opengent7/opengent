@@ -115,6 +115,8 @@ type Querier interface {
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
+	// 续传位置是否仍在保留期内。
+	InstanceEventExists(ctx context.Context, arg InstanceEventExistsParams) (bool, error)
 	// 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
 	// CPU / 内存之和与全部实例的磁盘之和。counted_states / running_states 由 domain 层给出。
 	InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error)
@@ -128,6 +130,8 @@ type Querier interface {
 	ListInstanceClasses(ctx context.Context, tenantID string) ([]InstanceClass, error)
 	// 项目可用的规格：未限定项目的规格与指定给该项目的规格。
 	ListInstanceClassesForProject(ctx context.Context, arg ListInstanceClassesForProjectParams) ([]InstanceClass, error)
+	// 续传：租户内 seq 之后的事件（可见范围由调用方按项目与所有者过滤）。
+	ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error)
 	// 实例列表，按 (created_at, id) 游标分页。owner_id 为空表示不按所有者过滤；admin_user_id 非空时
 	// 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
 	ListInstancesPage(ctx context.Context, arg ListInstancesPageParams) ([]AgentInstance, error)
@@ -150,6 +154,8 @@ type Querier interface {
 	ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error)
 	ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
+	// 用户担任项目管理员的项目（事件流 scope=tenant 的可见范围）。
+	ListProjectsAdministeredBy(ctx context.Context, arg ListProjectsAdministeredByParams) ([]string, error)
 	// 用户所属的项目（成员视图）。
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]Project, error)
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
@@ -183,6 +189,8 @@ type Querier interface {
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
 	// 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
+	// 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
+	PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
 	// 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
 	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。

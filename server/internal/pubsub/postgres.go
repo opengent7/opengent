@@ -1,0 +1,163 @@
+package pubsub
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// subscriberBuffer 是每个订阅者的缓冲；写满时关闭该订阅者，避免拖慢广播。
+const subscriberBuffer = 256
+
+// Postgres 用一个专用连接 LISTEN 各频道，并把通知分发给进程内的订阅者。
+type Postgres struct {
+	pool   *pgxpool.Pool
+	logger *slog.Logger
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu        sync.Mutex
+	listening map[string]bool
+	subs      map[string]map[chan []byte]struct{}
+	wg        sync.WaitGroup
+}
+
+// NewPostgres 创建基于 LISTEN/NOTIFY 的 Bus。监听在第一次订阅某频道时开始，Close 时结束。
+func NewPostgres(pool *pgxpool.Pool, logger *slog.Logger) *Postgres {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Postgres{
+		pool: pool, logger: logger, ctx: ctx, cancel: cancel,
+		listening: map[string]bool{}, subs: map[string]map[chan []byte]struct{}{},
+	}
+}
+
+// Close 停止监听并关闭全部订阅。
+func (p *Postgres) Close() {
+	p.cancel()
+	p.wg.Wait()
+}
+
+// Subscribe 实现 Bus。channel 必须是合法的 PostgreSQL 标识符（由调用方使用常量）。
+func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte, error) {
+	if !validChannel(channel) {
+		return nil, fmt.Errorf("invalid channel name %q", channel)
+	}
+	ch := make(chan []byte, subscriberBuffer)
+	p.mu.Lock()
+	if p.ctx.Err() != nil {
+		p.mu.Unlock()
+		return nil, errors.New("bus is closed")
+	}
+	if p.subs[channel] == nil {
+		p.subs[channel] = map[chan []byte]struct{}{}
+	}
+	p.subs[channel][ch] = struct{}{}
+	if !p.listening[channel] {
+		p.listening[channel] = true
+		p.wg.Add(1)
+		go p.listen(channel)
+	}
+	p.mu.Unlock()
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-p.ctx.Done():
+		}
+		p.drop(channel, ch)
+	}()
+	return ch, nil
+}
+
+// drop 移除并关闭订阅者（可重复调用）。
+func (p *Postgres) drop(channel string, ch chan []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.subs[channel][ch]; ok {
+		delete(p.subs[channel], ch)
+		close(ch)
+	}
+}
+
+// dropAll 关闭频道的全部订阅者：连接中断期间可能漏掉通知，订阅者需要重新连接并从持久化的事件续传。
+func (p *Postgres) dropAll(channel string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for ch := range p.subs[channel] {
+		delete(p.subs[channel], ch)
+		close(ch)
+	}
+}
+
+func (p *Postgres) dispatch(channel string, payload []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for ch := range p.subs[channel] {
+		select {
+		case ch <- payload:
+		default:
+			delete(p.subs[channel], ch)
+			close(ch)
+		}
+	}
+}
+
+// listen 持续监听频道，连接失败时退避重连。
+func (p *Postgres) listen(channel string) {
+	defer p.wg.Done()
+	backoff := time.Second
+	for p.ctx.Err() == nil {
+		err := p.listenOnce(channel)
+		p.dropAll(channel)
+		if p.ctx.Err() != nil {
+			break
+		}
+		p.logger.Warn("event listener disconnected", "channel", channel, "error", err, "retry_in", backoff)
+		select {
+		case <-time.After(backoff):
+		case <-p.ctx.Done():
+		}
+		backoff = min(backoff*2, 30*time.Second)
+	}
+	p.dropAll(channel)
+}
+
+func (p *Postgres) listenOnce(channel string) error {
+	pc, err := p.pool.Acquire(p.ctx)
+	if err != nil {
+		return fmt.Errorf("acquire listener connection: %w", err)
+	}
+	conn := pc.Hijack() // 该连接只用于 LISTEN，结束时关闭，不归还连接池
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = conn.Close(closeCtx)
+	}()
+	if _, err := conn.Exec(p.ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
+		return fmt.Errorf("listen %s: %w", channel, err)
+	}
+	for {
+		n, err := conn.WaitForNotification(p.ctx)
+		if err != nil {
+			return err
+		}
+		p.dispatch(channel, []byte(n.Payload))
+	}
+}
+
+func validChannel(s string) bool {
+	if s == "" || len(s) > 63 {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+			return false
+		}
+	}
+	return true
+}

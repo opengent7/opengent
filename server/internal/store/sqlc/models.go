@@ -205,6 +205,17 @@ type InstanceClass struct {
 	UpdatedAt          pgtype.Timestamptz
 }
 
+type InstanceEvent struct {
+	Seq        int64
+	TenantID   string
+	ProjectID  string
+	InstanceID string
+	OwnerID    string
+	Type       string
+	Data       []byte
+	CreatedAt  pgtype.Timestamptz
+}
+
 type Membership struct {
 	TenantID       string
 	UserID         string
