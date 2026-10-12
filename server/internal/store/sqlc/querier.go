@@ -84,6 +84,8 @@ type Querier interface {
 	GetInstanceRoute(ctx context.Context, id string) (GetInstanceRouteRow, error)
 	// 平台作用域内调用（接受邀请时还不知道租户）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
+	// 实例最近一次的操作（判断失败是否来自唤醒）。
+	GetLatestOperation(ctx context.Context, arg GetLatestOperationParams) (Operation, error)
 	GetLifecyclePolicy(ctx context.Context, arg GetLifecyclePolicyParams) (LifecyclePolicy, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)

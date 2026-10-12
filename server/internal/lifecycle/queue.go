@@ -163,3 +163,10 @@ func (w *idleSweepWorker) Work(ctx context.Context, _ *river.Job[IdleSweepArgs])
 }
 
 func (w *idleSweepWorker) Timeout(*river.Job[IdleSweepArgs]) time.Duration { return 5 * time.Minute }
+
+// NewInsertOnlyQueue 创建只写入任务、不执行任务的队列：供不运行控制器的进程（Gateway 访问唤醒）在事务中放入操作，
+// 由控制面的 worker 执行。
+func NewInsertOnlyQueue(pool *pgxpool.Pool, logger *slog.Logger) (*Queue, error) {
+	q, _, err := NewQueue(pool, NewController(Options{Logger: logger}), 0, logger)
+	return q, err
+}

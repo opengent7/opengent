@@ -4869,6 +4869,7 @@ components:
         - INSTANCE_WAKING
         - INSTANCE_STOPPED
         - INSTANCE_UNAVAILABLE
+        - INSTANCE_WAKE_FAILED
     ErrorBody:
       type: object
       required: [error]

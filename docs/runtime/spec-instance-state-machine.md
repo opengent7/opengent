@@ -73,6 +73,12 @@
 - 修改生命周期策略（设置或删除任一层）时，受影响的运行中实例从修改时刻重新计算空闲时长。
 - `GET /lifecycle-policies:effective?instance_id=` 返回预计休眠时间 `hibernate_at`（实例内活跃会推迟）。
 
+## 访问唤醒
+
+- 所有者经 Gateway 访问（HTTP 或 WebSocket 升级）或调用 `:connect` 时，休眠的实例被唤醒（审计 `wakeInstance`，`reason=access`），响应 `503 INSTANCE_WAKING`；未通过平台层鉴权的请求不会触发唤醒。唤醒在行锁内发起，并发访问只产生一个唤醒操作。
+- 唤醒与 `:wake` 一样检查项目状态与运行配额，被拒绝时返回 `409 INSTANCE_WAKE_FAILED`（实例保持休眠）；唤醒操作失败后实例为 `failed`，之后的访问与 `:connect` 返回 `INSTANCE_WAKE_FAILED` 与失败原因，可用 `:retry` 恢复。
+- Gateway 不运行控制器，只在事务中放入唤醒操作，由控制面执行；客户端可订阅事件流获取进度。
+
 ## 保持唤醒与钉住
 
 - `:keep-awake`（`hours` 0 至生效策略的上限，最多 49，0 取消）：记录 `keep_awake_until`，截止前不因空闲而休眠。对休眠的实例同时唤醒，返回唤醒操作，受运行配额限制。所有者与管理员可以操作。

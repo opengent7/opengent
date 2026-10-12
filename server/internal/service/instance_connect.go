@@ -70,10 +70,20 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string) (*Conn
 		if inst, err = ownedInstance(ctx, q, sc.TenantID, instanceID, p); err != nil {
 			return err
 		}
+		if inst.State == string(domain.StateHibernated) {
+			return nil // 在事务外唤醒（WakeForAccess 自己加锁）
+		}
+		if err := wakeFailure(ctx, q, inst); err != nil {
+			return err
+		}
 		return connectStateErr(inst)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("connect %s: %w", instanceID, err)
+	}
+	// 需求文档 §5.2.1：对休眠的实例 :connect 触发唤醒并返回 INSTANCE_WAKING。
+	if inst.State == string(domain.StateHibernated) {
+		return nil, s.WakeForAccess(ctx, sc.TenantID, instanceID, p.UserID)
 	}
 	if s.conn.Pairing == nil {
 		return nil, errs.New(errs.CodeUnavailable, "instance access is not configured")

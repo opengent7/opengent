@@ -385,6 +385,44 @@ func (q *Queries) GetInstanceRoute(ctx context.Context, id string) (GetInstanceR
 	return i, err
 }
 
+const getLatestOperation = `-- name: GetLatestOperation :one
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1
+`
+
+type GetLatestOperationParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+// 实例最近一次的操作（判断失败是否来自唤醒）。
+func (q *Queries) GetLatestOperation(ctx context.Context, arg GetLatestOperationParams) (Operation, error) {
+	row := q.db.QueryRow(ctx, getLatestOperation, arg.TenantID, arg.InstanceID)
+	var i Operation
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.InstanceID,
+		&i.Type,
+		&i.Status,
+		&i.Phase,
+		&i.PhaseStartedAt,
+		&i.ActorType,
+		&i.RequestedBy,
+		&i.IdempotencyKey,
+		&i.Attempts,
+		&i.NodeResult,
+		&i.NodeError,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getOperation = `-- name: GetOperation :one
 SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at FROM operations WHERE tenant_id = $1 AND id = $2
 `

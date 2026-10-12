@@ -80,5 +80,7 @@ other = "auditor"
 other = "The instance is starting, please try again shortly"
 [error.INSTANCE_STOPPED]
 other = "The instance is stopped; start it first"
+[error.INSTANCE_WAKE_FAILED]
+other = "The instance could not be woken up"
 [error.INSTANCE_UNAVAILABLE]
 other = "The instance is not available in its current state"

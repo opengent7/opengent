@@ -217,3 +217,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running'
   AND (sqlc.narg('instance_class')::text IS NULL OR instance_class = sqlc.narg('instance_class'))
   AND (sqlc.narg('id')::text IS NULL OR id = sqlc.narg('id'))
   AND (last_active_at IS NULL OR last_active_at < sqlc.arg('at'));
+
+-- name: GetLatestOperation :one
+-- 实例最近一次的操作（判断失败是否来自唤醒）。
+SELECT * FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1;
