@@ -95,6 +95,7 @@ type Querier interface {
 	GetPlan(ctx context.Context, id string) (Plan, error)
 	// 设置平台品牌时校验 Logo 是平台素材。
 	GetPlatformBrandAssetMeta(ctx context.Context, id string) (string, error)
+	GetPlatformSettings(ctx context.Context) (PlatformSetting, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
 	// 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
@@ -143,6 +144,10 @@ type Querier interface {
 	ListPlans(ctx context.Context) ([]Plan, error)
 	// 跨租户审计日志（超级管理员，平台作用域）；tenant_id 为空表示全部租户（含不属于任何租户的记录）。
 	ListPlatformAuditLogsPage(ctx context.Context, arg ListPlatformAuditLogsPageParams) ([]AuditLog, error)
+	// 跨租户项目列表（平台作用域）；tenant_id / q 为空表示不过滤；q 已转义 LIKE 通配符。
+	ListPlatformProjects(ctx context.Context, arg ListPlatformProjectsParams) ([]ListPlatformProjectsRow, error)
+	// 跨租户用户列表（平台作用域），附带所属租户；q 已转义 LIKE 通配符。
+	ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error)
 	ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
 	// 用户所属的项目（成员视图）。
@@ -217,6 +222,9 @@ type Querier interface {
 	UpdateModelProvider(ctx context.Context, arg UpdateModelProviderParams) (ModelProvider, error)
 	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error)
 	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error)
+	// 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。
+	UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, error)
+	UpdatePlatformSettings(ctx context.Context, arg UpdatePlatformSettingsParams) (PlatformSetting, error)
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
 	UpdateProjectMemberRole(ctx context.Context, arg UpdateProjectMemberRoleParams) (int64, error)
 	UpdateProjectStatus(ctx context.Context, arg UpdateProjectStatusParams) (Project, error)

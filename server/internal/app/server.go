@@ -228,6 +228,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Quotas:          service.NewQuotaService(db, rec),
 		AuditLogs:       service.NewAuditLogService(db, rec),
 		BrandAssets:     service.NewBrandAssetService(db),
+		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
+			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain,
+		}),
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
 		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec), Translator: tr,

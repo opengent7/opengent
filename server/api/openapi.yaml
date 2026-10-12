@@ -48,6 +48,8 @@ tags:
     description: 审计日志
   - name: branding
     description: 品牌与品牌素材
+  - name: platform
+    description: 平台管理（超级管理员）
 paths:
   /healthz:
     get:
@@ -335,6 +337,55 @@ paths:
         "204":
           description: 已注销
         "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /plans/{plan}:
+    patch:
+      operationId: updatePlan
+      tags: [tenants]
+      summary: 修改套餐
+      description: |
+        超级管理员（需求文档 §10.2.14"套餐定义"）。未提供的字段保持不变；`default_quotas` 整体替换；`max_projects` 为 0
+        表示不限。修改对使用该套餐的全部租户立即生效（已有资源不受影响，只影响之后的配额检查）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: plan
+          in: path
+          required: true
+          schema:
+            type: string
+            example: pln_default
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlanUpdate"
+            example:
+              name: 默认套餐
+              default_quotas: {instances: 50, member_instances: 5, member_running_instances: 2}
+              max_projects: 20
+      responses:
+        "200":
+          description: 修改后的套餐
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+              example:
+                id: pln_default
+                key: default
+                name: 默认套餐
+                default_quotas: {instances: 50, member_instances: 5, member_running_instances: 2}
+                max_projects: 20
+                is_default: true
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
@@ -2048,7 +2099,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/TenantBranding"
+              $ref: "#/components/schemas/Branding"
             example:
               display_name: Acme Cloud Dev
               primary_color: "#4f46e5"
@@ -3929,6 +3980,225 @@ paths:
           $ref: "#/components/responses/Error"
         "403":
           $ref: "#/components/responses/Error"
+  /tenants/{tenant}:enter-view:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    post:
+      operationId: enterTenantView
+      tags: [platform]
+      summary: 记录进入租户视图
+      description: |
+        超级管理员以租户视图管理某个租户前调用（Admin Web 切换到该租户时），写一条审计作为"进入租户视图"的标记
+        （需求文档 §10.2.14）；之后的写操作审计中角色为 `super_admin`。只允许超级管理员。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "204":
+          description: 已记录
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /platform/projects:
+    get:
+      operationId: listPlatformProjects
+      tags: [platform]
+      summary: 全部项目
+      description: |
+        超级管理员跨租户列出项目，可按租户筛选、按名称或 slug 搜索（不区分大小写的包含匹配）。每次查询写审计。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: tenant_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+        - $ref: "#/components/parameters/SearchQuery"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 项目
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformProjectList"
+              example:
+                items:
+                  - id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_slug: acme
+                    tenant_name: Acme
+                    slug: default
+                    name: Default
+                    status: active
+                    member_count: 4
+                    instance_count: 3
+                    created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /platform/users:
+    get:
+      operationId: listPlatformUsers
+      tags: [platform]
+      summary: 全部用户
+      description: |
+        超级管理员跨租户列出用户，可按邮箱或姓名搜索（不区分大小写的包含匹配）。每次查询写审计。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/SearchQuery"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformUserList"
+              example:
+                items:
+                  - id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    email: alice@example.com
+                    name: Alice
+                    status: active
+                    is_super_admin: false
+                    tenants:
+                      - {id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7, slug: acme, role: member}
+                    last_login_at: "2026-10-12T07:00:00Z"
+                    created_at: "2026-10-10T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /platform/brand-assets:
+    post:
+      operationId: createPlatformBrandAsset
+      tags: [platform]
+      summary: 上传平台品牌素材
+      description: 超级管理员上传平台 Logo（规则同租户素材）。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BrandAssetUpload"
+            example:
+              content_type: image/png
+              data: iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==
+      responses:
+        "201":
+          description: 素材
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrandAsset"
+              example:
+                id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                content_type: image/png
+                size_bytes: 70
+                sha256: 2f1b0e6c6a7c8f3d9e2a1b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80
+                url: /api/v1/brand-assets/ast_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+
+  /settings:
+    get:
+      operationId: getSystemSettings
+      tags: [platform]
+      summary: 系统设置
+      description: |
+        超级管理员（需求文档 §10.2.12 的 P0 部分）：平台品牌、平台默认语言与时区；`public_url`、`env_domain` 来自部署配置，只读。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 系统设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemSettings"
+              example:
+                branding: {display_name: OpenGent, primary_color: "#18181b"}
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                public_url: https://opengent.example.com
+                env_domain: env.opengent.example.com
+                updated_at: "2026-10-12T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updateSystemSettings
+      tags: [platform]
+      summary: 修改系统设置
+      description: 超级管理员，整体替换可修改的部分。Logo 必须是平台素材。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SystemSettingsUpdate"
+            example:
+              branding: {display_name: OpenGent, primary_color: "#18181b"}
+              default_locale: zh-CN
+              default_timezone: Asia/Shanghai
+      responses:
+        "200":
+          description: 修改后的系统设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemSettings"
+              example:
+                branding: {display_name: OpenGent, primary_color: "#18181b"}
+                default_locale: zh-CN
+                default_timezone: Asia/Shanghai
+                public_url: https://opengent.example.com
+                env_domain: env.opengent.example.com
+                updated_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /branding:
+    get:
+      operationId: getPublicBranding
+      tags: [branding]
+      summary: 平台品牌（公开）
+      description: 登录页等未认证页面使用的平台品牌与默认语言。错误码：无。
+      security: []
+      responses:
+        "200":
+          description: 平台品牌
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicBranding"
+              example:
+                branding: {display_name: OpenGent, primary_color: "#18181b"}
+                default_locale: zh-CN
 components:
   securitySchemes:
     bearerAuth:
@@ -3937,6 +4207,15 @@ components:
       bearerFormat: JWT
 
   parameters:
+    SearchQuery:
+      name: q
+      in: query
+      required: false
+      description: 搜索词（不区分大小写的包含匹配）
+      schema:
+        type: string
+        maxLength: 100
+        example: acme
     AuditSince:
       name: since
       in: query
@@ -4325,14 +4604,14 @@ components:
             - $ref: "#/components/schemas/Quotas"
           description: 生效配额（套餐默认值叠加覆盖）；缺少的键表示不限制
         branding:
-          $ref: "#/components/schemas/TenantBranding"
+          $ref: "#/components/schemas/Branding"
         security_policy:
           $ref: "#/components/schemas/TenantSecurityPolicy"
         created_at:
           type: string
           format: date-time
 
-    TenantBranding:
+    Branding:
       type: object
       properties:
         display_name:
@@ -4502,6 +4781,147 @@ components:
           description: 项目数上限；缺省表示不限
         is_default:
           type: boolean
+
+    PlanUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        default_quotas:
+          $ref: "#/components/schemas/Quotas"
+        max_projects:
+          type: integer
+          minimum: 0
+          description: 项目数上限；0 表示不限
+
+    PlatformProject:
+      type: object
+      required: [id, tenant_id, tenant_slug, tenant_name, slug, name, status, member_count, instance_count, created_at]
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        tenant_slug:
+          type: string
+        tenant_name:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [active, archived]
+        member_count:
+          type: integer
+        instance_count:
+          type: integer
+          description: 实例数（不含已清除）
+        created_at:
+          type: string
+          format: date-time
+    PlatformProjectList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformProject"
+        next_page_token:
+          type: string
+    PlatformUserTenant:
+      type: object
+      required: [id, slug, role]
+      properties:
+        id:
+          type: string
+        slug:
+          type: string
+        role:
+          type: string
+          enum: [tenant_admin, member, auditor]
+    PlatformUser:
+      type: object
+      required: [id, email, name, status, is_super_admin, tenants, created_at]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [active, disabled]
+        is_super_admin:
+          type: boolean
+        tenants:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformUserTenant"
+        last_login_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    PlatformUserList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformUser"
+        next_page_token:
+          type: string
+    SystemSettings:
+      type: object
+      required: [branding, default_locale, default_timezone, public_url, env_domain, updated_at]
+      properties:
+        branding:
+          $ref: "#/components/schemas/Branding"
+        default_locale:
+          type: string
+          enum: [zh-CN, en-US]
+        default_timezone:
+          type: string
+        public_url:
+          type: string
+          readOnly: true
+          description: 部署配置 `http.public_url`
+        env_domain:
+          type: string
+          readOnly: true
+          description: 部署配置 `http.env_domain`
+        updated_at:
+          type: string
+          format: date-time
+    SystemSettingsUpdate:
+      type: object
+      required: [branding, default_locale, default_timezone]
+      properties:
+        branding:
+          $ref: "#/components/schemas/Branding"
+        default_locale:
+          type: string
+          enum: [zh-CN, en-US]
+        default_timezone:
+          type: string
+          maxLength: 64
+    PublicBranding:
+      type: object
+      required: [branding, default_locale]
+      properties:
+        branding:
+          $ref: "#/components/schemas/Branding"
+        default_locale:
+          type: string
+          enum: [zh-CN, en-US]
 
     TenantList:
       type: object

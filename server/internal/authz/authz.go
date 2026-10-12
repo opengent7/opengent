@@ -174,6 +174,14 @@ const (
 	PlatformManageCatalog PlatformAction = "platform.manage_catalog"
 	// PlatformReadAudit 是跨租户查询审计日志（需求文档 §10.2.14）。
 	PlatformReadAudit PlatformAction = "platform.read_audit"
+	// PlatformManageSettings 是修改系统设置与平台品牌素材（需求文档 §10.2.12）。
+	PlatformManageSettings PlatformAction = "platform.manage_settings"
+	// PlatformManagePlans 是修改套餐。
+	PlatformManagePlans PlatformAction = "platform.manage_plans"
+	// PlatformListAll 是跨租户列出项目与用户（需求文档 §10.2.14）。
+	PlatformListAll PlatformAction = "platform.list_all"
+	// PlatformEnterTenantView 是以超级管理员身份进入租户视图。
+	PlatformEnterTenantView PlatformAction = "platform.enter_tenant_view"
 )
 
 // CanPlatform 判定平台级动作。平台资源的存在不是秘密，因此非超级管理员返回 403 而不是 404。

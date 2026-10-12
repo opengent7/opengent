@@ -67,12 +67,13 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 租户级，每种类型一条：`anthropic`（Claude Code）、`openai`（Codex，Responses API）。Key 信封加密（D-018）只写不读。实例启动的配置阶段，控制面解密并下发与 Agent 无关的条目（同一操作只解密一次并写一条 `useModelProviderKeys` 审计）；Runtime Agent 的适配层（`internal/runtimeagent/adapter/<agent>`）生成 Claude Code 的 `ANTHROPIC_*` 环境变量、Codex 的 `~/.codex/config.toml`（只引用 `OPENAI_API_KEY`）与 T3 `settings.json` 的 `customModels`（合并，保留其他设置）。修改供应商需要重启实例生效。
 
-## 租户与用户设置（D-024）
+## 租户、用户与平台设置（D-024）
 
 - 品牌：`PUT /tenants/{tenant}/branding`（显示名、主色 `#rrggbb`、浅色 / 深色 Logo），未设置的字段由界面继承平台品牌；对比度检查与回退在前端。Logo 先经 `POST /tenants/{tenant}/brand-assets` 上传（PNG / JPEG / WebP，≤ 256 KiB，存 PostgreSQL），通过 `GET /brand-assets/{asset}` 公开读取，素材不可变、可长期缓存。
 - 安全策略：`PUT /tenants/{tenant}/security-policy`，包括最低沙箱等级（默认 `standard`）与是否允许成员自行添加 Skill / MCP（默认允许）。新实例的沙箱等级取规格与租户最低等级中较强者，已有实例保持创建时的等级；提高最低等级前，必须先修改或删除低于该等级的规格（否则 `INVALID_STATE`）。
 - 默认语言与时区沿用 `PATCH /tenants/{tenant}`。所有修改写审计。
 - 用户偏好：`PATCH /me` 修改姓名、语言、时区（空字符串表示跟随租户默认）与界面偏好（明暗模式 `light` / `dark` / `system`，色彩主题 `zinc` / `slate` / `blue` / `violet` / `green` / `orange`，按项合并）；`GET /me` 返回偏好与 `preferences_updated_at`，桌面端据此按"最后一次修改"同步（需求文档 §10.4）。
+- 平台管理（超级管理员）：`GET/PUT /settings`（平台品牌、平台默认语言与时区；`public_url`、`env_domain` 只读展示部署配置）、`POST /platform/brand-assets`、`PATCH /plans/{plan}`（`max_projects` 为 0 表示不限）、`GET /platform/projects` 与 `GET /platform/users`（跨租户列表与搜索，每次查询写审计）。登录页使用公开的 `GET /branding`。Admin Web 以超级管理员身份切换到某个租户时调用 `POST /tenants/{tenant}:enter-view`，写一条 `enterTenantView` 审计作为进入租户视图的标记。
 - 控制面 API 请求体上限为 `http.max_body_bytes`（默认 1 MiB），超过返回 `PAYLOAD_TOO_LARGE`。
 
 ## 认证与数据

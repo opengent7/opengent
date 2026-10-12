@@ -6,6 +6,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // GetTenant 返回租户详情。租户由租户中间件按路径参数解析，handler 不再读取 req.Tenant。
@@ -113,18 +114,26 @@ func (a *API) ListPlans(ctx context.Context, _ gen.ListPlansRequestObject) (gen.
 	}
 	resp := gen.ListPlans200JSONResponse{Items: make([]gen.Plan, 0, len(plans))}
 	for _, p := range plans {
-		q, err := domain.ParseQuotas(p.DefaultQuotas)
+		item, err := planDTO(p)
 		if err != nil {
 			return nil, err
-		}
-		item := gen.Plan{Id: p.ID, Key: p.Key, Name: p.Name, DefaultQuotas: quotasDTO(q), IsDefault: p.IsDefault}
-		if p.MaxProjects.Valid {
-			n := int(p.MaxProjects.Int32)
-			item.MaxProjects = &n
 		}
 		resp.Items = append(resp.Items, item)
 	}
 	return resp, nil
+}
+
+func planDTO(p sqlc.Plan) (gen.Plan, error) {
+	q, err := domain.ParseQuotas(p.DefaultQuotas)
+	if err != nil {
+		return gen.Plan{}, err
+	}
+	item := gen.Plan{Id: p.ID, Key: p.Key, Name: p.Name, DefaultQuotas: quotasDTO(q), IsDefault: p.IsDefault}
+	if p.MaxProjects.Valid {
+		n := int(p.MaxProjects.Int32)
+		item.MaxProjects = &n
+	}
+	return item, nil
 }
 
 func statusReason(b *gen.TenantStatusChange) string {

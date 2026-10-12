@@ -286,6 +286,15 @@ type Plan struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type PlatformSetting struct {
+	ID              string
+	Branding        []byte
+	DefaultLocale   string
+	DefaultTimezone string
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type Project struct {
 	ID                     string
 	TenantID               string

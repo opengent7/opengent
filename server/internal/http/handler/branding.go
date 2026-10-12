@@ -60,21 +60,21 @@ func (a *API) GetBrandAsset(ctx context.Context, req gen.GetBrandAssetRequestObj
 	}, nil
 }
 
-func brandingFrom(b gen.TenantBranding) domain.Branding {
+func brandingFrom(b gen.Branding) domain.Branding {
 	return domain.Branding{
 		DisplayName: deref(b.DisplayName), PrimaryColor: deref(b.PrimaryColor),
 		LogoLightAssetID: deref(b.LogoLightAssetId), LogoDarkAssetID: deref(b.LogoDarkAssetId),
 	}
 }
 
-func brandingDTO(b domain.Branding) gen.TenantBranding {
+func brandingDTO(b domain.Branding) gen.Branding {
 	opt := func(s string) *string {
 		if s == "" {
 			return nil
 		}
 		return &s
 	}
-	return gen.TenantBranding{
+	return gen.Branding{
 		DisplayName: opt(b.DisplayName), PrimaryColor: opt(b.PrimaryColor),
 		LogoLightAssetId: opt(b.LogoLightAssetID), LogoDarkAssetId: opt(b.LogoDarkAssetID),
 	}

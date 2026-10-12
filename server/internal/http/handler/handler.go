@@ -50,6 +50,18 @@ type TenantService interface {
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
 }
 
+// PlatformService 是平台管理接口依赖的用例（超级管理员）。
+type PlatformService interface {
+	Settings(ctx context.Context) (*service.SystemSettings, error)
+	UpdateSettings(ctx context.Context, in service.SystemSettingsUpdate) (*service.SystemSettings, error)
+	PublicBranding(ctx context.Context) (domain.Branding, string, error)
+	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
+	UpdatePlan(ctx context.Context, planID string, in service.PlanUpdate) (sqlc.Plan, error)
+	ListProjects(ctx context.Context, tenantID, query string, pageSize int, pageToken string) (*service.PlatformProjectPage, error)
+	ListUsers(ctx context.Context, query string, pageSize int, pageToken string) (*service.PlatformUserPage, error)
+	EnterTenantView(ctx context.Context) error
+}
+
 // BrandAssetService 是公开读取品牌素材的用例。
 type BrandAssetService interface {
 	Get(ctx context.Context, id string) (sqlc.BrandAsset, error)
@@ -145,6 +157,8 @@ type API struct {
 	AuditLogs AuditLogService
 	// BrandAssets 是公开的品牌素材读取。
 	BrandAssets BrandAssetService
+	// Platform 是平台管理（系统设置、套餐、跨租户列表）。
+	Platform PlatformService
 	// ModelProviders 是模型供应商。
 	ModelProviders ModelProviderService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。
