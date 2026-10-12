@@ -203,6 +203,8 @@ type Querier interface {
 	SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
+	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
+	SetInstancePinned(ctx context.Context, arg SetInstancePinnedParams) (AgentInstance, error)
 	SetInstancePlacement(ctx context.Context, arg SetInstancePlacementParams) error
 	// 三级配额的管理（M1b 任务 G3）。
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error

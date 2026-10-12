@@ -182,3 +182,13 @@ JOIN tenants t ON t.id = i.tenant_id
 LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
 LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
 WHERE i.id = $1 AND i.state <> 'purged';
+
+-- name: SetInstanceKeepAwake :one
+UPDATE agent_instances SET keep_awake_until = sqlc.narg('keep_awake_until'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: SetInstancePinned :one
+UPDATE agent_instances SET pinned = sqlc.arg('pinned'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;

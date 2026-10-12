@@ -3341,7 +3341,7 @@ paths:
       tags: [instances]
       summary: 启动实例
       description: |
-        启动 `stopped` 的实例（休眠的实例用 `:wake`，M1b）。受同时运行实例数配额限制。
+        启动 `stopped` 的实例（休眠的实例用 `:wake`）。受同时运行实例数配额限制。
         错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
       responses:
         "202":
@@ -3370,6 +3370,199 @@ paths:
       responses:
         "202":
           $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:hibernate:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: hibernateInstance
+      tags: [instances]
+      summary: 休眠实例
+      description: |
+        休眠 `running` 的实例（需求文档 §5.3.2）：优雅停止后释放计算资源，持久卷保留；用户访问或 `:wake` 时唤醒。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:wake:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: wakeInstance
+      tags: [instances]
+      summary: 唤醒实例
+      description: |
+        唤醒 `hibernated` 的实例（需求文档 §5.3.3），受同时运行实例数配额限制。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:restart:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: restartInstance
+      tags: [instances]
+      summary: 重启实例
+      description: |
+        重启 `running` 的实例：停止后在原节点重新启动，期间为 `restarting`。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:keep-awake:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: keepInstanceAwake
+      tags: [instances]
+      summary: 保持唤醒
+      description: |
+        在接下来 `hours` 小时内不因空闲而休眠（需求文档 §5.3.1 条件 6），最多 49 小时；`hours` 为 0 取消。
+        对 `running` 的实例同步完成（操作状态为 succeeded）；对 `hibernated` 的实例同时唤醒，返回唤醒操作（受运行配额限制）。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KeepAwakeRequest"
+            example: {hours: 8}
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "400":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:pin:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    post:
+      operationId: pinInstance
+      tags: [instances]
+      summary: 钉住实例
+      description: |
+        钉住的实例豁免长期未用回收（需求文档 §5.3.4）。项目管理员、租户管理员可操作（成员自行钉住随生命周期策略提供）；
+        任何状态（已清除除外）都可以操作。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`。
+      responses:
+        "200":
+          description: 修改后的实例
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+              example:
+                id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: my-backend-dev
+                state: hibernated
+                desired_state: running
+                instance_class: standard-2c4g
+                resources: {cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480}
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                status_reason: ""
+                status_message: ""
+                pinned: true
+                created_at: "2026-10-11T08:00:00Z"
+                updated_at: "2026-10-12T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:unpin:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    post:
+      operationId: unpinInstance
+      tags: [instances]
+      summary: 取消钉住
+      description: |
+        取消钉住。权限同 `:pin`。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`。
+      responses:
+        "200":
+          description: 修改后的实例
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+              example:
+                id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: my-backend-dev
+                state: hibernated
+                desired_state: running
+                instance_class: standard-2c4g
+                resources: {cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 21474836480}
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                status_reason: ""
+                status_message: ""
+                pinned: true
+                created_at: "2026-10-11T08:00:00Z"
+                updated_at: "2026-10-12T08:00:00Z"
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -5732,7 +5925,7 @@ components:
     Instance:
       type: object
       required: [id, project_id, owner_id, name, state, desired_state, instance_class, resources, runtime_version_id,
-                 status_reason, status_message, created_at, updated_at]
+                 status_reason, status_message, pinned, created_at, updated_at]
       properties:
         id:
           type: string
@@ -5769,12 +5962,28 @@ components:
           type: string
           format: date-time
           description: 处于 `delete_pending` 时，宽限期到期的时间
+        pinned:
+          type: boolean
+          description: 是否已钉住（豁免长期未用回收）
+        keep_awake_until:
+          type: string
+          format: date-time
+          description: 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+    KeepAwakeRequest:
+      type: object
+      required: [hours]
+      properties:
+        hours:
+          type: integer
+          minimum: 0
+          maximum: 49
+          description: 保持唤醒的小时数；0 表示取消
     AuditLog:
       type: object
       required: [id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params, result, created_at]
@@ -5858,7 +6067,7 @@ components:
           type: string
         type:
           type: string
-          enum: [create, start, stop, delete, purge, undelete, retry]
+          enum: [create, start, stop, delete, purge, undelete, retry, hibernate, wake, restart, keep_awake]
         status:
           type: string
           enum: [pending, running, succeeded, failed]

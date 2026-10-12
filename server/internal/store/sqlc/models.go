@@ -102,6 +102,7 @@ type AgentInstance struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	SandboxLevel     string
+	KeepAwakeUntil   pgtype.Timestamptz
 }
 
 type AgentVersion struct {

@@ -207,10 +207,10 @@ var instanceTransitions = map[InstanceState][]InstanceState{
 	StateProvisioning:  {StateStarting, StateFailed},
 	StateStarting:      {StateRunning, StateFailed},
 	StateRunning:       {StateHibernating, StateRestarting, StateStopping, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
-	StateHibernating:   {StateHibernated},
+	StateHibernating:   {StateHibernated, StateFailed},
 	StateHibernated:    {StateWaking, StateStopped, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
-	StateWaking:        {StateRunning},
-	StateRestarting:    {StateRunning},
+	StateWaking:        {StateRunning, StateFailed},
+	StateRestarting:    {StateRunning, StateFailed},
 	StateStopping:      {StateStopped, StateFailed},
 	StateStopped:       {StateStarting, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
 	StateReclaiming:    {StateArchived},
@@ -227,6 +227,9 @@ var instanceTransitions = map[InstanceState][]InstanceState{
 func CanTransition(from, to InstanceState) bool {
 	return slices.Contains(instanceTransitions[from], to)
 }
+
+// MaxKeepAwake 是成员单次设置"保持唤醒"的上限（需求文档 §5.3.1；可调上限随生命周期策略 G2 提供）。
+const MaxKeepAwake = 49 * time.Hour
 
 // DeletionGrace 是删除宽限期 deletion_grace 的默认值（需求文档 §5.3.5）。
 const DeletionGrace = 24 * time.Hour

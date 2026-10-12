@@ -23,6 +23,14 @@ const (
 	OpPurge    = "purge"
 	OpUndelete = "undelete"
 	OpRetry    = "retry"
+	// OpHibernate 停止容器、保留卷，结束于 Hibernated（需求文档 §5.3.2）。
+	OpHibernate = "hibernate"
+	// OpWake 在原节点重新启动休眠的实例（§5.3.3）。
+	OpWake = "wake"
+	// OpRestart 先停止再启动，期间保持 Restarting。
+	OpRestart = "restart"
+	// OpKeepAwake 记录"保持唤醒"设置（同步完成，不改变状态）。
+	OpKeepAwake = "keep_awake"
 )
 
 // 操作状态，与 operations.status 一致。
@@ -72,6 +80,17 @@ func Begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst s
 	return op, inst, nil
 }
 
+// BeginStop 停止实例：休眠的实例已经释放了计算资源，直接转为 Stopped（同步完成，状态图 hibernated → stopped）；
+// 其他实例开始异步停止。
+func BeginStop(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance, actor Actor,
+	idempotencyKey string,
+) (sqlc.Operation, sqlc.AgentInstance, error) {
+	if inst.State == string(domain.StateHibernated) {
+		return Complete(ctx, q, inst, OpStop, domain.StateStopped, actor, idempotencyKey)
+	}
+	return Begin(ctx, q, tx, queue, inst, OpStop, domain.StateStopping, actor, idempotencyKey)
+}
+
 // Complete 记录一个同步完成的操作（例如撤销删除）：实例转入 to 状态，操作直接为 succeeded。
 func Complete(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, opType string, to domain.InstanceState,
 	actor Actor, idempotencyKey string,
@@ -85,6 +104,11 @@ func Complete(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, opT
 	}
 	inst, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{TenantID: inst.TenantID, ID: inst.ID, State: string(to)})
 	return op, inst, err
+}
+
+// Note 记录一个同步完成、不改变实例状态的操作（例如对运行中的实例设置保持唤醒）。
+func Note(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, opType string, actor Actor, idempotencyKey string) (sqlc.Operation, error) {
+	return insertOperation(ctx, q, inst, opType, OpStatusSucceeded, actor, idempotencyKey)
 }
 
 func insertOperation(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, opType, status string, actor Actor,
@@ -146,7 +170,7 @@ func RequestStop(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, 
 		if domain.CheckAction(domain.InstanceState(inst.State), domain.ActionStop, true) != nil {
 			continue
 		}
-		if _, _, err := Begin(ctx, q, tx, queue, inst, OpStop, domain.StateStopping, actor, ""); err != nil {
+		if _, _, err := BeginStop(ctx, q, tx, queue, inst, actor, ""); err != nil {
 			if errors.Is(err, domain.ErrOperationInProgress) {
 				continue
 			}
