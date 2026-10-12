@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-11（提交 55b5ed8）
+> 最后核对：2026-10-12
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -9,7 +9,7 @@
 所有平台 API（`/api/v1/*`）与 Gateway 在实例域名上的错误使用同一格式：
 
 ```json
-{ "error": { "code": "QUOTA_EXCEEDED", "message": "已超出配额", "details": { "scope": "member", "quota": "member_running_instances", "limit": 2 }, "request_id": "9f86d081884c7d65" } }
+{ "error": { "code": "QUOTA_EXCEEDED", "message": "已超出配额", "details": { "scope": "member", "quota": "running_instances", "limit": 2 }, "request_id": "9f86d081884c7d65" } }
 ```
 
 - `code` 是稳定的大写常量，永不翻译；客户端与 SDK 只按 `code` 判断。
@@ -28,7 +28,7 @@
 | `CONFLICT` | 409 | 唯一性冲突（同名、同类型的模型供应商等） | `field` |
 | `INVALID_STATE` | 409 | 当前状态不允许该操作（实例状态矩阵、项目已归档、未设置默认 Runtime 版本、项目内仍有实例） | `state`、`project_status`、`instances` |
 | `OPERATION_IN_PROGRESS` | 409 | 实例已有进行中的变更类操作 | `state` |
-| `QUOTA_EXCEEDED` | 422 | 超出配额：租户、项目或成员级 | `scope`、`quota`、`limit` |
+| `QUOTA_EXCEEDED` | 422 | 超出配额：租户、项目或成员级 | `scope`（`tenant` / `project` / `member`）、`quota`（`instances`、`running_instances`、`cpu_cores`、`memory_gib`、`storage_gib`）、`limit`（该配额自身的单位） |
 | `RATE_LIMITED` | 429 | 请求过于频繁（登录限流、每实例 WebSocket 上限） | `retry_after_seconds`（登录）、`limit`（WebSocket） |
 | `UNAVAILABLE` | 503 | 服务暂不可用（数据库、控制面不可达、未配置密钥主密钥） | — |
 | `INTERNAL` | 500 | 服务器内部错误；用 `request_id` 排查 | — |

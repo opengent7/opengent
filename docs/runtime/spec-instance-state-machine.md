@@ -1,8 +1,8 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-11（提交 55b5ed8）
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql
+> 最后核对：2026-10-12
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、server/internal/domain/quota.go、server/internal/service/quota.go
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -61,7 +61,15 @@
 
 ## 配额
 
-创建检查实例总数与同时运行数，启动与重试只检查运行相关的配额。三级同时生效：租户级（套餐默认值叠加租户覆盖：`instances`、`running_instances`、`cpu_cores`、`memory_gib`、`storage_gib`）、项目级（项目覆盖：`instances`、`running_instances`）、成员级（`member_instances` 默认 3、`member_running_instances` 默认 2，按租户统计）。计入运行的状态：占用或即将占用计算资源的过渡状态与 `running`；计入总数：除 `purged`、`deleting` 外的全部状态。超限返回 `QUOTA_EXCEEDED`，`details` 给出 `scope`、`quota`、`limit`。
+三级同时生效，任一级超限即拒绝；各级使用同一组配额键：`instances`（实例总数）、`running_instances`（同时运行数）、`cpu_cores`、`memory_gib`、`storage_gib`（运行中实例的规格资源合计；存储按全部计入总数的实例合计）。未设置的键表示不限制。
+
+| 级别 | 来源 | 管理接口 |
+| --- | --- | --- |
+| 租户 | 套餐默认值叠加租户覆盖 | 租户管理（超级管理员） |
+| 项目 | 项目覆盖 | `GET/PUT /projects/{project}/quota`（项目成员可读，租户管理员可写） |
+| 成员 | 套餐的成员默认值（`member_instances` 默认 3、`member_running_instances` 默认 2）叠加租户管理员设置的成员默认值，再叠加单个成员的覆盖；按租户统计 | `GET /quotas`、`PUT /quotas/member-defaults`；`GET/PUT /tenants/{tenant}/members/{user}/quota`（成员本人可读） |
+
+`PUT` 以整体替换方式写入该级覆盖（缺省的键回落到上一层）。创建检查全部配额，启动与重试只检查运行相关的配额。计入运行的状态：占用或即将占用计算资源的过渡状态与 `running`；计入总数：除 `purged`、`deleting` 外的全部状态。超限返回 `QUOTA_EXCEEDED`，`details` 给出 `scope`、`quota`、`limit`。
 
 ## 策略触发的停止
 

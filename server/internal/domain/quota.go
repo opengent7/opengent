@@ -74,19 +74,98 @@ func (q *Quotas) fields() map[string]**int64 {
 	}
 }
 
-// InstanceUsage 是配额检查时的当前用量（需求文档 §6.6）。
+// Limits 是一级配额（租户、项目或成员，需求文档 §6.6）。字段为 nil 表示不限制（在覆盖中表示继承上级）。
+// 以 JSON 形式存放在 projects.quota_overrides、memberships.quota_overrides 与 tenants.member_quota_defaults 中。
+type Limits struct {
+	Instances        *int64 `json:"instances,omitempty"`
+	RunningInstances *int64 `json:"running_instances,omitempty"`
+	CPUCores         *int64 `json:"cpu_cores,omitempty"`
+	MemoryGiB        *int64 `json:"memory_gib,omitempty"`
+	StorageGiB       *int64 `json:"storage_gib,omitempty"`
+}
+
+// ParseLimits 解析配额 JSON，拒绝未知键与负数；空输入视为不限制。
+func ParseLimits(raw []byte) (Limits, error) {
+	var l Limits
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return l, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&l); err != nil {
+		return Limits{}, fmt.Errorf("%w: %w", ErrInvalidQuotas, err)
+	}
+	return l, l.Validate()
+}
+
+// Validate 检查所有已设置的值非负。
+func (l Limits) Validate() error {
+	for name, v := range l.fields() {
+		if *v != nil && **v < 0 {
+			return fmt.Errorf("%w: %s must not be negative", ErrInvalidQuotas, name)
+		}
+	}
+	return nil
+}
+
+// JSON 返回存储用的 JSON。
+func (l Limits) JSON() []byte {
+	b, _ := json.Marshal(l) // 只含整数指针，不会失败
+	return b
+}
+
+// Overlay 返回以 l 为基础、用 o 中已设置的字段覆盖后的配额。
+func (l Limits) Overlay(o Limits) Limits {
+	out := l
+	dst, src := out.fields(), o.fields()
+	for name, v := range src {
+		if *v != nil {
+			*dst[name] = *v
+		}
+	}
+	return out
+}
+
+func (l *Limits) fields() map[string]**int64 {
+	return map[string]**int64{
+		"instances": &l.Instances, "running_instances": &l.RunningInstances,
+		"cpu_cores": &l.CPUCores, "memory_gib": &l.MemoryGiB, "storage_gib": &l.StorageGiB,
+	}
+}
+
+// TenantLimits 返回租户级上限。
+func (q Quotas) TenantLimits() Limits {
+	return Limits{Instances: q.Instances, RunningInstances: q.RunningInstances, CPUCores: q.CPUCores, MemoryGiB: q.MemoryGiB, StorageGiB: q.StorageGiB}
+}
+
+// MemberDefaults 返回套餐（与超级管理员覆盖）给出的成员默认配额。
+func (q Quotas) MemberDefaults() Limits {
+	return Limits{Instances: q.MemberInstances, RunningInstances: q.MemberRunningInstances}
+}
+
+// EffectiveMemberLimits 返回成员的生效配额：套餐给出的成员默认值 < 租户管理员设置的成员默认值 < 该成员的单独配额。
+func EffectiveMemberLimits(tenant Quotas, adminDefaults, member Limits) Limits {
+	return tenant.MemberDefaults().Overlay(adminDefaults).Overlay(member)
+}
+
+// ScopeUsage 是一级的当前用量：实例数、占用计算资源的实例数，以及运行中实例的 CPU / 内存与全部实例的磁盘之和。
+type ScopeUsage struct {
+	Instances   int64
+	Running     int64
+	CPUMillis   int64
+	MemoryBytes int64
+	DiskBytes   int64
+}
+
+// InstanceUsage 是配额检查时三级的当前用量（需求文档 §6.6）。
 type InstanceUsage struct {
-	TenantInstances, TenantRunning   int64
-	ProjectInstances, ProjectRunning int64
-	MemberInstances, MemberRunning   int64
-	// 租户运行中实例的 CPU 与内存之和、全部实例的磁盘之和。
-	TenantCPUMillis, TenantMemoryBytes, TenantDiskBytes int64
+	Tenant, Project, Member ScopeUsage
 }
 
 // QuotaExceededError 说明哪一级的哪项配额被超出。
 type QuotaExceededError struct {
 	Scope string // tenant / project / member
-	Quota string // 配额键，与 Quotas 的 JSON 键一致
+	Quota string // 配额键，与 Limits 的 JSON 键一致
 	Limit int64
 }
 
@@ -94,49 +173,44 @@ func (e *QuotaExceededError) Error() string {
 	return fmt.Sprintf("%s quota %s exceeded (limit %d)", e.Scope, e.Quota, e.Limit)
 }
 
-// CheckInstanceQuota 校验新建（creating）或启动一个实例后是否超出租户、项目、成员三级配额，任一级超限即拒绝。
-// 租户级配额来自套餐与覆盖（含成员默认值），项目级来自项目覆盖。启动已有实例只检查运行相关的配额。
-func CheckInstanceQuota(tenant, project Quotas, u InstanceUsage, c InstanceClass, creating bool) error {
-	const gib = 1 << 30
-	type check struct {
-		scope, quota string
-		limit        *int64
-		after        int64
-	}
-	checks := []check{
-		{"tenant", "running_instances", tenant.RunningInstances, u.TenantRunning + 1},
-		{"project", "running_instances", project.RunningInstances, u.ProjectRunning + 1},
-		{"member", "member_running_instances", tenant.MemberRunningInstances, u.MemberRunning + 1},
-		{"tenant", "cpu_cores", scaled(tenant.CPUCores, 1000), u.TenantCPUMillis + c.CPUMillis},
-		{"tenant", "memory_gib", scaled(tenant.MemoryGiB, gib), u.TenantMemoryBytes + c.MemoryBytes},
-	}
-	if creating {
-		checks = append(checks,
-			check{"tenant", "instances", tenant.Instances, u.TenantInstances + 1},
-			check{"project", "instances", project.Instances, u.ProjectInstances + 1},
-			check{"member", "member_instances", tenant.MemberInstances, u.MemberInstances + 1},
-			check{"tenant", "storage_gib", scaled(tenant.StorageGiB, gib), u.TenantDiskBytes + c.DiskBytes},
-		)
-	}
-	for _, ch := range checks {
-		if ch.limit != nil && ch.after > *ch.limit {
-			limit := *ch.limit
-			switch ch.quota {
-			case "cpu_cores":
-				limit /= 1000
-			case "memory_gib", "storage_gib":
-				limit /= gib
-			}
-			return &QuotaExceededError{Scope: ch.scope, Quota: ch.quota, Limit: limit}
+// CheckInstanceQuota 校验新建（creating）或启动一个实例后是否超出租户、项目、成员三级配额，任一级超限即拒绝
+// （需求文档 §6.6：三级同时生效）。启动已有实例只检查运行相关的配额（运行实例数、CPU、内存）。
+func CheckInstanceQuota(tenant, project, member Limits, u InstanceUsage, c InstanceClass, creating bool) error {
+	for _, sc := range []struct {
+		name   string
+		limits Limits
+		usage  ScopeUsage
+	}{{"tenant", tenant, u.Tenant}, {"project", project, u.Project}, {"member", member, u.Member}} {
+		if err := checkScope(sc.name, sc.limits, sc.usage, c, creating); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func scaled(v *int64, factor int64) *int64 {
-	if v == nil {
-		return nil
+func checkScope(scope string, l Limits, u ScopeUsage, c InstanceClass, creating bool) error {
+	const gib = 1 << 30
+	type check struct {
+		quota  string
+		limit  *int64
+		factor int64
+		after  int64
 	}
-	s := *v * factor
-	return &s
+	checks := []check{
+		{"running_instances", l.RunningInstances, 1, u.Running + 1},
+		{"cpu_cores", l.CPUCores, 1000, u.CPUMillis + c.CPUMillis},
+		{"memory_gib", l.MemoryGiB, gib, u.MemoryBytes + c.MemoryBytes},
+	}
+	if creating {
+		checks = append(checks,
+			check{"instances", l.Instances, 1, u.Instances + 1},
+			check{"storage_gib", l.StorageGiB, gib, u.DiskBytes + c.DiskBytes},
+		)
+	}
+	for _, ch := range checks {
+		if ch.limit != nil && ch.after > *ch.limit*ch.factor {
+			return &QuotaExceededError{Scope: scope, Quota: ch.quota, Limit: *ch.limit}
+		}
+	}
+	return nil
 }

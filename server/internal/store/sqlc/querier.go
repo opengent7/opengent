@@ -82,6 +82,7 @@ type Querier interface {
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
+	GetMembershipQuota(ctx context.Context, arg GetMembershipQuotaParams) ([]byte, error)
 	GetModelProvider(ctx context.Context, arg GetModelProviderParams) (ModelProvider, error)
 	// 平台作用域内调用（隧道连接只知道节点 ID）。
 	GetNodeByID(ctx context.Context, id string) (TargetNode, error)
@@ -105,8 +106,8 @@ type Querier interface {
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
-	// 配额检查用的计数（需求文档 §6.6）：租户、项目、成员三级的实例总数与运行中实例数，以及租户运行中的 CPU / 内存
-	// 与全部实例的磁盘。counted_states / running_states 由 domain 层给出。
+	// 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
+	// CPU / 内存之和与全部实例的磁盘之和。counted_states / running_states 由 domain 层给出。
 	InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error)
 	// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
@@ -186,9 +187,13 @@ type Querier interface {
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
 	SetInstancePlacement(ctx context.Context, arg SetInstancePlacementParams) error
+	// 三级配额的管理（M1b 任务 G3）。
+	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
+	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)
 	SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingParams) (TargetNode, error)
 	// 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
 	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)
+	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)

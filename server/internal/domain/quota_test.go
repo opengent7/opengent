@@ -73,11 +73,9 @@ func TestValidateTenantSlug(t *testing.T) {
 func TestCheckInstanceQuota(t *testing.T) {
 	n := func(v int64) *int64 { return &v }
 	class := InstanceClass{Key: DefaultInstanceClass, CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30}
-	tenant := Quotas{
-		Instances: n(10), RunningInstances: n(4), CPUCores: n(8), MemoryGiB: n(16), StorageGiB: n(100),
-		MemberInstances: n(3), MemberRunningInstances: n(2),
-	}
-	project := Quotas{Instances: n(5), RunningInstances: n(3)}
+	tenant := Limits{Instances: n(10), RunningInstances: n(4), CPUCores: n(8), MemoryGiB: n(16), StorageGiB: n(100)}
+	project := Limits{Instances: n(5), RunningInstances: n(3), CPUCores: n(6)}
+	member := Limits{Instances: n(3), RunningInstances: n(2), StorageGiB: n(50)}
 	cases := []struct {
 		name     string
 		u        InstanceUsage
@@ -85,21 +83,23 @@ func TestCheckInstanceQuota(t *testing.T) {
 		scope    string
 		quota    string
 	}{
-		{"within limits", InstanceUsage{MemberInstances: 2, MemberRunning: 1}, true, "", ""},
-		{"member instances", InstanceUsage{MemberInstances: 3}, true, "member", "member_instances"},
-		{"member running", InstanceUsage{MemberRunning: 2}, true, "member", "member_running_instances"},
-		{"start ignores instance count", InstanceUsage{MemberInstances: 3, MemberRunning: 1}, false, "", ""},
-		{"project instances", InstanceUsage{ProjectInstances: 5}, true, "project", "instances"},
-		{"project running", InstanceUsage{ProjectRunning: 3}, false, "project", "running_instances"},
-		{"tenant running", InstanceUsage{TenantRunning: 4}, false, "tenant", "running_instances"},
-		{"tenant cpu", InstanceUsage{TenantCPUMillis: 7000}, false, "tenant", "cpu_cores"},
-		{"tenant memory", InstanceUsage{TenantMemoryBytes: 13 << 30}, false, "tenant", "memory_gib"},
-		{"tenant storage", InstanceUsage{TenantDiskBytes: 90 << 30}, true, "tenant", "storage_gib"},
-		{"tenant storage not checked on start", InstanceUsage{TenantDiskBytes: 90 << 30}, false, "", ""},
+		{"within limits", InstanceUsage{Member: ScopeUsage{Instances: 2, Running: 1}}, true, "", ""},
+		{"member instances", InstanceUsage{Member: ScopeUsage{Instances: 3}}, true, "member", "instances"},
+		{"member running", InstanceUsage{Member: ScopeUsage{Running: 2}}, true, "member", "running_instances"},
+		{"member storage", InstanceUsage{Member: ScopeUsage{DiskBytes: 40 << 30}}, true, "member", "storage_gib"},
+		{"start ignores instance count", InstanceUsage{Member: ScopeUsage{Instances: 3, Running: 1}}, false, "", ""},
+		{"project instances", InstanceUsage{Project: ScopeUsage{Instances: 5}}, true, "project", "instances"},
+		{"project running", InstanceUsage{Project: ScopeUsage{Running: 3}}, false, "project", "running_instances"},
+		{"project cpu", InstanceUsage{Project: ScopeUsage{CPUMillis: 5000}}, false, "project", "cpu_cores"},
+		{"tenant running", InstanceUsage{Tenant: ScopeUsage{Running: 4}}, false, "tenant", "running_instances"},
+		{"tenant cpu", InstanceUsage{Tenant: ScopeUsage{CPUMillis: 7000}}, false, "tenant", "cpu_cores"},
+		{"tenant memory", InstanceUsage{Tenant: ScopeUsage{MemoryBytes: 13 << 30}}, false, "tenant", "memory_gib"},
+		{"tenant storage", InstanceUsage{Tenant: ScopeUsage{DiskBytes: 90 << 30}}, true, "tenant", "storage_gib"},
+		{"storage not checked on start", InstanceUsage{Tenant: ScopeUsage{DiskBytes: 90 << 30}}, false, "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := CheckInstanceQuota(tenant, project, tc.u, class, tc.creating)
+			err := CheckInstanceQuota(tenant, project, member, tc.u, class, tc.creating)
 			if tc.scope == "" {
 				if err != nil {
 					t.Fatalf("unexpected %v", err)
@@ -112,12 +112,32 @@ func TestCheckInstanceQuota(t *testing.T) {
 			}
 		})
 	}
-	// 未设置的配额不限制。
-	if err := CheckInstanceQuota(Quotas{}, Quotas{}, InstanceUsage{MemberInstances: 1000}, class, true); err != nil {
+	if err := CheckInstanceQuota(Limits{}, Limits{}, Limits{}, InstanceUsage{Member: ScopeUsage{Instances: 1000}}, class, true); err != nil {
 		t.Fatal(err)
 	}
 	var qe *QuotaExceededError
-	if err := CheckInstanceQuota(tenant, project, InstanceUsage{TenantCPUMillis: 7000}, class, false); !errors.As(err, &qe) || qe.Limit != 8 {
-		t.Fatalf("cpu limit must be reported in cores: %v", err)
+	if err := CheckInstanceQuota(tenant, project, member, InstanceUsage{Tenant: ScopeUsage{CPUMillis: 7000}}, class, false); !errors.As(err, &qe) || qe.Limit != 8 {
+		t.Fatalf("limits are reported in their own unit: %v", err)
+	}
+}
+
+func TestLimitsParsingAndOverlay(t *testing.T) {
+	if _, err := ParseLimits([]byte(`{"instances": 1, "member_instances": 2}`)); !errors.Is(err, ErrInvalidQuotas) {
+		t.Fatalf("unknown keys must be rejected: %v", err)
+	}
+	if _, err := ParseLimits([]byte(`{"cpu_cores": -1}`)); !errors.Is(err, ErrInvalidQuotas) {
+		t.Fatalf("negative values must be rejected: %v", err)
+	}
+	l, err := ParseLimits(nil)
+	if err != nil || l.Instances != nil {
+		t.Fatalf("empty: %+v %v", l, err)
+	}
+	tenant := Quotas{MemberInstances: i64(3), MemberRunningInstances: i64(2)}
+	got := EffectiveMemberLimits(tenant, Limits{RunningInstances: i64(4)}, Limits{Instances: i64(10)})
+	if *got.Instances != 10 || *got.RunningInstances != 4 || got.CPUCores != nil {
+		t.Fatalf("member limits: %+v", got)
+	}
+	if got := EffectiveMemberLimits(tenant, Limits{}, Limits{}); *got.Instances != 3 || *got.RunningInstances != 2 {
+		t.Fatalf("plan defaults: %+v", got)
 	}
 }

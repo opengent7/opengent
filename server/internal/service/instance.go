@@ -470,27 +470,15 @@ func (s *InstanceService) checkQuota(ctx context.Context, q *sqlc.Queries, proje
 	if err := q.LockTenantInstances(ctx, project.TenantID); err != nil {
 		return err
 	}
-	view, err := loadView(ctx, q, project.TenantID)
+	limits, err := loadLimits(ctx, q, project, ownerID)
 	if err != nil {
 		return err
 	}
-	projectQuotas, err := domain.ParseQuotas(project.QuotaOverrides)
-	if err != nil {
-		return fmt.Errorf("project %s quota overrides: %w", project.ID, err)
-	}
-	u, err := q.InstanceUsage(ctx, sqlc.InstanceUsageParams{
-		TenantID: project.TenantID, ProjectID: project.ID, OwnerID: ownerID,
-		CountedStates: domain.CountedStates(), RunningStates: domain.RunningStates(),
-	})
+	u, err := instanceUsage(ctx, q, project.TenantID, project.ID, ownerID)
 	if err != nil {
 		return err
 	}
-	err = domain.CheckInstanceQuota(view.Quotas, projectQuotas, domain.InstanceUsage{
-		TenantInstances: u.TenantInstances, TenantRunning: u.TenantRunning,
-		ProjectInstances: u.ProjectInstances, ProjectRunning: u.ProjectRunning,
-		MemberInstances: u.MemberInstances, MemberRunning: u.MemberRunning,
-		TenantCPUMillis: u.TenantRunningCpuMillis, TenantMemoryBytes: u.TenantRunningMemoryBytes, TenantDiskBytes: u.TenantDiskBytes,
-	}, class, creating)
+	err = domain.CheckInstanceQuota(limits.tenant, limits.project, limits.member, u, class, creating)
 	var qe *domain.QuotaExceededError
 	if errors.As(err, &qe) {
 		return errs.New(errs.CodeQuotaExceeded, qe.Error()).

@@ -130,6 +130,8 @@ type API struct {
 	Instances     InstanceService
 	// InstanceClasses 是实例规格。
 	InstanceClasses InstanceClassService
+	// Quotas 是三级配额。
+	Quotas QuotaService
 	// ModelProviders 是模型供应商。
 	ModelProviders ModelProviderService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。

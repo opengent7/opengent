@@ -472,13 +472,19 @@ const instanceUsage = `-- name: InstanceUsage :one
 SELECT
     count(*) FILTER (WHERE state = ANY($1::text[]))::bigint AS tenant_instances,
     count(*) FILTER (WHERE state = ANY($2::text[]))::bigint AS tenant_running,
+    coalesce(sum(cpu_millis) FILTER (WHERE state = ANY($2::text[])), 0)::bigint AS tenant_cpu_millis,
+    coalesce(sum(memory_bytes) FILTER (WHERE state = ANY($2::text[])), 0)::bigint AS tenant_memory_bytes,
+    coalesce(sum(disk_bytes) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS tenant_disk_bytes,
     count(*) FILTER (WHERE project_id = $3 AND state = ANY($1::text[]))::bigint AS project_instances,
     count(*) FILTER (WHERE project_id = $3 AND state = ANY($2::text[]))::bigint AS project_running,
+    coalesce(sum(cpu_millis) FILTER (WHERE project_id = $3 AND state = ANY($2::text[])), 0)::bigint AS project_cpu_millis,
+    coalesce(sum(memory_bytes) FILTER (WHERE project_id = $3 AND state = ANY($2::text[])), 0)::bigint AS project_memory_bytes,
+    coalesce(sum(disk_bytes) FILTER (WHERE project_id = $3 AND state = ANY($1::text[])), 0)::bigint AS project_disk_bytes,
     count(*) FILTER (WHERE owner_id = $4 AND state = ANY($1::text[]))::bigint AS member_instances,
     count(*) FILTER (WHERE owner_id = $4 AND state = ANY($2::text[]))::bigint AS member_running,
-    coalesce(sum(cpu_millis) FILTER (WHERE state = ANY($2::text[])), 0)::bigint AS tenant_running_cpu_millis,
-    coalesce(sum(memory_bytes) FILTER (WHERE state = ANY($2::text[])), 0)::bigint AS tenant_running_memory_bytes,
-    coalesce(sum(disk_bytes) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS tenant_disk_bytes
+    coalesce(sum(cpu_millis) FILTER (WHERE owner_id = $4 AND state = ANY($2::text[])), 0)::bigint AS member_cpu_millis,
+    coalesce(sum(memory_bytes) FILTER (WHERE owner_id = $4 AND state = ANY($2::text[])), 0)::bigint AS member_memory_bytes,
+    coalesce(sum(disk_bytes) FILTER (WHERE owner_id = $4 AND state = ANY($1::text[])), 0)::bigint AS member_disk_bytes
 FROM agent_instances
 WHERE tenant_id = $5
 `
@@ -492,19 +498,25 @@ type InstanceUsageParams struct {
 }
 
 type InstanceUsageRow struct {
-	TenantInstances          int64
-	TenantRunning            int64
-	ProjectInstances         int64
-	ProjectRunning           int64
-	MemberInstances          int64
-	MemberRunning            int64
-	TenantRunningCpuMillis   int64
-	TenantRunningMemoryBytes int64
-	TenantDiskBytes          int64
+	TenantInstances    int64
+	TenantRunning      int64
+	TenantCpuMillis    int64
+	TenantMemoryBytes  int64
+	TenantDiskBytes    int64
+	ProjectInstances   int64
+	ProjectRunning     int64
+	ProjectCpuMillis   int64
+	ProjectMemoryBytes int64
+	ProjectDiskBytes   int64
+	MemberInstances    int64
+	MemberRunning      int64
+	MemberCpuMillis    int64
+	MemberMemoryBytes  int64
+	MemberDiskBytes    int64
 }
 
-// 配额检查用的计数（需求文档 §6.6）：租户、项目、成员三级的实例总数与运行中实例数，以及租户运行中的 CPU / 内存
-// 与全部实例的磁盘。counted_states / running_states 由 domain 层给出。
+// 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
+// CPU / 内存之和与全部实例的磁盘之和。counted_states / running_states 由 domain 层给出。
 func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error) {
 	row := q.db.QueryRow(ctx, instanceUsage,
 		arg.CountedStates,
@@ -517,13 +529,19 @@ func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (I
 	err := row.Scan(
 		&i.TenantInstances,
 		&i.TenantRunning,
+		&i.TenantCpuMillis,
+		&i.TenantMemoryBytes,
+		&i.TenantDiskBytes,
 		&i.ProjectInstances,
 		&i.ProjectRunning,
+		&i.ProjectCpuMillis,
+		&i.ProjectMemoryBytes,
+		&i.ProjectDiskBytes,
 		&i.MemberInstances,
 		&i.MemberRunning,
-		&i.TenantRunningCpuMillis,
-		&i.TenantRunningMemoryBytes,
-		&i.TenantDiskBytes,
+		&i.MemberCpuMillis,
+		&i.MemberMemoryBytes,
+		&i.MemberDiskBytes,
 	)
 	return i, err
 }

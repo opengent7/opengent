@@ -67,6 +67,8 @@ const (
 	ModelProviderManage TenantAction = "model_provider.manage"
 	// InstanceClassManage 是维护实例规格（需求文档 §10.2.6）。
 	InstanceClassManage TenantAction = "instance_class.manage"
+	// QuotaManage 是查看租户配额概览、维护成员默认配额、项目配额与单个成员的配额（需求文档 §10.2.8）。
+	QuotaManage TenantAction = "quota.manage"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -89,6 +91,7 @@ var tenantRules = map[TenantAction]map[string]bool{
 	InstanceListAll:     {TenantAdmin: true},
 	ModelProviderManage: {TenantAdmin: true},
 	InstanceClassManage: {TenantAdmin: true},
+	QuotaManage:         {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。

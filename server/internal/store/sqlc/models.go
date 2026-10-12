@@ -193,13 +193,14 @@ type InstanceClass struct {
 }
 
 type Membership struct {
-	TenantID     string
-	UserID       string
-	Role         string
-	Status       string
-	LastActiveAt pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	TenantID       string
+	UserID         string
+	Role           string
+	Status         string
+	LastActiveAt   pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	QuotaOverrides []byte
 }
 
 type ModelProvider struct {
@@ -405,20 +406,21 @@ type TargetProjectAssignment struct {
 }
 
 type Tenant struct {
-	ID              string
-	Name            string
-	Slug            string
-	Status          string
-	PlanID          string
-	QuotaOverrides  []byte
-	Branding        []byte
-	DefaultLocale   string
-	DefaultTimezone string
-	SecurityPolicy  []byte
-	Settings        []byte
-	DeleteAfter     pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
+	ID                  string
+	Name                string
+	Slug                string
+	Status              string
+	PlanID              string
+	QuotaOverrides      []byte
+	Branding            []byte
+	DefaultLocale       string
+	DefaultTimezone     string
+	SecurityPolicy      []byte
+	Settings            []byte
+	DeleteAfter         pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	MemberQuotaDefaults []byte
 }
 
 type TenantInvitation struct {

@@ -42,6 +42,8 @@ tags:
     description: 模型供应商
   - name: instance-classes
     description: 实例规格
+  - name: quotas
+    description: 三级配额
 paths:
   /healthz:
     get:
@@ -3406,6 +3408,185 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /quotas:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: getTenantQuota
+      tags: [quotas]
+      summary: 租户配额概览
+      description: |
+        租户管理员。租户上限来自套餐与超级管理员的覆盖（只读，修改见 `PUT /tenants/{tenant}/plan`）；成员默认配额为套餐默认值
+        叠加租户管理员的设置。配额值为空表示不限制。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+      responses:
+        "200":
+          description: 配额
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantQuota"
+              example:
+                tenant:
+                  limits: {instances: 50, running_instances: 20, cpu_cores: 64}
+                  usage: {instances: 12, running_instances: 5, cpu_millis: 10000, memory_bytes: 21474836480, disk_bytes: 257698037760}
+                member_defaults: {instances: 3, running_instances: 2}
+                admin_member_defaults: {}
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /quotas/member-defaults:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    put:
+      operationId: setMemberQuotaDefaults
+      tags: [quotas]
+      summary: 设置成员默认配额
+      description: 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaLimits"
+            example: {instances: 5, running_instances: 3}
+      responses:
+        "200":
+          description: 配额
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantQuota"
+              example:
+                tenant:
+                  limits: {instances: 50}
+                  usage: {instances: 12, running_instances: 5, cpu_millis: 10000, memory_bytes: 21474836480, disk_bytes: 257698037760}
+                member_defaults: {instances: 5, running_instances: 3}
+                admin_member_defaults: {instances: 5, running_instances: 3}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /projects/{project}/quota:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ProjectPath"
+    get:
+      operationId: getProjectQuota
+      tags: [quotas]
+      summary: 项目配额
+      description: 能看到该项目的成员都可以查看。错误码：`NOT_FOUND`。
+      responses:
+        "200":
+          description: 配额与用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScopeQuota"
+              example:
+                limits: {instances: 10, running_instances: 5}
+                usage: {instances: 3, running_instances: 1, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 64424509440}
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setProjectQuota
+      tags: [quotas]
+      summary: 设置项目配额
+      description: 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaLimits"
+            example: {instances: 10, running_instances: 5, cpu_cores: 16}
+      responses:
+        "200":
+          description: 配额与用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScopeQuota"
+              example:
+                limits: {instances: 10, running_instances: 5, cpu_cores: 16}
+                usage: {instances: 3, running_instances: 1, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 64424509440}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}/members/{user}/quota:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+      - $ref: "#/components/parameters/UserPath"
+    get:
+      operationId: getMemberQuota
+      tags: [quotas]
+      summary: 成员配额
+      description: 租户管理员，或成员本人。`override` 为单独设置的部分，`effective` 为生效值（套餐默认值 < 成员默认配额 < 单独设置）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 配额与用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberQuota"
+              example:
+                override: {running_instances: 4}
+                effective: {instances: 3, running_instances: 4}
+                usage: {instances: 2, running_instances: 1, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 42949672960}
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setMemberQuota
+      tags: [quotas]
+      summary: 设置成员配额
+      description: 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaLimits"
+            example: {running_instances: 4}
+      responses:
+        "200":
+          description: 配额与用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberQuota"
+              example:
+                override: {running_instances: 4}
+                effective: {instances: 3, running_instances: 4}
+                usage: {instances: 2, running_instances: 1, cpu_millis: 2000, memory_bytes: 4294967296, disk_bytes: 42949672960}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -4854,3 +5035,75 @@ components:
         expires_at:
           type: string
           format: date-time
+    QuotaLimits:
+      type: object
+      description: 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
+      properties:
+        instances:
+          type: integer
+          format: int64
+          minimum: 0
+        running_instances:
+          type: integer
+          format: int64
+          minimum: 0
+        cpu_cores:
+          type: integer
+          format: int64
+          minimum: 0
+        memory_gib:
+          type: integer
+          format: int64
+          minimum: 0
+        storage_gib:
+          type: integer
+          format: int64
+          minimum: 0
+    QuotaUsage:
+      type: object
+      required: [instances, running_instances, cpu_millis, memory_bytes, disk_bytes]
+      properties:
+        instances:
+          type: integer
+          format: int64
+        running_instances:
+          type: integer
+          format: int64
+          description: 占用或即将占用计算资源的实例数
+        cpu_millis:
+          type: integer
+          format: int64
+        memory_bytes:
+          type: integer
+          format: int64
+        disk_bytes:
+          type: integer
+          format: int64
+    ScopeQuota:
+      type: object
+      required: [limits, usage]
+      properties:
+        limits:
+          $ref: "#/components/schemas/QuotaLimits"
+        usage:
+          $ref: "#/components/schemas/QuotaUsage"
+    TenantQuota:
+      type: object
+      required: [tenant, member_defaults, admin_member_defaults]
+      properties:
+        tenant:
+          $ref: "#/components/schemas/ScopeQuota"
+        member_defaults:
+          $ref: "#/components/schemas/QuotaLimits"
+        admin_member_defaults:
+          $ref: "#/components/schemas/QuotaLimits"
+    MemberQuota:
+      type: object
+      required: [override, effective, usage]
+      properties:
+        override:
+          $ref: "#/components/schemas/QuotaLimits"
+        effective:
+          $ref: "#/components/schemas/QuotaLimits"
+        usage:
+          $ref: "#/components/schemas/QuotaUsage"
