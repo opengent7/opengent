@@ -560,6 +560,49 @@ type TenantSsoProvider struct {
 	UpdatedAt         pgtype.Timestamptz
 }
 
+type UsageEvent struct {
+	ID            int64
+	TenantID      string
+	ProjectID     string
+	UserID        string
+	InstanceID    string
+	TargetID      string
+	InstanceClass string
+	SandboxLevel  string
+	Kind          string
+	StartedAt     pgtype.Timestamptz
+	EndedAt       pgtype.Timestamptz
+	CpuMillis     int64
+	MemoryBytes   int64
+	Value         float64
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type UsageRecord struct {
+	ID            string
+	TenantID      string
+	ProjectID     string
+	UserID        string
+	InstanceID    string
+	TargetID      string
+	TargetScope   string
+	InstanceClass string
+	SandboxLevel  string
+	Metric        string
+	Value         float64
+	PeriodStart   pgtype.Timestamptz
+	PeriodEnd     pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type UsageRollupState struct {
+	ID         int32
+	LastPeriod pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type User struct {
 	ID                   string
 	Email                string

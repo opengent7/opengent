@@ -70,6 +70,10 @@ func e2e(c *client, args []string) error {
 	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
 	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
 	checkEgress := fs.Bool("check-egress", false, "verify the egress proxy inside the instance with docker exec (verify)")
+	samples := fs.Int("samples", 20, "samples per wake trigger (bench)")
+	trigger := fs.String("trigger", "both", "wake trigger: access, api or both (bench)")
+	path := fs.String("path", "/api/ping", "path requested through the gateway (bench)")
+	out := fs.String("json", "", "write the bench samples and summary to this file (bench)")
 	_ = fs.Parse(args[1:])
 	if *stateFile == "" {
 		return errors.New("--state is required")
@@ -84,7 +88,7 @@ func e2e(c *client, args []string) error {
 			return err
 		}
 		return prepare(c, *stateFile, *image, *mailpit, *superEmail, initial)
-	case "verify":
+	case "verify", "bench":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
 		if err != nil {
@@ -92,6 +96,9 @@ func e2e(c *client, args []string) error {
 		}
 		if err := json.Unmarshal(b, &s); err != nil {
 			return err
+		}
+		if args[0] == "bench" {
+			return benchE2E(c, &s, *samples, *trigger, *path, *out)
 		}
 		return verify(c, &s, *checkEgress)
 	}
@@ -275,6 +282,36 @@ func wait(what string, timeout time.Duration, cond func() (bool, string)) error 
 		time.Sleep(2 * time.Second)
 	}
 	return fmt.Errorf("timed out waiting for %s (last: %s)", what, last)
+}
+
+// benchE2E 在 prepare 准备好的环境中创建一个实例，测量休眠与唤醒耗时（M1b L5），结束后删除实例。
+func benchE2E(c *client, s *e2eState, samples int, trigger, path, out string) error {
+	member, err := c.login(s.MemberEmail, s.MemberPass)
+	if err != nil {
+		return err
+	}
+	admin, err := c.login(s.AdminEmail, s.AdminPassword)
+	if err != nil {
+		return err
+	}
+	step("bench: member creates an instance")
+	r := c.call(http.MethodPost, "/instances", map[string]any{"name": "bench", "project_id": s.Project}, as(member, s.Tenant))
+	if err := expect("create instance", r, http.StatusAccepted, ""); err != nil {
+		return err
+	}
+	inst, _ := r.body["instance"].(map[string]any)
+	id, _ := inst["id"].(string)
+	defer func() {
+		_ = c.call(http.MethodDelete, "/instances/"+id+"?force=true", nil, as(admin, s.Tenant))
+	}()
+	if err := wait("instance", 10*time.Minute, func() (bool, string) {
+		r := c.call(http.MethodGet, "/instances/"+id, nil, as(member, s.Tenant))
+		return r.str("state") == "running", r.str("state")
+	}); err != nil {
+		return err
+	}
+	b := &bencher{c: c, email: s.MemberEmail, password: s.MemberPass, tenant: s.Tenant, id: id, path: path}
+	return runBench(b, samples, trigger, out)
 }
 
 func verify(c *client, s *e2eState, checkEgress bool) error {

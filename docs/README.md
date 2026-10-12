@@ -126,6 +126,7 @@ flowchart LR
 | [ops-deploy-compose.md](runtime/ops-deploy-compose.md) | 有效 | 单机 Compose 部署：首次启动、接入同机 Docker 机器、Runtime 镜像、使用实例、端到端检查、排障 |
 | [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、配额、策略触发的停止 |
 | [spec-api-errors.md](runtime/spec-api-errors.md) | 有效 | 平台 API 与 Gateway 的错误格式、错误码与实例失败原因 |
+| [spec-usage-metering.md](runtime/spec-usage-metering.md) | 有效 | 用量计量口径：原始事件、小时汇总、指标与维度、保留期 |
 | [spec-access-control.md](runtime/spec-access-control.md) | 有效 | 角色与权限矩阵、跨租户与成员私有规则、审计、凭据与日志、生产模式启动检查、安全矩阵 |
 | [arch-platform.md](runtime/arch-platform.md) | 有效 | 平台组件与通信路径、节点隧道、实例容器、模型供应商、认证与数据、当前范围与限制 |
 | [arch-egress.md](runtime/arch-egress.md) | 有效 | 出站代理：DNS 引流、SNI / Host 判定、CONNECT、规则判定、策略文件、拦截记录与已知限制 |

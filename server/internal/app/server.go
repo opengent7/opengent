@@ -136,6 +136,11 @@ func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
 			} else if n > 0 {
 				logger.DebugContext(ctx, "pruned instance events", "count", n)
 			}
+			if n, err := service.PruneUsage(ctx, db, clock.Real{}.Now()); err != nil {
+				logger.WarnContext(ctx, "prune usage", "error", err)
+			} else if n > 0 {
+				logger.DebugContext(ctx, "pruned usage", "count", n)
+			}
 			if n, err := service.PruneEgressBlocks(ctx, db, clock.Real{}.Now()); err != nil {
 				logger.WarnContext(ctx, "prune egress blocks", "error", err)
 			} else if n > 0 {
@@ -279,6 +284,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	egressSvc := service.NewEgressService(db, rec, clk, lc.Queue, lc.Controller, notifier, logger.With("component", "egress"))
 	api.Egress, api.EgressRequests, api.EgressBlocks = egressSvc, egressSvc, egressSvc
 	lc.Controller.SetEgressSyncer(egressSvc)
+	lc.Controller.SetUsageRoller(service.NewUsageService(db, logger.With("component", "usage")))
 	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
 	return &Server{Handler: h, Nodes: nodes, CA: ca, Lifecycle: lc, Bus: bus, DB: db}, nil
 }
