@@ -45,8 +45,13 @@ migrate: ## goose up（数据库连接串取自 OPENGENT_DATABASE__URL）
 	@test -n "$$OPENGENT_DATABASE__URL" || { echo "请设置 OPENGENT_DATABASE__URL"; exit 1; }
 	cd $(SERVER_DIR) && go tool goose -dir internal/store/migrations postgres "$$OPENGENT_DATABASE__URL" up
 
-test: ## 单元测试
+# 有 pnpm 时同时检查 admin-web（CI 的 admin-web 任务单独运行，server 任务不装 Node）。
+WEB := @if command -v pnpm >/dev/null 2>&1; then pnpm -C admin-web
+NO_PNPM := ; else echo "pnpm 不可用，跳过 admin-web"; fi
+
+test: ## 单元测试：go test + admin-web vp test
 	cd $(SERVER_DIR) && go test ./...
+	$(WEB) test $(NO_PNPM)
 
 test-int: ## 集成测试（testcontainers + 本机 Docker）
 	@# -p 1：多个包同时创建 / 删除 Docker 网络时，macOS 上（OrbStack / Docker Desktop）到新网络的路由会滞后，
@@ -56,8 +61,8 @@ test-int: ## 集成测试（testcontainers + 本机 Docker）
 e2e-m1a: ## M1a 端到端流程：Compose 启动平台、注册本机为 Docker 机器、走完整流程并检查安全矩阵（需要 Docker）
 	./scripts/e2e-m1a.sh
 
-e2e: ## admin-web Playwright 用例
-	@echo "e2e：尚未实现（admin-web 建立后接入）"; exit 1
+e2e: ## admin-web Playwright 用例（首次运行前执行 pnpm -C admin-web exec playwright install chromium）
+	pnpm -C admin-web e2e
 
 sdk: ## 生成并检查 SDK（目前为 TypeScript；Go / Python 在 M5）：类型检查、lint、单元测试、构建
 	pnpm install --frozen-lockfile
@@ -67,11 +72,13 @@ sdk: ## 生成并检查 SDK（目前为 TypeScript；Go / Python 在 M5）：类
 	pnpm -C sdk/typescript test
 	pnpm -C sdk/typescript build
 
-lint: ## 静态检查
+lint: ## 静态检查：golangci-lint + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性
 	cd $(SERVER_DIR) && go tool golangci-lint run ./...
+	$(WEB) typecheck && pnpm -C admin-web lint && pnpm -C admin-web fmt:check $(NO_PNPM)
 
-fmt: ## 格式化
+fmt: ## 格式化：gofumpt / goimports + vp fmt
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
+	$(WEB) fmt $(NO_PNPM)
 
 RUNTIME_IMAGE ?= opengent/runtime:$(VERSION)
 RUNTIME_ARCH ?= $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null || echo amd64)

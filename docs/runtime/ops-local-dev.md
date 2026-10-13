@@ -1,13 +1,14 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b S2）
-> 关联代码：Makefile、server/go.mod、deploy/compose/、server/test/、server/internal/config/config.go
+> 最后核对：2026-10-13（M1b S2、W1）
+> 关联代码：Makefile、server/go.mod、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链
 
 - Go：版本以 `server/go.mod` 的 `toolchain` 为准（当前 go1.27.2，`GOTOOLCHAIN=auto` 自动下载）。sqlc、goose、oapi-codegen、golangci-lint、buf 都以 Go `tool` 指令固定版本，不需要单独安装。
 - Docker ≥ 24（含 Compose v2）：集成测试（testcontainers）、Compose 部署与端到端检查都需要。
+- Node.js 24 + pnpm 11（`corepack enable`；`package.json` 的 `packageManager` 固定版本）：Admin Web 与 TypeScript SDK。仓库根目录 `pnpm install` 安装两者。
 - 国内网络：`go env -w GOPROXY=https://goproxy.cn,direct`；构建镜像时在 `deploy/compose/.env` 中设置同名变量。
 
 ## 常用命令
@@ -15,13 +16,27 @@
 | 命令 | 作用 |
 | --- | --- |
 | `make gen` | oapi-codegen + sqlc + buf 生成代码（CI 检查生成后工作区无 diff） |
-| `make lint` | golangci-lint |
-| `make test` | 单元测试 |
+| `make lint` | golangci-lint；有 pnpm 时加上 admin-web 类型检查、`vp lint`、格式检查与 i18n 键一致性 |
+| `make test` | 单元测试（Go + admin-web Vitest） |
+| `make fmt` | gofumpt / goimports + admin-web `vp fmt` |
+| `make e2e` | admin-web Playwright 用例（构建后用 `vp preview` 运行） |
 | `make test-int` | 集成测试（`-tags=integration`，testcontainers 启动 PostgreSQL、Mailpit、Dex、本地镜像仓库，部分用例使用本机 Docker） |
 | `make dev` / `make down` | 单机 Compose 部署，见 `ops-deploy-compose.md` |
 | `make deps` | 只启动 PostgreSQL 与 Mailpit，供 `go run` 控制面使用 |
 | `make e2e-m1a` | M1a 端到端流程 |
 | `make runtime-image` | 构建真实 Runtime 镜像（T3、Codex、Claude Code、og-init、runtime-agent） |
+
+## Admin Web
+
+```bash
+pnpm install
+pnpm -C admin-web dev          # http://localhost:5180/admin/，/api 代理到 OPENGENT_API_URL（默认 http://localhost:8080，即 make dev 的 Gateway）
+pnpm -C admin-web exec playwright install chromium   # 首次运行 e2e 前
+make e2e
+```
+
+- 加组件用 shadcn CLI（`pnpm dlx shadcn@latest add <组件>`，在 `admin-web/` 下执行），生成到 `src/components/ui/`；参考 `.agents/skills/shadcn`。注册表的依赖声明里有一个错误的 `cn` 包，加完组件后把 `from "cn"` 改回 `from "~/lib/utils"` 并从 `package.json` 删除 `cn`。
+- 路由树 `src/routeTree.gen.ts` 由构建（或 dev）生成并入库，CI 检查构建后无 diff。
 
 ## 用 go run 调试控制面与 Gateway
 
@@ -54,4 +69,4 @@ OPENGENT_TUNNEL__HUB_LISTEN_ADDR=127.0.0.1:8444 OPENGENT_TUNNEL__CONTROL_LISTEN_
 
 ## 系统代理
 
-本机若设置了 `http_proxy` / `https_proxy`，`curl` 等工具访问 `localhost` 与 `*.localhost` 时可能经过代理；使用 `curl --noproxy '*'`。`ogctl` 访问实例时把请求发往 Gateway 地址并只改写 `Host`，不受影响。
+本机若设置了 `http_proxy` / `https_proxy`，`curl` 等工具访问 `localhost` 与 `*.localhost` 时可能经过代理；使用 `curl --noproxy '*'`。Playwright 的 `webServer` 检查同样会经过代理而超时，运行 `make e2e` 时去掉这两个变量（`env -u http_proxy -u https_proxy make e2e`）。shadcn CLI 不支持 `all_proxy` 中的 SOCKS 代理，运行时去掉 `all_proxy` 并设置 `HTTPS_PROXY`。`ogctl` 访问实例时把请求发往 Gateway 地址并只改写 `Host`，不受影响。

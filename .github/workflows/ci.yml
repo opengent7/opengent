@@ -41,6 +41,30 @@ jobs:
         run: corepack enable && pnpm install --frozen-lockfile
       - name: M1a end-to-end flow (with SDK contract tests)
         run: make e2e-m1a
+  admin-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: pnpm
+        run: corepack enable && pnpm install --frozen-lockfile
+      - name: build (route tree is up to date)
+        run: pnpm -C admin-web build && git diff --exit-code -- admin-web/src/routeTree.gen.ts
+      - name: typecheck
+        run: pnpm -C admin-web typecheck
+      - name: lint, format and i18n keys
+        run: pnpm -C admin-web lint && pnpm -C admin-web fmt:check
+      - name: test
+        run: pnpm -C admin-web test
+      - name: playwright
+        run: pnpm -C admin-web exec playwright install --with-deps chromium && pnpm -C admin-web e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: admin-web-playwright-report
+          path: admin-web/playwright-report
   sdk-typescript:
     runs-on: ubuntu-latest
     steps:
