@@ -1,0 +1,175 @@
+import { useQuery } from "@tanstack/react-query";
+import { TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Spinner } from "~/components/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { configKeys } from "~/features/config/api";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { classifyTarget, looksPrivate, parsePorts } from "~/features/config/egress";
+import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+const TENANT = "__tenant__";
+
+type EgressRuleDialogProps = {
+  tenant: string;
+  /** 固定为某个项目的规则（项目详情）。 */
+  projectId?: string;
+  onClose: () => void;
+};
+
+/** 新增出站规则（需求文档 §8.6.7）：租户级或项目级，域名或 CIDR，放行或拒绝，可设到期时间。 */
+export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialogProps) {
+  const { t } = useTranslation(["config", "common"]);
+  const projects = useQuery(tenantProjectsQuery(tenant));
+  const [scope, setScope] = useState(projectId ?? TENANT);
+  const [target, setTarget] = useState("");
+  const [portsText, setPortsText] = useState("");
+  const [action, setAction] = useState<"allow" | "deny">("allow");
+  const [expires, setExpires] = useState("");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const kind = classifyTarget(target);
+  const ports = parsePorts(portsText);
+  const valid = kind !== null && ports !== null;
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.egress.createRule({
+        body: {
+          project_id: scope === TENANT ? undefined : scope,
+          domain: kind === "domain" ? target.trim() : undefined,
+          cidr: kind === "cidr" ? target.trim() : undefined,
+          ports: ports && ports.length > 0 ? ports : undefined,
+          action,
+          expires_at: expires ? new Date(expires).toISOString() : undefined,
+          description,
+        },
+      }),
+    invalidate: [configKeys.egress(tenant)],
+    success: t("config:egress.ruleCreated"),
+    onSuccess: onClose,
+  });
+  const scopes = [
+    { value: TENANT, label: t("config:egress.tenantScope") },
+    ...(projects.data ?? []).map((p) => ({ value: p.id, label: p.name })),
+  ];
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{t("config:egress.addRule")}</DialogTitle>
+          <DialogDescription>{t("config:egress.ruleHelp")}</DialogDescription>
+        </DialogHeader>
+        <FieldGroup>
+          {error ? <ErrorAlert error={error} /> : null}
+          {projectId ? null : (
+            <Field>
+              <FieldLabel>{t("config:egress.fields.scope")}</FieldLabel>
+              <OptionSelect
+                label={t("config:egress.fields.scope")}
+                value={scope}
+                options={scopes}
+                onChange={setScope}
+              />
+            </Field>
+          )}
+          <Field>
+            <FieldLabel>{t("config:egress.fields.action")}</FieldLabel>
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              aria-label={t("config:egress.fields.action")}
+              value={[action]}
+              onValueChange={(v) => v[0] && setAction(v[0] as "allow" | "deny")}
+            >
+              <ToggleGroupItem value="allow">{t("config:egress.actions.allow")}</ToggleGroupItem>
+              <ToggleGroupItem value="deny">{t("config:egress.actions.deny")}</ToggleGroupItem>
+            </ToggleGroup>
+          </Field>
+          <Field data-invalid={target !== "" && kind === null}>
+            <FieldLabel htmlFor="egress-target">{t("config:egress.fields.target")}</FieldLabel>
+            <Input
+              id="egress-target"
+              className="font-mono"
+              placeholder="registry.npmjs.org"
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+            />
+            <FieldDescription>{t("config:egress.targetHelp")}</FieldDescription>
+            {target !== "" && kind === null ? (
+              <FieldError>{t("config:egress.invalidTarget")}</FieldError>
+            ) : null}
+          </Field>
+          {kind === "cidr" && action === "allow" && looksPrivate(target) ? (
+            <Alert variant="destructive">
+              <TriangleAlertIcon />
+              <AlertDescription>{t("config:egress.privateWarning")}</AlertDescription>
+            </Alert>
+          ) : null}
+          <div className="grid grid-cols-2 gap-3">
+            <Field data-invalid={ports === null}>
+              <FieldLabel htmlFor="egress-ports">{t("config:egress.fields.ports")}</FieldLabel>
+              <Input
+                id="egress-ports"
+                placeholder="80, 443"
+                value={portsText}
+                onChange={(e) => setPortsText(e.target.value)}
+              />
+              {ports === null ? <FieldError>{t("config:egress.invalidPorts")}</FieldError> : null}
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="egress-expires">{t("config:egress.fields.expires")}</FieldLabel>
+              <Input
+                id="egress-expires"
+                type="datetime-local"
+                value={expires}
+                onChange={(e) => setExpires(e.target.value)}
+              />
+            </Field>
+          </div>
+          <Field>
+            <FieldLabel htmlFor="egress-description">
+              {t("config:egress.fields.description")}
+            </FieldLabel>
+            <Input
+              id="egress-description"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </Field>
+        </FieldGroup>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            disabled={!valid || save.isPending}
+            onClick={() => {
+              setError(null);
+              save.mutate(undefined, { onError: setError });
+            }}
+          >
+            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("common:actions.add")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

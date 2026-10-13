@@ -1,0 +1,53 @@
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+
+type OptionSelectProps = {
+  label: string;
+  value: string | undefined;
+  options: { value: string; label: string }[];
+  onChange: (v: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  className?: string;
+};
+
+/** 简单的单选下拉：选项与文案由调用方提供。 */
+export function OptionSelect({
+  label,
+  value,
+  options,
+  onChange,
+  placeholder,
+  disabled,
+  className,
+}: OptionSelectProps) {
+  return (
+    <Select<string>
+      value={value ?? null}
+      items={options}
+      disabled={disabled}
+      onValueChange={(v) => {
+        if (v !== null) onChange(v);
+      }}
+    >
+      <SelectTrigger aria-label={label} className={className ?? "w-full"}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {options.map((o) => (
+            <SelectItem key={o.value} value={o.value}>
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}

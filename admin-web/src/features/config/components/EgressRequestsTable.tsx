@@ -1,0 +1,317 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { InboxIcon, TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { DataTable } from "~/components/DataTable";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
+import { Textarea } from "~/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { configKeys, egressRequestsQuery } from "~/features/config/api";
+import { classifyTarget, parsePorts } from "~/features/config/egress";
+import { allTenantMembersQuery } from "~/features/projects/api";
+import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { formatDateTime, formatRelative } from "~/lib/format";
+
+type Request = components["schemas"]["EgressRuleRequest"];
+export type RequestStatus = "pending" | "approved" | "rejected";
+
+type EgressRequestsTableProps = {
+  tenant: string;
+  status: RequestStatus;
+  onStatusChange: (s: RequestStatus) => void;
+  /** 只看某个项目的申请（项目详情）；租户管理员才能审批。 */
+  projectId?: string;
+  canDecide: boolean;
+};
+
+/** 项目放行申请与审批队列（需求文档 §8.6.7）。 */
+export function EgressRequestsTable({
+  tenant,
+  status,
+  onStatusChange,
+  projectId,
+  canDecide,
+}: EgressRequestsTableProps) {
+  const { t } = useTranslation(["config", "common"]);
+  const query = useQuery(egressRequestsQuery(tenant, { status, project_id: projectId }));
+  const projects = useQuery(tenantProjectsQuery(tenant));
+  const members = useQuery(allTenantMembersQuery(tenant));
+  const [deciding, setDeciding] = useState<{ req: Request; kind: "approve" | "reject" } | null>(
+    null,
+  );
+  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const memberName = (id: string) => {
+    const m = members.data?.find((x) => x.user_id === id);
+    return m ? m.name || m.email : id;
+  };
+  const columns: ColumnDef<Request>[] = [
+    {
+      id: "target",
+      header: t("config:egress.fields.target"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span className="flex items-center gap-1.5 font-mono">
+            {row.original.domain || row.original.cidr}
+            {row.original.private ? (
+              <TriangleAlertIcon
+                className="size-3.5 text-warning-foreground"
+                aria-label={t("config:egress.private")}
+              />
+            ) : null}
+          </span>
+          <span className="text-muted-foreground tabular-nums">
+            {row.original.ports.join(", ") || "80, 443"}
+          </span>
+        </div>
+      ),
+    },
+    {
+      id: "project",
+      header: t("config:egress.fields.scope"),
+      cell: ({ row }) => projectName(row.original.project_id),
+    },
+    {
+      id: "reason",
+      header: t("config:egress.fields.reason"),
+      cell: ({ row }) => <span className="line-clamp-2 max-w-72">{row.original.reason}</span>,
+    },
+    {
+      id: "requester",
+      header: t("config:egress.fields.requester"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span>{memberName(row.original.requested_by)}</span>
+          <span className="text-muted-foreground">{formatRelative(row.original.created_at)}</span>
+        </div>
+      ),
+    },
+    {
+      id: "expires",
+      header: t("config:egress.fields.expires"),
+      meta: { label: t("config:egress.fields.expires") },
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          {row.original.expires_at
+            ? formatDateTime(row.original.expires_at)
+            : t("config:egress.permanent")}
+        </span>
+      ),
+    },
+    {
+      id: "decision",
+      header:
+        status === "pending"
+          ? () => <span className="sr-only">{t("common:table.actions")}</span>
+          : t("config:egress.fields.decision"),
+      meta: { className: status === "pending" ? "w-36 text-right" : undefined },
+      cell: ({ row }) =>
+        status === "pending" ? (
+          canDecide ? (
+            <div className="flex justify-end gap-1">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setDeciding({ req: row.original, kind: "reject" })}
+              >
+                {t("config:egress.reject")}
+              </Button>
+              <Button size="sm" onClick={() => setDeciding({ req: row.original, kind: "approve" })}>
+                {t("config:egress.approve")}
+              </Button>
+            </div>
+          ) : null
+        ) : (
+          <div className="flex flex-col">
+            <Badge variant={row.original.status === "approved" ? "secondary" : "destructive"}>
+              {t(`config:egress.statuses.${row.original.status}`)}
+            </Badge>
+            {row.original.decision_reason ? (
+              <span className="text-muted-foreground">{row.original.decision_reason}</span>
+            ) : null}
+          </div>
+        ),
+    },
+  ];
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={query.data?.items}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(r) => r.id}
+        toolbar={
+          <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-label={t("config:egress.fields.status")}
+            value={[status]}
+            onValueChange={(v) => v[0] && onStatusChange(v[0] as RequestStatus)}
+          >
+            {(["pending", "approved", "rejected"] as const).map((s) => (
+              <ToggleGroupItem key={s} value={s}>
+                {t(`config:egress.statuses.${s}`)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        }
+        empty={{ icon: InboxIcon, title: t(`config:egress.noRequests.${status}`) }}
+      />
+      {deciding ? (
+        <DecisionDialog
+          tenant={tenant}
+          req={deciding.req}
+          kind={deciding.kind}
+          projectName={projectName(deciding.req.project_id)}
+          onClose={() => setDeciding(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function DecisionDialog({
+  tenant,
+  req,
+  kind,
+  projectName,
+  onClose,
+}: {
+  tenant: string;
+  req: Request;
+  kind: "approve" | "reject";
+  projectName: string;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(["config", "common"]);
+  const original = req.domain || req.cidr;
+  const [target, setTarget] = useState(original);
+  const [portsText, setPortsText] = useState(req.ports.join(", "));
+  const [toTenant, setToTenant] = useState(false);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const kindOf = classifyTarget(target);
+  const ports = parsePorts(portsText);
+  const valid = kind === "reject" ? reason.trim() !== "" : kindOf !== null && ports !== null;
+  const decide = useApiMutation({
+    mutationFn: () =>
+      kind === "reject"
+        ? api.egress.rejectRuleRequest({
+            path: { egress_request: req.id },
+            body: { reason: reason.trim() },
+          })
+        : api.egress.approveRuleRequest({
+            path: { egress_request: req.id },
+            body: {
+              domain: kindOf === "domain" ? target.trim() : undefined,
+              cidr: kindOf === "cidr" ? target.trim() : undefined,
+              ports: ports && ports.length > 0 ? ports : undefined,
+              to_tenant: toTenant,
+            },
+          }),
+    invalidate: [configKeys.egress(tenant)],
+    success: kind === "approve" ? t("config:egress.approved") : t("config:egress.rejected"),
+    onSuccess: onClose,
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            {kind === "approve" ? t("config:egress.approveTitle") : t("config:egress.rejectTitle")}
+          </DialogTitle>
+          <DialogDescription>
+            {t("config:egress.decisionSummary", { target: original, project: projectName })}
+          </DialogDescription>
+        </DialogHeader>
+        <FieldGroup>
+          {error ? <ErrorAlert error={error} /> : null}
+          <p className="rounded-md bg-muted p-2 text-xs">{req.reason}</p>
+          {kind === "approve" ? (
+            <>
+              {req.private ? (
+                <Alert variant="destructive">
+                  <TriangleAlertIcon />
+                  <AlertDescription>{t("config:egress.privateWarning")}</AlertDescription>
+                </Alert>
+              ) : null}
+              <Field data-invalid={kindOf === null}>
+                <FieldLabel htmlFor="approve-target">{t("config:egress.fields.target")}</FieldLabel>
+                <Input
+                  id="approve-target"
+                  className="font-mono"
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                />
+                <FieldDescription>{t("config:egress.narrowHelp")}</FieldDescription>
+                {kindOf === null ? (
+                  <FieldError>{t("config:egress.invalidTarget")}</FieldError>
+                ) : null}
+              </Field>
+              <Field data-invalid={ports === null}>
+                <FieldLabel htmlFor="approve-ports">{t("config:egress.fields.ports")}</FieldLabel>
+                <Input
+                  id="approve-ports"
+                  placeholder="80, 443"
+                  value={portsText}
+                  onChange={(e) => setPortsText(e.target.value)}
+                />
+              </Field>
+              <Field orientation="horizontal">
+                <Switch id="approve-tenant" checked={toTenant} onCheckedChange={setToTenant} />
+                <FieldLabel htmlFor="approve-tenant">{t("config:egress.toTenant")}</FieldLabel>
+              </Field>
+            </>
+          ) : (
+            <Field>
+              <FieldLabel htmlFor="reject-reason">{t("config:egress.rejectReason")}</FieldLabel>
+              <Textarea
+                id="reject-reason"
+                rows={3}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </Field>
+          )}
+        </FieldGroup>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            variant={kind === "reject" ? "destructive" : "default"}
+            disabled={!valid || decide.isPending}
+            onClick={() => {
+              setError(null);
+              decide.mutate(undefined, { onError: setError });
+            }}
+          >
+            {decide.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {kind === "approve" ? t("config:egress.approve") : t("config:egress.reject")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

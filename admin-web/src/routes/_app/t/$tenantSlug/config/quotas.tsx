@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { SectionPlaceholder } from "~/components/SectionPlaceholder";
 import { requireCan } from "~/features/access/guard";
+import { QuotasPage } from "~/features/config/components/QuotasPage";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/quotas")({
   beforeLoad: requireCan("config.view"),
-  component: () => <SectionPlaceholder navKey="quotas" />,
+  component: () => <QuotasPage tenant={Route.useParams().tenantSlug} />,
 });

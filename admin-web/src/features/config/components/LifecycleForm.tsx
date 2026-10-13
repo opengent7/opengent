@@ -1,0 +1,159 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { Checkbox } from "~/components/ui/checkbox";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Switch } from "~/components/ui/switch";
+import {
+  fieldError,
+  LIFECYCLE_FIELDS,
+  type LifecycleField,
+  type LifecycleSettings,
+  parseDays,
+} from "~/features/config/lifecycle";
+
+type LifecycleFormProps = {
+  idPrefix: string;
+  value: LifecycleSettings;
+  onChange: (settings: LifecycleSettings, valid: boolean) => void;
+  /** 只显示这些字段（项目管理员）；默认全部。 */
+  fields?: LifecycleField[];
+  /** 未设置时显示的继承值（上一层的生效值）。 */
+  inherited?: Partial<Record<LifecycleField, unknown>>;
+};
+
+/**
+ * 一层生命周期策略的编辑（需求文档 §10.2.7）：每个字段可以"继承上一层"或在本层设置；未设置的字段不写入。
+ */
+export function LifecycleForm({
+  idPrefix,
+  value,
+  onChange,
+  fields,
+  inherited,
+}: LifecycleFormProps) {
+  const { t } = useTranslation("config");
+  const [daysText, setDaysText] = useState((value.reclaim_notice_days ?? []).join(", "));
+  const shown = LIFECYCLE_FIELDS.filter((f) => !fields || fields.includes(f.key));
+
+  const emit = (next: LifecycleSettings) => {
+    const valid = shown.every(
+      (f) => next[f.key] === undefined || fieldError(f, next[f.key]) === null,
+    );
+    onChange(next, valid);
+  };
+  const set = (key: LifecycleField, v: unknown) => {
+    const next = { ...value } as Record<string, unknown>;
+    if (v === undefined) delete next[key];
+    else next[key] = v;
+    emit(next as LifecycleSettings);
+  };
+  const inheritedText = (key: LifecycleField) => {
+    const v = inherited?.[key];
+    if (v === undefined) return t("lifecycle.inherit");
+    return t("lifecycle.inheritValue", { value: display(key, v) });
+  };
+  const display = (key: LifecycleField, v: unknown) => {
+    if (typeof v === "boolean") return v ? t("lifecycle.yes") : t("lifecycle.no");
+    if (Array.isArray(v)) return v.join(", ");
+    if (key === "idle_timeout_minutes" && v === 0) return t("lifecycle.never");
+    return String(v);
+  };
+
+  return (
+    <div className="flex flex-col divide-y">
+      {shown.map((f) => {
+        const isSet = value[f.key] !== undefined;
+        const id = `${idPrefix}-${f.key}`;
+        const err = isSet ? fieldError(f, value[f.key]) : null;
+        return (
+          <div key={f.key} className="grid gap-3 py-3 sm:grid-cols-[1fr_16rem] sm:items-start">
+            <Field orientation="horizontal">
+              <Checkbox
+                id={`${id}-override`}
+                checked={isSet}
+                aria-label={t("lifecycle.override", { field: t(`lifecycle.fields.${f.key}`) })}
+                onCheckedChange={(c) => {
+                  if (!c) return set(f.key, undefined);
+                  const base = inherited?.[f.key];
+                  set(
+                    f.key,
+                    base ?? (f.kind === "bool" ? false : f.kind === "days" ? [] : (f.min ?? 0)),
+                  );
+                  if (f.kind === "days") setDaysText(Array.isArray(base) ? base.join(", ") : "");
+                }}
+              />
+              <FieldContent>
+                <FieldLabel htmlFor={`${id}-override`}>{t(`lifecycle.fields.${f.key}`)}</FieldLabel>
+                <FieldDescription>{t(`lifecycle.help.${f.key}`)}</FieldDescription>
+              </FieldContent>
+            </Field>
+            {!isSet ? (
+              <span className="text-xs text-muted-foreground sm:pt-1">{inheritedText(f.key)}</span>
+            ) : f.kind === "bool" ? (
+              <Field orientation="horizontal">
+                <Switch
+                  id={id}
+                  checked={Boolean(value[f.key])}
+                  onCheckedChange={(c) => set(f.key, c)}
+                  aria-label={t(`lifecycle.fields.${f.key}`)}
+                />
+              </Field>
+            ) : f.kind === "days" ? (
+              <Field data-invalid={err !== null}>
+                <Input
+                  id={id}
+                  aria-label={t(`lifecycle.fields.${f.key}`)}
+                  value={daysText}
+                  placeholder="7, 1"
+                  onChange={(e) => {
+                    setDaysText(e.target.value);
+                    set(f.key, parseDays(e.target.value) ?? "invalid");
+                  }}
+                />
+                {err ? <FieldError>{t("lifecycle.daysInvalid")}</FieldError> : null}
+              </Field>
+            ) : (
+              <Field data-invalid={err !== null}>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={id}
+                    type="number"
+                    aria-label={t(`lifecycle.fields.${f.key}`)}
+                    disabled={f.kind === "idle" && value[f.key] === 0}
+                    value={String(value[f.key])}
+                    onChange={(e) =>
+                      set(f.key, e.target.value === "" ? Number.NaN : Number(e.target.value))
+                    }
+                  />
+                  {f.kind === "idle" ? (
+                    <Field orientation="horizontal" className="w-auto shrink-0">
+                      <Switch
+                        id={`${id}-never`}
+                        checked={value[f.key] === 0}
+                        onCheckedChange={(c) => set(f.key, c ? 0 : 120)}
+                      />
+                      <FieldLabel htmlFor={`${id}-never`} className="font-normal">
+                        {t("lifecycle.never")}
+                      </FieldLabel>
+                    </Field>
+                  ) : null}
+                </div>
+                {err ? (
+                  <FieldError>{t("lifecycle.range", { min: f.min, max: f.max })}</FieldError>
+                ) : null}
+              </Field>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

@@ -139,6 +139,24 @@ const ACTION_RESULT: Record<string, string> = {
 };
 
 export type MockState = {
+  classes: Record<string, unknown>[];
+  lifecycle: {
+    level: string;
+    scope_id: string;
+    settings: Record<string, unknown>;
+    bounded: boolean;
+    updated_at: string;
+  }[];
+  memberDefaults: Record<string, number>;
+  projectQuotas: Record<string, Record<string, number>>;
+  memberQuotas: Record<string, Record<string, number>>;
+  providers: Record<string, unknown>[];
+  secrets: Record<string, unknown>[];
+  rules: Record<string, unknown>[];
+  presets: { key: string; enabled: boolean; domains: string[] }[];
+  requests: Record<string, unknown>[];
+  /** 写操作的请求体（按 "METHOD path" 记录），供用例断言。 */
+  writes: { key: string; body: unknown }[];
   targets: TargetRow[];
   nodes: Record<string, NodeRow[]>;
   instances: InstanceRow[];
@@ -179,6 +197,17 @@ function error(route: Route, status: number, code: string) {
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
   const state: MockState = {
+    classes: [],
+    lifecycle: [],
+    memberDefaults: {},
+    projectQuotas: {},
+    memberQuotas: {},
+    providers: [],
+    secrets: [],
+    rules: [],
+    presets: [],
+    requests: [],
+    writes: [],
     targets: [],
     nodes: {},
     instances: [],
@@ -273,6 +302,59 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     instance("ins_bob-old", { state: "stopped", desired_state: "stopped" }),
     instance("ins_carol-api", { project_id: "prj_api", owner_id: "usr_3", state: "hibernated" }),
   ];
+  state.classes = [
+    {
+      id: "icl_std",
+      key: "standard-2c4g",
+      name: "Standard",
+      cpu_millis: 2000,
+      memory_bytes: 4 * GiB,
+      disk_bytes: 20 * GiB,
+      sandbox_level: "standard",
+      allowed_target_types: ["docker"],
+      allowed_project_ids: [],
+      default: true,
+    },
+  ];
+  state.presets = [
+    { key: "package_managers", enabled: true, domains: ["registry.npmjs.org", "pypi.org"] },
+    { key: "git_hosting", enabled: true, domains: ["github.com"] },
+  ];
+  state.requests = [
+    {
+      id: "egr_1",
+      project_id: "prj_web",
+      requested_by: "usr_2",
+      domain: "*.internal.example.com",
+      cidr: "",
+      ports: [443],
+      reason: "需要访问内部制品库",
+      status: "pending",
+      private: false,
+      decision_reason: "",
+      created_at: now,
+    },
+    {
+      id: "egr_2",
+      project_id: "prj_api",
+      requested_by: "usr_3",
+      domain: "api.example.org",
+      cidr: "",
+      ports: [],
+      reason: "调用第三方 API",
+      status: "pending",
+      private: false,
+      decision_reason: "",
+      created_at: now,
+    },
+  ];
+  const usage = {
+    instances: 2,
+    running_instances: 1,
+    cpu_millis: 2000,
+    memory_bytes: 4 * GiB,
+    disk_bytes: 40 * GiB,
+  };
   const operations = new Map<
     string,
     { id: string; instance_id: string; type: string; polls: number }
@@ -422,6 +504,237 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (enter) {
       state.enterViewCalls.push(enter[1]!);
       return route.fulfill({ status: 204 });
+    }
+    // 配置。
+    const body = () => {
+      const b = req.postDataJSON() as Record<string, unknown>;
+      state.writes.push({ key, body: b });
+      return b;
+    };
+    if (key === "GET /instance-classes") return json(route, 200, { items: state.classes });
+    if (key === "POST /instance-classes") {
+      const b = body();
+      if (
+        b.sandbox_level !== "standard" &&
+        (b.allowed_target_types as string[]).includes("docker")
+      ) {
+        return error(route, 400, "INVALID_ARGUMENT");
+      }
+      const c = { id: `icl_${b.key}`, ...b };
+      if (b.default) for (const x of state.classes) x.default = false;
+      state.classes.push(c);
+      return json(route, 201, c);
+    }
+    const cls = /^(PUT|DELETE) \/instance-classes\/([^/:]+)$/.exec(key);
+    if (cls) {
+      const c = state.classes.find((x) => x.key === cls[2]);
+      if (!c) return error(route, 404, "NOT_FOUND");
+      if (cls[1] === "DELETE") {
+        state.classes = state.classes.filter((x) => x !== c);
+        return route.fulfill({ status: 204 });
+      }
+      const b = body();
+      if (b.default) for (const x of state.classes) x.default = false;
+      Object.assign(c, b, { key: c.key });
+      return json(route, 200, c);
+    }
+    if (key === "GET /lifecycle-policies") return json(route, 200, { items: state.lifecycle });
+    const lc = /^(PUT|DELETE) \/lifecycle-policies\/([^/]+)\/([^/]+)$/.exec(key);
+    if (lc) {
+      state.lifecycle = state.lifecycle.filter((x) => !(x.level === lc[2] && x.scope_id === lc[3]));
+      if (lc[1] === "DELETE") return route.fulfill({ status: 204 });
+      const p = {
+        level: lc[2]!,
+        scope_id: lc[3]!,
+        settings: body(),
+        bounded: false,
+        updated_at: new Date().toISOString(),
+      };
+      state.lifecycle.push(p);
+      return json(route, 200, p);
+    }
+    if (key === "GET /lifecycle-policies:effective") {
+      const values: Record<string, unknown> = {
+        idle_timeout_minutes: 120,
+        member_adjustable: true,
+        keep_awake_max_hours: 49,
+        pending_approval_hold_minutes: 0,
+        hibernate_grace_seconds: 60,
+        member_pin_allowed: false,
+        deletion_grace_hours: 24,
+        reclaim_after_days: 30,
+        reclaim_notice_days: [7, 1],
+        snapshot_on_reclaim: true,
+        archive_retention_days: 30,
+      };
+      const sources: Record<string, string> = Object.fromEntries(
+        Object.keys(values).map((k) => [k, "platform"]),
+      );
+      const project = url.searchParams.get("project_id");
+      for (const layer of ["tenant", "project"]) {
+        const p = state.lifecycle.find(
+          (x) => x.level === layer && (layer === "tenant" || x.scope_id === project),
+        );
+        for (const [k, v] of Object.entries(p?.settings ?? {})) {
+          values[k] = v;
+          sources[k] = layer;
+        }
+      }
+      return json(route, 200, {
+        values,
+        sources,
+        member_idle_timeout: { adjustable: true, min_minutes: 10, max_minutes: 0 },
+      });
+    }
+    if (key === "GET /quotas") {
+      return json(route, 200, {
+        tenant: {
+          limits: {
+            instances: 50,
+            running_instances: 20,
+            cpu_cores: 64,
+            memory_gib: 128,
+            storage_gib: 1000,
+          },
+          usage,
+        },
+        member_defaults: { instances: 3, running_instances: 2, ...state.memberDefaults },
+        admin_member_defaults: state.memberDefaults,
+      });
+    }
+    if (key === "PUT /quotas/member-defaults") {
+      state.memberDefaults = body() as Record<string, number>;
+      return json(route, 200, {});
+    }
+    const pq = /^(GET|PUT) \/projects\/([^/:]+)\/quota$/.exec(key);
+    if (pq) {
+      if (pq[1] === "PUT") state.projectQuotas[pq[2]!] = body() as Record<string, number>;
+      return json(route, 200, { limits: state.projectQuotas[pq[2]!] ?? {}, usage });
+    }
+    const mq = /^(GET|PUT) \/tenants\/acme\/members\/([^/:]+)\/quota$/.exec(key);
+    if (mq) {
+      if (mq[1] === "PUT") state.memberQuotas[mq[2]!] = body() as Record<string, number>;
+      const override = state.memberQuotas[mq[2]!] ?? {};
+      return json(route, 200, {
+        override,
+        effective: { instances: 3, running_instances: 2, ...override },
+        usage,
+      });
+    }
+    if (key === "GET /model-providers") return json(route, 200, { items: state.providers });
+    if (key === "POST /model-providers") {
+      const b = body();
+      const p = {
+        id: `mpr_${b.type}`,
+        ...b,
+        base_url: b.base_url ?? "",
+        secret_id: "sec_key",
+        api_key_last4: String(b.api_key).slice(-4),
+        allowed_project_ids: b.allowed_project_ids ?? [],
+        created_at: now,
+        updated_at: now,
+      };
+      delete (p as Record<string, unknown>).api_key;
+      state.providers.push(p);
+      return json(route, 201, p);
+    }
+    if (key === "GET /secrets") {
+      const scope = url.searchParams.get("scope");
+      return json(route, 200, { items: state.secrets.filter((x) => !scope || x.scope === scope) });
+    }
+    if (key === "POST /secrets") {
+      const b = body();
+      if (b.type === "env" && !/^[A-Z_][A-Z0-9_]*$/.test(String(b.env_name)))
+        return error(route, 400, "INVALID_ARGUMENT");
+      const sec = {
+        id: `sec_${b.name}`,
+        ...b,
+        env_name: b.env_name ?? "",
+        file_name: b.file_name ?? "",
+        description: b.description ?? "",
+        allowed_project_ids: b.allowed_project_ids ?? [],
+        last4: String(b.value).slice(-4),
+        created_by: "usr_1",
+        created_at: now,
+        updated_at: now,
+      };
+      delete (sec as Record<string, unknown>).value;
+      state.secrets.push(sec);
+      return json(route, 201, sec);
+    }
+    if (key === "GET /egress-rules") return json(route, 200, { items: state.rules });
+    if (key === "POST /egress-rules") {
+      const b = body();
+      const r = {
+        id: `egr_rule_${state.rules.length + 1}`,
+        domain: b.domain ?? "",
+        cidr: b.cidr ?? "",
+        ports: (b.ports as number[] | undefined) ?? [80, 443],
+        action: b.action,
+        project_id: b.project_id,
+        expires_at: b.expires_at,
+        description: b.description ?? "",
+        source: "manual",
+        private: String(b.cidr ?? "").startsWith("10."),
+        created_by: "usr_1",
+        created_at: now,
+      };
+      state.rules.push(r);
+      return json(route, 201, r);
+    }
+    const delRule = /^DELETE \/egress-rules\/([^/:]+)$/.exec(key);
+    if (delRule) {
+      state.rules = state.rules.filter((x) => x.id !== delRule[1]);
+      return route.fulfill({ status: 204 });
+    }
+    if (key === "GET /egress-presets") return json(route, 200, { items: state.presets });
+    const preset = /^PUT \/egress-presets\/([^/:]+)$/.exec(key);
+    if (preset) {
+      const p = state.presets.find((x) => x.key === preset[1])!;
+      p.enabled = Boolean(body().enabled);
+      return json(route, 200, { items: state.presets });
+    }
+    if (key === "GET /egress-rule-requests") {
+      const st = url.searchParams.get("status");
+      return json(route, 200, { items: state.requests.filter((x) => !st || x.status === st) });
+    }
+    const decide = /^POST \/egress-rule-requests\/([^/:]+):(approve|reject)$/.exec(key);
+    if (decide) {
+      const r = state.requests.find((x) => x.id === decide[1])!;
+      const b = body();
+      r.status = decide[2] === "approve" ? "approved" : "rejected";
+      r.decision_reason = (b.reason as string) ?? "";
+      return json(route, 200, r);
+    }
+    if (key === "GET /egress-blocks") {
+      const host = url.searchParams.get("host");
+      const items = [
+        {
+          id: "blk_1",
+          instance_id: "ins_bob-dev",
+          project_id: "prj_web",
+          host: "evil.example.net",
+          addr: "198.51.100.7",
+          port: 443,
+          reason: "domain_not_allowed",
+          count: 12,
+          first_seen_at: now,
+          last_seen_at: now,
+        },
+        {
+          id: "blk_2",
+          instance_id: "ins_bob-dev",
+          project_id: "prj_web",
+          host: "metadata.google.internal",
+          addr: "169.254.169.254",
+          port: 80,
+          reason: "address_not_allowed",
+          count: 1,
+          first_seen_at: now,
+          last_seen_at: now,
+        },
+      ].filter((b) => !host || b.host.includes(host));
+      return json(route, 200, { items });
     }
     // 机器与节点。
     if (key === "GET /targets") {
