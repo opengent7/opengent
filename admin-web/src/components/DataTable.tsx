@@ -1,0 +1,224 @@
+import {
+  type ColumnDef,
+  flexRender,
+  getCoreRowModel,
+  type RowData,
+  useReactTable,
+  type VisibilityState,
+} from "@tanstack/react-table";
+import { ChevronLeftIcon, ChevronRightIcon, Columns3Icon, type LucideIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Button } from "~/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+import { Skeleton } from "~/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "~/components/ui/table";
+import { cn } from "~/lib/utils";
+
+declare module "@tanstack/react-table" {
+  // oxlint-disable-next-line no-unused-vars -- TanStack Table 的模块扩展要求保留泛型参数。
+  interface ColumnMeta<TData extends RowData, TValue> {
+    /** 列显示配置中的名称；没有时该列不能隐藏。 */
+    label?: string;
+    className?: string;
+  }
+}
+
+const NONE: string[] = [];
+
+export type CursorPagination = {
+  hasPrev: boolean;
+  hasNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+};
+
+type DataTableProps<T> = {
+  /** 列定义：用 id + cell（从 row.original 取值）的显示列，避免访问器列的泛型变型问题。 */
+  columns: ColumnDef<T>[];
+  data: T[] | undefined;
+  isPending: boolean;
+  error: unknown;
+  onRetry?: () => void;
+  getRowId?: (row: T) => string;
+  empty: { icon: LucideIcon; title: string; description?: string; action?: ReactNode };
+  /** 表格上方左侧（筛选等），列显示配置在右侧。 */
+  toolbar?: ReactNode;
+  pagination?: CursorPagination;
+  /** 默认隐藏的列（列 id）。 */
+  defaultHidden?: string[];
+};
+
+/**
+ * 列表：服务端游标分页、列显示配置、加载骨架 / 空状态 / 错误态三态（AGENTS.md §4.3）。排序与筛选由页面放在 URL search
+ * params 中并传给接口。
+ */
+export function DataTable<T>({
+  columns,
+  data,
+  isPending,
+  error,
+  onRetry,
+  getRowId,
+  empty,
+  toolbar,
+  pagination,
+  defaultHidden = NONE,
+}: DataTableProps<T>) {
+  const { t } = useTranslation();
+  const [visibility, setVisibility] = useState<VisibilityState>(() =>
+    Object.fromEntries(defaultHidden.map((id) => [id, false])),
+  );
+  // oxlint-disable-next-line react/incompatible-library -- TanStack Table 返回不可记忆的函数，React Compiler 跳过本组件的记忆化是预期行为。
+  const table = useReactTable({
+    data: data ?? [],
+    columns,
+    getRowId,
+    getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    state: { columnVisibility: visibility },
+    onColumnVisibilityChange: setVisibility,
+  });
+  const hideable = table.getAllLeafColumns().filter((c) => c.columnDef.meta?.label);
+
+  let body: ReactNode;
+  if (isPending) {
+    body = (
+      <div className="flex flex-col gap-2 p-3" aria-busy="true">
+        {Array.from({ length: 5 }, (_, i) => (
+          <Skeleton key={i} className="h-7" />
+        ))}
+      </div>
+    );
+  } else if (error) {
+    body = (
+      <div className="flex flex-col items-start gap-3 p-4">
+        <ErrorAlert error={error} title={t("table.loadFailed")} />
+        {onRetry ? (
+          <Button variant="outline" onClick={onRetry}>
+            {t("actions.retry")}
+          </Button>
+        ) : null}
+      </div>
+    );
+  } else if (table.getRowModel().rows.length === 0) {
+    body = (
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <empty.icon />
+          </EmptyMedia>
+          <EmptyTitle>{empty.title}</EmptyTitle>
+          {empty.description ? <EmptyDescription>{empty.description}</EmptyDescription> : null}
+        </EmptyHeader>
+        {empty.action ? <EmptyContent>{empty.action}</EmptyContent> : null}
+      </Empty>
+    );
+  } else {
+    body = (
+      <Table>
+        <TableHeader>
+          {table.getHeaderGroups().map((hg) => (
+            <TableRow key={hg.id}>
+              {hg.headers.map((h) => (
+                <TableHead key={h.id} className={h.column.columnDef.meta?.className}>
+                  {h.isPlaceholder ? null : flexRender(h.column.columnDef.header, h.getContext())}
+                </TableHead>
+              ))}
+            </TableRow>
+          ))}
+        </TableHeader>
+        <TableBody>
+          {table.getRowModel().rows.map((row) => (
+            <TableRow key={row.id}>
+              {row.getVisibleCells().map((cell) => (
+                <TableCell key={cell.id} className={cell.column.columnDef.meta?.className}>
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      {toolbar || hideable.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-1 flex-wrap items-center gap-2">{toolbar}</div>
+          {hideable.length > 0 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+                <Columns3Icon data-icon="inline-start" />
+                {t("table.columns")}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>{t("table.showColumns")}</DropdownMenuLabel>
+                  {hideable.map((c) => (
+                    <DropdownMenuCheckboxItem
+                      key={c.id}
+                      checked={c.getIsVisible()}
+                      onCheckedChange={(v) => c.toggleVisibility(Boolean(v))}
+                    >
+                      {c.columnDef.meta?.label}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </div>
+      ) : null}
+      <div className={cn("overflow-hidden rounded-lg border", isPending && "bg-card")}>{body}</div>
+      {pagination && (pagination.hasPrev || pagination.hasNext) ? (
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!pagination.hasPrev}
+            onClick={pagination.onPrev}
+          >
+            <ChevronLeftIcon data-icon="inline-start" />
+            {t("table.prev")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!pagination.hasNext}
+            onClick={pagination.onNext}
+          >
+            {t("table.next")}
+            <ChevronRightIcon data-icon="inline-end" />
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

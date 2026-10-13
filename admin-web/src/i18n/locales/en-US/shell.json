@@ -53,17 +53,5 @@
   "sidebar": {
     "toggle": "Toggle sidebar",
     "managedProjects": "Projects I manage"
-  },
-  "projects": {
-    "title": "Projects",
-    "empty": "No projects yet",
-    "emptyDescription": "Projects appear here after a tenant admin creates them.",
-    "name": "Name",
-    "slug": "Slug",
-    "status": "Status",
-    "myRole": "My role",
-    "active": "Active",
-    "archived": "Archived",
-    "error": "Couldn't load projects"
   }
 }

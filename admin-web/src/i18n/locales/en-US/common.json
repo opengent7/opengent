@@ -52,10 +52,29 @@
     "cancel": "Cancel",
     "close": "Close",
     "signOut": "Sign out",
-    "save": "Save"
+    "save": "Save",
+    "copy": "Copy",
+    "copied": "Copied",
+    "done": "Done",
+    "create": "Create",
+    "edit": "Edit",
+    "delete": "Delete",
+    "add": "Add",
+    "remove": "Remove"
   },
   "placeholder": {
     "title": "Coming soon",
     "description": "This page is under construction."
+  },
+  "table": {
+    "columns": "Columns",
+    "showColumns": "Visible columns",
+    "prev": "Previous",
+    "next": "Next",
+    "loadFailed": "Couldn't load",
+    "actions": "Actions"
+  },
+  "confirm": {
+    "typeToConfirm": "Type {name} to confirm"
   }
 }

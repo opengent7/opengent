@@ -1,0 +1,79 @@
+{
+  "fields": {
+    "name": "Name",
+    "slug": "Slug",
+    "status": "Status",
+    "myRole": "My role",
+    "created": "Created",
+    "description": "Description"
+  },
+  "search": "Search name or slug",
+  "filter": {
+    "all": "All",
+    "active": "Active",
+    "archived": "Archived"
+  },
+  "actionsFor": "Actions for {name}",
+  "tabs": {
+    "overview": "Overview",
+    "members": "Members"
+  },
+  "create": {
+    "open": "New project",
+    "title": "New project",
+    "description": "Projects are where members use instances. Add members, machines and quotas afterwards.",
+    "slugHelp": "Used in URLs and instance names: lowercase letters, digits and hyphens. Cannot be changed later."
+  },
+  "validation": {
+    "name": "Enter a name",
+    "slug": "1–63 lowercase letters, digits or hyphens, starting with a letter or digit"
+  },
+  "created": "Project created",
+  "updated": "Project updated",
+  "archive": {
+    "action": "Archive",
+    "title": "Archive project?",
+    "description": "No instances can be created or started in {name} while it is archived, and existing ones will be stopped. You can restore it at any time.",
+    "done": "Project archived"
+  },
+  "unarchive": {
+    "action": "Restore",
+    "title": "Restore project?",
+    "description": "Instances can be created and started in {name} again.",
+    "done": "Project restored"
+  },
+  "delete": {
+    "action": "Delete",
+    "title": "Delete project?",
+    "description": "This permanently deletes {name} and its memberships. Projects that still have instances can't be deleted.",
+    "done": "Project deleted"
+  },
+  "overview": {
+    "general": "General",
+    "meta": "ID {id} · created {created}",
+    "danger": "Danger zone",
+    "dangerDescription": "Archiving stops the project's instances; deletion cannot be undone."
+  },
+  "members": {
+    "member": "Member",
+    "role": "Project role",
+    "roleFor": "Project role of {name}",
+    "added": "Added",
+    "add": "Add member",
+    "addDescription": "Choose from this tenant's members. Invite people who aren't members yet under Users.",
+    "pick": "Choose a member",
+    "noCandidates": "All active tenant members are already in this project.",
+    "empty": "No members in this project yet",
+    "updated": "Role updated",
+    "removed": "Removed from the project",
+    "added_toast": "Added to the project",
+    "removeTitle": "Remove from project?",
+    "removeDescription": "{name} will no longer be a member of {project}, and their instances in this project will be stopped."
+  },
+  "empty": {
+    "title": "No projects yet",
+    "description": "Projects appear here once a tenant admin makes you a project admin.",
+    "adminDescription": "Create a project and add members so they can use instances in it.",
+    "filtered": "No projects match the filters"
+  }
+}

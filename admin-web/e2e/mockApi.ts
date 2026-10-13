@@ -23,7 +23,43 @@ export type MockOptions = {
   notifications?: { id: string; title: string; body: string; read: boolean }[];
 };
 
+type ProjectRow = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  status: "active" | "archived";
+  created_at: string;
+  my_role?: "project_admin" | "project_member";
+};
+type TenantMemberRow = {
+  user_id: string;
+  email: string;
+  name: string;
+  role: "tenant_admin" | "member" | "auditor";
+  status: "active" | "disabled";
+  joined_at: string;
+};
+type ProjectMemberRow = {
+  user_id: string;
+  email: string;
+  name: string;
+  role: "project_admin" | "project_member";
+  added_at: string;
+};
+
 export type MockState = {
+  projects: ProjectRow[];
+  members: TenantMemberRow[];
+  projectMembers: Record<string, ProjectMemberRow[]>;
+  invitations: {
+    id: string;
+    email: string;
+    role: string;
+    project_ids: string[];
+    expires_at: string;
+    created_at: string;
+  }[];
   loggedIn: boolean;
   mustChangePassword: boolean;
   enterViewCalls: string[];
@@ -48,6 +84,10 @@ function error(route: Route, status: number, code: string) {
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
   const state: MockState = {
+    projects: [],
+    members: [],
+    projectMembers: {},
+    invitations: [],
     loggedIn: opts.loggedIn ?? true,
     mustChangePassword: opts.mustChangePassword ?? false,
     enterViewCalls: [],
@@ -56,6 +96,55 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     notifications: opts.notifications ?? [],
   };
   const role = ROLE[opts.persona];
+  const now = "2026-10-10T08:00:00Z";
+  state.members = [
+    {
+      user_id: "usr_1",
+      email: "alice@example.com",
+      name: "Alice Zhang",
+      role: role ?? "tenant_admin",
+      status: "active",
+      joined_at: now,
+    },
+    {
+      user_id: "usr_2",
+      email: "bob@example.com",
+      name: "Bob Li",
+      role: "member",
+      status: "active",
+      joined_at: now,
+    },
+    {
+      user_id: "usr_3",
+      email: "carol@example.com",
+      name: "Carol",
+      role: "member",
+      status: "active",
+      joined_at: now,
+    },
+  ];
+  state.invitations = [
+    {
+      id: "inv_1",
+      email: "dave@example.com",
+      role: "member",
+      project_ids: ["prj_web"],
+      expires_at: "2099-01-01T00:00:00Z",
+      created_at: now,
+    },
+  ];
+  state.projectMembers = {
+    prj_web: [
+      {
+        user_id: "usr_2",
+        email: "bob@example.com",
+        name: "Bob Li",
+        role: "project_member",
+        added_at: now,
+      },
+    ],
+    prj_api: [],
+  };
   const me = () => ({
     user: {
       id: "usr_1",
@@ -67,16 +156,16 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     tenants: role ? [{ ...acme, role }] : [],
     last_tenant_id: role ? acme.id : undefined,
   });
-  const projects = [
+  state.projects = [
     {
       id: "prj_web",
       slug: "web",
       name: "Web",
       description: "",
       status: "active",
-      created_at: "2026-10-10T08:00:00Z",
-      ...(opts.persona === "projectAdmin" ? { my_role: "project_admin" } : {}),
-      ...(opts.persona === "member" ? { my_role: "project_member" } : {}),
+      created_at: now,
+      ...(opts.persona === "projectAdmin" ? { my_role: "project_admin" as const } : {}),
+      ...(opts.persona === "member" ? { my_role: "project_member" as const } : {}),
     },
     {
       id: "prj_api",
@@ -84,8 +173,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       name: "API",
       description: "",
       status: "active",
-      created_at: "2026-10-10T08:00:00Z",
-      ...(opts.persona === "projectAdmin" ? { my_role: "project_member" } : {}),
+      created_at: now,
+      ...(opts.persona === "projectAdmin" ? { my_role: "project_member" as const } : {}),
     },
   ];
   const tenant = (t: typeof acme) => ({
@@ -190,10 +279,98 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     }
     if (key === "GET /projects") {
       const all = opts.persona === "superAdmin" || opts.persona === "tenantAdmin";
-      const visible = all ? projects : projects.filter((p) => "my_role" in p);
+      const visible = all ? state.projects : state.projects.filter((p) => p.my_role);
       return json(route, 200, {
         items: req.headers()["x-opengent-tenant"] === "globex" ? [] : visible,
       });
+    }
+    if (key === "POST /projects") {
+      const body = req.postDataJSON() as { name: string; slug: string; description: string };
+      if (state.projects.some((p) => p.slug === body.slug)) return error(route, 409, "CONFLICT");
+      const p: ProjectRow = { id: `prj_${body.slug}`, ...body, status: "active", created_at: now };
+      state.projects.push(p);
+      state.projectMembers[p.id] = [];
+      return json(route, 201, p);
+    }
+    const proj = /^(GET|PATCH|DELETE) \/projects\/([^/:]+)$/.exec(key);
+    if (proj) {
+      const p = state.projects.find((x) => x.id === proj[2]);
+      if (!p) return error(route, 404, "NOT_FOUND");
+      if (proj[1] === "PATCH") Object.assign(p, req.postDataJSON());
+      if (proj[1] === "DELETE") {
+        state.projects = state.projects.filter((x) => x !== p);
+        return route.fulfill({ status: 204 });
+      }
+      return json(route, 200, p);
+    }
+    const arch = /^POST \/projects\/([^/:]+):(archive|unarchive)$/.exec(key);
+    if (arch) {
+      const p = state.projects.find((x) => x.id === arch[1]);
+      if (!p) return error(route, 404, "NOT_FOUND");
+      p.status = arch[2] === "archive" ? "archived" : "active";
+      return json(route, 200, p);
+    }
+    const pm = /^(GET|POST) \/projects\/([^/:]+)\/members$/.exec(key);
+    if (pm) {
+      const list = state.projectMembers[pm[2]!] ?? [];
+      if (pm[1] === "GET") return json(route, 200, { items: list });
+      const body = req.postDataJSON() as { user_id: string; role: ProjectMemberRow["role"] };
+      const m = state.members.find((x) => x.user_id === body.user_id)!;
+      const row = {
+        user_id: m.user_id,
+        email: m.email,
+        name: m.name,
+        role: body.role,
+        added_at: now,
+      };
+      list.push(row);
+      state.projectMembers[pm[2]!] = list;
+      return json(route, 201, row);
+    }
+    const pmu = /^(PATCH|DELETE) \/projects\/([^/:]+)\/members\/([^/:]+)$/.exec(key);
+    if (pmu) {
+      const list = state.projectMembers[pmu[2]!] ?? [];
+      if (pmu[1] === "DELETE")
+        state.projectMembers[pmu[2]!] = list.filter((x) => x.user_id !== pmu[3]);
+      else
+        Object.assign(
+          list.find((x) => x.user_id === pmu[3])!,
+          req.postDataJSON(),
+        );
+      return route.fulfill({ status: 204 });
+    }
+    const tm = /^(GET|POST) \/tenants\/acme\/members$/.exec(key);
+    if (tm) {
+      if (tm[1] === "GET") return json(route, 200, { items: state.members });
+      const body = req.postDataJSON() as { email: string; role: string; project_ids: string[] };
+      const inv = {
+        id: `inv_${state.invitations.length + 2}`,
+        email: body.email,
+        role: body.role,
+        project_ids: body.project_ids,
+        expires_at: "2099-01-01T00:00:00Z",
+        created_at: now,
+      };
+      state.invitations.push(inv);
+      return json(route, 201, {
+        status: "invited",
+        invitation: inv,
+        invitation_token: "ogi_test+token",
+        email_sent: false,
+      });
+    }
+    const tmu = /^PATCH \/tenants\/acme\/members\/([^/:]+)$/.exec(key);
+    if (tmu) {
+      const m = state.members.find((x) => x.user_id === tmu[1])!;
+      Object.assign(m, req.postDataJSON());
+      return json(route, 200, m);
+    }
+    if (key === "GET /tenants/acme/invitations")
+      return json(route, 200, { items: state.invitations });
+    const inv = /^DELETE \/tenants\/acme\/invitations\/([^/:]+)$/.exec(key);
+    if (inv) {
+      state.invitations = state.invitations.filter((x) => x.id !== inv[1]);
+      return route.fulfill({ status: 204 });
     }
     return error(route, 404, "NOT_FOUND");
   });

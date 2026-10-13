@@ -41,3 +41,27 @@ export function initials(name: string, email: string): string {
     parts.length > 1 ? (parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "") : source.slice(0, 2);
   return letters.toUpperCase();
 }
+
+const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+
+/** 字节大小（1024 进制），跟随当前语言的数字格式。 */
+export function formatBytes(bytes: number, locale = i18n.language): string {
+  let value = bytes;
+  let unit = 0;
+  while (Math.abs(value) >= 1024 && unit < BYTE_UNITS.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  const digits = unit === 0 || value >= 100 ? 0 : 1;
+  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value)} ${BYTE_UNITS[unit]}`;
+}
+
+/** 数字，跟随当前语言。 */
+export function formatNumber(n: number, locale = i18n.language): string {
+  return new Intl.NumberFormat(locale).format(n);
+}
+
+/** 日期（不含时间）。 */
+export function formatDate(date: string | Date, locale = i18n.language): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(date));
+}

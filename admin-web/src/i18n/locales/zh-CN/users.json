@@ -1,0 +1,57 @@
+{
+  "tabs": {
+    "members": "成员",
+    "invitations": "待接受的邀请"
+  },
+  "fields": {
+    "name": "成员",
+    "email": "邮箱",
+    "role": "租户角色",
+    "status": "状态",
+    "joined": "加入时间",
+    "projects": "项目",
+    "expires": "过期时间"
+  },
+  "roles": {
+    "tenant_admin": "租户管理员",
+    "member": "成员",
+    "auditor": "审计员"
+  },
+  "roleHelp": {
+    "tenant_admin": "管理租户内的全部项目、机器、配置与成员。",
+    "member": "使用所属项目中的实例；在项目中担任项目管理员时可以管理该项目。",
+    "auditor": "只读查看本租户的审计日志。"
+  },
+  "you": "（你）",
+  "actionsFor": "{name} 的操作",
+  "updated": "成员已更新",
+  "enable": "恢复",
+  "disable": {
+    "action": "停用",
+    "title": "停用成员？",
+    "description": "停用后 {name} 无法再进入本租户，其在本租户的实例会被停止。可以随时恢复。"
+  },
+  "invite": {
+    "open": "邀请成员",
+    "title": "邀请成员",
+    "description": "已注册的账号直接加入；未注册的邮箱会收到 7 天内有效的邀请。",
+    "submit": "发送邀请",
+    "invalidEmail": "请输入有效的邮箱地址",
+    "projects": "加入项目",
+    "projectsHelp": "以项目成员身份加入所选项目，之后可以在项目中调整角色。",
+    "joined": "已加入租户",
+    "invited": "邀请已创建",
+    "linkTitle": "邀请链接",
+    "linkDescription": "邀请邮件未发出（未配置邮件服务）。请把下面的链接发给对方，链接只显示这一次。"
+  },
+  "revoke": {
+    "action": "撤销",
+    "title": "撤销邀请？",
+    "description": "{email} 将无法再使用这份邀请。",
+    "done": "邀请已撤销"
+  },
+  "empty": {
+    "members": "还没有成员",
+    "invitations": "没有待接受的邀请"
+  }
+}

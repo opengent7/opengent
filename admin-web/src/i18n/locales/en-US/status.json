@@ -1,0 +1,52 @@
+{
+  "member": {
+    "active": "Active",
+    "disabled": "Disabled"
+  },
+  "project": {
+    "active": "Active",
+    "archived": "Archived"
+  },
+  "tenant": {
+    "active": "Active",
+    "suspended": "Suspended",
+    "deleting": "Deleting"
+  },
+  "instance": {
+    "pending": "Pending",
+    "provisioning": "Provisioning",
+    "starting": "Starting",
+    "running": "Running",
+    "hibernating": "Hibernating",
+    "hibernated": "Hibernated",
+    "waking": "Waking",
+    "restarting": "Restarting",
+    "stopping": "Stopping",
+    "stopped": "Stopped",
+    "reclaiming": "Reclaiming",
+    "archived": "Archived",
+    "purged": "Purged",
+    "failed": "Failed",
+    "unavailable": "Unavailable",
+    "snapshotting": "Snapshotting",
+    "rebuilding": "Rebuilding",
+    "delete_pending": "Pending deletion",
+    "deleting": "Deleting"
+  },
+  "target": {
+    "pending": "Awaiting connection",
+    "ready": "Ready",
+    "not_ready": "Not ready"
+  },
+  "node": {
+    "pending": "Awaiting registration",
+    "ready": "Ready",
+    "not_ready": "Offline",
+    "cordoned": "Cordoned",
+    "draining": "Draining"
+  },
+  "invitation": {
+    "pending": "Pending",
+    "expired": "Expired"
+  }
+}
