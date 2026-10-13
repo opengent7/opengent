@@ -1,0 +1,160 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { UserPlusIcon, UsersIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { DataTable } from "~/components/DataTable";
+import { Button } from "~/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { AddProjectMemberDialog } from "~/features/projects/components/AddProjectMemberDialog";
+import { projectKeys, projectMembersQuery } from "~/features/projects/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { formatDate } from "~/lib/format";
+
+type Project = components["schemas"]["Project"];
+type Member = components["schemas"]["ProjectMember"];
+export const PROJECT_ROLES = ["project_admin", "project_member"] as const;
+type Role = (typeof PROJECT_ROLES)[number];
+
+type ProjectMembersTabProps = { tenant: string; project: Project };
+
+/** 项目成员：从租户成员中添加、设置项目内角色、移出（被移出成员在本项目的实例会被停止）。 */
+export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
+  const { t } = useTranslation(["projects", "common", "shell"]);
+  const query = useQuery(projectMembersQuery(tenant, project.id));
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<Member | null>(null);
+  const invalidate = [projectKeys.members(tenant, project.id)];
+  const setRole = useApiMutation({
+    mutationFn: (v: { user: string; role: Role }) =>
+      api.projects.updateMember({
+        path: { project: project.id, user: v.user },
+        body: { role: v.role },
+      }),
+    invalidate,
+    success: t("projects:members.updated"),
+  });
+  const remove = useApiMutation({
+    mutationFn: (user: string) =>
+      api.projects.removeMember({ path: { project: project.id, user } }),
+    invalidate,
+    success: t("projects:members.removed"),
+  });
+
+  const roleItems = PROJECT_ROLES.map((r) => ({ value: r, label: t(`shell:roles.${r}`) }));
+  const columns: ColumnDef<Member>[] = [
+    {
+      id: "name",
+      header: t("projects:members.member"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span className="font-medium">{row.original.name || row.original.email}</span>
+          <span className="text-muted-foreground">{row.original.email}</span>
+        </div>
+      ),
+    },
+    {
+      id: "role",
+      header: t("projects:members.role"),
+      cell: ({ row }) => (
+        <Select<Role>
+          value={row.original.role}
+          items={roleItems}
+          onValueChange={(v) => {
+            if (v && v !== row.original.role)
+              setRole.mutate({ user: row.original.user_id, role: v });
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            aria-label={t("projects:members.roleFor", { name: row.original.email })}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {roleItems.map((r) => (
+                <SelectItem key={r.value} value={r.value}>
+                  {r.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      ),
+    },
+    {
+      id: "added",
+      header: t("projects:members.added"),
+      meta: { label: t("projects:members.added") },
+      cell: ({ row }) => (
+        <span className="text-muted-foreground tabular-nums">
+          {formatDate(row.original.added_at)}
+        </span>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-24 text-right" },
+      cell: ({ row }) => (
+        <Button variant="ghost" size="sm" onClick={() => setRemoving(row.original)}>
+          {t("common:actions.remove")}
+        </Button>
+      ),
+    },
+  ];
+
+  const existing = new Set((query.data?.items ?? []).map((m) => m.user_id));
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={query.data?.items}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(m) => m.user_id}
+        toolbar={
+          <Button size="sm" onClick={() => setAdding(true)}>
+            <UserPlusIcon data-icon="inline-start" />
+            {t("projects:members.add")}
+          </Button>
+        }
+        empty={{ icon: UsersIcon, title: t("projects:members.empty") }}
+      />
+      <AddProjectMemberDialog
+        tenant={tenant}
+        projectId={project.id}
+        exclude={existing}
+        open={adding}
+        onOpenChange={setAdding}
+      />
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(o) => !o && setRemoving(null)}
+        title={t("projects:members.removeTitle")}
+        description={t("projects:members.removeDescription", {
+          name: removing?.email ?? "",
+          project: project.name,
+        })}
+        confirmLabel={t("common:actions.remove")}
+        destructive
+        onConfirm={async () => {
+          if (removing) await remove.mutateAsync(removing.user_id);
+        }}
+      />
+    </>
+  );
+}

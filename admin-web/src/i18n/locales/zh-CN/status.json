@@ -1,0 +1,52 @@
+{
+  "member": {
+    "active": "正常",
+    "disabled": "已停用"
+  },
+  "project": {
+    "active": "正常",
+    "archived": "已归档"
+  },
+  "tenant": {
+    "active": "正常",
+    "suspended": "已停用",
+    "deleting": "删除中"
+  },
+  "instance": {
+    "pending": "排队中",
+    "provisioning": "创建中",
+    "starting": "启动中",
+    "running": "运行中",
+    "hibernating": "休眠中",
+    "hibernated": "已休眠",
+    "waking": "唤醒中",
+    "restarting": "重启中",
+    "stopping": "停止中",
+    "stopped": "已停止",
+    "reclaiming": "回收中",
+    "archived": "已归档",
+    "purged": "已清除",
+    "failed": "失败",
+    "unavailable": "不可用",
+    "snapshotting": "快照中",
+    "rebuilding": "重建中",
+    "delete_pending": "待删除",
+    "deleting": "删除中"
+  },
+  "target": {
+    "pending": "等待接入",
+    "ready": "就绪",
+    "not_ready": "异常"
+  },
+  "node": {
+    "pending": "等待注册",
+    "ready": "就绪",
+    "not_ready": "离线",
+    "cordoned": "已封锁",
+    "draining": "排空中"
+  },
+  "invitation": {
+    "pending": "待接受",
+    "expired": "已过期"
+  }
+}

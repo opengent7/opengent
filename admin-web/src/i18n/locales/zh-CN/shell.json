@@ -53,17 +53,5 @@
   "sidebar": {
     "toggle": "折叠侧边栏",
     "managedProjects": "我管理的项目"
-  },
-  "projects": {
-    "title": "项目",
-    "empty": "还没有项目",
-    "emptyDescription": "租户管理员创建项目后会出现在这里。",
-    "name": "名称",
-    "slug": "标识",
-    "status": "状态",
-    "myRole": "我的角色",
-    "active": "正常",
-    "archived": "已归档",
-    "error": "项目加载失败"
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatRelative, initials } from "~/lib/format";
+import { formatBytes, formatRelative, initials } from "~/lib/format";
 
 describe("formatRelative", () => {
   const now = new Date("2026-10-13T12:00:00Z");
@@ -23,5 +23,17 @@ describe("initials", () => {
     ["张三", "z@example.com", "张三"],
   ])("%s / %s", (name, email, want) => {
     expect(initials(name, email)).toBe(want);
+  });
+});
+
+describe("formatBytes", () => {
+  it.each([
+    [0, "0 B"],
+    [1023, "1,023 B"],
+    [1536, "1.5 KiB"],
+    [20 * 1024 ** 3, "20 GiB"],
+    [150 * 1024 ** 2, "150 MiB"],
+  ])("%d", (n, want) => {
+    expect(formatBytes(n, "en-US")).toBe(want);
   });
 });

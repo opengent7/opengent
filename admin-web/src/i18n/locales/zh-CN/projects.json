@@ -1,0 +1,79 @@
+{
+  "fields": {
+    "name": "名称",
+    "slug": "标识",
+    "status": "状态",
+    "myRole": "我的角色",
+    "created": "创建时间",
+    "description": "描述"
+  },
+  "search": "搜索名称或标识",
+  "filter": {
+    "all": "全部",
+    "active": "正常",
+    "archived": "已归档"
+  },
+  "actionsFor": "{name} 的操作",
+  "tabs": {
+    "overview": "概要",
+    "members": "成员"
+  },
+  "create": {
+    "open": "创建项目",
+    "title": "创建项目",
+    "description": "项目是成员使用实例的边界；之后可以添加成员、指定机器与配额。",
+    "slugHelp": "用于 URL 与实例命名，小写字母、数字与连字符，创建后不能修改。"
+  },
+  "validation": {
+    "name": "请输入名称",
+    "slug": "1–63 个小写字母、数字或连字符，以字母或数字开头"
+  },
+  "created": "项目已创建",
+  "updated": "项目已更新",
+  "archive": {
+    "action": "归档",
+    "title": "归档项目？",
+    "description": "归档后不能在 {name} 中新建或启动实例，已有实例会被停止。可以随时恢复。",
+    "done": "项目已归档"
+  },
+  "unarchive": {
+    "action": "恢复",
+    "title": "恢复项目？",
+    "description": "恢复后 {name} 中可以重新新建与启动实例。",
+    "done": "项目已恢复"
+  },
+  "delete": {
+    "action": "删除",
+    "title": "删除项目？",
+    "description": "将永久删除 {name} 及其成员关系。项目中仍有实例时不能删除。",
+    "done": "项目已删除"
+  },
+  "overview": {
+    "general": "基本信息",
+    "meta": "ID {id} · 创建于 {created}",
+    "danger": "危险操作",
+    "dangerDescription": "归档会停止项目中的实例；删除不可撤销。"
+  },
+  "members": {
+    "member": "成员",
+    "role": "项目角色",
+    "roleFor": "{name} 的项目角色",
+    "added": "加入时间",
+    "add": "添加成员",
+    "addDescription": "从本租户的成员中选择。还不是租户成员的人请先在“用户”中邀请。",
+    "pick": "选择成员",
+    "noCandidates": "租户中的有效成员都已在本项目中。",
+    "empty": "项目中还没有成员",
+    "updated": "角色已更新",
+    "removed": "已移出项目",
+    "added_toast": "已添加到项目",
+    "removeTitle": "移出项目？",
+    "removeDescription": "{name} 将不再是 {project} 的成员，其在本项目中的实例会被停止。"
+  },
+  "empty": {
+    "title": "还没有项目",
+    "description": "租户管理员把你设为项目管理员后，项目会出现在这里。",
+    "adminDescription": "创建项目后添加成员，成员即可在项目中使用实例。",
+    "filtered": "没有符合筛选条件的项目"
+  }
+}

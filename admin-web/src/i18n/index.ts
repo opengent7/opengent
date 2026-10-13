@@ -6,10 +6,16 @@ import enAuth from "./locales/en-US/auth.json";
 import enCommon from "./locales/en-US/common.json";
 import enNav from "./locales/en-US/nav.json";
 import enShell from "./locales/en-US/shell.json";
+import enStatus from "./locales/en-US/status.json";
+import enProjects from "./locales/en-US/projects.json";
+import enUsers from "./locales/en-US/users.json";
 import zhAuth from "./locales/zh-CN/auth.json";
 import zhCommon from "./locales/zh-CN/common.json";
 import zhNav from "./locales/zh-CN/nav.json";
 import zhShell from "./locales/zh-CN/shell.json";
+import zhStatus from "./locales/zh-CN/status.json";
+import zhProjects from "./locales/zh-CN/projects.json";
+import zhUsers from "./locales/zh-CN/users.json";
 
 export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -19,8 +25,24 @@ export const DEFAULT_LOCALE: Locale = "zh-CN";
 export const LOCALE_STORAGE_KEY = "opengent:locale";
 
 export const resources = {
-  "zh-CN": { common: zhCommon, auth: zhAuth, nav: zhNav, shell: zhShell },
-  "en-US": { common: enCommon, auth: enAuth, nav: enNav, shell: enShell },
+  "zh-CN": {
+    common: zhCommon,
+    auth: zhAuth,
+    nav: zhNav,
+    shell: zhShell,
+    status: zhStatus,
+    projects: zhProjects,
+    users: zhUsers,
+  },
+  "en-US": {
+    common: enCommon,
+    auth: enAuth,
+    nav: enNav,
+    shell: enShell,
+    status: enStatus,
+    projects: enProjects,
+    users: enUsers,
+  },
 } as const;
 
 export function isLocale(v: unknown): v is Locale {
@@ -89,7 +111,7 @@ export function initI18n(locale: Locale = detectLocale()) {
       fallbackLng: DEFAULT_LOCALE,
       supportedLngs: LOCALES,
       defaultNS: "common",
-      ns: ["common", "auth", "nav", "shell"],
+      ns: ["common", "auth", "nav", "shell", "status", "projects", "users"],
       interpolation: { escapeValue: false },
       returnNull: false,
     });

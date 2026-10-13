@@ -62,6 +62,8 @@ export default defineConfig({
       "eslint/no-shadow": "off",
       "unicorn/consistent-function-scoping": "off",
       "unicorn/no-array-sort": "off",
+      // TanStack Table 的列定义以对象属性传入 cell / header 渲染函数。
+      "react/no-unstable-nested-components": ["warn", { allowAsProps: true }],
       "typescript/no-explicit-any": "error",
       "typescript/ban-ts-comment": ["error", { "ts-expect-error": "allow-with-description" }],
     },

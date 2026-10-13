@@ -1,0 +1,79 @@
+import {
+  ArchiveIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleMinusIcon,
+  CirclePauseIcon,
+  CircleXIcon,
+  LoaderCircleIcon,
+  type LucideIcon,
+  MoonIcon,
+} from "lucide-react";
+
+/** 状态的语气：决定颜色（语义令牌）；图标与文案另外表达，不只靠颜色（AGENTS.md §4.3）。 */
+export type Tone = "success" | "warning" | "error" | "info" | "neutral" | "progress";
+
+export type StatusStyle = { tone: Tone; icon: LucideIcon };
+
+/** 各资源的状态 → 样式。新增状态在这里登记，文案在 status 命名空间 <kind>.<status>。 */
+export const STATUS_STYLES = {
+  member: {
+    active: { tone: "success", icon: CircleCheckIcon },
+    disabled: { tone: "neutral", icon: CircleMinusIcon },
+  },
+  project: {
+    active: { tone: "success", icon: CircleCheckIcon },
+    archived: { tone: "neutral", icon: CirclePauseIcon },
+  },
+  tenant: {
+    active: { tone: "success", icon: CircleCheckIcon },
+    suspended: { tone: "warning", icon: CirclePauseIcon },
+    deleting: { tone: "error", icon: CircleXIcon },
+  },
+  instance: {
+    pending: { tone: "progress", icon: LoaderCircleIcon },
+    provisioning: { tone: "progress", icon: LoaderCircleIcon },
+    starting: { tone: "progress", icon: LoaderCircleIcon },
+    running: { tone: "success", icon: CircleCheckIcon },
+    hibernating: { tone: "progress", icon: LoaderCircleIcon },
+    hibernated: { tone: "info", icon: MoonIcon },
+    waking: { tone: "progress", icon: LoaderCircleIcon },
+    restarting: { tone: "progress", icon: LoaderCircleIcon },
+    stopping: { tone: "progress", icon: LoaderCircleIcon },
+    stopped: { tone: "neutral", icon: CirclePauseIcon },
+    reclaiming: { tone: "progress", icon: LoaderCircleIcon },
+    archived: { tone: "neutral", icon: ArchiveIcon },
+    purged: { tone: "neutral", icon: CircleDashedIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+    unavailable: { tone: "error", icon: CircleAlertIcon },
+    snapshotting: { tone: "progress", icon: LoaderCircleIcon },
+    rebuilding: { tone: "progress", icon: LoaderCircleIcon },
+    delete_pending: { tone: "warning", icon: CircleAlertIcon },
+    deleting: { tone: "progress", icon: LoaderCircleIcon },
+  },
+  target: {
+    pending: { tone: "progress", icon: LoaderCircleIcon },
+    ready: { tone: "success", icon: CircleCheckIcon },
+    not_ready: { tone: "error", icon: CircleAlertIcon },
+  },
+  node: {
+    pending: { tone: "progress", icon: LoaderCircleIcon },
+    ready: { tone: "success", icon: CircleCheckIcon },
+    not_ready: { tone: "error", icon: CircleAlertIcon },
+    cordoned: { tone: "warning", icon: CirclePauseIcon },
+    draining: { tone: "warning", icon: LoaderCircleIcon },
+  },
+  invitation: {
+    pending: { tone: "info", icon: CircleDashedIcon },
+    expired: { tone: "neutral", icon: CircleMinusIcon },
+  },
+} as const satisfies Record<string, Record<string, StatusStyle>>;
+
+export type StatusKind = keyof typeof STATUS_STYLES;
+
+const UNKNOWN: StatusStyle = { tone: "neutral", icon: CircleDashedIcon };
+
+export function statusStyle(kind: StatusKind, status: string): StatusStyle {
+  return (STATUS_STYLES[kind] as Record<string, StatusStyle>)[status] ?? UNKNOWN;
+}

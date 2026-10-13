@@ -1,0 +1,57 @@
+{
+  "tabs": {
+    "members": "Members",
+    "invitations": "Pending invitations"
+  },
+  "fields": {
+    "name": "Member",
+    "email": "Email",
+    "role": "Tenant role",
+    "status": "Status",
+    "joined": "Joined",
+    "projects": "Projects",
+    "expires": "Expires"
+  },
+  "roles": {
+    "tenant_admin": "Tenant admin",
+    "member": "Member",
+    "auditor": "Auditor"
+  },
+  "roleHelp": {
+    "tenant_admin": "Manages all projects, machines, configuration and members in the tenant.",
+    "member": "Uses instances in their projects; manages a project when they are its project admin.",
+    "auditor": "Read-only access to this tenant's audit log."
+  },
+  "you": "(you)",
+  "actionsFor": "Actions for {name}",
+  "updated": "Member updated",
+  "enable": "Re-enable",
+  "disable": {
+    "action": "Disable",
+    "title": "Disable member?",
+    "description": "{name} will no longer be able to access this tenant, and their instances here will be stopped. You can re-enable them at any time."
+  },
+  "invite": {
+    "open": "Invite member",
+    "title": "Invite member",
+    "description": "Registered accounts join directly; other addresses receive an invitation valid for 7 days.",
+    "submit": "Send invitation",
+    "invalidEmail": "Enter a valid email address",
+    "projects": "Add to projects",
+    "projectsHelp": "They join the selected projects as project members; you can change their role in the project later.",
+    "joined": "Added to the tenant",
+    "invited": "Invitation created",
+    "linkTitle": "Invitation link",
+    "linkDescription": "No invitation e-mail was sent (e-mail isn't configured). Share the link below; it is shown only once."
+  },
+  "revoke": {
+    "action": "Revoke",
+    "title": "Revoke invitation?",
+    "description": "{email} will no longer be able to use this invitation.",
+    "done": "Invitation revoked"
+  },
+  "empty": {
+    "members": "No members yet",
+    "invitations": "No pending invitations"
+  }
+}
