@@ -1,4 +1,4 @@
-import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
+import { createFileRoute, stripSearchParams, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
@@ -20,5 +20,12 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/audit")({
 });
 
 function AuditRoute() {
-  return <AuditPage tenant={Route.useParams().tenantSlug} search={Route.useSearch()} />;
+  const navigate = useNavigate({ from: Route.fullPath });
+  return (
+    <AuditPage
+      tenant={Route.useParams().tenantSlug}
+      search={Route.useSearch()}
+      onSearch={(search) => void navigate({ search, replace: true })}
+    />
+  );
 }

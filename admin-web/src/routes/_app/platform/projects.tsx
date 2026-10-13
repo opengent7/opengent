@@ -1,7 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 
-import { SectionPlaceholder } from "~/components/SectionPlaceholder";
+import { PlatformProjectsPage } from "~/features/platform/components/PlatformProjectsPage";
 
 export const Route = createFileRoute("/_app/platform/projects")({
-  component: () => <SectionPlaceholder navKey="allProjects" />,
+  validateSearch: z.object({
+    q: z.string().optional(),
+    tenant: z.string().optional(),
+    cursor: z.string().optional(),
+  }),
+  component: () => <PlatformProjectsPage search={Route.useSearch()} />,
 });

@@ -72,10 +72,6 @@
     "next": "Next",
     "confirm": "Confirm"
   },
-  "placeholder": {
-    "title": "Coming soon",
-    "description": "This page is under construction."
-  },
   "table": {
     "columns": "Columns",
     "showColumns": "Visible columns",

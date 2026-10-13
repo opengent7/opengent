@@ -1,0 +1,153 @@
+import { expect, test } from "@playwright/test";
+
+import { mockApi } from "./mockApi";
+
+test.describe("platform area", () => {
+  test("non super admins are sent away from the platform area", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./platform/tenants");
+    await expect(page).not.toHaveURL(/platform/);
+  });
+
+  test("overview counts tenants and lists alerts", async ({ page }) => {
+    await mockApi(page, { persona: "superAdmin" });
+    await page.goto("./platform");
+    await expect(page.getByText("1 个正常，1 个已暂停")).toBeVisible();
+    await expect(page.getByText("租户 Globex 已暂停")).toBeVisible();
+  });
+
+  test("create, suspend and resume tenants", async ({ page }) => {
+    const state = await mockApi(page, { persona: "superAdmin" });
+    await page.goto("./platform/tenants");
+    await page.getByRole("button", { name: "创建租户" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("名称").fill("Initech Labs");
+    await expect(dialog.getByLabel("标识")).toHaveValue("initech-labs");
+    await dialog.getByLabel("管理员邮箱").fill("peter@initech.example");
+    await dialog.getByRole("button", { name: "创建" }).click();
+    await expect(page.getByLabel("初始密码")).toHaveValue("Init-Pass-123");
+    expect(state.writes.find((w) => w.key === "POST /tenants")?.body).toMatchObject({
+      name: "Initech Labs",
+      slug: "initech-labs",
+      default_locale: "zh-CN",
+      default_timezone: "Asia/Shanghai",
+      admin: { email: "peter@initech.example" },
+    });
+    await page.getByRole("button", { name: "完成" }).click();
+    await expect(page.getByRole("row", { name: /Initech Labs/ })).toBeVisible();
+
+    await page.getByRole("button", { name: "Acme 的操作" }).click();
+    await page.getByRole("menuitem", { name: "暂停" }).click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm.getByRole("button", { name: "暂停" })).toBeDisabled();
+    await confirm.getByLabel("输入 acme 以确认").fill("acme");
+    await confirm.getByRole("button", { name: "暂停" }).click();
+    await expect
+      .poll(() => state.writes.some((w) => w.key === "POST /tenants/tnt_acme:suspend"))
+      .toBe(true);
+
+    await page.getByRole("button", { name: "Globex 的操作" }).click();
+    await page.getByRole("menuitem", { name: "恢复" }).click();
+    await expect
+      .poll(() => state.writes.some((w) => w.key === "POST /tenants/tnt_globex:resume"))
+      .toBe(true);
+  });
+
+  test("runtime versions: digest validation, publish, default and block", async ({ page }) => {
+    const state = await mockApi(page, { persona: "superAdmin" });
+    await page.goto("./platform/runtimes");
+    await page.getByRole("button", { name: "添加版本" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator("#rt-version").fill("0.5.0");
+    await dialog.locator("#rt-image").fill("registry.example.com/opengent/runtime:0.5.0");
+    await expect(dialog.getByText("镜像必须以 @sha256:<64 位十六进制> 结尾")).toBeVisible();
+    await dialog
+      .getByLabel("镜像")
+      .fill(`registry.example.com/opengent/runtime@sha256:${"c".repeat(64)}`);
+    await dialog.locator("#rt-t3_version").fill("0.0.48");
+    await dialog.locator("#rt-runtime_agent_version").fill("0.5.0");
+    await dialog.locator("#rt-min_client_version").fill("0.3.0");
+    await dialog.getByRole("button", { name: "添加" }).click();
+    await expect(page.getByRole("cell", { name: "0.5.0" }).first()).toBeVisible();
+
+    await page.getByRole("button", { name: "0.4.0 的操作" }).click();
+    await page.getByRole("menuitem", { name: "发布" }).click();
+    await expect
+      .poll(() => state.writes.some((w) => w.key === "POST /runtimes/0.4.0:publish"))
+      .toBe(true);
+    await page.getByRole("button", { name: "0.4.0 的操作" }).click();
+    await page.getByRole("menuitem", { name: "设为默认" }).click();
+    await expect
+      .poll(() => state.writes.some((w) => w.key === "POST /runtimes/0.4.0:set-default"))
+      .toBe(true);
+
+    await page.getByRole("button", { name: "0.3.0 的操作" }).click();
+    await page.getByRole("menuitem", { name: "拉黑" }).click();
+    const reason = page.getByRole("dialog");
+    await reason.getByLabel("原因").fill("CVE-2026-0001");
+    await reason.getByRole("button", { name: "拉黑" }).click();
+    await expect
+      .poll(() => state.writes.find((w) => w.key === "POST /runtimes/0.3.0:block")?.body)
+      .toEqual({ reason: "CVE-2026-0001" });
+  });
+
+  test("agent catalog: add, verify and publish a version", async ({ page }) => {
+    const state = await mockApi(page, { persona: "superAdmin" });
+    await page.goto("./platform/agents");
+    await page.getByRole("button", { name: "添加版本" }).click();
+    await page.getByRole("dialog").getByLabel("版本").fill("2.2.0");
+    await page.getByRole("dialog").getByRole("button", { name: "添加" }).click();
+    await expect(page.getByText("版本 2.2.0 已添加")).toBeVisible();
+
+    await page.getByRole("button", { name: "2.2.0 的操作" }).click();
+    await page.getByRole("menuitem", { name: "标记为已验证" }).click();
+    await expect
+      .poll(() =>
+        state.writes.some((w) => w.key === "POST /agents/claude-code/versions/2.2.0:verify"),
+      )
+      .toBe(true);
+    await page.getByRole("button", { name: "2.2.0 的操作" }).click();
+    await page.getByRole("menuitem", { name: "发布到 Beta 渠道" }).click();
+    await expect
+      .poll(
+        () =>
+          state.writes.find((w) => w.key === "POST /agents/claude-code/versions/2.2.0:publish")
+            ?.body,
+      )
+      .toEqual({ channel: "beta" });
+  });
+
+  test("all projects search and tenant filter go through the URL", async ({ page }) => {
+    await mockApi(page, { persona: "superAdmin" });
+    await page.goto("./platform/projects");
+    await expect(page.getByRole("cell", { name: /Ops/ })).toBeVisible();
+    await page.getByPlaceholder("搜索项目名称或标识").fill("web");
+    await expect(page).toHaveURL(/q=web/);
+    await expect(page.getByRole("cell", { name: /Ops/ })).toHaveCount(0);
+    await expect(page.getByRole("cell", { name: /Web/ })).toBeVisible();
+  });
+
+  test("cross-tenant audit filters by tenant", async ({ page }) => {
+    await mockApi(page, { persona: "superAdmin" });
+    await page.goto("./platform/audit");
+    await expect(page.getByRole("button", { name: "login" })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "平台" })).toBeVisible();
+    await page.goto("./platform/audit?tenant=tnt_globex");
+    await expect(page.getByRole("button", { name: "suspendTenant" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "login" })).toHaveCount(0);
+  });
+
+  test("system settings warn about a same-site instance domain", async ({ page }) => {
+    const state = await mockApi(page, { persona: "superAdmin" });
+    await page.goto("./platform/settings");
+    await expect(page.getByText("实例域名与控制台域名重叠")).toBeVisible();
+    await page.getByLabel("显示名").fill("Initech Cloud");
+    await page.getByRole("button", { name: "保存" }).click();
+    await expect
+      .poll(() => state.writes.find((w) => w.key === "PUT /settings")?.body)
+      .toMatchObject({
+        branding: { display_name: "Initech Cloud" },
+        default_timezone: "Asia/Shanghai",
+      });
+  });
+});

@@ -20,16 +20,9 @@ import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { LOCALES } from "~/i18n";
+import { TIME_ZONES } from "~/lib/timezones";
 
 type Tenant = components["schemas"]["Tenant"];
-
-const ZONES: string[] = (() => {
-  try {
-    return Intl.supportedValuesOf("timeZone");
-  } catch {
-    return ["UTC", "Asia/Shanghai"];
-  }
-})();
 
 /** 基本信息：名称、默认语言与时区（需求文档 §10.2.13）。slug 用于 URL，本版本不可修改。 */
 export function GeneralCard({ tenant }: { tenant: Tenant }) {
@@ -84,7 +77,7 @@ export function GeneralCard({ tenant }: { tenant: Tenant }) {
               <OptionSelect
                 label={t("settings:general.timezone")}
                 value={zone}
-                options={ZONES.map((z) => ({ value: z, label: z }))}
+                options={TIME_ZONES.map((z) => ({ value: z, label: z }))}
                 onChange={setZone}
               />
             </Field>
