@@ -1,0 +1,69 @@
+{
+  "tenantSwitcher": {
+    "label": "切换租户",
+    "myTenants": "我的租户",
+    "allTenants": "其他租户",
+    "platform": "平台管理",
+    "suspended": "已停用"
+  },
+  "roles": {
+    "super_admin": "超级管理员",
+    "tenant_admin": "租户管理员",
+    "project_admin": "项目管理员",
+    "auditor": "审计员",
+    "member": "成员",
+    "project_member": "项目成员"
+  },
+  "tenantView": {
+    "banner": "正在以超级管理员身份管理租户 {tenant}，操作会记录在审计日志中。",
+    "back": "返回平台管理"
+  },
+  "platformBadge": "平台管理",
+  "command": {
+    "open": "搜索或跳转",
+    "placeholder": "输入页面、租户或命令…",
+    "empty": "没有匹配的结果",
+    "pages": "页面",
+    "tenants": "租户",
+    "preferences": "偏好",
+    "account": "账号",
+    "title": "命令面板",
+    "description": "搜索页面、切换租户或执行命令"
+  },
+  "theme": {
+    "light": "切换到浅色",
+    "dark": "切换到深色",
+    "system": "跟随系统主题"
+  },
+  "language": {
+    "switchTo": "切换语言：{language}"
+  },
+  "notifications": {
+    "title": "通知",
+    "open": "通知（{count, plural, =0 {无未读} other {# 条未读}}）",
+    "markAllRead": "全部标为已读",
+    "empty": "暂无通知",
+    "error": "通知加载失败"
+  },
+  "userMenu": {
+    "open": "用户菜单",
+    "appearance": "外观设置",
+    "changePassword": "修改密码"
+  },
+  "sidebar": {
+    "toggle": "折叠侧边栏",
+    "managedProjects": "我管理的项目"
+  },
+  "projects": {
+    "title": "项目",
+    "empty": "还没有项目",
+    "emptyDescription": "租户管理员创建项目后会出现在这里。",
+    "name": "名称",
+    "slug": "标识",
+    "status": "状态",
+    "myRole": "我的角色",
+    "active": "正常",
+    "archived": "已归档",
+    "error": "项目加载失败"
+  }
+}

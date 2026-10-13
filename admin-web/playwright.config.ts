@@ -18,7 +18,8 @@ export default defineConfig({
   webServer: {
     command: `pnpm build && pnpm preview --port ${port} --strictPort`,
     url: `http://localhost:${port}/admin/`,
-    reuseExistingServer: !process.env.CI,
+    // 总是重新构建并启动，避免复用残留的旧构建。
+    reuseExistingServer: false,
     timeout: 120_000,
   },
 });

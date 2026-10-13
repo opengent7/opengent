@@ -1,0 +1,28 @@
+import { Outlet } from "@tanstack/react-router";
+
+import { SidebarInset, SidebarProvider } from "~/components/ui/sidebar";
+import { AppearanceDialog } from "~/features/shell/components/AppearanceDialog";
+import { AppSidebar } from "~/features/shell/components/AppSidebar";
+import { CommandMenu } from "~/features/shell/components/CommandMenu";
+import { TenantViewBanner } from "~/features/shell/components/TenantViewBanner";
+import { TopBar } from "~/features/shell/components/TopBar";
+import { usePreferenceSync } from "~/features/shell/usePreferenceSync";
+
+/** 已登录壳层：左侧可折叠侧边栏 + 顶栏 + 内容区（AGENTS.md §4.3）。 */
+export function AppShell() {
+  usePreferenceSync();
+  return (
+    <SidebarProvider>
+      <AppSidebar />
+      <SidebarInset>
+        <TopBar />
+        <TenantViewBanner />
+        <div className="flex flex-1 flex-col gap-6 p-6">
+          <Outlet />
+        </div>
+      </SidebarInset>
+      <CommandMenu />
+      <AppearanceDialog />
+    </SidebarProvider>
+  );
+}

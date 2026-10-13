@@ -2,8 +2,14 @@ import i18n from "i18next";
 import ICU from "i18next-icu";
 import { initReactI18next } from "react-i18next";
 
+import enAuth from "./locales/en-US/auth.json";
 import enCommon from "./locales/en-US/common.json";
+import enNav from "./locales/en-US/nav.json";
+import enShell from "./locales/en-US/shell.json";
+import zhAuth from "./locales/zh-CN/auth.json";
 import zhCommon from "./locales/zh-CN/common.json";
+import zhNav from "./locales/zh-CN/nav.json";
+import zhShell from "./locales/zh-CN/shell.json";
 
 export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -13,8 +19,8 @@ export const DEFAULT_LOCALE: Locale = "zh-CN";
 export const LOCALE_STORAGE_KEY = "opengent:locale";
 
 export const resources = {
-  "zh-CN": { common: zhCommon },
-  "en-US": { common: enCommon },
+  "zh-CN": { common: zhCommon, auth: zhAuth, nav: zhNav, shell: zhShell },
+  "en-US": { common: enCommon, auth: enAuth, nav: enNav, shell: enShell },
 } as const;
 
 export function isLocale(v: unknown): v is Locale {
@@ -60,6 +66,19 @@ export async function setLocale(locale: Locale, remember = true): Promise<void> 
   await i18n.changeLanguage(locale);
 }
 
+const userLocaleListeners = new Set<(locale: Locale) => void>();
+
+/** 用户主动选择语言（界面上的语言切换）：应用、保存在本机，并通知已登录会话同步到账号。 */
+export async function chooseLocale(locale: Locale): Promise<void> {
+  await setLocale(locale, true);
+  for (const l of userLocaleListeners) l(locale);
+}
+
+export function onUserLocaleChange(listener: (locale: Locale) => void): () => void {
+  userLocaleListeners.add(listener);
+  return () => userLocaleListeners.delete(listener);
+}
+
 export function initI18n(locale: Locale = detectLocale()) {
   void i18n
     .use(ICU)
@@ -70,7 +89,7 @@ export function initI18n(locale: Locale = detectLocale()) {
       fallbackLng: DEFAULT_LOCALE,
       supportedLngs: LOCALES,
       defaultNS: "common",
-      ns: ["common"],
+      ns: ["common", "auth", "nav", "shell"],
       interpolation: { escapeValue: false },
       returnNull: false,
     });

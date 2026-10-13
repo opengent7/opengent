@@ -1,6 +1,7 @@
 import { createRootRouteWithContext, Link, Outlet } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
@@ -14,6 +15,7 @@ import type { RouterContext } from "~/router";
 export const Route = createRootRouteWithContext<RouterContext>()({
   component: Outlet,
   notFoundComponent: NotFound,
+  errorComponent: RootError,
 });
 
 function NotFound() {
@@ -27,6 +29,23 @@ function NotFound() {
       <EmptyContent>
         <Button variant="outline" render={<Link to="/" />}>
           {t("actions.backHome")}
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
+function RootError({ error, reset }: { error: unknown; reset: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Empty className="min-h-svh">
+      <EmptyHeader>
+        <EmptyTitle>{t("errors.unexpected")}</EmptyTitle>
+      </EmptyHeader>
+      <EmptyContent className="max-w-md">
+        <ErrorAlert error={error} />
+        <Button variant="outline" onClick={reset}>
+          {t("actions.retry")}
         </Button>
       </EmptyContent>
     </Empty>

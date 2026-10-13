@@ -9,50 +9,734 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
+import { Route as AppRouteImport } from './routes/_app'
+import { Route as ChangePasswordRouteImport } from './routes/change-password'
+import { Route as LoginRouteImport } from './routes/login'
+import { Route as NoAccessRouteImport } from './routes/no-access'
+import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppPlatformRouteImport } from './routes/_app/platform'
+import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/index'
+import { Route as AppPlatformAgentsRouteImport } from './routes/_app/platform/agents'
+import { Route as AppPlatformAuditRouteImport } from './routes/_app/platform/audit'
+import { Route as AppPlatformPlansRouteImport } from './routes/_app/platform/plans'
+import { Route as AppPlatformProjectsRouteImport } from './routes/_app/platform/projects'
+import { Route as AppPlatformRuntimesRouteImport } from './routes/_app/platform/runtimes'
+import { Route as AppPlatformSettingsRouteImport } from './routes/_app/platform/settings'
+import { Route as AppPlatformTenantsRouteImport } from './routes/_app/platform/tenants'
+import { Route as AppPlatformUsersRouteImport } from './routes/_app/platform/users'
+import { Route as AppTTenantSlugRouteImport } from './routes/_app/t/$tenantSlug'
+import { Route as AppTTenantSlugIndexRouteImport } from './routes/_app/t/$tenantSlug/index'
+import { Route as AppTTenantSlugAgentsRouteImport } from './routes/_app/t/$tenantSlug/agents'
+import { Route as AppTTenantSlugAuditRouteImport } from './routes/_app/t/$tenantSlug/audit'
+import { Route as AppTTenantSlugCapabilitiesRouteImport } from './routes/_app/t/$tenantSlug/capabilities'
+import { Route as AppTTenantSlugInstancesRouteImport } from './routes/_app/t/$tenantSlug/instances'
+import { Route as AppTTenantSlugNodesRouteImport } from './routes/_app/t/$tenantSlug/nodes'
+import { Route as AppTTenantSlugSettingsRouteImport } from './routes/_app/t/$tenantSlug/settings'
+import { Route as AppTTenantSlugTargetsRouteImport } from './routes/_app/t/$tenantSlug/targets'
+import { Route as AppTTenantSlugUsersRouteImport } from './routes/_app/t/$tenantSlug/users'
+import { Route as AppTTenantSlugConfigEgressRouteImport } from './routes/_app/t/$tenantSlug/config/egress'
+import { Route as AppTTenantSlugConfigInstanceClassesRouteImport } from './routes/_app/t/$tenantSlug/config/instance-classes'
+import { Route as AppTTenantSlugConfigLifecycleRouteImport } from './routes/_app/t/$tenantSlug/config/lifecycle'
+import { Route as AppTTenantSlugConfigModelProvidersRouteImport } from './routes/_app/t/$tenantSlug/config/model-providers'
+import { Route as AppTTenantSlugConfigQuotasRouteImport } from './routes/_app/t/$tenantSlug/config/quotas'
+import { Route as AppTTenantSlugProjectsIndexRouteImport } from './routes/_app/t/$tenantSlug/projects/index'
+import { Route as AppTTenantSlugProjectsProjectIdRouteImport } from './routes/_app/t/$tenantSlug/projects/$projectId'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const AppRoute = AppRouteImport.update({
+  id: '/_app',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ChangePasswordRoute = ChangePasswordRouteImport.update({
+  id: '/change-password',
+  path: '/change-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NoAccessRoute = NoAccessRouteImport.update({
+  id: '/no-access',
+  path: '/no-access',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppIndexRoute = AppIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPlatformRoute = AppPlatformRouteImport.update({
+  id: '/platform',
+  path: '/platform',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPlatformIndexRoute = AppPlatformIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformAgentsRoute = AppPlatformAgentsRouteImport.update({
+  id: '/agents',
+  path: '/agents',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformAuditRoute = AppPlatformAuditRouteImport.update({
+  id: '/audit',
+  path: '/audit',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformPlansRoute = AppPlatformPlansRouteImport.update({
+  id: '/plans',
+  path: '/plans',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformProjectsRoute = AppPlatformProjectsRouteImport.update({
+  id: '/projects',
+  path: '/projects',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformRuntimesRoute = AppPlatformRuntimesRouteImport.update({
+  id: '/runtimes',
+  path: '/runtimes',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformSettingsRoute = AppPlatformSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformTenantsRoute = AppPlatformTenantsRouteImport.update({
+  id: '/tenants',
+  path: '/tenants',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppPlatformUsersRoute = AppPlatformUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
+const AppTTenantSlugRoute = AppTTenantSlugRouteImport.update({
+  id: '/t/$tenantSlug',
+  path: '/t/$tenantSlug',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTTenantSlugIndexRoute = AppTTenantSlugIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppTTenantSlugRoute,
+} as any)
+const AppTTenantSlugAgentsRoute = AppTTenantSlugAgentsRouteImport.update({
+  id: '/agents',
+  path: '/agents',
+  getParentRoute: () => AppTTenantSlugRoute,
+} as any)
+const AppTTenantSlugAuditRoute = AppTTenantSlugAuditRouteImport.update({
+  id: '/audit',
+  path: '/audit',
+  getParentRoute: () => AppTTenantSlugRoute,
+} as any)
+const AppTTenantSlugCapabilitiesRoute =
+  AppTTenantSlugCapabilitiesRouteImport.update({
+    id: '/capabilities',
+    path: '/capabilities',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
+const AppTTenantSlugInstancesRoute = AppTTenantSlugInstancesRouteImport.update({
+  id: '/instances',
+  path: '/instances',
+  getParentRoute: () => AppTTenantSlugRoute,
+} as any)
+const AppTTenantSlugNodesRoute = AppTTenantSlugNodesRouteImport.update({
+  id: '/nodes',
+  path: '/nodes',
+  getParentRoute: () => AppTTenantSlugRoute,
+} as any)
+const AppTTenantSlugSettingsRoute = AppTTenantSlugSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppTTenantSlugRoute,
+} as any)
+const AppTTenantSlugTargetsRoute = AppTTenantSlugTargetsRouteImport.update({
+  id: '/targets',
+  path: '/targets',
+  getParentRoute: () => AppTTenantSlugRoute,
+} as any)
+const AppTTenantSlugUsersRoute = AppTTenantSlugUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AppTTenantSlugRoute,
+} as any)
+const AppTTenantSlugConfigEgressRoute =
+  AppTTenantSlugConfigEgressRouteImport.update({
+    id: '/config/egress',
+    path: '/config/egress',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
+const AppTTenantSlugConfigInstanceClassesRoute =
+  AppTTenantSlugConfigInstanceClassesRouteImport.update({
+    id: '/config/instance-classes',
+    path: '/config/instance-classes',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
+const AppTTenantSlugConfigLifecycleRoute =
+  AppTTenantSlugConfigLifecycleRouteImport.update({
+    id: '/config/lifecycle',
+    path: '/config/lifecycle',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
+const AppTTenantSlugConfigModelProvidersRoute =
+  AppTTenantSlugConfigModelProvidersRouteImport.update({
+    id: '/config/model-providers',
+    path: '/config/model-providers',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
+const AppTTenantSlugConfigQuotasRoute =
+  AppTTenantSlugConfigQuotasRouteImport.update({
+    id: '/config/quotas',
+    path: '/config/quotas',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
+const AppTTenantSlugProjectsIndexRoute =
+  AppTTenantSlugProjectsIndexRouteImport.update({
+    id: '/projects/',
+    path: '/projects/',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
+const AppTTenantSlugProjectsProjectIdRoute =
+  AppTTenantSlugProjectsProjectIdRouteImport.update({
+    id: '/projects/$projectId',
+    path: '/projects/$projectId',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
+  '/': typeof AppIndexRoute
+  '/change-password': typeof ChangePasswordRoute
+  '/login': typeof LoginRoute
+  '/no-access': typeof NoAccessRoute
+  '/platform': typeof AppPlatformRouteWithChildren
+  '/platform/agents': typeof AppPlatformAgentsRoute
+  '/platform/audit': typeof AppPlatformAuditRoute
+  '/platform/plans': typeof AppPlatformPlansRoute
+  '/platform/projects': typeof AppPlatformProjectsRoute
+  '/platform/runtimes': typeof AppPlatformRuntimesRoute
+  '/platform/settings': typeof AppPlatformSettingsRoute
+  '/platform/tenants': typeof AppPlatformTenantsRoute
+  '/platform/users': typeof AppPlatformUsersRoute
+  '/t/$tenantSlug': typeof AppTTenantSlugRouteWithChildren
+  '/platform/': typeof AppPlatformIndexRoute
+  '/t/$tenantSlug/agents': typeof AppTTenantSlugAgentsRoute
+  '/t/$tenantSlug/audit': typeof AppTTenantSlugAuditRoute
+  '/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
+  '/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesRoute
+  '/t/$tenantSlug/nodes': typeof AppTTenantSlugNodesRoute
+  '/t/$tenantSlug/settings': typeof AppTTenantSlugSettingsRoute
+  '/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRoute
+  '/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
+  '/t/$tenantSlug/': typeof AppTTenantSlugIndexRoute
+  '/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
+  '/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
+  '/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
+  '/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
+  '/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
+  '/t/$tenantSlug/projects/$projectId': typeof AppTTenantSlugProjectsProjectIdRoute
+  '/t/$tenantSlug/projects/': typeof AppTTenantSlugProjectsIndexRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
+  '/change-password': typeof ChangePasswordRoute
+  '/login': typeof LoginRoute
+  '/no-access': typeof NoAccessRoute
+  '/': typeof AppIndexRoute
+  '/platform/agents': typeof AppPlatformAgentsRoute
+  '/platform/audit': typeof AppPlatformAuditRoute
+  '/platform/plans': typeof AppPlatformPlansRoute
+  '/platform/projects': typeof AppPlatformProjectsRoute
+  '/platform/runtimes': typeof AppPlatformRuntimesRoute
+  '/platform/settings': typeof AppPlatformSettingsRoute
+  '/platform/tenants': typeof AppPlatformTenantsRoute
+  '/platform/users': typeof AppPlatformUsersRoute
+  '/platform': typeof AppPlatformIndexRoute
+  '/t/$tenantSlug/agents': typeof AppTTenantSlugAgentsRoute
+  '/t/$tenantSlug/audit': typeof AppTTenantSlugAuditRoute
+  '/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
+  '/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesRoute
+  '/t/$tenantSlug/nodes': typeof AppTTenantSlugNodesRoute
+  '/t/$tenantSlug/settings': typeof AppTTenantSlugSettingsRoute
+  '/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRoute
+  '/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
+  '/t/$tenantSlug': typeof AppTTenantSlugIndexRoute
+  '/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
+  '/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
+  '/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
+  '/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
+  '/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
+  '/t/$tenantSlug/projects/$projectId': typeof AppTTenantSlugProjectsProjectIdRoute
+  '/t/$tenantSlug/projects': typeof AppTTenantSlugProjectsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
+  '/_app': typeof AppRouteWithChildren
+  '/change-password': typeof ChangePasswordRoute
+  '/login': typeof LoginRoute
+  '/no-access': typeof NoAccessRoute
+  '/_app/platform': typeof AppPlatformRouteWithChildren
+  '/_app/': typeof AppIndexRoute
+  '/_app/platform/agents': typeof AppPlatformAgentsRoute
+  '/_app/platform/audit': typeof AppPlatformAuditRoute
+  '/_app/platform/plans': typeof AppPlatformPlansRoute
+  '/_app/platform/projects': typeof AppPlatformProjectsRoute
+  '/_app/platform/runtimes': typeof AppPlatformRuntimesRoute
+  '/_app/platform/settings': typeof AppPlatformSettingsRoute
+  '/_app/platform/tenants': typeof AppPlatformTenantsRoute
+  '/_app/platform/users': typeof AppPlatformUsersRoute
+  '/_app/t/$tenantSlug': typeof AppTTenantSlugRouteWithChildren
+  '/_app/platform/': typeof AppPlatformIndexRoute
+  '/_app/t/$tenantSlug/agents': typeof AppTTenantSlugAgentsRoute
+  '/_app/t/$tenantSlug/audit': typeof AppTTenantSlugAuditRoute
+  '/_app/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
+  '/_app/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesRoute
+  '/_app/t/$tenantSlug/nodes': typeof AppTTenantSlugNodesRoute
+  '/_app/t/$tenantSlug/settings': typeof AppTTenantSlugSettingsRoute
+  '/_app/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRoute
+  '/_app/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
+  '/_app/t/$tenantSlug/': typeof AppTTenantSlugIndexRoute
+  '/_app/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
+  '/_app/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
+  '/_app/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
+  '/_app/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
+  '/_app/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
+  '/_app/t/$tenantSlug/projects/$projectId': typeof AppTTenantSlugProjectsProjectIdRoute
+  '/_app/t/$tenantSlug/projects/': typeof AppTTenantSlugProjectsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths:
+    | '/'
+    | '/change-password'
+    | '/login'
+    | '/no-access'
+    | '/platform'
+    | '/platform/agents'
+    | '/platform/audit'
+    | '/platform/plans'
+    | '/platform/projects'
+    | '/platform/runtimes'
+    | '/platform/settings'
+    | '/platform/tenants'
+    | '/platform/users'
+    | '/t/$tenantSlug'
+    | '/platform/'
+    | '/t/$tenantSlug/agents'
+    | '/t/$tenantSlug/audit'
+    | '/t/$tenantSlug/capabilities'
+    | '/t/$tenantSlug/instances'
+    | '/t/$tenantSlug/nodes'
+    | '/t/$tenantSlug/settings'
+    | '/t/$tenantSlug/targets'
+    | '/t/$tenantSlug/users'
+    | '/t/$tenantSlug/'
+    | '/t/$tenantSlug/config/egress'
+    | '/t/$tenantSlug/config/instance-classes'
+    | '/t/$tenantSlug/config/lifecycle'
+    | '/t/$tenantSlug/config/model-providers'
+    | '/t/$tenantSlug/config/quotas'
+    | '/t/$tenantSlug/projects/$projectId'
+    | '/t/$tenantSlug/projects/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to:
+    | '/change-password'
+    | '/login'
+    | '/no-access'
+    | '/'
+    | '/platform/agents'
+    | '/platform/audit'
+    | '/platform/plans'
+    | '/platform/projects'
+    | '/platform/runtimes'
+    | '/platform/settings'
+    | '/platform/tenants'
+    | '/platform/users'
+    | '/platform'
+    | '/t/$tenantSlug/agents'
+    | '/t/$tenantSlug/audit'
+    | '/t/$tenantSlug/capabilities'
+    | '/t/$tenantSlug/instances'
+    | '/t/$tenantSlug/nodes'
+    | '/t/$tenantSlug/settings'
+    | '/t/$tenantSlug/targets'
+    | '/t/$tenantSlug/users'
+    | '/t/$tenantSlug'
+    | '/t/$tenantSlug/config/egress'
+    | '/t/$tenantSlug/config/instance-classes'
+    | '/t/$tenantSlug/config/lifecycle'
+    | '/t/$tenantSlug/config/model-providers'
+    | '/t/$tenantSlug/config/quotas'
+    | '/t/$tenantSlug/projects/$projectId'
+    | '/t/$tenantSlug/projects'
+  id:
+    | '__root__'
+    | '/_app'
+    | '/change-password'
+    | '/login'
+    | '/no-access'
+    | '/_app/platform'
+    | '/_app/'
+    | '/_app/platform/agents'
+    | '/_app/platform/audit'
+    | '/_app/platform/plans'
+    | '/_app/platform/projects'
+    | '/_app/platform/runtimes'
+    | '/_app/platform/settings'
+    | '/_app/platform/tenants'
+    | '/_app/platform/users'
+    | '/_app/t/$tenantSlug'
+    | '/_app/platform/'
+    | '/_app/t/$tenantSlug/agents'
+    | '/_app/t/$tenantSlug/audit'
+    | '/_app/t/$tenantSlug/capabilities'
+    | '/_app/t/$tenantSlug/instances'
+    | '/_app/t/$tenantSlug/nodes'
+    | '/_app/t/$tenantSlug/settings'
+    | '/_app/t/$tenantSlug/targets'
+    | '/_app/t/$tenantSlug/users'
+    | '/_app/t/$tenantSlug/'
+    | '/_app/t/$tenantSlug/config/egress'
+    | '/_app/t/$tenantSlug/config/instance-classes'
+    | '/_app/t/$tenantSlug/config/lifecycle'
+    | '/_app/t/$tenantSlug/config/model-providers'
+    | '/_app/t/$tenantSlug/config/quotas'
+    | '/_app/t/$tenantSlug/projects/$projectId'
+    | '/_app/t/$tenantSlug/projects/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
+  AppRoute: typeof AppRouteWithChildren
+  ChangePasswordRoute: typeof ChangePasswordRoute
+  LoginRoute: typeof LoginRoute
+  NoAccessRoute: typeof NoAccessRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
+    '/_app': {
+      id: '/_app'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/change-password': {
+      id: '/change-password'
+      path: '/change-password'
+      fullPath: '/change-password'
+      preLoaderRoute: typeof ChangePasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/no-access': {
+      id: '/no-access'
+      path: '/no-access'
+      fullPath: '/no-access'
+      preLoaderRoute: typeof NoAccessRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_app/': {
+      id: '/_app/'
       path: '/'
       fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/platform': {
+      id: '/_app/platform'
+      path: '/platform'
+      fullPath: '/platform'
+      preLoaderRoute: typeof AppPlatformRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/platform/': {
+      id: '/_app/platform/'
+      path: '/'
+      fullPath: '/platform/'
+      preLoaderRoute: typeof AppPlatformIndexRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/agents': {
+      id: '/_app/platform/agents'
+      path: '/agents'
+      fullPath: '/platform/agents'
+      preLoaderRoute: typeof AppPlatformAgentsRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/audit': {
+      id: '/_app/platform/audit'
+      path: '/audit'
+      fullPath: '/platform/audit'
+      preLoaderRoute: typeof AppPlatformAuditRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/plans': {
+      id: '/_app/platform/plans'
+      path: '/plans'
+      fullPath: '/platform/plans'
+      preLoaderRoute: typeof AppPlatformPlansRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/projects': {
+      id: '/_app/platform/projects'
+      path: '/projects'
+      fullPath: '/platform/projects'
+      preLoaderRoute: typeof AppPlatformProjectsRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/runtimes': {
+      id: '/_app/platform/runtimes'
+      path: '/runtimes'
+      fullPath: '/platform/runtimes'
+      preLoaderRoute: typeof AppPlatformRuntimesRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/settings': {
+      id: '/_app/platform/settings'
+      path: '/settings'
+      fullPath: '/platform/settings'
+      preLoaderRoute: typeof AppPlatformSettingsRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/tenants': {
+      id: '/_app/platform/tenants'
+      path: '/tenants'
+      fullPath: '/platform/tenants'
+      preLoaderRoute: typeof AppPlatformTenantsRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/users': {
+      id: '/_app/platform/users'
+      path: '/users'
+      fullPath: '/platform/users'
+      preLoaderRoute: typeof AppPlatformUsersRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/t/$tenantSlug': {
+      id: '/_app/t/$tenantSlug'
+      path: '/t/$tenantSlug'
+      fullPath: '/t/$tenantSlug'
+      preLoaderRoute: typeof AppTTenantSlugRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/t/$tenantSlug/': {
+      id: '/_app/t/$tenantSlug/'
+      path: '/'
+      fullPath: '/t/$tenantSlug/'
+      preLoaderRoute: typeof AppTTenantSlugIndexRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/agents': {
+      id: '/_app/t/$tenantSlug/agents'
+      path: '/agents'
+      fullPath: '/t/$tenantSlug/agents'
+      preLoaderRoute: typeof AppTTenantSlugAgentsRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/audit': {
+      id: '/_app/t/$tenantSlug/audit'
+      path: '/audit'
+      fullPath: '/t/$tenantSlug/audit'
+      preLoaderRoute: typeof AppTTenantSlugAuditRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/capabilities': {
+      id: '/_app/t/$tenantSlug/capabilities'
+      path: '/capabilities'
+      fullPath: '/t/$tenantSlug/capabilities'
+      preLoaderRoute: typeof AppTTenantSlugCapabilitiesRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/instances': {
+      id: '/_app/t/$tenantSlug/instances'
+      path: '/instances'
+      fullPath: '/t/$tenantSlug/instances'
+      preLoaderRoute: typeof AppTTenantSlugInstancesRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/nodes': {
+      id: '/_app/t/$tenantSlug/nodes'
+      path: '/nodes'
+      fullPath: '/t/$tenantSlug/nodes'
+      preLoaderRoute: typeof AppTTenantSlugNodesRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/settings': {
+      id: '/_app/t/$tenantSlug/settings'
+      path: '/settings'
+      fullPath: '/t/$tenantSlug/settings'
+      preLoaderRoute: typeof AppTTenantSlugSettingsRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/targets': {
+      id: '/_app/t/$tenantSlug/targets'
+      path: '/targets'
+      fullPath: '/t/$tenantSlug/targets'
+      preLoaderRoute: typeof AppTTenantSlugTargetsRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/users': {
+      id: '/_app/t/$tenantSlug/users'
+      path: '/users'
+      fullPath: '/t/$tenantSlug/users'
+      preLoaderRoute: typeof AppTTenantSlugUsersRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/config/egress': {
+      id: '/_app/t/$tenantSlug/config/egress'
+      path: '/config/egress'
+      fullPath: '/t/$tenantSlug/config/egress'
+      preLoaderRoute: typeof AppTTenantSlugConfigEgressRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/config/instance-classes': {
+      id: '/_app/t/$tenantSlug/config/instance-classes'
+      path: '/config/instance-classes'
+      fullPath: '/t/$tenantSlug/config/instance-classes'
+      preLoaderRoute: typeof AppTTenantSlugConfigInstanceClassesRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/config/lifecycle': {
+      id: '/_app/t/$tenantSlug/config/lifecycle'
+      path: '/config/lifecycle'
+      fullPath: '/t/$tenantSlug/config/lifecycle'
+      preLoaderRoute: typeof AppTTenantSlugConfigLifecycleRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/config/model-providers': {
+      id: '/_app/t/$tenantSlug/config/model-providers'
+      path: '/config/model-providers'
+      fullPath: '/t/$tenantSlug/config/model-providers'
+      preLoaderRoute: typeof AppTTenantSlugConfigModelProvidersRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/config/quotas': {
+      id: '/_app/t/$tenantSlug/config/quotas'
+      path: '/config/quotas'
+      fullPath: '/t/$tenantSlug/config/quotas'
+      preLoaderRoute: typeof AppTTenantSlugConfigQuotasRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/projects/': {
+      id: '/_app/t/$tenantSlug/projects/'
+      path: '/projects'
+      fullPath: '/t/$tenantSlug/projects/'
+      preLoaderRoute: typeof AppTTenantSlugProjectsIndexRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/projects/$projectId': {
+      id: '/_app/t/$tenantSlug/projects/$projectId'
+      path: '/projects/$projectId'
+      fullPath: '/t/$tenantSlug/projects/$projectId'
+      preLoaderRoute: typeof AppTTenantSlugProjectsProjectIdRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
     }
   }
 }
 
+interface AppPlatformRouteChildren {
+  AppPlatformAgentsRoute: typeof AppPlatformAgentsRoute
+  AppPlatformAuditRoute: typeof AppPlatformAuditRoute
+  AppPlatformPlansRoute: typeof AppPlatformPlansRoute
+  AppPlatformProjectsRoute: typeof AppPlatformProjectsRoute
+  AppPlatformRuntimesRoute: typeof AppPlatformRuntimesRoute
+  AppPlatformSettingsRoute: typeof AppPlatformSettingsRoute
+  AppPlatformTenantsRoute: typeof AppPlatformTenantsRoute
+  AppPlatformUsersRoute: typeof AppPlatformUsersRoute
+  AppPlatformIndexRoute: typeof AppPlatformIndexRoute
+}
+
+const AppPlatformRouteChildren: AppPlatformRouteChildren = {
+  AppPlatformAgentsRoute: AppPlatformAgentsRoute,
+  AppPlatformAuditRoute: AppPlatformAuditRoute,
+  AppPlatformPlansRoute: AppPlatformPlansRoute,
+  AppPlatformProjectsRoute: AppPlatformProjectsRoute,
+  AppPlatformRuntimesRoute: AppPlatformRuntimesRoute,
+  AppPlatformSettingsRoute: AppPlatformSettingsRoute,
+  AppPlatformTenantsRoute: AppPlatformTenantsRoute,
+  AppPlatformUsersRoute: AppPlatformUsersRoute,
+  AppPlatformIndexRoute: AppPlatformIndexRoute,
+}
+
+const AppPlatformRouteWithChildren = AppPlatformRoute._addFileChildren(
+  AppPlatformRouteChildren,
+)
+
+interface AppTTenantSlugRouteChildren {
+  AppTTenantSlugAgentsRoute: typeof AppTTenantSlugAgentsRoute
+  AppTTenantSlugAuditRoute: typeof AppTTenantSlugAuditRoute
+  AppTTenantSlugCapabilitiesRoute: typeof AppTTenantSlugCapabilitiesRoute
+  AppTTenantSlugInstancesRoute: typeof AppTTenantSlugInstancesRoute
+  AppTTenantSlugNodesRoute: typeof AppTTenantSlugNodesRoute
+  AppTTenantSlugSettingsRoute: typeof AppTTenantSlugSettingsRoute
+  AppTTenantSlugTargetsRoute: typeof AppTTenantSlugTargetsRoute
+  AppTTenantSlugUsersRoute: typeof AppTTenantSlugUsersRoute
+  AppTTenantSlugIndexRoute: typeof AppTTenantSlugIndexRoute
+  AppTTenantSlugConfigEgressRoute: typeof AppTTenantSlugConfigEgressRoute
+  AppTTenantSlugConfigInstanceClassesRoute: typeof AppTTenantSlugConfigInstanceClassesRoute
+  AppTTenantSlugConfigLifecycleRoute: typeof AppTTenantSlugConfigLifecycleRoute
+  AppTTenantSlugConfigModelProvidersRoute: typeof AppTTenantSlugConfigModelProvidersRoute
+  AppTTenantSlugConfigQuotasRoute: typeof AppTTenantSlugConfigQuotasRoute
+  AppTTenantSlugProjectsProjectIdRoute: typeof AppTTenantSlugProjectsProjectIdRoute
+  AppTTenantSlugProjectsIndexRoute: typeof AppTTenantSlugProjectsIndexRoute
+}
+
+const AppTTenantSlugRouteChildren: AppTTenantSlugRouteChildren = {
+  AppTTenantSlugAgentsRoute: AppTTenantSlugAgentsRoute,
+  AppTTenantSlugAuditRoute: AppTTenantSlugAuditRoute,
+  AppTTenantSlugCapabilitiesRoute: AppTTenantSlugCapabilitiesRoute,
+  AppTTenantSlugInstancesRoute: AppTTenantSlugInstancesRoute,
+  AppTTenantSlugNodesRoute: AppTTenantSlugNodesRoute,
+  AppTTenantSlugSettingsRoute: AppTTenantSlugSettingsRoute,
+  AppTTenantSlugTargetsRoute: AppTTenantSlugTargetsRoute,
+  AppTTenantSlugUsersRoute: AppTTenantSlugUsersRoute,
+  AppTTenantSlugIndexRoute: AppTTenantSlugIndexRoute,
+  AppTTenantSlugConfigEgressRoute: AppTTenantSlugConfigEgressRoute,
+  AppTTenantSlugConfigInstanceClassesRoute:
+    AppTTenantSlugConfigInstanceClassesRoute,
+  AppTTenantSlugConfigLifecycleRoute: AppTTenantSlugConfigLifecycleRoute,
+  AppTTenantSlugConfigModelProvidersRoute:
+    AppTTenantSlugConfigModelProvidersRoute,
+  AppTTenantSlugConfigQuotasRoute: AppTTenantSlugConfigQuotasRoute,
+  AppTTenantSlugProjectsProjectIdRoute: AppTTenantSlugProjectsProjectIdRoute,
+  AppTTenantSlugProjectsIndexRoute: AppTTenantSlugProjectsIndexRoute,
+}
+
+const AppTTenantSlugRouteWithChildren = AppTTenantSlugRoute._addFileChildren(
+  AppTTenantSlugRouteChildren,
+)
+
+interface AppRouteChildren {
+  AppPlatformRoute: typeof AppPlatformRouteWithChildren
+  AppIndexRoute: typeof AppIndexRoute
+  AppTTenantSlugRoute: typeof AppTTenantSlugRouteWithChildren
+}
+
+const AppRouteChildren: AppRouteChildren = {
+  AppPlatformRoute: AppPlatformRouteWithChildren,
+  AppIndexRoute: AppIndexRoute,
+  AppTTenantSlugRoute: AppTTenantSlugRouteWithChildren,
+}
+
+const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
+  AppRoute: AppRouteWithChildren,
+  ChangePasswordRoute: ChangePasswordRoute,
+  LoginRoute: LoginRoute,
+  NoAccessRoute: NoAccessRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

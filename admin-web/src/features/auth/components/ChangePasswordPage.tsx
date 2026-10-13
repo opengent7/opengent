@@ -1,0 +1,151 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
+import { z } from "zod";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Button } from "~/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Spinner } from "~/components/ui/spinner";
+import { toast } from "~/components/ui/toast";
+import { meQuery } from "~/features/auth/api";
+import { AuthLayout } from "~/features/auth/components/AuthLayout";
+import { signOut } from "~/features/auth/session";
+
+/** 与后端 domain.MinPasswordLength 一致。 */
+export const MIN_PASSWORD_LENGTH = 12;
+
+type ChangePasswordPageProps = { forced: boolean };
+
+/** 修改密码；首次登录时强制（需求文档 §6.2），此时只能修改或退出登录。 */
+export function ChangePasswordPage({ forced }: ChangePasswordPageProps) {
+  const { t } = useTranslation(["auth", "common"]);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<unknown>(null);
+  const schema = z
+    .object({
+      current: z.string().min(1, t("auth:validation.required")),
+      next: z.string().min(MIN_PASSWORD_LENGTH, t("auth:validation.passwordLength")).max(256),
+      confirm: z.string(),
+    })
+    .refine((v) => v.next === v.confirm, {
+      path: ["confirm"],
+      message: t("auth:validation.passwordMismatch"),
+    })
+    .refine((v) => v.next !== v.current, {
+      path: ["next"],
+      message: t("auth:validation.passwordSame"),
+    });
+  const form = useForm<z.infer<typeof schema>>({
+    resolver: zodResolver(schema),
+    defaultValues: { current: "", next: "", confirm: "" },
+  });
+
+  const onSubmit = form.handleSubmit(async (v) => {
+    setError(null);
+    try {
+      await api.me.changeMyPassword({
+        body: { current_password: v.current, new_password: v.next },
+      });
+      // 重新读取当前用户：壳层的 beforeLoad 用缓存判断是否仍需改密。
+      await queryClient.fetchQuery({ ...meQuery(), staleTime: 0 });
+      toast.add({ title: t("auth:changePassword.success"), type: "success" });
+      await navigate({ to: "/" });
+    } catch (err) {
+      setError(err);
+    }
+  });
+
+  const onSignOut = async () => {
+    await signOut().catch(() => undefined);
+    queryClient.clear();
+    await navigate({ to: "/login" });
+  };
+
+  const { errors, isSubmitting } = form.formState;
+  return (
+    <AuthLayout>
+      {() => (
+        <Card>
+          <form onSubmit={onSubmit} noValidate>
+            <CardHeader>
+              <CardTitle>{t("auth:changePassword.title")}</CardTitle>
+              <CardDescription>
+                {forced ? t("auth:changePassword.forced") : t("auth:changePassword.description")}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="pt-4">
+              <FieldGroup>
+                {error ? <ErrorAlert error={error} /> : null}
+                <Field data-invalid={Boolean(errors.current)}>
+                  <FieldLabel htmlFor="pw-current">{t("auth:changePassword.current")}</FieldLabel>
+                  <Input
+                    id="pw-current"
+                    type="password"
+                    autoComplete="current-password"
+                    autoFocus
+                    aria-invalid={Boolean(errors.current)}
+                    {...form.register("current")}
+                  />
+                  <FieldError errors={[errors.current]} />
+                </Field>
+                <Field data-invalid={Boolean(errors.next)}>
+                  <FieldLabel htmlFor="pw-new">{t("auth:changePassword.new")}</FieldLabel>
+                  <Input
+                    id="pw-new"
+                    type="password"
+                    autoComplete="new-password"
+                    aria-invalid={Boolean(errors.next)}
+                    {...form.register("next")}
+                  />
+                  <FieldDescription>{t("auth:changePassword.hint")}</FieldDescription>
+                  <FieldError errors={[errors.next]} />
+                </Field>
+                <Field data-invalid={Boolean(errors.confirm)}>
+                  <FieldLabel htmlFor="pw-confirm">{t("auth:changePassword.confirm")}</FieldLabel>
+                  <Input
+                    id="pw-confirm"
+                    type="password"
+                    autoComplete="new-password"
+                    aria-invalid={Boolean(errors.confirm)}
+                    {...form.register("confirm")}
+                  />
+                  <FieldError errors={[errors.confirm]} />
+                </Field>
+              </FieldGroup>
+            </CardContent>
+            <CardFooter className="flex justify-between gap-2 pt-4">
+              {forced ? (
+                <Button type="button" variant="ghost" onClick={onSignOut}>
+                  {t("common:actions.signOut")}
+                </Button>
+              ) : (
+                <Button type="button" variant="ghost" onClick={() => void navigate({ to: "/" })}>
+                  {t("common:actions.cancel")}
+                </Button>
+              )}
+              <Button type="submit" disabled={isSubmitting}>
+                {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
+                {t("auth:changePassword.submit")}
+              </Button>
+            </CardFooter>
+          </form>
+        </Card>
+      )}
+    </AuthLayout>
+  );
+}
