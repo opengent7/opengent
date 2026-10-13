@@ -29,6 +29,8 @@ import { TIME_ZONES } from "~/lib/timezones";
 type Result = components["schemas"]["CreateTenantResponse"];
 /** 与后端 domain.ValidateTenantSlug 一致（保留字由后端校验）。 */
 const TENANT_SLUG = /^[a-z0-9][a-z0-9-]{1,62}$/;
+/** 新租户默认时区。 */
+const DEFAULT_TENANT_TIMEZONE = "Asia/Shanghai";
 
 /**
  * 创建租户（需求文档 §6.8.2）：同时指定首个租户管理员并自动创建 default 项目。邮箱未注册时新建账号，初始密码只显示一次。
@@ -42,10 +44,9 @@ export function CreateTenantDialog({ onClose }: { onClose: () => void }) {
   const [plan, setPlan] = useState<string | undefined>();
   const settings = useQuery(systemSettingsQuery());
   const [locale, setLocale] = useState<"zh-CN" | "en-US" | undefined>();
-  const [zone, setZone] = useState<string | undefined>();
-  // 未选择时沿用平台默认语言与时区。
+  const [zone, setZone] = useState(DEFAULT_TENANT_TIMEZONE);
+  // 未选择时沿用平台默认语言。
   const effectiveLocale = locale ?? settings.data?.default_locale ?? "zh-CN";
-  const effectiveZone = zone ?? settings.data?.default_timezone ?? "UTC";
   const [email, setEmail] = useState("");
   const [adminName, setAdminName] = useState("");
   const [result, setResult] = useState<Result | null>(null);
@@ -60,7 +61,7 @@ export function CreateTenantDialog({ onClose }: { onClose: () => void }) {
           slug,
           plan_id: plan,
           default_locale: effectiveLocale,
-          default_timezone: effectiveZone,
+          default_timezone: zone,
           admin: { email: email.trim(), name: adminName.trim() || undefined },
         },
       }),
@@ -168,7 +169,7 @@ export function CreateTenantDialog({ onClose }: { onClose: () => void }) {
                   <FieldLabel>{t("platform:tenants.timezone")}</FieldLabel>
                   <OptionSelect
                     label={t("platform:tenants.timezone")}
-                    value={effectiveZone}
+                    value={zone}
                     options={TIME_ZONES.map((z) => ({ value: z, label: z }))}
                     onChange={setZone}
                   />
