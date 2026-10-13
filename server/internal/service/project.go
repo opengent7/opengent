@@ -35,7 +35,9 @@ func NewProjectService(s Store, rec *audit.Recorder, stops InstanceStopper) *Pro
 
 // ProjectPage 是一页项目。
 type ProjectPage struct {
-	Items         []sqlc.Project
+	Items []sqlc.Project
+	// Roles 是调用者在各项目中的角色（项目 ID → project_admin / project_member），不是成员的项目没有条目。
+	Roles         map[string]string
 	NextPageToken string
 }
 
@@ -59,7 +61,15 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 	size := pagination.PageSize(pageSize)
 	listAll := authz.CanTenant(p, authz.ProjectListAll) == nil
 	var rows []sqlc.Project
+	roles := map[string]string{}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		mine, err := q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: sc.TenantID, UserID: p.UserID})
+		if err != nil {
+			return err
+		}
+		for _, r := range mine {
+			roles[r.ProjectID] = r.Role
+		}
 		limit := int32(size + 1) //nolint:gosec // size <= pagination.MaxPageSize
 		if listAll {
 			rows, err = q.ListProjectsPage(ctx, sqlc.ListProjectsPageParams{
@@ -75,7 +85,7 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 	if err != nil {
 		return nil, fmt.Errorf("list projects in %s: %w", sc.TenantID, err)
 	}
-	page := &ProjectPage{Items: rows}
+	page := &ProjectPage{Items: rows, Roles: roles}
 	if len(rows) > size {
 		page.Items = rows[:size]
 		last := page.Items[size-1]
@@ -87,13 +97,16 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 }
 
 // Get 返回项目；看不到该项目时返回 NOT_FOUND。
-func (s *ProjectService) Get(ctx context.Context, projectID string) (sqlc.Project, error) {
+func (s *ProjectService) Get(ctx context.Context, projectID string) (sqlc.Project, string, error) {
 	var out sqlc.Project
-	err := s.withProject(ctx, projectID, authz.ProjectRead, func(_ *sqlc.Queries, p sqlc.Project) error {
+	var role string
+	err := s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
 		out = p
-		return nil
+		var err error
+		role, err = projectRole(ctx, q, p.TenantID, p.ID, currentUserID(ctx))
+		return err
 	})
-	return out, err
+	return out, role, err
 }
 
 // ProjectUpdate 是项目的可修改字段；nil 表示不修改。

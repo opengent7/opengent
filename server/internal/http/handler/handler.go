@@ -70,7 +70,7 @@ type BrandAssetService interface {
 // ProjectService 是项目接口依赖的用例。
 type ProjectService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.ProjectPage, error)
-	Get(ctx context.Context, projectID string) (sqlc.Project, error)
+	Get(ctx context.Context, projectID string) (sqlc.Project, string, error)
 	Update(ctx context.Context, projectID string, in service.ProjectUpdate) (sqlc.Project, error)
 	Create(ctx context.Context, in service.CreateProjectInput) (sqlc.Project, error)
 	ChangeStatus(ctx context.Context, projectID, op string) (sqlc.Project, error)

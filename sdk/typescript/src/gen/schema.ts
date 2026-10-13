@@ -3516,6 +3516,11 @@ export interface components {
             status: "active" | "archived";
             /** Format: date-time */
             created_at: string;
+            /**
+             * @description 调用者在该项目中的角色（项目列表与详情返回）；不是项目成员（例如只以租户管理员身份可见）时缺省。Admin Web 据此决定项目管理员可见的项目（需求文档 §10.1）。
+             * @enum {string}
+             */
+            my_role?: "project_admin" | "project_member";
         };
         ProjectUpdate: {
             name?: string;
@@ -5573,7 +5578,8 @@ export interface operations {
                      *           "name": "default",
                      *           "description": "",
                      *           "status": "active",
-                     *           "created_at": "2026-10-10T08:00:00Z"
+                     *           "created_at": "2026-10-10T08:00:00Z",
+                     *           "my_role": "project_admin"
                      *         }
                      *       ],
                      *       "next_page_token": "eyJjIjoiMjAyNi0xMC0xMFQwODowMDowMFoiLCJpIjoicHJqXzAxIn0"
