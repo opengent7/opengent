@@ -27,17 +27,35 @@
     "zh-CN": "简体中文",
     "en-US": "English"
   },
-  "home": {
-    "title": "Welcome to OpenGent",
-    "description": "Manage tenants, projects, machines and instances."
-  },
   "errors": {
     "generic": "Request failed. Please try again later.",
     "requestId": "Request ID: {id}",
-    "notFound": "Page not found"
+    "notFound": "Page not found",
+    "codes": {
+      "INVALID_CREDENTIALS": "Incorrect email or password.",
+      "ACCOUNT_LOCKED": "Too many failed attempts. The account is temporarily locked; try again later.",
+      "ACCOUNT_DISABLED": "This account has been disabled. Contact your administrator.",
+      "RATE_LIMITED": "Too many requests. Try again later.",
+      "INVALID_CURRENT_PASSWORD": "The current password is incorrect.",
+      "WEAK_PASSWORD": "The new password must be at least 12 characters and differ from the current one.",
+      "UNAUTHENTICATED": "Your session has expired. Sign in again.",
+      "PERMISSION_DENIED": "You don't have permission to do this.",
+      "NOT_FOUND": "Not found, or you don't have access.",
+      "PASSWORD_CHANGE_REQUIRED": "Change your initial password first."
+    },
+    "unexpected": "Something went wrong",
+    "network": "Can't reach the server. Check your connection and try again."
   },
   "actions": {
     "retry": "Retry",
-    "backHome": "Back to home"
+    "backHome": "Back to home",
+    "cancel": "Cancel",
+    "close": "Close",
+    "signOut": "Sign out",
+    "save": "Save"
+  },
+  "placeholder": {
+    "title": "Coming soon",
+    "description": "This page is under construction."
   }
 }

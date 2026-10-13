@@ -233,6 +233,29 @@ func TestProjectEndpointsAuthorization(t *testing.T) {
 		t.Fatalf("auditor sees %v", got)
 	}
 
+	// my_role：调用者在各项目中的角色；租户管理员不是项目成员时缺省。
+	roles := func(token string) map[string]any {
+		r := c.do(http.MethodGet, "/projects", nil, bearer(token), tenantHeader(w.slugA))
+		expect(t, r, http.StatusOK, "")
+		out := map[string]any{}
+		for _, it := range r.body["items"].([]any) {
+			m := it.(map[string]any)
+			out[m["id"].(string)] = m["my_role"]
+		}
+		return out
+	}
+	if got := roles(w.memberA); got[w.p1] != "project_member" || got[w.p2] != "project_admin" {
+		t.Fatalf("member roles: %v", got)
+	}
+	for id, role := range roles(w.adminA) {
+		if role != nil {
+			t.Fatalf("tenant admin has role %v in %s", role, id)
+		}
+	}
+	if r := get(w.memberA, w.p2); r.str("my_role") != "project_admin" {
+		t.Fatalf("get my_role: %v", r.body)
+	}
+
 	// getProject：成功 / 不可见 404 / 跨租户 404（经租户 A 的头访问租户 B 的项目，或以 B 的成员访问 A）。
 	expect(t, get(w.memberA, w.p1), http.StatusOK, "")
 	expect(t, get(w.adminA, w.p3), http.StatusOK, "")

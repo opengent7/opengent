@@ -1,7 +1,7 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b S1）
+> 最后核对：2026-10-13（M1b W2）
 > 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
@@ -42,6 +42,10 @@
 | 读取项目、在项目中创建实例 | ✓ | ✓ | 404 |
 | 修改项目、管理项目成员、维护项目级密钥、维护项目自用 Skill / MCP 与本项目的下发方式 | ✓ | 403 | 404 |
 | 归档 / 恢复 / 删除项目 | 403（仅租户管理员） | 403 | 404 |
+
+项目列表与项目详情返回 `my_role`（调用者在该项目中的角色，不是项目成员时缺省）。Admin Web 据此决定项目管理员可见的项目（需求文档 §10.1）；`/me` 不返回项目角色，因为 `project_members` 的 RLS 只在租户作用域内可读。
+
+Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permissions.ts`（只影响界面，鉴权以本文为准）：租户管理员与以租户视图进入的超级管理员看到租户区全部模块；项目管理员只看到"项目"中自己管理的项目；审计员只看到审计日志；只有项目成员身份的用户看到"无管理权限"页。超级管理员进入自己不是租户管理员的租户时调用 `enterTenantView`（同一浏览器会话每个租户一次），顶栏常驻提示。
 
 ### 实例
 

@@ -27,17 +27,35 @@
     "zh-CN": "简体中文",
     "en-US": "English"
   },
-  "home": {
-    "title": "欢迎使用 OpenGent",
-    "description": "管理租户、项目、机器与实例。"
-  },
   "errors": {
     "generic": "请求失败，请稍后重试。",
     "requestId": "请求 ID：{id}",
-    "notFound": "页面不存在"
+    "notFound": "页面不存在",
+    "codes": {
+      "INVALID_CREDENTIALS": "邮箱或密码不正确。",
+      "ACCOUNT_LOCKED": "登录失败次数过多，账号已临时锁定，请稍后再试。",
+      "ACCOUNT_DISABLED": "账号已被停用，请联系管理员。",
+      "RATE_LIMITED": "请求过于频繁，请稍后再试。",
+      "INVALID_CURRENT_PASSWORD": "当前密码不正确。",
+      "WEAK_PASSWORD": "新密码不符合要求：至少 12 个字符，且不能与当前密码相同。",
+      "UNAUTHENTICATED": "登录已失效，请重新登录。",
+      "PERMISSION_DENIED": "没有权限执行该操作。",
+      "NOT_FOUND": "资源不存在或无权访问。",
+      "PASSWORD_CHANGE_REQUIRED": "请先修改初始密码。"
+    },
+    "unexpected": "页面出错了",
+    "network": "无法连接到服务器，请检查网络后重试。"
   },
   "actions": {
     "retry": "重试",
-    "backHome": "返回首页"
+    "backHome": "返回首页",
+    "cancel": "取消",
+    "close": "关闭",
+    "signOut": "退出登录",
+    "save": "保存"
+  },
+  "placeholder": {
+    "title": "即将推出",
+    "description": "该页面正在建设中。"
   }
 }

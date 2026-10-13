@@ -176,6 +176,41 @@ func (q *Queries) GetProjectMemberRole(ctx context.Context, arg GetProjectMember
 	return role, err
 }
 
+const listMyProjectRoles = `-- name: ListMyProjectRoles :many
+SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = $2
+`
+
+type ListMyProjectRolesParams struct {
+	TenantID string
+	UserID   string
+}
+
+type ListMyProjectRolesRow struct {
+	ProjectID string
+	Role      string
+}
+
+// 用户在租户内各项目中的角色（项目列表的 my_role）。
+func (q *Queries) ListMyProjectRoles(ctx context.Context, arg ListMyProjectRolesParams) ([]ListMyProjectRolesRow, error) {
+	rows, err := q.db.Query(ctx, listMyProjectRoles, arg.TenantID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMyProjectRolesRow{}
+	for rows.Next() {
+		var i ListMyProjectRolesRow
+		if err := rows.Scan(&i.ProjectID, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectMembers = `-- name: ListProjectMembers :many
 SELECT pm.user_id, pm.role, pm.created_at, u.email, u.name
 FROM project_members pm JOIN users u ON u.id = pm.user_id

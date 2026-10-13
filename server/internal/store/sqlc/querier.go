@@ -229,6 +229,8 @@ type Querier interface {
 	ListModelProviders(ctx context.Context, tenantID string) ([]ModelProvider, error)
 	// 供应商与其引用的密钥（实例下发配置时解密使用）。
 	ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error)
+	// 用户在租户内各项目中的角色（项目列表的 my_role）。
+	ListMyProjectRoles(ctx context.Context, arg ListMyProjectRolesParams) ([]ListMyProjectRolesRow, error)
 	// 节点上需要出站策略的实例（占用或即将占用计算资源的状态），生成该节点的策略文件（平台作用域的系统任务）。
 	ListNodeEgressInstances(ctx context.Context, arg ListNodeEgressInstancesParams) ([]ListNodeEgressInstancesRow, error)
 	ListNodesForTargets(ctx context.Context, arg ListNodesForTargetsParams) ([]TargetNode, error)

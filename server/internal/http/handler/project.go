@@ -23,7 +23,7 @@ func (a *API) ListProjects(ctx context.Context, req gen.ListProjectsRequestObjec
 	}
 	resp := gen.ListProjects200JSONResponse{Items: make([]gen.Project, 0, len(page.Items))}
 	for _, p := range page.Items {
-		resp.Items = append(resp.Items, projectDTO(p))
+		resp.Items = append(resp.Items, projectDTO(p, page.Roles[p.ID]))
 	}
 	if page.NextPageToken != "" {
 		resp.NextPageToken = &page.NextPageToken
@@ -33,11 +33,11 @@ func (a *API) ListProjects(ctx context.Context, req gen.ListProjectsRequestObjec
 
 // GetProject 返回项目详情。
 func (a *API) GetProject(ctx context.Context, req gen.GetProjectRequestObject) (gen.GetProjectResponseObject, error) {
-	p, err := a.Projects.Get(ctx, req.Project)
+	p, role, err := a.Projects.Get(ctx, req.Project)
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetProject200JSONResponse(projectDTO(p)), nil
+	return gen.GetProject200JSONResponse(projectDTO(p, role)), nil
 }
 
 // UpdateProject 修改项目。
@@ -49,14 +49,20 @@ func (a *API) UpdateProject(ctx context.Context, req gen.UpdateProjectRequestObj
 	if err != nil {
 		return nil, err
 	}
-	return gen.UpdateProject200JSONResponse(projectDTO(p)), nil
+	return gen.UpdateProject200JSONResponse(projectDTO(p, "")), nil
 }
 
-func projectDTO(p sqlc.Project) gen.Project {
-	return gen.Project{
+// projectDTO 转换项目；role 是调用者在项目中的角色（空表示不是成员）。
+func projectDTO(p sqlc.Project, role string) gen.Project {
+	out := gen.Project{
 		Id: p.ID, Slug: p.Slug, Name: p.Name, Description: p.Description,
 		Status: gen.ProjectStatus(p.Status), CreatedAt: p.CreatedAt.Time,
 	}
+	if role != "" {
+		r := gen.ProjectMyRole(role)
+		out.MyRole = &r
+	}
+	return out
 }
 
 // CreateProject 创建项目。
@@ -70,7 +76,7 @@ func (a *API) CreateProject(ctx context.Context, req gen.CreateProjectRequestObj
 	if err != nil {
 		return nil, err
 	}
-	return gen.CreateProject201JSONResponse(projectDTO(p)), nil
+	return gen.CreateProject201JSONResponse(projectDTO(p, "")), nil
 }
 
 // DeleteProject 删除项目。
@@ -87,7 +93,7 @@ func (a *API) ArchiveProject(ctx context.Context, req gen.ArchiveProjectRequestO
 	if err != nil {
 		return nil, err
 	}
-	return gen.ArchiveProject200JSONResponse(projectDTO(p)), nil
+	return gen.ArchiveProject200JSONResponse(projectDTO(p, "")), nil
 }
 
 // UnarchiveProject 恢复项目。
@@ -96,7 +102,7 @@ func (a *API) UnarchiveProject(ctx context.Context, req gen.UnarchiveProjectRequ
 	if err != nil {
 		return nil, err
 	}
-	return gen.UnarchiveProject200JSONResponse(projectDTO(p)), nil
+	return gen.UnarchiveProject200JSONResponse(projectDTO(p, "")), nil
 }
 
 // ListProjectMembers 返回项目成员。

@@ -1,0 +1,185 @@
+import {
+  BlocksIcon,
+  BotIcon,
+  Building2Icon,
+  CpuIcon,
+  FolderKanbanIcon,
+  GaugeIcon,
+  KeyRoundIcon,
+  LayersIcon,
+  type LucideIcon,
+  NetworkIcon,
+  PackageIcon,
+  ScrollTextIcon,
+  ServerIcon,
+  SettingsIcon,
+  ShieldHalfIcon,
+  SlidersHorizontalIcon,
+  TimerResetIcon,
+  UsersIcon,
+  WalletCardsIcon,
+} from "lucide-react";
+
+import type { Action } from "~/features/access/permissions";
+
+/**
+ * 侧边栏与命令面板共用的导航定义（需求文档 §10.1）。`path` 是相对租户（/t/$tenantSlug）或平台区（/platform）的路径；
+ * 文案键在 nav 命名空间中。
+ */
+export type TenantRoute =
+  | "/t/$tenantSlug"
+  | "/t/$tenantSlug/projects"
+  | "/t/$tenantSlug/users"
+  | "/t/$tenantSlug/targets"
+  | "/t/$tenantSlug/nodes"
+  | "/t/$tenantSlug/instances"
+  | "/t/$tenantSlug/agents"
+  | "/t/$tenantSlug/capabilities"
+  | "/t/$tenantSlug/config/instance-classes"
+  | "/t/$tenantSlug/config/lifecycle"
+  | "/t/$tenantSlug/config/quotas"
+  | "/t/$tenantSlug/config/model-providers"
+  | "/t/$tenantSlug/config/egress"
+  | "/t/$tenantSlug/audit"
+  | "/t/$tenantSlug/settings";
+export type PlatformRoute =
+  | "/platform"
+  | "/platform/tenants"
+  | "/platform/projects"
+  | "/platform/users"
+  | "/platform/plans"
+  | "/platform/agents"
+  | "/platform/runtimes"
+  | "/platform/audit"
+  | "/platform/settings";
+
+export type NavItem<To extends string = TenantRoute | PlatformRoute> = {
+  key: string;
+  to: To;
+  icon: LucideIcon;
+  action?: Action;
+};
+export type NavGroup<To extends string = TenantRoute | PlatformRoute> = {
+  key: string;
+  items: NavItem<To>[];
+};
+
+export const TENANT_NAV: NavGroup<TenantRoute>[] = [
+  {
+    key: "workspace",
+    items: [
+      { key: "dashboard", to: "/t/$tenantSlug", icon: GaugeIcon, action: "dashboard.view" },
+      {
+        key: "projects",
+        to: "/t/$tenantSlug/projects",
+        icon: FolderKanbanIcon,
+        action: "projects.view",
+      },
+      { key: "users", to: "/t/$tenantSlug/users", icon: UsersIcon, action: "users.view" },
+      { key: "targets", to: "/t/$tenantSlug/targets", icon: ServerIcon, action: "machines.view" },
+      { key: "nodes", to: "/t/$tenantSlug/nodes", icon: CpuIcon, action: "machines.view" },
+      {
+        key: "instances",
+        to: "/t/$tenantSlug/instances",
+        icon: LayersIcon,
+        action: "instances.view",
+      },
+      { key: "agents", to: "/t/$tenantSlug/agents", icon: BotIcon, action: "agents.view" },
+      {
+        key: "capabilities",
+        to: "/t/$tenantSlug/capabilities",
+        icon: BlocksIcon,
+        action: "capabilities.view",
+      },
+    ],
+  },
+  {
+    key: "config",
+    items: [
+      {
+        key: "instanceClasses",
+        to: "/t/$tenantSlug/config/instance-classes",
+        icon: SlidersHorizontalIcon,
+        action: "config.view",
+      },
+      {
+        key: "lifecycle",
+        to: "/t/$tenantSlug/config/lifecycle",
+        icon: TimerResetIcon,
+        action: "config.view",
+      },
+      {
+        key: "quotas",
+        to: "/t/$tenantSlug/config/quotas",
+        icon: WalletCardsIcon,
+        action: "config.view",
+      },
+      {
+        key: "modelProviders",
+        to: "/t/$tenantSlug/config/model-providers",
+        icon: KeyRoundIcon,
+        action: "config.view",
+      },
+      {
+        key: "egress",
+        to: "/t/$tenantSlug/config/egress",
+        icon: NetworkIcon,
+        action: "config.view",
+      },
+    ],
+  },
+  {
+    key: "governance",
+    items: [
+      { key: "audit", to: "/t/$tenantSlug/audit", icon: ScrollTextIcon, action: "audit.view" },
+      {
+        key: "settings",
+        to: "/t/$tenantSlug/settings",
+        icon: SettingsIcon,
+        action: "settings.view",
+      },
+    ],
+  },
+];
+
+export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
+  {
+    key: "platform",
+    items: [
+      { key: "overview", to: "/platform", icon: GaugeIcon },
+      { key: "tenants", to: "/platform/tenants", icon: Building2Icon },
+      { key: "allProjects", to: "/platform/projects", icon: FolderKanbanIcon },
+      { key: "allUsers", to: "/platform/users", icon: UsersIcon },
+      { key: "plans", to: "/platform/plans", icon: WalletCardsIcon },
+      { key: "agentCatalog", to: "/platform/agents", icon: BotIcon },
+      { key: "runtimes", to: "/platform/runtimes", icon: PackageIcon },
+      { key: "platformAudit", to: "/platform/audit", icon: ShieldHalfIcon },
+      { key: "systemSettings", to: "/platform/settings", icon: SettingsIcon },
+    ],
+  },
+];
+
+/** 当前路径对应的租户区页面（/t/acme/projects/prj_1 → /t/$tenantSlug/projects），用于切换租户时保留页面类型。 */
+export function tenantSection(pathname: string): TenantRoute {
+  const m = /^\/t\/[^/]+(\/.*)?$/.exec(pathname);
+  const rest = m?.[1] ?? "";
+  const item = TENANT_NAV.flatMap((g) => g.items)
+    .filter((i) => i.to !== "/t/$tenantSlug")
+    .find((i) => {
+      const path = i.to.slice("/t/$tenantSlug".length);
+      return rest === path || rest.startsWith(`${path}/`);
+    });
+  return item?.to ?? "/t/$tenantSlug";
+}
+
+/** 导航项是否是当前页面：概览与平台概览精确匹配，其余按前缀匹配。 */
+export function isNavActive(
+  to: string,
+  params: { tenantSlug?: string },
+  pathname: string,
+): boolean {
+  const path = to.replace("$tenantSlug", params.tenantSlug ?? "");
+  if (to === "/t/$tenantSlug" || to === "/platform")
+    return pathname === path || pathname === `${path}/`;
+  return pathname === path || pathname.startsWith(`${path}/`);
+}

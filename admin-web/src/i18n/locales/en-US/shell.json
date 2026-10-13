@@ -1,0 +1,69 @@
+{
+  "tenantSwitcher": {
+    "label": "Switch tenant",
+    "myTenants": "My tenants",
+    "allTenants": "Other tenants",
+    "platform": "Platform admin",
+    "suspended": "Suspended"
+  },
+  "roles": {
+    "super_admin": "Super admin",
+    "tenant_admin": "Tenant admin",
+    "project_admin": "Project admin",
+    "auditor": "Auditor",
+    "member": "Member",
+    "project_member": "Project member"
+  },
+  "tenantView": {
+    "banner": "You are managing tenant {tenant} as a super admin. Your actions are recorded in the audit log.",
+    "back": "Back to platform"
+  },
+  "platformBadge": "Platform admin",
+  "command": {
+    "open": "Search or jump to",
+    "placeholder": "Type a page, tenant or command…",
+    "empty": "No results",
+    "pages": "Pages",
+    "tenants": "Tenants",
+    "preferences": "Preferences",
+    "account": "Account",
+    "title": "Command palette",
+    "description": "Search pages, switch tenants or run a command"
+  },
+  "theme": {
+    "light": "Switch to light",
+    "dark": "Switch to dark",
+    "system": "Follow system theme"
+  },
+  "language": {
+    "switchTo": "Switch language: {language}"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "open": "Notifications ({count, plural, =0 {none unread} one {# unread} other {# unread}})",
+    "markAllRead": "Mark all as read",
+    "empty": "No notifications",
+    "error": "Couldn't load notifications"
+  },
+  "userMenu": {
+    "open": "User menu",
+    "appearance": "Appearance",
+    "changePassword": "Change password"
+  },
+  "sidebar": {
+    "toggle": "Toggle sidebar",
+    "managedProjects": "Projects I manage"
+  },
+  "projects": {
+    "title": "Projects",
+    "empty": "No projects yet",
+    "emptyDescription": "Projects appear here after a tenant admin creates them.",
+    "name": "Name",
+    "slug": "Slug",
+    "status": "Status",
+    "myRole": "My role",
+    "active": "Active",
+    "archived": "Archived",
+    "error": "Couldn't load projects"
+  }
+}

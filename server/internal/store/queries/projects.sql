@@ -44,6 +44,10 @@ RETURNING *;
 -- name: GetProjectMemberRole :one
 SELECT role FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3;
 
+-- name: ListMyProjectRoles :many
+-- 用户在租户内各项目中的角色（项目列表的 my_role）。
+SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = $2;
+
 -- name: CountProjects :one
 SELECT count(*) FROM projects WHERE tenant_id = $1;
 

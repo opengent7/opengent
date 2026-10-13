@@ -1,0 +1,151 @@
+import type { components } from "@opengent/sdk";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  type Action,
+  can,
+  hasAdminAccess,
+  landing,
+  tenantAccess,
+  type TenantAccess,
+  tenantHome,
+} from "~/features/access/permissions";
+
+type Me = components["schemas"]["Me"];
+
+const tenant = { id: "tnt_a", slug: "acme", name: "Acme", status: "active" as const };
+
+function me(over: { superAdmin?: boolean; role?: "tenant_admin" | "member" | "auditor" } = {}): Me {
+  return {
+    user: {
+      id: "usr_1",
+      email: "a@example.com",
+      name: "A",
+      is_super_admin: over.superAdmin ?? false,
+      must_change_password: false,
+    },
+    tenants: over.role ? [{ ...tenant, role: over.role }] : [],
+  };
+}
+
+const projects = [
+  { id: "prj_1", my_role: "project_admin" as const },
+  { id: "prj_2", my_role: "project_member" as const },
+  { id: "prj_3" },
+];
+
+const ALL: Action[] = [
+  "dashboard.view",
+  "projects.view",
+  "project.create",
+  "users.view",
+  "machines.view",
+  "instances.view",
+  "agents.view",
+  "capabilities.view",
+  "config.view",
+  "audit.view",
+  "settings.view",
+];
+
+// 四种角色（加审计员与普通成员）看到的模块，需求文档 §10.1"按角色可见"。
+const cases: { name: string; access: TenantAccess | null; visible: Action[]; manages: string[] }[] =
+  [
+    {
+      name: "super admin (tenant view)",
+      access: tenantAccess(me({ superAdmin: true }), tenant, []),
+      visible: ALL,
+      manages: ["prj_1", "prj_2", "prj_3"],
+    },
+    {
+      name: "tenant admin",
+      access: tenantAccess(me({ role: "tenant_admin" }), tenant, projects),
+      visible: ALL,
+      manages: ["prj_1", "prj_2", "prj_3"],
+    },
+    {
+      name: "project admin",
+      access: tenantAccess(me({ role: "member" }), tenant, projects),
+      visible: ["projects.view"],
+      manages: ["prj_1"],
+    },
+    {
+      name: "auditor",
+      access: tenantAccess(me({ role: "auditor" }), tenant, []),
+      visible: ["audit.view"],
+      manages: [],
+    },
+    {
+      name: "project member",
+      access: tenantAccess(me({ role: "member" }), tenant, [
+        { id: "prj_2", my_role: "project_member" },
+      ]),
+      visible: [],
+      manages: [],
+    },
+  ];
+
+describe("can", () => {
+  it.each(cases)("$name", ({ access, visible, manages }) => {
+    expect(access).not.toBeNull();
+    const a = access!;
+    expect(ALL.filter((action) => can(a, action))).toEqual(visible);
+    expect(
+      ["prj_1", "prj_2", "prj_3"].filter((id) => can(a, "project.manage", { projectId: id })),
+    ).toEqual(manages);
+    expect(hasAdminAccess(a)).toBe(visible.length > 0);
+  });
+
+  it("does not let a project admin manage a project without an id", () => {
+    const a = tenantAccess(me({ role: "member" }), tenant, projects)!;
+    expect(can(a, "project.manage")).toBe(false);
+  });
+});
+
+describe("tenantAccess", () => {
+  it("rejects non-members who are not super admins", () => {
+    expect(tenantAccess(me(), tenant, [])).toBeNull();
+  });
+
+  it("marks the tenant view only when the super admin is not a tenant admin there", () => {
+    expect(tenantAccess(me({ superAdmin: true }), tenant, [])!.viaPlatform).toBe(true);
+    expect(
+      tenantAccess(me({ superAdmin: true, role: "tenant_admin" }), tenant, [])!.viaPlatform,
+    ).toBe(false);
+    expect(tenantAccess(me({ superAdmin: true, role: "member" }), tenant, [])!.viaPlatform).toBe(
+      true,
+    );
+  });
+});
+
+describe("tenantHome", () => {
+  it.each([
+    ["tenant admin", tenantAccess(me({ role: "tenant_admin" }), tenant, []), "dashboard"],
+    ["project admin", tenantAccess(me({ role: "member" }), tenant, projects), "projects"],
+    ["auditor", tenantAccess(me({ role: "auditor" }), tenant, []), "audit"],
+    ["member", tenantAccess(me({ role: "member" }), tenant, []), null],
+  ] as const)("%s", (_, access, want) => {
+    expect(tenantHome(access!)).toBe(want);
+  });
+});
+
+describe("landing", () => {
+  it("sends super admins to the platform area", () => {
+    expect(landing(me({ superAdmin: true, role: "tenant_admin" }))).toEqual({ area: "platform" });
+  });
+
+  it("prefers the last active tenant, then the first active one", () => {
+    const m: Me = {
+      ...me(),
+      tenants: [
+        { id: "tnt_s", slug: "sus", name: "S", role: "tenant_admin", status: "suspended" },
+        { id: "tnt_b", slug: "beta", name: "B", role: "member", status: "active" },
+        { id: "tnt_c", slug: "gamma", name: "C", role: "tenant_admin", status: "active" },
+      ],
+    };
+    expect(landing(m)).toEqual({ area: "tenant", slug: "beta" });
+    expect(landing({ ...m, last_tenant_id: "tnt_c" })).toEqual({ area: "tenant", slug: "gamma" });
+    expect(landing({ ...m, last_tenant_id: "tnt_s" })).toEqual({ area: "tenant", slug: "beta" });
+    expect(landing(me())).toBeNull();
+  });
+});

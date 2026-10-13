@@ -1,0 +1,161 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "@tanstack/react-router";
+import { ShieldIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
+  SidebarRail,
+} from "~/components/ui/sidebar";
+import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
+import { publicBrandingQuery } from "~/features/auth/api";
+import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/features/shell/context";
+import { isNavActive, PLATFORM_NAV, TENANT_NAV } from "~/features/shell/nav";
+import { tenantProjectsQuery } from "~/features/tenants/api";
+
+/** 侧边栏：租户区按角色过滤导航（需求文档 §10.1）；平台区用独立的导航与醒目的标识。 */
+export function AppSidebar() {
+  const access = useCurrentAccess();
+  const platform = useIsPlatformArea();
+  return (
+    <Sidebar collapsible="icon">
+      <SidebarHeader>{platform ? <PlatformHeader /> : <TenantHeader />}</SidebarHeader>
+      <SidebarContent>
+        {platform ? <PlatformNav /> : access ? <TenantNav access={access} /> : null}
+      </SidebarContent>
+      <SidebarRail />
+    </Sidebar>
+  );
+}
+
+function Mark({ label }: { label: string }) {
+  return (
+    <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-semibold text-sidebar-primary-foreground">
+      {label.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+function TenantHeader() {
+  const tenant = useCurrentTenant();
+  const branding = useQuery(publicBrandingQuery());
+  const name =
+    tenant?.branding.display_name ||
+    tenant?.name ||
+    branding.data?.branding.display_name ||
+    "OpenGent";
+  return (
+    <div className="flex h-8 items-center gap-2 px-1 text-sm font-semibold">
+      <Mark label={name} />
+      <span className="truncate group-data-[collapsible=icon]:hidden">{name}</span>
+    </div>
+  );
+}
+
+function PlatformHeader() {
+  const { t } = useTranslation("shell");
+  return (
+    <div className="flex h-8 items-center gap-2 rounded-md bg-sidebar-primary px-1.5 text-sm font-semibold text-sidebar-primary-foreground">
+      <ShieldIcon className="size-4 shrink-0" />
+      <span className="truncate group-data-[collapsible=icon]:hidden">{t("platformBadge")}</span>
+    </div>
+  );
+}
+
+function TenantNav({ access }: { access: TenantAccess }) {
+  const { t } = useTranslation(["nav", "shell"]);
+  const { pathname } = useLocation();
+  const params = { tenantSlug: access.tenant.slug };
+  // 项目管理员只看到自己管理的项目（需求文档 §10.1），在"项目"下列出。
+  const showManaged = !isTenantAdmin(access) && access.managedProjectIds.length > 0;
+  const projects = useQuery({ ...tenantProjectsQuery(access.tenant.slug), enabled: showManaged });
+  const managed = (projects.data ?? []).filter((p) => access.managedProjectIds.includes(p.id));
+
+  return TENANT_NAV.map((group) => {
+    const items = group.items.filter((i) => !i.action || can(access, i.action));
+    if (items.length === 0) return null;
+    return (
+      <SidebarGroup key={group.key}>
+        <SidebarGroupLabel>{t(`nav:groups.${group.key}` as never)}</SidebarGroupLabel>
+        <SidebarGroupContent>
+          <SidebarMenu>
+            {items.map((item) => {
+              const label = t(`nav:items.${item.key}` as never);
+              return (
+                <SidebarMenuItem key={item.key}>
+                  <SidebarMenuButton
+                    tooltip={label}
+                    isActive={isNavActive(item.to, params, pathname)}
+                    render={<Link to={item.to} params={params} />}
+                  >
+                    <item.icon />
+                    <span>{label}</span>
+                  </SidebarMenuButton>
+                  {item.key === "projects" && showManaged && managed.length > 0 ? (
+                    <SidebarMenuSub aria-label={t("shell:sidebar.managedProjects")}>
+                      {managed.map((p) => (
+                        <SidebarMenuSubItem key={p.id}>
+                          <SidebarMenuSubButton
+                            isActive={pathname === `/t/${access.tenant.slug}/projects/${p.id}`}
+                            render={
+                              <Link
+                                to="/t/$tenantSlug/projects/$projectId"
+                                params={{ ...params, projectId: p.id }}
+                              />
+                            }
+                          >
+                            <span>{p.name}</span>
+                          </SidebarMenuSubButton>
+                        </SidebarMenuSubItem>
+                      ))}
+                    </SidebarMenuSub>
+                  ) : null}
+                </SidebarMenuItem>
+              );
+            })}
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+    );
+  });
+}
+
+function PlatformNav() {
+  const { t } = useTranslation("nav");
+  const { pathname } = useLocation();
+  return PLATFORM_NAV.map((group) => (
+    <SidebarGroup key={group.key}>
+      <SidebarGroupLabel>{t(`groups.${group.key}` as never)}</SidebarGroupLabel>
+      <SidebarGroupContent>
+        <SidebarMenu>
+          {group.items.map((item) => {
+            const label = t(`items.${item.key}` as never);
+            return (
+              <SidebarMenuItem key={item.key}>
+                <SidebarMenuButton
+                  tooltip={label}
+                  isActive={isNavActive(item.to, {}, pathname)}
+                  render={<Link to={item.to} />}
+                >
+                  <item.icon />
+                  <span>{label}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            );
+          })}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  ));
+}
