@@ -1,8 +1,8 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-12（M1b N2）
-> 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/
+> 最后核对：2026-10-13（M1b E1）
+> 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
 
@@ -17,13 +17,15 @@
 ```bash
 cp deploy/compose/.env.example deploy/compose/.env
 # 填写 OPENGENT_AUTH__SIGNING_KEY 与 OPENGENT_SECRETS__MASTER_KEY（openssl rand -base64 32），修改数据库密码
-make dev               # 构建镜像并启动；国内网络可在 .env 中设置 GOPROXY=https://goproxy.cn,direct
+make dev               # 构建镜像并启动；国内网络可在 .env 中设置 GOPROXY=https://goproxy.cn,direct 与 NPM_CONFIG_REGISTRY
 make admin-password    # 超级管理员 admin@opengent.local 的初始密码（文件 0600，在数据卷中）
 ```
 
 首次启动时控制面执行数据库迁移，生成平台内部 CA（`tunnel.ca_generate`，保存在 `platform` 数据卷中，Gateway 只读共用），并把超级管理员的初始密码写入数据卷中的 0600 文件。首次登录后必须修改密码，之后才能调用其他接口。
 
-M1a 没有 Admin Web，管理操作用平台 API 或 `ogctl`：
+打开 `http://localhost:8080/`（跳转到 Admin Web `/admin/`），用 `admin@opengent.local` 与初始密码登录并按提示改密。Admin Web 由 Gateway 镜像提供（构建时编译 `admin-web/`，镜像中不含 source map）。使用方法见 `guide-admin-platform.md` 与 `guide-admin-tenant.md`。
+
+也可以用平台 API 或 `ogctl` 管理：
 
 ```bash
 (cd server && go build -o ../bin/ogctl ./cmd/ogctl)
@@ -69,24 +71,28 @@ make runtime-image-push       # 输出 localhost:5000/opengent/runtime@sha256:�
 
 ```bash
 make e2e-m1a      # 独立的 Compose 项目 opengent-e2e 与临时 .env，结束后清理（E2E_KEEP=1 保留）
+make e2e-m1b      # 在 e2e-m1a 之上增加 M1b 检查（CI 运行这一项）
 ```
 
-脚本按 M1a 完成标准走完整流程并检查安全矩阵；Runtime 使用 `deploy/e2e/runtime-test.Dockerfile`（真实 og-init 与 runtime-agent，T3 为替身），不调用模型。
+`e2e-m1a` 按 M1a 完成标准走完整流程并检查安全矩阵，另检查成员密钥写入实例 tmpfs、Skill 与 MCP 下发、出站代理（白名单内外、直连 IP、元数据地址、宿主机端口）；Runtime 使用 `deploy/e2e/runtime-test.Dockerfile`（真实 og-init 与 runtime-agent，T3 为替身），不调用模型。
 
-休眠 / 唤醒耗时（G5）：`E2E_BENCH=20` 在验证之后测量每种触发方式（经 Gateway 访问唤醒、`:wake`）各 20 次，并输出 P50 / P95 与阶段拆分（排队、启动到就绪、Runtime 首个响应）。用真实 Runtime 镜像测量时加上 `E2E_RUNTIME_IMAGE=opengent/runtime:<版本>`（`make runtime-image` 构建）与 `E2E_BENCH_PATH=/`，此时跳过依赖替身的验证。其他选项：`E2E_HTTP_PORT`（8080 被占用时）、`E2E_OGCTL`（主机上没有 Go 时使用预先编译的 ogctl），见脚本头部。
+`e2e-m1b`（`E2E_M1B=1`）再检查：Gateway 提供的 Admin Web 与 CSP；项目管理员不能管理其他项目；其他项目的密钥不可见、不可绑定，成员密钥对管理员不可见；进入租户视图写审计；租户规则 60 秒内生效、删除后撤回，元数据地址的规则被拒绝；项目管理员的放行申请审批前不生效、批准后生效；伪造 SNI 与 Host 被拦截并记录；休眠、匿名访问不唤醒、并发访问只唤醒一次、`:wake`。最后用 Playwright 在同一环境中以租户管理员与超级管理员走查 Admin Web 的全部页面（`admin-web/e2e-live`，需要 Node.js 24、pnpm 与 `pnpm -C admin-web exec playwright install chromium`）。进行中的回合不被空闲休眠打断由集成测试覆盖（存活时间最短 10 分钟，端到端不等待）；Agent 插件安装由适配器的命令行测试覆盖（e2e 镜像没有 Agent 命令行）。
+
+休眠 / 唤醒耗时（G5）：`E2E_BENCH=20` 在验证之后测量每种触发方式（经 Gateway 访问唤醒、`:wake`）各 20 次，并输出 P50 / P95 与阶段拆分（排队、启动到就绪、Runtime 首个响应）。用真实 Runtime 镜像测量时加上 `E2E_RUNTIME_IMAGE=opengent/runtime:<版本>`（`make runtime-image` 构建）与 `E2E_BENCH_PATH=/`，此时跳过依赖替身的验证。其他选项：`E2E_HTTP_PORT`（8080 被占用时）、`E2E_REGISTRY_PORT`（5000 被占用时，例如 macOS 的 AirPlay 接收器）、`E2E_OGCTL`（主机上没有 Go 时使用预先编译的 ogctl），见脚本头部。
 
 ## 对外部署注意事项
 
 - 在 Gateway 前放置 TLS 终止，`OPENGENT_PUBLIC_SCHEME=https`，`OPENGENT_ENV_PORT=0`；实例域名使用与平台不同的可注册域名并配置泛域名 DNS 与证书（PRD §7.7），`http` 只用于本机。
 - `OPENGENT_SECRETS__MASTER_KEY` 丢失后已保存的模型供应商 Key 与 SSO Client Secret 无法解密；与 `platform` 卷（CA 私钥）一起备份。
 - 数据卷：`pgdata`（数据库）、`platform`（CA、初始密码文件）、`registry`、`node`。`make down` 保留数据卷；`docker compose -p opengent … down -v` 删除全部数据。
-- 实例的出站网络在 M1a 为普通 bridge 网络，生产环境须改为内部网络 + 出站代理后才能运行（PRD §8.6.7）。
+- 实例出站默认使用内部网络 + 出站代理（`OPENGENT_NODE_EGRESS=proxy`，`arch-egress.md`）；开放模式只用于本地开发，不能用于对外部署。
 
 ## 排障
 
 | 现象 | 处理 |
 | --- | --- |
 | `make dev` 构建失败，`proxy.golang.org` 不可达 | `.env` 中设置 `GOPROXY` |
+| `make dev` 构建 Gateway 时 npm 源不可达 | `.env` 中设置 `NPM_CONFIG_REGISTRY` |
 | Gateway 反复重启 | 首次启动时 CA 尚未生成，等待控制面就绪；`docker compose logs gateway` |
 | 实例 `failed`，`NO_CAPACITY` | 节点未 Ready、已封锁，或剩余 CPU / 内存不足；`GET /targets/{id}/nodes` |
 | 实例 `failed`，`NODE_OPERATION_FAILED` | `status_message` 中是节点的错误（常见：镜像拉取失败，检查 Runtime 版本的镜像地址是否为 `127.0.0.1:5000/…`） |

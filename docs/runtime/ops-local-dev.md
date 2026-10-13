@@ -1,7 +1,7 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b S2、W1）
+> 最后核对：2026-10-13（M1b E1）
 > 关联代码：Makefile、server/go.mod、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链
@@ -24,6 +24,7 @@
 | `make dev` / `make down` | 单机 Compose 部署，见 `ops-deploy-compose.md` |
 | `make deps` | 只启动 PostgreSQL 与 Mailpit，供 `go run` 控制面使用 |
 | `make e2e-m1a` | M1a 端到端流程 |
+| `make e2e-m1b` | M1b 端到端流程（含 M1a 流程与对真实环境的 Admin Web 走查），CI 运行这一项 |
 | `make runtime-image` | 构建真实 Runtime 镜像（T3、Codex、Claude Code、og-init、runtime-agent） |
 
 ## Admin Web

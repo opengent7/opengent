@@ -1,7 +1,7 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b W2）
+> 最后核对：2026-10-13（M1b E1）
 > 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
@@ -92,3 +92,18 @@ M1a 的负向验收。每一项都有自动化测试，任何一项失败都视�
 | 所有写操作有审计；`audit_logs` 不能被应用角色修改或删除 | — | 集成测试的审计日志检查；`store` 集成测试 |
 | 日志、错误、审计参数中不出现凭据 | — | `auth_integration_test.go`、`model_provider_integration_test.go`、`secret_integration_test.go`、`runtime_container_integration_test.go` |
 | 生产模式缺少签名密钥或初始密码交付方式 | 拒绝启动 | `internal/config` 与 `internal/app` 测试 |
+
+M1b 新增的负向验收（计划 `plan-m1b-governance.md` 第一节）：
+
+| 场景 | 期望 | 验证 |
+| --- | --- | --- |
+| 实例直连外网 IP、访问白名单外域名、伪造 SNI / Host | 失败，并出现在拦截记录中 | `server/internal/egress` 测试；`make e2e-m1b` |
+| 访问或放行云元数据地址 | 任何规则下都失败；规则与申请不受理 | `domain` 出站规则测试、`egress_integration_test.go`；`make e2e-m1b` |
+| 访问私有地址段 | 默认失败，只有租户管理员的显式规则可以放行 | `server/internal/egress` 测试、`egress_integration_test.go` |
+| 项目管理员添加租户白名单之外的放行规则 | `EGRESS_APPROVAL_REQUIRED`；申请审批前不生效 | `egress_integration_test.go`；`make e2e-m1b` |
+| 其他项目的项目级密钥、项目自用 Skill / MCP；项目停用的租户公用条目 | 不可见、不可绑定、不下发 | `secret_integration_test.go`、`capability_integration_test.go`；`make e2e-m1b`（密钥） |
+| 成员级密钥被其他成员或管理员读取 | 不可见；任何接口都不返回明文 | `secret_integration_test.go`；`make e2e-m1b` |
+| 项目管理员管理其他项目、使用租户级模块 | 404 / 403，界面隐藏 | `authz` 单元测试、`project_member_integration_test.go`；`admin-web` 菜单测试；`make e2e-m1b` |
+| 超级管理员进入租户视图后的操作 | 写审计（`enterTenantView`）；仍不能进入实例 | `platform_integration_test.go`；`make e2e-m1b` |
+| 未鉴权或非所有者访问休眠实例 | 401 / 404，不触发唤醒；所有者并发访问只唤醒一次 | `wake_integration_test.go`；`make e2e-m1b` |
+| 进行中的 Agent 回合 | 不会被空闲休眠打断 | `idle_integration_test.go` |
