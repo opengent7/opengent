@@ -3,9 +3,12 @@ import { z } from "zod";
 
 import { can } from "~/features/access/permissions";
 import { PROJECT_TABS, ProjectDetailPage } from "~/features/projects/components/ProjectDetailPage";
+import { instanceSearch } from "~/features/instances/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")({
-  validateSearch: z.object({ tab: z.enum(PROJECT_TABS).catch("overview").default("overview") }),
+  validateSearch: instanceSearch.extend({
+    tab: z.enum(PROJECT_TABS).catch("overview").default("overview"),
+  }),
   // 默认值不写进 URL。
   search: { middlewares: [stripSearchParams({ tab: "overview" as const })] },
   beforeLoad: ({ context, params }) => {
@@ -18,6 +21,13 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")(
 
 function ProjectRoute() {
   const { tenantSlug, projectId } = Route.useParams();
-  const { tab } = Route.useSearch();
-  return <ProjectDetailPage tenant={tenantSlug} projectId={projectId} tab={tab} />;
+  const { tab, ...instanceFilters } = Route.useSearch();
+  return (
+    <ProjectDetailPage
+      tenant={tenantSlug}
+      projectId={projectId}
+      tab={tab}
+      instanceFilters={instanceFilters}
+    />
+  );
 }

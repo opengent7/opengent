@@ -1,0 +1,138 @@
+{
+  "actions": {
+    "start": {
+      "label": "启动",
+      "running": "正在启动 {name}…",
+      "done": "{name} 已启动",
+      "failed": "{name} 启动失败"
+    },
+    "stop": {
+      "label": "停止",
+      "running": "正在停止 {name}…",
+      "done": "{name} 已停止",
+      "failed": "{name} 停止失败",
+      "title": "停止实例？",
+      "description": "{name} 停止后不会自动唤醒，所有者需要手动启动。"
+    },
+    "hibernate": {
+      "label": "休眠",
+      "running": "正在休眠 {name}…",
+      "done": "{name} 已休眠",
+      "failed": "{name} 休眠失败"
+    },
+    "wake": {
+      "label": "唤醒",
+      "running": "正在唤醒 {name}…",
+      "done": "{name} 已唤醒",
+      "failed": "{name} 唤醒失败"
+    },
+    "restart": {
+      "label": "重启",
+      "running": "正在重启 {name}…",
+      "done": "{name} 已重启",
+      "failed": "{name} 重启失败",
+      "title": "重启实例？",
+      "description": "{name} 会先停止再启动，进行中的会话会中断。"
+    },
+    "retry": {
+      "label": "重试",
+      "running": "正在重试 {name}…",
+      "done": "{name} 已重新启动",
+      "failed": "{name} 重试失败"
+    },
+    "keepAwake": {
+      "label": "保持唤醒",
+      "running": "正在唤醒 {name}…",
+      "done": "已更新 {name} 的保持唤醒",
+      "failed": "{name} 保持唤醒失败",
+      "title": "保持唤醒",
+      "description": "在选定时间内 {name} 不会因空闲而休眠；已休眠的实例会被唤醒。",
+      "hours": "{count} 小时",
+      "cancel": "取消保持唤醒"
+    },
+    "delete": {
+      "label": "删除",
+      "running": "正在删除 {name}…",
+      "done": "{name} 已进入待删除",
+      "failed": "{name} 删除失败",
+      "title": "删除实例？",
+      "description": "{name} 会立即释放计算资源，并在 24 小时宽限期后清除数据；宽限期内可以撤销。"
+    },
+    "forceDelete": {
+      "label": "立即删除",
+      "running": "正在删除 {name}…",
+      "done": "{name} 已删除",
+      "failed": "{name} 删除失败",
+      "title": "立即删除实例？",
+      "description": "跳过宽限期，立即清除 {name} 的全部数据，不可撤销。"
+    },
+    "undelete": {
+      "label": "撤销删除",
+      "running": "正在恢复 {name}…",
+      "done": "{name} 已恢复",
+      "failed": "{name} 恢复失败"
+    },
+    "pin": {
+      "label": "钉住",
+      "running": "…",
+      "done": "{name} 已钉住",
+      "failed": "钉住失败"
+    },
+    "unpin": {
+      "label": "取消钉住",
+      "running": "…",
+      "done": "{name} 已取消钉住",
+      "failed": "取消钉住失败"
+    }
+  },
+  "actionsFor": "{name} 的操作",
+  "noActions": "当前状态没有可执行的操作",
+  "lifecycle": "生命周期操作",
+  "fields": {
+    "name": "名称",
+    "project": "项目",
+    "owner": "所有者",
+    "state": "状态",
+    "target": "机器",
+    "node": "节点",
+    "class": "规格",
+    "resources": "资源",
+    "runtime": "Runtime 版本",
+    "lastActive": "最后活跃",
+    "deleteAfter": "预计清除",
+    "created": "创建时间",
+    "keepAwakeUntil": "保持唤醒至",
+    "desired": "期望状态"
+  },
+  "desired": {
+    "running": "运行",
+    "stopped": "停止"
+  },
+  "pinned": "已钉住",
+  "status": "状态说明",
+  "sections": {
+    "ownership": "归属与活动",
+    "placement": "规格与位置"
+  },
+  "deletePending": {
+    "title": "待删除",
+    "description": "数据将在 {when} 清除，之前可以撤销删除。"
+  },
+  "search": "搜索实例名称",
+  "select": "选择 {name}",
+  "selectAll": "选择本页全部",
+  "selected": "已选 {count} 个",
+  "filters": {
+    "allProjects": "全部项目",
+    "allStates": "全部状态",
+    "states": "{count} 个状态",
+    "allOwners": "全部所有者",
+    "allTargets": "全部机器",
+    "clear": "清除筛选"
+  },
+  "empty": {
+    "title": "还没有实例",
+    "description": "成员在客户端中创建实例后会出现在这里。",
+    "filtered": "没有符合筛选条件的实例"
+  }
+}

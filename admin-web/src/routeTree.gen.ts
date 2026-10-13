@@ -39,8 +39,12 @@ import { Route as AppTTenantSlugConfigInstanceClassesRouteImport } from './route
 import { Route as AppTTenantSlugConfigLifecycleRouteImport } from './routes/_app/t/$tenantSlug/config/lifecycle'
 import { Route as AppTTenantSlugConfigModelProvidersRouteImport } from './routes/_app/t/$tenantSlug/config/model-providers'
 import { Route as AppTTenantSlugConfigQuotasRouteImport } from './routes/_app/t/$tenantSlug/config/quotas'
+import { Route as AppTTenantSlugInstancesIndexRouteImport } from './routes/_app/t/$tenantSlug/instances/index'
+import { Route as AppTTenantSlugInstancesInstanceIdRouteImport } from './routes/_app/t/$tenantSlug/instances/$instanceId'
 import { Route as AppTTenantSlugProjectsIndexRouteImport } from './routes/_app/t/$tenantSlug/projects/index'
 import { Route as AppTTenantSlugProjectsProjectIdRouteImport } from './routes/_app/t/$tenantSlug/projects/$projectId'
+import { Route as AppTTenantSlugTargetsIndexRouteImport } from './routes/_app/t/$tenantSlug/targets/index'
+import { Route as AppTTenantSlugTargetsTargetIdRouteImport } from './routes/_app/t/$tenantSlug/targets/$targetId'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -197,6 +201,18 @@ const AppTTenantSlugConfigQuotasRoute =
     path: '/config/quotas',
     getParentRoute: () => AppTTenantSlugRoute,
   } as any)
+const AppTTenantSlugInstancesIndexRoute =
+  AppTTenantSlugInstancesIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppTTenantSlugInstancesRoute,
+  } as any)
+const AppTTenantSlugInstancesInstanceIdRoute =
+  AppTTenantSlugInstancesInstanceIdRouteImport.update({
+    id: '/$instanceId',
+    path: '/$instanceId',
+    getParentRoute: () => AppTTenantSlugInstancesRoute,
+  } as any)
 const AppTTenantSlugProjectsIndexRoute =
   AppTTenantSlugProjectsIndexRouteImport.update({
     id: '/projects/',
@@ -208,6 +224,18 @@ const AppTTenantSlugProjectsProjectIdRoute =
     id: '/projects/$projectId',
     path: '/projects/$projectId',
     getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
+const AppTTenantSlugTargetsIndexRoute =
+  AppTTenantSlugTargetsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppTTenantSlugTargetsRoute,
+  } as any)
+const AppTTenantSlugTargetsTargetIdRoute =
+  AppTTenantSlugTargetsTargetIdRouteImport.update({
+    id: '/$targetId',
+    path: '/$targetId',
+    getParentRoute: () => AppTTenantSlugTargetsRoute,
   } as any)
 
 export interface FileRoutesByFullPath {
@@ -229,10 +257,10 @@ export interface FileRoutesByFullPath {
   '/t/$tenantSlug/agents': typeof AppTTenantSlugAgentsRoute
   '/t/$tenantSlug/audit': typeof AppTTenantSlugAuditRoute
   '/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
-  '/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesRoute
+  '/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesRouteWithChildren
   '/t/$tenantSlug/nodes': typeof AppTTenantSlugNodesRoute
   '/t/$tenantSlug/settings': typeof AppTTenantSlugSettingsRoute
-  '/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRoute
+  '/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRouteWithChildren
   '/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
   '/t/$tenantSlug/': typeof AppTTenantSlugIndexRoute
   '/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
@@ -240,8 +268,12 @@ export interface FileRoutesByFullPath {
   '/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
   '/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
   '/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
+  '/t/$tenantSlug/instances/$instanceId': typeof AppTTenantSlugInstancesInstanceIdRoute
   '/t/$tenantSlug/projects/$projectId': typeof AppTTenantSlugProjectsProjectIdRoute
+  '/t/$tenantSlug/targets/$targetId': typeof AppTTenantSlugTargetsTargetIdRoute
+  '/t/$tenantSlug/instances/': typeof AppTTenantSlugInstancesIndexRoute
   '/t/$tenantSlug/projects/': typeof AppTTenantSlugProjectsIndexRoute
+  '/t/$tenantSlug/targets/': typeof AppTTenantSlugTargetsIndexRoute
 }
 export interface FileRoutesByTo {
   '/change-password': typeof ChangePasswordRoute
@@ -260,10 +292,8 @@ export interface FileRoutesByTo {
   '/t/$tenantSlug/agents': typeof AppTTenantSlugAgentsRoute
   '/t/$tenantSlug/audit': typeof AppTTenantSlugAuditRoute
   '/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
-  '/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesRoute
   '/t/$tenantSlug/nodes': typeof AppTTenantSlugNodesRoute
   '/t/$tenantSlug/settings': typeof AppTTenantSlugSettingsRoute
-  '/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRoute
   '/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
   '/t/$tenantSlug': typeof AppTTenantSlugIndexRoute
   '/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
@@ -271,8 +301,12 @@ export interface FileRoutesByTo {
   '/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
   '/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
   '/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
+  '/t/$tenantSlug/instances/$instanceId': typeof AppTTenantSlugInstancesInstanceIdRoute
   '/t/$tenantSlug/projects/$projectId': typeof AppTTenantSlugProjectsProjectIdRoute
+  '/t/$tenantSlug/targets/$targetId': typeof AppTTenantSlugTargetsTargetIdRoute
+  '/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesIndexRoute
   '/t/$tenantSlug/projects': typeof AppTTenantSlugProjectsIndexRoute
+  '/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -295,10 +329,10 @@ export interface FileRoutesById {
   '/_app/t/$tenantSlug/agents': typeof AppTTenantSlugAgentsRoute
   '/_app/t/$tenantSlug/audit': typeof AppTTenantSlugAuditRoute
   '/_app/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
-  '/_app/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesRoute
+  '/_app/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesRouteWithChildren
   '/_app/t/$tenantSlug/nodes': typeof AppTTenantSlugNodesRoute
   '/_app/t/$tenantSlug/settings': typeof AppTTenantSlugSettingsRoute
-  '/_app/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRoute
+  '/_app/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRouteWithChildren
   '/_app/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
   '/_app/t/$tenantSlug/': typeof AppTTenantSlugIndexRoute
   '/_app/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
@@ -306,8 +340,12 @@ export interface FileRoutesById {
   '/_app/t/$tenantSlug/config/lifecycle': typeof AppTTenantSlugConfigLifecycleRoute
   '/_app/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
   '/_app/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
+  '/_app/t/$tenantSlug/instances/$instanceId': typeof AppTTenantSlugInstancesInstanceIdRoute
   '/_app/t/$tenantSlug/projects/$projectId': typeof AppTTenantSlugProjectsProjectIdRoute
+  '/_app/t/$tenantSlug/targets/$targetId': typeof AppTTenantSlugTargetsTargetIdRoute
+  '/_app/t/$tenantSlug/instances/': typeof AppTTenantSlugInstancesIndexRoute
   '/_app/t/$tenantSlug/projects/': typeof AppTTenantSlugProjectsIndexRoute
+  '/_app/t/$tenantSlug/targets/': typeof AppTTenantSlugTargetsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -341,8 +379,12 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/config/lifecycle'
     | '/t/$tenantSlug/config/model-providers'
     | '/t/$tenantSlug/config/quotas'
+    | '/t/$tenantSlug/instances/$instanceId'
     | '/t/$tenantSlug/projects/$projectId'
+    | '/t/$tenantSlug/targets/$targetId'
+    | '/t/$tenantSlug/instances/'
     | '/t/$tenantSlug/projects/'
+    | '/t/$tenantSlug/targets/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/change-password'
@@ -361,10 +403,8 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/agents'
     | '/t/$tenantSlug/audit'
     | '/t/$tenantSlug/capabilities'
-    | '/t/$tenantSlug/instances'
     | '/t/$tenantSlug/nodes'
     | '/t/$tenantSlug/settings'
-    | '/t/$tenantSlug/targets'
     | '/t/$tenantSlug/users'
     | '/t/$tenantSlug'
     | '/t/$tenantSlug/config/egress'
@@ -372,8 +412,12 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/config/lifecycle'
     | '/t/$tenantSlug/config/model-providers'
     | '/t/$tenantSlug/config/quotas'
+    | '/t/$tenantSlug/instances/$instanceId'
     | '/t/$tenantSlug/projects/$projectId'
+    | '/t/$tenantSlug/targets/$targetId'
+    | '/t/$tenantSlug/instances'
     | '/t/$tenantSlug/projects'
+    | '/t/$tenantSlug/targets'
   id:
     | '__root__'
     | '/_app'
@@ -406,8 +450,12 @@ export interface FileRouteTypes {
     | '/_app/t/$tenantSlug/config/lifecycle'
     | '/_app/t/$tenantSlug/config/model-providers'
     | '/_app/t/$tenantSlug/config/quotas'
+    | '/_app/t/$tenantSlug/instances/$instanceId'
     | '/_app/t/$tenantSlug/projects/$projectId'
+    | '/_app/t/$tenantSlug/targets/$targetId'
+    | '/_app/t/$tenantSlug/instances/'
     | '/_app/t/$tenantSlug/projects/'
+    | '/_app/t/$tenantSlug/targets/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -629,6 +677,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTTenantSlugConfigQuotasRouteImport
       parentRoute: typeof AppTTenantSlugRoute
     }
+    '/_app/t/$tenantSlug/instances/': {
+      id: '/_app/t/$tenantSlug/instances/'
+      path: '/'
+      fullPath: '/t/$tenantSlug/instances/'
+      preLoaderRoute: typeof AppTTenantSlugInstancesIndexRouteImport
+      parentRoute: typeof AppTTenantSlugInstancesRoute
+    }
+    '/_app/t/$tenantSlug/instances/$instanceId': {
+      id: '/_app/t/$tenantSlug/instances/$instanceId'
+      path: '/$instanceId'
+      fullPath: '/t/$tenantSlug/instances/$instanceId'
+      preLoaderRoute: typeof AppTTenantSlugInstancesInstanceIdRouteImport
+      parentRoute: typeof AppTTenantSlugInstancesRoute
+    }
     '/_app/t/$tenantSlug/projects/': {
       id: '/_app/t/$tenantSlug/projects/'
       path: '/projects'
@@ -642,6 +704,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/t/$tenantSlug/projects/$projectId'
       preLoaderRoute: typeof AppTTenantSlugProjectsProjectIdRouteImport
       parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/targets/': {
+      id: '/_app/t/$tenantSlug/targets/'
+      path: '/'
+      fullPath: '/t/$tenantSlug/targets/'
+      preLoaderRoute: typeof AppTTenantSlugTargetsIndexRouteImport
+      parentRoute: typeof AppTTenantSlugTargetsRoute
+    }
+    '/_app/t/$tenantSlug/targets/$targetId': {
+      id: '/_app/t/$tenantSlug/targets/$targetId'
+      path: '/$targetId'
+      fullPath: '/t/$tenantSlug/targets/$targetId'
+      preLoaderRoute: typeof AppTTenantSlugTargetsTargetIdRouteImport
+      parentRoute: typeof AppTTenantSlugTargetsRoute
     }
   }
 }
@@ -674,14 +750,46 @@ const AppPlatformRouteWithChildren = AppPlatformRoute._addFileChildren(
   AppPlatformRouteChildren,
 )
 
+interface AppTTenantSlugInstancesRouteChildren {
+  AppTTenantSlugInstancesInstanceIdRoute: typeof AppTTenantSlugInstancesInstanceIdRoute
+  AppTTenantSlugInstancesIndexRoute: typeof AppTTenantSlugInstancesIndexRoute
+}
+
+const AppTTenantSlugInstancesRouteChildren: AppTTenantSlugInstancesRouteChildren =
+  {
+    AppTTenantSlugInstancesInstanceIdRoute:
+      AppTTenantSlugInstancesInstanceIdRoute,
+    AppTTenantSlugInstancesIndexRoute: AppTTenantSlugInstancesIndexRoute,
+  }
+
+const AppTTenantSlugInstancesRouteWithChildren =
+  AppTTenantSlugInstancesRoute._addFileChildren(
+    AppTTenantSlugInstancesRouteChildren,
+  )
+
+interface AppTTenantSlugTargetsRouteChildren {
+  AppTTenantSlugTargetsTargetIdRoute: typeof AppTTenantSlugTargetsTargetIdRoute
+  AppTTenantSlugTargetsIndexRoute: typeof AppTTenantSlugTargetsIndexRoute
+}
+
+const AppTTenantSlugTargetsRouteChildren: AppTTenantSlugTargetsRouteChildren = {
+  AppTTenantSlugTargetsTargetIdRoute: AppTTenantSlugTargetsTargetIdRoute,
+  AppTTenantSlugTargetsIndexRoute: AppTTenantSlugTargetsIndexRoute,
+}
+
+const AppTTenantSlugTargetsRouteWithChildren =
+  AppTTenantSlugTargetsRoute._addFileChildren(
+    AppTTenantSlugTargetsRouteChildren,
+  )
+
 interface AppTTenantSlugRouteChildren {
   AppTTenantSlugAgentsRoute: typeof AppTTenantSlugAgentsRoute
   AppTTenantSlugAuditRoute: typeof AppTTenantSlugAuditRoute
   AppTTenantSlugCapabilitiesRoute: typeof AppTTenantSlugCapabilitiesRoute
-  AppTTenantSlugInstancesRoute: typeof AppTTenantSlugInstancesRoute
+  AppTTenantSlugInstancesRoute: typeof AppTTenantSlugInstancesRouteWithChildren
   AppTTenantSlugNodesRoute: typeof AppTTenantSlugNodesRoute
   AppTTenantSlugSettingsRoute: typeof AppTTenantSlugSettingsRoute
-  AppTTenantSlugTargetsRoute: typeof AppTTenantSlugTargetsRoute
+  AppTTenantSlugTargetsRoute: typeof AppTTenantSlugTargetsRouteWithChildren
   AppTTenantSlugUsersRoute: typeof AppTTenantSlugUsersRoute
   AppTTenantSlugIndexRoute: typeof AppTTenantSlugIndexRoute
   AppTTenantSlugConfigEgressRoute: typeof AppTTenantSlugConfigEgressRoute
@@ -697,10 +805,10 @@ const AppTTenantSlugRouteChildren: AppTTenantSlugRouteChildren = {
   AppTTenantSlugAgentsRoute: AppTTenantSlugAgentsRoute,
   AppTTenantSlugAuditRoute: AppTTenantSlugAuditRoute,
   AppTTenantSlugCapabilitiesRoute: AppTTenantSlugCapabilitiesRoute,
-  AppTTenantSlugInstancesRoute: AppTTenantSlugInstancesRoute,
+  AppTTenantSlugInstancesRoute: AppTTenantSlugInstancesRouteWithChildren,
   AppTTenantSlugNodesRoute: AppTTenantSlugNodesRoute,
   AppTTenantSlugSettingsRoute: AppTTenantSlugSettingsRoute,
-  AppTTenantSlugTargetsRoute: AppTTenantSlugTargetsRoute,
+  AppTTenantSlugTargetsRoute: AppTTenantSlugTargetsRouteWithChildren,
   AppTTenantSlugUsersRoute: AppTTenantSlugUsersRoute,
   AppTTenantSlugIndexRoute: AppTTenantSlugIndexRoute,
   AppTTenantSlugConfigEgressRoute: AppTTenantSlugConfigEgressRoute,

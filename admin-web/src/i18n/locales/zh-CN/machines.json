@@ -1,0 +1,127 @@
+{
+  "connect": "接入机器",
+  "addNode": "添加节点",
+  "comingSoon": "即将支持",
+  "nodesReady": "{ready} / {total} 就绪",
+  "saved": "机器已更新",
+  "deleted": "机器已删除",
+  "fields": {
+    "name": "名称",
+    "type": "类型",
+    "status": "状态",
+    "nodes": "节点",
+    "visibility": "可见范围",
+    "minSandbox": "最低沙箱等级",
+    "labels": "标签",
+    "created": "创建时间"
+  },
+  "types": {
+    "docker": "Docker 主机",
+    "kubernetes": "Kubernetes / K3s",
+    "ssh": "SSH 主机"
+  },
+  "typeHelp": {
+    "docker": "在 Linux 主机上安装 Node Agent，实例以容器运行。",
+    "kubernetes": "通过 Operator 或 API 直连接入集群。",
+    "ssh": "在主机上以 systemd 服务运行实例。"
+  },
+  "labelsHelp": "用逗号分隔的 key=value，例如 env=prod, zone=sh-a。",
+  "settingsDescription": "最低沙箱等级：{level}。",
+  "validation": {
+    "name": "请输入名称",
+    "labels": "格式不正确：{items}"
+  },
+  "tabs": {
+    "nodes": "节点",
+    "access": "可见范围",
+    "settings": "设置"
+  },
+  "visibility": {
+    "label": "可见范围",
+    "description": "决定哪些项目可以在这台机器上创建实例。收回后已有实例继续运行，但不能再新建。",
+    "tenant": "租户共享",
+    "projects": "指定项目",
+    "tenantHelp": "本租户的全部项目都可以使用。",
+    "projectsHelp": "只有所选项目可以使用。",
+    "noProjects": "还没有项目。",
+    "saved": "可见范围已保存"
+  },
+  "wizard": {
+    "title": "接入机器",
+    "addNode": "为 {name} 添加节点",
+    "progress": "接入步骤",
+    "create": "创建并生成安装命令",
+    "command": "安装命令",
+    "tokenExpires": "在主机上以 root 执行。令牌只能使用一次，{when} 过期。",
+    "registration": "注册进度",
+    "waitConnected": "等待节点连接平台",
+    "waitReady": "节点上报并就绪",
+    "issue": "生成安装命令",
+    "issueHelp": "生成一次性令牌与安装命令，在新主机上执行即可加入这台机器。",
+    "finish": "查看机器",
+    "later": "稍后完成",
+    "steps": {
+      "type": {
+        "title": "类型",
+        "description": "选择要接入的机器类型。"
+      },
+      "basics": {
+        "title": "基本信息",
+        "description": "为机器命名并设置标签。"
+      },
+      "visibility": {
+        "title": "可见范围",
+        "description": "选择哪些项目可以使用这台机器。"
+      },
+      "install": {
+        "title": "安装",
+        "description": "在主机上执行安装命令，节点注册后即可使用。"
+      }
+    }
+  },
+  "node": {
+    "hostname": "节点",
+    "target": "机器",
+    "resources": "已分配 / 容量",
+    "instances": "运行实例",
+    "platform": "系统",
+    "sandbox": "沙箱运行时",
+    "agent": "Node Agent 版本",
+    "heartbeat": "最后心跳",
+    "actionsFor": "{name} 的操作"
+  },
+  "formFactor": {
+    "bare-metal": "裸金属",
+    "kvm-vm": "KVM 虚拟机",
+    "container-vps": "容器型 VPS"
+  },
+  "nodeActions": {
+    "cordon": "封锁",
+    "uncordon": "解除封锁",
+    "drain": "排空",
+    "remove": "移除",
+    "cordonDone": "{name} 已封锁",
+    "uncordonDone": "{name} 已解除封锁",
+    "drainDone": "{name} 正在排空",
+    "removeDone": "{name} 已移除",
+    "removeTitle": "移除节点？",
+    "removeDescription": "{name} 的证书将失效，不能再连上平台。节点上的实例需要先处理。"
+  },
+  "delete": {
+    "title": "删除机器",
+    "description": "删除后不能恢复。",
+    "hasNodes": "机器上还有节点，先移除全部节点才能删除。",
+    "action": "删除机器",
+    "confirmTitle": "删除机器？",
+    "confirmDescription": "将永久删除 {name}。"
+  },
+  "empty": {
+    "title": "还没有接入机器",
+    "description": "接入 Docker 主机后，成员就可以在上面创建实例。"
+  },
+  "emptyNodes": {
+    "title": "还没有节点",
+    "description": "点击“添加节点”生成安装命令，在主机上执行。",
+    "allDescription": "在机器详情中添加节点。"
+  }
+}

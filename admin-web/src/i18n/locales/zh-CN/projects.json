@@ -16,7 +16,9 @@
   "actionsFor": "{name} 的操作",
   "tabs": {
     "overview": "概要",
-    "members": "成员"
+    "members": "成员",
+    "machines": "可用机器",
+    "instances": "实例"
   },
   "create": {
     "open": "创建项目",
@@ -75,5 +77,14 @@
     "description": "租户管理员把你设为项目管理员后，项目会出现在这里。",
     "adminDescription": "创建项目后添加成员，成员即可在项目中使用实例。",
     "filtered": "没有符合筛选条件的项目"
+  },
+  "machines": {
+    "assign": "调整指定机器",
+    "assignDescription": "租户共享的机器对全部项目可用；这里调整“指定项目”的机器是否包含本项目。",
+    "noAssignable": "没有设为“指定项目”的机器。",
+    "onlyProject": "仅指定给本项目，需在机器详情中修改",
+    "saved": "已更新可用机器",
+    "empty": "本项目没有可用的机器",
+    "emptyDescription": "租户管理员接入机器并设为租户共享或指定给本项目后才能创建实例。"
   }
 }

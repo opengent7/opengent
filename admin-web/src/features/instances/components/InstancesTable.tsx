@@ -1,0 +1,391 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
+import { ChevronDownIcon, LayersIcon, PinIcon, SearchIcon, XIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { DataTable } from "~/components/DataTable";
+import { StatusBadge } from "~/components/StatusBadge";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { canRun, type InstanceAction } from "~/features/instances/actions";
+import { type InstanceFilters, instancesQuery } from "~/features/instances/api";
+import { InstanceActionsMenu } from "~/features/instances/components/InstanceActionsMenu";
+import { formatResources } from "~/features/instances/format";
+import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
+import { targetsQuery } from "~/features/machines/api";
+import { allTenantMembersQuery } from "~/features/projects/api";
+import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useCursorPage } from "~/hooks/useCursorPage";
+import { formatRelative } from "~/lib/format";
+import { STATUS_STYLES } from "~/lib/status";
+
+type Instance = components["schemas"]["Instance"];
+const STATES = Object.keys(STATUS_STYLES.instance).filter((s) => s !== "purged");
+const BULK: InstanceAction[] = ["hibernate", "stop", "delete"];
+const ALL = "__all__";
+
+type InstancesTableProps = {
+  tenant: string;
+  filters: InstanceFilters;
+  onFiltersChange: (f: InstanceFilters) => void;
+  /** 固定在某个项目内（项目详情的实例标签页），不显示项目筛选与项目列。 */
+  fixedProject?: string;
+};
+
+/**
+ * 实例列表（需求文档 §10.2.3）：按项目、状态、所有者、机器筛选与名称搜索（服务端），批量休眠 / 停止 / 删除。
+ * 筛选状态由页面同步到 URL。
+ */
+export function InstancesTable({
+  tenant,
+  filters,
+  onFiltersChange,
+  fixedProject,
+}: InstancesTableProps) {
+  const { t } = useTranslation(["instances", "common", "status"]);
+  const f = fixedProject ? { ...filters, project: fixedProject } : filters;
+  const query = useQuery(instancesQuery(tenant, f));
+  const projects = useQuery(tenantProjectsQuery(tenant));
+  const members = useQuery(allTenantMembersQuery(tenant));
+  const targets = useQuery(targetsQuery(tenant));
+  const ui = useInstanceActionUI(tenant);
+  const [selection, setSelection] = useState<RowSelectionState>({});
+  const set = (patch: Partial<InstanceFilters>) => {
+    setSelection({});
+    onFiltersChange({ ...filters, ...patch, cursor: undefined });
+  };
+  const pagination = useCursorPage(
+    filters.cursor,
+    (cursor) => onFiltersChange({ ...filters, cursor }),
+    query.data?.next_page_token,
+  );
+
+  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const member = (id: string) => members.data?.find((m) => m.user_id === id);
+  const targetName = (id?: string) =>
+    id ? (targets.data?.items.find((x) => x.id === id)?.name ?? id) : "—";
+
+  const columns: ColumnDef<Instance>[] = [
+    {
+      id: "select",
+      meta: { className: "w-8" },
+      header: () => {
+        const items = query.data?.items ?? [];
+        const all = items.length > 0 && items.every((i) => selection[i.id]);
+        return (
+          <Checkbox
+            aria-label={t("instances:selectAll")}
+            checked={all}
+            onCheckedChange={(v) =>
+              setSelection(v ? Object.fromEntries(items.map((i) => [i.id, true])) : {})
+            }
+          />
+        );
+      },
+      cell: ({ row }) => (
+        <Checkbox
+          aria-label={t("instances:select", { name: row.original.name })}
+          checked={Boolean(selection[row.original.id])}
+          onCheckedChange={(v) => setSelection((s) => ({ ...s, [row.original.id]: Boolean(v) }))}
+        />
+      ),
+    },
+    {
+      id: "name",
+      header: t("instances:fields.name"),
+      cell: ({ row }) => (
+        <Link
+          to="/t/$tenantSlug/instances/$instanceId"
+          params={{ tenantSlug: tenant, instanceId: row.original.id }}
+          className="flex items-center gap-1.5 font-medium hover:underline"
+        >
+          {row.original.name}
+          {row.original.pinned ? (
+            <PinIcon className="size-3 text-muted-foreground" aria-label={t("instances:pinned")} />
+          ) : null}
+        </Link>
+      ),
+    },
+    ...(fixedProject
+      ? []
+      : [
+          {
+            id: "project",
+            header: t("instances:fields.project"),
+            meta: { label: t("instances:fields.project") },
+            cell: ({ row }) => projectName(row.original.project_id),
+          } satisfies ColumnDef<Instance>,
+        ]),
+    {
+      id: "owner",
+      header: t("instances:fields.owner"),
+      meta: { label: t("instances:fields.owner") },
+      cell: ({ row }) => {
+        const m = member(row.original.owner_id);
+        return <span title={m?.email}>{m ? m.name || m.email : row.original.owner_id}</span>;
+      },
+    },
+    {
+      id: "state",
+      header: t("instances:fields.state"),
+      meta: { label: t("instances:fields.state") },
+      cell: ({ row }) => <StatusBadge kind="instance" status={row.original.state} />,
+    },
+    {
+      id: "target",
+      header: t("instances:fields.target"),
+      meta: { label: t("instances:fields.target") },
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">{targetName(row.original.target_id)}</span>
+      ),
+    },
+    {
+      id: "class",
+      header: t("instances:fields.class"),
+      meta: { label: t("instances:fields.class") },
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span className="font-mono">{row.original.instance_class}</span>
+          <span className="text-muted-foreground tabular-nums">
+            {formatResources(row.original.resources)}
+          </span>
+        </div>
+      ),
+    },
+    {
+      id: "runtime",
+      header: t("instances:fields.runtime"),
+      meta: { label: t("instances:fields.runtime") },
+      cell: ({ row }) => (
+        <span className="font-mono text-muted-foreground">{row.original.runtime_version_id}</span>
+      ),
+    },
+    {
+      id: "lastActive",
+      header: t("instances:fields.lastActive"),
+      meta: { label: t("instances:fields.lastActive") },
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          {row.original.last_active_at ? formatRelative(row.original.last_active_at) : "—"}
+        </span>
+      ),
+    },
+    {
+      id: "deleteAfter",
+      header: t("instances:fields.deleteAfter"),
+      meta: { label: t("instances:fields.deleteAfter") },
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          {row.original.delete_after ? formatRelative(row.original.delete_after) : "—"}
+        </span>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-10" },
+      cell: ({ row }) => <InstanceActionsMenu instance={row.original} onAction={ui.request} />,
+    },
+  ];
+
+  const selected = (query.data?.items ?? []).filter((i) => selection[i.id]);
+  const runBulk = async (action: InstanceAction) => {
+    const eligible = selected.filter((i) => canRun(i.state, action));
+    setSelection({});
+    await Promise.all(eligible.map((inst) => ui.run(action, inst).catch(() => undefined)));
+  };
+  const filtered = Boolean(
+    filters.q ||
+    filters.owner ||
+    filters.target ||
+    filters.state?.length ||
+    (!fixedProject && filters.project),
+  );
+
+  const toolbar =
+    selected.length > 0 ? (
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-muted-foreground">
+          {t("instances:selected", { count: selected.length })}
+        </span>
+        {BULK.map((a) => {
+          const n = selected.filter((i) => canRun(i.state, a)).length;
+          return (
+            <Button
+              key={a}
+              size="sm"
+              variant={a === "delete" ? "destructive" : "outline"}
+              disabled={n === 0}
+              onClick={() => void runBulk(a)}
+            >
+              {t(`instances:actions.${a}.label`)}
+              {n > 0 && n < selected.length ? ` (${n})` : ""}
+            </Button>
+          );
+        })}
+        <Button size="sm" variant="ghost" onClick={() => setSelection({})}>
+          {t("common:actions.cancel")}
+        </Button>
+      </div>
+    ) : (
+      <>
+        <InputGroup className="w-56">
+          <InputGroupInput
+            placeholder={t("instances:search")}
+            aria-label={t("instances:search")}
+            value={filters.q ?? ""}
+            onChange={(e) => set({ q: e.target.value || undefined })}
+          />
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+        </InputGroup>
+        {fixedProject ? null : (
+          <FilterSelect
+            label={t("instances:fields.project")}
+            allLabel={t("instances:filters.allProjects")}
+            value={filters.project}
+            options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
+            onChange={(project) => set({ project })}
+          />
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+            {filters.state?.length
+              ? t("instances:filters.states", { count: filters.state.length })
+              : t("instances:filters.allStates")}
+            <ChevronDownIcon data-icon="inline-end" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-h-80 w-44 overflow-y-auto">
+            <DropdownMenuGroup>
+              {STATES.map((s) => (
+                <DropdownMenuCheckboxItem
+                  key={s}
+                  checked={filters.state?.includes(s) ?? false}
+                  onCheckedChange={(v) => {
+                    const cur = filters.state ?? [];
+                    const next = v ? [...cur, s] : cur.filter((x) => x !== s);
+                    set({ state: next.length ? next : undefined });
+                  }}
+                >
+                  {t(`status:instance.${s}` as never)}
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <FilterSelect
+          label={t("instances:fields.owner")}
+          allLabel={t("instances:filters.allOwners")}
+          value={filters.owner}
+          options={(members.data ?? []).map((m) => ({
+            value: m.user_id,
+            label: m.name || m.email,
+          }))}
+          onChange={(owner) => set({ owner })}
+        />
+        <FilterSelect
+          label={t("instances:fields.target")}
+          allLabel={t("instances:filters.allTargets")}
+          value={filters.target}
+          options={(targets.data?.items ?? []).map((x) => ({ value: x.id, label: x.name }))}
+          onChange={(target) => set({ target })}
+        />
+        {filtered ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              set({
+                q: undefined,
+                owner: undefined,
+                target: undefined,
+                state: undefined,
+                project: undefined,
+              })
+            }
+          >
+            <XIcon data-icon="inline-start" />
+            {t("instances:filters.clear")}
+          </Button>
+        ) : null}
+      </>
+    );
+
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={query.data?.items}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(i) => i.id}
+        pagination={pagination}
+        defaultHidden={["runtime", "deleteAfter"]}
+        toolbar={toolbar}
+        empty={
+          filtered
+            ? { icon: SearchIcon, title: t("instances:empty.filtered") }
+            : {
+                icon: LayersIcon,
+                title: t("instances:empty.title"),
+                description: t("instances:empty.description"),
+              }
+        }
+      />
+      {ui.dialog}
+    </>
+  );
+}
+
+type FilterSelectProps = {
+  label: string;
+  allLabel: string;
+  value?: string;
+  options: { value: string; label: string }[];
+  onChange: (v: string | undefined) => void;
+};
+
+function FilterSelect({ label, allLabel, value, options, onChange }: FilterSelectProps) {
+  const items = [{ value: ALL, label: allLabel }, ...options];
+  return (
+    <Select<string>
+      value={value ?? ALL}
+      items={items}
+      onValueChange={(v) => onChange(!v || v === ALL ? undefined : v)}
+    >
+      <SelectTrigger size="sm" aria-label={label} className="min-w-32">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {items.map((o) => (
+            <SelectItem key={o.value} value={o.value}>
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}

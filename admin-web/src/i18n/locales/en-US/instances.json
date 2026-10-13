@@ -1,0 +1,138 @@
+{
+  "actions": {
+    "start": {
+      "label": "Start",
+      "running": "Starting {name}…",
+      "done": "{name} started",
+      "failed": "Couldn't start {name}"
+    },
+    "stop": {
+      "label": "Stop",
+      "running": "Stopping {name}…",
+      "done": "{name} stopped",
+      "failed": "Couldn't stop {name}",
+      "title": "Stop instance?",
+      "description": "{name} won't wake up automatically; its owner has to start it again."
+    },
+    "hibernate": {
+      "label": "Hibernate",
+      "running": "Hibernating {name}…",
+      "done": "{name} hibernated",
+      "failed": "Couldn't hibernate {name}"
+    },
+    "wake": {
+      "label": "Wake",
+      "running": "Waking {name}…",
+      "done": "{name} is awake",
+      "failed": "Couldn't wake {name}"
+    },
+    "restart": {
+      "label": "Restart",
+      "running": "Restarting {name}…",
+      "done": "{name} restarted",
+      "failed": "Couldn't restart {name}",
+      "title": "Restart instance?",
+      "description": "{name} will stop and start again; sessions in progress are interrupted."
+    },
+    "retry": {
+      "label": "Retry",
+      "running": "Retrying {name}…",
+      "done": "{name} started again",
+      "failed": "Retry of {name} failed"
+    },
+    "keepAwake": {
+      "label": "Keep awake",
+      "running": "Waking {name}…",
+      "done": "Keep-awake updated for {name}",
+      "failed": "Couldn't keep {name} awake",
+      "title": "Keep awake",
+      "description": "{name} won't hibernate while idle for the selected time; a hibernated instance is woken.",
+      "hours": "{count, plural, one {# hour} other {# hours}}",
+      "cancel": "Stop keeping awake"
+    },
+    "delete": {
+      "label": "Delete",
+      "running": "Deleting {name}…",
+      "done": "{name} is pending deletion",
+      "failed": "Couldn't delete {name}",
+      "title": "Delete instance?",
+      "description": "{name} releases its compute resources now and its data is purged after a 24-hour grace period, during which you can undo."
+    },
+    "forceDelete": {
+      "label": "Delete now",
+      "running": "Deleting {name}…",
+      "done": "{name} deleted",
+      "failed": "Couldn't delete {name}",
+      "title": "Delete instance now?",
+      "description": "Skips the grace period and immediately purges all data of {name}. This cannot be undone."
+    },
+    "undelete": {
+      "label": "Undo delete",
+      "running": "Restoring {name}…",
+      "done": "{name} restored",
+      "failed": "Couldn't restore {name}"
+    },
+    "pin": {
+      "label": "Pin",
+      "running": "…",
+      "done": "{name} pinned",
+      "failed": "Couldn't pin"
+    },
+    "unpin": {
+      "label": "Unpin",
+      "running": "…",
+      "done": "{name} unpinned",
+      "failed": "Couldn't unpin"
+    }
+  },
+  "actionsFor": "Actions for {name}",
+  "noActions": "No actions available in this state",
+  "lifecycle": "Lifecycle actions",
+  "fields": {
+    "name": "Name",
+    "project": "Project",
+    "owner": "Owner",
+    "state": "State",
+    "target": "Target",
+    "node": "Node",
+    "class": "Class",
+    "resources": "Resources",
+    "runtime": "Runtime version",
+    "lastActive": "Last active",
+    "deleteAfter": "Purge at",
+    "created": "Created",
+    "keepAwakeUntil": "Kept awake until",
+    "desired": "Desired state"
+  },
+  "desired": {
+    "running": "Running",
+    "stopped": "Stopped"
+  },
+  "pinned": "Pinned",
+  "status": "Status",
+  "sections": {
+    "ownership": "Ownership and activity",
+    "placement": "Class and placement"
+  },
+  "deletePending": {
+    "title": "Pending deletion",
+    "description": "Data will be purged at {when}. You can undo the deletion until then."
+  },
+  "search": "Search instance name",
+  "select": "Select {name}",
+  "selectAll": "Select all on this page",
+  "selected": "{count} selected",
+  "filters": {
+    "allProjects": "All projects",
+    "allStates": "All states",
+    "states": "{count, plural, one {# state} other {# states}}",
+    "allOwners": "All owners",
+    "allTargets": "All targets",
+    "clear": "Clear filters"
+  },
+  "empty": {
+    "title": "No instances yet",
+    "description": "Instances appear here once members create them in the client.",
+    "filtered": "No instances match the filters"
+  }
+}
