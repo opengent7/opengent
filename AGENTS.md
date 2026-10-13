@@ -38,7 +38,7 @@ opengent/
 │   │   ├── gateway/            # Gateway + Tunnel Hub
 │   │   ├── node/               # Node Agent（Docker / SSH 主机）
 │   │   ├── operator/           # K8s / K3s Operator
-│   │   ├── runtime-agent/      # 实例内伴随进程（mTLS 转发端口、密钥落地、Skill / MCP 同步）
+│   │   ├── runtime-agent/      # 实例内伴随进程（mTLS 转发端口、密钥落地、Skill / MCP / Agent 插件同步）
 │   │   ├── og-init/            # 实例内 init：以对应用户启动进程，代签配对凭据
 │   │   └── egress/             # 出站代理 opengent-egress
 │   ├── api/openapi.yaml        # 对外 REST 契约（单一事实来源）
@@ -53,10 +53,10 @@ opengent/
 │   │   ├── auth/ authz/ tenant/ project/ quota/ secret/ audit/ notify/ usage/
 │   │   ├── lifecycle/ scheduler/ snapshot/ catalog/   # catalog = Agent 目录与 Runtime 版本
 │   │   ├── egress/             # 出站规则模型、审批、下发（代理本体在 cmd/egress）
-│   │   ├── capability/         # Skill 与 MCP：租户公用 / 项目自用条目、下发方式、实例开关、同步（需求文档 §9.8）
+│   │   ├── capability/         # Skill、MCP 与 Agent 插件：租户公用 / 项目自用条目、下发方式、实例开关、同步（需求文档 §9.8）
 │   │   ├── provider/{k8s,docker,ssh}/   # Provider 接口实现（K3s 复用 k8s）；k8s 的调和逻辑同时供 Operator 模式（cmd/operator）与 API 直连模式（控制面）使用
 │   │   ├── gateway/ tunnel/    # Gateway 路由 / 鉴权 / 唤醒；隧道多路复用
-│   │   ├── runtimeagent/       # Runtime Agent 逻辑；adapter/<agent>/ 处理各 Agent 的 Skill、MCP、认证配置差异
+│   │   ├── runtimeagent/       # Runtime Agent 逻辑；adapter/<agent>/ 处理各 Agent 的 Skill、MCP、插件、认证配置差异
 │   │   ├── queue/ cache/ pubsub/ lock/  # 基础设施抽象（§3.4）
 │   │   ├── i18n/locales/       # 后端文案（§5）
 │   │   └── pkg/                # 与业务无关：ids、errs、pagination、crypto、clock
@@ -118,12 +118,12 @@ opengent/
 - 接口定义在**使用方**包内，保持小而专注（例如 `lifecycle` 包定义它需要的 `InstanceRepo`）。
 - 禁止全局可变状态；依赖通过构造函数注入。
 - 执行目标的差异只能出现在 `provider/*` 内部；上层只依赖 Provider 接口与 `Capabilities`（需求文档 §8.1）。
-- 各 Agent（Claude Code、Codex、OpenCode、Cursor）的 Skill 目录与 MCP 配置格式差异只在 Runtime Agent 的适配层处理（`server/internal/runtimeagent/adapter/<agent>`）；控制面只处理与 Agent 无关的条目与下发方式。
+- 各 Agent（Claude Code、Codex、OpenCode、Cursor）的 Skill 目录、MCP 配置格式与插件安装方式差异只在 Runtime Agent 的适配层处理（`server/internal/runtimeagent/adapter/<agent>`）；控制面只处理与 Agent 无关的条目与下发方式。
 
 ### 3.3 API 规则（对应需求文档 §15.1）
 
 - 前缀 `/api/v1`；JSON；字段 `snake_case`；时间 RFC 3339 UTC。
-- ID 带类型前缀 + ULID，统一由 `internal/pkg/ids` 生成，数据库列类型 `text`。前缀：`tnt_` 租户、`prj_` 项目、`usr_` 用户、`tgt_` 执行目标、`nod_` 节点、`ins_` 实例、`snp_` 快照、`sec_` 密钥、`pln_` 套餐、`sa_` 服务账号、`skl_` Skill、`mcp_` MCP Server、`agt_` Agent、`op_` 操作。新增类型时在 `ids` 中登记。
+- ID 带类型前缀 + ULID，统一由 `internal/pkg/ids` 生成，数据库列类型 `text`。前缀：`tnt_` 租户、`prj_` 项目、`usr_` 用户、`tgt_` 执行目标、`nod_` 节点、`ins_` 实例、`snp_` 快照、`sec_` 密钥、`pln_` 套餐、`sa_` 服务账号、`skl_` Skill、`plg_` Agent 插件、`mcp_` MCP Server、`agt_` Agent、`op_` 操作。新增类型时在 `ids` 中登记。
 - 租户指定方式：租户管理类接口（`/tenants/{tenant}/…`）用路径参数；租户内资源（项目、机器、实例、密钥等）一律用 `X-OpenGent-Tenant` 头，不在路径中重复租户。
 - 分页：`?page_size=&page_token=`，返回 `next_page_token`（游标分页，不用 offset）；可选 `include_total=true`。
 - 错误统一格式，`code` 为大写下划线常量，集中定义在 `internal/pkg/errs`：
@@ -176,7 +176,7 @@ PostgreSQL 是**唯一必需**的有状态依赖；Redis 和 MQ 都通过接口�
 - 平台不保存会话正文、提示词、Workspace 文件的**明文**，也不解析其内容（需求文档 §4.2、§13.2）。唯一例外是快照：只以实例级数据密钥信封加密的密文形式存放在对象存储，加解密在实例侧完成，控制面只保存被封装的数据密钥、不解包快照（需求文档 §5.3.7，D-017）。控制面数据库、Runtime 系统日志、审计参数、队列参数中都不能出现这些内容。
 - Gateway 转发到实例前必须剥离 `X-OpenGent-Authorization`、`og_ticket`、`og_gw`（§7.6）；平台 Cookie 使用 `__Host-` 前缀，`og_gw` 为 host-only 并绑定实例（§7.7）。
 - 出站：云元数据地址（`169.254.169.254` 等）在任何规则下都不能放行；私有地址段默认拒绝（§8.6.7）。
-- Skill / MCP 写入实例时，MCP 所需的密钥只以环境变量引用的形式出现在配置文件中，明文只存在于 tmpfs；托管条目带来源标记且只读（§9.8）。
+- Skill / MCP / Agent 插件写入实例时，所需的密钥只以环境变量引用的形式出现在配置文件中，明文只存在于 tmpfs；托管条目带来源标记且只读；Agent 插件未经租户管理员确认的版本不得下发（§9.8）。
 - 平台模式下实例内禁止个人订阅登录；相关检测与拦截只在 Runtime Agent 与包装脚本中实现（§6.5、R8）。
 - 所有写操作和敏感读操作都要写审计（`audit.Record(ctx, …)`），`audit_logs` 只追加。
 - 控制器和 Provider 操作必须**幂等**（声明式 + 调和，§4.2）。

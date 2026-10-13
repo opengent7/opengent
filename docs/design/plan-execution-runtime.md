@@ -116,7 +116,7 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 3. 安装到 `/opt/opengent/agents/{agent}/{version}`，在 `/opt/opengent/bin` 生成包装脚本，并通过 `/etc/profile.d/opengent.sh` 把该目录加入非交互登录 shell 的 `PATH`。
 4. 写入 T3 Runtime 的环境级设置文件 `~/.t3/userdata/settings.json`（M0 已确认格式）：`providerInstances.<driver>`（`codex`、`claudeAgent` 等）下写入 `config.binaryPath`（`/opt/opengent/bin/…`）、`config.customModels`（模型供应商提供的模型列表）与环境变量引用；未安装的 Provider 设为禁用。以 `agent` 身份写入，T3 启动后读取。
 5. 生成密钥文件与环境变量（见 6.5）。
-6. 同步 Skill 与 MCP（9.8）：按实例启用的条目下载 Skill 并校验 SHA-256，写入各 Agent 的 Skill 目录；按各 Agent 的格式写入 MCP 托管配置段，密钥只以环境变量引用。
+6. 同步 Skill、MCP 与 Agent 插件（9.8）：按实例启用的条目下载 Skill 并校验 SHA-256，写入各 Agent 的 Skill 目录；按各 Agent 的格式写入 MCP 托管配置段，密钥只以环境变量引用；下载实例选中的 Agent 插件并校验 SHA-256，安装为该 Agent 的平台托管本地插件源并启用（Claude Code 首批支持）。
 7. 平台模式检查：确认包装脚本拦截订阅登录子命令，清理残留的订阅凭据文件（6.5）。
 8. 启动 T3 Runtime。
 9. 健康检查（环境描述符可访问、Provider 状态正常）通过后，上报 `Running` 与实际版本。
