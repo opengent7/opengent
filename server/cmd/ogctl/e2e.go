@@ -72,6 +72,7 @@ func e2e(c *client, args []string) error {
 	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
 	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
 	checkEgress := fs.Bool("check-egress", false, "verify the egress proxy inside the instance with docker exec (verify)")
+	m1b := fs.Bool("m1b", false, "also run the M1b checks: admin web, scopes, egress rules and requests, forged names, hibernate and wake (verify; implies --check-egress)")
 	samples := fs.Int("samples", 20, "samples per wake trigger (bench)")
 	trigger := fs.String("trigger", "both", "wake trigger: access, api or both (bench)")
 	path := fs.String("path", "/api/ping", "path requested through the gateway (bench)")
@@ -102,7 +103,7 @@ func e2e(c *client, args []string) error {
 		if args[0] == "bench" {
 			return benchE2E(c, &s, *samples, *trigger, *path, *out)
 		}
-		return verify(c, &s, *checkEgress)
+		return verify(c, &s, *checkEgress || *m1b, *m1b)
 	}
 	usage()
 	return nil
@@ -316,7 +317,7 @@ func benchE2E(c *client, s *e2eState, samples int, trigger, path, out string) er
 	return runBench(b, samples, trigger, out)
 }
 
-func verify(c *client, s *e2eState, checkEgress bool) error {
+func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
 		return err
@@ -447,6 +448,15 @@ func verify(c *client, s *e2eState, checkEgress bool) error {
 			return err
 		}
 		if err := verifyEgress(c, member, s.Tenant, id); err != nil {
+			return err
+		}
+	}
+
+	if m1b {
+		if err := verifyM1b(&m1bEnv{
+			c: c, s: s, super: super, admin: admin, member: member, other: other,
+			instanceID: id, instanceHost: ih, ownerCookie: cookie,
+		}); err != nil {
 			return err
 		}
 	}

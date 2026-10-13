@@ -25,7 +25,7 @@ jobs:
         run: make test
       - name: integration test
         run: make test-int
-  e2e-m1a:
+  e2e-m1b:
     runs-on: ubuntu-latest
     needs: server
     steps:
@@ -39,8 +39,13 @@ jobs:
           node-version: 24
       - name: pnpm
         run: corepack enable && pnpm install --frozen-lockfile
-      - name: M1a end-to-end flow (with SDK contract tests)
-        run: make e2e-m1a
+      - name: M1b end-to-end flow (M1a flow, SDK contract tests, Admin Web against the live platform)
+        run: pnpm -C admin-web exec playwright install --with-deps chromium && make e2e-m1b
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-live-playwright-report
+          path: admin-web/test-results
   admin-web:
     runs-on: ubuntu-latest
     steps:

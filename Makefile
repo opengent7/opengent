@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a sdk lint fmt runtime-image runtime-image-push
+.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b sdk lint fmt runtime-image runtime-image-push
 
 dev: ## 构建并启动单机部署：PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway（http://localhost:8080）
 	@test -f deploy/compose/.env || { echo "请先复制 deploy/compose/.env.example 为 deploy/compose/.env 并填写密钥"; exit 1; }
@@ -60,6 +60,9 @@ test-int: ## 集成测试（testcontainers + 本机 Docker）
 
 e2e-m1a: ## M1a 端到端流程：Compose 启动平台、注册本机为 Docker 机器、走完整流程并检查安全矩阵（需要 Docker）
 	./scripts/e2e-m1a.sh
+
+e2e-m1b: ## M1b 端到端流程：在 e2e-m1a 之上检查 Admin Web、作用域、出站规则与审批、伪造 SNI / Host、休眠唤醒，并对真实环境运行 Admin Web 走查（需要 Docker、Node.js 24 与 Playwright Chromium）
+	E2E_M1B=1 ./scripts/e2e-m1a.sh
 
 e2e: ## admin-web Playwright 用例（首次运行前执行 pnpm -C admin-web exec playwright install chromium）
 	pnpm -C admin-web e2e

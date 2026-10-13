@@ -4,9 +4,12 @@
 # Runtime 使用 deploy/e2e/runtime-test.Dockerfile（T3 替身）；真实 T3 与模型的验收见 docs/runtime/ops-deploy-compose.md。
 #
 # 用法：make e2e-m1a            （E2E_KEEP=1 保留环境）
+#       make e2e-m1b            （E2E_M1B=1：增加 M1b 检查——Admin Web、作用域、出站规则与审批、伪造 SNI / Host、休眠唤醒，
+#                                 以及对真实环境运行的 Admin Web Playwright 用例 admin-web/e2e-live）
 # 默认使用独立的 Compose 项目 opengent-e2e 与临时 .env，不影响 make dev 的数据。
 # 可选：
 #   E2E_HTTP_PORT=18080           Gateway 端口（本机 8080 被占用时）
+#   E2E_REGISTRY_PORT=15000       本地镜像仓库端口（macOS 的 AirPlay 接收器占用 5000 时）
 #   E2E_RUNTIME_IMAGE=REF         使用已构建的 Runtime 镜像（例如 make runtime-image 的真实 T3 镜像）代替 T3 替身；
 #                                 此时跳过依赖替身的 verify，只做 E2E_BENCH
 #   E2E_OGCTL=PATH                使用预先编译的 ogctl（主机上没有 Go 时）
@@ -16,6 +19,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PROJECT=${E2E_PROJECT:-opengent-e2e}
+REGISTRY=localhost:${E2E_REGISTRY_PORT:-5000}
 WORK=$(mktemp -d)
 ENV_FILE=$WORK/e2e.env
 STATE=$WORK/state.json
@@ -66,6 +70,7 @@ cp deploy/compose/.env.example "$ENV_FILE"
   echo "OPENGENT_DB_PASSWORD=$(openssl rand -hex 16)"
   echo "OPENGENT_DB_PORT=${E2E_DB_PORT:-55432}"
   echo "OPENGENT_EGRESS_VOLUME=${PROJECT}-egress"
+  echo "OPENGENT_REGISTRY_PORT=${E2E_REGISTRY_PORT:-5000}"
   echo "GOPROXY=${GOPROXY:-https://proxy.golang.org,direct}"
   if [ -n "${E2E_HTTP_PORT:-}" ]; then
     echo "OPENGENT_HTTP_PORT=$E2E_HTTP_PORT"
@@ -80,16 +85,16 @@ compose up -d --build --wait postgres mailpit registry server gateway
 
 if [ -n "${E2E_RUNTIME_IMAGE:-}" ]; then
   echo "==> pushing the Runtime image $E2E_RUNTIME_IMAGE to the local registry"
-  docker tag "$E2E_RUNTIME_IMAGE" localhost:5000/opengent/runtime-e2e:latest
+  docker tag "$E2E_RUNTIME_IMAGE" $REGISTRY/opengent/runtime-e2e:latest
 else
   echo "==> building the e2e Runtime image and pushing it to the local registry"
   docker build -q -f deploy/e2e/runtime-test.Dockerfile --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" -t opengent/runtime-e2e:local . >/dev/null
-  docker tag opengent/runtime-e2e:local localhost:5000/opengent/runtime-e2e:latest
+  docker tag opengent/runtime-e2e:local $REGISTRY/opengent/runtime-e2e:latest
 fi
-docker push -q localhost:5000/opengent/runtime-e2e:latest >/dev/null
-IMAGE=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5000/opengent/runtime-e2e:latest | grep '^localhost:5000/' | head -1)
+docker push -q $REGISTRY/opengent/runtime-e2e:latest >/dev/null
+IMAGE=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $REGISTRY/opengent/runtime-e2e:latest | grep "^$REGISTRY/" | head -1)
 # Node Agent 在宿主机网络中拉取镜像，仓库地址使用回环地址。
-IMAGE=${IMAGE/localhost:5000/127.0.0.1:5000}
+IMAGE=${IMAGE/localhost:/127.0.0.1:}
 
 if [ -n "${E2E_OGCTL:-}" ]; then
   cp "$E2E_OGCTL" "$WORK/ogctl"
@@ -111,7 +116,13 @@ compose --profile node up -d node
 # verify 依赖 T3 替身的响应与 busybox 工具；使用真实 Runtime 镜像时只做性能测量。
 if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
   echo "==> verify: instance lifecycle, connect, gateway access, security matrix"
-  "$WORK/ogctl" e2e-m1a verify --state "$STATE" --check-egress
+  "$WORK/ogctl" e2e-m1a verify --state "$STATE" --check-egress ${E2E_M1B:+--m1b}
+fi
+
+# Admin Web 走查（真实控制面 + Gateway 提供的构建产物）：需要 Node.js 24、pnpm 与 Playwright 的 Chromium。
+if [ -n "${E2E_M1B:-}" ] && [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
+  echo "==> Admin Web against the live platform (Playwright)"
+  E2E_BASE_URL="$OPENGENT_BASE_URL" OPENGENT_E2E_STATE="$STATE" pnpm -C admin-web e2e:live
 fi
 
 if [ -n "${E2E_BENCH:-}" ]; then
