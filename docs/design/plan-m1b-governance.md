@@ -31,6 +31,7 @@
 | G7 | 已完成 | 见 git log | 触发器记录运行区间（进入 / 离开 running，带规格快照）与成功唤醒；Node Agent 每 30 分钟上报卷用量（新的隧道消息 `VolumeUsage`，只接受本节点实例）；River 周期任务按小时幂等汇总到 `usage_records`（运行秒数、vCPU 秒、内存 GiB 秒、存储 GiB 小时、唤醒次数），重算最近 2 小时；原始 30 天、汇总 13 个月；集成测试对账与跨小时拆分（`spec-usage-metering.md`） |
 | L5 | 已完成 | 见 git log | 2026-10-12 在测试主机（4 核 6G，Docker 26.1）上用真实 Runtime 镜像（T3 0.0.46 nightly）采样，每种触发方式 20 次：休眠 P95 2.2 秒；访问唤醒（经 Gateway 首个请求到 Runtime 响应）P95 5.3 秒；`:wake` P95 5.3 秒，其中排队 0.1 秒、容器启动到就绪 5.1 秒、Runtime 首个响应 0.2 秒。满足 G5（< 15 秒）。复测：`E2E_RUNTIME_IMAGE=… E2E_BENCH=20 E2E_BENCH_PATH=/ scripts/e2e-m1a.sh`（`ogctl e2e-m1a bench`） |
 | G4 | 已完成 | 见 git log | `secrets` 与 `instance_secret_bindings`（RLS）；`/secrets` 增删改查（只写不读、轮换、撤销），租户 / 项目 / 成员三作用域的维护权限与按可用性的可见范围（成员级只有本人）；实例所有者绑定（新建时 `secret_ids` 或 `/instances/{id}/secret-bindings`），下发配置时重新判定可用性并审计；Runtime Agent → og-init 以 agent 身份写入 tmpfs `/run/opengent/secrets`（Docker 挂载归 agent 所有的 tmpfs），`env` 类型同时注入环境变量；模型供应商改为引用租户级 `api_key` 密钥并可限定项目，旧 Key 启动时迁移（D-032） |
+| W1 | 已完成 | 见 git log | `admin-web/`：Vite+（挂在 `/admin/`，开发时 `/api` 代理到控制面）、React 19 + React Compiler、TanStack Router（文件路由，`routeTree.gen.ts` 入库）/ Query / Table、Tailwind v4、shadcn base-mira（Base UI，组件用 CLI 加入 `components/ui`，`@coss` 注册表同 t3code）；令牌命名与 t3code 一致；明暗 × 6 个色彩主题（与 `UserPreferences.color_theme` 一致）、首屏内联脚本防闪烁、租户主色与背景对比度不足 3:1 时回退；i18next + ICU（zh-CN / en-US，`scripts/check-i18n.mjs` 检查键一致）；`@opengent/sdk` 直接引用源码；lint 与 t3code 一致（含 `@shadcn/lint`）；Vitest 组件测试与 Playwright 冒烟测试，`make lint` / `make test` / `make fmt` / `make e2e` 与 CI `admin-web` 任务 |
 
 ## 一、目标与完成标准
 

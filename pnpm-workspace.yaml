@@ -1,12 +1,16 @@
 # 只包含 admin-web 与 sdk/typescript；t3code 有自己的 workspace（AGENTS.md §2）。版本跟随 t3code 的 catalog，
 # 例外：typescript 固定 5.9——openapi-typescript 依赖 TypeScript 编译器的 JS API，TypeScript 7（原生实现）不提供。
 packages:
+  - admin-web
   - sdk/typescript
 
 catalog:
+  "@tailwindcss/vite": 4.3.3
   "@types/node": 24.12.4
   openapi-fetch: 0.17.0
   openapi-typescript-helpers: 0.1.0
   openapi-typescript: 7.13.0
+  tailwindcss: 4.3.3
   typescript: 5.9.3
+  vite: npm:@voidzero-dev/vite-plus-core@1.0.0
   vite-plus: 1.0.0

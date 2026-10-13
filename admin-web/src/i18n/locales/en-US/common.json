@@ -1,0 +1,43 @@
+{
+  "app": {
+    "name": "OpenGent",
+    "console": "Admin console"
+  },
+  "appearance": {
+    "title": "Appearance",
+    "description": "Light / dark mode and color theme can be combined freely.",
+    "mode": "Mode",
+    "color": "Color theme",
+    "language": "Language",
+    "modes": {
+      "light": "Light",
+      "dark": "Dark",
+      "system": "System"
+    },
+    "colors": {
+      "zinc": "Zinc",
+      "slate": "Slate",
+      "blue": "Blue",
+      "violet": "Violet",
+      "green": "Green",
+      "orange": "Orange"
+    }
+  },
+  "locales": {
+    "zh-CN": "简体中文",
+    "en-US": "English"
+  },
+  "home": {
+    "title": "Welcome to OpenGent",
+    "description": "Manage tenants, projects, machines and instances."
+  },
+  "errors": {
+    "generic": "Request failed. Please try again later.",
+    "requestId": "Request ID: {id}",
+    "notFound": "Page not found"
+  },
+  "actions": {
+    "retry": "Retry",
+    "backHome": "Back to home"
+  }
+}

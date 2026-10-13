@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/admin/favicon.svg" type="image/svg+xml" />
+    <script>
+      // 首屏前设置明暗与色彩主题，避免闪烁（AGENTS.md §4.4）。与 src/theme/theme.ts 的 THEME_STORAGE_KEY、取值保持一致。
+      (() => {
+        const root = document.documentElement;
+        let mode = "system";
+        let color = "zinc";
+        try {
+          const v = JSON.parse(localStorage.getItem("opengent:theme") || "null") || {};
+          if (["light", "dark", "system"].includes(v.mode)) mode = v.mode;
+          if (["zinc", "slate", "blue", "violet", "green", "orange"].includes(v.color)) color = v.color;
+        } catch {}
+        let dark = mode === "dark";
+        if (mode === "system") {
+          try {
+            dark = matchMedia("(prefers-color-scheme: dark)").matches;
+          } catch {}
+        }
+        root.classList.toggle("dark", dark);
+        if (color !== "zinc") root.dataset.theme = color;
+        try {
+          const lang = localStorage.getItem("opengent:locale");
+          if (lang === "zh-CN" || lang === "en-US") root.lang = lang;
+        } catch {}
+      })();
+    </script>
+    <title>OpenGent Admin</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

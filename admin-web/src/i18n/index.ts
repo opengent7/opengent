@@ -1,0 +1,80 @@
+import i18n from "i18next";
+import ICU from "i18next-icu";
+import { initReactI18next } from "react-i18next";
+
+import enCommon from "./locales/en-US/common.json";
+import zhCommon from "./locales/zh-CN/common.json";
+
+export const LOCALES = ["zh-CN", "en-US"] as const;
+export type Locale = (typeof LOCALES)[number];
+export const DEFAULT_LOCALE: Locale = "zh-CN";
+
+/** 本地语言偏好的存储键；index.html 的首屏脚本读取同一个键。 */
+export const LOCALE_STORAGE_KEY = "opengent:locale";
+
+export const resources = {
+  "zh-CN": { common: zhCommon },
+  "en-US": { common: enCommon },
+} as const;
+
+export function isLocale(v: unknown): v is Locale {
+  return LOCALES.includes(v as Locale);
+}
+
+/** 把浏览器语言（如 en、en-GB、zh-TW）映射到支持的语言。 */
+export function matchLocale(lang: string | undefined): Locale | undefined {
+  if (!lang) return undefined;
+  if (isLocale(lang)) return lang;
+  const base = lang.toLowerCase().split("-")[0];
+  return LOCALES.find((l) => l.toLowerCase().startsWith(`${base}-`));
+}
+
+/**
+ * 语言决定顺序（AGENTS.md §5）：用户设置 → 租户默认 → 浏览器 → zh-CN。未登录时用户设置来自本地保存的选择；
+ * 登录后由会话层调用 setLocale 应用账号与租户的设置。
+ */
+export function detectLocale(opts: { user?: string; tenant?: string } = {}): Locale {
+  let stored: string | null = null;
+  try {
+    stored = localStorage.getItem(LOCALE_STORAGE_KEY);
+  } catch {
+    stored = null;
+  }
+  return (
+    matchLocale(opts.user ?? stored ?? undefined) ??
+    matchLocale(opts.tenant) ??
+    matchLocale(typeof navigator === "undefined" ? undefined : navigator.language) ??
+    DEFAULT_LOCALE
+  );
+}
+
+export async function setLocale(locale: Locale, remember = true): Promise<void> {
+  if (remember) {
+    try {
+      localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+    } catch {
+      // 存储不可用时只在本次会话中生效。
+    }
+  }
+  document.documentElement.lang = locale;
+  await i18n.changeLanguage(locale);
+}
+
+export function initI18n(locale: Locale = detectLocale()) {
+  void i18n
+    .use(ICU)
+    .use(initReactI18next)
+    .init({
+      resources,
+      lng: locale,
+      fallbackLng: DEFAULT_LOCALE,
+      supportedLngs: LOCALES,
+      defaultNS: "common",
+      ns: ["common"],
+      interpolation: { escapeValue: false },
+      returnNull: false,
+    });
+  return i18n;
+}
+
+export { i18n };

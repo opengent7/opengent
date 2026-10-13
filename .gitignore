@@ -240,3 +240,5 @@ go.work.sum
 /bin/
 /tmp/
 /server/ogctl
+/admin-web/test-results/
+/admin-web/playwright-report/
