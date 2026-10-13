@@ -91,7 +91,7 @@ func e2e(c *client, args []string) error {
 			return err
 		}
 		return prepare(c, *stateFile, *image, *mailpit, *superEmail, initial)
-	case "verify", "bench":
+	case "verify", "bench", "accept":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
 		if err != nil {
@@ -99,6 +99,9 @@ func e2e(c *client, args []string) error {
 		}
 		if err := json.Unmarshal(b, &s); err != nil {
 			return err
+		}
+		if args[0] == "accept" {
+			return accept(c, &s)
 		}
 		if args[0] == "bench" {
 			return benchE2E(c, &s, *samples, *trigger, *path, *out)

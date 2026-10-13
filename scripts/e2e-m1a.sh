@@ -13,6 +13,8 @@
 #   E2E_RUNTIME_IMAGE=REF         使用已构建的 Runtime 镜像（例如 make runtime-image 的真实 T3 镜像）代替 T3 替身；
 #                                 此时跳过依赖替身的 verify，只做 E2E_BENCH
 #   E2E_OGCTL=PATH                使用预先编译的 ogctl（主机上没有 Go 时）
+#   E2E_ACCEPT=1                  与 E2E_RUNTIME_IMAGE 一起使用：测试主机验收（M1b E2），在真实镜像的实例中检查出站
+#   E2E_STATE_FILE=PATH           状态文件（含测试账号密码，0600）写到这里并保留，供之后对同一环境运行 admin-web e2e:live
 #   E2E_BENCH=N                   验证后测量休眠 / 唤醒耗时，每种触发方式 N 次（M1b L5）；
 #                                 E2E_BENCH_PATH 为经 Gateway 探测的路径，E2E_BENCH_JSON 保存结果
 set -euo pipefail
@@ -22,7 +24,7 @@ PROJECT=${E2E_PROJECT:-opengent-e2e}
 REGISTRY=localhost:${E2E_REGISTRY_PORT:-5000}
 WORK=$(mktemp -d)
 ENV_FILE=$WORK/e2e.env
-STATE=$WORK/state.json
+STATE=${E2E_STATE_FILE:-$WORK/state.json}
 compose() { docker compose -p "$PROJECT" -f deploy/compose/docker-compose.yml --env-file "$ENV_FILE" "$@"; }
 
 # egress_diagnostics 输出出站隔离的排障信息：Docker 版本、代理容器状态与日志，以及实例绕过内嵌 DNS 直接查询代理的结果。
@@ -123,6 +125,11 @@ fi
 if [ -n "${E2E_M1B:-}" ] && [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
   echo "==> Admin Web against the live platform (Playwright)"
   E2E_BASE_URL="$OPENGENT_BASE_URL" OPENGENT_E2E_STATE="$STATE" pnpm -C admin-web e2e:live
+fi
+
+if [ -n "${E2E_ACCEPT:-}" ]; then
+  echo "==> accept: egress from an instance on the real Runtime image"
+  "$WORK/ogctl" e2e-m1a accept --state "$STATE"
 fi
 
 if [ -n "${E2E_BENCH:-}" ]; then
