@@ -80,11 +80,11 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 | | Claude Code | Codex |
 | --- | --- | --- |
-| Skill | `~/.claude/skills/<名称>` | `~/.codex/skills/<名称>` |
+| Skill | `~/.claude/skills/<名称>` → 符号链接到 `~/.opengent/skills/<名称>` | `~/.codex/skills/<名称>` → 符号链接到同一份 |
 | MCP | `~/.claude.json` 的 `mcpServers`（`${VAR}`） | `~/.codex/config.toml` 的 `mcp_servers`（`env_vars`、`env_http_headers`；不支持 SSE） |
 | 插件 | 本地市场 `~/.opengent/marketplaces/claude` + `claude plugin marketplace add / install / update / uninstall` | 本地市场 `~/.opengent/marketplaces/codex` + `codex plugin marketplace add`、`codex plugin add / remove` |
 
-  远程 MCP 与插件需要的域名由管理员确认后才加入出站白名单（S3，见 arch-egress.md）。托管的 Skill 目录带 `.opengent-managed.json` 且只读；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），成员的条目保留，同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
+  远程 MCP 与插件需要的域名由管理员确认后才加入出站白名单（S3，见 arch-egress.md）。托管的 Skill 只在 `~/.opengent/skills` 存一份（带 `.opengent-managed.json`、只读），各 Agent 的 Skill 目录中是指向它的符号链接；成员自己的同名目录或链接不覆盖；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），成员的条目保留，同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
 
 ## 租户、用户与平台设置（D-024）
 

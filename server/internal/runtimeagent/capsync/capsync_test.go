@@ -1,0 +1,90 @@
+package capsync
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func zipOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range files {
+		w, _ := zw.Create(name)
+		_, _ = w.Write([]byte(data))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+type noRunner struct{}
+
+func (noRunner) Run(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+func (noRunner) Has(string) bool                                        { return false }
+
+func TestSyncSkillsLinksIntoTheStore(t *testing.T) {
+	home := t.TempDir()
+	rep := &Report{}
+	e := Env{Home: home, Runner: noRunner{}, Report: rep}
+	review := Skill{ID: "skl_1", Name: "review", Tag: "1", Zip: zipOf(t, map[string]string{"SKILL.md": "v1"})}
+	codexOnly := Skill{ID: "skl_2", Name: "cx", Agents: []string{"codex"}, Tag: "1", Zip: zipOf(t, map[string]string{"SKILL.md": "x"})}
+	all := []Skill{review, codexOnly}
+
+	// S2 早期版本复制进来的托管目录与成员自己的目录、链接。
+	old := filepath.Join(home, ".claude/skills/review")
+	_ = os.MkdirAll(old, 0o750)
+	_ = os.WriteFile(filepath.Join(old, MarkerFile), []byte(`{"source":"opengent","id":"skl_1","tag":"0"}`), 0o600)
+	_ = os.MkdirAll(filepath.Join(home, ".claude/skills/mine"), 0o750)
+	_ = os.Symlink("/somewhere/else", filepath.Join(home, ".claude/skills/linked-by-member"))
+
+	if err := SyncSkills(e, ".claude/skills", For(all, "claude-code"), all); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSkills(e, ".codex/skills", For(all, "codex"), all); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{".claude/skills/review", ".codex/skills/review", ".codex/skills/cx"} {
+		target, err := os.Readlink(filepath.Join(home, link))
+		if err != nil || target != "../../.opengent/skills/"+filepath.Base(link) {
+			t.Fatalf("%s must link into the store: %q %v", link, target, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(home, ".claude/skills/review/SKILL.md")); string(b) != "v1" { //nolint:gosec // 测试临时目录
+		t.Fatalf("content through the link: %q", b)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".claude/skills/cx")); err == nil {
+		t.Fatal("a codex-only skill must not be linked for Claude Code")
+	}
+	if fi, err := os.Lstat(filepath.Join(home, ".claude/skills/mine")); err != nil || !fi.IsDir() {
+		t.Fatal("member directory must be kept")
+	}
+	if target, _ := os.Readlink(filepath.Join(home, ".claude/skills/linked-by-member")); target != "/somewhere/else" {
+		t.Fatal("member link must be kept")
+	}
+	// 一份内容：存放目录中只有一个副本，带标记文件。
+	if _, ok := readMarker(filepath.Join(home, SkillStore, "review")); !ok {
+		t.Fatal("store entry must carry the marker")
+	}
+
+	// 移除：链接与存放目录都删除。
+	if err := SyncSkills(e, ".claude/skills", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSkills(e, ".codex/skills", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{".claude/skills/review", ".codex/skills/cx", SkillStore + "/review"} {
+		if _, err := os.Lstat(filepath.Join(home, p)); err == nil {
+			t.Fatalf("%s must be removed", p)
+		}
+	}
+	if len(rep.Warnings) != 0 {
+		t.Fatalf("warnings: %v", rep.Warnings)
+	}
+}

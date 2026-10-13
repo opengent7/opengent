@@ -35,7 +35,7 @@ var marketplace = capsync.Marketplace{
 
 // ApplyCapabilities 把计划写入 Claude Code：Skill 目录、~/.claude.json 中的托管 MCP Server、本地插件市场与插件安装。
 func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error {
-	if err := capsync.SyncSkillDirs(e, SkillsDir, capsync.For(p.Skills, Agent)); err != nil {
+	if err := capsync.SyncSkills(e, SkillsDir, capsync.For(p.Skills, Agent), p.Skills); err != nil {
 		return fmt.Errorf("claude skills: %w", err)
 	}
 	servers := map[string]any{}

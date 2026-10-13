@@ -41,7 +41,7 @@ var marketplace = capsync.Marketplace{
 // ApplyCapabilities 把计划写入 Codex：Skill 目录、config.toml 中的托管段（平台模型供应商与 MCP Server，保留成员的其他设置）、
 // 本地插件市场与插件安装。
 func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error {
-	if err := capsync.SyncSkillDirs(e, SkillsDir, capsync.For(p.Skills, Agent)); err != nil {
+	if err := capsync.SyncSkills(e, SkillsDir, capsync.For(p.Skills, Agent), p.Skills); err != nil {
 		return fmt.Errorf("codex skills: %w", err)
 	}
 	m := capsync.Managed{

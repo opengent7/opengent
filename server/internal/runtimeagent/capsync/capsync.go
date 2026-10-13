@@ -152,6 +152,74 @@ type marker struct {
 	Tag    string `json:"tag"`
 }
 
+// SkillStore 是平台托管 Skill 的唯一存放位置（相对家目录）；各 Agent 的 Skill 目录中只放指向这里的符号链接
+// （D-034：claude 2.1 与 codex 0.162 实测都会加载符号链接的 Skill 目录）。
+const SkillStore = ".opengent/skills"
+
+// SyncSkills 先让 SkillStore 与全部期望的 Skill 一致，再在 agentRoot（例如 .claude/skills）中为 linked 中的 Skill 建立
+// 符号链接：指向 SkillStore 的链接视为托管，不再需要的删除；成员自己的同名目录或链接不覆盖并警告；S2 早期版本复制进来的
+// 托管目录（带标记文件）换成链接。重复调用（多个 Agent）时存放目录没有变化就不重写。
+func SyncSkills(e Env, agentRoot string, linked, all []Skill) error {
+	if err := SyncSkillDirs(e, SkillStore, all); err != nil {
+		return err
+	}
+	return linkSkills(e, agentRoot, linked)
+}
+
+func linkSkills(e Env, root string, skills []Skill) error {
+	dir := e.Path(root)
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // Agent 需要读取 Skill 目录
+		return err
+	}
+	store := e.Path(SkillStore)
+	want := map[string]bool{}
+	for _, s := range skills {
+		if _, err := os.Stat(filepath.Join(store, s.Name)); err == nil {
+			want[s.Name] = true
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, d := range entries {
+		p := filepath.Join(dir, d.Name())
+		isLink := d.Type()&os.ModeSymlink != 0
+		managed := false
+		if isLink {
+			if target, err := os.Readlink(p); err == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(dir, target)
+				}
+				managed = filepath.Dir(filepath.Clean(target)) == store
+			}
+		} else if _, ok := readMarker(p); ok && d.IsDir() {
+			managed = true // S2 早期版本复制的托管目录，换成链接
+		}
+		switch {
+		case managed && (!want[d.Name()] || !isLink):
+			if err := archive.RemoveAll(p); err != nil {
+				return err
+			}
+		case managed:
+			delete(want, d.Name()) // 已有正确的链接
+		case want[d.Name()]:
+			e.Report.Warn("skill %s: %s/%s already exists and is not managed by OpenGent; skipped", d.Name(), root, d.Name())
+			delete(want, d.Name())
+		}
+	}
+	for name := range want {
+		rel, err := filepath.Rel(dir, filepath.Join(store, name))
+		if err != nil {
+			return err
+		}
+		if err := os.Symlink(rel, filepath.Join(dir, name)); err != nil {
+			return fmt.Errorf("link skill %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // SyncSkillDirs 让 root 下的托管 Skill 目录与期望一致：新增或内容变化的重新解压（只读，带标记文件），不再启用的删除；
 // 与成员自己的同名目录冲突时跳过并警告。
 func SyncSkillDirs(e Env, root string, skills []Skill) error {

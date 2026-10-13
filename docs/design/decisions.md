@@ -14,7 +14,7 @@
 - 决策：
   1. 下发：实例启动时，控制面在 `PUT /v1/config` 中带上启用的条目（包内容、MCP 配置、解密后的密钥值，写 `useCapabilitySecrets` 审计）；条目、下发方式或成员开关变化后，River 任务 `capability_sync` 经 `PUT /v1/capabilities` 推送到运行中的实例，不重启 T3。推送需要 T3 环境中还没有的变量（新绑定的 MCP / 插件密钥）时返回 `restart_required`，重启后生效。
   2. 密钥：Runtime Agent 把密钥值放进 T3 进程环境（stdio MCP 与插件按原变量名，远程 MCP 请求头用平台生成的 `OG_MCP_<服务>_<请求头>`），交给 og-init 的同步计划只含变量名；配置文件中只出现 `${VAR}`（Claude Code）或 `env_vars` / `env_http_headers`（Codex）。
-  3. 写入：og-init 以 agent 身份执行 `write-capabilities`（`internal/runtimeagent/capapply` → 各 Agent 的 adapter）。Skill 目录带标记文件 `.opengent-managed.json`、文件只读，成员自己的同名目录不覆盖；配置文件用"托管段"合并（JSON 与 TOML，`go-toml/v2`），状态记录在 `~/.opengent/state`，只替换或删除平台上次写入的条目，成员的同名条目保留并警告；Codex 的平台模型供应商也改为托管键（`model_providers.opengent` 为平台保留），不再整份覆盖 `config.toml`。
+  3. 写入：og-init 以 agent 身份执行 `write-capabilities`（`internal/runtimeagent/capapply` → 各 Agent 的 adapter）。Skill 只在 `~/.opengent/skills/<名称>` 存一份（标记文件 `.opengent-managed.json`、文件只读），各 Agent 的 Skill 目录（`~/.claude/skills`、`~/.codex/skills`）中放指向它的相对符号链接（2026-10-13 实测两个 Agent 都会加载符号链接的 Skill；`~/.agents/skills` 只有 Codex 加载，Claude Code 只把它作为导入来源，因此不用作共用目录），成员自己的同名目录或链接不覆盖；配置文件用"托管段"合并（JSON 与 TOML，`go-toml/v2`），状态记录在 `~/.opengent/state`，只替换或删除平台上次写入的条目，成员的同名条目保留并警告；Codex 的平台模型供应商也改为托管键（`model_providers.opengent` 为平台保留），不再整份覆盖 `config.toml`。
   4. 插件：平台在 `~/.opengent/marketplaces/<agent>` 重建本地市场（插件版本改为 `<原版本>-og.<平台版本>`，使 Agent 的缓存随内容更新），再执行 Agent 命令安装、更新、卸载；已安装版本记录在状态文件中，没有变化时不执行命令（避免增加唤醒耗时）。命令不存在或失败只记录警告，不阻止 T3 启动。
 - 放弃：只写 `settings.json` 让 Claude Code 自行安装（实测不生效）；整份覆盖 Codex 的 `config.toml`（会丢失成员的 MCP 与插件命令写入的记录）；把密钥写入配置文件或密钥目录再由包装命令读取（需要额外的包装程序，且 Codex 远程 MCP 只能从环境变量取请求头）。
 - 影响：og-init 的单个请求上限提高到 256 MB、Runtime Agent 的配置上限 160 MB（含包）；配置阶段超时改为 8 分钟。OpenCode 与 Cursor 的插件机制在后续调研（PRD 18.2 第 23 项）。
