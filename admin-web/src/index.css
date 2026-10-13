@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* shadcn（base-mira）组件依赖的动画与 Base UI 状态变体（data-open、data-horizontal 等），与 shadcn init 生成的一致。 */
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 @import "./theme/themes.css";
 
 @custom-variant dark (&:is(.dark, .dark *));
