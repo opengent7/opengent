@@ -24,6 +24,7 @@ import (
 	"time"
 
 	dockerclient "github.com/moby/moby/client"
+	"github.com/pelletier/go-toml/v2"
 
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -210,8 +211,17 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	if got := dockerExec(t, "agent", name, "cat", "/home/agent/.t3/serve.log"); !strings.Contains(got, "uid=10001 key=true") {
 		t.Fatalf("t3 must run as uid 10001 with the key in its environment: %q", got)
 	}
-	if got := dockerExec(t, "agent", name, "cat", "/home/agent/.codex/config.toml"); got != "model = \"test\"\n" {
-		t.Fatalf("config file must be written into the agent home: %q", got)
+	// Capability sync reserializes TOML, so verify values rather than quoting style.
+	got := dockerExec(t, "agent", name, "cat", "/home/agent/.codex/config.toml")
+	var config map[string]any
+	if err := toml.Unmarshal([]byte(got), &config); err != nil {
+		t.Fatalf("config file in the agent home must be valid TOML: %v", err)
+	}
+	if config["model"] != "test" {
+		t.Fatalf("config file must preserve the model: %v", config["model"])
+	}
+	if got := strings.TrimSpace(dockerExec(t, "agent", name, "stat", "-c", "%u:%g:%a", "/home/agent/.codex/config.toml")); got != "10001:10001:600" {
+		t.Fatalf("config file must be private and owned by agent: %q", got)
 	}
 	// root（没有 DAC 能力）也进不了 agent 的 0700 家目录。
 	if got := dockerExec(t, "", name, "ls", "/home/agent/.t3"); !strings.Contains(strings.ToLower(got), "permission denied") {
