@@ -79,6 +79,30 @@ func (UsageRollupArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+// CapabilitySyncArgs 把 Skill、MCP 与插件的变更推送到运行中的实例（M1b S2；InstanceID 为空表示租户内全部运行中实例）。
+// 推送是幂等的，不去重：执行期间发生的变更由后放入的任务覆盖。
+type CapabilitySyncArgs struct {
+	TenantID   string `json:"tenant_id"`
+	InstanceID string `json:"instance_id,omitempty"`
+}
+
+// Kind 实现 river.JobArgs。
+func (CapabilitySyncArgs) Kind() string { return "capability_sync" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts。
+func (CapabilitySyncArgs) InsertOpts() river.InsertOpts { return river.InsertOpts{MaxAttempts: 3} }
+
+// EnqueueCapabilitySync 放入一次推送（在业务事务提交之后调用；离线或未运行的实例在下次启动时得到完整配置）。
+func (q *Queue) EnqueueCapabilitySync(ctx context.Context, tenantID, instanceID string) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.Insert(ctx, CapabilitySyncArgs{TenantID: tenantID, InstanceID: instanceID}, nil); err != nil {
+		return fmt.Errorf("enqueue capability sync: %w", err)
+	}
+	return nil
+}
+
 // EgressSyncArgs 是把出站策略下发到节点的任务（规则变化时立即放入；另每 30 秒周期执行，覆盖规则到期与补发）。
 type EgressSyncArgs struct{}
 
@@ -190,6 +214,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &egressSyncWorker{c: c})
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
+	river.AddWorker(ws, &capabilitySyncWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -252,6 +277,19 @@ func (w *idleSweepWorker) Work(ctx context.Context, _ *river.Job[IdleSweepArgs])
 }
 
 func (w *idleSweepWorker) Timeout(*river.Job[IdleSweepArgs]) time.Duration { return 5 * time.Minute }
+
+type capabilitySyncWorker struct {
+	river.WorkerDefaults[CapabilitySyncArgs]
+	c *Controller
+}
+
+func (w *capabilitySyncWorker) Work(ctx context.Context, job *river.Job[CapabilitySyncArgs]) error {
+	return w.c.syncCapabilities(ctx, job.Args.TenantID, job.Args.InstanceID)
+}
+
+func (w *capabilitySyncWorker) Timeout(*river.Job[CapabilitySyncArgs]) time.Duration {
+	return 15 * time.Minute
+}
 
 type usageRollupWorker struct {
 	river.WorkerDefaults[UsageRollupArgs]

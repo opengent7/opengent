@@ -90,6 +90,13 @@ func (c *Client) PutConfig(ctx context.Context, cfg ConfigRequest) error {
 	return c.do(ctx, http.MethodPut, "/v1/config", cfg, nil, http.StatusNoContent)
 }
 
+// PutCapabilities 同步 Skill、MCP 与插件（不重启 T3）。
+func (c *Client) PutCapabilities(ctx context.Context, caps Capabilities) (SyncResult, error) {
+	var out SyncResult
+	err := c.do(ctx, http.MethodPut, "/v1/capabilities", caps, &out, http.StatusOK)
+	return out, err
+}
+
 // Status 查询就绪状态。
 func (c *Client) Status(ctx context.Context) (StatusResponse, error) {
 	var out StatusResponse

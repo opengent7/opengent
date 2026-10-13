@@ -1,0 +1,101 @@
+package runtimeagent
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
+)
+
+// Capabilities 是控制面下发的 Skill、MCP 与 Agent 插件（需求文档 §9.8；M1b S2）。MCP 与插件需要的密钥以明文出现在这里，
+// 只在内存中经过：Runtime Agent 把它们放进 T3 进程环境，交给 og-init 的同步计划中只有环境变量名。
+type Capabilities struct {
+	Skills  []capsync.Skill `json:"skills"`
+	MCP     []MCPPayload    `json:"mcp"`
+	Plugins []PluginPayload `json:"plugins"`
+}
+
+// MCPValue 是 MCP 的环境变量或请求头：Secret 为真时值来自平台密钥（已拼上前缀）。
+type MCPValue struct {
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Secret bool   `json:"secret,omitempty"`
+}
+
+// MCPPayload 是一个 MCP Server。
+type MCPPayload struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Agents    []string   `json:"agents,omitempty"`
+	Kind      string     `json:"kind"`
+	Command   string     `json:"command,omitempty"`
+	Args      []string   `json:"args,omitempty"`
+	Env       []MCPValue `json:"env,omitempty"`
+	URL       string     `json:"url,omitempty"`
+	Transport string     `json:"transport,omitempty"`
+	Headers   []MCPValue `json:"headers,omitempty"`
+	// Version 是配置版本（只用于诊断）。
+	Version int32 `json:"version,omitempty"`
+}
+
+// PluginPayload 是一个 Agent 插件与其需要的环境变量（名称 → 密钥值）。
+type PluginPayload struct {
+	capsync.Plugin
+	Env map[string]string `json:"env,omitempty"`
+}
+
+var nonEnvChar = regexp.MustCompile(`[^A-Z0-9]+`)
+
+// headerVar 是远程 MCP 请求头使用的环境变量名（平台生成，不会与成员的变量冲突）。
+func headerVar(server, header string) string {
+	return "OG_MCP_" + strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_" +
+		strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(header), "_"), "_")
+}
+
+// capabilityPlan 把下发的条目转换为同步计划：密钥写入 env（stdio MCP 与插件按原名透传，远程 MCP 请求头用平台生成的名称），
+// 计划中只引用变量名。同一个变量名需要不同的值时，后出现的条目跳过该值并警告。
+func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) capsync.Plan {
+	plan := capsync.Plan{Skills: c.Skills}
+	set := func(name, value, owner string) bool {
+		if cur, ok := env[name]; ok && cur != value {
+			warn("%s: environment variable %s is already set to a different value; skipped", owner, name)
+			return false
+		}
+		env[name] = value
+		return true
+	}
+	for _, m := range c.MCP {
+		s := capsync.MCP{
+			ID: m.ID, Name: m.Name, Agents: m.Agents, Kind: m.Kind, Command: m.Command, Args: m.Args,
+			URL: m.URL, Transport: m.Transport,
+		}
+		if len(m.Env) > 0 {
+			s.Env = map[string]capsync.Value{}
+			for _, v := range m.Env {
+				if !v.Secret {
+					s.Env[v.Name] = capsync.Value{Literal: v.Value}
+				} else if set(v.Name, v.Value, "mcp "+m.Name) {
+					s.Env[v.Name] = capsync.Value{Var: v.Name}
+				}
+			}
+		}
+		if len(m.Headers) > 0 {
+			s.Headers = map[string]capsync.Value{}
+			for _, h := range m.Headers {
+				if !h.Secret {
+					s.Headers[h.Name] = capsync.Value{Literal: h.Value}
+				} else if name := headerVar(m.Name, h.Name); set(name, h.Value, "mcp "+m.Name) {
+					s.Headers[h.Name] = capsync.Value{Var: name}
+				}
+			}
+		}
+		plan.MCP = append(plan.MCP, s)
+	}
+	for _, p := range c.Plugins {
+		for name, value := range p.Env {
+			set(name, value, "plugin "+p.Name)
+		}
+		plan.Plugins = append(plan.Plugins, p.Plugin)
+	}
+	return plan
+}

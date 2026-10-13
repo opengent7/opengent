@@ -6,6 +6,30 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-034 Skill、MCP 与 Agent 插件的下发：启动时随配置、变更时推送；托管段合并；插件经本地市场与 Agent 命令安装（2026-10-13，有效）
+
+- 背景：S2 需要把实例启用的条目写入各 Agent（PRD §9.8）：Skill 放入 Skill 目录，MCP 写入配置中的托管段并保留成员的条目，插件的效果等同 `claude plugin marketplace add` + `claude plugin install <插件>@<市场>` / `codex plugin add`。实测（claude 2.1.x、codex 0.162）：
+  - Claude Code：用户级 Skill 在 `~/.claude/skills/<名称>`；用户作用域 MCP 在 `~/.claude.json` 的 `mcpServers`，值中的 `${VAR}` 在连接时从进程环境展开；只写 `settings.json`（`extraKnownMarketplaces` + `enabledPlugins`）不会安装插件，必须执行 `claude plugin marketplace add / install / update / uninstall`；插件按 `plugin.json` 中的版本缓存，内容变化而版本不变时不会更新。
+  - Codex：Skill 在 `$CODEX_HOME/skills/<名称>`；MCP 在 `config.toml` 的 `[mcp_servers.<名称>]`，支持 `env_vars`（从进程环境透传）、`env_http_headers`（请求头取自环境变量）、`http_headers`；远程只支持 Streamable HTTP；`codex plugin marketplace add` 与 `codex plugin add / remove` 把市场与插件记录在 `config.toml` 中，同样按版本缓存。托管层配置位于 `/etc/codex`（实例根文件系统只读，不可用）。
+- 决策：
+  1. 下发：实例启动时，控制面在 `PUT /v1/config` 中带上启用的条目（包内容、MCP 配置、解密后的密钥值，写 `useCapabilitySecrets` 审计）；条目、下发方式或成员开关变化后，River 任务 `capability_sync` 经 `PUT /v1/capabilities` 推送到运行中的实例，不重启 T3。推送需要 T3 环境中还没有的变量（新绑定的 MCP / 插件密钥）时返回 `restart_required`，重启后生效。
+  2. 密钥：Runtime Agent 把密钥值放进 T3 进程环境（stdio MCP 与插件按原变量名，远程 MCP 请求头用平台生成的 `OG_MCP_<服务>_<请求头>`），交给 og-init 的同步计划只含变量名；配置文件中只出现 `${VAR}`（Claude Code）或 `env_vars` / `env_http_headers`（Codex）。
+  3. 写入：og-init 以 agent 身份执行 `write-capabilities`（`internal/runtimeagent/capapply` → 各 Agent 的 adapter）。Skill 只在 `~/.opengent/skills/<名称>` 存一份（标记文件 `.opengent-managed.json`、文件只读），各 Agent 的 Skill 目录（`~/.claude/skills`、`~/.codex/skills`）中放指向它的相对符号链接（2026-10-13 实测两个 Agent 都会加载符号链接的 Skill；`~/.agents/skills` 只有 Codex 加载，Claude Code 只把它作为导入来源，因此不用作共用目录），成员自己的同名目录或链接不覆盖；配置文件用"托管段"合并（JSON 与 TOML，`go-toml/v2`），状态记录在 `~/.opengent/state`，只替换或删除平台上次写入的条目，成员的同名条目保留并警告；Codex 的平台模型供应商也改为托管键（`model_providers.opengent` 为平台保留），不再整份覆盖 `config.toml`。
+  4. 插件：平台在 `~/.opengent/marketplaces/<agent>` 重建本地市场（插件版本改为 `<原版本>-og.<平台版本>`，使 Agent 的缓存随内容更新），再执行 Agent 命令安装、更新、卸载；已安装版本记录在状态文件中，没有变化时不执行命令（避免增加唤醒耗时）。命令不存在或失败只记录警告，不阻止 T3 启动。
+- 放弃：只写 `settings.json` 让 Claude Code 自行安装（实测不生效）；整份覆盖 Codex 的 `config.toml`（会丢失成员的 MCP 与插件命令写入的记录）；把密钥写入配置文件或密钥目录再由包装命令读取（需要额外的包装程序，且 Codex 远程 MCP 只能从环境变量取请求头）。
+- 影响：og-init 的单个请求上限提高到 256 MB、Runtime Agent 的配置上限 160 MB（含包）；配置阶段超时改为 8 分钟。OpenCode 与 Cursor 的插件机制在后续调研（PRD 18.2 第 23 项）。
+
+## D-033 Skill、MCP 与 Agent 插件：包存 PostgreSQL、平台代为拉取 Git、控制面解析插件审查摘要（2026-10-13，有效）
+
+- 背景：S1 需要 Skill、MCP Server 与 Agent 插件的数据模型与接口（PRD §9.8，v1.22）。Skill 与插件的来源可以是上传的 zip 或 Git 仓库；实例不应访问 Git 托管、也不应持有 Git 凭据（M1b 计划第六节第 3 项）；插件发布前需要让租户管理员看到其中的钩子、MCP、环境变量与域名。插件的最终效果对应 `claude plugin marketplace add` + `claude plugin install <plugin>@<marketplace>` / `codex plugin add`。
+- 决策：
+  1. 包内容存 PostgreSQL（`skill_versions.content`、`agent_plugin_versions.content`，≤ 10 MB，解压后 ≤ 50 MB、5000 个文件），M2 迁移到对象存储。上传的 zip 校验后重新打包为确定性的 zip（排序、固定时间），SHA-256 只取决于内容；拒绝路径穿越、符号链接与压缩炸弹。
+  2. Git 来源由控制面拉取（新增依赖 `go-git`，纯 Go，服务端镜像不需要 `git`）：只允许 HTTPS；连接时检查解析出的地址，内网、回环、链路本地与云元数据地址一律拒绝（防 SSRF 与 DNS 重绑定，不经过系统代理）；按分支 / 标签浅克隆，固定提交时完整拉取后读取该提交；私有仓库用平台密钥作令牌。插件还可以按名称从仓库的插件市场清单（`.claude-plugin/marketplace.json` / `.agents/plugins/marketplace.json`）中选择，指向其他仓库的条目只跟随一次。
+  3. 插件清单（`.claude-plugin/plugin.json`、`.codex-plugin/plugin.json`）在控制面解析为审查摘要（`internal/capability`），只读不执行；这是 AGENTS.md"Agent 差异只在 Runtime Agent 适配层"的例外——摘要必须在登记时由控制面生成，安装方式的差异仍只在适配层（S2）。新版本经租户管理员确认（摘要中的环境变量都选择了密钥）后才成为当前版本。
+  4. 下发方式存 `capability_assignments`（租户层 `project_id = ''`、项目层覆盖）；成员开关存 `instance_capabilities`；"可见 / 启用"的计算集中在 `domain`（全部组合的表驱动测试）。拉黑与解除拉黑只有租户管理员。
+  5. 请求体上限按接口声明：OpenAPI 扩展字段 `x-max-body-bytes`（上传版本为 11 MiB），其他接口仍为 `http.max_body_bytes`。
+- 影响：控制面需要能以 HTTPS 访问 Git 托管（企业内网 Git 若在私有地址段，当前不支持，需要时再加白名单配置）；包内容占用数据库空间，直到 M2 迁移。
+
 ## D-032 三作用域密钥：只写不读、实例所有者绑定、启动时按可用性注入 tmpfs 与环境变量；模型供应商引用密钥（2026-10-13，有效）
 
 - 背景：G4 要求租户 / 项目 / 成员三个作用域的密钥（PRD §6.5），项目级与成员级密钥只注入有权的实例，明文不出现在接口、日志、审计中；模型供应商增加可用项目范围并改为引用密钥。实例容器根文件系统只读，og-init 只有 SETUID / SETGID（没有 CHOWN 与 DAC_OVERRIDE），家目录在持久卷上，不能放密钥。

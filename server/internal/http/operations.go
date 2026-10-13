@@ -72,3 +72,46 @@ func loadOperations() (map[string]operation, error) {
 	}
 	return ops, nil
 }
+
+// bodyLimits 读取接口在契约中声明的请求体上限（扩展字段 x-max-body-bytes，例如上传 Skill 与插件包）。
+// 键为 "方法 Gin 路由"（与 c.FullPath() 一致）。
+func bodyLimits() (map[string]int64, error) {
+	spec, err := gen.GetSpec()
+	if err != nil {
+		return nil, fmt.Errorf("load embedded spec: %w", err)
+	}
+	out := map[string]int64{}
+	for p, item := range spec.Paths.Map() {
+		for method, op := range item.Operations() {
+			raw, ok := op.Extensions["x-max-body-bytes"]
+			if !ok {
+				continue
+			}
+			n, ok := raw.(float64)
+			if !ok || n <= 0 {
+				return nil, fmt.Errorf("%s %s: x-max-body-bytes must be a positive number", method, p)
+			}
+			out[method+" "+BaseURL+ginPath(p)] = int64(n)
+		}
+	}
+	return out, nil
+}
+
+// ginPath 把契约路径参数 {name} 改写为 Gin 的 :name。
+func ginPath(p string) string {
+	var b strings.Builder
+	for {
+		i := strings.IndexByte(p, '{')
+		if i < 0 {
+			b.WriteString(p)
+			return b.String()
+		}
+		j := strings.IndexByte(p[i:], '}')
+		if j < 0 {
+			b.WriteString(p)
+			return b.String()
+		}
+		b.WriteString(p[:i] + ":" + p[i+1:i+j])
+		p = p[i+j+1:]
+	}
+}

@@ -11,6 +11,7 @@
 package oginit
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -26,6 +27,10 @@ const (
 	OpStatus         = "status"
 	// OpIssueReaderSession 签发只读的 T3 会话（ReaderScopes），供 Runtime Agent 读取编排状态（需求文档 §5.3.1 条件 2）。
 	OpIssueReaderSession = "issue_reader_session"
+	// OpSyncCapabilities 同步 Skill、MCP 与 Agent 插件，不重启 T3 Runtime（M1b S2）。
+	OpSyncCapabilities = "sync_capabilities"
+	// MaxRequestBytes 是 init.sock 上一个请求的上限（同步计划中带有 Skill 与插件包）。
+	MaxRequestBytes = 256 << 20
 )
 
 // ReaderScopes 是 Runtime Agent 读取编排状态所用会话的权限范围：只读，不能操作。
@@ -49,6 +54,8 @@ type Request struct {
 	Files []File            `json:"files,omitempty"`
 	// Secrets 是 start_runtime 时写入 SecretsDir 的全部密钥文件（整体替换，未列出的旧文件删除）。
 	Secrets []SecretFile `json:"secrets,omitempty"`
+	// Capabilities 是 Skill、MCP 与插件的同步计划（runtimeagent/capsync.Plan，不含密钥的值），由 agent 身份的子进程执行。
+	Capabilities json.RawMessage `json:"capabilities,omitempty"`
 }
 
 // SecretFile 是 SecretsDir 下的一个密钥文件（权限 0400）。
@@ -92,7 +99,9 @@ type Response struct {
 	Error   string   `json:"error,omitempty"`
 	Pairing *Pairing `json:"pairing,omitempty"`
 	Revoked int      `json:"revoked,omitempty"`
-	Status  *Status  `json:"status,omitempty"`
+	// Warnings 是同步 Skill、MCP 与插件时的警告（不含密钥）。
+	Warnings []string `json:"warnings,omitempty"`
+	Status   *Status  `json:"status,omitempty"`
 	// Token 是 issue_reader_session 签发的 Bearer 令牌（只读权限，只出现在响应中）。
 	Token string `json:"token,omitempty"`
 }

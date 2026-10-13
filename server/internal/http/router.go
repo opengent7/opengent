@@ -65,7 +65,11 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	if maxBody <= 0 {
 		maxBody = DefaultMaxBodyBytes
 	}
-	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError), limitBody(maxBody, logger, writeError))
+	limits, err := bodyLimits()
+	if err != nil {
+		return nil, err
+	}
+	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError), limitBody(maxBody, limits, logger, writeError))
 
 	ops, err := loadOperations()
 	if err != nil {
@@ -174,8 +178,13 @@ func recovery(logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *
 }
 
 // limitBody 限制请求体大小：声明的 Content-Length 超限时直接拒绝，其余情况在读取时截断（解码失败时映射为 413）。
-func limitBody(limit int64, logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *errs.Error)) gin.HandlerFunc {
+// limitBody 限制请求体大小：默认 limit，契约中声明了 x-max-body-bytes 的接口使用自己的上限（按匹配的路由查找）。
+func limitBody(def int64, perRoute map[string]int64, logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *errs.Error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		limit := def
+		if n, ok := perRoute[c.Request.Method+" "+c.FullPath()]; ok {
+			limit = n
+		}
 		if c.Request.ContentLength > limit {
 			writeError(c, logger, payloadTooLarge(limit))
 			c.Abort()
