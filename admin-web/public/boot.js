@@ -1,0 +1,24 @@
+// 首屏前设置明暗与色彩主题、语言，避免闪烁（AGENTS.md §4.4）。与 src/theme/theme.ts 的 THEME_STORAGE_KEY、
+// src/i18n/index.ts 的 LOCALE_STORAGE_KEY 及取值保持一致。平台 CSP 不允许内联脚本，所以放在独立文件中同步加载。
+(() => {
+  const root = document.documentElement;
+  let mode = "system";
+  let color = "zinc";
+  try {
+    const v = JSON.parse(localStorage.getItem("opengent:theme") || "null") || {};
+    if (["light", "dark", "system"].includes(v.mode)) mode = v.mode;
+    if (["zinc", "slate", "blue", "violet", "green", "orange"].includes(v.color)) color = v.color;
+  } catch {}
+  let dark = mode === "dark";
+  if (mode === "system") {
+    try {
+      dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    } catch {}
+  }
+  root.classList.toggle("dark", dark);
+  if (color !== "zinc") root.dataset.theme = color;
+  try {
+    const lang = localStorage.getItem("opengent:locale");
+    if (lang === "zh-CN" || lang === "en-US") root.lang = lang;
+  } catch {}
+})();

@@ -1,0 +1,17 @@
+# 根目录构建上下文（deploy/docker/Dockerfile、deploy/e2e/runtime-test.Dockerfile）只需要 server/、admin-web/、sdk/typescript/
+# 与 pnpm 工作区文件；排除依赖目录、构建产物、子模块与本地配置，也避免把 .env 之类的本地凭据带进构建上下文。
+.git
+**/node_modules
+**/dist
+**/test-results
+**/playwright-report
+t3code
+poc
+docs
+.idea
+.claude
+.agents
+runtime/.build
+**/.env
+**/*.pem
+**/*.key

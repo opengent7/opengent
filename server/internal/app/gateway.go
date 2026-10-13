@@ -141,7 +141,7 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 		return nil, fmt.Errorf("http.control_plane_url: %w", err)
 	}
 	opts := gateway.Options{
-		Logger: logger, ControlPlane: cp, InstallDir: cfg.HTTP.InstallDir, WebRoot: cfg.HTTP.WebRoot,
+		Logger: logger, ControlPlane: cp, InstallDir: cfg.HTTP.InstallDir, WebRoot: cfg.HTTP.WebRoot, AdminRoot: cfg.HTTP.AdminRoot,
 		EnvDomain: cfg.HTTP.EnvDomain,
 	}
 	if cfg.HTTP.EnvDomain != "" {

@@ -29,6 +29,14 @@ export default defineConfig({
       "@opengent/sdk": fileURLToPath(new URL("../sdk/typescript/src/index.ts", import.meta.url)),
     },
   },
+  // 预览（Playwright 用例运行的构建产物）使用与 Gateway 相同的 CSP（server/internal/gateway 的 securityHeaders），
+  // 让违反 CSP 的写法（内联脚本、内联 <style>）在测试中暴露。
+  preview: {
+    headers: {
+      "Content-Security-Policy":
+        "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+    },
+  },
   server: {
     port: Number(process.env.PORT ?? 5180),
     strictPort: true,

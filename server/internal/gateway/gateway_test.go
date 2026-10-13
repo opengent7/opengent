@@ -178,6 +178,55 @@ func TestStaticWebRoot(t *testing.T) {
 	}
 }
 
+func TestAdminWeb(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "assets"), 0o700)
+	_ = os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>admin</html>"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "boot.js"), []byte("boot()"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "assets", "index-abc123.js"), []byte("app()"), 0o600)
+	h, _ := newGateway(t, func(o *Options) { o.AdminRoot = dir })
+
+	// 用户 Web 上线前，首页跳转到 Admin Web；/admin 补上斜杠。
+	if rec := serve(h, http.MethodGet, "/", nil); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/admin/" {
+		t.Fatalf("/: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := serve(h, http.MethodGet, "/admin", nil); rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "/admin/" {
+		t.Fatalf("/admin: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, p := range []string{"/admin/", "/admin/t/acme/projects", "/admin/login"} {
+		rec := serve(h, http.MethodGet, p, nil)
+		if rec.Code != http.StatusOK || rec.Body.String() != "<html>admin</html>" || rec.Header().Get("Cache-Control") != "no-cache" {
+			t.Fatalf("%s: %d %q %q", p, rec.Code, rec.Body.String(), rec.Header().Get("Cache-Control"))
+		}
+		if rec.Header().Get("Content-Security-Policy") == "" {
+			t.Fatalf("%s: security headers missing", p)
+		}
+	}
+	rec := serve(h, http.MethodGet, "/admin/assets/index-abc123.js", nil)
+	if rec.Code != http.StatusOK || rec.Body.String() != "app()" || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("hashed asset: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	if rec := serve(h, http.MethodGet, "/admin/boot.js", nil); rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("public file: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	for _, p := range []string{"/admin/assets/missing.js", "/elsewhere"} {
+		if rec := serve(h, http.MethodGet, p, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: got %d", p, rec.Code)
+		}
+	}
+	// 含 .. 的路径由 ServeMux 规范化后重定向，不会读到目录之外的文件。
+	if rec := serve(h, http.MethodGet, "/admin/../etc/passwd", nil); rec.Code == http.StatusOK {
+		t.Fatalf("path traversal served: %q", rec.Body.String())
+	}
+	if rec := serve(h, http.MethodPost, "/admin/", nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST: %d", rec.Code)
+	}
+	// API 仍转发到控制面。
+	if rec := serve(h, http.MethodGet, "/api/v1/x", nil); rec.Code != http.StatusOK {
+		t.Fatalf("api: %d", rec.Code)
+	}
+}
+
 func TestEnvDomainRouting(t *testing.T) {
 	var hit string
 	inst := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit = r.Host; w.WriteHeader(http.StatusTeapot) })

@@ -286,6 +286,8 @@ type GatewayHTTP struct {
 	InstallDir string `koanf:"install_dir"`
 	// WebRoot 是用户 Web 静态资源目录；为空时返回占位页。
 	WebRoot string `koanf:"web_root"`
+	// AdminRoot 是 Admin Web 构建产物目录，在 /admin/ 下提供；为空表示不提供（M3 前 `/` 跳转到 `/admin/`）。
+	AdminRoot string `koanf:"admin_root"`
 	// AllowedOrigins 是允许跨域访问实例的来源（用户 Web 的平台地址、桌面端自定义协议源，逗号分隔）。
 	AllowedOrigins []string `koanf:"allowed_origins"`
 	// PublicScheme 是用户访问 Gateway 的协议，写入转发到实例的 X-Forwarded-Proto，默认 https。
