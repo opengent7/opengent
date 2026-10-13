@@ -110,7 +110,10 @@
       "reclaim_notice_days": "Notify the owner this many days before reclaiming.",
       "snapshot_on_reclaim": "Keep a snapshot before reclaiming so it can be restored.",
       "archive_retention_days": "How long archived instances are kept."
-    }
+    },
+    "projectTitle": "Project policy",
+    "projectDescription": "Overrides the lifecycle policy for this project; unset fields are inherited from the tenant.",
+    "projectAdminDescription": "Project admins can set the idle timeout, keep-awake limit and whether members may adjust it, up to the tenant's effective values."
   },
   "quotas": {
     "tenantTitle": "Tenant limits and usage",
@@ -316,6 +319,11 @@
       "address_not_allowed": "Address not allowed",
       "no_target_host": "Missing target host name",
       "resolve_failed": "Resolution failed"
-    }
+    },
+    "projectRules": "Rules that apply to this project",
+    "request": "Request access",
+    "requestHelp": "Request an address outside the tenant allowlist; it takes effect after a tenant admin approves.",
+    "requested": "Request submitted",
+    "submitRequest": "Submit request"
   }
 }

@@ -1,0 +1,36 @@
+{
+  "metrics": {
+    "targets": "Targets",
+    "targetsAbnormal": "{count, plural, one {# not ready} other {# not ready}}",
+    "allReady": "All ready",
+    "nodes": "Nodes",
+    "nodesReady": "Ready / total",
+    "instances": "Instances",
+    "instancesBreakdown": "{running} running · {hibernated} hibernated · {stopped} stopped",
+    "resources": "Running usage",
+    "memory": "Memory {memory}"
+  },
+  "trend": {
+    "title": "Running time, last 7 days",
+    "description": "Hours run by all instances per day.",
+    "today": "{wakes} wake-ups today",
+    "hours": "Hours"
+  },
+  "capacity": {
+    "title": "Machine capacity",
+    "description": "Allocated resources as a share of capacity.",
+    "cpu": "CPU %",
+    "memory": "Memory %",
+    "empty": "No nodes yet."
+  },
+  "alerts": {
+    "title": "Alerts",
+    "description": "Things that need attention.",
+    "none": "All good",
+    "nodeOffline": "Node {node} of {target} is offline",
+    "capacity": "{target} is at {percent}% capacity",
+    "failedInstances": "{count, plural, one {# instance has} other {# instances have}} failed or are unavailable",
+    "pendingDeletion": "{count, plural, one {# instance is} other {# instances are}} pending deletion",
+    "pendingEgress": "{count, plural, one {# egress request is} other {# egress requests are}} waiting for approval"
+  }
+}

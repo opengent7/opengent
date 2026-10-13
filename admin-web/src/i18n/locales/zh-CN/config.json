@@ -110,7 +110,10 @@
       "reclaim_notice_days": "回收前按这些天数提前通知所有者。",
       "snapshot_on_reclaim": "回收前保存快照以便恢复。",
       "archive_retention_days": "归档实例的保留时间。"
-    }
+    },
+    "projectTitle": "项目策略",
+    "projectDescription": "覆盖本项目的生命周期策略；未设置的字段继承租户层。",
+    "projectAdminDescription": "项目管理员可以设置存活时间、保持唤醒上限与成员是否可调整，数值不能超过租户的生效值。"
   },
   "quotas": {
     "tenantTitle": "租户上限与用量",
@@ -316,6 +319,11 @@
       "address_not_allowed": "地址不在白名单",
       "no_target_host": "缺少目标主机名",
       "resolve_failed": "解析失败"
-    }
+    },
+    "projectRules": "适用于本项目的规则",
+    "request": "申请放行",
+    "requestHelp": "申请租户白名单之外的地址；需要租户管理员审批后才生效。",
+    "requested": "申请已提交",
+    "submitRequest": "提交申请"
   }
 }

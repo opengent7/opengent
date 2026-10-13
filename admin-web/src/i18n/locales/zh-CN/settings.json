@@ -1,0 +1,81 @@
+{
+  "saved": "设置已保存",
+  "tabs": {
+    "general": "基本信息",
+    "branding": "品牌",
+    "sso": "单点登录",
+    "security": "安全策略",
+    "plan": "套餐与用量"
+  },
+  "general": {
+    "title": "基本信息",
+    "description": "租户名称与成员界面的默认语言、时区。",
+    "name": "名称",
+    "slug": "标识",
+    "slugHelp": "用于 URL 与 OIDC 登录地址，当前版本不能修改。",
+    "locale": "默认语言",
+    "timezone": "默认时区"
+  },
+  "branding": {
+    "title": "品牌",
+    "description": "显示名、主色与 Logo 会用在本租户的管理控制台与客户端中。",
+    "displayName": "显示名",
+    "primaryColor": "主色",
+    "pickColor": "选择颜色",
+    "reset": "恢复默认",
+    "colorHelp": "#rrggbb 格式。与背景的对比度不足时，该模式下会自动回退到默认强调色。",
+    "contrastLight": "该颜色在浅色背景上对比度不足，浅色模式下将使用默认强调色。",
+    "contrastDark": "该颜色在深色背景上对比度不足，深色模式下将使用默认强调色。",
+    "contrastBoth": "该颜色在浅色和深色背景上对比度都不足，将使用默认强调色。",
+    "preview": "主色预览",
+    "previewLight": "浅色模式",
+    "previewDark": "深色模式",
+    "logoLight": "浅色背景 Logo",
+    "logoDark": "深色背景 Logo",
+    "noLogo": "未设置",
+    "upload": "上传",
+    "remove": "移除",
+    "logoHelp": "PNG、JPEG 或 WebP，不超过 256 KiB。素材公开可读。",
+    "logoType": "只支持 PNG、JPEG、WebP",
+    "logoSize": "图片不能超过 256 KiB"
+  },
+  "sso": {
+    "title": "单点登录",
+    "description": "成员使用所在组织的身份提供方（OIDC）登录。",
+    "enabled": "启用单点登录",
+    "issuer": "Issuer",
+    "issuerHelp": "身份提供方的 OIDC Issuer 地址（HTTPS）。",
+    "clientId": "Client ID",
+    "clientSecret": "Client Secret",
+    "keepSecret": "留空保持不变（末 4 位 {last4}）",
+    "mappings": "角色映射",
+    "mappingsHelp": "按顺序取第一条匹配的组；都不匹配时使用默认角色。",
+    "groupsClaim": "组声明",
+    "group": "第 {n} 条的组",
+    "role": "第 {n} 条的角色",
+    "removeMapping": "移除第 {n} 条",
+    "addMapping": "添加映射",
+    "defaultRole": "默认角色",
+    "reject": "拒绝登录",
+    "callbackUrl": "回调地址",
+    "loginUrl": "登录地址",
+    "copy": "复制{what}",
+    "test": "测试连接",
+    "testOk": "OIDC 发现成功",
+    "testFailed": "OIDC 发现失败"
+  },
+  "security": {
+    "title": "安全策略",
+    "description": "对之后创建的实例生效；已有实例保持创建时的等级，重建后按新等级运行。",
+    "minSandbox": "最低沙箱等级",
+    "minSandboxHelp": "实例的沙箱等级取规格与租户最低等级中较强者。",
+    "memberCapabilities": "允许成员自行添加 Skill / MCP",
+    "memberCapabilitiesHelp": "关闭后成员只能使用管理员提供的条目。",
+    "blockedTitle": "有规格低于新的最低等级",
+    "blocked": "请先修改或删除这些规格：{classes}"
+  },
+  "plan": {
+    "title": "套餐与用量",
+    "description": "当前套餐：{plan}。上限由平台设置，只读。"
+  }
+}

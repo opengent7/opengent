@@ -1,7 +1,7 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { SectionPlaceholder } from "~/components/SectionPlaceholder";
 import { tenantHome } from "~/features/access/permissions";
+import { DashboardPage } from "~/features/dashboard/components/DashboardPage";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/")({
   beforeLoad: ({ context }) => {
@@ -11,5 +11,5 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/")({
       throw redirect({ to: "/t/$tenantSlug/projects", params: { tenantSlug } });
     if (home === "audit") throw redirect({ to: "/t/$tenantSlug/audit", params: { tenantSlug } });
   },
-  component: () => <SectionPlaceholder navKey="dashboard" />,
+  component: () => <DashboardPage tenant={Route.useParams().tenantSlug} />,
 });

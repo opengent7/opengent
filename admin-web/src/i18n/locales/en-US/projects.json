@@ -18,7 +18,11 @@
     "overview": "Overview",
     "members": "Members",
     "machines": "Machines",
-    "instances": "Instances"
+    "instances": "Instances",
+    "quota": "Quota",
+    "lifecycle": "Lifecycle",
+    "secrets": "Project secrets",
+    "egress": "Egress"
   },
   "create": {
     "open": "New project",

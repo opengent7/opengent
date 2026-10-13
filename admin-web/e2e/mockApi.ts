@@ -505,12 +505,155 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       state.enterViewCalls.push(enter[1]!);
       return route.fulfill({ status: 204 });
     }
-    // 配置。
     const body = () => {
       const b = req.postDataJSON() as Record<string, unknown>;
       state.writes.push({ key, body: b });
       return b;
     };
+    // 概览、审计、租户设置、Agent 目录。
+    if (key === "GET /usage/daily") {
+      const days = Number(url.searchParams.get("days") ?? 7);
+      const items = Array.from({ length: days }, (_, i) => {
+        const d = new Date(Date.now() - (days - 1 - i) * 86_400_000);
+        return {
+          date: d.toISOString().slice(0, 10),
+          instance_running_seconds: 3600 * (i + 1),
+          vcpu_seconds: 7200 * (i + 1),
+          memory_gib_seconds: 0,
+          storage_gib_hours: 0,
+          wake_count: i === days - 1 ? 4 : 1,
+        };
+      });
+      return json(route, 200, { items });
+    }
+    if (key === "GET /audit-logs") {
+      const result = url.searchParams.get("result");
+      const items = [
+        {
+          id: "aud_1",
+          actor_type: "user",
+          actor_id: "usr_1",
+          actor_role: "tenant_admin",
+          ip: "203.0.113.7",
+          user_agent: "Mozilla/5.0",
+          action: "createProject",
+          resource_type: "project",
+          resource_id: "prj_web",
+          params: { name: "Web" },
+          result: "success",
+          created_at: now,
+        },
+        {
+          id: "aud_2",
+          actor_type: "user",
+          actor_id: "usr_2",
+          actor_role: "member",
+          ip: "203.0.113.8",
+          user_agent: "curl/8",
+          action: "deleteTarget",
+          resource_type: "target",
+          resource_id: "tgt_main",
+          params: { reason: "denied" },
+          result: "failure",
+          created_at: now,
+        },
+      ].filter((x) => !result || x.result === result);
+      return json(route, 200, { items });
+    }
+    if (key === "PATCH /tenants/acme") return json(route, 200, { ...tenant(acme), ...body() });
+    if (key === "PUT /tenants/acme/branding")
+      return json(route, 200, { ...tenant(acme), branding: body() });
+    if (key === "PUT /tenants/acme/security-policy") {
+      const b = body();
+      if (b.min_sandbox_level === "gvisor") {
+        return json(route, 409, {
+          error: {
+            code: "INVALID_STATE",
+            message: "x",
+            details: { instance_classes: ["standard-2c4g"] },
+          },
+        });
+      }
+      return json(route, 200, { ...tenant(acme), security_policy: b });
+    }
+    if (key === "GET /tenants/acme/sso") return error(route, 404, "NOT_FOUND");
+    if (key === "PUT /tenants/acme/sso") {
+      const b = body();
+      return json(route, 200, {
+        ...b,
+        client_secret_last4: "abcd",
+        callback_url: "https://opengent.example.com/api/v1/auth/oidc/acme/callback",
+        login_url: "https://opengent.example.com/api/v1/auth/oidc/acme/authorize",
+        default_role: b.default_role ?? "",
+      });
+    }
+    if (key === "GET /agents") {
+      return json(route, 200, {
+        items: [
+          {
+            id: "agt_cc",
+            key: "claude-code",
+            display_name: "Claude Code",
+            t3_provider: "claudeAgent",
+            executable: "claude",
+            env_requirements: [],
+            auth_methods: [],
+            enabled_by_default: true,
+          },
+        ],
+      });
+    }
+    if (key === "GET /agents/claude-code/versions") {
+      return json(route, 200, {
+        items: [
+          {
+            id: "agv_2",
+            agent_key: "claude-code",
+            version: "2.1.40",
+            status: "published",
+            channel: "stable",
+            compatible_runtime: ">=0.3",
+            blocked_reason: "",
+            created_at: now,
+          },
+          {
+            id: "agv_1",
+            agent_key: "claude-code",
+            version: "2.1.10",
+            status: "blocked",
+            compatible_runtime: "",
+            blocked_reason: "安全问题",
+            created_at: now,
+          },
+        ],
+      });
+    }
+    const getPolicy = /^GET \/lifecycle-policies\/(project)\/([^/]+)$/.exec(key);
+    if (getPolicy) {
+      const p = state.lifecycle.find((x) => x.level === "project" && x.scope_id === getPolicy[2]);
+      return json(
+        route,
+        200,
+        p ?? { level: "project", scope_id: getPolicy[2], settings: {}, bounded: false },
+      );
+    }
+    if (key === "POST /egress-rule-requests") {
+      const b = body();
+      const r = {
+        id: `egr_${state.requests.length + 1}`,
+        requested_by: "usr_1",
+        cidr: "",
+        ports: [],
+        status: "pending",
+        private: false,
+        decision_reason: "",
+        created_at: now,
+        ...b,
+      };
+      state.requests.push(r);
+      return json(route, 201, r);
+    }
+    // 配置。
     if (key === "GET /instance-classes") return json(route, 200, { items: state.classes });
     if (key === "POST /instance-classes") {
       const b = body();

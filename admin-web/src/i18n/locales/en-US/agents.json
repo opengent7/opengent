@@ -1,0 +1,25 @@
+{
+  "description": "Agent versions, states and channels from the platform catalog (read-only). Tenant default channels and rollouts come later.",
+  "empty": "The platform catalog has no agents yet.",
+  "noVersions": "No versions yet",
+  "recommended": "stable: {stable} · beta: {beta}",
+  "fields": {
+    "version": "Version",
+    "status": "Status",
+    "channel": "Channel",
+    "runtime": "Compatible runtime",
+    "released": "Released"
+  },
+  "statuses": {
+    "discovered": "Discovered",
+    "testing": "Testing",
+    "verified": "Verified",
+    "published": "Published",
+    "deprecated": "Deprecated",
+    "blocked": "Blocked"
+  },
+  "channels": {
+    "stable": "stable",
+    "beta": "beta"
+  }
+}

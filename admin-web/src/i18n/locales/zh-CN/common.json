@@ -41,7 +41,14 @@
       "UNAUTHENTICATED": "登录已失效，请重新登录。",
       "PERMISSION_DENIED": "没有权限执行该操作。",
       "NOT_FOUND": "资源不存在或无权访问。",
-      "PASSWORD_CHANGE_REQUIRED": "请先修改初始密码。"
+      "PASSWORD_CHANGE_REQUIRED": "请先修改初始密码。",
+      "EGRESS_APPROVAL_REQUIRED": "超出租户白名单，请改为提交放行申请。",
+      "INVALID_ARGUMENT": "输入不符合要求，请检查后重试。",
+      "CONFLICT": "与已有资源冲突（例如名称已被占用）。",
+      "INVALID_STATE": "当前状态不允许这个操作。",
+      "QUOTA_EXCEEDED": "已达到配额上限。",
+      "OPERATION_IN_PROGRESS": "已有操作正在进行，请稍后再试。",
+      "UNAVAILABLE": "服务暂时不可用，请稍后重试。"
     },
     "unexpected": "页面出错了",
     "network": "无法连接到服务器，请检查网络后重试。"

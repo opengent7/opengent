@@ -7,6 +7,10 @@ import enCommon from "./locales/en-US/common.json";
 import enNav from "./locales/en-US/nav.json";
 import enShell from "./locales/en-US/shell.json";
 import enStatus from "./locales/en-US/status.json";
+import enAgents from "./locales/en-US/agents.json";
+import enDashboard from "./locales/en-US/dashboard.json";
+import enSettings from "./locales/en-US/settings.json";
+import enAudit from "./locales/en-US/audit.json";
 import enConfig from "./locales/en-US/config.json";
 import enMachines from "./locales/en-US/machines.json";
 import enInstances from "./locales/en-US/instances.json";
@@ -17,6 +21,10 @@ import zhCommon from "./locales/zh-CN/common.json";
 import zhNav from "./locales/zh-CN/nav.json";
 import zhShell from "./locales/zh-CN/shell.json";
 import zhStatus from "./locales/zh-CN/status.json";
+import zhAgents from "./locales/zh-CN/agents.json";
+import zhDashboard from "./locales/zh-CN/dashboard.json";
+import zhSettings from "./locales/zh-CN/settings.json";
+import zhAudit from "./locales/zh-CN/audit.json";
 import zhConfig from "./locales/zh-CN/config.json";
 import zhMachines from "./locales/zh-CN/machines.json";
 import zhInstances from "./locales/zh-CN/instances.json";
@@ -37,6 +45,10 @@ export const resources = {
     nav: zhNav,
     shell: zhShell,
     status: zhStatus,
+    agents: zhAgents,
+    dashboard: zhDashboard,
+    settings: zhSettings,
+    audit: zhAudit,
     config: zhConfig,
     machines: zhMachines,
     instances: zhInstances,
@@ -49,6 +61,10 @@ export const resources = {
     nav: enNav,
     shell: enShell,
     status: enStatus,
+    agents: enAgents,
+    dashboard: enDashboard,
+    settings: enSettings,
+    audit: enAudit,
     config: enConfig,
     machines: enMachines,
     instances: enInstances,

@@ -1,0 +1,62 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Spinner } from "~/components/ui/spinner";
+import { QuotaLimitsForm, quotaValid } from "~/features/config/components/QuotaLimitsForm";
+import type { QuotaLimits } from "~/features/config/quota";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+/** 编辑一组配额上限（项目配额、成员单独配额）。 */
+export function LimitsDialog({
+  title,
+  description,
+  initial,
+  save,
+  invalidate,
+  onClose,
+}: {
+  title: string;
+  description: string;
+  initial: QuotaLimits;
+  save: (v: QuotaLimits) => Promise<unknown>;
+  invalidate: readonly unknown[];
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(["config", "common"]);
+  const [value, setValue] = useState<QuotaLimits>(initial);
+  const m = useApiMutation({
+    mutationFn: save,
+    invalidate: [invalidate],
+    success: t("config:quotas.saved"),
+    onSuccess: onClose,
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <QuotaLimitsForm idPrefix="quota-edit" value={value} onChange={setValue} />
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button disabled={!quotaValid(value) || m.isPending} onClick={() => m.mutate(value)}>
+            {m.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("common:actions.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
