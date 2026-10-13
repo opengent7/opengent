@@ -657,34 +657,43 @@ WHERE i.tenant_id = $1
   AND i.state <> 'purged'
   AND ($2::text IS NULL OR i.project_id = $2)
   AND ($3::text IS NULL OR i.owner_id = $3)
-  AND ($4::text IS NULL
-       OR i.owner_id = $4
+  AND ($4::text[] IS NULL OR i.state = ANY ($4::text[]))
+  AND ($5::text IS NULL OR i.target_id = $5)
+  AND ($6::text IS NULL OR i.name ILIKE '%' || $6 || '%' ESCAPE '\')
+  AND ($7::text IS NULL
+       OR i.owner_id = $7
        OR EXISTS (SELECT 1 FROM project_members pm
                   WHERE pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id
-                    AND pm.user_id = $4 AND pm.role = 'project_admin'))
-  AND ($5::timestamptz IS NULL
-       OR (i.created_at, i.id) > ($5::timestamptz, $6::text))
+                    AND pm.user_id = $7 AND pm.role = 'project_admin'))
+  AND ($8::timestamptz IS NULL
+       OR (i.created_at, i.id) > ($8::timestamptz, $9::text))
 ORDER BY i.created_at, i.id
-LIMIT $7
+LIMIT $10
 `
 
 type ListInstancesPageParams struct {
 	TenantID       string
 	ProjectID      pgtype.Text
 	OwnerID        pgtype.Text
+	States         []string
+	TargetID       pgtype.Text
+	Q              pgtype.Text
 	AdminUserID    pgtype.Text
 	AfterCreatedAt pgtype.Timestamptz
 	AfterID        pgtype.Text
 	PageLimit      int32
 }
 
-// 实例列表，按 (created_at, id) 游标分页。owner_id 为空表示不按所有者过滤；admin_user_id 非空时
+// 实例列表，按 (created_at, id) 游标分页。owner_id、states、target_id、q 为空表示不按该条件过滤；admin_user_id 非空时
 // 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
 func (q *Queries) ListInstancesPage(ctx context.Context, arg ListInstancesPageParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listInstancesPage,
 		arg.TenantID,
 		arg.ProjectID,
 		arg.OwnerID,
+		arg.States,
+		arg.TargetID,
+		arg.Q,
 		arg.AdminUserID,
 		arg.AfterCreatedAt,
 		arg.AfterID,

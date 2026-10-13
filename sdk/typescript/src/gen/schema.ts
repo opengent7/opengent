@@ -1508,7 +1508,8 @@ export interface paths {
         /**
          * 实例列表
          * @description 默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-         *     项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。
+         *     项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+         *     `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
          *     错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
          */
         get: operations["listInstances"];
@@ -8279,6 +8280,13 @@ export interface operations {
                 page_token?: components["parameters"]["PageToken"];
                 scope?: "mine" | "tenant";
                 project_id?: string;
+                /** @description 只返回这些状态的实例（可重复，例如 `state=running&state=hibernated`） */
+                state?: ("pending" | "provisioning" | "starting" | "running" | "hibernating" | "hibernated" | "waking" | "restarting" | "stopping" | "stopped" | "reclaiming" | "archived" | "purged" | "failed" | "unavailable" | "snapshotting" | "rebuilding" | "delete_pending" | "deleting")[];
+                /** @description 只返回该成员的实例（`scope=tenant` 时有效；`scope=mine` 始终只有自己的实例） */
+                owner_id?: string;
+                target_id?: string;
+                /** @description 搜索词（不区分大小写的包含匹配） */
+                q?: components["parameters"]["SearchQuery"];
             };
             header: {
                 /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */

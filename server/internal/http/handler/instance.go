@@ -12,7 +12,7 @@ import (
 
 // InstanceService 是实例接口依赖的用例。
 type InstanceService interface {
-	List(ctx context.Context, scope, projectID string, pageSize int, pageToken string) (*service.InstancePage, error)
+	List(ctx context.Context, f service.InstanceFilter, pageSize int, pageToken string) (*service.InstancePage, error)
 	Get(ctx context.Context, instanceID string) (sqlc.AgentInstance, error)
 	GetOperation(ctx context.Context, operationID string) (sqlc.Operation, error)
 	Create(ctx context.Context, in service.CreateInstanceInput) (*service.InstanceOp, error)
@@ -49,7 +49,16 @@ func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObj
 	if req.Params.Scope != nil {
 		scope = string(*req.Params.Scope)
 	}
-	page, err := a.Instances.List(ctx, scope, deref(req.Params.ProjectId), deref(req.Params.PageSize), deref(req.Params.PageToken))
+	f := service.InstanceFilter{
+		Scope: scope, ProjectID: deref(req.Params.ProjectId), OwnerID: deref(req.Params.OwnerId),
+		TargetID: deref(req.Params.TargetId), Query: deref(req.Params.Q),
+	}
+	if req.Params.State != nil {
+		for _, st := range *req.Params.State {
+			f.States = append(f.States, string(st))
+		}
+	}
+	page, err := a.Instances.List(ctx, f, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
 		return nil, err
 	}

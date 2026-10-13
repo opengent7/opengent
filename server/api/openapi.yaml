@@ -3169,7 +3169,8 @@ paths:
       summary: 实例列表
       description: |
         默认（`scope=mine`）只返回自己的实例；`scope=tenant` 返回调用者可管理的实例：租户管理员为全部实例，
-        项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。
+        项目管理员为所管理项目中的实例与自己的实例，其他成员仍只有自己的实例。可按项目、状态、所有者、机器筛选，
+        `q` 按名称搜索（Admin Web 实例列表，需求文档 §10.2.3）。
         错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
       parameters:
         - $ref: "#/components/parameters/TenantHeader"
@@ -3188,6 +3189,34 @@ paths:
           schema:
             type: string
             example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+        - name: state
+          in: query
+          required: false
+          description: 只返回这些状态的实例（可重复，例如 `state=running&state=hibernated`）
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 20
+            items:
+              type: string
+              enum: [pending, provisioning, starting, running, hibernating, hibernated, waking, restarting, stopping,
+                     stopped, reclaiming, archived, purged, failed, unavailable, snapshotting, rebuilding, delete_pending,
+                     deleting]
+        - name: owner_id
+          in: query
+          required: false
+          description: 只返回该成员的实例（`scope=tenant` 时有效；`scope=mine` 始终只有自己的实例）
+          schema:
+            type: string
+            example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+        - name: target_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+        - $ref: "#/components/parameters/SearchQuery"
       responses:
         "200":
           description: 实例

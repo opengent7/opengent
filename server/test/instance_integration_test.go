@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -381,6 +382,29 @@ func TestInstanceLifecycle(t *testing.T) {
 	if items := c.do(http.MethodGet, "/instances?scope=tenant", nil, bearer(w.memberB), tenantHeader(w.slugB)).body["items"].([]any); len(items) != 0 {
 		t.Fatalf("cross-tenant listing must be empty: %v", items)
 	}
+	// 筛选：状态（可重复）、所有者、机器、名称搜索（% 与 _ 按字面匹配）。
+	count := func(query string) int {
+		r := c.do(http.MethodGet, "/instances?scope=tenant&"+query, nil, bearer(w.adminA), h)
+		expect(t, r, http.StatusOK, "")
+		return len(r.body["items"].([]any))
+	}
+	name, owner := inst["name"].(string), inst["owner_id"].(string)
+	for query, want := range map[string]int{
+		"state=running":                  1,
+		"state=stopped&state=hibernated": 0,
+		"owner_id=" + owner:              1,
+		"owner_id=usr_none":              0,
+		"target_id=" + target:            1,
+		"target_id=tgt_none":             0,
+		"q=" + strings.ToUpper(name[:3]): 1,
+		"q=%25":                          0,
+		"state=running&q=" + name + "&owner_id=" + owner: 1,
+	} {
+		if got := count(query); got != want {
+			t.Fatalf("filter %q: got %d instances, want %d", query, got, want)
+		}
+	}
+	expect(t, c.do(http.MethodGet, "/instances?scope=tenant&state=bogus", nil, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
 	// 状态矩阵：运行中不能 start；操作进行中不能再变更。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusConflict, "INVALID_STATE")
