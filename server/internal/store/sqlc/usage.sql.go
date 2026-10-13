@@ -11,6 +11,54 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const dailyUsage = `-- name: DailyUsage :many
+SELECT (period_start AT TIME ZONE $1::text)::date AS day, metric, sum(value)::float8 AS total
+FROM usage_records
+WHERE tenant_id = $2 AND period_start >= $3
+  AND ($4::text IS NULL OR project_id = $4)
+GROUP BY 1, 2
+ORDER BY 1, 2
+`
+
+type DailyUsageParams struct {
+	Tz        string
+	TenantID  string
+	Since     pgtype.Timestamptz
+	ProjectID pgtype.Text
+}
+
+type DailyUsageRow struct {
+	Day    pgtype.Date
+	Metric string
+	Total  float64
+}
+
+// 租户每日用量（概览趋势图）：按时区划分日期，可按项目筛选。
+func (q *Queries) DailyUsage(ctx context.Context, arg DailyUsageParams) ([]DailyUsageRow, error) {
+	rows, err := q.db.Query(ctx, dailyUsage,
+		arg.Tz,
+		arg.TenantID,
+		arg.Since,
+		arg.ProjectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DailyUsageRow{}
+	for rows.Next() {
+		var i DailyUsageRow
+		if err := rows.Scan(&i.Day, &i.Metric, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const earliestUsageEvent = `-- name: EarliestUsageEvent :one
 SELECT coalesce(min(started_at), $1::timestamptz)::timestamptz FROM usage_events
 `

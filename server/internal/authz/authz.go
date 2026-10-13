@@ -79,6 +79,8 @@ const (
 	SecretManage TenantAction = "secret.manage"
 	// CapabilityManage 维护租户公用的 Skill、MCP 与 Agent 插件（需求文档 §9.8）。
 	CapabilityManage TenantAction = "capability.manage"
+	// UsageRead 查看租户用量汇总（概览趋势图，需求文档 §10.2.1）。
+	UsageRead TenantAction = "usage.read"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -107,6 +109,7 @@ var tenantRules = map[TenantAction]map[string]bool{
 	EgressManage:          {TenantAdmin: true},
 	SecretManage:          {TenantAdmin: true},
 	CapabilityManage:      {TenantAdmin: true},
+	UsageRead:             {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。

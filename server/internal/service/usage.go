@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -124,4 +125,87 @@ func PruneUsage(ctx context.Context, s Store, now time.Time) (int64, error) {
 		return 0, fmt.Errorf("prune usage: %w", err)
 	}
 	return n, nil
+}
+
+// DailyUsage 是一天的用量合计。
+type DailyUsage struct {
+	Date                   time.Time
+	InstanceRunningSeconds float64
+	VCPUSeconds            float64
+	MemoryGiBSeconds       float64
+	StorageGiBHours        float64
+	WakeCount              float64
+}
+
+// MaxUsageDays 是每日用量一次最多返回的天数。
+const MaxUsageDays = 90
+
+// Daily 返回当前租户最近 days 天（含今天，按 tz 划分日期）的每日用量，没有记录的日期为 0（需求文档 §10.2.1 趋势图）。
+// projectID 非空时只统计该项目。只允许租户管理员。
+func (s *UsageService) Daily(ctx context.Context, days int, tz, projectID string, now time.Time) ([]DailyUsage, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.UsageRead); err != nil {
+		return nil, err
+	}
+	if days == 0 {
+		days = 7
+	}
+	if days < 1 || days > MaxUsageDays {
+		return nil, invalidArgument("days", fmt.Errorf("must be between 1 and %d", MaxUsageDays))
+	}
+	if tz == "" {
+		tz = "UTC"
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return nil, invalidArgument("tz", errors.New("unknown time zone"))
+	}
+	local := now.In(loc)
+	first := time.Date(local.Year(), local.Month(), local.Day()-days+1, 0, 0, 0, 0, loc)
+	out := make([]DailyUsage, days)
+	index := map[string]int{}
+	for i := range out {
+		d := first.AddDate(0, 0, i)
+		out[i].Date = time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+		index[out[i].Date.Format(time.DateOnly)] = i
+	}
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if projectID != "" {
+			if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
+				return err
+			}
+		}
+		rows, err := q.DailyUsage(ctx, sqlc.DailyUsageParams{
+			Tz: loc.String(), TenantID: sc.TenantID, Since: ts(first.UTC()), ProjectID: optText(projectID),
+		})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			i, ok := index[r.Day.Time.Format(time.DateOnly)]
+			if !ok {
+				continue
+			}
+			switch r.Metric {
+			case "instance_running_seconds":
+				out[i].InstanceRunningSeconds = r.Total
+			case "vcpu_seconds":
+				out[i].VCPUSeconds = r.Total
+			case "memory_gib_seconds":
+				out[i].MemoryGiBSeconds = r.Total
+			case "storage_gib_hours":
+				out[i].StorageGiBHours = r.Total
+			case "wake_count":
+				out[i].WakeCount = r.Total
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("daily usage in %s: %w", sc.TenantID, err)
+	}
+	return out, nil
 }

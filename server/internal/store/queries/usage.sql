@@ -88,6 +88,15 @@ SELECT * FROM usage_records
 WHERE tenant_id = $1 AND instance_id = $2 AND period_start >= sqlc.arg('since')
 ORDER BY period_start, metric;
 
+-- name: DailyUsage :many
+-- 租户每日用量（概览趋势图）：按时区划分日期，可按项目筛选。
+SELECT (period_start AT TIME ZONE sqlc.arg('tz')::text)::date AS day, metric, sum(value)::float8 AS total
+FROM usage_records
+WHERE tenant_id = sqlc.arg('tenant_id') AND period_start >= sqlc.arg('since')
+  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+GROUP BY 1, 2
+ORDER BY 1, 2;
+
 -- name: PruneUsageEvents :execrows
 -- 删除超过保留期（30 天）的原始事件；仍在运行的区间保留（平台作用域的系统维护）。
 DELETE FROM usage_events WHERE coalesce(ended_at, started_at) < $1 AND NOT (kind = 'running' AND ended_at IS NULL);

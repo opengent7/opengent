@@ -5628,6 +5628,63 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /usage/daily:
+    get:
+      operationId: getDailyUsage
+      tags: [usage]
+      summary: 每日用量
+      description: |
+        当前租户最近 `days` 天按天汇总的用量（按 `tz` 时区划分日期，缺省 UTC），没有用量的日期返回 0。供 Admin Web 概览的
+        趋势图使用（需求文档 §10.2.1、§6.9）；数据来自按小时汇总的用量记录，最近一小时可能尚未汇总。租户管理员。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 90
+            default: 7
+        - name: tz
+          in: query
+          required: false
+          description: IANA 时区名，例如 `Asia/Shanghai`
+          schema:
+            type: string
+            maxLength: 64
+            example: Asia/Shanghai
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+            example: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+      responses:
+        "200":
+          description: 每日用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyUsageList"
+              example:
+                items:
+                  - date: "2026-10-12"
+                    instance_running_seconds: 86400
+                    vcpu_seconds: 172800
+                    memory_gib_seconds: 345600
+                    storage_gib_hours: 480
+                    wake_count: 3
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /audit-logs:
     get:
       operationId: listAuditLogs
@@ -8679,6 +8736,36 @@ components:
         created_at:
           type: string
           format: date-time
+    DailyUsage:
+      type: object
+      required: [date, instance_running_seconds, vcpu_seconds, memory_gib_seconds, storage_gib_hours, wake_count]
+      properties:
+        date:
+          type: string
+          format: date
+        instance_running_seconds:
+          type: number
+          format: double
+        vcpu_seconds:
+          type: number
+          format: double
+        memory_gib_seconds:
+          type: number
+          format: double
+        storage_gib_hours:
+          type: number
+          format: double
+        wake_count:
+          type: number
+          format: double
+    DailyUsageList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DailyUsage"
     AuditLogList:
       type: object
       required: [items]

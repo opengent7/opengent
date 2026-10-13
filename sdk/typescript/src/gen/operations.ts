@@ -215,4 +215,7 @@ export const operations = {
     update: { method: "patch", path: "/tenants/{tenant}", operationId: "updateTenant" },
     updatePlan: { method: "patch", path: "/plans/{plan}", operationId: "updatePlan" },
   },
+  usage: {
+    getDaily: { method: "get", path: "/usage/daily", operationId: "getDailyUsage" },
+  },
 } as const;
