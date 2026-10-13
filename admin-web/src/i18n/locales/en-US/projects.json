@@ -22,7 +22,8 @@
     "quota": "Quota",
     "lifecycle": "Lifecycle",
     "secrets": "Project secrets",
-    "egress": "Egress"
+    "egress": "Egress",
+    "capabilities": "Skills / MCP / plugins"
   },
   "create": {
     "open": "New project",

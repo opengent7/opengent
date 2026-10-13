@@ -12,6 +12,7 @@ import type { InstanceFilters } from "~/features/instances/api";
 import { InstancesTable } from "~/features/instances/components/InstancesTable";
 import { projectQuery } from "~/features/projects/api";
 import { SecretsTable } from "~/features/config/components/SecretsTable";
+import { ProjectCapabilitiesTab } from "~/features/projects/components/ProjectCapabilitiesTab";
 import { ProjectEgressTab } from "~/features/projects/components/ProjectEgressTab";
 import { ProjectLifecycleTab } from "~/features/projects/components/ProjectLifecycleTab";
 import { ProjectMachinesTab } from "~/features/projects/components/ProjectMachinesTab";
@@ -28,6 +29,7 @@ export const PROJECT_TABS = [
   "lifecycle",
   "secrets",
   "egress",
+  "capabilities",
 ] as const;
 export type ProjectTab = (typeof PROJECT_TABS)[number];
 
@@ -39,7 +41,7 @@ type ProjectDetailPageProps = {
   instanceFilters: InstanceFilters;
 };
 
-/** 项目详情（需求文档 §10.2.15）：概要与设置、成员、可用机器、实例、配额、生命周期策略、项目级密钥、出站规则与申请。 */
+/** 项目详情（需求文档 §10.2.15）：概要与设置、成员、可用机器、实例、配额、生命周期策略、项目级密钥、出站规则与申请、Skill / MCP / 插件。 */
 export function ProjectDetailPage({
   tenant,
   projectId,
@@ -115,6 +117,9 @@ export function ProjectDetailPage({
           </TabsContent>
           <TabsContent value="egress" className="pt-4">
             <ProjectEgressTab tenant={tenant} project={query.data} />
+          </TabsContent>
+          <TabsContent value="capabilities" className="pt-4">
+            <ProjectCapabilitiesTab tenant={tenant} project={query.data} />
           </TabsContent>
         </Tabs>
       ) : null}

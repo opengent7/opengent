@@ -139,6 +139,12 @@ const ACTION_RESULT: Record<string, string> = {
 };
 
 export type MockState = {
+  skills: Record<string, unknown>[];
+  mcps: Record<string, unknown>[];
+  plugins: Record<string, unknown>[];
+  pluginVersions: Record<string, unknown>[];
+  assignments: Record<string, unknown>[];
+  uploads: { path: string; contentType: string; size: number }[];
   classes: Record<string, unknown>[];
   lifecycle: {
     level: string;
@@ -197,6 +203,12 @@ function error(route: Route, status: number, code: string) {
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
   const state: MockState = {
+    skills: [],
+    mcps: [],
+    plugins: [],
+    pluginVersions: [],
+    assignments: [],
+    uploads: [],
     classes: [],
     lifecycle: [],
     memberDefaults: {},
@@ -510,6 +522,201 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       state.writes.push({ key, body: b });
       return b;
     };
+    // Skill、MCP 与插件。
+    if (key === "GET /skills") return json(route, 200, { items: state.skills });
+    if (key === "POST /skills") {
+      const b = body();
+      const sk = {
+        id: `skl_${b.name}`,
+        ...b,
+        applicable_agents: b.applicable_agents ?? [],
+        status: "active",
+        mode: b.mode ?? "default",
+        current_version: 0,
+        description: b.description ?? "",
+        created_by: "usr_1",
+        created_at: now,
+        updated_at: now,
+      };
+      state.skills.push(sk);
+      return json(route, 201, sk);
+    }
+    const ver = /^POST \/(skills|agent-plugins)\/([^/:]+)\/versions$/.exec(key);
+    if (ver) {
+      const ct = req.headers()["content-type"] ?? "";
+      const size = req.postDataBuffer()?.length ?? 0;
+      state.uploads.push({ path: path, contentType: ct, size });
+      if (ver[1] === "skills") {
+        const sk = state.skills.find((x) => x.id === ver[2])!;
+        sk.current_version = Number(sk.current_version) + 1;
+        return json(route, 201, {
+          id: `skv_${sk.current_version}`,
+          version: sk.current_version,
+          sha256: "ab".repeat(32),
+          size_bytes: size,
+          source: { type: "upload" },
+          git_commit: "",
+          created_by: "usr_1",
+          created_at: now,
+        });
+      }
+      const v = {
+        id: `plv_${state.pluginVersions.length + 1}`,
+        plugin_id: ver[2],
+        version: state.pluginVersions.length + 1,
+        sha256: "cd".repeat(32),
+        size_bytes: size,
+        source: ct.includes("json")
+          ? { type: "git", ...(req.postDataJSON() as object) }
+          : { type: "upload" },
+        git_commit: "",
+        manifest: {
+          name: "jira",
+          version: "1.0.0",
+          description: "",
+          commands: ["triage"],
+          agents: [],
+          skills: ["jira-search"],
+          hooks: [{ event: "PostToolUse", matcher: "Bash", command: "./hooks/log.sh" }],
+          mcp_servers: [
+            { name: "jira", type: "http", command: "", url: "https://jira.example.com/mcp" },
+          ],
+          apps: [],
+          env: ["JIRA_TOKEN"],
+          domains: ["jira.example.com"],
+        },
+        approved: false,
+        uncovered_domains: ["jira.example.com"],
+        created_by: "usr_1",
+        created_at: now,
+      };
+      state.pluginVersions.push(v);
+      return json(route, 201, v);
+    }
+    const skillVersions = /^GET \/(skills|agent-plugins)\/([^/:]+)\/versions$/.exec(key);
+    if (skillVersions) {
+      return json(route, 200, {
+        items:
+          skillVersions[1] === "agent-plugins"
+            ? state.pluginVersions.filter((v) => v.plugin_id === skillVersions[2])
+            : [],
+      });
+    }
+    if (key === "GET /mcp-servers") return json(route, 200, { items: state.mcps });
+    if (key === "POST /mcp-servers") {
+      const b = body();
+      const remote = b.remote as { url: string } | undefined;
+      const m = {
+        id: `mcp_${b.name}`,
+        ...b,
+        applicable_agents: b.applicable_agents ?? [],
+        status: "active",
+        mode: b.mode ?? "default",
+        config_version: 1,
+        description: b.description ?? "",
+        uncovered_domains: remote ? [new URL(remote.url).hostname] : [],
+        created_by: "usr_1",
+        created_at: now,
+        updated_at: now,
+      };
+      state.mcps.push(m);
+      return json(route, 201, m);
+    }
+    const mcpEgress = /^(GET|POST) \/(mcp-servers|agent-plugins)\/([^/:]+)\/egress(:allow)?$/.exec(
+      key,
+    );
+    if (mcpEgress) {
+      const m = (mcpEgress[2] === "mcp-servers" ? state.mcps : state.plugins).find(
+        (x) => x.id === mcpEgress[3],
+      )!;
+      if (mcpEgress[1] === "POST") {
+        const allowed = (body().domains as string[]) ?? [];
+        m.uncovered_domains = ((m.uncovered_domains as string[]) ?? []).filter(
+          (d) => !allowed.includes(d),
+        );
+      }
+      const all =
+        mcpEgress[2] === "mcp-servers" ? [new URL((m.remote as { url: string }).url).hostname] : [];
+      return json(route, 200, {
+        items: all.map((d) => ({
+          domain: d,
+          port: 443,
+          status: (m.uncovered_domains as string[]).includes(d) ? "missing" : "allowed",
+          request_id: "",
+        })),
+      });
+    }
+    if (key === "GET /agent-plugins") return json(route, 200, { items: state.plugins });
+    if (key === "POST /agent-plugins") {
+      const b = body();
+      const pl = {
+        id: `plg_${b.name}`,
+        ...b,
+        description: b.description ?? "",
+        status: "active",
+        mode: b.mode ?? "optional",
+        current_version: 0,
+        secret_refs: [],
+        created_by: "usr_1",
+        created_at: now,
+        updated_at: now,
+      };
+      state.plugins.push(pl);
+      return json(route, 201, pl);
+    }
+    const plUpdate = /^PATCH \/(skills|mcp-servers|agent-plugins)\/([^/:]+)$/.exec(key);
+    if (plUpdate) {
+      const list =
+        plUpdate[1] === "skills"
+          ? state.skills
+          : plUpdate[1] === "mcp-servers"
+            ? state.mcps
+            : state.plugins;
+      const x = list.find((y) => y.id === plUpdate[2])!;
+      Object.assign(x, body());
+      return json(route, 200, x);
+    }
+    const approve = /^POST \/agent-plugins\/([^/:]+)\/versions\/([^/:]+):approve$/.exec(key);
+    if (approve) {
+      const pl = state.plugins.find((x) => x.id === approve[1])!;
+      const v = state.pluginVersions.find((x) => x.id === approve[2])!;
+      body();
+      v.approved = true;
+      pl.current_version = v.version;
+      return json(route, 200, pl);
+    }
+    if (key === "GET /capability-assignments") {
+      const items = state.skills
+        .filter((x) => x.scope === "tenant")
+        .map((x) => ({
+          capability_type: "skill",
+          capability_id: x.id,
+          name: x.name,
+          scope: "tenant",
+          tenant_mode: x.mode,
+          project_mode: "",
+          mode: x.mode,
+        }));
+      for (const a of state.assignments) {
+        const it = items.find((x) => x.capability_id === a.capability_id);
+        if (it && a.project_id) {
+          it.project_mode = a.mode === "inherit" ? "" : String(a.mode);
+          it.mode = a.mode === "inherit" ? it.tenant_mode : a.mode;
+        }
+      }
+      return json(route, 200, { items });
+    }
+    if (key === "PUT /capability-assignments") {
+      const b = body();
+      state.assignments.push(b);
+      if (!b.project_id) {
+        const x = [...state.skills, ...state.mcps, ...state.plugins].find(
+          (y) => y.id === b.capability_id,
+        );
+        if (x) x.mode = b.mode;
+      }
+      return json(route, 200, b);
+    }
     // 概览、审计、租户设置、Agent 目录。
     if (key === "GET /usage/daily") {
       const days = Number(url.searchParams.get("days") ?? 7);

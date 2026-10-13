@@ -1,0 +1,98 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { BlocksIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { DataTable } from "~/components/DataTable";
+import { Badge } from "~/components/ui/badge";
+import { assignmentsQuery } from "~/features/capabilities/api";
+import { McpTable, SkillsTable } from "~/features/capabilities/components/CapabilityTables";
+import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
+
+type Assignment = components["schemas"]["CapabilityAssignment"];
+
+/**
+ * 项目的 Skill、MCP 与插件（需求文档 §10.2.15）：调整租户公用条目在本项目的下发方式（继承 / 默认启用 / 可选 / 本项目停用），
+ * 维护项目自用的 Skill 与 MCP。
+ */
+export function ProjectCapabilitiesTab({
+  tenant,
+  project,
+}: {
+  tenant: string;
+  project: components["schemas"]["Project"];
+}) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const query = useQuery(assignmentsQuery(tenant, project.id));
+  const rows = query.data?.items.filter((a) => a.scope === "tenant");
+  const columns: ColumnDef<Assignment>[] = [
+    {
+      id: "name",
+      header: t("capabilities:fields.name"),
+      cell: ({ row }) => <span className="font-mono font-medium">{row.original.name}</span>,
+    },
+    {
+      id: "type",
+      header: t("capabilities:fields.type"),
+      cell: ({ row }) => (
+        <Badge variant="outline">{t(`capabilities:types.${row.original.capability_type}`)}</Badge>
+      ),
+    },
+    {
+      id: "tenantMode",
+      header: t("capabilities:tenantMode"),
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          {t(`capabilities:modes.${row.original.tenant_mode as Mode}`)}
+        </span>
+      ),
+    },
+    {
+      id: "projectMode",
+      header: t("capabilities:projectMode"),
+      cell: ({ row }) => (
+        <ModeSelect
+          tenant={tenant}
+          kind={row.original.capability_type}
+          id={row.original.capability_id}
+          name={row.original.name}
+          value={(row.original.project_mode || "inherit") as Mode}
+          options={["inherit", "default", "optional", "disabled"]}
+          projectId={project.id}
+        />
+      ),
+    },
+    {
+      id: "effective",
+      header: t("capabilities:effectiveMode"),
+      cell: ({ row }) => (
+        <Badge variant="secondary">{t(`capabilities:modes.${row.original.mode}`)}</Badge>
+      ),
+    },
+  ];
+  return (
+    <div className="flex flex-col gap-6">
+      <section className="flex flex-col gap-2">
+        <h2 className="text-sm font-medium">{t("capabilities:project.shared")}</h2>
+        <DataTable
+          columns={columns}
+          data={rows}
+          isPending={query.isPending}
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          getRowId={(a) => `${a.capability_type}/${a.capability_id}`}
+          empty={{ icon: BlocksIcon, title: t("capabilities:project.noShared") }}
+        />
+      </section>
+      <section className="flex flex-col gap-2">
+        <h2 className="text-sm font-medium">{t("capabilities:project.ownSkills")}</h2>
+        <SkillsTable tenant={tenant} projectId={project.id} />
+      </section>
+      <section className="flex flex-col gap-2">
+        <h2 className="text-sm font-medium">{t("capabilities:project.ownMcp")}</h2>
+        <McpTable tenant={tenant} projectId={project.id} />
+      </section>
+    </div>
+  );
+}

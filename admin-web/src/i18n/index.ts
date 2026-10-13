@@ -7,6 +7,7 @@ import enCommon from "./locales/en-US/common.json";
 import enNav from "./locales/en-US/nav.json";
 import enShell from "./locales/en-US/shell.json";
 import enStatus from "./locales/en-US/status.json";
+import enCapabilities from "./locales/en-US/capabilities.json";
 import enAgents from "./locales/en-US/agents.json";
 import enDashboard from "./locales/en-US/dashboard.json";
 import enSettings from "./locales/en-US/settings.json";
@@ -21,6 +22,7 @@ import zhCommon from "./locales/zh-CN/common.json";
 import zhNav from "./locales/zh-CN/nav.json";
 import zhShell from "./locales/zh-CN/shell.json";
 import zhStatus from "./locales/zh-CN/status.json";
+import zhCapabilities from "./locales/zh-CN/capabilities.json";
 import zhAgents from "./locales/zh-CN/agents.json";
 import zhDashboard from "./locales/zh-CN/dashboard.json";
 import zhSettings from "./locales/zh-CN/settings.json";
@@ -45,6 +47,7 @@ export const resources = {
     nav: zhNav,
     shell: zhShell,
     status: zhStatus,
+    capabilities: zhCapabilities,
     agents: zhAgents,
     dashboard: zhDashboard,
     settings: zhSettings,
@@ -61,6 +64,7 @@ export const resources = {
     nav: enNav,
     shell: enShell,
     status: enStatus,
+    capabilities: enCapabilities,
     agents: enAgents,
     dashboard: enDashboard,
     settings: enSettings,
