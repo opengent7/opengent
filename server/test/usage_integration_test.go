@@ -101,6 +101,32 @@ func TestUsageMetering(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := usageRecords(t, w.tenantA, id, hour)
+
+	// 每日用量接口：租户管理员按天合计；其他角色 403；参数校验。
+	daily := c.do(http.MethodGet, "/usage/daily?days=2&tz=Asia/Shanghai", nil, bearer(w.adminA), h)
+	expect(t, daily, http.StatusOK, "")
+	items := daily.body["items"].([]any)
+	var wakes, running float64
+	for _, it := range items {
+		m := it.(map[string]any)
+		wakes += m["wake_count"].(float64)
+		running += m["instance_running_seconds"].(float64)
+	}
+	if len(items) != 2 || wakes != 1 || math.Abs(running-got["instance_running_seconds"]) > 1 {
+		t.Fatalf("daily usage: %v (records %v)", items, got)
+	}
+	expect(t, c.do(http.MethodGet, "/usage/daily", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodGet, "/usage/daily?tz=Mars/Base", nil, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodGet, "/usage/daily?days=91", nil, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+	other := c.do(http.MethodGet, "/usage/daily?days=2", nil, bearer(w.memberB), tenantHeader(w.slugB))
+	if other.status == http.StatusOK {
+		for _, it := range other.body["items"].([]any) {
+			if it.(map[string]any)["wake_count"].(float64) != 0 {
+				t.Fatalf("tenant B sees tenant A's usage: %v", other.body)
+			}
+		}
+	}
+
 	end := hour.Add(time.Hour)
 	wantRunning := ran.Seconds() + end.Sub(segs[1].started).Seconds()
 	if segs[1].started.Before(hour) || segs[1].started.After(end) {

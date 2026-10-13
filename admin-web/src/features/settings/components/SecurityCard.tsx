@@ -1,0 +1,116 @@
+import type { components } from "@opengent/sdk";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { isApiError } from "~/api/errors";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "~/components/ui/field";
+import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { tenantKeys } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type Tenant = components["schemas"]["Tenant"];
+type Policy = components["schemas"]["TenantSecurityPolicy"];
+const LEVELS = ["standard", "gvisor", "kata"] as const;
+
+/** 安全策略（需求文档 §6.8.5）：最低沙箱等级、是否允许成员自行添加 Skill / MCP。 */
+export function SecurityCard({ tenant }: { tenant: Tenant }) {
+  const { t } = useTranslation(["settings", "common"]);
+  const [p, setP] = useState<Policy>(tenant.security_policy);
+  const [error, setError] = useState<unknown>(null);
+  const dirty = JSON.stringify(p) !== JSON.stringify(tenant.security_policy);
+  const save = useApiMutation({
+    mutationFn: () => api.tenants.setSecurityPolicy({ path: { tenant: tenant.slug }, body: p }),
+    invalidate: [tenantKeys.detail(tenant.slug)],
+    success: t("settings:saved"),
+  });
+  const blocking =
+    isApiError(error, "INVALID_STATE") && Array.isArray(error.details.instance_classes)
+      ? (error.details.instance_classes as string[])
+      : null;
+  return (
+    <Card className="max-w-2xl">
+      <CardHeader>
+        <CardTitle>{t("settings:security.title")}</CardTitle>
+        <CardDescription>{t("settings:security.description")}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <FieldGroup>
+          {blocking ? (
+            <Alert variant="destructive">
+              <AlertTitle>{t("settings:security.blockedTitle")}</AlertTitle>
+              <AlertDescription>
+                {t("settings:security.blocked", { classes: blocking.join(", ") })}
+              </AlertDescription>
+            </Alert>
+          ) : error ? (
+            <ErrorAlert error={error} />
+          ) : null}
+          <Field>
+            <FieldLabel>{t("settings:security.minSandbox")}</FieldLabel>
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              aria-label={t("settings:security.minSandbox")}
+              value={[p.min_sandbox_level]}
+              onValueChange={(v) =>
+                v[0] && setP({ ...p, min_sandbox_level: v[0] as Policy["min_sandbox_level"] })
+              }
+            >
+              {LEVELS.map((l) => (
+                <ToggleGroupItem key={l} value={l} className="font-mono">
+                  {l}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <FieldDescription>{t("settings:security.minSandboxHelp")}</FieldDescription>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="allow-member-caps"
+              checked={p.allow_member_capabilities}
+              onCheckedChange={(c) => setP({ ...p, allow_member_capabilities: c })}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="allow-member-caps">
+                {t("settings:security.memberCapabilities")}
+              </FieldLabel>
+              <FieldDescription>{t("settings:security.memberCapabilitiesHelp")}</FieldDescription>
+            </FieldContent>
+          </Field>
+        </FieldGroup>
+      </CardContent>
+      <CardFooter className="justify-end pt-4">
+        <Button
+          disabled={!dirty || save.isPending}
+          onClick={() => {
+            setError(null);
+            save.mutate(undefined, { onError: setError });
+          }}
+        >
+          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("common:actions.save")}
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}

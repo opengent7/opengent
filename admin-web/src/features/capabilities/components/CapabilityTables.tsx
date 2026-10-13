@@ -1,0 +1,484 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { BlocksIcon, PlugIcon, PlusIcon, ServerCogIcon, TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { DataTable } from "~/components/DataTable";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { useCan } from "~/features/access/useCan";
+import { capKeys, mcpQuery, pluginsQuery, skillsQuery } from "~/features/capabilities/api";
+import { CapabilityMenu } from "~/features/capabilities/components/CapabilityMenu";
+import { EgressConfirmDialog } from "~/features/capabilities/components/EgressConfirmDialog";
+import { McpDialog } from "~/features/capabilities/components/McpDialog";
+import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
+import { PluginDialog } from "~/features/capabilities/components/PluginDialog";
+import { PluginReviewDialog } from "~/features/capabilities/components/PluginReviewDialog";
+import { SkillDialog } from "~/features/capabilities/components/SkillDialog";
+import { VersionDialog } from "~/features/capabilities/components/VersionDialog";
+import { VersionsSheet } from "~/features/capabilities/components/VersionsSheet";
+
+type Skill = components["schemas"]["Skill"];
+type Mcp = components["schemas"]["McpServer"];
+type Plugin = components["schemas"]["AgentPlugin"];
+type PluginVersion = components["schemas"]["AgentPluginVersion"];
+
+const STATUS_VARIANT = {
+  active: "secondary",
+  disabled: "outline",
+  blocked: "destructive",
+} as const;
+
+/** "适用的 Agent"列；不限制时显示全部。 */
+function agentsColumn<T extends { applicable_agents: string[] }>(
+  t: (k: string) => string,
+): ColumnDef<T> {
+  return {
+    id: "agents",
+    header: t("capabilities:fields.agents"),
+    meta: { label: t("capabilities:fields.agents") },
+    cell: ({ row }) =>
+      row.original.applicable_agents.length === 0 ? (
+        <span className="text-muted-foreground">{t("capabilities:allAgents")}</span>
+      ) : (
+        <div className="flex flex-wrap gap-1">
+          {row.original.applicable_agents.map((a) => (
+            <Badge key={a} variant="outline">
+              {t(`capabilities:agents.${a}`)}
+            </Badge>
+          ))}
+        </div>
+      ),
+  };
+}
+
+function nameCell(name: string, description: string) {
+  return (
+    <div className="flex flex-col">
+      <span className="font-mono font-medium">{name}</span>
+      {description ? <span className="text-muted-foreground">{description}</span> : null}
+    </div>
+  );
+}
+
+/** Skill 列表：租户公用（不传 projectId）或项目自用。 */
+export function SkillsTable({ tenant, projectId }: { tenant: string; projectId?: string }) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const admin = useCan("capabilities.view");
+  const query = useQuery(skillsQuery(tenant, projectId));
+  const [editing, setEditing] = useState<Skill | "new" | null>(null);
+  const [uploading, setUploading] = useState<Skill | null>(null);
+  const [history, setHistory] = useState<Skill | null>(null);
+  const rows = query.data?.items.filter((s) =>
+    projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
+  );
+  const columns: ColumnDef<Skill>[] = [
+    {
+      id: "name",
+      header: t("capabilities:fields.name"),
+      cell: ({ row }) => nameCell(row.original.name, row.original.description),
+    },
+    agentsColumn<Skill>((k) => t(k as never)),
+    {
+      id: "version",
+      header: t("capabilities:fields.version"),
+      cell: ({ row }) =>
+        row.original.current_version > 0 ? (
+          <span className="tabular-nums">v{row.original.current_version}</span>
+        ) : (
+          <Badge variant="outline">{t("capabilities:noVersion")}</Badge>
+        ),
+    },
+    {
+      id: "mode",
+      header: t("capabilities:fields.mode"),
+      cell: ({ row }) => (
+        <ModeSelect
+          tenant={tenant}
+          kind="skill"
+          id={row.original.id}
+          name={row.original.name}
+          value={row.original.mode as Mode}
+          options={["default", "optional"]}
+          projectId={projectId}
+        />
+      ),
+    },
+    {
+      id: "status",
+      header: t("capabilities:fields.status"),
+      cell: ({ row }) => (
+        <Badge variant={STATUS_VARIANT[row.original.status]}>
+          {t(`capabilities:statuses.${row.original.status}`)}
+        </Badge>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-10" },
+      cell: ({ row }) => (
+        <CapabilityMenu
+          tenant={tenant}
+          kind="skill"
+          item={row.original}
+          canBlock={admin}
+          actions={[
+            {
+              key: "upload",
+              label: t("capabilities:uploadVersion"),
+              onSelect: () => setUploading(row.original),
+            },
+            {
+              key: "versions",
+              label: t("capabilities:versions.open"),
+              onSelect: () => setHistory(row.original),
+            },
+            {
+              key: "edit",
+              label: t("common:actions.edit"),
+              onSelect: () => setEditing(row.original),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={rows}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(s) => s.id}
+        toolbar={
+          <Button size="sm" onClick={() => setEditing("new")}>
+            <PlusIcon data-icon="inline-start" />
+            {t("capabilities:skill.create")}
+          </Button>
+        }
+        empty={{
+          icon: BlocksIcon,
+          title: t("capabilities:skill.empty"),
+          description: t("capabilities:skill.emptyDescription"),
+        }}
+      />
+      {editing ? (
+        <SkillDialog
+          tenant={tenant}
+          projectId={projectId}
+          initial={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onCreated={(s) => setUploading(s)}
+        />
+      ) : null}
+      {uploading ? (
+        <VersionDialog
+          tenant={tenant}
+          kind="skill"
+          id={uploading.id}
+          name={uploading.name}
+          invalidate={[capKeys.all(tenant)]}
+          onClose={() => setUploading(null)}
+        />
+      ) : null}
+      {history ? (
+        <VersionsSheet
+          tenant={tenant}
+          kind="skill"
+          id={history.id}
+          name={history.name}
+          current={history.current_version}
+          onClose={() => setHistory(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** MCP Server 列表：租户公用或项目自用；远程域名未放行时提示确认。 */
+export function McpTable({ tenant, projectId }: { tenant: string; projectId?: string }) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const admin = useCan("capabilities.view");
+  const query = useQuery(mcpQuery(tenant, projectId));
+  const [editing, setEditing] = useState<Mcp | "new" | null>(null);
+  const [egress, setEgress] = useState<Mcp | null>(null);
+  const rows = query.data?.items.filter((s) =>
+    projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
+  );
+  const columns: ColumnDef<Mcp>[] = [
+    {
+      id: "name",
+      header: t("capabilities:fields.name"),
+      cell: ({ row }) => nameCell(row.original.name, row.original.description),
+    },
+    {
+      id: "target",
+      header: t("capabilities:mcp.kind"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span>{t(`capabilities:mcp.kinds.${row.original.kind}`)}</span>
+          <span className="max-w-64 truncate font-mono text-muted-foreground">
+            {row.original.kind === "remote"
+              ? row.original.remote?.url
+              : [row.original.stdio?.command, ...(row.original.stdio?.args ?? [])].join(" ")}
+          </span>
+          {row.original.uncovered_domains?.length ? (
+            <button
+              type="button"
+              className="flex items-center gap-1 text-warning-foreground hover:underline"
+              onClick={() => setEgress(row.original)}
+            >
+              <TriangleAlertIcon className="size-3.5" />
+              {t("capabilities:egress.uncovered", { count: row.original.uncovered_domains.length })}
+            </button>
+          ) : null}
+        </div>
+      ),
+    },
+    agentsColumn<Mcp>((k) => t(k as never)),
+    {
+      id: "mode",
+      header: t("capabilities:fields.mode"),
+      cell: ({ row }) => (
+        <ModeSelect
+          tenant={tenant}
+          kind="mcp"
+          id={row.original.id}
+          name={row.original.name}
+          value={row.original.mode as Mode}
+          options={["default", "optional"]}
+          projectId={projectId}
+        />
+      ),
+    },
+    {
+      id: "status",
+      header: t("capabilities:fields.status"),
+      cell: ({ row }) => (
+        <Badge variant={STATUS_VARIANT[row.original.status]}>
+          {t(`capabilities:statuses.${row.original.status}`)}
+        </Badge>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-10" },
+      cell: ({ row }) => (
+        <CapabilityMenu
+          tenant={tenant}
+          kind="mcp"
+          item={row.original}
+          canBlock={admin}
+          actions={[
+            {
+              key: "edit",
+              label: t("common:actions.edit"),
+              onSelect: () => setEditing(row.original),
+            },
+            ...(row.original.kind === "remote"
+              ? [
+                  {
+                    key: "egress",
+                    label: t("capabilities:egress.open"),
+                    onSelect: () => setEgress(row.original),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      ),
+    },
+  ];
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={rows}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(s) => s.id}
+        toolbar={
+          <Button size="sm" onClick={() => setEditing("new")}>
+            <PlusIcon data-icon="inline-start" />
+            {t("capabilities:mcp.create")}
+          </Button>
+        }
+        empty={{
+          icon: ServerCogIcon,
+          title: t("capabilities:mcp.empty"),
+          description: t("capabilities:mcp.emptyDescription"),
+        }}
+      />
+      {editing ? (
+        <McpDialog
+          tenant={tenant}
+          projectId={projectId}
+          initial={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onCreated={(m) => {
+            if (m.uncovered_domains?.length) setEgress(m);
+          }}
+        />
+      ) : null}
+      {egress ? (
+        <EgressConfirmDialog
+          tenant={tenant}
+          kind="mcp"
+          id={egress.id}
+          name={egress.name}
+          onClose={() => setEgress(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Agent 插件（只有租户公用）：上传版本后审查确认才下发。 */
+export function PluginsTable({ tenant }: { tenant: string }) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const query = useQuery(pluginsQuery(tenant));
+  const [creating, setCreating] = useState(false);
+  const [uploading, setUploading] = useState<Plugin | null>(null);
+  const [history, setHistory] = useState<Plugin | null>(null);
+  const [review, setReview] = useState<{ plugin: Plugin; version: PluginVersion } | null>(null);
+  const columns: ColumnDef<Plugin>[] = [
+    {
+      id: "name",
+      header: t("capabilities:fields.name"),
+      cell: ({ row }) => nameCell(row.original.name, row.original.description),
+    },
+    {
+      id: "agent",
+      header: t("capabilities:plugin.agent"),
+      cell: ({ row }) => t(`capabilities:agents.${row.original.agent}`),
+    },
+    {
+      id: "version",
+      header: t("capabilities:fields.version"),
+      cell: ({ row }) =>
+        row.original.current_version > 0 ? (
+          <span className="tabular-nums">v{row.original.current_version}</span>
+        ) : (
+          <Badge variant="outline">{t("capabilities:plugin.unpublished")}</Badge>
+        ),
+    },
+    {
+      id: "mode",
+      header: t("capabilities:fields.mode"),
+      cell: ({ row }) => (
+        <ModeSelect
+          tenant={tenant}
+          kind="plugin"
+          id={row.original.id}
+          name={row.original.name}
+          value={row.original.mode as Mode}
+          options={["default", "optional"]}
+        />
+      ),
+    },
+    {
+      id: "status",
+      header: t("capabilities:fields.status"),
+      cell: ({ row }) => (
+        <Badge variant={STATUS_VARIANT[row.original.status]}>
+          {t(`capabilities:statuses.${row.original.status}`)}
+        </Badge>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-10" },
+      cell: ({ row }) => (
+        <CapabilityMenu
+          tenant={tenant}
+          kind="plugin"
+          item={row.original}
+          canBlock
+          actions={[
+            {
+              key: "upload",
+              label: t("capabilities:uploadVersion"),
+              onSelect: () => setUploading(row.original),
+            },
+            {
+              key: "versions",
+              label: t("capabilities:versions.open"),
+              onSelect: () => setHistory(row.original),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={query.data?.items}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(p) => p.id}
+        toolbar={
+          <Button size="sm" onClick={() => setCreating(true)}>
+            <PlusIcon data-icon="inline-start" />
+            {t("capabilities:plugin.create")}
+          </Button>
+        }
+        empty={{
+          icon: PlugIcon,
+          title: t("capabilities:plugin.empty"),
+          description: t("capabilities:plugin.emptyDescription"),
+        }}
+      />
+      {creating ? (
+        <PluginDialog
+          tenant={tenant}
+          onClose={() => setCreating(false)}
+          onCreated={(p) => setUploading(p)}
+        />
+      ) : null}
+      {uploading ? (
+        <VersionDialog
+          tenant={tenant}
+          kind="plugin"
+          id={uploading.id}
+          name={uploading.name}
+          invalidate={[capKeys.all(tenant)]}
+          onClose={() => setUploading(null)}
+          onCreated={(v) => setReview({ plugin: uploading, version: v as PluginVersion })}
+        />
+      ) : null}
+      {history ? (
+        <VersionsSheet
+          tenant={tenant}
+          kind="plugin"
+          id={history.id}
+          name={history.name}
+          current={history.current_version}
+          onClose={() => setHistory(null)}
+          onReview={(v) => {
+            setHistory(null);
+            setReview({ plugin: history, version: v });
+          }}
+        />
+      ) : null}
+      {review ? (
+        <PluginReviewDialog
+          tenant={tenant}
+          plugin={review.plugin}
+          version={review.version}
+          onClose={() => setReview(null)}
+        />
+      ) : null}
+    </>
+  );
+}

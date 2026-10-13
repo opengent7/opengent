@@ -1,0 +1,90 @@
+import { OpenGentApiError } from "@opengent/sdk";
+import { queryOptions } from "@tanstack/react-query";
+
+import { api } from "~/api/client";
+import { tenantKeys } from "~/features/tenants/api";
+
+export type CapabilityKind = "skill" | "mcp" | "plugin";
+
+export const capKeys = {
+  all: (tenant: string) => [...tenantKeys.all(tenant), "capabilities"] as const,
+  list: (tenant: string, kind: CapabilityKind, project?: string) =>
+    [...capKeys.all(tenant), kind, project ?? ""] as const,
+  versions: (tenant: string, kind: CapabilityKind, id: string) =>
+    [...capKeys.all(tenant), kind, "versions", id] as const,
+  egress: (tenant: string, kind: "mcp" | "plugin", id: string) =>
+    [...capKeys.all(tenant), kind, "egress", id] as const,
+  assignments: (tenant: string, project?: string) =>
+    [...capKeys.all(tenant), "assignments", project ?? ""] as const,
+};
+
+export const skillsQuery = (tenant: string, project?: string) =>
+  queryOptions({
+    queryKey: capKeys.list(tenant, "skill", project),
+    queryFn: () => api.skills.list({ query: { project_id: project } }),
+  });
+
+export const mcpQuery = (tenant: string, project?: string) =>
+  queryOptions({
+    queryKey: capKeys.list(tenant, "mcp", project),
+    queryFn: () => api.mcpServers.list({ query: { project_id: project } }),
+  });
+
+export const pluginsQuery = (tenant: string, project?: string) =>
+  queryOptions({
+    queryKey: capKeys.list(tenant, "plugin", project),
+    queryFn: () => api.agentPlugins.list({ query: { project_id: project } }),
+  });
+
+export const assignmentsQuery = (tenant: string, project?: string) =>
+  queryOptions({
+    queryKey: capKeys.assignments(tenant, project),
+    queryFn: () => api.capabilities.listAssignments({ query: { project_id: project } }),
+  });
+
+export type GitSource = {
+  url: string;
+  ref?: string;
+  commit?: string;
+  path?: string;
+  plugin?: string;
+  secret_id?: string;
+};
+export type PackageInput = { kind: "zip"; file: File } | { kind: "git"; source: GitSource };
+
+const VERSION_PATHS = {
+  skill: "/skills/{skill}/versions",
+  plugin: "/agent-plugins/{plugin}/versions",
+} as const;
+
+/**
+ * 上传新版本：zip 以 application/zip 原样发送（SDK 的资源方法只发 JSON，这里用底层 openapi-fetch 客户端，认证与租户头照常注入），
+ * Git 来源以 JSON 发送。返回新版本。
+ */
+export async function createVersion(
+  kind: "skill" | "plugin",
+  id: string,
+  input: PackageInput,
+): Promise<unknown> {
+  if (input.kind === "git") {
+    return kind === "skill"
+      ? api.skills.createVersion({ path: { skill: id }, body: input.source })
+      : api.agentPlugins.createVersion({ path: { plugin: id }, body: input.source });
+  }
+  const path = VERSION_PATHS[kind];
+  const params = kind === "skill" ? { path: { skill: id } } : { path: { plugin: id } };
+  const { data, error, response } = await (
+    api.raw.POST as unknown as (
+      p: string,
+      init: Record<string, unknown>,
+    ) => Promise<{ data?: unknown; error?: unknown; response: Response }>
+  )(path, {
+    params,
+    body: input.file,
+    bodySerializer: (b: unknown) => b,
+    headers: { "Content-Type": "application/zip" },
+  });
+  if (error !== undefined || !response.ok)
+    throw await OpenGentApiError.fromResponse(response, error);
+  return data;
+}

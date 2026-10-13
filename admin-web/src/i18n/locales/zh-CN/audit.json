@@ -1,0 +1,33 @@
+{
+  "range": "时间范围",
+  "ranges": {
+    "24h": "24 小时",
+    "7d": "7 天",
+    "30d": "30 天",
+    "all": "全部"
+  },
+  "allActors": "全部操作者",
+  "allResults": "全部结果",
+  "system": "系统",
+  "clear": "清除筛选",
+  "actionPlaceholder": "动作，例如 createInstance",
+  "resourcePlaceholder": "资源类型",
+  "empty": "这段时间没有审计记录",
+  "emptyFiltered": "没有符合筛选条件的记录",
+  "results": {
+    "success": "成功",
+    "failure": "失败"
+  },
+  "fields": {
+    "time": "时间",
+    "actor": "操作者",
+    "role": "角色",
+    "action": "动作",
+    "resource": "资源",
+    "resourceType": "资源类型",
+    "result": "结果",
+    "ip": "IP",
+    "userAgent": "客户端",
+    "params": "参数"
+  }
+}

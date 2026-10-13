@@ -1,0 +1,81 @@
+{
+  "saved": "Settings saved",
+  "tabs": {
+    "general": "General",
+    "branding": "Branding",
+    "sso": "Single sign-on",
+    "security": "Security",
+    "plan": "Plan & usage"
+  },
+  "general": {
+    "title": "General",
+    "description": "Tenant name and the default language and time zone for members.",
+    "name": "Name",
+    "slug": "Slug",
+    "slugHelp": "Used in URLs and the OIDC login address; can't be changed in this version.",
+    "locale": "Default language",
+    "timezone": "Default time zone"
+  },
+  "branding": {
+    "title": "Branding",
+    "description": "The display name, primary color and logos are used in this tenant's admin console and clients.",
+    "displayName": "Display name",
+    "primaryColor": "Primary color",
+    "pickColor": "Pick a color",
+    "reset": "Reset",
+    "colorHelp": "#rrggbb. When contrast against the background is too low, that mode falls back to the default accent color.",
+    "contrastLight": "Too little contrast on light backgrounds; light mode uses the default accent color.",
+    "contrastDark": "Too little contrast on dark backgrounds; dark mode uses the default accent color.",
+    "contrastBoth": "Too little contrast on both light and dark backgrounds; the default accent color is used.",
+    "preview": "Primary color preview",
+    "previewLight": "Light mode",
+    "previewDark": "Dark mode",
+    "logoLight": "Logo for light backgrounds",
+    "logoDark": "Logo for dark backgrounds",
+    "noLogo": "Not set",
+    "upload": "Upload",
+    "remove": "Remove",
+    "logoHelp": "PNG, JPEG or WebP, up to 256 KiB. Assets are publicly readable.",
+    "logoType": "Only PNG, JPEG and WebP are supported",
+    "logoSize": "Images must be at most 256 KiB"
+  },
+  "sso": {
+    "title": "Single sign-on",
+    "description": "Members sign in with your organization's identity provider (OIDC).",
+    "enabled": "Enable single sign-on",
+    "issuer": "Issuer",
+    "issuerHelp": "OIDC issuer URL of the identity provider (HTTPS).",
+    "clientId": "Client ID",
+    "clientSecret": "Client secret",
+    "keepSecret": "Leave empty to keep (ends in {last4})",
+    "mappings": "Role mappings",
+    "mappingsHelp": "The first matching group wins; otherwise the default role is used.",
+    "groupsClaim": "Groups claim",
+    "group": "Group of mapping {n}",
+    "role": "Role of mapping {n}",
+    "removeMapping": "Remove mapping {n}",
+    "addMapping": "Add mapping",
+    "defaultRole": "Default role",
+    "reject": "Deny sign-in",
+    "callbackUrl": "Callback URL",
+    "loginUrl": "Login URL",
+    "copy": "Copy {what}",
+    "test": "Test connection",
+    "testOk": "OIDC discovery succeeded",
+    "testFailed": "OIDC discovery failed"
+  },
+  "security": {
+    "title": "Security",
+    "description": "Applies to instances created from now on; existing instances keep their level until rebuilt.",
+    "minSandbox": "Minimum sandbox level",
+    "minSandboxHelp": "An instance runs at the stronger of its class level and the tenant minimum.",
+    "memberCapabilities": "Members can add their own skills / MCP servers",
+    "memberCapabilitiesHelp": "When off, members can only use entries provided by admins.",
+    "blockedTitle": "Some classes are below the new minimum",
+    "blocked": "Change or delete these classes first: {classes}"
+  },
+  "plan": {
+    "title": "Plan & usage",
+    "description": "Current plan: {plan}. Limits are set by the platform and read-only."
+  }
+}

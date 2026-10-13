@@ -1,0 +1,33 @@
+{
+  "range": "Time range",
+  "ranges": {
+    "24h": "24 hours",
+    "7d": "7 days",
+    "30d": "30 days",
+    "all": "All"
+  },
+  "allActors": "All actors",
+  "allResults": "All results",
+  "system": "System",
+  "clear": "Clear filters",
+  "actionPlaceholder": "Action, e.g. createInstance",
+  "resourcePlaceholder": "Resource type",
+  "empty": "No audit records in this period",
+  "emptyFiltered": "No records match the filters",
+  "results": {
+    "success": "Success",
+    "failure": "Failure"
+  },
+  "fields": {
+    "time": "Time",
+    "actor": "Actor",
+    "role": "Role",
+    "action": "Action",
+    "resource": "Resource",
+    "resourceType": "Resource type",
+    "result": "Result",
+    "ip": "IP",
+    "userAgent": "Client",
+    "params": "Parameters"
+  }
+}

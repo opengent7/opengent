@@ -1,0 +1,287 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { CheckIcon, CopyIcon, PlusIcon, XIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { isApiError } from "~/api/errors";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { tenantKeys } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type Tenant = components["schemas"]["Tenant"];
+type Input_ = components["schemas"]["SSOConfigInput"];
+type Mapping = components["schemas"]["RoleMapping"];
+type Role = Mapping["role"];
+const ROLES: Role[] = ["member", "tenant_admin", "auditor"];
+const NONE = "__none__";
+
+/**
+ * 单点登录（租户 OIDC，需求文档 §10.2.13）：Issuer、Client ID / Secret（只写不读）、组声明到角色的映射、默认角色、测试发现。
+ */
+export function SSOCard({ tenant }: { tenant: Tenant }) {
+  const key = [...tenantKeys.all(tenant.slug), "sso"];
+  const query = useQuery({
+    queryKey: key,
+    queryFn: async () => {
+      try {
+        return await api.tenants.getSSO({ path: { tenant: tenant.slug } });
+      } catch (err) {
+        if (isApiError(err) && err.status === 404) return null; // 未配置
+        throw err;
+      }
+    },
+  });
+  if (query.isPending) return <Skeleton className="h-64 max-w-2xl" />;
+  if (query.isError) return <ErrorAlert error={query.error} />;
+  return (
+    <SSOForm key={JSON.stringify(query.data)} tenant={tenant} config={query.data} queryKey={key} />
+  );
+}
+
+function SSOForm({
+  tenant,
+  config,
+  queryKey,
+}: {
+  tenant: Tenant;
+  config: components["schemas"]["SSOConfig"] | null;
+  queryKey: readonly unknown[];
+}) {
+  const { t } = useTranslation(["settings", "common", "users"]);
+  const [v, setV] = useState<Input_>({
+    issuer: config?.issuer ?? "",
+    client_id: config?.client_id ?? "",
+    client_secret: "",
+    groups_claim: config?.groups_claim ?? "groups",
+    role_mappings: config?.role_mappings ?? [],
+    default_role: (config?.default_role ?? "member") as Input_["default_role"],
+    enabled: config?.enabled ?? false,
+  });
+  const [copied, setCopied] = useState<string | null>(null);
+  const [test, setTest] = useState<components["schemas"]["SSOTestResult"] | null>(null);
+  const issuerValid = /^https:\/\/\S+$/.test(v.issuer);
+  const valid =
+    issuerValid && v.client_id.trim() !== "" && (config !== null || v.client_secret !== "");
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.tenants.putSSO({
+        path: { tenant: tenant.slug },
+        body: {
+          ...v,
+          client_secret: v.client_secret || undefined,
+          role_mappings: v.role_mappings.filter((m) => m.group.trim() !== ""),
+        },
+      }),
+    invalidate: [queryKey],
+    success: t("settings:saved"),
+  });
+  const runTest = useApiMutation({
+    mutationFn: () => api.tenants.testSSO({ path: { tenant: tenant.slug } }),
+    onSuccess: (r) => setTest(r),
+  });
+  const copy = (text: string) =>
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(text);
+      setTimeout(() => setCopied(null), 1500);
+    });
+  const setMapping = (i: number, m: Partial<Mapping>) =>
+    setV({ ...v, role_mappings: v.role_mappings.map((x, j) => (j === i ? { ...x, ...m } : x)) });
+  const roleOptions = ROLES.map((r) => ({ value: r, label: t(`users:roles.${r}`) }));
+
+  return (
+    <Card className="max-w-2xl">
+      <CardHeader>
+        <CardTitle>{t("settings:sso.title")}</CardTitle>
+        <CardDescription>{t("settings:sso.description")}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <FieldGroup>
+          {config ? (
+            <div className="flex flex-col gap-2 rounded-md bg-muted p-3 text-xs">
+              {(
+                [
+                  ["callback", config.callback_url],
+                  ["login", config.login_url],
+                ] as const
+              ).map(([k, url]) => (
+                <div key={k} className="flex items-center gap-2">
+                  <span className="w-24 shrink-0 text-muted-foreground">
+                    {t(`settings:sso.${k}Url`)}
+                  </span>
+                  <code className="flex-1 truncate">{url}</code>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("settings:sso.copy", { what: t(`settings:sso.${k}Url`) })}
+                    onClick={() => copy(url)}
+                  >
+                    {copied === url ? <CheckIcon /> : <CopyIcon />}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <Field orientation="horizontal">
+            <Switch
+              id="sso-enabled"
+              checked={v.enabled}
+              onCheckedChange={(enabled) => setV({ ...v, enabled })}
+            />
+            <FieldLabel htmlFor="sso-enabled">{t("settings:sso.enabled")}</FieldLabel>
+          </Field>
+          <Field data-invalid={v.issuer !== "" && !issuerValid}>
+            <FieldLabel htmlFor="sso-issuer">{t("settings:sso.issuer")}</FieldLabel>
+            <Input
+              id="sso-issuer"
+              className="font-mono"
+              placeholder="https://login.example.com"
+              value={v.issuer}
+              onChange={(e) => setV({ ...v, issuer: e.target.value.trim() })}
+            />
+            <FieldDescription>{t("settings:sso.issuerHelp")}</FieldDescription>
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor="sso-client">{t("settings:sso.clientId")}</FieldLabel>
+              <Input
+                id="sso-client"
+                className="font-mono"
+                value={v.client_id}
+                onChange={(e) => setV({ ...v, client_id: e.target.value })}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sso-secret">{t("settings:sso.clientSecret")}</FieldLabel>
+              <Input
+                id="sso-secret"
+                type="password"
+                autoComplete="off"
+                placeholder={
+                  config
+                    ? t("settings:sso.keepSecret", { last4: config.client_secret_last4 })
+                    : undefined
+                }
+                value={v.client_secret ?? ""}
+                onChange={(e) => setV({ ...v, client_secret: e.target.value })}
+              />
+            </Field>
+          </div>
+          <FieldSet>
+            <FieldLegend variant="label">{t("settings:sso.mappings")}</FieldLegend>
+            <FieldDescription>{t("settings:sso.mappingsHelp")}</FieldDescription>
+            <div className="flex flex-col gap-2">
+              <Field className="w-56">
+                <FieldLabel htmlFor="sso-claim">{t("settings:sso.groupsClaim")}</FieldLabel>
+                <Input
+                  id="sso-claim"
+                  className="font-mono"
+                  value={v.groups_claim ?? ""}
+                  onChange={(e) => setV({ ...v, groups_claim: e.target.value })}
+                />
+              </Field>
+              {v.role_mappings.map((m, i) => (
+                // oxlint-disable-next-line react/no-array-index-key -- 可编辑行没有稳定 ID。
+                <div key={i} className="flex items-center gap-2">
+                  <Input
+                    aria-label={t("settings:sso.group", { n: i + 1 })}
+                    className="font-mono"
+                    value={m.group}
+                    onChange={(e) => setMapping(i, { group: e.target.value })}
+                  />
+                  <OptionSelect
+                    className="w-40"
+                    label={t("settings:sso.role", { n: i + 1 })}
+                    value={m.role}
+                    options={roleOptions}
+                    onChange={(r) => setMapping(i, { role: r as Role })}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t("settings:sso.removeMapping", { n: i + 1 })}
+                    onClick={() =>
+                      setV({ ...v, role_mappings: v.role_mappings.filter((_, j) => j !== i) })
+                    }
+                  >
+                    <XIcon />
+                  </Button>
+                </div>
+              ))}
+              <Button
+                variant="outline"
+                size="sm"
+                className="self-start"
+                onClick={() =>
+                  setV({ ...v, role_mappings: [...v.role_mappings, { group: "", role: "member" }] })
+                }
+              >
+                <PlusIcon data-icon="inline-start" />
+                {t("settings:sso.addMapping")}
+              </Button>
+            </div>
+          </FieldSet>
+          <Field className="w-56">
+            <FieldLabel>{t("settings:sso.defaultRole")}</FieldLabel>
+            <OptionSelect
+              label={t("settings:sso.defaultRole")}
+              value={v.default_role || NONE}
+              options={[{ value: NONE, label: t("settings:sso.reject") }, ...roleOptions]}
+              onChange={(r) =>
+                setV({ ...v, default_role: (r === NONE ? "" : r) as Input_["default_role"] })
+              }
+            />
+          </Field>
+          {test ? (
+            <Alert variant={test.ok ? "default" : "destructive"}>
+              <AlertTitle>
+                {test.ok ? t("settings:sso.testOk") : t("settings:sso.testFailed")}
+              </AlertTitle>
+              <AlertDescription className="font-mono">
+                {test.ok ? test.authorization_endpoint : test.error}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </FieldGroup>
+      </CardContent>
+      <CardFooter className="justify-between gap-2 pt-4">
+        <Button
+          variant="outline"
+          disabled={!config || runTest.isPending}
+          onClick={() => runTest.mutate()}
+        >
+          {runTest.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("settings:sso.test")}
+        </Button>
+        <Button disabled={!valid || save.isPending} onClick={() => save.mutate()}>
+          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("common:actions.save")}
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}

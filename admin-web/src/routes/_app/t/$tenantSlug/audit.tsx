@@ -1,9 +1,24 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
+import { z } from "zod";
 
-import { SectionPlaceholder } from "~/components/SectionPlaceholder";
 import { requireCan } from "~/features/access/guard";
+import { AuditPage } from "~/features/audit/components/AuditPage";
+import { RANGES } from "~/features/audit/range";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/audit")({
+  validateSearch: z.object({
+    range: z.enum(RANGES).catch("7d").default("7d"),
+    actor: z.string().optional(),
+    action: z.string().optional(),
+    resource_type: z.string().optional(),
+    result: z.enum(["success", "failure"]).optional().catch(undefined),
+    cursor: z.string().optional(),
+  }),
+  search: { middlewares: [stripSearchParams({ range: "7d" as const })] },
   beforeLoad: requireCan("audit.view"),
-  component: () => <SectionPlaceholder navKey="audit" />,
+  component: AuditRoute,
 });
+
+function AuditRoute() {
+  return <AuditPage tenant={Route.useParams().tenantSlug} search={Route.useSearch()} />;
+}

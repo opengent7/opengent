@@ -1,0 +1,36 @@
+{
+  "metrics": {
+    "targets": "执行目标",
+    "targetsAbnormal": "{count} 台异常",
+    "allReady": "全部就绪",
+    "nodes": "节点",
+    "nodesReady": "就绪 / 全部",
+    "instances": "实例",
+    "instancesBreakdown": "运行 {running} · 休眠 {hibernated} · 停止 {stopped}",
+    "resources": "运行中占用",
+    "memory": "内存 {memory}"
+  },
+  "trend": {
+    "title": "近 7 天运行时长",
+    "description": "每天全部实例的运行小时数。",
+    "today": "今天已唤醒 {wakes} 次",
+    "hours": "运行小时"
+  },
+  "capacity": {
+    "title": "各机器容量",
+    "description": "已分配资源占容量的比例。",
+    "cpu": "CPU %",
+    "memory": "内存 %",
+    "empty": "还没有节点。"
+  },
+  "alerts": {
+    "title": "告警",
+    "description": "需要处理的问题。",
+    "none": "一切正常",
+    "nodeOffline": "{target} 的节点 {node} 离线",
+    "capacity": "{target} 容量已用 {percent}%",
+    "failedInstances": "{count} 个实例失败或不可用",
+    "pendingDeletion": "{count} 个实例待删除",
+    "pendingEgress": "{count} 个出站申请待审批"
+  }
+}

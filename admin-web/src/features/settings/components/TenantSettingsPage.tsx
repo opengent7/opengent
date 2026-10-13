@@ -1,0 +1,99 @@
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
+
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { PageHeader } from "~/components/PageHeader";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { tenantQuotaQuery } from "~/features/config/api";
+import { QuotaUsageCell } from "~/features/config/components/QuotaUsageCell";
+import { QUOTA_KEYS, usageOf } from "~/features/config/quota";
+import { BrandingCard } from "~/features/settings/components/BrandingCard";
+import { GeneralCard } from "~/features/settings/components/GeneralCard";
+import { SecurityCard } from "~/features/settings/components/SecurityCard";
+import { SSOCard } from "~/features/settings/components/SSOCard";
+import { tenantQuery } from "~/features/tenants/api";
+
+export const SETTINGS_TABS = ["general", "branding", "sso", "security", "plan"] as const;
+export type SettingsTab = (typeof SETTINGS_TABS)[number];
+
+/** 租户设置（需求文档 §10.2.13）。 */
+export function TenantSettingsPage({ tenant, tab }: { tenant: string; tab: SettingsTab }) {
+  const { t } = useTranslation(["settings", "nav"]);
+  const navigate = useNavigate({ from: "/t/$tenantSlug/settings" });
+  const query = useQuery(tenantQuery(tenant));
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("nav:items.settings")} description={t("nav:descriptions.settings")} />
+      {query.isPending ? (
+        <Skeleton className="h-64 max-w-2xl" />
+      ) : query.isError ? (
+        <ErrorAlert error={query.error} />
+      ) : (
+        <Tabs
+          value={tab}
+          onValueChange={(v) => void navigate({ search: { tab: v as SettingsTab }, replace: true })}
+        >
+          <TabsList>
+            {SETTINGS_TABS.map((x) => (
+              <TabsTrigger key={x} value={x}>
+                {t(`settings:tabs.${x}`)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value="general" className="pt-4">
+            <GeneralCard key={query.data.name} tenant={query.data} />
+          </TabsContent>
+          <TabsContent value="branding" className="pt-4">
+            <BrandingCard tenant={query.data} />
+          </TabsContent>
+          <TabsContent value="sso" className="pt-4">
+            <SSOCard tenant={query.data} />
+          </TabsContent>
+          <TabsContent value="security" className="pt-4">
+            <SecurityCard tenant={query.data} />
+          </TabsContent>
+          <TabsContent value="plan" className="pt-4">
+            <PlanCard tenant={tenant} planId={query.data.plan_id} />
+          </TabsContent>
+        </Tabs>
+      )}
+    </div>
+  );
+}
+
+function PlanCard({ tenant, planId }: { tenant: string; planId: string }) {
+  const { t } = useTranslation(["settings", "config"]);
+  const query = useQuery(tenantQuotaQuery(tenant));
+  return (
+    <Card className="max-w-2xl">
+      <CardHeader>
+        <CardTitle>{t("settings:plan.title")}</CardTitle>
+        <CardDescription>{t("settings:plan.description", { plan: planId })}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {query.isPending ? (
+          <Skeleton className="h-32" />
+        ) : query.isError ? (
+          <ErrorAlert error={query.error} />
+        ) : (
+          <dl className="grid grid-cols-[8rem_1fr] items-center gap-x-4 gap-y-3 text-xs">
+            {QUOTA_KEYS.map((k) => (
+              <div key={k} className="contents">
+                <dt className="text-muted-foreground">{t(`config:quotas.keys.${k}`)}</dt>
+                <dd>
+                  <QuotaUsageCell
+                    usage={usageOf(query.data.tenant.usage, k)}
+                    limit={query.data.tenant.limits[k]}
+                  />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

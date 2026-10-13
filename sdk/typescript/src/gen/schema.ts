@@ -2640,6 +2640,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/usage/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 每日用量
+         * @description 当前租户最近 `days` 天按天汇总的用量（按 `tz` 时区划分日期，缺省 UTC），没有用量的日期返回 0。供 Admin Web 概览的
+         *     趋势图使用（需求文档 §10.2.1、§6.9）；数据来自按小时汇总的用量记录，最近一小时可能尚未汇总。租户管理员。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+         */
+        get: operations["getDailyUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/audit-logs": {
         parameters: {
             query?: never;
@@ -4120,6 +4142,23 @@ export interface components {
             result: "success" | "failure";
             /** Format: date-time */
             created_at: string;
+        };
+        DailyUsage: {
+            /** Format: date */
+            date: string;
+            /** Format: double */
+            instance_running_seconds: number;
+            /** Format: double */
+            vcpu_seconds: number;
+            /** Format: double */
+            memory_gib_seconds: number;
+            /** Format: double */
+            storage_gib_hours: number;
+            /** Format: double */
+            wake_count: number;
+        };
+        DailyUsageList: {
+            items: components["schemas"]["DailyUsage"][];
         };
         AuditLogList: {
             items: components["schemas"]["AuditLog"][];
@@ -11310,6 +11349,52 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["MemberQuota"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getDailyUsage: {
+        parameters: {
+            query?: {
+                days?: number;
+                /** @description IANA 时区名，例如 `Asia/Shanghai` */
+                tz?: string;
+                project_id?: string;
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 每日用量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "date": "2026-10-12",
+                     *           "instance_running_seconds": 86400,
+                     *           "vcpu_seconds": 172800,
+                     *           "memory_gib_seconds": 345600,
+                     *           "storage_gib_hours": 480,
+                     *           "wake_count": 3
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["DailyUsageList"];
                 };
             };
             400: components["responses"]["Error"];

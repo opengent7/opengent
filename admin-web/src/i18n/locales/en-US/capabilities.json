@@ -1,0 +1,192 @@
+{
+  "tabs": {
+    "skills": "Skills",
+    "mcp": "MCP servers",
+    "plugins": "Agent plugins"
+  },
+  "fields": {
+    "name": "Name",
+    "description": "Description",
+    "agents": "Agents",
+    "version": "Current version",
+    "mode": "Delivery",
+    "status": "Status",
+    "type": "Type"
+  },
+  "agents": {
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+    "opencode": "OpenCode",
+    "cursor": "Cursor"
+  },
+  "agentsHelp": "Leave empty to apply to all agents.",
+  "allAgents": "All agents",
+  "types": {
+    "skill": "Skill",
+    "mcp": "MCP",
+    "plugin": "Plugin"
+  },
+  "modes": {
+    "default": "On by default",
+    "optional": "Optional",
+    "disabled": "Off in this project",
+    "inherit": "Inherit tenant"
+  },
+  "modeHelp": "On by default: enabled on instances, members can turn it off. Optional: enabled only when a member turns it on.",
+  "modeFor": "Delivery of {name}",
+  "modeSaved": "Delivery updated",
+  "tenantMode": "Tenant delivery",
+  "projectMode": "This project",
+  "effectiveMode": "Effective",
+  "statuses": {
+    "active": "Active",
+    "disabled": "Disabled",
+    "blocked": "Blocked"
+  },
+  "statusChanged": {
+    "active": "{name} enabled",
+    "disabled": "{name} disabled",
+    "blocked": "{name} blocked"
+  },
+  "actionsFor": "Actions for {name}",
+  "disable": "Disable",
+  "enable": "Enable",
+  "block": "Block",
+  "unblock": "Unblock",
+  "deleted": "Deleted",
+  "blockTitle": "Block?",
+  "blockDescription": "{name} is removed from all instances and affected members are notified; only tenant admins can unblock it.",
+  "deleteTitle": "Delete?",
+  "deleteDescription": "{name} is removed from instances on their next sync.",
+  "uploadVersion": "Upload new version",
+  "noVersion": "No content",
+  "versions": {
+    "open": "Version history",
+    "title": "Versions of {name}",
+    "description": "Each version stores its content and SHA-256; instances only fetch packages from the platform.",
+    "empty": "No versions yet",
+    "current": "Current",
+    "review": "Review and publish",
+    "uploaded": "Upload"
+  },
+  "version": {
+    "title": "Upload a new version of {name}",
+    "description": {
+      "skill": "The new version becomes current right away; instances update on their next sync.",
+      "plugin": "After uploading, review the manifest and approve it before it is delivered."
+    },
+    "zip": "Upload zip",
+    "git": "Git repository",
+    "chooseZip": "Choose a zip file",
+    "zipHelp": {
+      "skill": "Must contain SKILL.md at the root; up to 10 MB, 50 MB / 5,000 files unpacked.",
+      "plugin": "Contains .claude-plugin/plugin.json or .codex-plugin/plugin.json; up to 10 MB."
+    },
+    "tooBig": "The file is larger than 10 MB",
+    "url": "Repository URL",
+    "urlHelp": "HTTPS only; internal addresses aren't allowed.",
+    "ref": "Branch or tag",
+    "commit": "Pinned commit (optional)",
+    "path": "Subdirectory (optional)",
+    "plugin": "Plugin name (marketplace repository)",
+    "token": "Access token",
+    "public": "Public repository (no token)",
+    "submit": "Upload",
+    "published": "New version published",
+    "uploaded": "Uploaded — please review"
+  },
+  "skill": {
+    "create": "New skill",
+    "edit": "Edit {name}",
+    "description": "Skill content comes from a zip upload or a Git repository and is written read-only into the agents' skill directories.",
+    "nameHelp": "Lowercase letters, digits and hyphens.",
+    "created": "Skill created — upload its content",
+    "updated": "Skill updated",
+    "empty": "No skills yet",
+    "emptyDescription": "Skills are written into each agent's skill directory on instances."
+  },
+  "mcp": {
+    "create": "New MCP server",
+    "edit": "Edit {name}",
+    "description": "stdio servers run a command inside the instance; remote servers connect to an HTTPS URL. Values can reference platform secrets; configs only contain environment references.",
+    "created": "MCP server created",
+    "updated": "MCP server updated",
+    "empty": "No MCP servers yet",
+    "emptyDescription": "MCP servers are written into the managed section of each agent's configuration.",
+    "kind": "Type",
+    "kinds": {
+      "stdio": "stdio",
+      "remote": "Remote"
+    },
+    "command": "Command",
+    "args": "Arguments",
+    "argsHelp": "One argument per line.",
+    "install": "Install from",
+    "installType": "Install type",
+    "noInstall": "Don't install (already in the image)",
+    "package": "Package",
+    "version": "Version",
+    "installHelp": "Use a pinned version; it is installed when the instance starts.",
+    "env": "Environment variables",
+    "url": "URL",
+    "transport": "Transport",
+    "sseHelp": "Codex doesn't support SSE; it only applies to Claude Code.",
+    "headers": "Headers",
+    "literal": "Literal value",
+    "secret": "Secret: {name}",
+    "rowName": "{label} row {n} name",
+    "rowSource": "{label} row {n} source",
+    "rowValue": "{label} row {n} value",
+    "rowPrefix": "{label} row {n} prefix",
+    "removeRow": "Remove {label} row {n}"
+  },
+  "plugin": {
+    "create": "New plugin",
+    "description": "Plugins are tenant-wide only; upload a version and approve it after review before it is delivered.",
+    "agent": "Plugin format",
+    "modeHelp": "Plugins are optional by default; members turn them on.",
+    "created": "Plugin created — upload a version",
+    "unpublished": "Unpublished",
+    "empty": "No agent plugins yet",
+    "emptyDescription": "Plugins are installed into Claude Code or Codex on instances, like installing from a marketplace."
+  },
+  "review": {
+    "title": "Review {name} v{version}",
+    "description": "Manifest {manifest} · sha256:{sha}",
+    "hooksWarning": "This plugin has hooks that run commands on agent events. Make sure you trust them.",
+    "commands": "Commands",
+    "agents": "Sub-agents",
+    "skills": "Skills",
+    "mcp": "MCP servers",
+    "hooks": "Hooks",
+    "env": "Required environment variables",
+    "domains": "Remote domains (checked ones are added to the egress allowlist)",
+    "none": "None",
+    "pickSecret": "Choose a secret",
+    "secretFor": "Secret for {env}",
+    "approve": "Approve and publish",
+    "needSecrets": "{count, plural, one {# variable needs} other {# variables need}} a secret",
+    "approved": "{name} v{version} published"
+  },
+  "egress": {
+    "title": "Remote domains of {name}",
+    "description": "Checked domains are added to the egress allowlist once confirmed (project admins submit access requests instead). Unconfirmed domains stay blocked.",
+    "domains": "Remote domains",
+    "open": "Remote domains",
+    "uncovered": "{count, plural, one {# domain is} other {# domains are}} not allowed yet",
+    "confirmed": "Access confirmed",
+    "allow": "Allow {count}",
+    "statuses": {
+      "allowed": "Allowed",
+      "pending": "Pending",
+      "missing": "Not allowed",
+      "denied": "Denied"
+    }
+  },
+  "project": {
+    "shared": "Delivery of tenant-wide entries in this project",
+    "noShared": "No tenant-wide entries",
+    "ownSkills": "Project skills",
+    "ownMcp": "Project MCP servers"
+  }
+}

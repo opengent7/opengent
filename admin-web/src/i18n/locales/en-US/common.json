@@ -41,7 +41,14 @@
       "UNAUTHENTICATED": "Your session has expired. Sign in again.",
       "PERMISSION_DENIED": "You don't have permission to do this.",
       "NOT_FOUND": "Not found, or you don't have access.",
-      "PASSWORD_CHANGE_REQUIRED": "Change your initial password first."
+      "PASSWORD_CHANGE_REQUIRED": "Change your initial password first.",
+      "EGRESS_APPROVAL_REQUIRED": "This is outside the tenant allowlist; submit an access request instead.",
+      "INVALID_ARGUMENT": "Some input is invalid. Check it and try again.",
+      "CONFLICT": "Conflicts with an existing resource (for example, the name is taken).",
+      "INVALID_STATE": "This action isn't allowed in the current state.",
+      "QUOTA_EXCEEDED": "The quota limit has been reached.",
+      "OPERATION_IN_PROGRESS": "Another operation is in progress; try again shortly.",
+      "UNAVAILABLE": "The service is temporarily unavailable; try again later."
     },
     "unexpected": "Something went wrong",
     "network": "Can't reach the server. Check your connection and try again."

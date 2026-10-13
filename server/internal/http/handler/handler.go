@@ -175,6 +175,8 @@ type API struct {
 	Secrets SecretService
 	// Capabilities 是 Skill、MCP 与 Agent 插件。
 	Capabilities CapabilityService
+	// Usage 是用量汇总查询。
+	Usage UsageService
 	// PublicURL 是用户访问平台的地址，SSO 登录完成后据此跳转。
 	PublicURL string
 	// Clock 用于计算令牌剩余有效期。

@@ -1,0 +1,192 @@
+{
+  "tabs": {
+    "skills": "Skill",
+    "mcp": "MCP Server",
+    "plugins": "Agent 插件"
+  },
+  "fields": {
+    "name": "名称",
+    "description": "说明",
+    "agents": "适用的 Agent",
+    "version": "当前版本",
+    "mode": "下发方式",
+    "status": "状态",
+    "type": "类型"
+  },
+  "agents": {
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+    "opencode": "OpenCode",
+    "cursor": "Cursor"
+  },
+  "agentsHelp": "不选表示适用于全部 Agent。",
+  "allAgents": "全部 Agent",
+  "types": {
+    "skill": "Skill",
+    "mcp": "MCP",
+    "plugin": "插件"
+  },
+  "modes": {
+    "default": "默认启用",
+    "optional": "可选",
+    "disabled": "本项目停用",
+    "inherit": "继承租户"
+  },
+  "modeHelp": "默认启用：实例自动启用，成员可以关闭；可选：成员主动开启后才启用。",
+  "modeFor": "{name} 的下发方式",
+  "modeSaved": "下发方式已更新",
+  "tenantMode": "租户下发方式",
+  "projectMode": "本项目",
+  "effectiveMode": "生效",
+  "statuses": {
+    "active": "启用",
+    "disabled": "已停用",
+    "blocked": "已拉黑"
+  },
+  "statusChanged": {
+    "active": "{name} 已启用",
+    "disabled": "{name} 已停用",
+    "blocked": "{name} 已拉黑"
+  },
+  "actionsFor": "{name} 的操作",
+  "disable": "停用",
+  "enable": "启用",
+  "block": "拉黑",
+  "unblock": "解除拉黑",
+  "deleted": "已删除",
+  "blockTitle": "拉黑？",
+  "blockDescription": "{name} 会从所有实例中移除并通知受影响的成员；只有租户管理员可以解除。",
+  "deleteTitle": "删除？",
+  "deleteDescription": "{name} 将在实例下次同步时移除。",
+  "uploadVersion": "上传新版本",
+  "noVersion": "未上传",
+  "versions": {
+    "open": "版本历史",
+    "title": "{name} 的版本",
+    "description": "每个版本保存内容与 SHA-256；实例只从平台取包。",
+    "empty": "还没有版本",
+    "current": "当前",
+    "review": "审查并发布",
+    "uploaded": "上传"
+  },
+  "version": {
+    "title": "上传 {name} 的新版本",
+    "description": {
+      "skill": "新版本立即成为当前版本，实例在下次同步时更新。",
+      "plugin": "上传后需要审查清单并确认才会下发。"
+    },
+    "zip": "上传 zip",
+    "git": "Git 仓库",
+    "chooseZip": "选择 zip 文件",
+    "zipHelp": {
+      "skill": "根目录需要 SKILL.md；不超过 10 MB，解压后不超过 50 MB、5000 个文件。",
+      "plugin": "包含 .claude-plugin/plugin.json 或 .codex-plugin/plugin.json；不超过 10 MB。"
+    },
+    "tooBig": "文件超过 10 MB",
+    "url": "仓库地址",
+    "urlHelp": "只支持 HTTPS，不能指向内网地址。",
+    "ref": "分支或标签",
+    "commit": "固定提交（可选）",
+    "path": "子目录（可选）",
+    "plugin": "插件名（市场仓库）",
+    "token": "访问令牌",
+    "public": "公开仓库（不需要令牌）",
+    "submit": "上传",
+    "published": "新版本已发布",
+    "uploaded": "已上传，请审查"
+  },
+  "skill": {
+    "create": "新建 Skill",
+    "edit": "修改 {name}",
+    "description": "Skill 内容通过上传 zip 或 Git 仓库提供，写入实例的 Agent Skill 目录（只读）。",
+    "nameHelp": "小写字母、数字与连字符。",
+    "created": "Skill 已创建，请上传内容",
+    "updated": "Skill 已更新",
+    "empty": "还没有 Skill",
+    "emptyDescription": "Skill 会写入实例中各 Agent 的 Skill 目录。"
+  },
+  "mcp": {
+    "create": "新建 MCP Server",
+    "edit": "修改 {name}",
+    "description": "stdio 在实例内启动命令；远程连接 HTTPS 地址。值可以引用平台密钥，配置中只出现环境变量引用。",
+    "created": "MCP Server 已创建",
+    "updated": "MCP Server 已更新",
+    "empty": "还没有 MCP Server",
+    "emptyDescription": "MCP Server 会写入实例中各 Agent 的配置托管段落。",
+    "kind": "类型",
+    "kinds": {
+      "stdio": "stdio",
+      "remote": "远程"
+    },
+    "command": "命令",
+    "args": "参数",
+    "argsHelp": "每行一个参数。",
+    "install": "安装来源",
+    "installType": "安装方式",
+    "noInstall": "不安装（命令已在镜像中）",
+    "package": "包名",
+    "version": "版本",
+    "installHelp": "使用固定版本，实例启动时安装。",
+    "env": "环境变量",
+    "url": "地址",
+    "transport": "传输方式",
+    "sseHelp": "Codex 不支持 SSE，只在 Claude Code 中生效。",
+    "headers": "请求头",
+    "literal": "字面值",
+    "secret": "密钥：{name}",
+    "rowName": "{label}第 {n} 行的名称",
+    "rowSource": "{label}第 {n} 行的来源",
+    "rowValue": "{label}第 {n} 行的值",
+    "rowPrefix": "{label}第 {n} 行的前缀",
+    "removeRow": "移除{label}第 {n} 行"
+  },
+  "plugin": {
+    "create": "新建插件",
+    "description": "插件只有租户公用一级；上传版本并审查确认后才会下发。",
+    "agent": "插件格式",
+    "modeHelp": "插件默认可选，由成员主动开启。",
+    "created": "插件已创建，请上传版本",
+    "unpublished": "未发布",
+    "empty": "还没有 Agent 插件",
+    "emptyDescription": "插件安装到实例中的 Claude Code 或 Codex，效果等同于插件市场安装。"
+  },
+  "review": {
+    "title": "审查 {name} v{version}",
+    "description": "清单 {manifest} · sha256:{sha}",
+    "hooksWarning": "插件带有钩子，会在 Agent 事件发生时执行命令，请确认命令可信。",
+    "commands": "命令",
+    "agents": "子 Agent",
+    "skills": "Skill",
+    "mcp": "MCP Server",
+    "hooks": "钩子",
+    "env": "需要的环境变量",
+    "domains": "访问的远程域名（勾选后加入出站白名单）",
+    "none": "无",
+    "pickSecret": "选择密钥",
+    "secretFor": "{env} 使用的密钥",
+    "approve": "确认并发布",
+    "needSecrets": "还有 {count} 个环境变量未选择密钥",
+    "approved": "{name} v{version} 已发布"
+  },
+  "egress": {
+    "title": "{name} 的远程域名",
+    "description": "勾选的域名确认后加入出站白名单（项目管理员确认时提交放行申请）。未确认的域名不会放行。",
+    "domains": "远程域名",
+    "open": "远程域名",
+    "uncovered": "{count} 个域名未放行",
+    "confirmed": "已确认放行",
+    "allow": "确认放行 {count} 个",
+    "statuses": {
+      "allowed": "已放行",
+      "pending": "待审批",
+      "missing": "未放行",
+      "denied": "被拒绝"
+    }
+  },
+  "project": {
+    "shared": "租户公用条目在本项目的下发方式",
+    "noShared": "没有租户公用条目",
+    "ownSkills": "项目自用 Skill",
+    "ownMcp": "项目自用 MCP Server"
+  }
+}

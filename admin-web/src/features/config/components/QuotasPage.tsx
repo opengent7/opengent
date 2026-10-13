@@ -18,14 +18,6 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -34,6 +26,7 @@ import {
   projectQuotaQuery,
   tenantQuotaQuery,
 } from "~/features/config/api";
+import { LimitsDialog } from "~/features/config/components/LimitsDialog";
 import { QuotaLimitsForm, quotaValid } from "~/features/config/components/QuotaLimitsForm";
 import { QuotaUsageCell } from "~/features/config/components/QuotaUsageCell";
 import { QUOTA_KEYS, type QuotaLimits, usageOf } from "~/features/config/quota";
@@ -269,49 +262,4 @@ function editColumn(
       </Button>
     ),
   };
-}
-
-function LimitsDialog({
-  title,
-  description,
-  initial,
-  save,
-  invalidate,
-  onClose,
-}: {
-  title: string;
-  description: string;
-  initial: QuotaLimits;
-  save: (v: QuotaLimits) => Promise<unknown>;
-  invalidate: readonly unknown[];
-  onClose: () => void;
-}) {
-  const { t } = useTranslation(["config", "common"]);
-  const [value, setValue] = useState<QuotaLimits>(initial);
-  const m = useApiMutation({
-    mutationFn: save,
-    invalidate: [invalidate],
-    success: t("config:quotas.saved"),
-    onSuccess: onClose,
-  });
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        <QuotaLimitsForm idPrefix="quota-edit" value={value} onChange={setValue} />
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button disabled={!quotaValid(value) || m.isPending} onClick={() => m.mutate(value)}>
-            {m.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("common:actions.save")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
