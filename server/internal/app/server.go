@@ -23,6 +23,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/config"
 	apphttp "github.com/opengent7/opengent/server/internal/http"
 	"github.com/opengent7/opengent/server/internal/http/handler"
@@ -270,6 +271,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 
 		ModelProviders:    providers,
 		Secrets:           service.NewSecretService(db, rec, box),
+		Capabilities:      service.NewCapabilityService(db, rec, box, &capability.Fetcher{}),
 		InstanceClasses:   service.NewInstanceClassService(db, rec),
 		Quotas:            service.NewQuotaService(db, rec),
 		AuditLogs:         service.NewAuditLogService(db, rec),

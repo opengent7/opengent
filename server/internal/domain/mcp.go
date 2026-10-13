@@ -1,0 +1,187 @@
+package domain
+
+import (
+	"errors"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"github.com/opengent7/opengent/server/internal/egress"
+)
+
+// MCP Server 的配置（需求文档 §9.8"管理对象"）。环境变量与请求头的值引用平台密钥（SecretID）或为非敏感的字面值（Value）。
+
+// MCPValue 是一个环境变量或请求头。
+type MCPValue struct {
+	Name     string `json:"name"`
+	SecretID string `json:"secret_id,omitempty"`
+	Value    string `json:"value,omitempty"`
+	Prefix   string `json:"prefix,omitempty"`
+}
+
+// MCPInstall 是 stdio 型 MCP 的安装来源，版本必须固定。
+type MCPInstall struct {
+	Type    string `json:"type"`
+	Package string `json:"package"`
+	Version string `json:"version"`
+}
+
+// MCPStdio 是在实例内启动的 MCP Server。
+type MCPStdio struct {
+	Command string      `json:"command"`
+	Args    []string    `json:"args,omitempty"`
+	Env     []MCPValue  `json:"env,omitempty"`
+	Install *MCPInstall `json:"install,omitempty"`
+}
+
+// MCPRemote 是远程 MCP Server。
+type MCPRemote struct {
+	URL       string     `json:"url"`
+	Transport string     `json:"transport"`
+	Headers   []MCPValue `json:"headers,omitempty"`
+}
+
+// MCPConfig 是保存在 mcp_servers.config 中的配置（两者恰有一个）。
+type MCPConfig struct {
+	Stdio  *MCPStdio  `json:"stdio,omitempty"`
+	Remote *MCPRemote `json:"remote,omitempty"`
+}
+
+var (
+	headerNamePattern  = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
+	packagePattern     = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]{0,213}$`)
+	exactVersion       = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+){0,3}([.+-][0-9A-Za-z.-]+)?$`)
+	controlCharPattern = regexp.MustCompile(`[\x00-\x1f\x7f]`)
+)
+
+// Kind 返回 stdio 或 remote。
+func (c MCPConfig) Kind() string {
+	if c.Remote != nil {
+		return "remote"
+	}
+	return "stdio"
+}
+
+// SecretIDs 返回配置引用的密钥（去重）。
+func (c MCPConfig) SecretIDs() []string {
+	var vals []MCPValue
+	if c.Stdio != nil {
+		vals = c.Stdio.Env
+	}
+	if c.Remote != nil {
+		vals = c.Remote.Headers
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, v := range vals {
+		if v.SecretID != "" && !seen[v.SecretID] {
+			seen[v.SecretID] = true
+			out = append(out, v.SecretID)
+		}
+	}
+	return out
+}
+
+// Validate 校验配置，kind 为 stdio 或 remote。
+func (c MCPConfig) Validate(kind string) error {
+	switch {
+	case kind == "stdio" && (c.Stdio == nil || c.Remote != nil):
+		return mcpErr("stdio", "is required for stdio servers")
+	case kind == "remote" && (c.Remote == nil || c.Stdio != nil):
+		return mcpErr("remote", "is required for remote servers")
+	case kind != "stdio" && kind != "remote":
+		return mcpErr("kind", "must be stdio or remote")
+	}
+	if s := c.Stdio; s != nil {
+		if s.Command == "" || len(s.Command) > 256 || controlCharPattern.MatchString(s.Command) {
+			return mcpErr("stdio.command", "must be 1-256 printable characters")
+		}
+		if len(s.Args) > 50 {
+			return mcpErr("stdio.args", "at most 50 arguments")
+		}
+		for _, a := range s.Args {
+			if len(a) > 1024 || controlCharPattern.MatchString(a) {
+				return mcpErr("stdio.args", "arguments must be printable and at most 1024 characters")
+			}
+		}
+		if err := validValues("stdio.env", s.Env, func(n string) bool { return ValidEnvName(n) == nil }); err != nil {
+			return err
+		}
+		if in := s.Install; in != nil {
+			switch {
+			case in.Type != "npm" && in.Type != "pypi":
+				return mcpErr("stdio.install.type", "must be npm or pypi")
+			case !packagePattern.MatchString(in.Package):
+				return mcpErr("stdio.install.package", "is not a valid package name")
+			case !exactVersion.MatchString(in.Version):
+				return mcpErr("stdio.install.version", "must be an exact version (no ranges)")
+			}
+		}
+	}
+	if r := c.Remote; r != nil {
+		if err := validRemoteURL(r.URL); err != nil {
+			return err
+		}
+		if r.Transport != "streamable_http" && r.Transport != "sse" {
+			return mcpErr("remote.transport", "must be streamable_http or sse")
+		}
+		if err := validValues("remote.headers", r.Headers, headerNamePattern.MatchString); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validValues(field string, vals []MCPValue, validName func(string) bool) error {
+	limit := 50
+	if strings.HasSuffix(field, "headers") {
+		limit = 20
+	}
+	if len(vals) > limit {
+		return mcpErr(field, "too many entries")
+	}
+	seen := map[string]bool{}
+	for _, v := range vals {
+		switch {
+		case !validName(v.Name) || seen[strings.ToLower(v.Name)]:
+			return mcpErr(field, "invalid or duplicate name "+v.Name)
+		case (v.SecretID == "") == (v.Value == ""):
+			return mcpErr(field, v.Name+": exactly one of secret_id and value is required")
+		case len(v.Value) > 1024 || controlCharPattern.MatchString(v.Value) || len(v.Prefix) > 32 || controlCharPattern.MatchString(v.Prefix):
+			return mcpErr(field, v.Name+": value or prefix is too long or not printable")
+		case v.Prefix != "" && v.SecretID == "":
+			return mcpErr(field, v.Name+": prefix is only for secret values")
+		}
+		seen[strings.ToLower(v.Name)] = true
+	}
+	return nil
+}
+
+func validRemoteURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(raw) > 512 {
+		return mcpErr("remote.url", "must be an https URL without credentials")
+	}
+	if a, err := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); err == nil && (egress.IsMetadata(a) || egress.IsPrivate(a)) {
+		return mcpErr("remote.url", "must not point to a private or metadata address")
+	}
+	return nil
+}
+
+// MCPFieldError 是 MCP 配置某个字段的校验错误。
+type MCPFieldError struct{ Field, Msg string }
+
+func (e *MCPFieldError) Error() string { return e.Field + " " + e.Msg }
+
+// Unwrap 使 errors.Is(err, ErrInvalidCapability) 成立。
+func (e *MCPFieldError) Unwrap() error { return ErrInvalidCapability }
+
+func mcpErr(field, msg string) error { return &MCPFieldError{Field: field, Msg: msg} }
+
+// IsMCPFieldError 取出字段错误。
+func IsMCPFieldError(err error) (*MCPFieldError, bool) {
+	var fe *MCPFieldError
+	ok := errors.As(err, &fe)
+	return fe, ok
+}

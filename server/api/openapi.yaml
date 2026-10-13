@@ -58,6 +58,14 @@ tags:
     description: 出站网络
   - name: secrets
     description: 密钥
+  - name: skills
+    description: Skill
+  - name: mcp-servers
+    description: MCP Server
+  - name: agent-plugins
+    description: Agent 插件
+  - name: capabilities
+    description: Skill、MCP 与插件的下发方式与实例开关
 paths:
   /healthz:
     get:
@@ -4200,6 +4208,1030 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /skills:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listSkills
+      tags: [skills]
+      summary: Skill列表
+      description: |
+        租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
+        指定 `project_id` 时返回该项目可见的条目，`mode` 为该项目生效的下发方式。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Skill
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillList"
+              example:
+                items:
+                  -
+                    id: skl_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    scope: tenant
+                    name: code-review
+                    description: 团队代码评审清单
+                    applicable_agents: [claude-code, codex]
+                    status: active
+                    mode: default
+                    current_version: 2
+                    created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_at: "2026-10-13T08:00:00Z"
+                    updated_at: "2026-10-13T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createSkill
+      tags: [skills]
+      summary: 新建Skill
+      description: |
+        `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
+        （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSkillRequest"
+            example:
+              scope: tenant
+              name: code-review
+              description: 团队代码评审清单
+              applicable_agents: [claude-code, codex]
+              mode: default
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Skill"
+              example:
+                id: skl_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: code-review
+                description: 团队代码评审清单
+                applicable_agents: [claude-code, codex]
+                status: active
+                mode: default
+                current_version: 2
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /skills/{skill}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: skill
+        in: path
+        required: true
+        schema:
+          type: string
+          example: skl_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getSkill
+      tags: [skills]
+      summary: Skill详情
+      description: 不可见的条目返回 `NOT_FOUND`。
+      responses:
+        "200":
+          description: Skill
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Skill"
+              example:
+                id: skl_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: code-review
+                description: 团队代码评审清单
+                applicable_agents: [claude-code, codex]
+                status: active
+                mode: default
+                current_version: 2
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T09:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateSkill
+      tags: [skills]
+      summary: 修改Skill
+      description: |
+        权限同新建。`status`：`active` / `disabled`（停用，不再下发）/ `blocked`（拉黑，只有租户管理员可以设置或解除；
+        各实例在下次同步时移除并通知受影响的成员）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSkillRequest"
+            example:
+              status: disabled
+      responses:
+        "200":
+          description: Skill
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Skill"
+              example:
+                id: skl_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: code-review
+                description: 团队代码评审清单
+                applicable_agents: [claude-code, codex]
+                status: active
+                mode: default
+                current_version: 2
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteSkill
+      tags: [skills]
+      summary: 删除Skill
+      description: 权限同新建。实例在下次同步时移除该条目。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /skills/{skill}/versions:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: skill
+        in: path
+        required: true
+        schema:
+          type: string
+          example: skl_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: listSkillVersions
+      tags: [skills]
+      summary: Skill 版本
+      description: 可以看到该 Skill 的成员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 版本（新的在前）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillVersionList"
+              example:
+                items:
+                  -
+                    id: skv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    version: 2
+                    sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                    size_bytes: 20480
+                    source: {type: git, url: "https://git.example.com/team/skills.git", ref: v1.2.0, path: code-review}
+                    git_commit: 1f0c3a8e9b7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b
+                    created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_at: "2026-10-13T09:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createSkillVersion
+      tags: [skills]
+      summary: 新增Skill 版本
+      x-max-body-bytes: 11534336
+      description: |
+        权限同修改。新版本立即成为当前版本。包的根目录必须有 `SKILL.md`。包为 zip（上限 10 MB，解压后不超过 50 MB、5000 个文件，不能含绝对路径、`..`、符号链接）；也可以提交 JSON 的 Git 来源
+        （只支持 HTTPS；`ref` 为分支或标签，或用 `commit` 固定提交；`path` 为仓库内子目录；私有仓库用 `secret_id` 引用平台密钥作为
+        访问令牌）。平台在登记时拉取并保存内容、计算 SHA-256，实例同步时只从平台取包。Git 地址不能指向内网、回环或云元数据地址。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`（拉取 Git 失败）。
+      requestBody:
+        required: true
+        content:
+          application/zip:
+            schema:
+              type: string
+              format: binary
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GitPackageSource"
+            example:
+              url: https://git.example.com/team/skills.git
+              ref: v1.2.0
+              path: code-review
+      responses:
+        "201":
+          description: 新版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillVersion"
+              example:
+                id: skv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                version: 2
+                sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                size_bytes: 20480
+                source: {type: git, url: "https://git.example.com/team/skills.git", ref: v1.2.0, path: code-review}
+                git_commit: 1f0c3a8e9b7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /mcp-servers:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listMcpServers
+      tags: [mcp-servers]
+      summary: MCP Server列表
+      description: |
+        租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
+        指定 `project_id` 时返回该项目可见的条目，`mode` 为该项目生效的下发方式。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: MCP Server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServerList"
+              example:
+                items:
+                  -
+                    id: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    scope: project
+                    project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: jira
+                    description: 内部 Jira
+                    kind: remote
+                    remote: {url: "https://mcp.example.com/jira", transport: streamable_http, headers: [{name: Authorization, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7, prefix: "Bearer "}]}
+                    applicable_agents: [claude-code, codex]
+                    status: active
+                    mode: optional
+                    config_version: 1
+                    created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_at: "2026-10-13T08:00:00Z"
+                    updated_at: "2026-10-13T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createMcpServer
+      tags: [mcp-servers]
+      summary: 新建MCP Server
+      description: |
+        权限同 Skill。`kind=stdio`：在实例内启动的命令（`stdio.command`、`args`、`env`、安装来源 npm / PyPI 及固定版本）；
+        `kind=remote`：`remote.url`（HTTPS）、传输方式与请求头。环境变量与请求头的值可以引用平台密钥（`secret_id`，租户级或本项目的项目级），
+        配置中只出现环境变量引用。远程 MCP 的域名需要在出站白名单中（S3 起由界面提示确认）。修改配置会递增 `config_version`。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMcpServerRequest"
+            example:
+              scope: project
+              project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+              name: jira
+              kind: remote
+              remote: {url: "https://mcp.example.com/jira", transport: streamable_http, headers: [{name: Authorization, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7, prefix: "Bearer "}]}
+              applicable_agents: [claude-code, codex]
+              mode: optional
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServer"
+              example:
+                id: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: project
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: jira
+                description: 内部 Jira
+                kind: remote
+                remote: {url: "https://mcp.example.com/jira", transport: streamable_http, headers: [{name: Authorization, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7, prefix: "Bearer "}]}
+                applicable_agents: [claude-code, codex]
+                status: active
+                mode: optional
+                config_version: 1
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /mcp-servers/{mcp_server}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: mcp_server
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getMcpServer
+      tags: [mcp-servers]
+      summary: MCP Server详情
+      description: 不可见的条目返回 `NOT_FOUND`。
+      responses:
+        "200":
+          description: MCP Server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServer"
+              example:
+                id: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: project
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: jira
+                description: 内部 Jira
+                kind: remote
+                remote: {url: "https://mcp.example.com/jira", transport: streamable_http, headers: [{name: Authorization, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7, prefix: "Bearer "}]}
+                applicable_agents: [claude-code, codex]
+                status: active
+                mode: optional
+                config_version: 1
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateMcpServer
+      tags: [mcp-servers]
+      summary: 修改MCP Server
+      description: |
+        权限同新建。修改 `stdio` / `remote` 时整体替换并递增 `config_version`；`status` 规则同 Skill。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMcpServerRequest"
+            example:
+              status: disabled
+      responses:
+        "200":
+          description: MCP Server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServer"
+              example:
+                id: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: project
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: jira
+                description: 内部 Jira
+                kind: remote
+                remote: {url: "https://mcp.example.com/jira", transport: streamable_http, headers: [{name: Authorization, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7, prefix: "Bearer "}]}
+                applicable_agents: [claude-code, codex]
+                status: active
+                mode: optional
+                config_version: 1
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteMcpServer
+      tags: [mcp-servers]
+      summary: 删除MCP Server
+      description: 权限同新建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /agent-plugins:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listAgentPlugins
+      tags: [agent-plugins]
+      summary: Agent 插件列表
+      description: |
+        租户管理员看到全部插件；其他成员只看到已发布（有确认的版本）且未停用的插件。指定 `project_id` 时 `mode` 为该项目生效的下发方式。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Agent 插件
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentPluginList"
+              example:
+                items:
+                  -
+                    id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: security-review
+                    description: 安全评审插件
+                    agent: claude-code
+                    status: active
+                    mode: optional
+                    current_version: 1
+                    secret_refs: [{env_name: SCANNER_TOKEN, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7}]
+                    created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_at: "2026-10-13T08:00:00Z"
+                    updated_at: "2026-10-13T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createAgentPlugin
+      tags: [agent-plugins]
+      summary: 新建Agent 插件
+      description: |
+        租户管理员（Agent 插件只有租户公用一级，需求文档 §9.8、18.2 第 22 项）。`agent` 为插件格式所属的 Agent
+        （`claude-code` 或 `codex`）。`mode` 缺省为 `optional`（成员主动选择后才启用）。创建后上传版本并由租户管理员确认后才会下发。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAgentPluginRequest"
+            example:
+              name: security-review
+              description: 安全评审插件
+              agent: claude-code
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentPlugin"
+              example:
+                id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: security-review
+                description: 安全评审插件
+                agent: claude-code
+                status: active
+                mode: optional
+                current_version: 1
+                secret_refs: [{env_name: SCANNER_TOKEN, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7}]
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /agent-plugins/{plugin}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+          example: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getAgentPlugin
+      tags: [agent-plugins]
+      summary: Agent 插件详情
+      description: 不可见的条目返回 `NOT_FOUND`。
+      responses:
+        "200":
+          description: Agent 插件
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentPlugin"
+              example:
+                id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: security-review
+                description: 安全评审插件
+                agent: claude-code
+                status: active
+                mode: optional
+                current_version: 1
+                secret_refs: [{env_name: SCANNER_TOKEN, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7}]
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateAgentPlugin
+      tags: [agent-plugins]
+      summary: 修改Agent 插件
+      description: |
+        租户管理员。`secret_refs` 为插件需要的环境变量选择租户级密钥（整体替换）；`status` 规则同 Skill。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAgentPluginRequest"
+            example:
+              secret_refs: [{env_name: SCANNER_TOKEN, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7}]
+      responses:
+        "200":
+          description: Agent 插件
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentPlugin"
+              example:
+                id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: security-review
+                description: 安全评审插件
+                agent: claude-code
+                status: active
+                mode: optional
+                current_version: 1
+                secret_refs: [{env_name: SCANNER_TOKEN, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7}]
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteAgentPlugin
+      tags: [agent-plugins]
+      summary: 删除Agent 插件
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /agent-plugins/{plugin}/versions:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+          example: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: listAgentPluginVersions
+      tags: [agent-plugins]
+      summary: Agent 插件版本
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 版本（新的在前）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentPluginVersionList"
+              example:
+                items:
+                  -
+                    id: plv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    version: 1
+                    sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                    size_bytes: 40960
+                    source: {type: upload}
+                    git_commit: ""
+                    manifest:
+                      name: security-review
+                      version: 0.3.0
+                      description: 安全评审
+                      commands: [review]
+                      agents: [auditor]
+                      skills: [threat-model]
+                      hooks: [{event: PostToolUse, matcher: Bash, command: "sh ${CLAUDE_PLUGIN_ROOT}/hooks/check.sh"}]
+                      mcp_servers: [{name: scanner, type: http, command: "", url: "https://scanner.example.com/mcp"}]
+                      apps: []
+                      env: [SCANNER_TOKEN]
+                      domains: [scanner.example.com]
+                    approved: false
+                    created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_at: "2026-10-13T09:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createAgentPluginVersion
+      tags: [agent-plugins]
+      summary: 新增Agent 插件版本
+      x-max-body-bytes: 11534336
+      description: |
+        租户管理员。平台解析插件清单（Claude Code 为 `.claude-plugin/plugin.json`，Codex 为 `.codex-plugin/plugin.json`），返回审查摘要
+        （命令、子 Agent、钩子及其命令、Skill、MCP Server、需要的环境变量与远程域名）；新版本在 `approveAgentPluginVersion` 之前不会下发。
+        包为 zip（上限 10 MB，解压后不超过 50 MB、5000 个文件，不能含绝对路径、`..`、符号链接）；也可以提交 JSON 的 Git 来源
+        （只支持 HTTPS；`ref` 为分支或标签，或用 `commit` 固定提交；`path` 为仓库内子目录；私有仓库用 `secret_id` 引用平台密钥作为
+        访问令牌）。平台在登记时拉取并保存内容、计算 SHA-256，实例同步时只从平台取包。Git 地址不能指向内网、回环或云元数据地址。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（不是该 Agent 的插件）、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+      requestBody:
+        required: true
+        content:
+          application/zip:
+            schema:
+              type: string
+              format: binary
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GitPackageSource"
+            example:
+              url: https://git.example.com/team/skills.git
+              ref: v1.2.0
+              path: code-review
+      responses:
+        "201":
+          description: 新版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentPluginVersion"
+              example:
+                id: plv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                version: 1
+                sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                size_bytes: 40960
+                source: {type: upload}
+                git_commit: ""
+                manifest:
+                  name: security-review
+                  version: 0.3.0
+                  description: 安全评审
+                  commands: [review]
+                  agents: [auditor]
+                  skills: [threat-model]
+                  hooks: [{event: PostToolUse, matcher: Bash, command: "sh ${CLAUDE_PLUGIN_ROOT}/hooks/check.sh"}]
+                  mcp_servers: [{name: scanner, type: http, command: "", url: "https://scanner.example.com/mcp"}]
+                  apps: []
+                  env: [SCANNER_TOKEN]
+                  domains: [scanner.example.com]
+                approved: false
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /agent-plugins/{plugin}/versions/{version}:approve:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+          example: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: string
+          example: plv_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: approveAgentPluginVersion
+      tags: [agent-plugins]
+      summary: 确认发布插件版本
+      description: |
+        租户管理员确认审查摘要后发布该版本，成为插件的当前版本，已启用的实例在下次同步时更新。审查摘要中需要的环境变量都必须在
+        插件的 `secret_refs` 中选择了密钥。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（缺少密钥选择或插件已拉黑）。
+      responses:
+        "200":
+          description: 插件
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentPlugin"
+              example:
+                id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: security-review
+                description: 安全评审插件
+                agent: claude-code
+                status: active
+                mode: optional
+                current_version: 1
+                secret_refs: [{env_name: SCANNER_TOKEN, secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7}]
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-13T08:00:00Z"
+                updated_at: "2026-10-13T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /capability-assignments:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listCapabilityAssignments
+      tags: [capabilities]
+      summary: 下发方式
+      description: |
+        不指定 `project_id` 时返回租户公用条目在租户层的下发方式（租户管理员）；指定时返回该项目可见的全部条目与租户层、项目层、
+        生效的下发方式（租户管理员或该项目的项目管理员）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 下发方式
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilityAssignmentList"
+              example:
+                items:
+                  - capability_type: plugin
+                    capability_id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: security-review
+                    scope: tenant
+                    tenant_mode: optional
+                    project_mode: disabled
+                    mode: disabled
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setCapabilityAssignment
+      tags: [capabilities]
+      summary: 设置下发方式
+      description: |
+        不指定 `project_id` 时设置租户公用条目的租户层下发方式（租户管理员，`default` / `optional`）；指定时设置该项目的覆盖
+        （租户管理员或项目管理员）：租户公用条目可以设为 `default` / `optional` / `disabled`（本项目不显示），`inherit` 取消覆盖；
+        项目自用条目只能设为 `default` / `optional`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetCapabilityAssignmentRequest"
+            example:
+              project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+              capability_type: plugin
+              capability_id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+              mode: disabled
+      responses:
+        "200":
+          description: 设置后的下发方式
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilityAssignment"
+              example:
+                capability_type: plugin
+                capability_id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: security-review
+                scope: tenant
+                tenant_mode: optional
+                project_mode: disabled
+                mode: disabled
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}/capabilities:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: instance
+        in: path
+        required: true
+        schema:
+          type: string
+          example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: listInstanceCapabilities
+      tags: [capabilities]
+      summary: 实例的 Skill、MCP 与插件
+      description: |
+        实例所有者。返回实例可见的全部条目（被项目停用、停用、拉黑或没有发布版本的不在其中）、来源、生效的下发方式与是否启用：
+        成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 条目
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceCapabilityList"
+              example:
+                items:
+                  - capability_type: skill
+                    capability_id: skl_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: code-review
+                    source: tenant
+                    mode: default
+                    enabled: true
+                    member_set: false
+                    version: 2
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: setInstanceCapabilities
+      tags: [capabilities]
+      summary: 开关实例的 Skill、MCP 与插件
+      description: |
+        实例所有者按条目开关（不受"默认启用"约束，管理员不能强制）；只能设置实例可见的条目；`enabled` 为空表示恢复为下发方式的默认值。
+        运行中的实例在下次同步时生效（S2）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetInstanceCapabilitiesRequest"
+            example:
+              items:
+                - capability_type: plugin
+                  capability_id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                  enabled: true
+      responses:
+        "200":
+          description: 条目
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceCapabilityList"
+              example:
+                items:
+                  - capability_type: plugin
+                    capability_id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: security-review
+                    source: tenant
+                    mode: optional
+                    enabled: true
+                    member_set: true
+                    version: 1
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /quotas:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -7762,6 +8794,613 @@ components:
           maxItems: 50
           items:
             type: string
+    CapabilityMode:
+      type: string
+      enum: [default, optional]
+      description: 下发方式：default 默认启用；optional 可选
+    AgentKind:
+      type: string
+      enum: [claude-code, codex, opencode, cursor]
+    Skill:
+      type: object
+      required: [id, scope, name, description, applicable_agents, status, mode, current_version, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        scope:
+          type: string
+          enum: [tenant, project]
+        project_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        status:
+          type: string
+          enum: [active, disabled, blocked]
+        mode:
+          type: string
+          enum: [default, optional, disabled]
+          description: 本层（或查询的项目中）生效的下发方式
+        current_version:
+          type: integer
+          description: 当前版本号；0 表示还没有版本
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    SkillList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Skill"
+    CreateSkillRequest:
+      type: object
+      required: [scope, name]
+      properties:
+        scope:
+          type: string
+          enum: [tenant, project]
+        project_id:
+          type: string
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-z0-9][a-z0-9-]*$"
+        description:
+          type: string
+          maxLength: 500
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        mode:
+          $ref: "#/components/schemas/CapabilityMode"
+    UpdateSkillRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          maxLength: 500
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        status:
+          type: string
+          enum: [active, disabled, blocked]
+    PackageSource:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [upload, git]
+        url:
+          type: string
+        ref:
+          type: string
+        commit:
+          type: string
+        path:
+          type: string
+        plugin:
+          type: string
+    GitPackageSource:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          maxLength: 512
+          description: HTTPS 仓库地址
+        ref:
+          type: string
+          maxLength: 255
+          description: 分支或标签；与 commit 都缺省时为默认分支
+        commit:
+          type: string
+          pattern: "^[0-9a-f]{40}$"
+          description: 固定的提交
+        path:
+          type: string
+          maxLength: 255
+          description: 仓库内的子目录
+        plugin:
+          type: string
+          maxLength: 64
+          description: 只用于 Agent 插件：从仓库的插件市场清单（`.claude-plugin/marketplace.json` 或 `.agents/plugins/marketplace.json`）中按名称选择插件，相当于 `install <plugin>@<marketplace>`；与 `path` 二选一
+        secret_id:
+          type: string
+          description: 私有仓库的访问令牌（平台密钥）
+    SkillVersion:
+      type: object
+      required: [id, version, sha256, size_bytes, source, git_commit, created_by, created_at]
+      properties:
+        id:
+          type: string
+        version:
+          type: integer
+        sha256:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+        source:
+          $ref: "#/components/schemas/PackageSource"
+        git_commit:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    SkillVersionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkillVersion"
+    SecretValueRef:
+      type: object
+      required: [name]
+      description: 环境变量或请求头；`secret_id` 与 `value` 二选一（`value` 只用于非敏感值），`prefix` 拼在密钥值前（如 "Bearer "）
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        secret_id:
+          type: string
+        value:
+          type: string
+          maxLength: 1024
+        prefix:
+          type: string
+          maxLength: 32
+    McpStdio:
+      type: object
+      required: [command]
+      properties:
+        command:
+          type: string
+          maxLength: 256
+        args:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 1024
+        env:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/SecretValueRef"
+        install:
+          type: object
+          required: [type, package, version]
+          properties:
+            type:
+              type: string
+              enum: [npm, pypi]
+            package:
+              type: string
+              maxLength: 214
+            version:
+              type: string
+              maxLength: 64
+              description: 固定版本号
+    McpRemote:
+      type: object
+      required: [url, transport]
+      properties:
+        url:
+          type: string
+          maxLength: 512
+        transport:
+          type: string
+          enum: [streamable_http, sse]
+        headers:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/SecretValueRef"
+    McpServer:
+      type: object
+      required: [id, scope, name, description, kind, applicable_agents, status, mode, config_version, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        scope:
+          type: string
+          enum: [tenant, project]
+        project_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        kind:
+          type: string
+          enum: [stdio, remote]
+        stdio:
+          $ref: "#/components/schemas/McpStdio"
+        remote:
+          $ref: "#/components/schemas/McpRemote"
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        status:
+          type: string
+          enum: [active, disabled, blocked]
+        mode:
+          type: string
+          enum: [default, optional, disabled]
+        config_version:
+          type: integer
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    McpServerList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/McpServer"
+    CreateMcpServerRequest:
+      type: object
+      required: [scope, name, kind]
+      properties:
+        scope:
+          type: string
+          enum: [tenant, project]
+        project_id:
+          type: string
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-z0-9][a-z0-9-]*$"
+        description:
+          type: string
+          maxLength: 500
+        kind:
+          type: string
+          enum: [stdio, remote]
+        stdio:
+          $ref: "#/components/schemas/McpStdio"
+        remote:
+          $ref: "#/components/schemas/McpRemote"
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        mode:
+          $ref: "#/components/schemas/CapabilityMode"
+    UpdateMcpServerRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          maxLength: 500
+        stdio:
+          $ref: "#/components/schemas/McpStdio"
+        remote:
+          $ref: "#/components/schemas/McpRemote"
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        status:
+          type: string
+          enum: [active, disabled, blocked]
+    PluginSecretRef:
+      type: object
+      required: [env_name, secret_id]
+      properties:
+        env_name:
+          type: string
+          maxLength: 128
+        secret_id:
+          type: string
+    AgentPlugin:
+      type: object
+      required: [id, name, description, agent, status, mode, current_version, secret_refs, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        agent:
+          type: string
+          enum: [claude-code, codex]
+        status:
+          type: string
+          enum: [active, disabled, blocked]
+        mode:
+          type: string
+          enum: [default, optional, disabled]
+        current_version:
+          type: integer
+          description: 已确认发布的版本号；0 表示还没有
+        secret_refs:
+          type: array
+          items:
+            $ref: "#/components/schemas/PluginSecretRef"
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    AgentPluginList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentPlugin"
+    CreateAgentPluginRequest:
+      type: object
+      required: [name, agent]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[a-z0-9][a-z0-9-]*$"
+        description:
+          type: string
+          maxLength: 500
+        agent:
+          type: string
+          enum: [claude-code, codex]
+        mode:
+          $ref: "#/components/schemas/CapabilityMode"
+    UpdateAgentPluginRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          maxLength: 500
+        status:
+          type: string
+          enum: [active, disabled, blocked]
+        secret_refs:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/PluginSecretRef"
+    PluginHook:
+      type: object
+      required: [event, matcher, command]
+      properties:
+        event:
+          type: string
+        matcher:
+          type: string
+        command:
+          type: string
+    PluginMcpServer:
+      type: object
+      required: [name, type, command, url]
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          description: stdio、http 或 sse
+        command:
+          type: string
+        url:
+          type: string
+    PluginManifest:
+      type: object
+      required: [name, version, description, commands, agents, skills, hooks, mcp_servers, apps, env, domains]
+      description: 插件审查摘要（由平台从插件清单与约定目录解析）
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        description:
+          type: string
+        commands:
+          type: array
+          items:
+            type: string
+        agents:
+          type: array
+          items:
+            type: string
+        skills:
+          type: array
+          items:
+            type: string
+        hooks:
+          type: array
+          items:
+            $ref: "#/components/schemas/PluginHook"
+        mcp_servers:
+          type: array
+          items:
+            $ref: "#/components/schemas/PluginMcpServer"
+        apps:
+          type: array
+          items:
+            type: string
+        env:
+          type: array
+          description: 插件引用的环境变量（需要在 secret_refs 中选择密钥）
+          items:
+            type: string
+        domains:
+          type: array
+          description: 插件中远程 MCP Server 的域名
+          items:
+            type: string
+    AgentPluginVersion:
+      type: object
+      required: [id, version, sha256, size_bytes, source, git_commit, manifest, approved, created_by, created_at]
+      properties:
+        id:
+          type: string
+        version:
+          type: integer
+        sha256:
+          type: string
+        size_bytes:
+          type: integer
+          format: int64
+        source:
+          $ref: "#/components/schemas/PackageSource"
+        git_commit:
+          type: string
+        manifest:
+          $ref: "#/components/schemas/PluginManifest"
+        approved:
+          type: boolean
+        approved_by:
+          type: string
+        approved_at:
+          type: string
+          format: date-time
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    AgentPluginVersionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentPluginVersion"
+    CapabilityType:
+      type: string
+      enum: [skill, mcp, plugin]
+    CapabilityAssignment:
+      type: object
+      required: [capability_type, capability_id, name, scope, tenant_mode, project_mode, mode]
+      properties:
+        capability_type:
+          $ref: "#/components/schemas/CapabilityType"
+        capability_id:
+          type: string
+        name:
+          type: string
+        scope:
+          type: string
+          enum: [tenant, project]
+        tenant_mode:
+          type: string
+          description: 租户层的下发方式（项目自用条目为空）
+        project_mode:
+          type: string
+          description: 项目层的覆盖；空表示继承
+        mode:
+          type: string
+          enum: [default, optional, disabled]
+    CapabilityAssignmentList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CapabilityAssignment"
+    SetCapabilityAssignmentRequest:
+      type: object
+      required: [capability_type, capability_id, mode]
+      properties:
+        project_id:
+          type: string
+        capability_type:
+          $ref: "#/components/schemas/CapabilityType"
+        capability_id:
+          type: string
+        mode:
+          type: string
+          enum: [default, optional, disabled, inherit]
+    InstanceCapability:
+      type: object
+      required: [capability_type, capability_id, name, source, mode, enabled, member_set, version]
+      properties:
+        capability_type:
+          $ref: "#/components/schemas/CapabilityType"
+        capability_id:
+          type: string
+        name:
+          type: string
+        source:
+          type: string
+          enum: [tenant, project]
+        mode:
+          $ref: "#/components/schemas/CapabilityMode"
+        enabled:
+          type: boolean
+        member_set:
+          type: boolean
+          description: 成员是否设置过（否则跟随下发方式）
+        version:
+          type: integer
+          description: Skill 与插件为当前版本号，MCP 为配置版本
+    InstanceCapabilityList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InstanceCapability"
+    SetInstanceCapabilitiesRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            required: [capability_type, capability_id]
+            properties:
+              capability_type:
+                $ref: "#/components/schemas/CapabilityType"
+              capability_id:
+                type: string
+              enabled:
+                type: boolean
+                description: 缺省表示恢复为下发方式的默认值
     ConnectResponse:
       type: object
       required: [environment_url, pairing_url, pairing_credential, expires_at]

@@ -1,6 +1,16 @@
 // 由 scripts/gen-operations.mjs 根据 server/api/openapi.yaml 生成，不要手改。
 
 export const operations = {
+  agentPlugins: {
+    approveVersion: { method: "post", path: "/agent-plugins/{plugin}/versions/{version}:approve", operationId: "approveAgentPluginVersion" },
+    create: { method: "post", path: "/agent-plugins", operationId: "createAgentPlugin" },
+    createVersion: { method: "post", path: "/agent-plugins/{plugin}/versions", operationId: "createAgentPluginVersion" },
+    delete: { method: "delete", path: "/agent-plugins/{plugin}", operationId: "deleteAgentPlugin" },
+    get: { method: "get", path: "/agent-plugins/{plugin}", operationId: "getAgentPlugin" },
+    list: { method: "get", path: "/agent-plugins", operationId: "listAgentPlugins" },
+    listVersions: { method: "get", path: "/agent-plugins/{plugin}/versions", operationId: "listAgentPluginVersions" },
+    update: { method: "patch", path: "/agent-plugins/{plugin}", operationId: "updateAgentPlugin" },
+  },
   agents: {
     blockVersion: { method: "post", path: "/agents/{agent}/versions/{version}:block", operationId: "blockAgentVersion" },
     createVersion: { method: "post", path: "/agents/{agent}/versions", operationId: "createAgentVersion" },
@@ -25,6 +35,12 @@ export const operations = {
     createTenantBrandAsset: { method: "post", path: "/tenants/{tenant}/brand-assets", operationId: "createTenantBrandAsset" },
     getPublic: { method: "get", path: "/branding", operationId: "getPublicBranding" },
     setTenant: { method: "put", path: "/tenants/{tenant}/branding", operationId: "setTenantBranding" },
+  },
+  capabilities: {
+    listAssignments: { method: "get", path: "/capability-assignments", operationId: "listCapabilityAssignments" },
+    listInstance: { method: "get", path: "/instances/{instance}/capabilities", operationId: "listInstanceCapabilities" },
+    setAssignment: { method: "put", path: "/capability-assignments", operationId: "setCapabilityAssignment" },
+    setInstance: { method: "patch", path: "/instances/{instance}/capabilities", operationId: "setInstanceCapabilities" },
   },
   egress: {
     approveRuleRequest: { method: "post", path: "/egress-rule-requests/{egress_request}:approve", operationId: "approveEgressRuleRequest" },
@@ -73,6 +89,13 @@ export const operations = {
     getEffective: { method: "get", path: "/lifecycle-policies:effective", operationId: "getEffectiveLifecyclePolicy" },
     list: { method: "get", path: "/lifecycle-policies", operationId: "listLifecyclePolicies" },
     set: { method: "put", path: "/lifecycle-policies/{level}/{scope_id}", operationId: "setLifecyclePolicy" },
+  },
+  mcpServers: {
+    create: { method: "post", path: "/mcp-servers", operationId: "createMcpServer" },
+    delete: { method: "delete", path: "/mcp-servers/{mcp_server}", operationId: "deleteMcpServer" },
+    get: { method: "get", path: "/mcp-servers/{mcp_server}", operationId: "getMcpServer" },
+    list: { method: "get", path: "/mcp-servers", operationId: "listMcpServers" },
+    update: { method: "patch", path: "/mcp-servers/{mcp_server}", operationId: "updateMcpServer" },
   },
   me: {
     changeMyPassword: { method: "put", path: "/me/password", operationId: "changeMyPassword" },
@@ -147,6 +170,15 @@ export const operations = {
     listInstanceBindings: { method: "get", path: "/instances/{instance}/secret-bindings", operationId: "listInstanceSecretBindings" },
     setInstanceBindings: { method: "put", path: "/instances/{instance}/secret-bindings", operationId: "setInstanceSecretBindings" },
     update: { method: "patch", path: "/secrets/{secret}", operationId: "updateSecret" },
+  },
+  skills: {
+    create: { method: "post", path: "/skills", operationId: "createSkill" },
+    createVersion: { method: "post", path: "/skills/{skill}/versions", operationId: "createSkillVersion" },
+    delete: { method: "delete", path: "/skills/{skill}", operationId: "deleteSkill" },
+    get: { method: "get", path: "/skills/{skill}", operationId: "getSkill" },
+    list: { method: "get", path: "/skills", operationId: "listSkills" },
+    listVersions: { method: "get", path: "/skills/{skill}/versions", operationId: "listSkillVersions" },
+    update: { method: "patch", path: "/skills/{skill}", operationId: "updateSkill" },
   },
   system: {
     getHealth: { method: "get", path: "/healthz", operationId: "getHealth" },

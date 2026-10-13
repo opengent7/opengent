@@ -53,6 +53,7 @@ func TestCanTenantMatrix(t *testing.T) {
 		QuotaManage:           {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		EgressManage:          {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		SecretManage:          {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		CapabilityManage:      {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		LifecyclePolicyManage: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		AuditRead:             {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": allow, "outsider": notFound},
 		InstanceClassManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
@@ -85,13 +86,14 @@ func TestCanProjectMatrix(t *testing.T) {
 	}
 	want := map[ProjectAction][]outcome{
 		//                     super  tadmin tadmin+pm  m+padmin m+pm    m      aud    aud+pm  out+pa   out
-		ProjectRead:           {allow, allow, allow, allow, allow, notFound, notFound, allow, notFound, notFound},
-		ProjectUpdate:         {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
-		ProjectManageMembers:  {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
-		ProjectArchive:        {allow, allow, allow, forbid, forbid, notFound, notFound, forbid, notFound, notFound},
-		ProjectDelete:         {allow, allow, allow, forbid, forbid, notFound, notFound, forbid, notFound, notFound},
-		ProjectCreateInstance: {allow, allow, allow, allow, allow, notFound, notFound, allow, notFound, notFound},
-		ProjectManageSecrets:  {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
+		ProjectRead:               {allow, allow, allow, allow, allow, notFound, notFound, allow, notFound, notFound},
+		ProjectUpdate:             {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
+		ProjectManageMembers:      {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
+		ProjectArchive:            {allow, allow, allow, forbid, forbid, notFound, notFound, forbid, notFound, notFound},
+		ProjectDelete:             {allow, allow, allow, forbid, forbid, notFound, notFound, forbid, notFound, notFound},
+		ProjectCreateInstance:     {allow, allow, allow, allow, allow, notFound, notFound, allow, notFound, notFound},
+		ProjectManageSecrets:      {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
+		ProjectManageCapabilities: {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
 	}
 	for action, row := range want {
 		for i, k := range cases {

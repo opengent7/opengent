@@ -6,6 +6,17 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-033 Skill、MCP 与 Agent 插件：包存 PostgreSQL、平台代为拉取 Git、控制面解析插件审查摘要（2026-10-13，有效）
+
+- 背景：S1 需要 Skill、MCP Server 与 Agent 插件的数据模型与接口（PRD §9.8，v1.22）。Skill 与插件的来源可以是上传的 zip 或 Git 仓库；实例不应访问 Git 托管、也不应持有 Git 凭据（M1b 计划第六节第 3 项）；插件发布前需要让租户管理员看到其中的钩子、MCP、环境变量与域名。插件的最终效果对应 `claude plugin marketplace add` + `claude plugin install <plugin>@<marketplace>` / `codex plugin add`。
+- 决策：
+  1. 包内容存 PostgreSQL（`skill_versions.content`、`agent_plugin_versions.content`，≤ 10 MB，解压后 ≤ 50 MB、5000 个文件），M2 迁移到对象存储。上传的 zip 校验后重新打包为确定性的 zip（排序、固定时间），SHA-256 只取决于内容；拒绝路径穿越、符号链接与压缩炸弹。
+  2. Git 来源由控制面拉取（新增依赖 `go-git`，纯 Go，服务端镜像不需要 `git`）：只允许 HTTPS；连接时检查解析出的地址，内网、回环、链路本地与云元数据地址一律拒绝（防 SSRF 与 DNS 重绑定，不经过系统代理）；按分支 / 标签浅克隆，固定提交时完整拉取后读取该提交；私有仓库用平台密钥作令牌。插件还可以按名称从仓库的插件市场清单（`.claude-plugin/marketplace.json` / `.agents/plugins/marketplace.json`）中选择，指向其他仓库的条目只跟随一次。
+  3. 插件清单（`.claude-plugin/plugin.json`、`.codex-plugin/plugin.json`）在控制面解析为审查摘要（`internal/capability`），只读不执行；这是 AGENTS.md"Agent 差异只在 Runtime Agent 适配层"的例外——摘要必须在登记时由控制面生成，安装方式的差异仍只在适配层（S2）。新版本经租户管理员确认（摘要中的环境变量都选择了密钥）后才成为当前版本。
+  4. 下发方式存 `capability_assignments`（租户层 `project_id = ''`、项目层覆盖）；成员开关存 `instance_capabilities`；"可见 / 启用"的计算集中在 `domain`（全部组合的表驱动测试）。拉黑与解除拉黑只有租户管理员。
+  5. 请求体上限按接口声明：OpenAPI 扩展字段 `x-max-body-bytes`（上传版本为 11 MiB），其他接口仍为 `http.max_body_bytes`。
+- 影响：控制面需要能以 HTTPS 访问 Git 托管（企业内网 Git 若在私有地址段，当前不支持，需要时再加白名单配置）；包内容占用数据库空间，直到 M2 迁移。
+
 ## D-032 三作用域密钥：只写不读、实例所有者绑定、启动时按可用性注入 tmpfs 与环境变量；模型供应商引用密钥（2026-10-13，有效）
 
 - 背景：G4 要求租户 / 项目 / 成员三个作用域的密钥（PRD §6.5），项目级与成员级密钥只注入有权的实例，明文不出现在接口、日志、审计中；模型供应商增加可用项目范围并改为引用密钥。实例容器根文件系统只读，og-init 只有 SETUID / SETGID（没有 CHOWN 与 DAC_OVERRIDE），家目录在持久卷上，不能放密钥。

@@ -150,7 +150,7 @@
 | CRUD | `/agent-plugins` | Agent 插件（只有租户公用，租户管理员维护）；`POST /agent-plugins/{id}/versions` 上传新版本（zip 或 Git 仓库 + 提交），返回解析出的审查摘要；`POST /agent-plugins/{id}/versions/{v}:approve` 确认发布（同时选择所需环境变量对应的密钥、确认远程域名加入出站白名单） |
 | GET/PUT | `/capability-assignments` | Skill / MCP / Agent 插件的下发方式（`scope` 取 `tenant` 或 `project`；`mode` 取 `default` / `optional` / `disabled`，`disabled` 只能在项目层对租户公用条目设置；Agent 插件默认 `optional`） |
 | GET/PATCH | `/instances/{id}/capabilities` | 实例可见的 Skill / MCP / Agent 插件及成员对每个条目的开关 |
-| POST | `/skills/{id}:block` / `/mcp-servers/{id}:block` / `/agent-plugins/{id}:block` | 拉黑 |
+| PATCH | `/skills/{id}` / `/mcp-servers/{id}` / `/agent-plugins/{id}` 的 `status=blocked` | 拉黑（只有租户管理员；实现见 S1，不另设 `:block`） |
 | CRUD | `/egress-rules` | 出站规则（`scope` 取 `tenant` 或 `project`；项目管理员只能直接创建被租户白名单覆盖的放行规则和拒绝规则） |
 | GET/POST | `/egress-rule-requests` | 项目级放行申请列表 / 提交申请 |
 | POST | `/egress-rule-requests/{id}:approve` / `:reject` | 租户管理员审批；批准时可以修改范围或升级为租户级规则 |

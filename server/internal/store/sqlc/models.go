@@ -105,6 +105,39 @@ type AgentInstance struct {
 	KeepAwakeUntil   pgtype.Timestamptz
 }
 
+type AgentPlugin struct {
+	ID               string
+	TenantID         string
+	Name             string
+	Description      string
+	Agent            string
+	Status           string
+	CurrentVersionID pgtype.Text
+	SecretRefs       []byte
+	SecretIds        []string
+	CreatedBy        pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type AgentPluginVersion struct {
+	ID         string
+	TenantID   string
+	PluginID   string
+	Version    int32
+	Sha256     string
+	SizeBytes  int64
+	Source     []byte
+	GitCommit  string
+	Manifest   []byte
+	Content    []byte
+	ApprovedBy pgtype.Text
+	ApprovedAt pgtype.Timestamptz
+	CreatedBy  pgtype.Text
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type AgentVersion struct {
 	ID                string
 	AgentID           string
@@ -161,6 +194,16 @@ type BrandAsset struct {
 	CreatedBy   string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+}
+
+type CapabilityAssignment struct {
+	TenantID       string
+	ProjectID      string
+	CapabilityType string
+	CapabilityID   string
+	Mode           string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type EgressBlock struct {
@@ -250,6 +293,16 @@ type GatewayTicket struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type InstanceCapability struct {
+	TenantID       string
+	InstanceID     string
+	CapabilityType string
+	CapabilityID   string
+	Enabled        bool
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type InstanceClass struct {
 	ID                 string
 	TenantID           string
@@ -295,6 +348,24 @@ type LifecyclePolicy struct {
 	UpdatedBy string
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type McpServer struct {
+	ID               string
+	TenantID         string
+	Scope            string
+	ProjectID        string
+	Name             string
+	Description      string
+	Kind             string
+	Config           []byte
+	SecretIds        []string
+	ApplicableAgents []string
+	ConfigVersion    int32
+	Status           string
+	CreatedBy        pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type Membership struct {
@@ -507,6 +578,36 @@ type Secret struct {
 	CreatedBy         pgtype.Text
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+}
+
+type Skill struct {
+	ID               string
+	TenantID         string
+	Scope            string
+	ProjectID        string
+	Name             string
+	Description      string
+	ApplicableAgents []string
+	Status           string
+	CurrentVersionID pgtype.Text
+	CreatedBy        pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type SkillVersion struct {
+	ID        string
+	TenantID  string
+	SkillID   string
+	Version   int32
+	Sha256    string
+	SizeBytes int64
+	Source    []byte
+	GitCommit string
+	Content   []byte
+	CreatedBy pgtype.Text
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type TargetNode struct {

@@ -123,7 +123,7 @@ opengent/
 ### 3.3 API 规则（对应需求文档 §15.1）
 
 - 前缀 `/api/v1`；JSON；字段 `snake_case`；时间 RFC 3339 UTC。
-- ID 带类型前缀 + ULID，统一由 `internal/pkg/ids` 生成，数据库列类型 `text`。前缀：`tnt_` 租户、`prj_` 项目、`usr_` 用户、`tgt_` 执行目标、`nod_` 节点、`ins_` 实例、`snp_` 快照、`sec_` 密钥、`pln_` 套餐、`sa_` 服务账号、`skl_` Skill、`plg_` Agent 插件、`mcp_` MCP Server、`agt_` Agent、`op_` 操作。新增类型时在 `ids` 中登记。
+- ID 带类型前缀 + ULID，统一由 `internal/pkg/ids` 生成，数据库列类型 `text`。前缀：`tnt_` 租户、`prj_` 项目、`usr_` 用户、`tgt_` 执行目标、`nod_` 节点、`ins_` 实例、`snp_` 快照、`sec_` 密钥、`pln_` 套餐、`sa_` 服务账号、`skl_` Skill、`skv_` Skill 版本、`plg_` Agent 插件、`plv_` 插件版本、`mcp_` MCP Server、`agt_` Agent、`op_` 操作。新增类型时在 `ids` 中登记。
 - 租户指定方式：租户管理类接口（`/tenants/{tenant}/…`）用路径参数；租户内资源（项目、机器、实例、密钥等）一律用 `X-OpenGent-Tenant` 头，不在路径中重复租户。
 - 分页：`?page_size=&page_token=`，返回 `next_page_token`（游标分页，不用 offset）；可选 `include_total=true`。
 - 错误统一格式，`code` 为大写下划线常量，集中定义在 `internal/pkg/errs`：
