@@ -23,6 +23,8 @@ type Agent interface {
 	WriteFiles(ctx context.Context, files []File) error
 	// WriteSecrets 整体替换 SecretsDir 中的密钥文件。
 	WriteSecrets(ctx context.Context, files []SecretFile) error
+	// SyncCapabilities 执行 Skill、MCP 与插件的同步计划，返回警告。
+	SyncCapabilities(ctx context.Context, plan json.RawMessage) ([]string, error)
 	IssuePairing(ctx context.Context, scopes []string) (*Pairing, error)
 	RevokeSessions(ctx context.Context) (int, error)
 	IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error)
@@ -56,7 +58,7 @@ func (s *Server) Serve(lis net.Listener) error {
 
 func (s *Server) handle(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(2 * time.Minute))
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Minute))
 	// 授权依据是内核提供的对端 uid：套接字文件本身对所有人可连接（og-init 没有 CAP_CHOWN，无法改属组）。
 	uid, err := s.PeerUID(conn)
 	if err != nil || uid != s.AllowedUID {
@@ -64,7 +66,7 @@ func (s *Server) handle(conn net.Conn) {
 		_ = json.NewEncoder(conn).Encode(Response{Error: "forbidden"})
 		return
 	}
-	line, err := bufio.NewReader(io.LimitReader(conn, 4<<20)).ReadBytes('\n')
+	line, err := bufio.NewReader(io.LimitReader(conn, MaxRequestBytes)).ReadBytes('\n')
 	if err != nil && len(line) == 0 {
 		return
 	}
@@ -73,7 +75,7 @@ func (s *Server) handle(conn net.Conn) {
 		_ = json.NewEncoder(conn).Encode(Response{Error: "invalid request"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	_ = json.NewEncoder(conn).Encode(s.Handle(ctx, req))
 }
@@ -101,11 +103,18 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
 			return fail(err)
 		}
+		// Skill、MCP 与插件同步失败不阻止 T3 启动（实例仍可使用），只记录警告。
+		warnings := s.syncCapabilities(ctx, req.Capabilities)
 		if err := s.Runtime.Start(req.Env); err != nil {
 			return fail(err)
 		}
 		s.Logger.Info("runtime (re)started", "env_keys", len(req.Env), "files", len(req.Files), "secrets", len(req.Secrets))
-		return Response{OK: true}
+		return Response{OK: true, Warnings: warnings}
+	case OpSyncCapabilities:
+		if len(req.Capabilities) == 0 {
+			return fail(errors.New("capabilities are required"))
+		}
+		return Response{OK: true, Warnings: s.syncCapabilities(ctx, req.Capabilities)}
 	case OpIssuePairing:
 		p, err := s.Agent.IssuePairing(ctx, MemberScopes)
 		if err != nil {
@@ -133,4 +142,22 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{OK: true, Status: &st}
 	}
 	return fail(errors.New("unknown operation"))
+}
+
+// syncCapabilities 以 agent 身份执行同步计划；失败转为警告。
+func (s *Server) syncCapabilities(ctx context.Context, plan json.RawMessage) []string {
+	if len(plan) == 0 {
+		return nil
+	}
+	warnings, err := s.Agent.SyncCapabilities(ctx, plan)
+	if err != nil {
+		warnings = append(warnings, "sync capabilities: "+err.Error())
+	}
+	for _, w := range warnings {
+		s.Logger.Warn("capability sync", "warning", w)
+	}
+	if len(warnings) == 0 {
+		s.Logger.Info("capabilities synced")
+	}
+	return warnings
 }

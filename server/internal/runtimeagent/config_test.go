@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
 //nolint:gosec // 测试用的假密钥
@@ -17,10 +18,11 @@ func TestExpandModelProviders(t *testing.T) {
 			{Type: "openai", BaseURL: "https://llm.example.com/v1", APIKey: "sk-oai-secret", Models: []adapter.Model{{Slug: "gpt-6-luna"}, {Slug: "gpt-6-astra"}}},
 		},
 	}
-	env, files, err := Expand(req)
+	ex, err := Expand(req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	env, files := ex.Env, ex.Files
 	want := map[string]string{
 		"EXTRA": "1", "ANTHROPIC_BASE_URL": "https://llm.example.com/anthropic", "ANTHROPIC_AUTH_TOKEN": "sk-ant-secret",
 		"ANTHROPIC_MODEL": "glm-5.3-flash", "OPENAI_API_KEY": "sk-oai-secret",
@@ -46,11 +48,12 @@ func TestExpandModelProviders(t *testing.T) {
 			t.Fatal("T3 settings must be merged on the agent")
 		}
 	}
-	codexCfg := byPath[".codex/config.toml"]
-	for _, s := range []string{`model = "gpt-6-luna"`, `base_url = "https://llm.example.com/v1"`, `env_key = "OPENAI_API_KEY"`, `wire_api = "responses"`} {
-		if !strings.Contains(codexCfg, s) {
-			t.Errorf("codex config missing %q:\n%s", s, codexCfg)
-		}
+	// Codex 的 config.toml 不再整份写入，改由同步计划合并托管键（保留成员的设置）。
+	if _, ok := byPath[".codex/config.toml"]; ok {
+		t.Fatal("codex config.toml must be merged by the sync plan, not overwritten")
+	}
+	if cp := ex.Plan.CodexProvider; cp == nil || cp.Model != "gpt-6-luna" || cp.BaseURL != "https://llm.example.com/v1" || cp.EnvKey != "OPENAI_API_KEY" {
+		t.Fatalf("codex provider: %+v", ex.Plan.CodexProvider)
 	}
 	var settings struct {
 		ProviderInstances map[string]struct {
@@ -74,10 +77,11 @@ func TestExpandModelProviders(t *testing.T) {
 }
 
 func TestExpandOfficialAnthropicUsesAPIKey(t *testing.T) {
-	env, _, err := Expand(ConfigRequest{ModelProviders: []adapter.ModelProvider{{Type: "anthropic", APIKey: "k"}}})
+	ex, err := Expand(ConfigRequest{ModelProviders: []adapter.ModelProvider{{Type: "anthropic", APIKey: "k"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	env := ex.Env
 	if env["ANTHROPIC_API_KEY"] != "k" || env["ANTHROPIC_AUTH_TOKEN"] != "" || env["ANTHROPIC_BASE_URL"] != "" {
 		t.Fatalf("official endpoint env: %v", env)
 	}
@@ -88,21 +92,21 @@ func TestExpandRejectsUnknownAndDuplicateProviders(t *testing.T) {
 		{{Type: "gemini"}},
 		{{Type: "openai"}, {Type: "openai"}},
 	} {
-		if _, _, err := Expand(ConfigRequest{ModelProviders: ps}); err == nil {
+		if _, err := Expand(ConfigRequest{ModelProviders: ps}); err == nil {
 			t.Fatalf("expected an error for %+v", ps)
 		}
 	}
-	env, files, err := Expand(ConfigRequest{})
-	if err != nil || len(env) != 0 || len(files) != 2 {
-		t.Fatalf("empty config: %v %v %v", env, files, err)
+	ex, err := Expand(ConfigRequest{})
+	if err != nil || len(ex.Env) != 0 || len(ex.Files) != 1 || ex.Plan.CodexProvider != nil {
+		t.Fatalf("empty config: %+v %v", ex, err)
 	}
-	if files[0].Path != T3SettingsPath || !files[0].MergeJSON || files[1].Path != ".codex/config.toml" || !files[1].Delete {
-		t.Fatalf("empty config files: %+v", files)
+	if ex.Files[0].Path != T3SettingsPath || !ex.Files[0].MergeJSON {
+		t.Fatalf("empty config files: %+v", ex.Files)
 	}
 }
 
 func TestExpandSecrets(t *testing.T) {
-	env, files, err := Expand(ConfigRequest{
+	ex, err := Expand(ConfigRequest{
 		ModelProviders: []adapter.ModelProvider{{Type: "openai", APIKey: "sk-tenant", Models: []adapter.Model{{Slug: "m"}}}},
 		Secrets: []Secret{
 			{FileName: "my-openai", EnvName: "OPENAI_API_KEY", Value: "sk-member"},
@@ -112,6 +116,7 @@ func TestExpandSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	env, files := ex.Env, ex.Files
 	// 绑定的 env 密钥覆盖供应商的同名变量；file 密钥不进入环境变量，也不写入家目录。
 	if env["OPENAI_API_KEY"] != "sk-member" || env["OPENGENT_SECRETS_DIR"] != "/run/opengent/secrets" {
 		t.Fatalf("env: %v", env)
@@ -126,7 +131,45 @@ func TestExpandSecrets(t *testing.T) {
 			t.Fatalf("secret written to a home file %s", f.Path)
 		}
 	}
-	if env2, _, _ := Expand(ConfigRequest{}); env2["OPENGENT_SECRETS_DIR"] != "" {
+	if ex2, _ := Expand(ConfigRequest{}); ex2.Env["OPENGENT_SECRETS_DIR"] != "" {
 		t.Fatal("no secrets, no secrets dir")
+	}
+}
+
+func TestExpandCapabilities(t *testing.T) {
+	ex, err := Expand(ConfigRequest{
+		Env: map[string]string{"ACME_KEY": "taken"},
+		Capabilities: &Capabilities{
+			Skills: []capsync.Skill{{Name: "review", Tag: "t"}},
+			MCP: []MCPPayload{
+				{
+					Name: "jira", Kind: "remote", URL: "https://mcp.example.com", Transport: "streamable_http",
+					Headers: []MCPValue{{Name: "Authorization", Value: "Bearer s3cr3t", Secret: true}, {Name: "X-Team", Value: "core"}},
+				},
+				{Name: "acme", Kind: "stdio", Command: "npx", Env: []MCPValue{{Name: "ACME_KEY", Value: "different", Secret: true}, {Name: "MODE", Value: "ro"}}},
+			},
+			Plugins: []PluginPayload{{Plugin: capsync.Plugin{Name: "sec", Agent: "claude-code", Tag: "1-og.1"}, Env: map[string]string{"SCANNER_TOKEN": "tok"}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 密钥进入环境变量，计划中只有变量名；冲突的变量跳过并警告。
+	if ex.Env["OG_MCP_JIRA_AUTHORIZATION"] != "Bearer s3cr3t" || ex.Env["SCANNER_TOKEN"] != "tok" || ex.Env["ACME_KEY"] != "taken" {
+		t.Fatalf("env: %v", ex.Env)
+	}
+	plan, _ := json.Marshal(ex.Plan)
+	if strings.Contains(string(plan), "s3cr3t") || strings.Contains(string(plan), "tok\"") {
+		t.Fatalf("the plan must not contain secret values: %s", plan)
+	}
+	jira := ex.Plan.MCP[0]
+	if jira.Headers["Authorization"].Var != "OG_MCP_JIRA_AUTHORIZATION" || jira.Headers["X-Team"].Literal != "core" {
+		t.Fatalf("jira: %+v", jira)
+	}
+	if _, ok := ex.Plan.MCP[1].Env["ACME_KEY"]; ok || ex.Plan.MCP[1].Env["MODE"].Literal != "ro" || len(ex.Warnings) != 1 {
+		t.Fatalf("conflicting variable must be skipped: %+v %v", ex.Plan.MCP[1], ex.Warnings)
+	}
+	if len(ex.Plan.Skills) != 1 || len(ex.Plan.Plugins) != 1 {
+		t.Fatalf("plan: %+v", ex.Plan)
 	}
 }

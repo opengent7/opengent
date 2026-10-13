@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -441,6 +443,9 @@ func verify(c *client, s *e2eState, checkEgress bool) error {
 		if err := verifySecrets(c, member, s.Tenant, id); err != nil {
 			return err
 		}
+		if err := verifyCapabilities(c, admin, s.Tenant, id); err != nil {
+			return err
+		}
 		if err := verifyEgress(c, member, s.Tenant, id); err != nil {
 			return err
 		}
@@ -516,6 +521,78 @@ func verifySecrets(c *client, member, tenant, instanceID string) error {
 	step("  ok: the secret is in /run/opengent/secrets (tmpfs, 0400, agent only)")
 	// 撤销密钥，恢复实例原状。
 	return expect("delete secret", c.call(http.MethodDelete, "/secrets/"+secretID, nil, as(member, tenant)), http.StatusNoContent, "")
+}
+
+// verifyCapabilities 检查 Skill 与 MCP 的下发（M1b S2）：租户管理员新增 Skill（上传 zip）与 MCP Server 后，推送到运行中的实例，
+// og-init 以 agent 身份写入 Claude Code 与 Codex 的 Skill 目录与配置中的托管段。e2e 的 Runtime 镜像没有 Agent 命令行，
+// 插件安装由 adapter 的 agentcli 测试用真实命令验证。
+func verifyCapabilities(c *client, admin, tenant, instanceID string) error {
+	step("capabilities: a tenant skill and MCP server are delivered to the running instance")
+	r := c.call(http.MethodPost, "/skills", map[string]any{"scope": "tenant", "name": "e2e-review"}, as(admin, tenant))
+	if err := expect("create skill", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	skill := r.str("id")
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	fw, _ := zw.Create("SKILL.md")
+	_, _ = fw.Write([]byte("---\nname: e2e-review\ndescription: e2e\n---\nreview carefully\n"))
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	if err := expect("upload skill", c.call(http.MethodPost, "/skills/"+skill+"/versions", rawBody{"application/zip", buf.Bytes()}, as(admin, tenant)),
+		http.StatusCreated, ""); err != nil {
+		return err
+	}
+	r = c.call(http.MethodPost, "/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "e2e-fs", "kind": "stdio",
+		"stdio": map[string]any{
+			"command": "npx", "args": []string{"-y", "@modelcontextprotocol/server-filesystem@2025.8.21", "/workspace"},
+			"env": []map[string]any{{"name": "MODE", "value": "ro"}},
+		},
+	}, as(admin, tenant))
+	if err := expect("create mcp server", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	mcp := r.str("id")
+	cat := func(path string) (string, error) {
+		out, err := osexec.Command("docker", "exec", "-u", "10001", "og-"+instanceID, "cat", path).CombinedOutput() //nolint:gosec // 测试工具
+		return string(out), err
+	}
+	// 新增 Skill 与 MCP 各触发一次推送，等到两者都已写入。
+	checks := []struct{ path, want string }{
+		{"/home/agent/.claude/skills/e2e-review/SKILL.md", "review carefully"},
+		{"/home/agent/.codex/skills/e2e-review/SKILL.md", "review carefully"},
+		{"/home/agent/.claude.json", `"e2e-fs"`},
+		{"/home/agent/.codex/config.toml", "[mcp_servers.e2e-fs]"},
+	}
+	if err := wait("skill and mcp delivered", 2*time.Minute, func() (bool, string) {
+		for _, check := range checks {
+			out, err := cat(check.path)
+			if err != nil || !strings.Contains(out, check.want) {
+				return false, check.path + ": " + truncate(out, 120)
+			}
+		}
+		return true, ""
+	}); err != nil {
+		return err
+	}
+	step("  ok: skill in ~/.claude/skills and ~/.codex/skills, MCP in ~/.claude.json and ~/.codex/config.toml")
+	// 删除后推送：托管条目移除。
+	for _, path := range []string{"/skills/" + skill, "/mcp-servers/" + mcp} {
+		if err := expect("delete "+path, c.call(http.MethodDelete, path, nil, as(admin, tenant)), http.StatusNoContent, ""); err != nil {
+			return err
+		}
+	}
+	if err := wait("managed entries removed", 2*time.Minute, func() (bool, string) {
+		_, skillErr := cat("/home/agent/.claude/skills/e2e-review/SKILL.md")
+		cfg, _ := cat("/home/agent/.codex/config.toml")
+		return skillErr != nil && !strings.Contains(cfg, "e2e-fs"), "still present"
+	}); err != nil {
+		return err
+	}
+	step("  ok: deleted entries are removed from the instance")
+	return nil
 }
 
 // verifyEgress 在实例容器中检查出站代理（需求文档 §8.6.7；M1b N2）：默认预设中的域名解析到代理地址（说明策略已下发），

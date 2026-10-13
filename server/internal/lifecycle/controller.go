@@ -61,6 +61,9 @@ type Store interface {
 // ConfigSource 返回实例启动时下发给 Runtime Agent 的配置（模型供应商等，任务 B6）。
 type ConfigSource func(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error)
 
+// CapabilitySource 返回实例启用的 Skill、MCP 与插件（S2，由 service 层实现）。
+type CapabilitySource func(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error)
+
 // Options 是控制器配置。
 type Options struct {
 	Logger *slog.Logger
@@ -104,6 +107,7 @@ type Controller struct {
 	idle       IdleSweeper
 	egress     EgressSyncer
 	usage      UsageRoller
+	caps       CapabilitySource
 }
 
 // UsageRoller 把原始用量事件按小时汇总（G7，由 service 层实现）。
@@ -555,7 +559,8 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	if err != nil {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not build the instance configuration")
 	}
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// 配置中带有 Skill 与插件包，Runtime Agent 安装插件会调用 Agent 的命令行，给足时间。
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
 	if err := c.agent(inst).PutConfig(cctx, cfg); err != nil {
 		if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
@@ -767,6 +772,44 @@ func (c *Controller) Activity(ctx context.Context, inst sqlc.AgentInstance) (run
 // SendControl 向节点发送控制消息（出站策略等，经 Gateway 的 NodeControlService）。
 func (c *Controller) SendControl(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
 	return c.o.Nodes.Send(ctx, nodeID, msg)
+}
+
+// SetCapabilitySource 设置 Skill、MCP 与插件的来源（应用组装时注入）。
+func (c *Controller) SetCapabilitySource(s CapabilitySource) { c.caps = s }
+
+// syncCapabilities 把实例启用的 Skill、MCP 与插件推送到运行中的实例（不重启 T3）。单个实例失败只记录日志：
+// 实例下次启动时会得到完整配置。
+func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID string) error {
+	if c.caps == nil {
+		return nil
+	}
+	var rows []sqlc.AgentInstance
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		var err error
+		rows, err = q.ListRunningInstancesForSync(ctx, sqlc.ListRunningInstancesForSyncParams{
+			TenantID: tenantID, ID: pgtype.Text{String: instanceID, Valid: instanceID != ""},
+		})
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("list instances to sync: %w", err)
+	}
+	for _, inst := range rows {
+		caps, err := c.caps(ctx, inst)
+		if err != nil {
+			c.o.Logger.WarnContext(ctx, "build capabilities", "instance_id", inst.ID, "error", err)
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+		res, err := c.agent(inst).PutCapabilities(cctx, *caps)
+		cancel()
+		if err != nil {
+			c.o.Logger.WarnContext(ctx, "push capabilities", "instance_id", inst.ID, "error", err)
+			continue
+		}
+		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", res.RestartRequired, "warnings", len(res.Warnings))
+	}
+	return nil
 }
 
 // SetUsageRoller 设置用量小时汇总（应用组装时注入）。

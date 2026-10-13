@@ -31,6 +31,9 @@
 | G7 | 已完成 | 见 git log | 触发器记录运行区间（进入 / 离开 running，带规格快照）与成功唤醒；Node Agent 每 30 分钟上报卷用量（新的隧道消息 `VolumeUsage`，只接受本节点实例）；River 周期任务按小时幂等汇总到 `usage_records`（运行秒数、vCPU 秒、内存 GiB 秒、存储 GiB 小时、唤醒次数），重算最近 2 小时；原始 30 天、汇总 13 个月；集成测试对账与跨小时拆分（`spec-usage-metering.md`） |
 | L5 | 已完成 | 见 git log | 2026-10-12 在测试主机（4 核 6G，Docker 26.1）上用真实 Runtime 镜像（T3 0.0.46 nightly）采样，每种触发方式 20 次：休眠 P95 2.2 秒；访问唤醒（经 Gateway 首个请求到 Runtime 响应）P95 5.3 秒；`:wake` P95 5.3 秒，其中排队 0.1 秒、容器启动到就绪 5.1 秒、Runtime 首个响应 0.2 秒。满足 G5（< 15 秒）。复测：`E2E_RUNTIME_IMAGE=… E2E_BENCH=20 E2E_BENCH_PATH=/ scripts/e2e-m1a.sh`（`ogctl e2e-m1a bench`） |
 | G4 | 已完成 | 见 git log | `secrets` 与 `instance_secret_bindings`（RLS）；`/secrets` 增删改查（只写不读、轮换、撤销），租户 / 项目 / 成员三作用域的维护权限与按可用性的可见范围（成员级只有本人）；实例所有者绑定（新建时 `secret_ids` 或 `/instances/{id}/secret-bindings`），下发配置时重新判定可用性并审计；Runtime Agent → og-init 以 agent 身份写入 tmpfs `/run/opengent/secrets`（Docker 挂载归 agent 所有的 tmpfs），`env` 类型同时注入环境变量；模型供应商改为引用租户级 `api_key` 密钥并可限定项目，旧 Key 启动时迁移（D-032） |
+| S1 | 已完成 | 见 git log | `skills`、`skill_versions`、`mcp_servers`、`agent_plugins`、`agent_plugin_versions`、`capability_assignments`、`instance_capabilities`（RLS）；`/skills`、`/mcp-servers`、`/agent-plugins`（含版本、上传 zip 或 Git 来源、按插件市场名称选择、`:approve`）、`/capability-assignments`、`/instances/{id}/capabilities`；包校验与确定性 SHA-256、SSRF 防护的 Git 拉取（go-git）、Claude Code / Codex 插件审查摘要；可见与启用规则的全组合表驱动测试；上传接口的请求体上限由契约声明（D-033）。拉黑用 `status=blocked`（只有租户管理员），不另设 `:block` |
+| S2 | 已完成 | 见 git log | 启动时随 `PUT /v1/config` 下发启用的条目（包、MCP 配置、解密后的密钥，`useCapabilitySecrets` 审计），变更后 River `capability_sync` 经 `PUT /v1/capabilities` 推送（不重启 T3，缺环境变量时 `restart_required`）；og-init `write-capabilities` 以 agent 身份写入：Claude Code（`~/.claude/skills`、`~/.claude.json` 托管 `mcpServers`、本地市场 + `claude plugin` 安装 / 更新 / 卸载）与 Codex（`~/.codex/skills`、`config.toml` 托管段含平台供应商与 `mcp_servers`、本地市场 + `codex plugin add / remove`）；成员的条目保留；用真实 claude / codex 命令验证（`-tags=agentcli`），e2e 在真实容器中验证 Skill 与 MCP 的写入与移除（D-034） |
+| S3 | 已完成 | 见 git log | 远程 MCP（地址的域名与端口）与插件审查摘要中的域名：响应中的 `uncovered_domains` 提示未放行的域名；`GET …/egress` 返回 `allowed / pending / missing / denied`（拒绝规则优先，预设与本项目规则计入）；`POST …/egress:allow` 或发布插件时的 `allow_domains` 由管理员确认后才放行：租户公用 → 租户级规则，项目自用 MCP → 租户管理员加项目级规则、项目管理员提交放行申请；规则来源 `capability`（迁移 00030），全程审计 |
 
 ## 一、目标与完成标准
 
@@ -52,7 +55,7 @@
 | 访问云元数据地址（`169.254.169.254` 等） | 任何规则下都失败；不接受放行申请 |
 | 访问私有地址段 | 默认失败；只有租户管理员的显式规则可以放行 |
 | 项目管理员添加租户白名单之外的放行规则 | 进入待审批，审批前不生效 |
-| 项目级密钥、项目自用 Skill / MCP 被其他项目使用或看到 | 不可见、不下发 |
+| 项目级密钥、项目自用 Skill / MCP 被其他项目使用或看到；项目停用的租户公用条目（含 Agent 插件） | 不可见、不下发 |
 | 成员级密钥被其他成员（包括管理员）读取 | 任何接口都不返回明文；只注入所有者自己的实例 |
 | 项目管理员访问 Admin Web 中项目以外的模块、管理其他项目 | 界面隐藏，接口 403 / 404 |
 | 超级管理员以租户视图操作 | 全程审计；仍不能进入实例 |
@@ -73,6 +76,7 @@ M1b 的交付清单与 P0 清单（PRD §17.2）有交叉，部分能力依赖 M
 | 三作用域密钥 | §6.5 | 租户 / 项目 / 成员三级密钥、实例绑定、注入 tmpfs；模型供应商增加"可用项目范围"并改为引用密钥；热加载为 P1 |
 | 出站策略 | §8.6.7 | Docker 目标全部实现（Go 版 `opengent-egress`、内部网络、DNS 引流、SNI / Host 判定、IP / CIDR + 端口、预设、项目申请与审批、拦截记录 7 天、60 秒内生效）；K8s 在 M2 |
 | Skill 与 MCP | §9.8 | 两级条目、下发方式、版本与 SHA-256、拉黑、成员按实例开关、Runtime Agent 同步（Claude Code、Codex 两个适配器）。Skill 包存在 PostgreSQL 中（单个包上限 10 MB），M2 迁移到对象存储 |
+| Agent 插件 | §9.8（v1.22） | 只有租户公用一级（租户管理员）；登记版本时解析清单生成审查摘要，管理员确认后发布；新插件默认"可选"，项目可调整或停用，成员按实例选择；首批做 Claude Code 与 Codex 插件适配器，OpenCode 与 Cursor 在 S 系列开发期间调研（PRD 18.2 第 22、23 项）。插件包与 Skill 一样存在 PostgreSQL 中（上限 10 MB） |
 | Agent 版本拉取与升级 | P0 第 6 项 | **不在 M1b**：Agent Package 分发依赖对象存储，与快照一起放在 M2；M1b 继续使用 Runtime 镜像预装的 CLI |
 | 用量计量 | §6.9 采集为 P0 | 采集 `instance_running_seconds`、`vcpu_seconds`、`memory_gib_seconds`、`storage_gib_hours`、`wake_count`，按小时汇总；快照存储量在 M2；报表为 P1 |
 | 审计 | §6.7 | 审计查询接口与页面（筛选、详情抽屉、跨租户审计）；导出为 P1 |
@@ -124,13 +128,13 @@ M1b 的交付清单与 P0 清单（PRD §17.2）有交叉，部分能力依赖 M
 | N4 | 项目申请与审批：项目管理员申请、租户管理员批准（可收窄或升级为租户级）/ 拒绝（必填原因）、站内信与邮件通知、到期前 1 天提醒、私有地址段风险提示 | 审批前不生效；全过程审计 | N3 |
 | N5 | 拦截记录：保存 7 天，成员看自己实例的、管理员看本租户的 | 可按实例、域名、时间查询 | N1 |
 
-### S：Skill 与 MCP
+### S：Skill、MCP 与 Agent 插件
 
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
-| S1 | 数据模型与接口：Skill（上传 zip / Git 仓库 + 提交，版本与 SHA-256）、MCP（stdio / 远程，配置版本）、租户公用与项目自用两级、下发方式（默认启用 / 可选 / 项目停用）、状态（启用 / 停用 / 拉黑）、实例开关 | 两级可见性与下发方式的合并有表驱动测试 | — |
-| S2 | 下发与同步：实例启动与变更时推送到 Runtime Agent；Claude Code 与 Codex 适配器写入 Skill 目录（只读、来源标记）与 MCP 配置托管段落（保留成员自行添加的条目），密钥只以环境变量引用出现 | 集成测试：启用、关闭、拉黑后实例内配置正确 | S1、G4 |
-| S3 | 远程 MCP 与出站联动：启用远程 MCP 时提示并由租户管理员确认加入白名单 | — | S1、N3 |
+| S1 | 数据模型与接口：Skill（上传 zip / Git 仓库 + 提交，版本与 SHA-256）、MCP（stdio / 远程，配置版本）、Agent 插件（租户公用，上传 zip / Git 仓库 + 提交，版本与 SHA-256，清单解析出的审查摘要与发布确认，所需环境变量绑定租户级密钥）、租户公用与项目自用两级、下发方式（默认启用 / 可选 / 项目停用；插件默认可选）、状态（启用 / 停用 / 拉黑）、实例开关 | 两级可见性与下发方式的合并有表驱动测试；插件未确认的版本不下发 | — |
+| S2 | 下发与同步：实例启动与变更时推送到 Runtime Agent；Claude Code 与 Codex 适配器写入 Skill 目录（只读、来源标记）与 MCP 配置托管段落（保留成员自行添加的条目）；Claude Code 与 Codex 适配器把选中的插件安装为平台托管的本地插件源并启用（不影响成员自行安装的插件）；调研 OpenCode 与 Cursor 的插件机制并记录结论；密钥只以环境变量引用出现 | 集成测试：启用、关闭、拉黑后实例内配置正确（含插件） | S1、G4 |
+| S3 | 远程 MCP 与出站联动：启用远程 MCP，或发布声明了远程域名的 Agent 插件时，提示并由租户管理员确认加入白名单 | — | S1、N3 |
 
 ### W：Admin Web（`admin-web/`）
 
@@ -138,14 +142,14 @@ M1b 的交付清单与 P0 清单（PRD §17.2）有交叉，部分能力依赖 M
 | --- | --- | --- | --- |
 | W1 | 脚手架：Vite+、React 19 + React Compiler、TanStack Router / Query / Table、Tailwind v4、shadcn（base-mira，与 t3code 令牌一致）、i18next（zh-CN / en-US，CI 检查键一致）、主题（明暗 × 5 个色彩主题、租户主色与对比度回退、无首屏闪烁）、`@opengent/sdk` 客户端、`make lint` / `make test` 接入 | 组件测试与 Playwright 冒烟测试在 CI 中运行 | K1 |
 | W2 | 壳层与权限：登录与首次改密、侧边栏按角色可见、租户切换、⌘K 命令面板、通知、用户菜单、`useCan`、超级管理员的平台区与"进入租户视图"提示条 | 四种角色看到的菜单符合 §10.1 | W1 |
-| W3 | 租户区页面：Dashboard、项目（列表、详情的各标签页）、用户、机器（目标、节点、接入向导，Docker）、实例（列表、详情、操作，无"进入实例"）、配置（实例规格、生命周期策略、配额、模型供应商与密钥、出站策略与审批队列、拦截记录）、Skill 与 MCP、审计日志、租户设置 | 每个列表有空 / 加载 / 错误三态；关键流程有 Playwright 用例 | W2 及对应后端 |
+| W3 | 租户区页面：Dashboard、项目（列表、详情的各标签页）、用户、机器（目标、节点、接入向导，Docker）、实例（列表、详情、操作，无"进入实例"）、配置（实例规格、生命周期策略、配额、模型供应商与密钥、出站策略与审批队列、拦截记录）、Skill、MCP 与插件（含插件审查摘要与发布确认）、审计日志、租户设置 | 每个列表有空 / 加载 / 错误三态；关键流程有 Playwright 用例 | W2 及对应后端 |
 | W4 | 平台区页面：平台概览、租户管理、全部项目、全部用户、套餐定义、Agent 目录与 Runtime 版本、跨租户审计、系统设置 | 同上 | W2 及对应后端 |
 
 ### E：收尾
 
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
-| E1 | `make e2e-m1b`：扩展 M1a 流程，加入出站（白名单内外、元数据地址）、项目申请审批、休眠与唤醒、密钥作用域、Skill / MCP 下发，以及第一节的负向验收 | CI 中通过 | 全部 |
+| E1 | `make e2e-m1b`：扩展 M1a 流程，加入出站（白名单内外、元数据地址）、项目申请审批、休眠与唤醒、密钥作用域、Skill / MCP / Agent 插件下发，以及第一节的负向验收 | CI 中通过 | 全部 |
 | E2 | 测试主机验收：真实 Runtime 镜像下的出站（npm、git、模型供应商、Agent 端点）、休眠唤醒 P95、Admin Web 全流程 | 结果写入本文进度表 | 全部 |
 | E3 | 运行时文档：`arch-egress.md`、`spec-lifecycle-policy.md`、`guide-admin-*.md`（租户管理员使用指南），更新 `arch-platform.md` 的"当前范围与限制"与相关 `spec-*` | 文档与代码一致 | 全部 |
 

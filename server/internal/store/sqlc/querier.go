@@ -16,6 +16,7 @@ type Querier interface {
 	AddInstanceSecretBinding(ctx context.Context, arg AddInstanceSecretBindingParams) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
+	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
 	// Gateway 兑换票据：原子地标记为已使用，并绑定租户与实例，只有未使用且未过期的票据成功。
@@ -23,6 +24,8 @@ type Querier interface {
 	// 一次性：取出即删除。
 	ConsumeOIDCLoginState(ctx context.Context, stateHash string) (OidcLoginState, error)
 	CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error)
+	// 引用该密钥的 MCP Server 与 Agent 插件数（被引用的密钥不能撤销）。
+	CountCapabilitiesUsingSecret(ctx context.Context, arg CountCapabilitiesUsingSecretParams) (int32, error)
 	CountInstanceClasses(ctx context.Context, tenantID string) (int64, error)
 	// 删除项目要求项目内没有实例（已清除的除外，需求文档 §6.8.5）。
 	CountProjectInstances(ctx context.Context, arg CountProjectInstancesParams) (int64, error)
@@ -32,6 +35,8 @@ type Querier interface {
 	CountSuperAdmins(ctx context.Context) (int64, error)
 	CountTargetNodes(ctx context.Context, arg CountTargetNodesParams) (int64, error)
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
+	CreateAgentPlugin(ctx context.Context, arg CreateAgentPluginParams) (AgentPlugin, error)
+	CreateAgentPluginVersion(ctx context.Context, arg CreateAgentPluginVersionParams) (CreateAgentPluginVersionRow, error)
 	CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateBrandAsset(ctx context.Context, arg CreateBrandAssetParams) (CreateBrandAssetRow, error)
@@ -42,6 +47,7 @@ type Querier interface {
 	CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error)
 	CreateInstanceClass(ctx context.Context, arg CreateInstanceClassParams) (InstanceClass, error)
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (TenantInvitation, error)
+	CreateMcpServer(ctx context.Context, arg CreateMcpServerParams) (McpServer, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
 	// API Key 保存为租户级 api_key 密钥（secret_id），供应商不再自己保存密文（G4）。
 	CreateModelProvider(ctx context.Context, arg CreateModelProviderParams) (ModelProvider, error)
@@ -54,21 +60,31 @@ type Querier interface {
 	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
 	// 三作用域密钥（M1b G4，需求文档 §6.5）。value_enc 只在下发实例配置时读取。
 	CreateSecret(ctx context.Context, arg CreateSecretParams) (Secret, error)
+	// Skill、MCP 与 Agent 插件（M1b S1，需求文档 §9.8）。版本列表不读取包内容（content）。
+	CreateSkill(ctx context.Context, arg CreateSkillParams) (Skill, error)
+	CreateSkillVersion(ctx context.Context, arg CreateSkillVersionParams) (CreateSkillVersionRow, error)
 	CreateTarget(ctx context.Context, arg CreateTargetParams) (ExecutionTarget, error)
 	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DecideEgressRequest(ctx context.Context, arg DecideEgressRequestParams) (EgressRuleRequest, error)
+	DeleteAgentPlugin(ctx context.Context, arg DeleteAgentPluginParams) (int64, error)
+	DeleteCapabilityAssignment(ctx context.Context, arg DeleteCapabilityAssignmentParams) error
+	// 删除条目时一并删除其下发方式与实例开关。
+	DeleteCapabilityReferences(ctx context.Context, arg DeleteCapabilityReferencesParams) error
 	DeleteEgressRule(ctx context.Context, arg DeleteEgressRuleParams) (int64, error)
 	// 签发新票据时顺带清理本租户一小时前过期的票据。
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
 	DeleteExpiredOIDCLoginStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
+	DeleteInstanceCapability(ctx context.Context, arg DeleteInstanceCapabilityParams) error
 	DeleteInstanceClass(ctx context.Context, arg DeleteInstanceClassParams) (int64, error)
 	DeleteInstanceSecretBindings(ctx context.Context, arg DeleteInstanceSecretBindingsParams) error
 	DeleteLifecyclePolicy(ctx context.Context, arg DeleteLifecyclePolicyParams) (int64, error)
+	DeleteMcpServer(ctx context.Context, arg DeleteMcpServerParams) (int64, error)
 	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
 	DeleteSecret(ctx context.Context, arg DeleteSecretParams) (int64, error)
+	DeleteSkill(ctx context.Context, arg DeleteSkillParams) (int64, error)
 	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
 	DeleteTargetAssignments(ctx context.Context, arg DeleteTargetAssignmentsParams) error
 	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
@@ -79,6 +95,10 @@ type Querier interface {
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
+	GetAgentPlugin(ctx context.Context, arg GetAgentPluginParams) (AgentPlugin, error)
+	GetAgentPluginForUpdate(ctx context.Context, arg GetAgentPluginForUpdateParams) (AgentPlugin, error)
+	GetAgentPluginPackage(ctx context.Context, arg GetAgentPluginPackageParams) (GetAgentPluginPackageRow, error)
+	GetAgentPluginVersion(ctx context.Context, arg GetAgentPluginVersionParams) (GetAgentPluginVersionRow, error)
 	GetAgentVersion(ctx context.Context, arg GetAgentVersionParams) (AgentVersion, error)
 	// 加 FOR UPDATE，使同一令牌的并发刷新串行化。
 	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
@@ -102,6 +122,8 @@ type Querier interface {
 	// 实例最近一次的操作（判断失败是否来自唤醒）。
 	GetLatestOperation(ctx context.Context, arg GetLatestOperationParams) (Operation, error)
 	GetLifecyclePolicy(ctx context.Context, arg GetLifecyclePolicyParams) (LifecyclePolicy, error)
+	GetMcpServer(ctx context.Context, arg GetMcpServerParams) (McpServer, error)
+	GetMcpServerForUpdate(ctx context.Context, arg GetMcpServerForUpdateParams) (McpServer, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
 	GetMembershipQuota(ctx context.Context, arg GetMembershipQuotaParams) ([]byte, error)
@@ -125,6 +147,10 @@ type Querier interface {
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
 	GetSecret(ctx context.Context, arg GetSecretParams) (Secret, error)
 	GetSecretForUpdate(ctx context.Context, arg GetSecretForUpdateParams) (Secret, error)
+	GetSkill(ctx context.Context, arg GetSkillParams) (Skill, error)
+	GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdateParams) (Skill, error)
+	// Skill 版本的包（下发到实例时读取）。
+	GetSkillPackage(ctx context.Context, arg GetSkillPackageParams) (GetSkillPackageRow, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
 	// 普通成员读取单个机器时在数据库内完成可见性判断，避免先全量列举目标。
 	GetTargetForMember(ctx context.Context, arg GetTargetForMemberParams) (ExecutionTarget, error)
@@ -153,9 +179,13 @@ type Querier interface {
 	// 租户内有效的租户管理员（审批通知的接收人）。
 	ListActiveTenantAdmins(ctx context.Context, tenantID string) ([]ListActiveTenantAdminsRow, error)
 	ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, error)
+	ListAgentPluginVersions(ctx context.Context, arg ListAgentPluginVersionsParams) ([]ListAgentPluginVersionsRow, error)
+	ListAgentPlugins(ctx context.Context, tenantID string) ([]AgentPlugin, error)
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
 	// 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
 	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
+	// 租户层（project_id 为空）与指定项目的下发方式。
+	ListCapabilityAssignments(ctx context.Context, arg ListCapabilityAssignmentsParams) ([]CapabilityAssignment, error)
 	// 拦截记录，按最近一次出现倒序游标分页。owner_id / project_ids 用于成员与项目管理员的可见范围；为空表示不限制。
 	ListEgressBlocks(ctx context.Context, arg ListEgressBlocksParams) ([]EgressBlock, error)
 	// 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
@@ -170,6 +200,7 @@ type Querier interface {
 	// 空闲休眠的候选（平台作用域的系统任务，跨租户）：运行中、且最近活跃时间（访问、转为运行、保持唤醒截止中最晚者）
 	// 早于 cutoff 的实例。是否真正空闲由调用方按生效策略与实例内活跃度判定。
 	ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error)
+	ListInstanceCapabilityOverrides(ctx context.Context, arg ListInstanceCapabilityOverridesParams) ([]InstanceCapability, error)
 	// 实例规格（M1b 任务 G1）。
 	ListInstanceClasses(ctx context.Context, tenantID string) ([]InstanceClass, error)
 	// 项目可用的规格：未限定项目的规格与指定给该项目的规格。
@@ -190,6 +221,7 @@ type Querier interface {
 	ListLifecyclePolicies(ctx context.Context, arg ListLifecyclePoliciesParams) ([]LifecyclePolicy, error)
 	// 某个实例（或项目 / 目标 / 规格组合）适用的各层策略；空字符串的参数不匹配任何行。
 	ListLifecyclePolicyLayers(ctx context.Context, arg ListLifecyclePolicyLayersParams) ([]LifecyclePolicy, error)
+	ListMcpServers(ctx context.Context, tenantID string) ([]McpServer, error)
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
 	ListModelProviderBaseURLs(ctx context.Context, tenantID string) ([]string, error)
@@ -217,9 +249,13 @@ type Querier interface {
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]Project, error)
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]Project, error)
+	// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
+	ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error)
 	ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error)
 	// 调度候选：指定目标下的节点及其已分配资源（占用计算资源的实例之和）。
 	ListSchedulableNodes(ctx context.Context, arg ListSchedulableNodesParams) ([]ListSchedulableNodesRow, error)
+	ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error)
+	ListSkills(ctx context.Context, tenantID string) ([]Skill, error)
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
 	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
@@ -249,6 +285,10 @@ type Querier interface {
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
 	// 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
+	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
+	NextSkillVersion(ctx context.Context, arg NextSkillVersionParams) (int32, error)
+	// 各插件已发布版本的版本号。
+	PluginVersionNumbers(ctx context.Context, tenantID string) ([]PluginVersionNumbersRow, error)
 	// 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
 	PruneEgressBlocks(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
 	// 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
@@ -296,12 +336,16 @@ type Querier interface {
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
 	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
 	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
+	// 各 Skill 当前版本的版本号。
+	SkillVersionNumbers(ctx context.Context, tenantID string) ([]SkillVersionNumbersRow, error)
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
+	UpdateAgentPlugin(ctx context.Context, arg UpdateAgentPluginParams) (AgentPlugin, error)
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)
 	UpdateInstanceClass(ctx context.Context, arg UpdateInstanceClassParams) (InstanceClass, error)
 	UpdateInstanceState(ctx context.Context, arg UpdateInstanceStateParams) (AgentInstance, error)
+	UpdateMcpServer(ctx context.Context, arg UpdateMcpServerParams) (McpServer, error)
 	UpdateMembership(ctx context.Context, arg UpdateMembershipParams) error
 	UpdateModelProvider(ctx context.Context, arg UpdateModelProviderParams) (ModelProvider, error)
 	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error)
@@ -314,6 +358,7 @@ type Querier interface {
 	UpdateProjectStatus(ctx context.Context, arg UpdateProjectStatusParams) (Project, error)
 	UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRuntimeVersionStatusParams) (RuntimeVersion, error)
 	UpdateSecret(ctx context.Context, arg UpdateSecretParams) (Secret, error)
+	UpdateSkill(ctx context.Context, arg UpdateSkillParams) (Skill, error)
 	UpdateTarget(ctx context.Context, arg UpdateTargetParams) (ExecutionTarget, error)
 	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)
 	UpdateTenantPlan(ctx context.Context, arg UpdateTenantPlanParams) (Tenant, error)
@@ -321,6 +366,8 @@ type Querier interface {
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	// 修改姓名、语言、时区与偏好。set_* 为 false 的字段保持不变；locale / timezone 为 NULL 表示清除。
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
+	UpsertCapabilityAssignment(ctx context.Context, arg UpsertCapabilityAssignmentParams) error
+	UpsertInstanceCapability(ctx context.Context, arg UpsertInstanceCapabilityParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 	UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantSSOProviderParams) (TenantSsoProvider, error)

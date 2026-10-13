@@ -443,6 +443,11 @@ func (s *SecretService) Delete(ctx context.Context, id string) error {
 		} else if n > 0 {
 			return errs.New(errs.CodeConflict, "the secret is used by a model provider")
 		}
+		if n, err := q.CountCapabilitiesUsingSecret(ctx, sqlc.CountCapabilitiesUsingSecretParams{TenantID: a.tenantID, SecretID: id}); err != nil {
+			return err
+		} else if n > 0 {
+			return errs.New(errs.CodeConflict, "the secret is used by an MCP server or agent plugin")
+		}
 		if _, err := q.DeleteSecret(ctx, sqlc.DeleteSecretParams{TenantID: a.tenantID, ID: id}); err != nil {
 			return err
 		}

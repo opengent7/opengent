@@ -1,7 +1,7 @@
 # OpenGent 实施设计：接口与数据模型
 
 > 状态：进行中
-> 最后核对：2026-10-11（基线提交：f40a16d）
+> 最后核对：2026-10-13（基线提交：4c04060）
 > 关联代码：server/api/、server/proto/、server/internal/store/migrations/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。表中的 API 路径是相对 `/api/v1` 的简写，最终以 `server/api/openapi.yaml`、`server/proto/` 和迁移 SQL 为准，本文只保留它们表达不了的设计说明。
@@ -147,9 +147,10 @@
 | CRUD | `/model-providers` | 模型供应商 |
 | CRUD | `/skills` | Skill（`scope` 取 `tenant` 或 `project`）；`POST /skills/{id}/versions` 上传新版本 |
 | CRUD | `/mcp-servers` | MCP Server（`scope` 同上） |
-| GET/PUT | `/capability-assignments` | Skill / MCP 的下发方式（`scope` 取 `tenant` 或 `project`；`mode` 取 `default` / `optional` / `disabled`，`disabled` 只能在项目层对租户公用条目设置） |
-| GET/PATCH | `/instances/{id}/capabilities` | 实例可见的 Skill / MCP 及成员对每个条目的开关 |
-| POST | `/skills/{id}:block` / `/mcp-servers/{id}:block` | 拉黑 |
+| CRUD | `/agent-plugins` | Agent 插件（只有租户公用，租户管理员维护）；`POST /agent-plugins/{id}/versions` 上传新版本（zip 或 Git 仓库 + 提交），返回解析出的审查摘要；`POST /agent-plugins/{id}/versions/{v}:approve` 确认发布（同时选择所需环境变量对应的密钥、确认远程域名加入出站白名单） |
+| GET/PUT | `/capability-assignments` | Skill / MCP / Agent 插件的下发方式（`scope` 取 `tenant` 或 `project`；`mode` 取 `default` / `optional` / `disabled`，`disabled` 只能在项目层对租户公用条目设置；Agent 插件默认 `optional`） |
+| GET/PATCH | `/instances/{id}/capabilities` | 实例可见的 Skill / MCP / Agent 插件及成员对每个条目的开关 |
+| PATCH | `/skills/{id}` / `/mcp-servers/{id}` / `/agent-plugins/{id}` 的 `status=blocked` | 拉黑（只有租户管理员；实现见 S1，不另设 `:block`） |
 | CRUD | `/egress-rules` | 出站规则（`scope` 取 `tenant` 或 `project`；项目管理员只能直接创建被租户白名单覆盖的放行规则和拒绝规则） |
 | GET/POST | `/egress-rule-requests` | 项目级放行申请列表 / 提交申请 |
 | POST | `/egress-rule-requests/{id}:approve` / `:reject` | 租户管理员审批；批准时可以修改范围或升级为租户级规则 |
@@ -213,7 +214,7 @@ message ControlMessage {
 | `GET /v1/status` | 就绪状态：T3 Runtime 已能响应 HTTP 请求时 `ready=true`，控制器据此把实例置为 Running |
 | `POST /v1/pairing` | 经 `og-init` 以 `agent` 身份执行 `t3 auth pairing create`，返回一次性配对凭据（12 项成员权限，见 PRD 7.3）；凭据不写日志 |
 | `POST /v1/sessions:revoke` | 吊销实例内的 T3 会话 |
-| 待定（M1b） | 活跃度上报（空闲休眠）、排空（Drain）、Skill / MCP 同步与回报 |
+| 待定（M1b） | 活跃度上报（空闲休眠）、排空（Drain）、Skill / MCP / Agent 插件同步与回报 |
 
 Runtime Agent 的 7444 端口只接受平台 CA 签发的客户端证书，配置、签发与吊销只允许平台组件证书。
 
@@ -254,7 +255,9 @@ Runtime Agent 的 7444 端口只接受平台 CA 签发的客户端证书，配�
 | `skills` | id, scope(tenant/project), tenant_id, project_id（项目自用时）, name, description, source(jsonb: upload/git), applicable_agents, status(active/disabled/blocked), created_by, updated_at |
 | `skill_versions` | id, skill_id, tenant_id, version, object_ref, sha256, git_commit, created_by, created_at |
 | `mcp_servers` | id, scope(tenant/project), tenant_id, project_id（项目自用时）, name, kind(stdio/remote), config(jsonb: command/args/install 或 url/transport), secret_refs, applicable_agents, config_version, status, created_by, updated_at |
-| `capability_assignments` | id, scope(tenant/project), tenant_id, project_id, capability_type(skill/mcp), capability_id, mode(default/optional/disabled) |
+| `agent_plugins` | id, tenant_id, name, description, agent（插件格式所属的 Agent，如 claude-code）, source(jsonb: upload/git), current_version_id（已确认发布的版本）, secret_refs（插件需要的环境变量 → 密钥）, status(active/disabled/blocked), created_by, updated_at |
+| `agent_plugin_versions` | id, plugin_id, tenant_id, version, object_ref, sha256, git_commit, manifest_summary(jsonb: commands/agents/hooks/skills/mcp_servers/env/domains), approved_by, approved_at, created_by, created_at |
+| `capability_assignments` | id, scope(tenant/project), tenant_id, project_id, capability_type(skill/mcp/plugin), capability_id, mode(default/optional/disabled) |
 | `instance_capabilities` | instance_id, tenant_id, capability_type, capability_id, enabled, source(tenant/project/member), synced_version, synced_at |
 | `egress_preset_settings` | tenant_id, preset_key, enabled |
 | `egress_denials` | id, tenant_id, instance_id, host, ip, port, occurred_at（保留 7 天） |

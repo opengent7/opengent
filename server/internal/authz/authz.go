@@ -77,6 +77,8 @@ const (
 	EgressManage TenantAction = "egress.manage"
 	// SecretManage 维护租户级密钥（需求文档 §6.5）。
 	SecretManage TenantAction = "secret.manage"
+	// CapabilityManage 维护租户公用的 Skill、MCP 与 Agent 插件（需求文档 §9.8）。
+	CapabilityManage TenantAction = "capability.manage"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -104,6 +106,7 @@ var tenantRules = map[TenantAction]map[string]bool{
 	LifecyclePolicyManage: {TenantAdmin: true},
 	EgressManage:          {TenantAdmin: true},
 	SecretManage:          {TenantAdmin: true},
+	CapabilityManage:      {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。
@@ -137,17 +140,20 @@ const (
 	ProjectCreateInstance ProjectAction = "project.create_instance"
 	// ProjectManageSecrets 维护项目级密钥（需求文档 §6.5、§10.2.15）。
 	ProjectManageSecrets ProjectAction = "project.manage_secrets"
+	// ProjectManageCapabilities 维护项目自用的 Skill / MCP 与本项目的下发方式（需求文档 §9.8）。
+	ProjectManageCapabilities ProjectAction = "project.manage_capabilities"
 )
 
 // 项目动作所需的项目角色；租户管理员不受此表限制（除 tenantAdminOnly 外都允许）。
 var projectRules = map[ProjectAction]map[string]bool{
-	ProjectRead:           {ProjectAdmin: true, ProjectMember: true},
-	ProjectUpdate:         {ProjectAdmin: true},
-	ProjectManageMembers:  {ProjectAdmin: true},
-	ProjectArchive:        {},
-	ProjectDelete:         {},
-	ProjectCreateInstance: {ProjectAdmin: true, ProjectMember: true},
-	ProjectManageSecrets:  {ProjectAdmin: true},
+	ProjectRead:               {ProjectAdmin: true, ProjectMember: true},
+	ProjectUpdate:             {ProjectAdmin: true},
+	ProjectManageMembers:      {ProjectAdmin: true},
+	ProjectArchive:            {},
+	ProjectDelete:             {},
+	ProjectCreateInstance:     {ProjectAdmin: true, ProjectMember: true},
+	ProjectManageSecrets:      {ProjectAdmin: true},
+	ProjectManageCapabilities: {ProjectAdmin: true},
 }
 
 // CanProject 判定项目级动作。projectRole 为调用者在该项目中的角色，不是项目成员时为空。

@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b G4）
+> 最后核对：2026-10-13（M1b S3）
 > 关联代码：server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
 本文描述 M1a 完成时（2026-10-11）已实现的平台结构。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md` 的 D-014 至 D-023。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -69,7 +69,22 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 - 密钥分租户 / 项目 / 成员三个作用域（`/secrets`），类型 `env`、`file`、`api_key`，值信封加密（D-018），接口只返回元数据与末 4 位。实例所有者把可用的 `env` / `file` 密钥绑定到实例（`secret_ids` 或 `/instances/{id}/secret-bindings`）。每次下发配置时重新判定可用性：租户级密钥对实例所在项目开放、项目级密钥属于该项目、成员级密钥属于所有者，且所有者仍是项目成员。写一条 `useInstanceSecrets` 审计（含跳过的密钥）。Runtime Agent 把密钥交给 og-init，由它以 agent 身份写入 `/run/opengent/secrets`（整体替换），`env` 类型同时进入 T3 环境并设置 `OPENGENT_SECRETS_DIR`。
 
-模型供应商为租户级，每种类型一条：`anthropic`（Claude Code）、`openai`（Codex，Responses API），可限定项目（`allowed_project_ids`），Key 保存为租户级 `api_key` 密钥并以 `secret_id` 引用。实例启动的配置阶段，控制面解密本项目可用的供应商并下发与 Agent 无关的条目（同一操作只解密一次并写一条 `useModelProviderKeys` 审计）；Runtime Agent 的适配层（`internal/runtimeagent/adapter/<agent>`）生成 Claude Code 的 `ANTHROPIC_*` 环境变量、Codex 的 `~/.codex/config.toml`（只引用 `OPENAI_API_KEY`）与 T3 `settings.json` 的 `customModels`（合并，保留其他设置）。修改供应商需要重启实例生效。
+模型供应商为租户级，每种类型一条：`anthropic`（Claude Code）、`openai`（Codex，Responses API），可限定项目（`allowed_project_ids`），Key 保存为租户级 `api_key` 密钥并以 `secret_id` 引用。实例启动的配置阶段，控制面解密本项目可用的供应商并下发与 Agent 无关的条目（同一操作只解密一次并写一条 `useModelProviderKeys` 审计）；Runtime Agent 的适配层（`internal/runtimeagent/adapter/<agent>`）生成 Claude Code 的 `ANTHROPIC_*` 环境变量、Codex 的 `~/.codex/config.toml` 托管段（只引用 `OPENAI_API_KEY`，保留成员的其他设置）与 T3 `settings.json` 的 `customModels`（合并，保留其他设置）。修改供应商需要重启实例生效。
+
+## Skill、MCP 与 Agent 插件（D-033）
+
+- 条目：Skill（租户公用 / 项目自用，版本为 zip 包）、MCP Server（同两级，stdio 或远程配置，值引用密钥）、Agent 插件（只有租户公用，`claude-code` / `codex`，版本经租户管理员确认后发布）。包存 PostgreSQL（≤ 10 MB），确定性重新打包并记录 SHA-256；Git 来源由控制面以 HTTPS 拉取（拒绝内网与元数据地址），可按插件市场名称选择插件。
+- 插件版本登记时生成审查摘要（命令、子 Agent、钩子及命令、Skill、MCP Server、环境变量、域名）；摘要中的环境变量都在插件的 `secret_refs` 中选择了租户级密钥后才能 `:approve`。
+- 下发方式：租户层（`default` / `optional`，插件缺省 `optional`）与项目层覆盖（还可 `disabled`）；实例上可见的条目要求启用、有发布版本、项目中未停用；是否启用以成员的设置为准，否则跟随下发方式。拉黑只有租户管理员；被 MCP 或插件引用的密钥不能撤销。
+- 下发到实例（D-034）：启动时随配置下发，变更后由 `capability_sync` 任务推送（`PUT /v1/capabilities`，不重启 T3；需要新的环境变量时返回 `restart_required`）。密钥只进入 T3 进程环境，配置中只引用变量名。og-init 以 agent 身份写入：
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Skill | `~/.claude/skills/<名称>` → 符号链接到 `~/.opengent/skills/<名称>` | `~/.codex/skills/<名称>` → 符号链接到同一份 |
+| MCP | `~/.claude.json` 的 `mcpServers`（`${VAR}`） | `~/.codex/config.toml` 的 `mcp_servers`（`env_vars`、`env_http_headers`；不支持 SSE） |
+| 插件 | 本地市场 `~/.opengent/marketplaces/claude` + `claude plugin marketplace add / install / update / uninstall` | 本地市场 `~/.opengent/marketplaces/codex` + `codex plugin marketplace add`、`codex plugin add / remove` |
+
+  远程 MCP 与插件需要的域名由管理员确认后才加入出站白名单（S3，见 arch-egress.md）。托管的 Skill 只在 `~/.opengent/skills` 存一份（带 `.opengent-managed.json`、只读），各 Agent 的 Skill 目录中是指向它的符号链接；成员自己的同名目录或链接不覆盖；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），成员的条目保留，同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
 
 ## 租户、用户与平台设置（D-024）
 

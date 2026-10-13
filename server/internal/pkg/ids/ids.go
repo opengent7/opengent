@@ -57,6 +57,10 @@ const (
 	EgressBlock Kind = "egb"
 	// UsageRecord 是用量的小时汇总（M1b G7）。
 	UsageRecord Kind = "usg"
+	// SkillVersion、AgentPlugin、AgentPluginVersion 是 Skill 版本、Agent 插件及其版本（M1b S1）。
+	SkillVersion       Kind = "skv"
+	AgentPlugin        Kind = "plg"
+	AgentPluginVersion Kind = "plv"
 )
 
 var prefixes = map[Kind]bool{
@@ -64,7 +68,7 @@ var prefixes = map[Kind]bool{
 	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, SSOProvider: true, RegistrationToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
-	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true,
+	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

@@ -1,0 +1,175 @@
+-- Skill、MCP 与 Agent 插件（M1b S1，需求文档 §9.8）。版本列表不读取包内容（content）。
+
+-- name: CreateSkill :one
+INSERT INTO skills (id, tenant_id, scope, project_id, name, description, applicable_agents, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING *;
+
+-- name: GetSkill :one
+SELECT * FROM skills WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetSkillForUpdate :one
+SELECT * FROM skills WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: ListSkills :many
+SELECT * FROM skills WHERE tenant_id = $1 ORDER BY scope DESC, project_id, name;
+
+-- name: UpdateSkill :one
+UPDATE skills
+SET description = coalesce(sqlc.narg('description'), description),
+    applicable_agents = coalesce(sqlc.narg('applicable_agents')::text[], applicable_agents),
+    status = coalesce(sqlc.narg('status'), status),
+    current_version_id = coalesce(sqlc.narg('current_version_id'), current_version_id),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: DeleteSkill :execrows
+DELETE FROM skills WHERE tenant_id = $1 AND id = $2;
+
+-- name: NextSkillVersion :one
+SELECT coalesce(max(version), 0)::integer + 1 FROM skill_versions WHERE tenant_id = $1 AND skill_id = $2;
+
+-- name: CreateSkillVersion :one
+INSERT INTO skill_versions (id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, content, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+RETURNING id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, created_by, created_at;
+
+-- name: ListSkillVersions :many
+SELECT id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, created_by, created_at
+FROM skill_versions WHERE tenant_id = $1 AND skill_id = $2 ORDER BY version DESC;
+
+-- name: SkillVersionNumbers :many
+-- 各 Skill 当前版本的版本号。
+SELECT s.id, v.version FROM skills s JOIN skill_versions v ON v.id = s.current_version_id WHERE s.tenant_id = $1;
+
+-- name: CreateMcpServer :one
+INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING *;
+
+-- name: GetMcpServer :one
+SELECT * FROM mcp_servers WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetMcpServerForUpdate :one
+SELECT * FROM mcp_servers WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: ListMcpServers :many
+SELECT * FROM mcp_servers WHERE tenant_id = $1 ORDER BY scope DESC, project_id, name;
+
+-- name: UpdateMcpServer :one
+UPDATE mcp_servers
+SET description = coalesce(sqlc.narg('description'), description),
+    applicable_agents = coalesce(sqlc.narg('applicable_agents')::text[], applicable_agents),
+    status = coalesce(sqlc.narg('status'), status),
+    config = coalesce(sqlc.narg('config'), config),
+    secret_ids = coalesce(sqlc.narg('secret_ids')::text[], secret_ids),
+    config_version = config_version + CASE WHEN sqlc.narg('config')::jsonb IS NULL THEN 0 ELSE 1 END,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: DeleteMcpServer :execrows
+DELETE FROM mcp_servers WHERE tenant_id = $1 AND id = $2;
+
+-- name: CreateAgentPlugin :one
+INSERT INTO agent_plugins (id, tenant_id, name, description, agent, created_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING *;
+
+-- name: GetAgentPlugin :one
+SELECT * FROM agent_plugins WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetAgentPluginForUpdate :one
+SELECT * FROM agent_plugins WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: ListAgentPlugins :many
+SELECT * FROM agent_plugins WHERE tenant_id = $1 ORDER BY name;
+
+-- name: UpdateAgentPlugin :one
+UPDATE agent_plugins
+SET description = coalesce(sqlc.narg('description'), description),
+    status = coalesce(sqlc.narg('status'), status),
+    secret_refs = coalesce(sqlc.narg('secret_refs'), secret_refs),
+    secret_ids = coalesce(sqlc.narg('secret_ids')::text[], secret_ids),
+    current_version_id = coalesce(sqlc.narg('current_version_id'), current_version_id),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: DeleteAgentPlugin :execrows
+DELETE FROM agent_plugins WHERE tenant_id = $1 AND id = $2;
+
+-- name: NextAgentPluginVersion :one
+SELECT coalesce(max(version), 0)::integer + 1 FROM agent_plugin_versions WHERE tenant_id = $1 AND plugin_id = $2;
+
+-- name: CreateAgentPluginVersion :one
+INSERT INTO agent_plugin_versions (id, tenant_id, plugin_id, version, sha256, size_bytes, source, git_commit, manifest, content, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING id, tenant_id, plugin_id, version, sha256, size_bytes, source, git_commit, manifest, approved_by, approved_at, created_by, created_at;
+
+-- name: ListAgentPluginVersions :many
+SELECT id, tenant_id, plugin_id, version, sha256, size_bytes, source, git_commit, manifest, approved_by, approved_at, created_by, created_at
+FROM agent_plugin_versions WHERE tenant_id = $1 AND plugin_id = $2 ORDER BY version DESC;
+
+-- name: GetAgentPluginVersion :one
+SELECT id, tenant_id, plugin_id, version, sha256, size_bytes, source, git_commit, manifest, approved_by, approved_at, created_by, created_at
+FROM agent_plugin_versions WHERE tenant_id = $1 AND plugin_id = $2 AND id = $3;
+
+-- name: ApproveAgentPluginVersion :exec
+UPDATE agent_plugin_versions SET approved_by = $3, approved_at = now(), updated_at = now()
+WHERE tenant_id = $1 AND id = $2;
+
+-- name: PluginVersionNumbers :many
+-- 各插件已发布版本的版本号。
+SELECT p.id, v.version FROM agent_plugins p JOIN agent_plugin_versions v ON v.id = p.current_version_id WHERE p.tenant_id = $1;
+
+-- name: ListCapabilityAssignments :many
+-- 租户层（project_id 为空）与指定项目的下发方式。
+SELECT * FROM capability_assignments WHERE tenant_id = $1 AND (project_id = '' OR project_id = sqlc.arg('project_id'));
+
+-- name: UpsertCapabilityAssignment :exec
+INSERT INTO capability_assignments (tenant_id, project_id, capability_type, capability_id, mode)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (tenant_id, project_id, capability_type, capability_id) DO UPDATE SET mode = EXCLUDED.mode, updated_at = now();
+
+-- name: DeleteCapabilityAssignment :exec
+DELETE FROM capability_assignments WHERE tenant_id = $1 AND project_id = $2 AND capability_type = $3 AND capability_id = $4;
+
+-- name: DeleteCapabilityReferences :exec
+-- 删除条目时一并删除其下发方式与实例开关。
+WITH a AS (
+    DELETE FROM capability_assignments WHERE capability_assignments.tenant_id = $1 AND capability_assignments.capability_type = $2
+        AND capability_assignments.capability_id = $3
+)
+DELETE FROM instance_capabilities WHERE instance_capabilities.tenant_id = $1 AND instance_capabilities.capability_type = $2
+    AND instance_capabilities.capability_id = $3;
+
+-- name: ListInstanceCapabilityOverrides :many
+SELECT * FROM instance_capabilities WHERE tenant_id = $1 AND instance_id = $2;
+
+-- name: UpsertInstanceCapability :exec
+INSERT INTO instance_capabilities (tenant_id, instance_id, capability_type, capability_id, enabled)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (instance_id, capability_type, capability_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now();
+
+-- name: DeleteInstanceCapability :exec
+DELETE FROM instance_capabilities WHERE tenant_id = $1 AND instance_id = $2 AND capability_type = $3 AND capability_id = $4;
+
+-- name: CountCapabilitiesUsingSecret :one
+-- 引用该密钥的 MCP Server 与 Agent 插件数（被引用的密钥不能撤销）。
+SELECT (SELECT count(*) FROM mcp_servers m WHERE m.tenant_id = $1 AND sqlc.arg('secret_id')::text = ANY (m.secret_ids))
+     + (SELECT count(*) FROM agent_plugins p WHERE p.tenant_id = $1 AND sqlc.arg('secret_id')::text = ANY (p.secret_ids));
+
+-- name: GetSkillPackage :one
+-- Skill 版本的包（下发到实例时读取）。
+SELECT version, sha256, content FROM skill_versions WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetAgentPluginPackage :one
+SELECT version, sha256, manifest, content FROM agent_plugin_versions WHERE tenant_id = $1 AND id = $2;
+
+-- name: ListRunningInstancesForSync :many
+-- 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
+SELECT * FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running' AND node_id IS NOT NULL
+  AND (sqlc.narg('id')::text IS NULL OR id = sqlc.narg('id'));

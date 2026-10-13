@@ -2076,6 +2076,465 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/skills": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Skill列表
+         * @description 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
+         *     指定 `project_id` 时返回该项目可见的条目，`mode` 为该项目生效的下发方式。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listSkills"];
+        put?: never;
+        /**
+         * 新建Skill
+         * @description `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
+         *     （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
+         */
+        post: operations["createSkill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{skill}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                skill: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Skill详情
+         * @description 不可见的条目返回 `NOT_FOUND`。
+         */
+        get: operations["getSkill"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除Skill
+         * @description 权限同新建。实例在下次同步时移除该条目。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        delete: operations["deleteSkill"];
+        options?: never;
+        head?: never;
+        /**
+         * 修改Skill
+         * @description 权限同新建。`status`：`active` / `disabled`（停用，不再下发）/ `blocked`（拉黑，只有租户管理员可以设置或解除；
+         *     各实例在下次同步时移除并通知受影响的成员）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+         */
+        patch: operations["updateSkill"];
+        trace?: never;
+    };
+    "/skills/{skill}/versions": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                skill: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Skill 版本
+         * @description 可以看到该 Skill 的成员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listSkillVersions"];
+        put?: never;
+        /**
+         * 新增Skill 版本
+         * @description 权限同修改。新版本立即成为当前版本。包的根目录必须有 `SKILL.md`。包为 zip（上限 10 MB，解压后不超过 50 MB、5000 个文件，不能含绝对路径、`..`、符号链接）；也可以提交 JSON 的 Git 来源
+         *     （只支持 HTTPS；`ref` 为分支或标签，或用 `commit` 固定提交；`path` 为仓库内子目录；私有仓库用 `secret_id` 引用平台密钥作为
+         *     访问令牌）。平台在登记时拉取并保存内容、计算 SHA-256，实例同步时只从平台取包。Git 地址不能指向内网、回环或云元数据地址。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`（拉取 Git 失败）。
+         */
+        post: operations["createSkillVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * MCP Server列表
+         * @description 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
+         *     指定 `project_id` 时返回该项目可见的条目，`mode` 为该项目生效的下发方式。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listMcpServers"];
+        put?: never;
+        /**
+         * 新建MCP Server
+         * @description 权限同 Skill。`kind=stdio`：在实例内启动的命令（`stdio.command`、`args`、`env`、安装来源 npm / PyPI 及固定版本）；
+         *     `kind=remote`：`remote.url`（HTTPS）、传输方式与请求头。环境变量与请求头的值可以引用平台密钥（`secret_id`，租户级或本项目的项目级），
+         *     配置中只出现环境变量引用。远程 MCP 的域名需要在出站白名单中（S3 起由界面提示确认）。修改配置会递增 `config_version`。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+         */
+        post: operations["createMcpServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{mcp_server}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * MCP Server详情
+         * @description 不可见的条目返回 `NOT_FOUND`。
+         */
+        get: operations["getMcpServer"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除MCP Server
+         * @description 权限同新建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        delete: operations["deleteMcpServer"];
+        options?: never;
+        head?: never;
+        /**
+         * 修改MCP Server
+         * @description 权限同新建。修改 `stdio` / `remote` 时整体替换并递增 `config_version`；`status` 规则同 Skill。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+         */
+        patch: operations["updateMcpServer"];
+        trace?: never;
+    };
+    "/agent-plugins": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agent 插件列表
+         * @description 租户管理员看到全部插件；其他成员只看到已发布（有确认的版本）且未停用的插件。指定 `project_id` 时 `mode` 为该项目生效的下发方式。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listAgentPlugins"];
+        put?: never;
+        /**
+         * 新建Agent 插件
+         * @description 租户管理员（Agent 插件只有租户公用一级，需求文档 §9.8、18.2 第 22 项）。`agent` 为插件格式所属的 Agent
+         *     （`claude-code` 或 `codex`）。`mode` 缺省为 `optional`（成员主动选择后才启用）。创建后上传版本并由租户管理员确认后才会下发。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+         */
+        post: operations["createAgentPlugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plugins/{plugin}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Agent 插件详情
+         * @description 不可见的条目返回 `NOT_FOUND`。
+         */
+        get: operations["getAgentPlugin"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除Agent 插件
+         * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        delete: operations["deleteAgentPlugin"];
+        options?: never;
+        head?: never;
+        /**
+         * 修改Agent 插件
+         * @description 租户管理员。`secret_refs` 为插件需要的环境变量选择租户级密钥（整体替换）；`status` 规则同 Skill。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+         */
+        patch: operations["updateAgentPlugin"];
+        trace?: never;
+    };
+    "/agent-plugins/{plugin}/versions": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Agent 插件版本
+         * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listAgentPluginVersions"];
+        put?: never;
+        /**
+         * 新增Agent 插件版本
+         * @description 租户管理员。平台解析插件清单（Claude Code 为 `.claude-plugin/plugin.json`，Codex 为 `.codex-plugin/plugin.json`），返回审查摘要
+         *     （命令、子 Agent、钩子及其命令、Skill、MCP Server、需要的环境变量与远程域名）；新版本在 `approveAgentPluginVersion` 之前不会下发。
+         *     包为 zip（上限 10 MB，解压后不超过 50 MB、5000 个文件，不能含绝对路径、`..`、符号链接）；也可以提交 JSON 的 Git 来源
+         *     （只支持 HTTPS；`ref` 为分支或标签，或用 `commit` 固定提交；`path` 为仓库内子目录；私有仓库用 `secret_id` 引用平台密钥作为
+         *     访问令牌）。平台在登记时拉取并保存内容、计算 SHA-256，实例同步时只从平台取包。Git 地址不能指向内网、回环或云元数据地址。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（不是该 Agent 的插件）、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+         */
+        post: operations["createAgentPluginVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plugins/{plugin}/versions/{version}:approve": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认发布插件版本
+         * @description 租户管理员确认审查摘要后发布该版本，成为插件的当前版本，已启用的实例在下次同步时更新。审查摘要中需要的环境变量都必须在
+         *     插件的 `secret_refs` 中选择了密钥。可以在同一步确认插件需要的远程域名（`allow_domains`，加入租户级出站白名单，见
+         *     `allowAgentPluginEgress`）；未确认的域名不会放行。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+         *     `INVALID_STATE`（缺少密钥选择或插件已拉黑）。
+         */
+        post: operations["approveAgentPluginVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{mcp_server}/egress": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * MCP Server需要的出站域名
+         * @description MCP Server访问的远程域名及其在出站白名单中的状态（需求文档 §9.8"密钥与网络"、§8.6.7）。`status`：`allowed` 已被白名单（租户规则、预设或本项目规则）放行；`pending` 项目的放行申请等待租户管理员审批；`missing` 尚未放行；
+         *     `denied` 被拒绝规则拦截（需要先修改拒绝规则）。
+         *     可以维护该条目的人可以查看。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["getMcpServerEgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{mcp_server}/egress:allow": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认并放行MCP Server需要的域名
+         * @description 管理员确认后才把域名加入出站白名单：租户公用条目由租户管理员确认，加入租户级放行规则；项目自用条目由租户管理员确认时
+         *     直接加入项目级规则，由项目管理员确认时为每个域名提交放行申请（需求文档 §8.6.7 N4，租户管理员审批后生效）。
+         *     规则来源记为 `capability`。`domains` 缺省时确认全部未放行的域名；只能确认该条目需要的域名，`denied` 的域名不处理。
+         *     规则在 60 秒内下发到节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+         */
+        post: operations["allowMcpServerEgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plugins/{plugin}/egress": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Agent 插件需要的出站域名
+         * @description Agent 插件访问的远程域名及其在出站白名单中的状态（需求文档 §9.8"密钥与网络"、§8.6.7）。`status`：`allowed` 已被白名单（租户规则、预设或本项目规则）放行；`pending` 项目的放行申请等待租户管理员审批；`missing` 尚未放行；
+         *     `denied` 被拒绝规则拦截（需要先修改拒绝规则）。
+         *     可以维护该条目的人可以查看。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["getAgentPluginEgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plugins/{plugin}/egress:allow": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认并放行Agent 插件需要的域名
+         * @description 管理员确认后才把域名加入出站白名单：租户公用条目由租户管理员确认，加入租户级放行规则；项目自用条目由租户管理员确认时
+         *     直接加入项目级规则，由项目管理员确认时为每个域名提交放行申请（需求文档 §8.6.7 N4，租户管理员审批后生效）。
+         *     规则来源记为 `capability`。`domains` 缺省时确认全部未放行的域名；只能确认该条目需要的域名，`denied` 的域名不处理。
+         *     规则在 60 秒内下发到节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+         */
+        post: operations["allowAgentPluginEgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/capability-assignments": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 下发方式
+         * @description 不指定 `project_id` 时返回租户公用条目在租户层的下发方式（租户管理员）；指定时返回该项目可见的全部条目与租户层、项目层、
+         *     生效的下发方式（租户管理员或该项目的项目管理员）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listCapabilityAssignments"];
+        /**
+         * 设置下发方式
+         * @description 不指定 `project_id` 时设置租户公用条目的租户层下发方式（租户管理员，`default` / `optional`）；指定时设置该项目的覆盖
+         *     （租户管理员或项目管理员）：租户公用条目可以设为 `default` / `optional` / `disabled`（本项目不显示），`inherit` 取消覆盖；
+         *     项目自用条目只能设为 `default` / `optional`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+         */
+        put: operations["setCapabilityAssignment"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instances/{instance}/capabilities": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 实例的 Skill、MCP 与插件
+         * @description 实例所有者。返回实例可见的全部条目（被项目停用、停用、拉黑或没有发布版本的不在其中）、来源、生效的下发方式与是否启用：
+         *     成员设置过的以成员为准，否则 `default` 启用、`optional` 不启用。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listInstanceCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 开关实例的 Skill、MCP 与插件
+         * @description 实例所有者按条目开关（不受"默认启用"约束，管理员不能强制）；只能设置实例可见的条目；`enabled` 为空表示恢复为下发方式的默认值。
+         *     运行中的实例在下次同步时生效（S2）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+         */
+        patch: operations["setInstanceCapabilities"];
+        trace?: never;
+    };
     "/quotas": {
         parameters: {
             query?: never;
@@ -2897,10 +3356,10 @@ export interface components {
             expires_at?: string;
             description: string;
             /**
-             * @description manual 为直接添加；request 为审批通过的申请
+             * @description manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
              * @enum {string}
              */
-            source: "manual" | "request";
+            source: "manual" | "request" | "capability";
             /** @description 放行了私有地址段（风险提示） */
             private: boolean;
             created_by: string;
@@ -3808,6 +4267,324 @@ export interface components {
         };
         SetSecretBindingsRequest: {
             secret_ids: string[];
+        };
+        /**
+         * @description 下发方式：default 默认启用；optional 可选
+         * @enum {string}
+         */
+        CapabilityMode: "default" | "optional";
+        /** @enum {string} */
+        AgentKind: "claude-code" | "codex" | "opencode" | "cursor";
+        Skill: {
+            id: string;
+            /** @enum {string} */
+            scope: "tenant" | "project";
+            project_id?: string;
+            name: string;
+            description: string;
+            applicable_agents: components["schemas"]["AgentKind"][];
+            /** @enum {string} */
+            status: "active" | "disabled" | "blocked";
+            /**
+             * @description 本层（或查询的项目中）生效的下发方式
+             * @enum {string}
+             */
+            mode: "default" | "optional" | "disabled";
+            /** @description 当前版本号；0 表示还没有版本 */
+            current_version: number;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SkillList: {
+            items: components["schemas"]["Skill"][];
+        };
+        CreateSkillRequest: {
+            /** @enum {string} */
+            scope: "tenant" | "project";
+            project_id?: string;
+            name: string;
+            description?: string;
+            applicable_agents?: components["schemas"]["AgentKind"][];
+            mode?: components["schemas"]["CapabilityMode"];
+        };
+        UpdateSkillRequest: {
+            description?: string;
+            applicable_agents?: components["schemas"]["AgentKind"][];
+            /** @enum {string} */
+            status?: "active" | "disabled" | "blocked";
+        };
+        PackageSource: {
+            /** @enum {string} */
+            type: "upload" | "git";
+            url?: string;
+            ref?: string;
+            commit?: string;
+            path?: string;
+            plugin?: string;
+        };
+        GitPackageSource: {
+            /** @description HTTPS 仓库地址 */
+            url: string;
+            /** @description 分支或标签；与 commit 都缺省时为默认分支 */
+            ref?: string;
+            /** @description 固定的提交 */
+            commit?: string;
+            /** @description 仓库内的子目录 */
+            path?: string;
+            /** @description 只用于 Agent 插件：从仓库的插件市场清单（`.claude-plugin/marketplace.json` 或 `.agents/plugins/marketplace.json`）中按名称选择插件，相当于 `install <plugin>@<marketplace>`；与 `path` 二选一 */
+            plugin?: string;
+            /** @description 私有仓库的访问令牌（平台密钥） */
+            secret_id?: string;
+        };
+        SkillVersion: {
+            id: string;
+            version: number;
+            sha256: string;
+            /** Format: int64 */
+            size_bytes: number;
+            source: components["schemas"]["PackageSource"];
+            git_commit: string;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        SkillVersionList: {
+            items: components["schemas"]["SkillVersion"][];
+        };
+        /** @description 环境变量或请求头；`secret_id` 与 `value` 二选一（`value` 只用于非敏感值），`prefix` 拼在密钥值前（如 "Bearer "） */
+        SecretValueRef: {
+            name: string;
+            secret_id?: string;
+            value?: string;
+            prefix?: string;
+        };
+        McpStdio: {
+            command: string;
+            args?: string[];
+            env?: components["schemas"]["SecretValueRef"][];
+            install?: {
+                /** @enum {string} */
+                type: "npm" | "pypi";
+                package: string;
+                /** @description 固定版本号 */
+                version: string;
+            };
+        };
+        McpRemote: {
+            url: string;
+            /** @enum {string} */
+            transport: "streamable_http" | "sse";
+            headers?: components["schemas"]["SecretValueRef"][];
+        };
+        McpServer: {
+            id: string;
+            /** @enum {string} */
+            scope: "tenant" | "project";
+            project_id?: string;
+            name: string;
+            description: string;
+            /** @enum {string} */
+            kind: "stdio" | "remote";
+            stdio?: components["schemas"]["McpStdio"];
+            remote?: components["schemas"]["McpRemote"];
+            applicable_agents: components["schemas"]["AgentKind"][];
+            /** @enum {string} */
+            status: "active" | "disabled" | "blocked";
+            /** @enum {string} */
+            mode: "default" | "optional" | "disabled";
+            config_version: number;
+            /** @description 远程 MCP 需要但尚未放行的域名（新建、修改与详情中返回，界面据此提示管理员确认，见 `allowMcpServerEgress`） */
+            uncovered_domains?: string[];
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        McpServerList: {
+            items: components["schemas"]["McpServer"][];
+        };
+        CreateMcpServerRequest: {
+            /** @enum {string} */
+            scope: "tenant" | "project";
+            project_id?: string;
+            name: string;
+            description?: string;
+            /** @enum {string} */
+            kind: "stdio" | "remote";
+            stdio?: components["schemas"]["McpStdio"];
+            remote?: components["schemas"]["McpRemote"];
+            applicable_agents?: components["schemas"]["AgentKind"][];
+            mode?: components["schemas"]["CapabilityMode"];
+        };
+        UpdateMcpServerRequest: {
+            description?: string;
+            stdio?: components["schemas"]["McpStdio"];
+            remote?: components["schemas"]["McpRemote"];
+            applicable_agents?: components["schemas"]["AgentKind"][];
+            /** @enum {string} */
+            status?: "active" | "disabled" | "blocked";
+        };
+        PluginSecretRef: {
+            env_name: string;
+            secret_id: string;
+        };
+        AgentPlugin: {
+            id: string;
+            name: string;
+            description: string;
+            /** @enum {string} */
+            agent: "claude-code" | "codex";
+            /** @enum {string} */
+            status: "active" | "disabled" | "blocked";
+            /** @enum {string} */
+            mode: "default" | "optional" | "disabled";
+            /** @description 已确认发布的版本号；0 表示还没有 */
+            current_version: number;
+            secret_refs: components["schemas"]["PluginSecretRef"][];
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AgentPluginList: {
+            items: components["schemas"]["AgentPlugin"][];
+        };
+        CreateAgentPluginRequest: {
+            name: string;
+            description?: string;
+            /** @enum {string} */
+            agent: "claude-code" | "codex";
+            mode?: components["schemas"]["CapabilityMode"];
+        };
+        UpdateAgentPluginRequest: {
+            description?: string;
+            /** @enum {string} */
+            status?: "active" | "disabled" | "blocked";
+            secret_refs?: components["schemas"]["PluginSecretRef"][];
+        };
+        PluginHook: {
+            event: string;
+            matcher: string;
+            command: string;
+        };
+        PluginMcpServer: {
+            name: string;
+            /** @description stdio、http 或 sse */
+            type: string;
+            command: string;
+            url: string;
+        };
+        /** @description 插件审查摘要（由平台从插件清单与约定目录解析） */
+        PluginManifest: {
+            name: string;
+            version: string;
+            description: string;
+            commands: string[];
+            agents: string[];
+            skills: string[];
+            hooks: components["schemas"]["PluginHook"][];
+            mcp_servers: components["schemas"]["PluginMcpServer"][];
+            apps: string[];
+            /** @description 插件引用的环境变量（需要在 secret_refs 中选择密钥） */
+            env: string[];
+            /** @description 插件中远程 MCP Server 的域名 */
+            domains: string[];
+        };
+        AgentPluginVersion: {
+            id: string;
+            version: number;
+            sha256: string;
+            /** Format: int64 */
+            size_bytes: number;
+            source: components["schemas"]["PackageSource"];
+            git_commit: string;
+            manifest: components["schemas"]["PluginManifest"];
+            approved: boolean;
+            /** @description 该版本需要但尚未放行的域名（界面据此提示管理员确认） */
+            uncovered_domains?: string[];
+            approved_by?: string;
+            /** Format: date-time */
+            approved_at?: string;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        AgentPluginVersionList: {
+            items: components["schemas"]["AgentPluginVersion"][];
+        };
+        /** @enum {string} */
+        CapabilityType: "skill" | "mcp" | "plugin";
+        CapabilityAssignment: {
+            capability_type: components["schemas"]["CapabilityType"];
+            capability_id: string;
+            name: string;
+            /** @enum {string} */
+            scope: "tenant" | "project";
+            /** @description 租户层的下发方式（项目自用条目为空） */
+            tenant_mode: string;
+            /** @description 项目层的覆盖；空表示继承 */
+            project_mode: string;
+            /** @enum {string} */
+            mode: "default" | "optional" | "disabled";
+        };
+        CapabilityAssignmentList: {
+            items: components["schemas"]["CapabilityAssignment"][];
+        };
+        SetCapabilityAssignmentRequest: {
+            project_id?: string;
+            capability_type: components["schemas"]["CapabilityType"];
+            capability_id: string;
+            /** @enum {string} */
+            mode: "default" | "optional" | "disabled" | "inherit";
+        };
+        InstanceCapability: {
+            capability_type: components["schemas"]["CapabilityType"];
+            capability_id: string;
+            name: string;
+            /** @enum {string} */
+            source: "tenant" | "project";
+            mode: components["schemas"]["CapabilityMode"];
+            enabled: boolean;
+            /** @description 成员是否设置过（否则跟随下发方式） */
+            member_set: boolean;
+            /** @description Skill 与插件为当前版本号，MCP 为配置版本 */
+            version: number;
+        };
+        InstanceCapabilityList: {
+            items: components["schemas"]["InstanceCapability"][];
+        };
+        SetInstanceCapabilitiesRequest: {
+            items: {
+                capability_type: components["schemas"]["CapabilityType"];
+                capability_id: string;
+                /** @description 缺省表示恢复为下发方式的默认值 */
+                enabled?: boolean;
+            }[];
+        };
+        CapabilityEgress: {
+            domain: string;
+            /** Format: int32 */
+            port: number;
+            /** @enum {string} */
+            status: "allowed" | "pending" | "missing" | "denied";
+            /** @description `pending` 时为等待审批的放行申请 */
+            request_id: string;
+        };
+        CapabilityEgressList: {
+            items: components["schemas"]["CapabilityEgress"][];
+        };
+        AllowCapabilityEgressRequest: {
+            domains?: string[];
+            /** @description 只用于 Agent 插件：确认某个待发布版本的域名（缺省为当前版本） */
+            version_id?: string;
+        };
+        ApproveAgentPluginVersionRequest: {
+            allow_domains?: string[];
         };
         ConnectResponse: {
             /** @description 实例地址 `{scheme}://{instanceId}.{env_domain}` */
@@ -8678,6 +9455,1539 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["InstanceSecretBindingList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listSkills: {
+        parameters: {
+            query?: {
+                project_id?: string;
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skill */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "skl_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "scope": "tenant",
+                     *           "name": "code-review",
+                     *           "description": "团队代码评审清单",
+                     *           "applicable_agents": [
+                     *             "claude-code",
+                     *             "codex"
+                     *           ],
+                     *           "status": "active",
+                     *           "mode": "default",
+                     *           "current_version": 2,
+                     *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "created_at": "2026-10-13T08:00:00Z",
+                     *           "updated_at": "2026-10-13T09:00:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SkillList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    createSkill: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "scope": "tenant",
+                 *       "name": "code-review",
+                 *       "description": "团队代码评审清单",
+                 *       "applicable_agents": [
+                 *         "claude-code",
+                 *         "codex"
+                 *       ],
+                 *       "mode": "default"
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "skl_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "scope": "tenant",
+                     *       "name": "code-review",
+                     *       "description": "团队代码评审清单",
+                     *       "applicable_agents": [
+                     *         "claude-code",
+                     *         "codex"
+                     *       ],
+                     *       "status": "active",
+                     *       "mode": "default",
+                     *       "current_version": 2,
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T08:00:00Z",
+                     *       "updated_at": "2026-10-13T09:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getSkill: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                skill: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skill */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "skl_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "scope": "tenant",
+                     *       "name": "code-review",
+                     *       "description": "团队代码评审清单",
+                     *       "applicable_agents": [
+                     *         "claude-code",
+                     *         "codex"
+                     *       ],
+                     *       "status": "active",
+                     *       "mode": "default",
+                     *       "current_version": 2,
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T08:00:00Z",
+                     *       "updated_at": "2026-10-13T09:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteSkill: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                skill: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateSkill: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                skill: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "status": "disabled"
+                 *     }
+                 */
+                "application/json": components["schemas"]["UpdateSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description Skill */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "skl_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "scope": "tenant",
+                     *       "name": "code-review",
+                     *       "description": "团队代码评审清单",
+                     *       "applicable_agents": [
+                     *         "claude-code",
+                     *         "codex"
+                     *       ],
+                     *       "status": "active",
+                     *       "mode": "default",
+                     *       "current_version": 2,
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T08:00:00Z",
+                     *       "updated_at": "2026-10-13T09:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listSkillVersions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                skill: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 版本（新的在前） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "skv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "version": 2,
+                     *           "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                     *           "size_bytes": 20480,
+                     *           "source": {
+                     *             "type": "git",
+                     *             "url": "https://git.example.com/team/skills.git",
+                     *             "ref": "v1.2.0",
+                     *             "path": "code-review"
+                     *           },
+                     *           "git_commit": "1f0c3a8e9b7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b",
+                     *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "created_at": "2026-10-13T09:00:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SkillVersionList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    createSkillVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                skill: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/zip": string;
+                /**
+                 * @example {
+                 *       "url": "https://git.example.com/team/skills.git",
+                 *       "ref": "v1.2.0",
+                 *       "path": "code-review"
+                 *     }
+                 */
+                "application/json": components["schemas"]["GitPackageSource"];
+            };
+        };
+        responses: {
+            /** @description 新版本 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "skv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "version": 2,
+                     *       "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                     *       "size_bytes": 20480,
+                     *       "source": {
+                     *         "type": "git",
+                     *         "url": "https://git.example.com/team/skills.git",
+                     *         "ref": "v1.2.0",
+                     *         "path": "code-review"
+                     *       },
+                     *       "git_commit": "1f0c3a8e9b7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b",
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T09:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SkillVersion"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listMcpServers: {
+        parameters: {
+            query?: {
+                project_id?: string;
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description MCP Server */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "scope": "project",
+                     *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "name": "jira",
+                     *           "description": "内部 Jira",
+                     *           "kind": "remote",
+                     *           "remote": {
+                     *             "url": "https://mcp.example.com/jira",
+                     *             "transport": "streamable_http",
+                     *             "headers": [
+                     *               {
+                     *                 "name": "Authorization",
+                     *                 "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *                 "prefix": "Bearer "
+                     *               }
+                     *             ]
+                     *           },
+                     *           "applicable_agents": [
+                     *             "claude-code",
+                     *             "codex"
+                     *           ],
+                     *           "status": "active",
+                     *           "mode": "optional",
+                     *           "config_version": 1,
+                     *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "created_at": "2026-10-13T08:00:00Z",
+                     *           "updated_at": "2026-10-13T08:00:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["McpServerList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    createMcpServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "scope": "project",
+                 *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                 *       "name": "jira",
+                 *       "kind": "remote",
+                 *       "remote": {
+                 *         "url": "https://mcp.example.com/jira",
+                 *         "transport": "streamable_http",
+                 *         "headers": [
+                 *           {
+                 *             "name": "Authorization",
+                 *             "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                 *             "prefix": "Bearer "
+                 *           }
+                 *         ]
+                 *       },
+                 *       "applicable_agents": [
+                 *         "claude-code",
+                 *         "codex"
+                 *       ],
+                 *       "mode": "optional"
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateMcpServerRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "scope": "project",
+                     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "name": "jira",
+                     *       "description": "内部 Jira",
+                     *       "kind": "remote",
+                     *       "remote": {
+                     *         "url": "https://mcp.example.com/jira",
+                     *         "transport": "streamable_http",
+                     *         "headers": [
+                     *           {
+                     *             "name": "Authorization",
+                     *             "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *             "prefix": "Bearer "
+                     *           }
+                     *         ]
+                     *       },
+                     *       "applicable_agents": [
+                     *         "claude-code",
+                     *         "codex"
+                     *       ],
+                     *       "status": "active",
+                     *       "mode": "optional",
+                     *       "config_version": 1,
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T08:00:00Z",
+                     *       "updated_at": "2026-10-13T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getMcpServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description MCP Server */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "scope": "project",
+                     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "name": "jira",
+                     *       "description": "内部 Jira",
+                     *       "kind": "remote",
+                     *       "remote": {
+                     *         "url": "https://mcp.example.com/jira",
+                     *         "transport": "streamable_http",
+                     *         "headers": [
+                     *           {
+                     *             "name": "Authorization",
+                     *             "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *             "prefix": "Bearer "
+                     *           }
+                     *         ]
+                     *       },
+                     *       "applicable_agents": [
+                     *         "claude-code",
+                     *         "codex"
+                     *       ],
+                     *       "status": "active",
+                     *       "mode": "optional",
+                     *       "config_version": 1,
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T08:00:00Z",
+                     *       "updated_at": "2026-10-13T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteMcpServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateMcpServer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "status": "disabled"
+                 *     }
+                 */
+                "application/json": components["schemas"]["UpdateMcpServerRequest"];
+            };
+        };
+        responses: {
+            /** @description MCP Server */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "mcp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "scope": "project",
+                     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "name": "jira",
+                     *       "description": "内部 Jira",
+                     *       "kind": "remote",
+                     *       "remote": {
+                     *         "url": "https://mcp.example.com/jira",
+                     *         "transport": "streamable_http",
+                     *         "headers": [
+                     *           {
+                     *             "name": "Authorization",
+                     *             "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *             "prefix": "Bearer "
+                     *           }
+                     *         ]
+                     *       },
+                     *       "applicable_agents": [
+                     *         "claude-code",
+                     *         "codex"
+                     *       ],
+                     *       "status": "active",
+                     *       "mode": "optional",
+                     *       "config_version": 1,
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T08:00:00Z",
+                     *       "updated_at": "2026-10-13T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["McpServer"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listAgentPlugins: {
+        parameters: {
+            query?: {
+                project_id?: string;
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agent 插件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "plg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "name": "security-review",
+                     *           "description": "安全评审插件",
+                     *           "agent": "claude-code",
+                     *           "status": "active",
+                     *           "mode": "optional",
+                     *           "current_version": 1,
+                     *           "secret_refs": [
+                     *             {
+                     *               "env_name": "SCANNER_TOKEN",
+                     *               "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                     *             }
+                     *           ],
+                     *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "created_at": "2026-10-13T08:00:00Z",
+                     *           "updated_at": "2026-10-13T08:00:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AgentPluginList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    createAgentPlugin: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "security-review",
+                 *       "description": "安全评审插件",
+                 *       "agent": "claude-code"
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateAgentPluginRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "plg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "name": "security-review",
+                     *       "description": "安全评审插件",
+                     *       "agent": "claude-code",
+                     *       "status": "active",
+                     *       "mode": "optional",
+                     *       "current_version": 1,
+                     *       "secret_refs": [
+                     *         {
+                     *           "env_name": "SCANNER_TOKEN",
+                     *           "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                     *         }
+                     *       ],
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T08:00:00Z",
+                     *       "updated_at": "2026-10-13T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AgentPlugin"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getAgentPlugin: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Agent 插件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "plg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "name": "security-review",
+                     *       "description": "安全评审插件",
+                     *       "agent": "claude-code",
+                     *       "status": "active",
+                     *       "mode": "optional",
+                     *       "current_version": 1,
+                     *       "secret_refs": [
+                     *         {
+                     *           "env_name": "SCANNER_TOKEN",
+                     *           "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                     *         }
+                     *       ],
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T08:00:00Z",
+                     *       "updated_at": "2026-10-13T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AgentPlugin"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteAgentPlugin: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateAgentPlugin: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "secret_refs": [
+                 *         {
+                 *           "env_name": "SCANNER_TOKEN",
+                 *           "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["UpdateAgentPluginRequest"];
+            };
+        };
+        responses: {
+            /** @description Agent 插件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "plg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "name": "security-review",
+                     *       "description": "安全评审插件",
+                     *       "agent": "claude-code",
+                     *       "status": "active",
+                     *       "mode": "optional",
+                     *       "current_version": 1,
+                     *       "secret_refs": [
+                     *         {
+                     *           "env_name": "SCANNER_TOKEN",
+                     *           "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                     *         }
+                     *       ],
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T08:00:00Z",
+                     *       "updated_at": "2026-10-13T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AgentPlugin"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listAgentPluginVersions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 版本（新的在前） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "plv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "version": 1,
+                     *           "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                     *           "size_bytes": 40960,
+                     *           "source": {
+                     *             "type": "upload"
+                     *           },
+                     *           "git_commit": "",
+                     *           "manifest": {
+                     *             "name": "security-review",
+                     *             "version": "0.3.0",
+                     *             "description": "安全评审",
+                     *             "commands": [
+                     *               "review"
+                     *             ],
+                     *             "agents": [
+                     *               "auditor"
+                     *             ],
+                     *             "skills": [
+                     *               "threat-model"
+                     *             ],
+                     *             "hooks": [
+                     *               {
+                     *                 "event": "PostToolUse",
+                     *                 "matcher": "Bash",
+                     *                 "command": "sh ${CLAUDE_PLUGIN_ROOT}/hooks/check.sh"
+                     *               }
+                     *             ],
+                     *             "mcp_servers": [
+                     *               {
+                     *                 "name": "scanner",
+                     *                 "type": "http",
+                     *                 "command": "",
+                     *                 "url": "https://scanner.example.com/mcp"
+                     *               }
+                     *             ],
+                     *             "apps": [],
+                     *             "env": [
+                     *               "SCANNER_TOKEN"
+                     *             ],
+                     *             "domains": [
+                     *               "scanner.example.com"
+                     *             ]
+                     *           },
+                     *           "approved": false,
+                     *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "created_at": "2026-10-13T09:00:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AgentPluginVersionList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    createAgentPluginVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/zip": string;
+                /**
+                 * @example {
+                 *       "url": "https://git.example.com/team/skills.git",
+                 *       "ref": "v1.2.0",
+                 *       "path": "code-review"
+                 *     }
+                 */
+                "application/json": components["schemas"]["GitPackageSource"];
+            };
+        };
+        responses: {
+            /** @description 新版本 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "plv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "version": 1,
+                     *       "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                     *       "size_bytes": 40960,
+                     *       "source": {
+                     *         "type": "upload"
+                     *       },
+                     *       "git_commit": "",
+                     *       "manifest": {
+                     *         "name": "security-review",
+                     *         "version": "0.3.0",
+                     *         "description": "安全评审",
+                     *         "commands": [
+                     *           "review"
+                     *         ],
+                     *         "agents": [
+                     *           "auditor"
+                     *         ],
+                     *         "skills": [
+                     *           "threat-model"
+                     *         ],
+                     *         "hooks": [
+                     *           {
+                     *             "event": "PostToolUse",
+                     *             "matcher": "Bash",
+                     *             "command": "sh ${CLAUDE_PLUGIN_ROOT}/hooks/check.sh"
+                     *           }
+                     *         ],
+                     *         "mcp_servers": [
+                     *           {
+                     *             "name": "scanner",
+                     *             "type": "http",
+                     *             "command": "",
+                     *             "url": "https://scanner.example.com/mcp"
+                     *           }
+                     *         ],
+                     *         "apps": [],
+                     *         "env": [
+                     *           "SCANNER_TOKEN"
+                     *         ],
+                     *         "domains": [
+                     *           "scanner.example.com"
+                     *         ]
+                     *       },
+                     *       "approved": false,
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T09:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AgentPluginVersion"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            502: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    approveAgentPluginVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "allow_domains": [
+                 *         "scanner.example.com"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["ApproveAgentPluginVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description 插件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "plg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "name": "security-review",
+                     *       "description": "安全评审插件",
+                     *       "agent": "claude-code",
+                     *       "status": "active",
+                     *       "mode": "optional",
+                     *       "current_version": 1,
+                     *       "secret_refs": [
+                     *         {
+                     *           "env_name": "SCANNER_TOKEN",
+                     *           "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                     *         }
+                     *       ],
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-13T08:00:00Z",
+                     *       "updated_at": "2026-10-13T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AgentPlugin"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getMcpServerEgress: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 域名 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "domain": "scanner.example.com",
+                     *           "port": 443,
+                     *           "status": "missing",
+                     *           "request_id": ""
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CapabilityEgressList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    allowMcpServerEgress: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "domains": [
+                 *         "scanner.example.com"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["AllowCapabilityEgressRequest"];
+            };
+        };
+        responses: {
+            /** @description 确认后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "domain": "scanner.example.com",
+                     *           "port": 443,
+                     *           "status": "allowed",
+                     *           "request_id": ""
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CapabilityEgressList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getAgentPluginEgress: {
+        parameters: {
+            query?: {
+                /** @description 查看某个待确认版本（缺省为当前发布的版本） */
+                version_id?: string;
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 域名 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "domain": "scanner.example.com",
+                     *           "port": 443,
+                     *           "status": "missing",
+                     *           "request_id": ""
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CapabilityEgressList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    allowAgentPluginEgress: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "domains": [
+                 *         "scanner.example.com"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["AllowCapabilityEgressRequest"];
+            };
+        };
+        responses: {
+            /** @description 确认后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "domain": "scanner.example.com",
+                     *           "port": 443,
+                     *           "status": "allowed",
+                     *           "request_id": ""
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CapabilityEgressList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listCapabilityAssignments: {
+        parameters: {
+            query?: {
+                project_id?: string;
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 下发方式 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "capability_type": "plugin",
+                     *           "capability_id": "plg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "name": "security-review",
+                     *           "scope": "tenant",
+                     *           "tenant_mode": "optional",
+                     *           "project_mode": "disabled",
+                     *           "mode": "disabled"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CapabilityAssignmentList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    setCapabilityAssignment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                 *       "capability_type": "plugin",
+                 *       "capability_id": "plg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                 *       "mode": "disabled"
+                 *     }
+                 */
+                "application/json": components["schemas"]["SetCapabilityAssignmentRequest"];
+            };
+        };
+        responses: {
+            /** @description 设置后的下发方式 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "capability_type": "plugin",
+                     *       "capability_id": "plg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "name": "security-review",
+                     *       "scope": "tenant",
+                     *       "tenant_mode": "optional",
+                     *       "project_mode": "disabled",
+                     *       "mode": "disabled"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CapabilityAssignment"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listInstanceCapabilities: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 条目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "capability_type": "skill",
+                     *           "capability_id": "skl_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "name": "code-review",
+                     *           "source": "tenant",
+                     *           "mode": "default",
+                     *           "enabled": true,
+                     *           "member_set": false,
+                     *           "version": 2
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["InstanceCapabilityList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    setInstanceCapabilities: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "items": [
+                 *         {
+                 *           "capability_type": "plugin",
+                 *           "capability_id": "plg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                 *           "enabled": true
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["SetInstanceCapabilitiesRequest"];
+            };
+        };
+        responses: {
+            /** @description 条目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "capability_type": "plugin",
+                     *           "capability_id": "plg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "name": "security-review",
+                     *           "source": "tenant",
+                     *           "mode": "optional",
+                     *           "enabled": true,
+                     *           "member_set": true,
+                     *           "version": 1
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["InstanceCapabilityList"];
                 };
             };
             400: components["responses"]["Error"];
