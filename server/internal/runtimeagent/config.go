@@ -49,6 +49,15 @@ func Expand(req ConfigRequest) (map[string]string, []oginit.File, error) {
 			"config": map[string]any{"customModels": out.CustomModels},
 		}
 	}
+	// 绑定的密钥在模型供应商之后注入：成员或项目可以用自己的 env 密钥覆盖同名变量（例如自带的 API Key）。
+	for _, s := range req.Secrets {
+		if s.EnvName != "" {
+			env[s.EnvName] = s.Value
+		}
+	}
+	if len(req.Secrets) > 0 {
+		env["OPENGENT_SECRETS_DIR"] = oginit.SecretsDir
+	}
 	settings, err := json.MarshalIndent(map[string]any{"providerInstances": instances}, "", "  ")
 	if err != nil {
 		return nil, nil, err

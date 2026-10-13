@@ -11,24 +11,41 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countProvidersUsingSecret = `-- name: CountProvidersUsingSecret :one
+SELECT count(*) FROM model_providers WHERE tenant_id = $1 AND secret_id = $2
+`
+
+type CountProvidersUsingSecretParams struct {
+	TenantID string
+	SecretID pgtype.Text
+}
+
+func (q *Queries) CountProvidersUsingSecret(ctx context.Context, arg CountProvidersUsingSecretParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProvidersUsingSecret, arg.TenantID, arg.SecretID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createModelProvider = `-- name: CreateModelProvider :one
-INSERT INTO model_providers (id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by)
+INSERT INTO model_providers (id, tenant_id, type, name, base_url, secret_id, allowed_project_ids, models, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at
+RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids
 `
 
 type CreateModelProviderParams struct {
-	ID          string
-	TenantID    string
-	Type        string
-	Name        string
-	BaseUrl     string
-	ApiKeyEnc   []byte
-	ApiKeyLast4 string
-	Models      []byte
-	CreatedBy   pgtype.Text
+	ID                string
+	TenantID          string
+	Type              string
+	Name              string
+	BaseUrl           string
+	SecretID          pgtype.Text
+	AllowedProjectIds []string
+	Models            []byte
+	CreatedBy         pgtype.Text
 }
 
+// API Key 保存为租户级 api_key 密钥（secret_id），供应商不再自己保存密文（G4）。
 func (q *Queries) CreateModelProvider(ctx context.Context, arg CreateModelProviderParams) (ModelProvider, error) {
 	row := q.db.QueryRow(ctx, createModelProvider,
 		arg.ID,
@@ -36,8 +53,8 @@ func (q *Queries) CreateModelProvider(ctx context.Context, arg CreateModelProvid
 		arg.Type,
 		arg.Name,
 		arg.BaseUrl,
-		arg.ApiKeyEnc,
-		arg.ApiKeyLast4,
+		arg.SecretID,
+		arg.AllowedProjectIds,
 		arg.Models,
 		arg.CreatedBy,
 	)
@@ -54,6 +71,8 @@ func (q *Queries) CreateModelProvider(ctx context.Context, arg CreateModelProvid
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SecretID,
+		&i.AllowedProjectIds,
 	)
 	return i, err
 }
@@ -76,7 +95,7 @@ func (q *Queries) DeleteModelProvider(ctx context.Context, arg DeleteModelProvid
 }
 
 const getModelProvider = `-- name: GetModelProvider :one
-SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at FROM model_providers WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids FROM model_providers WHERE tenant_id = $1 AND id = $2
 `
 
 type GetModelProviderParams struct {
@@ -99,13 +118,54 @@ func (q *Queries) GetModelProvider(ctx context.Context, arg GetModelProviderPara
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SecretID,
+		&i.AllowedProjectIds,
 	)
 	return i, err
 }
 
+const listLegacyModelProviderKeys = `-- name: ListLegacyModelProviderKeys :many
+SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids FROM model_providers WHERE secret_id IS NULL AND api_key_enc IS NOT NULL
+`
+
+// 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
+func (q *Queries) ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvider, error) {
+	rows, err := q.db.Query(ctx, listLegacyModelProviderKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelProvider{}
+	for rows.Next() {
+		var i ModelProvider
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Type,
+			&i.Name,
+			&i.BaseUrl,
+			&i.ApiKeyEnc,
+			&i.ApiKeyLast4,
+			&i.Models,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SecretID,
+			&i.AllowedProjectIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listModelProviders = `-- name: ListModelProviders :many
 
-SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at FROM model_providers WHERE tenant_id = $1 ORDER BY type
+SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids FROM model_providers WHERE tenant_id = $1 ORDER BY type
 `
 
 // 模型供应商（M1a 任务 B6）。
@@ -130,6 +190,8 @@ func (q *Queries) ListModelProviders(ctx context.Context, tenantID string) ([]Mo
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SecretID,
+			&i.AllowedProjectIds,
 		); err != nil {
 			return nil, err
 		}
@@ -141,34 +203,109 @@ func (q *Queries) ListModelProviders(ctx context.Context, tenantID string) ([]Mo
 	return items, nil
 }
 
+const listModelProvidersWithKeys = `-- name: ListModelProvidersWithKeys :many
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, s.value_enc AS key_enc
+FROM model_providers p JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+WHERE p.tenant_id = $1
+ORDER BY p.type
+`
+
+type ListModelProvidersWithKeysRow struct {
+	ID                string
+	TenantID          string
+	Type              string
+	Name              string
+	BaseUrl           string
+	ApiKeyEnc         []byte
+	ApiKeyLast4       string
+	Models            []byte
+	CreatedBy         pgtype.Text
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	SecretID          pgtype.Text
+	AllowedProjectIds []string
+	KeyEnc            []byte
+}
+
+// 供应商与其引用的密钥（实例下发配置时解密使用）。
+func (q *Queries) ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error) {
+	rows, err := q.db.Query(ctx, listModelProvidersWithKeys, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelProvidersWithKeysRow{}
+	for rows.Next() {
+		var i ListModelProvidersWithKeysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Type,
+			&i.Name,
+			&i.BaseUrl,
+			&i.ApiKeyEnc,
+			&i.ApiKeyLast4,
+			&i.Models,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SecretID,
+			&i.AllowedProjectIds,
+			&i.KeyEnc,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setModelProviderSecret = `-- name: SetModelProviderSecret :exec
+UPDATE model_providers SET secret_id = $3, api_key_enc = NULL, updated_at = now() WHERE tenant_id = $1 AND id = $2
+`
+
+type SetModelProviderSecretParams struct {
+	TenantID string
+	ID       string
+	SecretID pgtype.Text
+}
+
+func (q *Queries) SetModelProviderSecret(ctx context.Context, arg SetModelProviderSecretParams) error {
+	_, err := q.db.Exec(ctx, setModelProviderSecret, arg.TenantID, arg.ID, arg.SecretID)
+	return err
+}
+
 const updateModelProvider = `-- name: UpdateModelProvider :one
 UPDATE model_providers
 SET name = coalesce($1, name),
     base_url = coalesce($2, base_url),
-    api_key_enc = coalesce($3, api_key_enc),
-    api_key_last4 = coalesce($4, api_key_last4),
+    secret_id = coalesce($3, secret_id),
+    allowed_project_ids = coalesce($4::text[], allowed_project_ids),
     models = coalesce($5, models),
     updated_at = now()
 WHERE tenant_id = $6 AND id = $7
-RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at
+RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids
 `
 
 type UpdateModelProviderParams struct {
-	Name        pgtype.Text
-	BaseUrl     pgtype.Text
-	ApiKeyEnc   []byte
-	ApiKeyLast4 pgtype.Text
-	Models      []byte
-	TenantID    string
-	ID          string
+	Name              pgtype.Text
+	BaseUrl           pgtype.Text
+	SecretID          pgtype.Text
+	AllowedProjectIds []string
+	Models            []byte
+	TenantID          string
+	ID                string
 }
 
 func (q *Queries) UpdateModelProvider(ctx context.Context, arg UpdateModelProviderParams) (ModelProvider, error) {
 	row := q.db.QueryRow(ctx, updateModelProvider,
 		arg.Name,
 		arg.BaseUrl,
-		arg.ApiKeyEnc,
-		arg.ApiKeyLast4,
+		arg.SecretID,
+		arg.AllowedProjectIds,
 		arg.Models,
 		arg.TenantID,
 		arg.ID,
@@ -186,6 +323,8 @@ func (q *Queries) UpdateModelProvider(ctx context.Context, arg UpdateModelProvid
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SecretID,
+		&i.AllowedProjectIds,
 	)
 	return i, err
 }

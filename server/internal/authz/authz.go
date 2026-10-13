@@ -75,6 +75,8 @@ const (
 	LifecyclePolicyManage TenantAction = "lifecycle_policy.manage"
 	// EgressManage 是维护租户级出站规则、内置预设与审批项目申请（需求文档 §8.6.7）。
 	EgressManage TenantAction = "egress.manage"
+	// SecretManage 维护租户级密钥（需求文档 §6.5）。
+	SecretManage TenantAction = "secret.manage"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -101,6 +103,7 @@ var tenantRules = map[TenantAction]map[string]bool{
 	AuditRead:             {TenantAdmin: true, Auditor: true},
 	LifecyclePolicyManage: {TenantAdmin: true},
 	EgressManage:          {TenantAdmin: true},
+	SecretManage:          {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。
@@ -132,6 +135,8 @@ const (
 	ProjectArchive        ProjectAction = "project.archive"
 	ProjectDelete         ProjectAction = "project.delete"
 	ProjectCreateInstance ProjectAction = "project.create_instance"
+	// ProjectManageSecrets 维护项目级密钥（需求文档 §6.5、§10.2.15）。
+	ProjectManageSecrets ProjectAction = "project.manage_secrets"
 )
 
 // 项目动作所需的项目角色；租户管理员不受此表限制（除 tenantAdminOnly 外都允许）。
@@ -142,6 +147,7 @@ var projectRules = map[ProjectAction]map[string]bool{
 	ProjectArchive:        {},
 	ProjectDelete:         {},
 	ProjectCreateInstance: {ProjectAdmin: true, ProjectMember: true},
+	ProjectManageSecrets:  {ProjectAdmin: true},
 }
 
 // CanProject 判定项目级动作。projectRole 为调用者在该项目中的角色，不是项目成员时为空。

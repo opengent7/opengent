@@ -238,9 +238,11 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 		CapAdd:         []string{"SETUID", "SETGID"},
 		SecurityOpt:    []string{"no-new-privileges"},
 		ReadonlyRootfs: p.opts.ReadOnlyRootfs,
-		Tmpfs: map[string]string{
+		Tmpfs: map[string]string{ //nolint:gosec // 挂载点路径，不是凭据
 			"/tmp": "rw,nosuid,nodev,size=1g", "/run": "rw,nosuid,nodev,size=64m",
 			"/var/lib/opengent-runtime": "rw,nosuid,nodev,noexec,size=16m",
+			// 实例绑定的密钥（G4，D-032）：只在内存中，归 agent（Runtime 镜像约定的 uid 10001）所有。
+			"/run/opengent/secrets": "rw,nosuid,nodev,noexec,size=4m,uid=10001,gid=10001,mode=0700",
 		},
 		Mounts: []mount.Mount{
 			{Type: mount.TypeVolume, Source: homeVolume(spec.InstanceID), Target: "/home/agent"},

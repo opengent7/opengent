@@ -277,6 +277,14 @@ type InstanceEvent struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type InstanceSecretBinding struct {
+	TenantID   string
+	InstanceID string
+	SecretID   string
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type LifecyclePolicy struct {
 	ID        string
 	TenantID  string
@@ -301,17 +309,19 @@ type Membership struct {
 }
 
 type ModelProvider struct {
-	ID          string
-	TenantID    string
-	Type        string
-	Name        string
-	BaseUrl     string
-	ApiKeyEnc   []byte
-	ApiKeyLast4 string
-	Models      []byte
-	CreatedBy   pgtype.Text
-	CreatedAt   pgtype.Timestamptz
-	UpdatedAt   pgtype.Timestamptz
+	ID                string
+	TenantID          string
+	Type              string
+	Name              string
+	BaseUrl           string
+	ApiKeyEnc         []byte
+	ApiKeyLast4       string
+	Models            []byte
+	CreatedBy         pgtype.Text
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	SecretID          pgtype.Text
+	AllowedProjectIds []string
 }
 
 type Notification struct {
@@ -478,6 +488,25 @@ type SchemaInfo struct {
 	Key       string
 	Value     string
 	UpdatedAt pgtype.Timestamptz
+}
+
+type Secret struct {
+	ID                string
+	TenantID          string
+	Scope             string
+	ProjectID         string
+	OwnerID           string
+	Name              string
+	Type              string
+	EnvName           string
+	FileName          string
+	Description       string
+	ValueEnc          []byte
+	Last4             string
+	AllowedProjectIds []string
+	CreatedBy         pgtype.Text
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type TargetNode struct {

@@ -438,6 +438,9 @@ func verify(c *client, s *e2eState, checkEgress bool) error {
 	}
 
 	if checkEgress {
+		if err := verifySecrets(c, member, s.Tenant, id); err != nil {
+			return err
+		}
 		if err := verifyEgress(c, member, s.Tenant, id); err != nil {
 			return err
 		}
@@ -462,6 +465,57 @@ func verify(c *client, s *e2eState, checkEgress bool) error {
 	}
 	step("M1a end-to-end flow passed")
 	return nil
+}
+
+// verifySecrets 检查成员级密钥的注入（M1b G4）：绑定并重启后，密钥出现在实例内归 agent 所有的 tmpfs 中（0400），
+// 不在持久卷上。需要本机的 docker 命令。
+func verifySecrets(c *client, member, tenant, instanceID string) error {
+	step("secrets: a bound member secret is written to the instance tmpfs")
+	value := "e2e-secret-" + randHex(8)
+	r := c.call(http.MethodPost, "/secrets", map[string]any{
+		"scope": "user", "name": "e2e-token", "type": "env", "env_name": "E2E_TOKEN", "value": value,
+	}, as(member, tenant))
+	if err := expect("create secret", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	if strings.Contains(string(r.raw), value) {
+		return errors.New("the secret value was returned by the API")
+	}
+	secretID := r.str("id")
+	if err := expect("bind secret", c.call(http.MethodPut, "/instances/"+instanceID+"/secret-bindings",
+		map[string]any{"secret_ids": []string{secretID}}, as(member, tenant)), http.StatusOK, ""); err != nil {
+		return err
+	}
+	if err := expect("restart", c.call(http.MethodPost, "/instances/"+instanceID+":restart", nil, as(member, tenant)), http.StatusAccepted, ""); err != nil {
+		return err
+	}
+	exec := func(user string, args ...string) (string, error) {
+		cmd := osexec.Command("docker", append([]string{"exec", "-u", user, "og-" + instanceID}, args...)...) //nolint:gosec // 测试工具，固定命令与实例 ID
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	if err := wait("secret file", 2*time.Minute, func() (bool, string) {
+		out, err := exec("10001", "cat", "/run/opengent/secrets/e2e-token")
+		if err != nil {
+			return false, truncate(out, 120)
+		}
+		return out == value, "content differs"
+	}); err != nil {
+		return err
+	}
+	if out, _ := exec("10001", "stat", "-c", "%a %u", "/run/opengent/secrets/e2e-token"); out != "400 10001" {
+		return fmt.Errorf("secret file mode/owner: %q", out)
+	}
+	if out, _ := exec("0", "sh", "-c", "grep ' /run/opengent/secrets ' /proc/mounts"); !strings.Contains(out, "tmpfs") {
+		return fmt.Errorf("the secrets directory must be a tmpfs: %q", out)
+	}
+	// 其他用户（Runtime Agent 的 og-runtime）读不到。
+	if _, err := exec("10002", "cat", "/run/opengent/secrets/e2e-token"); err == nil {
+		return errors.New("og-runtime must not read the agent's secrets")
+	}
+	step("  ok: the secret is in /run/opengent/secrets (tmpfs, 0400, agent only)")
+	// 撤销密钥，恢复实例原状。
+	return expect("delete secret", c.call(http.MethodDelete, "/secrets/"+secretID, nil, as(member, tenant)), http.StatusNoContent, "")
 }
 
 // verifyEgress 在实例容器中检查出站代理（需求文档 §8.6.7；M1b N2）：默认预设中的域名解析到代理地址（说明策略已下发），

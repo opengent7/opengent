@@ -100,3 +100,33 @@ func TestExpandRejectsUnknownAndDuplicateProviders(t *testing.T) {
 		t.Fatalf("empty config files: %+v", files)
 	}
 }
+
+func TestExpandSecrets(t *testing.T) {
+	env, files, err := Expand(ConfigRequest{
+		ModelProviders: []adapter.ModelProvider{{Type: "openai", APIKey: "sk-tenant", Models: []adapter.Model{{Slug: "m"}}}},
+		Secrets: []Secret{
+			{FileName: "my-openai", EnvName: "OPENAI_API_KEY", Value: "sk-member"},
+			{FileName: "id_ed25519", Value: "KEY"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 绑定的 env 密钥覆盖供应商的同名变量；file 密钥不进入环境变量，也不写入家目录。
+	if env["OPENAI_API_KEY"] != "sk-member" || env["OPENGENT_SECRETS_DIR"] != "/run/opengent/secrets" {
+		t.Fatalf("env: %v", env)
+	}
+	for k, v := range env {
+		if v == "KEY" {
+			t.Fatalf("file secret leaked into env %s", k)
+		}
+	}
+	for _, f := range files {
+		if strings.Contains(f.Content, "sk-member") || strings.Contains(f.Content, "KEY\n") {
+			t.Fatalf("secret written to a home file %s", f.Path)
+		}
+	}
+	if env2, _, _ := Expand(ConfigRequest{}); env2["OPENGENT_SECRETS_DIR"] != "" {
+		t.Fatal("no secrets, no secrets dir")
+	}
+}

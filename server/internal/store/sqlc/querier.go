@@ -13,6 +13,7 @@ import (
 type Querier interface {
 	// 多副本同时首次启动时，只有一个副本创建超级管理员。
 	AcquireBootstrapLock(ctx context.Context) error
+	AddInstanceSecretBinding(ctx context.Context, arg AddInstanceSecretBindingParams) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
@@ -27,6 +28,7 @@ type Querier interface {
 	CountProjectInstances(ctx context.Context, arg CountProjectInstancesParams) (int64, error)
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
+	CountProvidersUsingSecret(ctx context.Context, arg CountProvidersUsingSecretParams) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
 	CountTargetNodes(ctx context.Context, arg CountTargetNodesParams) (int64, error)
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
@@ -41,6 +43,7 @@ type Querier interface {
 	CreateInstanceClass(ctx context.Context, arg CreateInstanceClassParams) (InstanceClass, error)
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (TenantInvitation, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
+	// API Key 保存为租户级 api_key 密钥（secret_id），供应商不再自己保存密文（G4）。
 	CreateModelProvider(ctx context.Context, arg CreateModelProviderParams) (ModelProvider, error)
 	// 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
 	CreateNotification(ctx context.Context, arg CreateNotificationParams) error
@@ -49,6 +52,8 @@ type Querier interface {
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateRegistrationToken(ctx context.Context, arg CreateRegistrationTokenParams) (RegistrationToken, error)
 	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
+	// 三作用域密钥（M1b G4，需求文档 §6.5）。value_enc 只在下发实例配置时读取。
+	CreateSecret(ctx context.Context, arg CreateSecretParams) (Secret, error)
 	CreateTarget(ctx context.Context, arg CreateTargetParams) (ExecutionTarget, error)
 	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
@@ -59,9 +64,11 @@ type Querier interface {
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
 	DeleteExpiredOIDCLoginStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	DeleteInstanceClass(ctx context.Context, arg DeleteInstanceClassParams) (int64, error)
+	DeleteInstanceSecretBindings(ctx context.Context, arg DeleteInstanceSecretBindingsParams) error
 	DeleteLifecyclePolicy(ctx context.Context, arg DeleteLifecyclePolicyParams) (int64, error)
 	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
+	DeleteSecret(ctx context.Context, arg DeleteSecretParams) (int64, error)
 	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
 	DeleteTargetAssignments(ctx context.Context, arg DeleteTargetAssignmentsParams) error
 	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
@@ -116,6 +123,8 @@ type Querier interface {
 	GetRegistrationTokenByHash(ctx context.Context, tokenHash string) (RegistrationToken, error)
 	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
+	GetSecret(ctx context.Context, arg GetSecretParams) (Secret, error)
+	GetSecretForUpdate(ctx context.Context, arg GetSecretForUpdateParams) (Secret, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
 	// 普通成员读取单个机器时在数据库内完成可见性判断，避免先全量列举目标。
 	GetTargetForMember(ctx context.Context, arg GetTargetForMemberParams) (ExecutionTarget, error)
@@ -167,6 +176,7 @@ type Querier interface {
 	ListInstanceClassesForProject(ctx context.Context, arg ListInstanceClassesForProjectParams) ([]InstanceClass, error)
 	// 续传：租户内 seq 之后的事件（可见范围由调用方按项目与所有者过滤）。
 	ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error)
+	ListInstanceSecretBindings(ctx context.Context, arg ListInstanceSecretBindingsParams) ([]Secret, error)
 	// 实例的小时汇总（报表接口为 P1；目前供对账与测试使用）。
 	ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error)
 	// 实例列表，按 (created_at, id) 游标分页。owner_id 为空表示不按所有者过滤；admin_user_id 非空时
@@ -175,6 +185,8 @@ type Querier interface {
 	// 停用租户、归档项目、移出成员、停用账号时需要停止的实例（需求文档 §5.3.5、§6.8.2）：仍可能占用计算资源的实例。
 	// project_id / owner_id 为空表示不按该条件过滤。
 	ListInstancesToStop(ctx context.Context, arg ListInstancesToStopParams) ([]AgentInstance, error)
+	// 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
+	ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvider, error)
 	ListLifecyclePolicies(ctx context.Context, arg ListLifecyclePoliciesParams) ([]LifecyclePolicy, error)
 	// 某个实例（或项目 / 目标 / 规格组合）适用的各层策略；空字符串的参数不匹配任何行。
 	ListLifecyclePolicyLayers(ctx context.Context, arg ListLifecyclePolicyLayersParams) ([]LifecyclePolicy, error)
@@ -183,6 +195,8 @@ type Querier interface {
 	ListModelProviderBaseURLs(ctx context.Context, tenantID string) ([]string, error)
 	// 模型供应商（M1a 任务 B6）。
 	ListModelProviders(ctx context.Context, tenantID string) ([]ModelProvider, error)
+	// 供应商与其引用的密钥（实例下发配置时解密使用）。
+	ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error)
 	// 节点上需要出站策略的实例（占用或即将占用计算资源的状态），生成该节点的策略文件（平台作用域的系统任务）。
 	ListNodeEgressInstances(ctx context.Context, arg ListNodeEgressInstancesParams) ([]ListNodeEgressInstancesRow, error)
 	ListNodesForTargets(ctx context.Context, arg ListNodesForTargetsParams) ([]TargetNode, error)
@@ -214,6 +228,8 @@ type Querier interface {
 	// 项目可用的机器 = 本租户 visibility=tenant 的机器 + 通过 target_project_assignments 指定给这些项目的机器
 	// （需求文档 §6.8.7）。机器列表与调度器（M1a 任务 B5）都使用本查询。
 	ListTargetsForProjects(ctx context.Context, arg ListTargetsForProjectsParams) ([]ExecutionTarget, error)
+	// 租户内全部租户级与项目级密钥，以及调用者本人的成员级密钥（租户管理员视图；可见性过滤在 service 层）。
+	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
@@ -270,6 +286,7 @@ type Querier interface {
 	// 三级配额的管理（M1b 任务 G3）。
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)
+	SetModelProviderSecret(ctx context.Context, arg SetModelProviderSecretParams) error
 	SetNodeEgressPolicyHash(ctx context.Context, arg SetNodeEgressPolicyHashParams) error
 	SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingParams) (TargetNode, error)
 	// 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
@@ -296,6 +313,7 @@ type Querier interface {
 	UpdateProjectMemberRole(ctx context.Context, arg UpdateProjectMemberRoleParams) (int64, error)
 	UpdateProjectStatus(ctx context.Context, arg UpdateProjectStatusParams) (Project, error)
 	UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRuntimeVersionStatusParams) (RuntimeVersion, error)
+	UpdateSecret(ctx context.Context, arg UpdateSecretParams) (Secret, error)
 	UpdateTarget(ctx context.Context, arg UpdateTargetParams) (ExecutionTarget, error)
 	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)
 	UpdateTenantPlan(ctx context.Context, arg UpdateTenantPlanParams) (Tenant, error)

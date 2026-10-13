@@ -242,6 +242,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	nodes := service.NewNodeService(db, rec, clk, logger)
 	providers := service.NewModelProviderService(db, rec, box)
+	// G4 之前供应商自己保存的 API Key 迁移为租户级密钥（幂等；之后的版本删除旧列）。
+	if n, err := providers.MigrateLegacyKeys(ctx); err != nil {
+		return nil, err
+	} else if n > 0 {
+		logger.InfoContext(ctx, "migrated model provider keys to secrets", "count", n)
+	}
 	lc, err := buildLifecycle(cfg, db, ca, rec, providers.InstanceConfig, logger)
 	if err != nil {
 		return nil, err
@@ -263,6 +269,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}),
 
 		ModelProviders:    providers,
+		Secrets:           service.NewSecretService(db, rec, box),
 		InstanceClasses:   service.NewInstanceClassService(db, rec),
 		Quotas:            service.NewQuotaService(db, rec),
 		AuditLogs:         service.NewAuditLogService(db, rec),

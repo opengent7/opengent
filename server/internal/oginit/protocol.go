@@ -2,7 +2,8 @@
 //
 // og-init 在 tini 之后以 root 运行，只保留 CAP_SETUID / CAP_SETGID：以 og-runtime 身份启动 Runtime Agent，
 // 以 agent 身份启动 T3 Runtime，并通过本地套接字 init.sock 只向 Runtime Agent 开放固定的几个操作：
-//   - start_runtime：写入 agent 家目录下的配置文件并（重新）启动 T3 Runtime，密钥只经环境变量传给 T3；
+//   - start_runtime：写入 agent 家目录下的配置文件与 tmpfs 中的密钥文件（SecretsDir），并（重新）启动 T3 Runtime，
+//     密钥只经环境变量与 tmpfs 文件传给 T3，不写入持久卷；
 //   - issue_pairing：以 agent 身份执行 `t3 auth pairing create`，签发固定权限范围的一次性配对凭据（D-010）；
 //   - revoke_sessions：吊销全部 T3 会话；
 //   - issue_reader_session：以 agent 身份签发只有 orchestration:read 的 T3 会话，供 Runtime Agent 读取编排状态判定活跃度；
@@ -38,11 +39,42 @@ var MemberScopes = []string{
 	"terminal:operate", "source-control:write", "filesystem:read", "filesystem:write",
 }
 
+// SecretsDir 是实例内存放密钥文件的 tmpfs（归 agent 所有、0700、noexec，由执行目标挂载；需求文档 §6.5，D-032）。
+const SecretsDir = "/run/opengent/secrets" //nolint:gosec // 目录路径，不是凭据
+
 // Request 是 init.sock 上的一个请求（一行 JSON）。
 type Request struct {
 	Op    string            `json:"op"`
 	Env   map[string]string `json:"env,omitempty"`
 	Files []File            `json:"files,omitempty"`
+	// Secrets 是 start_runtime 时写入 SecretsDir 的全部密钥文件（整体替换，未列出的旧文件删除）。
+	Secrets []SecretFile `json:"secrets,omitempty"`
+}
+
+// SecretFile 是 SecretsDir 下的一个密钥文件（权限 0400）。
+type SecretFile struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
+}
+
+var secretFileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+
+// ValidateSecrets 校验密钥文件：文件名不含路径，数量与大小有上限。
+func ValidateSecrets(files []SecretFile) error {
+	if len(files) > 50 {
+		return errors.New("too many secrets")
+	}
+	seen := map[string]bool{}
+	for _, f := range files {
+		if !secretFileName.MatchString(f.Name) || seen[f.Name] {
+			return fmt.Errorf("invalid or duplicate secret file name %q", f.Name)
+		}
+		seen[f.Name] = true
+		if len(f.Content) > 64<<10 {
+			return fmt.Errorf("secret %q is too large", f.Name)
+		}
+	}
+	return nil
 }
 
 // File 描述对 agent 家目录文件的写入、JSON 合并或删除；Path 是相对家目录的路径。

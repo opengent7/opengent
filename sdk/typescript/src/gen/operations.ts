@@ -139,6 +139,15 @@ export const operations = {
     publish: { method: "post", path: "/runtimes/{runtime_version}:publish", operationId: "publishRuntime" },
     setDefault: { method: "post", path: "/runtimes/{runtime_version}:set-default", operationId: "setDefaultRuntime" },
   },
+  secrets: {
+    create: { method: "post", path: "/secrets", operationId: "createSecret" },
+    delete: { method: "delete", path: "/secrets/{secret}", operationId: "deleteSecret" },
+    get: { method: "get", path: "/secrets/{secret}", operationId: "getSecret" },
+    list: { method: "get", path: "/secrets", operationId: "listSecrets" },
+    listInstanceBindings: { method: "get", path: "/instances/{instance}/secret-bindings", operationId: "listInstanceSecretBindings" },
+    setInstanceBindings: { method: "put", path: "/instances/{instance}/secret-bindings", operationId: "setInstanceSecretBindings" },
+    update: { method: "patch", path: "/secrets/{secret}", operationId: "updateSecret" },
+  },
   system: {
     getHealth: { method: "get", path: "/healthz", operationId: "getHealth" },
   },

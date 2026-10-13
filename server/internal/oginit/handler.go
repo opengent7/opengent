@@ -21,6 +21,8 @@ type Runtime interface {
 // Agent 以 agent 身份执行操作。
 type Agent interface {
 	WriteFiles(ctx context.Context, files []File) error
+	// WriteSecrets 整体替换 SecretsDir 中的密钥文件。
+	WriteSecrets(ctx context.Context, files []SecretFile) error
 	IssuePairing(ctx context.Context, scopes []string) (*Pairing, error)
 	RevokeSessions(ctx context.Context) (int, error)
 	IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error)
@@ -90,13 +92,19 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateFiles(req.Files); err != nil {
 			return fail(err)
 		}
+		if err := ValidateSecrets(req.Secrets); err != nil {
+			return fail(err)
+		}
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
+			return fail(err)
+		}
+		if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
 			return fail(err)
 		}
 		if err := s.Runtime.Start(req.Env); err != nil {
 			return fail(err)
 		}
-		s.Logger.Info("runtime (re)started", "env_keys", len(req.Env), "files", len(req.Files))
+		s.Logger.Info("runtime (re)started", "env_keys", len(req.Env), "files", len(req.Files), "secrets", len(req.Secrets))
 		return Response{OK: true}
 	case OpIssuePairing:
 		p, err := s.Agent.IssuePairing(ctx, MemberScopes)

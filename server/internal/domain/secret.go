@@ -1,0 +1,137 @@
+package domain
+
+import (
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// 密钥作用域与类型（需求文档 §6.5；M1b G4，D-032）。
+const (
+	SecretScopeTenant  = "tenant"
+	SecretScopeProject = "project"
+	SecretScopeUser    = "user"
+
+	// SecretTypeEnv 注入为环境变量（同时写入密钥文件）。
+	SecretTypeEnv = "env"
+	// SecretTypeFile 只写入实例内 tmpfs 的密钥文件。
+	SecretTypeFile = "file"
+	// SecretTypeAPIKey 是模型供应商引用的租户级密钥，不能绑定到实例。
+	SecretTypeAPIKey = "api_key"
+
+	// MaxSecretValueBytes 是密钥值的上限。
+	MaxSecretValueBytes = 64 << 10
+)
+
+var (
+	secretNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+	envNamePattern    = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
+	// 平台与 T3 自身使用的环境变量，密钥不能覆盖（否则可以改变 Runtime 的行为或绕过平台设置）。
+	reservedEnvNames    = []string{"PATH", "HOME", "USER", "SHELL", "PWD", "LANG", "TERM", "LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS"}
+	reservedEnvPrefixes = []string{"OPENGENT_", "T3CODE_", "OG_"}
+)
+
+// ErrInvalidSecret 包装密钥字段的校验错误。
+var ErrInvalidSecret = errors.New("invalid secret")
+
+// SecretSpec 是密钥中与注入有关的字段。
+type SecretSpec struct {
+	Scope, Type, Name, EnvName, FileName string
+}
+
+// Normalize 校验并补全密钥：file_name 缺省为 name；api_key 只能是租户级，不需要注入字段。
+func (s SecretSpec) Normalize() (SecretSpec, error) {
+	switch s.Scope {
+	case SecretScopeTenant, SecretScopeProject, SecretScopeUser:
+	default:
+		return s, fieldErr("scope", "must be tenant, project or user")
+	}
+	if !secretNamePattern.MatchString(s.Name) {
+		return s, fieldErr("name", "must be 1-64 letters, digits, '.', '_' or '-' and start with a letter or digit")
+	}
+	switch s.Type {
+	case SecretTypeAPIKey:
+		if s.Scope != SecretScopeTenant {
+			return s, fieldErr("type", "api_key secrets must be tenant scoped")
+		}
+		s.EnvName, s.FileName = "", ""
+		return s, nil
+	case SecretTypeEnv:
+		if err := ValidEnvName(s.EnvName); err != nil {
+			return s, err
+		}
+	case SecretTypeFile:
+		s.EnvName = ""
+	default:
+		return s, fieldErr("type", "must be env, file or api_key")
+	}
+	if s.FileName == "" {
+		s.FileName = s.Name
+	}
+	if !secretNamePattern.MatchString(s.FileName) {
+		return s, fieldErr("file_name", "must be 1-64 letters, digits, '.', '_' or '-' and start with a letter or digit")
+	}
+	return s, nil
+}
+
+// ValidEnvName 校验密钥注入的环境变量名。
+func ValidEnvName(name string) error {
+	if !envNamePattern.MatchString(name) {
+		return fieldErr("env_name", "must be an upper-case environment variable name such as GH_TOKEN")
+	}
+	if slices.Contains(reservedEnvNames, name) {
+		return fieldErr("env_name", "is reserved")
+	}
+	for _, p := range reservedEnvPrefixes {
+		if strings.HasPrefix(name, p) {
+			return fieldErr("env_name", "uses a reserved prefix")
+		}
+	}
+	return nil
+}
+
+func fieldErr(field, msg string) error {
+	return &SecretFieldError{Field: field, Msg: msg}
+}
+
+// SecretFieldError 是某个字段的校验错误。
+type SecretFieldError struct{ Field, Msg string }
+
+func (e *SecretFieldError) Error() string { return e.Field + " " + e.Msg }
+
+// Unwrap 使 errors.Is(err, ErrInvalidSecret) 成立。
+func (e *SecretFieldError) Unwrap() error { return ErrInvalidSecret }
+
+// SecretUse 描述密钥与一个实例的关系。
+type SecretUse struct {
+	Scope, Type          string
+	ProjectID, OwnerID   string
+	AllowedProjectIDs    []string
+	InstanceProject      string
+	InstanceOwner        string
+	OwnerIsProjectMember bool
+}
+
+// SecretUsable 判定密钥能否注入实例（需求文档 §6.5"项目级与成员级密钥只注入有权的实例"）：
+// 租户级密钥对实例所在项目开放；项目级密钥属于实例所在项目；成员级密钥属于实例所有者。
+// 所有者必须仍是项目成员；api_key 类型只经模型供应商使用，不能直接绑定。
+func SecretUsable(u SecretUse) bool {
+	if u.Type == SecretTypeAPIKey || !u.OwnerIsProjectMember {
+		return false
+	}
+	switch u.Scope {
+	case SecretScopeTenant:
+		return len(u.AllowedProjectIDs) == 0 || slices.Contains(u.AllowedProjectIDs, u.InstanceProject)
+	case SecretScopeProject:
+		return u.ProjectID == u.InstanceProject
+	case SecretScopeUser:
+		return u.OwnerID == u.InstanceOwner
+	}
+	return false
+}
+
+// ProjectAllowed 判定按项目限定的资源（租户级密钥、模型供应商）对某个项目是否可用：空列表表示全部项目。
+func ProjectAllowed(allowed []string, projectID string) bool {
+	return len(allowed) == 0 || slices.Contains(allowed, projectID)
+}
