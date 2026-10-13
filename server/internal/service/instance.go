@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -69,9 +70,23 @@ type InstancePage struct {
 	NextPageToken string
 }
 
-// List 返回实例。scope 为 mine 时只有自己的实例；为 tenant 时是调用者可管理的实例（租户管理员为全部，
-// 项目管理员为所管理项目中的实例与自己的实例）。projectID 非空时只看该项目，调用者须能看到该项目。
-func (s *InstanceService) List(ctx context.Context, scope, projectID string, pageSize int, pageToken string) (*InstancePage, error) {
+// InstanceFilter 是实例列表的筛选条件；零值表示不筛选。
+type InstanceFilter struct {
+	// Scope 为 mine（默认）或 tenant。
+	Scope     string
+	ProjectID string
+	States    []string
+	// OwnerID 只在 Scope 为 tenant 时有效。
+	OwnerID  string
+	TargetID string
+	// Query 按名称做不区分大小写的包含匹配。
+	Query string
+}
+
+// List 返回实例。Scope 为 mine 时只有自己的实例；为 tenant 时是调用者可管理的实例（租户管理员为全部，
+// 项目管理员为所管理项目中的实例与自己的实例），再按筛选条件过滤。ProjectID 非空时调用者须能看到该项目。
+func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize int, pageToken string) (*InstancePage, error) {
+	scope, projectID := f.Scope, f.ProjectID
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -105,6 +120,19 @@ func (s *InstanceService) List(ctx context.Context, scope, projectID string, pag
 	if projectID != "" {
 		arg.ProjectID = text(projectID)
 	}
+	if scope == "tenant" && f.OwnerID != "" {
+		arg.OwnerID = text(f.OwnerID)
+	}
+	for _, st := range f.States {
+		if !slices.Contains(domain.AllInstanceStates, domain.InstanceState(st)) {
+			return nil, invalidArgument("state", fmt.Errorf("unknown state %q", st))
+		}
+	}
+	if len(f.States) > 0 {
+		arg.States = f.States
+	}
+	arg.TargetID = optText(f.TargetID)
+	arg.Q = optText(likeEscape(f.Query))
 	var rows []sqlc.AgentInstance
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		if projectID != "" {

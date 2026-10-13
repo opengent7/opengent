@@ -210,7 +210,7 @@ type Querier interface {
 	ListInstanceSecretBindings(ctx context.Context, arg ListInstanceSecretBindingsParams) ([]Secret, error)
 	// 实例的小时汇总（报表接口为 P1；目前供对账与测试使用）。
 	ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error)
-	// 实例列表，按 (created_at, id) 游标分页。owner_id 为空表示不按所有者过滤；admin_user_id 非空时
+	// 实例列表，按 (created_at, id) 游标分页。owner_id、states、target_id、q 为空表示不按该条件过滤；admin_user_id 非空时
 	// 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
 	ListInstancesPage(ctx context.Context, arg ListInstancesPageParams) ([]AgentInstance, error)
 	// 停用租户、归档项目、移出成员、停用账号时需要停止的实例（需求文档 §5.3.5、§6.8.2）：仍可能占用计算资源的实例。

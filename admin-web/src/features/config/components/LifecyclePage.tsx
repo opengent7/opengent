@@ -1,0 +1,455 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { PlusIcon, TimerResetIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { DataTable } from "~/components/DataTable";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { PageHeader } from "~/components/PageHeader";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "~/components/ui/table";
+import {
+  configKeys,
+  effectivePolicyQuery,
+  instanceClassesQuery,
+  lifecyclePoliciesQuery,
+} from "~/features/config/api";
+import { LifecycleForm } from "~/features/config/components/LifecycleForm";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { LIFECYCLE_FIELDS, type LifecycleSettings } from "~/features/config/lifecycle";
+import { targetsQuery } from "~/features/machines/api";
+import { useCurrentAccess } from "~/features/shell/context";
+import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { formatDateTime } from "~/lib/format";
+
+type Policy = components["schemas"]["LifecyclePolicy"];
+type Level = "project" | "target" | "instance_class";
+const LEVELS: Level[] = ["project", "target", "instance_class"];
+
+/** 生命周期策略（需求文档 §10.2.7、§5.3.6）：租户层、项目 / 机器 / 规格层覆盖、生效策略预览。 */
+export function LifecyclePage({ tenant }: { tenant: string }) {
+  const { t } = useTranslation(["config", "nav"]);
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("nav:items.lifecycle")} description={t("nav:descriptions.lifecycle")} />
+      <TenantPolicyCard tenant={tenant} />
+      <OverridesCard tenant={tenant} />
+      <EffectiveCard tenant={tenant} />
+    </div>
+  );
+}
+
+function useScopeNames(tenant: string) {
+  const projects = useQuery(tenantProjectsQuery(tenant));
+  const targets = useQuery(targetsQuery(tenant));
+  const classes = useQuery(instanceClassesQuery(tenant));
+  return {
+    projects: (projects.data ?? []).map((p) => ({ value: p.id, label: p.name })),
+    targets: (targets.data?.items ?? []).map((x) => ({ value: x.id, label: x.name })),
+    classes: (classes.data?.items ?? []).map((c) => ({ value: c.id, label: c.name, key: c.key })),
+  };
+}
+
+function TenantPolicyCard({ tenant }: { tenant: string }) {
+  const { t } = useTranslation(["config", "common"]);
+  const access = useCurrentAccess()!;
+  const query = useQuery(lifecyclePoliciesQuery(tenant));
+  const saved = query.data?.items.find((p) => p.level === "tenant");
+  const [draft, setDraft] = useState<{ settings: LifecycleSettings; valid: boolean } | null>(null);
+  const save = useApiMutation({
+    mutationFn: (s: LifecycleSettings) =>
+      api.lifecyclePolicies.set({ path: { level: "tenant", scope_id: access.tenant.id }, body: s }),
+    invalidate: [configKeys.lifecycle(tenant)],
+    success: t("config:lifecycle.saved"),
+    onSuccess: () => setDraft(null),
+  });
+  const value = draft?.settings ?? saved?.settings ?? {};
+  // 未在租户层设置的字段显示平台默认值：取任一项目的生效策略中来源为 platform 的值。
+  const firstProject = useQuery(tenantProjectsQuery(tenant)).data?.[0]?.id;
+  const effective = useQuery({
+    ...effectivePolicyQuery(tenant, { project_id: firstProject ?? "" }),
+    enabled: Boolean(firstProject),
+  });
+  const platform = effective.data
+    ? Object.fromEntries(
+        Object.entries(effective.data.values).filter(
+          ([k]) => effective.data.sources[k] === "platform",
+        ),
+      )
+    : undefined;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("config:lifecycle.tenantTitle")}</CardTitle>
+        <CardDescription>{t("config:lifecycle.tenantDescription")}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {query.isPending ? (
+          <Skeleton className="h-40" />
+        ) : query.isError ? (
+          <ErrorAlert error={query.error} />
+        ) : (
+          <LifecycleForm
+            key={saved?.updated_at ?? "none"}
+            idPrefix="lc-tenant"
+            value={value}
+            inherited={platform}
+            onChange={(settings, valid) => setDraft({ settings, valid })}
+          />
+        )}
+      </CardContent>
+      <CardFooter className="justify-between gap-2 pt-4">
+        <span className="text-xs text-muted-foreground">
+          {saved?.updated_at
+            ? t("config:lifecycle.updatedAt", { when: formatDateTime(saved.updated_at) })
+            : null}
+        </span>
+        <Button
+          disabled={!draft || !draft.valid || save.isPending}
+          onClick={() => draft && save.mutate(draft.settings)}
+        >
+          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("common:actions.save")}
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+function OverridesCard({ tenant }: { tenant: string }) {
+  const { t } = useTranslation(["config", "common"]);
+  const query = useQuery(lifecyclePoliciesQuery(tenant));
+  const names = useScopeNames(tenant);
+  const [editing, setEditing] = useState<Policy | "new" | null>(null);
+  const [deleting, setDeleting] = useState<Policy | null>(null);
+  const remove = useApiMutation({
+    mutationFn: (p: Policy) =>
+      api.lifecyclePolicies.delete({ path: { level: p.level, scope_id: p.scope_id } }),
+    invalidate: [configKeys.lifecycle(tenant)],
+    success: t("config:lifecycle.removed"),
+  });
+  const scopeName = (p: Policy) => {
+    const list =
+      p.level === "project" ? names.projects : p.level === "target" ? names.targets : names.classes;
+    return list.find((x) => x.value === p.scope_id)?.label ?? p.scope_id;
+  };
+  const rows = query.data?.items.filter((p) => LEVELS.includes(p.level as Level));
+  const columns: ColumnDef<Policy>[] = [
+    {
+      id: "level",
+      header: t("config:lifecycle.level"),
+      cell: ({ row }) => (
+        <Badge variant="secondary">{t(`config:lifecycle.levels.${row.original.level}`)}</Badge>
+      ),
+    },
+    {
+      id: "scope",
+      header: t("config:lifecycle.scope"),
+      cell: ({ row }) => <span className="font-medium">{scopeName(row.original)}</span>,
+    },
+    {
+      id: "fields",
+      header: t("config:lifecycle.overrides"),
+      cell: ({ row }) => (
+        <div className="flex flex-wrap gap-1">
+          {Object.keys(row.original.settings).map((k) => (
+            <Badge key={k} variant="outline">
+              {t(`config:lifecycle.fields.${k}` as never)}
+            </Badge>
+          ))}
+        </div>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-32 text-right" },
+      cell: ({ row }) => (
+        <div className="flex justify-end gap-1">
+          <Button variant="ghost" size="sm" onClick={() => setEditing(row.original)}>
+            {t("common:actions.edit")}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setDeleting(row.original)}>
+            {t("common:actions.delete")}
+          </Button>
+        </div>
+      ),
+    },
+  ];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("config:lifecycle.overridesTitle")}</CardTitle>
+        <CardDescription>{t("config:lifecycle.overridesDescription")}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <DataTable
+          columns={columns}
+          data={rows}
+          isPending={query.isPending}
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          getRowId={(p) => `${p.level}/${p.scope_id}`}
+          toolbar={
+            <Button size="sm" onClick={() => setEditing("new")}>
+              <PlusIcon data-icon="inline-start" />
+              {t("config:lifecycle.addOverride")}
+            </Button>
+          }
+          empty={{ icon: TimerResetIcon, title: t("config:lifecycle.noOverrides") }}
+        />
+      </CardContent>
+      {editing ? (
+        <OverrideDialog
+          tenant={tenant}
+          initial={editing === "new" ? null : editing}
+          names={names}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={t("config:lifecycle.removeTitle")}
+        description={t("config:lifecycle.removeDescription", {
+          scope: deleting ? scopeName(deleting) : "",
+        })}
+        confirmLabel={t("common:actions.delete")}
+        destructive
+        onConfirm={async () => {
+          if (deleting) await remove.mutateAsync(deleting);
+        }}
+      />
+    </Card>
+  );
+}
+
+type Names = ReturnType<typeof useScopeNames>;
+
+function OverrideDialog({
+  tenant,
+  initial,
+  names,
+  onClose,
+}: {
+  tenant: string;
+  initial: Policy | null;
+  names: Names;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(["config", "common"]);
+  const [level, setLevel] = useState<Level>((initial?.level as Level) ?? "project");
+  const [scope, setScope] = useState<string | undefined>(initial?.scope_id);
+  const [draft, setDraft] = useState<{ settings: LifecycleSettings; valid: boolean }>({
+    settings: initial?.settings ?? {},
+    valid: true,
+  });
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.lifecyclePolicies.set({ path: { level, scope_id: scope! }, body: draft.settings }),
+    invalidate: [configKeys.lifecycle(tenant)],
+    success: t("config:lifecycle.saved"),
+    onSuccess: onClose,
+  });
+  const options =
+    level === "project" ? names.projects : level === "target" ? names.targets : names.classes;
+  const empty = Object.keys(draft.settings).length === 0;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            {initial ? t("config:lifecycle.editOverride") : t("config:lifecycle.addOverride")}
+          </DialogTitle>
+          <DialogDescription>{t("config:lifecycle.overrideHelp")}</DialogDescription>
+        </DialogHeader>
+        <div className="max-h-[60vh] overflow-y-auto">
+          <FieldGroup>
+            <div className="grid grid-cols-2 gap-3">
+              <Field>
+                <FieldLabel>{t("config:lifecycle.level")}</FieldLabel>
+                <OptionSelect
+                  label={t("config:lifecycle.level")}
+                  disabled={Boolean(initial)}
+                  value={level}
+                  options={LEVELS.map((l) => ({
+                    value: l,
+                    label: t(`config:lifecycle.levels.${l}`),
+                  }))}
+                  onChange={(v) => {
+                    setLevel(v as Level);
+                    setScope(undefined);
+                  }}
+                />
+              </Field>
+              <Field>
+                <FieldLabel>{t("config:lifecycle.scope")}</FieldLabel>
+                <OptionSelect
+                  label={t("config:lifecycle.scope")}
+                  disabled={Boolean(initial)}
+                  value={scope}
+                  placeholder={t("config:lifecycle.pickScope")}
+                  options={options}
+                  onChange={setScope}
+                />
+              </Field>
+            </div>
+            <LifecycleForm
+              idPrefix="lc-override"
+              value={draft.settings}
+              onChange={(settings, valid) => setDraft({ settings, valid })}
+            />
+          </FieldGroup>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            disabled={!scope || !draft.valid || empty || save.isPending}
+            onClick={() => save.mutate()}
+          >
+            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("common:actions.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EffectiveCard({ tenant }: { tenant: string }) {
+  const { t } = useTranslation(["config", "common"]);
+  const names = useScopeNames(tenant);
+  const [project, setProject] = useState<string | undefined>();
+  const [target, setTarget] = useState<string | undefined>();
+  const [cls, setCls] = useState<string | undefined>();
+  const chosen = project ?? names.projects[0]?.value;
+  const query = useQuery({
+    ...effectivePolicyQuery(tenant, {
+      project_id: chosen ?? "",
+      target_id: target,
+      instance_class: cls,
+    }),
+    enabled: Boolean(chosen),
+  });
+  const none = { value: "", label: t("config:lifecycle.any") };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("config:lifecycle.effectiveTitle")}</CardTitle>
+        <CardDescription>{t("config:lifecycle.effectiveDescription")}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field>
+            <FieldLabel>{t("config:lifecycle.levels.project")}</FieldLabel>
+            <OptionSelect
+              label={t("config:lifecycle.levels.project")}
+              value={chosen}
+              options={names.projects}
+              onChange={setProject}
+            />
+          </Field>
+          <Field>
+            <FieldLabel>{t("config:lifecycle.levels.target")}</FieldLabel>
+            <OptionSelect
+              label={t("config:lifecycle.levels.target")}
+              value={target ?? ""}
+              options={[none, ...names.targets]}
+              onChange={(v) => setTarget(v || undefined)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel>{t("config:lifecycle.levels.instance_class")}</FieldLabel>
+            <OptionSelect
+              label={t("config:lifecycle.levels.instance_class")}
+              value={cls ?? ""}
+              options={[none, ...names.classes.map((c) => ({ value: c.key, label: c.label }))]}
+              onChange={(v) => setCls(v || undefined)}
+            />
+          </Field>
+        </div>
+        {!chosen ? (
+          <p className="text-xs text-muted-foreground">{t("config:lifecycle.noProjects")}</p>
+        ) : query.isPending ? (
+          <Skeleton className="h-40" />
+        ) : query.isError ? (
+          <ErrorAlert error={query.error} />
+        ) : (
+          <div className="overflow-hidden rounded-lg border">
+            <Table aria-label={t("config:lifecycle.effectiveTitle")}>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("config:lifecycle.field")}</TableHead>
+                  <TableHead>{t("config:lifecycle.value")}</TableHead>
+                  <TableHead>{t("config:lifecycle.source")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {LIFECYCLE_FIELDS.map((f) => {
+                  const v = query.data.values[f.key];
+                  return (
+                    <TableRow key={f.key}>
+                      <TableCell>{t(`config:lifecycle.fields.${f.key}`)}</TableCell>
+                      <TableCell className="tabular-nums">
+                        {typeof v === "boolean"
+                          ? v
+                            ? t("config:lifecycle.yes")
+                            : t("config:lifecycle.no")
+                          : Array.isArray(v)
+                            ? v.join(", ")
+                            : f.key === "idle_timeout_minutes" && v === 0
+                              ? t("config:lifecycle.never")
+                              : String(v)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">
+                          {t(
+                            `config:lifecycle.levels.${query.data.sources[f.key] ?? "platform"}` as never,
+                          )}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

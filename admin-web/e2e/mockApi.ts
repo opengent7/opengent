@@ -48,7 +48,120 @@ type ProjectMemberRow = {
   added_at: string;
 };
 
+type TargetRow = {
+  id: string;
+  name: string;
+  type: "docker";
+  visibility: "tenant" | "projects";
+  project_ids: string[];
+  min_sandbox_level: "standard";
+  labels: Record<string, string>;
+  status: "pending" | "ready" | "not_ready";
+  nodes_total: number;
+  nodes_ready: number;
+  created_at: string;
+};
+type NodeRow = {
+  id: string;
+  hostname: string;
+  status: "pending" | "ready" | "not_ready";
+  agent_version: string;
+  os: string;
+  arch: string;
+  kernel: string;
+  form_factor: string;
+  kvm: boolean;
+  sandbox_runtimes: string[];
+  cgroup_version: string;
+  capacity: { cpu_millis: number; memory_bytes: number; disk_bytes: number };
+  used: { cpu_millis: number; memory_bytes: number; disk_bytes: number };
+  running_instances: number;
+  cordoned: boolean;
+  draining: boolean;
+  last_heartbeat_at?: string;
+  created_at: string;
+};
+type InstanceRow = {
+  id: string;
+  project_id: string;
+  owner_id: string;
+  name: string;
+  state: string;
+  desired_state: "running" | "stopped";
+  instance_class: string;
+  resources: { cpu_millis: number; memory_bytes: number; disk_bytes: number };
+  target_id?: string;
+  node_id?: string;
+  runtime_version_id: string;
+  status_reason: string;
+  status_message: string;
+  delete_after?: string;
+  pinned: boolean;
+  last_active_at?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+const GiB = 1024 ** 3;
+export function makeNode(id: string, over: Partial<NodeRow> = {}): NodeRow {
+  return {
+    id,
+    hostname: `host-${id}`,
+    status: "ready",
+    agent_version: "0.3.0",
+    os: "linux",
+    arch: "amd64",
+    kernel: "6.8.0",
+    form_factor: "kvm-vm",
+    kvm: true,
+    sandbox_runtimes: ["runc"],
+    cgroup_version: "2",
+    capacity: { cpu_millis: 8000, memory_bytes: 16 * GiB, disk_bytes: 200 * GiB },
+    used: { cpu_millis: 2000, memory_bytes: 4 * GiB, disk_bytes: 20 * GiB },
+    running_instances: 1,
+    cordoned: false,
+    draining: false,
+    last_heartbeat_at: new Date().toISOString(),
+    created_at: "2026-10-10T08:00:00Z",
+    ...over,
+  };
+}
+
+/** 各操作完成后的状态（模拟控制器）。 */
+const ACTION_RESULT: Record<string, string> = {
+  start: "running",
+  stop: "stopped",
+  hibernate: "hibernated",
+  wake: "running",
+  restart: "running",
+  retry: "running",
+  undelete: "stopped",
+};
+
 export type MockState = {
+  classes: Record<string, unknown>[];
+  lifecycle: {
+    level: string;
+    scope_id: string;
+    settings: Record<string, unknown>;
+    bounded: boolean;
+    updated_at: string;
+  }[];
+  memberDefaults: Record<string, number>;
+  projectQuotas: Record<string, Record<string, number>>;
+  memberQuotas: Record<string, Record<string, number>>;
+  providers: Record<string, unknown>[];
+  secrets: Record<string, unknown>[];
+  rules: Record<string, unknown>[];
+  presets: { key: string; enabled: boolean; domains: string[] }[];
+  requests: Record<string, unknown>[];
+  /** 写操作的请求体（按 "METHOD path" 记录），供用例断言。 */
+  writes: { key: string; body: unknown }[];
+  targets: TargetRow[];
+  nodes: Record<string, NodeRow[]>;
+  instances: InstanceRow[];
+  /** 生成注册令牌后，节点在第几次查询节点列表时出现（模拟主机执行安装命令）。 */
+  registerAfterPolls: number;
   projects: ProjectRow[];
   members: TenantMemberRow[];
   projectMembers: Record<string, ProjectMemberRow[]>;
@@ -84,6 +197,21 @@ function error(route: Route, status: number, code: string) {
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
   const state: MockState = {
+    classes: [],
+    lifecycle: [],
+    memberDefaults: {},
+    projectQuotas: {},
+    memberQuotas: {},
+    providers: [],
+    secrets: [],
+    rules: [],
+    presets: [],
+    requests: [],
+    writes: [],
+    targets: [],
+    nodes: {},
+    instances: [],
+    registerAfterPolls: 2,
     projects: [],
     members: [],
     projectMembers: {},
@@ -133,6 +261,106 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       created_at: now,
     },
   ];
+  state.targets = [
+    {
+      id: "tgt_main",
+      name: "main",
+      type: "docker",
+      visibility: "tenant",
+      project_ids: [],
+      min_sandbox_level: "standard",
+      labels: { env: "prod" },
+      status: "ready",
+      nodes_total: 1,
+      nodes_ready: 1,
+      created_at: now,
+    },
+  ];
+  state.nodes = { tgt_main: [makeNode("nod_1", { hostname: "worker-1" })] };
+  const instance = (id: string, over: Partial<InstanceRow>): InstanceRow => ({
+    id,
+    project_id: "prj_web",
+    owner_id: "usr_2",
+    name: id.replace("ins_", ""),
+    state: "running",
+    desired_state: "running",
+    instance_class: "standard-2c4g",
+    resources: { cpu_millis: 2000, memory_bytes: 4 * GiB, disk_bytes: 20 * GiB },
+    target_id: "tgt_main",
+    node_id: "nod_1",
+    runtime_version_id: "rtv_1",
+    status_reason: "",
+    status_message: "",
+    pinned: false,
+    last_active_at: new Date(Date.now() - 10 * 60_000).toISOString(),
+    created_at: now,
+    updated_at: now,
+    ...over,
+  });
+  state.instances = [
+    instance("ins_bob-dev", {}),
+    instance("ins_bob-old", { state: "stopped", desired_state: "stopped" }),
+    instance("ins_carol-api", { project_id: "prj_api", owner_id: "usr_3", state: "hibernated" }),
+  ];
+  state.classes = [
+    {
+      id: "icl_std",
+      key: "standard-2c4g",
+      name: "Standard",
+      cpu_millis: 2000,
+      memory_bytes: 4 * GiB,
+      disk_bytes: 20 * GiB,
+      sandbox_level: "standard",
+      allowed_target_types: ["docker"],
+      allowed_project_ids: [],
+      default: true,
+    },
+  ];
+  state.presets = [
+    { key: "package_managers", enabled: true, domains: ["registry.npmjs.org", "pypi.org"] },
+    { key: "git_hosting", enabled: true, domains: ["github.com"] },
+  ];
+  state.requests = [
+    {
+      id: "egr_1",
+      project_id: "prj_web",
+      requested_by: "usr_2",
+      domain: "*.internal.example.com",
+      cidr: "",
+      ports: [443],
+      reason: "需要访问内部制品库",
+      status: "pending",
+      private: false,
+      decision_reason: "",
+      created_at: now,
+    },
+    {
+      id: "egr_2",
+      project_id: "prj_api",
+      requested_by: "usr_3",
+      domain: "api.example.org",
+      cidr: "",
+      ports: [],
+      reason: "调用第三方 API",
+      status: "pending",
+      private: false,
+      decision_reason: "",
+      created_at: now,
+    },
+  ];
+  const usage = {
+    instances: 2,
+    running_instances: 1,
+    cpu_millis: 2000,
+    memory_bytes: 4 * GiB,
+    disk_bytes: 40 * GiB,
+  };
+  const operations = new Map<
+    string,
+    { id: string; instance_id: string; type: string; polls: number }
+  >();
+  let nodePolls = 0;
+  let tokenIssued = false;
   state.projectMembers = {
     prj_web: [
       {
@@ -276,6 +504,386 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (enter) {
       state.enterViewCalls.push(enter[1]!);
       return route.fulfill({ status: 204 });
+    }
+    // 配置。
+    const body = () => {
+      const b = req.postDataJSON() as Record<string, unknown>;
+      state.writes.push({ key, body: b });
+      return b;
+    };
+    if (key === "GET /instance-classes") return json(route, 200, { items: state.classes });
+    if (key === "POST /instance-classes") {
+      const b = body();
+      if (
+        b.sandbox_level !== "standard" &&
+        (b.allowed_target_types as string[]).includes("docker")
+      ) {
+        return error(route, 400, "INVALID_ARGUMENT");
+      }
+      const c = { id: `icl_${b.key}`, ...b };
+      if (b.default) for (const x of state.classes) x.default = false;
+      state.classes.push(c);
+      return json(route, 201, c);
+    }
+    const cls = /^(PUT|DELETE) \/instance-classes\/([^/:]+)$/.exec(key);
+    if (cls) {
+      const c = state.classes.find((x) => x.key === cls[2]);
+      if (!c) return error(route, 404, "NOT_FOUND");
+      if (cls[1] === "DELETE") {
+        state.classes = state.classes.filter((x) => x !== c);
+        return route.fulfill({ status: 204 });
+      }
+      const b = body();
+      if (b.default) for (const x of state.classes) x.default = false;
+      Object.assign(c, b, { key: c.key });
+      return json(route, 200, c);
+    }
+    if (key === "GET /lifecycle-policies") return json(route, 200, { items: state.lifecycle });
+    const lc = /^(PUT|DELETE) \/lifecycle-policies\/([^/]+)\/([^/]+)$/.exec(key);
+    if (lc) {
+      state.lifecycle = state.lifecycle.filter((x) => !(x.level === lc[2] && x.scope_id === lc[3]));
+      if (lc[1] === "DELETE") return route.fulfill({ status: 204 });
+      const p = {
+        level: lc[2]!,
+        scope_id: lc[3]!,
+        settings: body(),
+        bounded: false,
+        updated_at: new Date().toISOString(),
+      };
+      state.lifecycle.push(p);
+      return json(route, 200, p);
+    }
+    if (key === "GET /lifecycle-policies:effective") {
+      const values: Record<string, unknown> = {
+        idle_timeout_minutes: 120,
+        member_adjustable: true,
+        keep_awake_max_hours: 49,
+        pending_approval_hold_minutes: 0,
+        hibernate_grace_seconds: 60,
+        member_pin_allowed: false,
+        deletion_grace_hours: 24,
+        reclaim_after_days: 30,
+        reclaim_notice_days: [7, 1],
+        snapshot_on_reclaim: true,
+        archive_retention_days: 30,
+      };
+      const sources: Record<string, string> = Object.fromEntries(
+        Object.keys(values).map((k) => [k, "platform"]),
+      );
+      const project = url.searchParams.get("project_id");
+      for (const layer of ["tenant", "project"]) {
+        const p = state.lifecycle.find(
+          (x) => x.level === layer && (layer === "tenant" || x.scope_id === project),
+        );
+        for (const [k, v] of Object.entries(p?.settings ?? {})) {
+          values[k] = v;
+          sources[k] = layer;
+        }
+      }
+      return json(route, 200, {
+        values,
+        sources,
+        member_idle_timeout: { adjustable: true, min_minutes: 10, max_minutes: 0 },
+      });
+    }
+    if (key === "GET /quotas") {
+      return json(route, 200, {
+        tenant: {
+          limits: {
+            instances: 50,
+            running_instances: 20,
+            cpu_cores: 64,
+            memory_gib: 128,
+            storage_gib: 1000,
+          },
+          usage,
+        },
+        member_defaults: { instances: 3, running_instances: 2, ...state.memberDefaults },
+        admin_member_defaults: state.memberDefaults,
+      });
+    }
+    if (key === "PUT /quotas/member-defaults") {
+      state.memberDefaults = body() as Record<string, number>;
+      return json(route, 200, {});
+    }
+    const pq = /^(GET|PUT) \/projects\/([^/:]+)\/quota$/.exec(key);
+    if (pq) {
+      if (pq[1] === "PUT") state.projectQuotas[pq[2]!] = body() as Record<string, number>;
+      return json(route, 200, { limits: state.projectQuotas[pq[2]!] ?? {}, usage });
+    }
+    const mq = /^(GET|PUT) \/tenants\/acme\/members\/([^/:]+)\/quota$/.exec(key);
+    if (mq) {
+      if (mq[1] === "PUT") state.memberQuotas[mq[2]!] = body() as Record<string, number>;
+      const override = state.memberQuotas[mq[2]!] ?? {};
+      return json(route, 200, {
+        override,
+        effective: { instances: 3, running_instances: 2, ...override },
+        usage,
+      });
+    }
+    if (key === "GET /model-providers") return json(route, 200, { items: state.providers });
+    if (key === "POST /model-providers") {
+      const b = body();
+      const p = {
+        id: `mpr_${b.type}`,
+        ...b,
+        base_url: b.base_url ?? "",
+        secret_id: "sec_key",
+        api_key_last4: String(b.api_key).slice(-4),
+        allowed_project_ids: b.allowed_project_ids ?? [],
+        created_at: now,
+        updated_at: now,
+      };
+      delete (p as Record<string, unknown>).api_key;
+      state.providers.push(p);
+      return json(route, 201, p);
+    }
+    if (key === "GET /secrets") {
+      const scope = url.searchParams.get("scope");
+      return json(route, 200, { items: state.secrets.filter((x) => !scope || x.scope === scope) });
+    }
+    if (key === "POST /secrets") {
+      const b = body();
+      if (b.type === "env" && !/^[A-Z_][A-Z0-9_]*$/.test(String(b.env_name)))
+        return error(route, 400, "INVALID_ARGUMENT");
+      const sec = {
+        id: `sec_${b.name}`,
+        ...b,
+        env_name: b.env_name ?? "",
+        file_name: b.file_name ?? "",
+        description: b.description ?? "",
+        allowed_project_ids: b.allowed_project_ids ?? [],
+        last4: String(b.value).slice(-4),
+        created_by: "usr_1",
+        created_at: now,
+        updated_at: now,
+      };
+      delete (sec as Record<string, unknown>).value;
+      state.secrets.push(sec);
+      return json(route, 201, sec);
+    }
+    if (key === "GET /egress-rules") return json(route, 200, { items: state.rules });
+    if (key === "POST /egress-rules") {
+      const b = body();
+      const r = {
+        id: `egr_rule_${state.rules.length + 1}`,
+        domain: b.domain ?? "",
+        cidr: b.cidr ?? "",
+        ports: (b.ports as number[] | undefined) ?? [80, 443],
+        action: b.action,
+        project_id: b.project_id,
+        expires_at: b.expires_at,
+        description: b.description ?? "",
+        source: "manual",
+        private: String(b.cidr ?? "").startsWith("10."),
+        created_by: "usr_1",
+        created_at: now,
+      };
+      state.rules.push(r);
+      return json(route, 201, r);
+    }
+    const delRule = /^DELETE \/egress-rules\/([^/:]+)$/.exec(key);
+    if (delRule) {
+      state.rules = state.rules.filter((x) => x.id !== delRule[1]);
+      return route.fulfill({ status: 204 });
+    }
+    if (key === "GET /egress-presets") return json(route, 200, { items: state.presets });
+    const preset = /^PUT \/egress-presets\/([^/:]+)$/.exec(key);
+    if (preset) {
+      const p = state.presets.find((x) => x.key === preset[1])!;
+      p.enabled = Boolean(body().enabled);
+      return json(route, 200, { items: state.presets });
+    }
+    if (key === "GET /egress-rule-requests") {
+      const st = url.searchParams.get("status");
+      return json(route, 200, { items: state.requests.filter((x) => !st || x.status === st) });
+    }
+    const decide = /^POST \/egress-rule-requests\/([^/:]+):(approve|reject)$/.exec(key);
+    if (decide) {
+      const r = state.requests.find((x) => x.id === decide[1])!;
+      const b = body();
+      r.status = decide[2] === "approve" ? "approved" : "rejected";
+      r.decision_reason = (b.reason as string) ?? "";
+      return json(route, 200, r);
+    }
+    if (key === "GET /egress-blocks") {
+      const host = url.searchParams.get("host");
+      const items = [
+        {
+          id: "blk_1",
+          instance_id: "ins_bob-dev",
+          project_id: "prj_web",
+          host: "evil.example.net",
+          addr: "198.51.100.7",
+          port: 443,
+          reason: "domain_not_allowed",
+          count: 12,
+          first_seen_at: now,
+          last_seen_at: now,
+        },
+        {
+          id: "blk_2",
+          instance_id: "ins_bob-dev",
+          project_id: "prj_web",
+          host: "metadata.google.internal",
+          addr: "169.254.169.254",
+          port: 80,
+          reason: "address_not_allowed",
+          count: 1,
+          first_seen_at: now,
+          last_seen_at: now,
+        },
+      ].filter((b) => !host || b.host.includes(host));
+      return json(route, 200, { items });
+    }
+    // 机器与节点。
+    if (key === "GET /targets") {
+      const project = url.searchParams.get("project_id");
+      const items = project
+        ? state.targets.filter((x) => x.visibility === "tenant" || x.project_ids.includes(project))
+        : state.targets;
+      return json(route, 200, { items });
+    }
+    if (key === "POST /targets") {
+      const body = req.postDataJSON() as { name: string; labels: Record<string, string> };
+      const x: TargetRow = {
+        id: `tgt_${body.name}`,
+        name: body.name,
+        type: "docker",
+        visibility: "tenant",
+        project_ids: [],
+        min_sandbox_level: "standard",
+        labels: body.labels ?? {},
+        status: "pending",
+        nodes_total: 0,
+        nodes_ready: 0,
+        created_at: now,
+      };
+      state.targets.push(x);
+      state.nodes[x.id] = [];
+      return json(route, 201, x);
+    }
+    const tgt = /^(GET|PATCH|DELETE) \/targets\/([^/:]+)$/.exec(key);
+    if (tgt) {
+      const x = state.targets.find((t) => t.id === tgt[2]);
+      if (!x) return error(route, 404, "NOT_FOUND");
+      if (tgt[1] === "PATCH") Object.assign(x, req.postDataJSON());
+      if (tgt[1] === "DELETE") {
+        if ((state.nodes[x.id] ?? []).length > 0) return error(route, 409, "INVALID_STATE");
+        state.targets = state.targets.filter((t) => t !== x);
+        return route.fulfill({ status: 204 });
+      }
+      return json(route, 200, x);
+    }
+    const vis = /^PUT \/targets\/([^/:]+)\/visibility$/.exec(key);
+    if (vis) {
+      const x = state.targets.find((t) => t.id === vis[1])!;
+      const body = req.postDataJSON() as { mode: TargetRow["visibility"]; project_ids?: string[] };
+      x.visibility = body.mode;
+      x.project_ids = body.mode === "projects" ? (body.project_ids ?? []) : [];
+      return json(route, 200, x);
+    }
+    const tok = /^POST \/targets\/([^/:]+)\/registration-tokens$/.exec(key);
+    if (tok) {
+      tokenIssued = true;
+      nodePolls = 0;
+      return json(route, 201, {
+        token: "ogn_test",
+        expires_at: "2099-01-01T00:00:00Z",
+        install_command: `curl -fsSL https://opengent.example.com/install/node.sh | sudo bash -s -- --token ogn_test --target ${tok[1]}`,
+      });
+    }
+    const nodes = /^GET \/targets\/([^/:]+)\/nodes$/.exec(key);
+    if (nodes) {
+      const list = (state.nodes[nodes[1]!] ??= []);
+      if (tokenIssued && list.length === 0 && ++nodePolls >= state.registerAfterPolls) {
+        list.push(makeNode("nod_new", { hostname: "fresh-host", status: "pending" }));
+      } else if (tokenIssued && list.length > 0 && list[0]!.status === "pending") {
+        list[0]!.status = "ready";
+        const x = state.targets.find((t) => t.id === nodes[1]);
+        if (x) Object.assign(x, { status: "ready", nodes_total: 1, nodes_ready: 1 });
+      }
+      return json(route, 200, { items: list });
+    }
+    const nodeOp =
+      /^(POST|DELETE) \/targets\/([^/:]+)\/nodes\/([^/:]+)(?::(cordon|uncordon|drain))?$/.exec(key);
+    if (nodeOp) {
+      const list = state.nodes[nodeOp[2]!] ?? [];
+      const n = list.find((x) => x.id === nodeOp[3]);
+      if (!n) return error(route, 404, "NOT_FOUND");
+      if (nodeOp[1] === "DELETE") {
+        state.nodes[nodeOp[2]!] = list.filter((x) => x !== n);
+        return route.fulfill({ status: 204 });
+      }
+      if (nodeOp[4] === "cordon") n.cordoned = true;
+      if (nodeOp[4] === "uncordon") n.cordoned = false;
+      if (nodeOp[4] === "drain") Object.assign(n, { cordoned: true, draining: true });
+      return json(route, 200, n);
+    }
+    // 实例与操作。
+    if (key === "GET /instances") {
+      const q = url.searchParams;
+      const states = q.getAll("state");
+      const items = state.instances.filter(
+        (i) =>
+          (!q.get("project_id") || i.project_id === q.get("project_id")) &&
+          (states.length === 0 || states.includes(i.state)) &&
+          (!q.get("owner_id") || i.owner_id === q.get("owner_id")) &&
+          (!q.get("target_id") || i.target_id === q.get("target_id")) &&
+          (!q.get("q") || i.name.toLowerCase().includes(q.get("q")!.toLowerCase())),
+      );
+      return json(route, 200, { items });
+    }
+    const getInst = /^GET \/instances\/([^/:]+)$/.exec(key);
+    if (getInst) {
+      const i = state.instances.find((x) => x.id === getInst[1]);
+      return i ? json(route, 200, i) : error(route, 404, "NOT_FOUND");
+    }
+    const instAct = /^(POST|DELETE) \/instances\/([^/:]+)(?::([a-z-]+))?$/.exec(key);
+    if (instAct) {
+      const i = state.instances.find((x) => x.id === instAct[2]);
+      if (!i) return error(route, 404, "NOT_FOUND");
+      const action =
+        instAct[1] === "DELETE"
+          ? url.searchParams.get("force") === "true"
+            ? "purge"
+            : "delete"
+          : instAct[3]!;
+      if (action === "pin" || action === "unpin") {
+        i.pinned = action === "pin";
+        return json(route, 200, i);
+      }
+      if (action === "purge") {
+        state.instances = state.instances.filter((x) => x !== i);
+        return route.fulfill({ status: 202, contentType: "application/json", body: "{}" });
+      }
+      if (action === "delete") {
+        i.state = "delete_pending";
+        i.delete_after = new Date(Date.now() + 24 * 3600_000).toISOString();
+      } else if (ACTION_RESULT[action]) {
+        i.state = ACTION_RESULT[action];
+      }
+      const op = { id: `op_${operations.size + 1}`, instance_id: i.id, type: action, polls: 0 };
+      operations.set(op.id, op);
+      return json(route, 202, {
+        instance: i,
+        operation: { ...op, status: "running", error_code: "", error_message: "", created_at: now },
+      });
+    }
+    const getOp = /^GET \/operations\/([^/:]+)$/.exec(key);
+    if (getOp) {
+      const op = operations.get(getOp[1]!);
+      if (!op) return error(route, 404, "NOT_FOUND");
+      op.polls++;
+      return json(route, 200, {
+        id: op.id,
+        instance_id: op.instance_id,
+        type: op.type,
+        status: op.polls >= 1 ? "succeeded" : "running",
+        error_code: "",
+        error_message: "",
+        created_at: now,
+      });
     }
     if (key === "GET /projects") {
       const all = opts.persona === "superAdmin" || opts.persona === "tenantAdmin";

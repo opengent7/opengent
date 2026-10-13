@@ -1,0 +1,223 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import type { ColumnDef } from "@tanstack/react-table";
+import { SearchIcon, ShieldCheckIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { DataTable } from "~/components/DataTable";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { PageHeader } from "~/components/PageHeader";
+import { Badge } from "~/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Switch } from "~/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import {
+  configKeys,
+  egressBlocksQuery,
+  egressPresetsQuery,
+  egressRequestsQuery,
+} from "~/features/config/api";
+import {
+  EgressRequestsTable,
+  type RequestStatus,
+} from "~/features/config/components/EgressRequestsTable";
+import { EgressRulesTable } from "~/features/config/components/EgressRulesTable";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
+import { formatRelative } from "~/lib/format";
+
+export const EGRESS_TABS = ["rules", "presets", "requests", "blocks"] as const;
+export type EgressTab = (typeof EGRESS_TABS)[number];
+export type EgressSearch = {
+  tab: EgressTab;
+  status: RequestStatus;
+  host?: string;
+  cursor?: string;
+};
+
+type Block = components["schemas"]["EgressBlock"];
+type Preset = { key: string; enabled: boolean; domains: string[] };
+
+/** 网络出站策略（需求文档 §8.6.7）：白名单规则、内置预设、项目申请审批队列、拦截记录。 */
+export function EgressPage({ tenant, search }: { tenant: string; search: EgressSearch }) {
+  const { t } = useTranslation(["config", "nav"]);
+  const navigate = useNavigate({ from: "/t/$tenantSlug/config/egress" });
+  const set = (patch: Partial<EgressSearch>) =>
+    void navigate({ search: { ...search, ...patch }, replace: true });
+  const pending = useQuery(egressRequestsQuery(tenant, { status: "pending" }));
+  const pendingCount = pending.data?.items.length ?? 0;
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("nav:items.egress")} description={t("nav:descriptions.egress")} />
+      <Tabs
+        value={search.tab}
+        onValueChange={(v) => set({ tab: v as EgressTab, cursor: undefined })}
+      >
+        <TabsList>
+          {EGRESS_TABS.map((x) => (
+            <TabsTrigger key={x} value={x}>
+              {t(`config:egress.tabs.${x}`)}
+              {x === "requests" && pendingCount > 0 ? (
+                <Badge className="ml-1">{pendingCount}</Badge>
+              ) : null}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="rules" className="pt-4">
+          <EgressRulesTable tenant={tenant} />
+        </TabsContent>
+        <TabsContent value="presets" className="pt-4">
+          <Presets tenant={tenant} />
+        </TabsContent>
+        <TabsContent value="requests" className="pt-4">
+          <EgressRequestsTable
+            tenant={tenant}
+            status={search.status}
+            onStatusChange={(status) => set({ status })}
+            canDecide
+          />
+        </TabsContent>
+        <TabsContent value="blocks" className="pt-4">
+          <Blocks tenant={tenant} host={search.host} cursor={search.cursor} set={set} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function Presets({ tenant }: { tenant: string }) {
+  const { t } = useTranslation("config");
+  const query = useQuery(egressPresetsQuery(tenant));
+  const toggle = useApiMutation({
+    mutationFn: (v: { key: string; enabled: boolean }) =>
+      api.egress.setPreset({ path: { preset: v.key as never }, body: { enabled: v.enabled } }),
+    invalidate: [configKeys.egress(tenant)],
+    success: (_, v) => (v.enabled ? t("egress.presetEnabled") : t("egress.presetDisabled")),
+  });
+  if (query.isPending) return <Skeleton className="h-48" />;
+  if (query.isError) return <ErrorAlert error={query.error} />;
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      {(query.data.items as Preset[]).map((p) => (
+        <Card key={p.key}>
+          <CardHeader className="flex flex-row items-start justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <CardTitle>
+                {t(`egress.presets.${p.key}` as never, { defaultValue: p.key })}
+              </CardTitle>
+              <CardDescription>
+                {t(`egress.presetHelp.${p.key}` as never, { defaultValue: "" })}
+              </CardDescription>
+            </div>
+            <Switch
+              checked={p.enabled}
+              aria-label={t(`egress.presets.${p.key}` as never, { defaultValue: p.key })}
+              onCheckedChange={(enabled) => toggle.mutate({ key: p.key, enabled })}
+            />
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap gap-1">
+              {p.domains.length === 0 ? (
+                <span className="text-xs text-muted-foreground">{t("egress.presetEmpty")}</span>
+              ) : null}
+              {p.domains.map((d) => (
+                <Badge key={d} variant="outline" className="font-mono">
+                  {d}
+                </Badge>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function Blocks({
+  tenant,
+  host,
+  cursor,
+  set,
+}: {
+  tenant: string;
+  host?: string;
+  cursor?: string;
+  set: (p: Partial<EgressSearch>) => void;
+}) {
+  const { t } = useTranslation(["config", "common"]);
+  const query = useQuery(egressBlocksQuery(tenant, { host, cursor }));
+  const pagination = useCursorPage(cursor, (c) => set({ cursor: c }), query.data?.next_page_token);
+  const columns: ColumnDef<Block>[] = [
+    {
+      id: "host",
+      header: t("config:egress.fields.host"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span className="font-mono">{row.original.host || row.original.addr}</span>
+          <span className="font-mono text-muted-foreground">
+            {row.original.addr}:{row.original.port}
+          </span>
+        </div>
+      ),
+    },
+    {
+      id: "reason",
+      header: t("config:egress.fields.blockReason"),
+      cell: ({ row }) =>
+        t(`config:egress.blockReasons.${row.original.reason}` as never, {
+          defaultValue: row.original.reason,
+        }),
+    },
+    {
+      id: "instance",
+      header: t("config:egress.fields.instance"),
+      cell: ({ row }) => <span className="font-mono">{row.original.instance_id}</span>,
+    },
+    {
+      id: "count",
+      header: t("config:egress.fields.count"),
+      meta: { className: "tabular-nums" },
+      cell: ({ row }) => row.original.count,
+    },
+    {
+      id: "last",
+      header: t("config:egress.fields.lastSeen"),
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">{formatRelative(row.original.last_seen_at)}</span>
+      ),
+    },
+  ];
+  return (
+    <DataTable
+      columns={columns}
+      data={query.data?.items}
+      isPending={query.isPending}
+      error={query.error}
+      onRetry={() => void query.refetch()}
+      getRowId={(b) => b.id}
+      pagination={pagination}
+      toolbar={
+        <InputGroup className="w-64">
+          <InputGroupInput
+            placeholder={t("config:egress.searchHost")}
+            aria-label={t("config:egress.searchHost")}
+            value={host ?? ""}
+            onChange={(e) => set({ host: e.target.value || undefined, cursor: undefined })}
+          />
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+        </InputGroup>
+      }
+      empty={{
+        icon: ShieldCheckIcon,
+        title: t("config:egress.noBlocks"),
+        description: t("config:egress.noBlocksDescription"),
+      }}
+    />
+  );
+}

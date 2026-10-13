@@ -1,0 +1,127 @@
+{
+  "connect": "Connect machine",
+  "addNode": "Add node",
+  "comingSoon": "Coming soon",
+  "nodesReady": "{ready} / {total} ready",
+  "saved": "Machine updated",
+  "deleted": "Machine deleted",
+  "fields": {
+    "name": "Name",
+    "type": "Type",
+    "status": "Status",
+    "nodes": "Nodes",
+    "visibility": "Visibility",
+    "minSandbox": "Minimum sandbox",
+    "labels": "Labels",
+    "created": "Created"
+  },
+  "types": {
+    "docker": "Docker host",
+    "kubernetes": "Kubernetes / K3s",
+    "ssh": "SSH host"
+  },
+  "typeHelp": {
+    "docker": "Install the Node Agent on a Linux host; instances run as containers.",
+    "kubernetes": "Connect a cluster through the Operator or the API.",
+    "ssh": "Run instances as systemd services on a host."
+  },
+  "labelsHelp": "Comma-separated key=value pairs, for example env=prod, zone=sh-a.",
+  "settingsDescription": "Minimum sandbox level: {level}.",
+  "validation": {
+    "name": "Enter a name",
+    "labels": "Invalid labels: {items}"
+  },
+  "tabs": {
+    "nodes": "Nodes",
+    "access": "Visibility",
+    "settings": "Settings"
+  },
+  "visibility": {
+    "label": "Visibility",
+    "description": "Which projects can create instances on this machine. Existing instances keep running when access is withdrawn, but no new ones can be created.",
+    "tenant": "Shared with the tenant",
+    "projects": "Selected projects",
+    "tenantHelp": "All projects in this tenant can use it.",
+    "projectsHelp": "Only the selected projects can use it.",
+    "noProjects": "No projects yet.",
+    "saved": "Visibility saved"
+  },
+  "wizard": {
+    "title": "Connect machine",
+    "addNode": "Add a node to {name}",
+    "progress": "Steps",
+    "create": "Create and get install command",
+    "command": "Install command",
+    "tokenExpires": "Run as root on the host. The token can be used once and expires {when}.",
+    "registration": "Registration",
+    "waitConnected": "Waiting for the node to connect",
+    "waitReady": "Node reported and ready",
+    "issue": "Get install command",
+    "issueHelp": "Creates a one-time token and install command; run it on a new host to add it to this machine.",
+    "finish": "View machine",
+    "later": "Finish later",
+    "steps": {
+      "type": {
+        "title": "Type",
+        "description": "Choose the kind of machine to connect."
+      },
+      "basics": {
+        "title": "Details",
+        "description": "Name the machine and add labels."
+      },
+      "visibility": {
+        "title": "Visibility",
+        "description": "Choose which projects can use this machine."
+      },
+      "install": {
+        "title": "Install",
+        "description": "Run the install command on the host; the node is usable once it registers."
+      }
+    }
+  },
+  "node": {
+    "hostname": "Node",
+    "target": "Machine",
+    "resources": "Allocated / capacity",
+    "instances": "Running instances",
+    "platform": "System",
+    "sandbox": "Sandbox runtimes",
+    "agent": "Node Agent version",
+    "heartbeat": "Last heartbeat",
+    "actionsFor": "Actions for {name}"
+  },
+  "formFactor": {
+    "bare-metal": "Bare metal",
+    "kvm-vm": "KVM VM",
+    "container-vps": "Container VPS"
+  },
+  "nodeActions": {
+    "cordon": "Cordon",
+    "uncordon": "Uncordon",
+    "drain": "Drain",
+    "remove": "Remove",
+    "cordonDone": "{name} cordoned",
+    "uncordonDone": "{name} uncordoned",
+    "drainDone": "Draining {name}",
+    "removeDone": "{name} removed",
+    "removeTitle": "Remove node?",
+    "removeDescription": "The certificate of {name} is revoked and it can no longer connect. Handle its instances first."
+  },
+  "delete": {
+    "title": "Delete machine",
+    "description": "This cannot be undone.",
+    "hasNodes": "Remove all nodes before deleting the machine.",
+    "action": "Delete machine",
+    "confirmTitle": "Delete machine?",
+    "confirmDescription": "This permanently deletes {name}."
+  },
+  "empty": {
+    "title": "No machines yet",
+    "description": "Connect a Docker host so members can create instances on it."
+  },
+  "emptyNodes": {
+    "title": "No nodes yet",
+    "description": "Click “Add node” to get an install command and run it on the host.",
+    "allDescription": "Add nodes from a machine's detail page."
+  }
+}

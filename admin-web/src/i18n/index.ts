@@ -7,6 +7,9 @@ import enCommon from "./locales/en-US/common.json";
 import enNav from "./locales/en-US/nav.json";
 import enShell from "./locales/en-US/shell.json";
 import enStatus from "./locales/en-US/status.json";
+import enConfig from "./locales/en-US/config.json";
+import enMachines from "./locales/en-US/machines.json";
+import enInstances from "./locales/en-US/instances.json";
 import enProjects from "./locales/en-US/projects.json";
 import enUsers from "./locales/en-US/users.json";
 import zhAuth from "./locales/zh-CN/auth.json";
@@ -14,6 +17,9 @@ import zhCommon from "./locales/zh-CN/common.json";
 import zhNav from "./locales/zh-CN/nav.json";
 import zhShell from "./locales/zh-CN/shell.json";
 import zhStatus from "./locales/zh-CN/status.json";
+import zhConfig from "./locales/zh-CN/config.json";
+import zhMachines from "./locales/zh-CN/machines.json";
+import zhInstances from "./locales/zh-CN/instances.json";
 import zhProjects from "./locales/zh-CN/projects.json";
 import zhUsers from "./locales/zh-CN/users.json";
 
@@ -31,6 +37,9 @@ export const resources = {
     nav: zhNav,
     shell: zhShell,
     status: zhStatus,
+    config: zhConfig,
+    machines: zhMachines,
+    instances: zhInstances,
     projects: zhProjects,
     users: zhUsers,
   },
@@ -40,6 +49,9 @@ export const resources = {
     nav: enNav,
     shell: enShell,
     status: enStatus,
+    config: enConfig,
+    machines: enMachines,
+    instances: enInstances,
     projects: enProjects,
     users: enUsers,
   },
@@ -111,7 +123,17 @@ export function initI18n(locale: Locale = detectLocale()) {
       fallbackLng: DEFAULT_LOCALE,
       supportedLngs: LOCALES,
       defaultNS: "common",
-      ns: ["common", "auth", "nav", "shell", "status", "projects", "users"],
+      ns: [
+        "common",
+        "auth",
+        "nav",
+        "shell",
+        "status",
+        "machines",
+        "instances",
+        "projects",
+        "users",
+      ],
       interpolation: { escapeValue: false },
       returnNull: false,
     });

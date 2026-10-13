@@ -39,13 +39,16 @@ SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'pur
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE;
 
 -- name: ListInstancesPage :many
--- 实例列表，按 (created_at, id) 游标分页。owner_id 为空表示不按所有者过滤；admin_user_id 非空时
+-- 实例列表，按 (created_at, id) 游标分页。owner_id、states、target_id、q 为空表示不按该条件过滤；admin_user_id 非空时
 -- 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
 SELECT i.* FROM agent_instances i
 WHERE i.tenant_id = sqlc.arg('tenant_id')
   AND i.state <> 'purged'
   AND (sqlc.narg('project_id')::text IS NULL OR i.project_id = sqlc.narg('project_id'))
   AND (sqlc.narg('owner_id')::text IS NULL OR i.owner_id = sqlc.narg('owner_id'))
+  AND (sqlc.narg('states')::text[] IS NULL OR i.state = ANY (sqlc.narg('states')::text[]))
+  AND (sqlc.narg('target_id')::text IS NULL OR i.target_id = sqlc.narg('target_id'))
+  AND (sqlc.narg('q')::text IS NULL OR i.name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
   AND (sqlc.narg('admin_user_id')::text IS NULL
        OR i.owner_id = sqlc.narg('admin_user_id')
        OR EXISTS (SELECT 1 FROM project_members pm

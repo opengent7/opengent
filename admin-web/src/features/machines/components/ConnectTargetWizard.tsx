@@ -1,0 +1,350 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { CheckIcon, CircleIcon, CopyIcon, LoaderCircleIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Spinner } from "~/components/ui/spinner";
+import { Textarea } from "~/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { machineKeys, nodesQuery } from "~/features/machines/api";
+import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
+import { parseLabels } from "~/features/machines/labels";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { formatDateTime } from "~/lib/format";
+import { cn } from "~/lib/utils";
+
+type Target = components["schemas"]["Target"];
+type Token = components["schemas"]["RegistrationToken"];
+type Step = "type" | "basics" | "visibility" | "install";
+const STEPS: Step[] = ["type", "basics", "visibility", "install"];
+/** 本版本可接入的类型（K8s / K3s 与 SSH 后续提供，需求文档 §17.1）。 */
+const TYPES = [
+  { value: "docker", available: true },
+  { value: "kubernetes", available: false },
+  { value: "ssh", available: false },
+] as const;
+
+type ConnectTargetWizardProps = {
+  tenant: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** 为已有机器添加节点：跳过前三步，直接生成安装命令。 */
+  existing?: Target;
+};
+
+/**
+ * 接入向导（需求文档 §10.2.2）：选择类型 → 基本信息 → 可见范围 → 生成安装命令并等待节点注册（已连接、节点就绪）。
+ */
+export function ConnectTargetWizard({
+  tenant,
+  open,
+  onOpenChange,
+  existing,
+}: ConnectTargetWizardProps) {
+  const { t } = useTranslation(["machines", "common"]);
+  const navigate = useNavigate();
+  const [step, setStep] = useState<Step>(existing ? "install" : "type");
+  const [name, setName] = useState("");
+  const [labelsText, setLabelsText] = useState("");
+  const [visibility, setVisibility] = useState<Visibility>({ mode: "tenant", project_ids: [] });
+  const [target, setTarget] = useState<Target | null>(existing ?? null);
+  const [token, setToken] = useState<Token | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const labels = parseLabels(labelsText);
+
+  const nodes = useQuery({
+    ...nodesQuery(tenant, target?.id ?? "", true),
+    enabled: Boolean(target && token),
+  });
+  const registered = nodes.data?.items ?? [];
+  const connected = registered.length > 0;
+  const ready = registered.some((n) => n.status === "ready");
+
+  const create = useApiMutation({
+    mutationFn: async () => {
+      const created =
+        target ??
+        (await api.targets.create({
+          body: {
+            name: name.trim(),
+            type: "docker",
+            min_sandbox_level: "standard",
+            labels: labels.labels,
+          },
+        }));
+      setTarget(created);
+      if (visibility.mode === "projects") {
+        await api.targets.setVisibility({ path: { target: created.id }, body: visibility });
+      }
+      return api.targets.createRegistrationToken({ path: { target: created.id } });
+    },
+    invalidate: [machineKeys.targets(tenant)],
+    onSuccess: (tok) => {
+      setToken(tok);
+      setStep("install");
+    },
+  });
+  const issueToken = useApiMutation({
+    mutationFn: () => api.targets.createRegistrationToken({ path: { target: target!.id } }),
+    onSuccess: (tok) => setToken(tok),
+  });
+
+  function close(next: boolean) {
+    if (!next) {
+      setStep(existing ? "install" : "type");
+      setName("");
+      setLabelsText("");
+      setVisibility({ mode: "tenant", project_ids: [] });
+      setTarget(existing ?? null);
+      setToken(null);
+      setCopied(false);
+      setError(null);
+    }
+    onOpenChange(next);
+  }
+
+  const index = STEPS.indexOf(step);
+  const nameInvalid = name.trim() === "" ? t("machines:validation.name") : null;
+  const visibilityInvalid = visibility.mode === "projects" && visibility.project_ids.length === 0;
+
+  return (
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>
+            {existing
+              ? t("machines:wizard.addNode", { name: existing.name })
+              : t("machines:wizard.title")}
+          </DialogTitle>
+          <DialogDescription>{t(`machines:wizard.steps.${step}.description`)}</DialogDescription>
+        </DialogHeader>
+        {existing ? null : (
+          <ol
+            className="flex items-center gap-2 text-xs"
+            aria-label={t("machines:wizard.progress")}
+          >
+            {STEPS.map((s, i) => (
+              <li
+                key={s}
+                aria-current={s === step ? "step" : undefined}
+                className={cn("flex items-center gap-1.5", i > index && "text-muted-foreground")}
+              >
+                <span
+                  className={cn(
+                    "flex size-5 items-center justify-center rounded-full border text-[0.625rem] tabular-nums",
+                    i < index && "border-primary bg-primary text-primary-foreground",
+                    i === index && "border-primary",
+                  )}
+                >
+                  {i < index ? <CheckIcon className="size-3" /> : i + 1}
+                </span>
+                {t(`machines:wizard.steps.${s}.title`)}
+                {i < STEPS.length - 1 ? (
+                  <span className="mx-1 h-px w-4 bg-border" aria-hidden />
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        )}
+
+        {error ? <ErrorAlert error={error} /> : null}
+
+        {step === "type" ? (
+          <ToggleGroup
+            variant="outline"
+            orientation="vertical"
+            className="w-full"
+            aria-label={t("machines:fields.type")}
+            value={["docker"]}
+          >
+            {TYPES.map((x) => (
+              <ToggleGroupItem
+                key={x.value}
+                value={x.value}
+                disabled={!x.available}
+                className="h-auto justify-start py-2"
+              >
+                <div className="flex w-full items-center justify-between gap-2 text-left">
+                  <div className="flex flex-col">
+                    <span className="font-medium">{t(`machines:types.${x.value}`)}</span>
+                    <span className="font-normal text-muted-foreground">
+                      {t(`machines:typeHelp.${x.value}`)}
+                    </span>
+                  </div>
+                  {x.available ? null : <Badge variant="outline">{t("machines:comingSoon")}</Badge>}
+                </div>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        ) : null}
+
+        {step === "basics" ? (
+          <FieldGroup>
+            <Field data-invalid={Boolean(nameInvalid && name !== "")}>
+              <FieldLabel htmlFor="target-name">{t("machines:fields.name")}</FieldLabel>
+              <Input
+                id="target-name"
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
+            <Field data-invalid={labels.invalid.length > 0}>
+              <FieldLabel htmlFor="target-labels">{t("machines:fields.labels")}</FieldLabel>
+              <Textarea
+                id="target-labels"
+                rows={2}
+                placeholder="env=prod, zone=sh-a"
+                value={labelsText}
+                onChange={(e) => setLabelsText(e.target.value)}
+              />
+              <FieldDescription>{t("machines:labelsHelp")}</FieldDescription>
+              {labels.invalid.length > 0 ? (
+                <FieldError>
+                  {t("machines:validation.labels", { items: labels.invalid.join(", ") })}
+                </FieldError>
+              ) : null}
+            </Field>
+          </FieldGroup>
+        ) : null}
+
+        {step === "visibility" ? (
+          <VisibilityEditor tenant={tenant} value={visibility} onChange={setVisibility} />
+        ) : null}
+
+        {step === "install" ? (
+          token ? (
+            <div className="flex flex-col gap-4">
+              <Field>
+                <FieldLabel htmlFor="install-command">{t("machines:wizard.command")}</FieldLabel>
+                <Textarea
+                  id="install-command"
+                  readOnly
+                  rows={4}
+                  value={token.install_command}
+                  className="font-mono text-xs"
+                />
+                <FieldDescription>
+                  {t("machines:wizard.tokenExpires", { when: formatDateTime(token.expires_at) })}
+                </FieldDescription>
+                <Button
+                  variant="outline"
+                  className="self-start"
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(token.install_command)
+                      .then(() => setCopied(true))
+                  }
+                >
+                  {copied ? (
+                    <CheckIcon data-icon="inline-start" />
+                  ) : (
+                    <CopyIcon data-icon="inline-start" />
+                  )}
+                  {copied ? t("common:actions.copied") : t("common:actions.copy")}
+                </Button>
+              </Field>
+              <ul
+                className="flex flex-col gap-2 text-xs"
+                aria-label={t("machines:wizard.registration")}
+              >
+                <Progress done={connected} active label={t("machines:wizard.waitConnected")} />
+                <Progress done={ready} active={connected} label={t("machines:wizard.waitReady")} />
+              </ul>
+            </div>
+          ) : (
+            <div className="flex flex-col items-start gap-3">
+              <p className="text-xs text-muted-foreground">{t("machines:wizard.issueHelp")}</p>
+              <Button disabled={issueToken.isPending} onClick={() => issueToken.mutate()}>
+                {issueToken.isPending ? <Spinner data-icon="inline-start" /> : null}
+                {t("machines:wizard.issue")}
+              </Button>
+            </div>
+          )
+        ) : null}
+
+        <DialogFooter>
+          {step !== "install" && index > 0 ? (
+            <Button variant="ghost" onClick={() => setStep(STEPS[index - 1]!)}>
+              {t("common:actions.back")}
+            </Button>
+          ) : null}
+          {step === "type" ? (
+            <Button onClick={() => setStep("basics")}>{t("common:actions.next")}</Button>
+          ) : null}
+          {step === "basics" ? (
+            <Button
+              disabled={Boolean(nameInvalid) || labels.invalid.length > 0}
+              onClick={() => setStep("visibility")}
+            >
+              {t("common:actions.next")}
+            </Button>
+          ) : null}
+          {step === "visibility" ? (
+            <Button
+              disabled={visibilityInvalid || create.isPending}
+              onClick={() => {
+                setError(null);
+                create.mutate(undefined, { onError: setError });
+              }}
+            >
+              {create.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {t("machines:wizard.create")}
+            </Button>
+          ) : null}
+          {step === "install" ? (
+            ready && target && !existing ? (
+              <Button
+                onClick={() => {
+                  close(false);
+                  void navigate({
+                    to: "/t/$tenantSlug/targets/$targetId",
+                    params: { tenantSlug: tenant, targetId: target.id },
+                  });
+                }}
+              >
+                {t("machines:wizard.finish")}
+              </Button>
+            ) : (
+              <Button variant={ready ? "default" : "outline"} onClick={() => close(false)}>
+                {ready ? t("common:actions.done") : t("machines:wizard.later")}
+              </Button>
+            )
+          ) : null}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Progress({ done, active, label }: { done: boolean; active: boolean; label: string }) {
+  return (
+    <li className={cn("flex items-center gap-2", !active && !done && "text-muted-foreground")}>
+      {done ? (
+        <CheckIcon className="size-4 text-success-foreground" aria-hidden />
+      ) : active ? (
+        <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" aria-hidden />
+      ) : (
+        <CircleIcon className="size-4" aria-hidden />
+      )}
+      <span>{label}</span>
+    </li>
+  );
+}

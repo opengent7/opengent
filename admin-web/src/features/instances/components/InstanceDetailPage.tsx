@@ -1,0 +1,206 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { ChevronLeftIcon, InfoIcon, PinIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { StatusBadge } from "~/components/StatusBadge";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Skeleton } from "~/components/ui/skeleton";
+import { canRun, type InstanceAction } from "~/features/instances/actions";
+import { instanceQuery } from "~/features/instances/api";
+import { LIFECYCLE } from "~/features/instances/components/InstanceActionsMenu";
+import { formatResources } from "~/features/instances/format";
+import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
+import { targetsQuery } from "~/features/machines/api";
+import { allTenantMembersQuery } from "~/features/projects/api";
+import { tenantProjectsQuery } from "~/features/tenants/api";
+import { formatDateTime, formatRelative } from "~/lib/format";
+
+type InstanceDetailPageProps = { tenant: string; instanceId: string };
+
+/**
+ * 实例详情（需求文档 §10.2.3）：生命周期操作按状态启用、钉住、保持唤醒、删除与撤销删除。管理员界面没有
+ * "进入实例"（§10.2.2.3）。事件时间线、快照与运行日志随对应后端提供。
+ */
+export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPageProps) {
+  const { t } = useTranslation(["instances", "nav"]);
+  const query = useQuery(instanceQuery(tenant, instanceId));
+  const projects = useQuery(tenantProjectsQuery(tenant));
+  const members = useQuery(allTenantMembersQuery(tenant));
+  const targets = useQuery(targetsQuery(tenant));
+  const ui = useInstanceActionUI(tenant);
+
+  const back = (
+    <Button
+      variant="link"
+      className="w-fit px-0 text-muted-foreground"
+      render={<Link to="/t/$tenantSlug/instances" params={{ tenantSlug: tenant }} />}
+    >
+      <ChevronLeftIcon data-icon="inline-start" />
+      {t("nav:items.instances")}
+    </Button>
+  );
+  if (query.isPending) {
+    return (
+      <div className="flex flex-col gap-4">
+        {back}
+        <Skeleton className="h-7 w-56" />
+        <Skeleton className="h-40" />
+      </div>
+    );
+  }
+  if (query.isError) {
+    return (
+      <div className="flex flex-col gap-4">
+        {back}
+        <ErrorAlert error={query.error} />
+      </div>
+    );
+  }
+  const inst = query.data;
+  const s = inst.state;
+  const owner = members.data?.find((m) => m.user_id === inst.owner_id);
+  const target = targets.data?.items.find((x) => x.id === inst.target_id);
+  const project = projects.data?.find((p) => p.id === inst.project_id);
+  const actions = LIFECYCLE.filter((a) => canRun(s, a));
+  const extra: InstanceAction[] = [
+    ...(inst.pinned ? (["unpin"] as const) : (["pin"] as const)).filter((a) => canRun(s, a)),
+    ...(["undelete", "delete", "forceDelete"] as const).filter((a) => canRun(s, a)),
+  ];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        {back}
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-xl font-semibold tracking-tight">{inst.name}</h1>
+          <StatusBadge kind="instance" status={s} />
+          {inst.pinned ? (
+            <Badge variant="outline">
+              <PinIcon data-icon="inline-start" />
+              {t("instances:pinned")}
+            </Badge>
+          ) : null}
+          <span className="font-mono text-xs text-muted-foreground">{inst.id}</span>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2" role="toolbar" aria-label={t("instances:lifecycle")}>
+        {actions.map((a) => (
+          <Button key={a} variant="outline" size="sm" onClick={() => ui.request(a, inst)}>
+            {t(`instances:actions.${a}.label`)}
+          </Button>
+        ))}
+        {extra.map((a) => (
+          <Button
+            key={a}
+            variant={a === "delete" || a === "forceDelete" ? "destructive" : "outline"}
+            size="sm"
+            onClick={() => ui.request(a, inst)}
+          >
+            {t(`instances:actions.${a}.label`)}
+          </Button>
+        ))}
+      </div>
+      {inst.status_reason || inst.status_message ? (
+        <Alert variant={s === "failed" || s === "unavailable" ? "destructive" : "default"}>
+          <InfoIcon />
+          <AlertTitle>{inst.status_reason || t("instances:status")}</AlertTitle>
+          {inst.status_message ? <AlertDescription>{inst.status_message}</AlertDescription> : null}
+        </Alert>
+      ) : null}
+      {s === "delete_pending" && inst.delete_after ? (
+        <Alert>
+          <InfoIcon />
+          <AlertTitle>{t("instances:deletePending.title")}</AlertTitle>
+          <AlertDescription>
+            {t("instances:deletePending.description", { when: formatDateTime(inst.delete_after) })}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>{t("instances:sections.ownership")}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-xs">
+              <Row label={t("instances:fields.project")}>
+                {project ? (
+                  <Link
+                    to="/t/$tenantSlug/projects/$projectId"
+                    params={{ tenantSlug: tenant, projectId: project.id }}
+                    className="hover:underline"
+                  >
+                    {project.name}
+                  </Link>
+                ) : (
+                  inst.project_id
+                )}
+              </Row>
+              <Row label={t("instances:fields.owner")}>
+                {owner ? `${owner.name || owner.email} · ${owner.email}` : inst.owner_id}
+              </Row>
+              <Row label={t("instances:fields.created")}>{formatDateTime(inst.created_at)}</Row>
+              <Row label={t("instances:fields.lastActive")}>
+                {inst.last_active_at ? formatRelative(inst.last_active_at) : "—"}
+              </Row>
+              <Row label={t("instances:fields.keepAwakeUntil")}>
+                {inst.keep_awake_until ? formatDateTime(inst.keep_awake_until) : "—"}
+              </Row>
+            </dl>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>{t("instances:sections.placement")}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-xs">
+              <Row label={t("instances:fields.class")}>
+                <span className="font-mono">{inst.instance_class}</span>
+              </Row>
+              <Row label={t("instances:fields.resources")}>{formatResources(inst.resources)}</Row>
+              <Row label={t("instances:fields.target")}>
+                {target ? (
+                  <Link
+                    to="/t/$tenantSlug/targets/$targetId"
+                    params={{ tenantSlug: tenant, targetId: target.id }}
+                    className="hover:underline"
+                  >
+                    {target.name}
+                  </Link>
+                ) : (
+                  (inst.target_id ?? "—")
+                )}
+              </Row>
+              <Row label={t("instances:fields.node")}>
+                <span className="font-mono">{inst.node_id ?? "—"}</span>
+              </Row>
+              <Row label={t("instances:fields.runtime")}>
+                <span className="font-mono">{inst.runtime_version_id}</span>
+              </Row>
+              <Row label={t("instances:fields.desired")}>
+                {t(`instances:desired.${inst.desired_state}`)}
+              </Row>
+            </dl>
+          </CardContent>
+        </Card>
+      </div>
+      {ui.dialog}
+    </div>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 truncate">{children}</dd>
+    </>
+  );
+}

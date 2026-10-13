@@ -1,0 +1,141 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import type { ColumnDef } from "@tanstack/react-table";
+import { PlusIcon, ServerIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { DataTable } from "~/components/DataTable";
+import { PageHeader } from "~/components/PageHeader";
+import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { targetsQuery } from "~/features/machines/api";
+import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
+import { tenantProjectsQuery } from "~/features/tenants/api";
+import { formatDate } from "~/lib/format";
+
+type Target = components["schemas"]["Target"];
+
+/** 执行目标列表（需求文档 §10.2.2）。 */
+export function TargetsPage({ tenant }: { tenant: string }) {
+  const { t } = useTranslation(["machines", "nav"]);
+  const query = useQuery(targetsQuery(tenant));
+  const [wizard, setWizard] = useState(false);
+  const columns = useTargetColumns(tenant);
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={t("nav:items.targets")}
+        description={t("nav:descriptions.targets")}
+        actions={
+          <Button onClick={() => setWizard(true)}>
+            <PlusIcon data-icon="inline-start" />
+            {t("machines:connect")}
+          </Button>
+        }
+      />
+      <DataTable
+        columns={columns}
+        data={query.data?.items}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(x) => x.id}
+        empty={{
+          icon: ServerIcon,
+          title: t("machines:empty.title"),
+          description: t("machines:empty.description"),
+          action: <Button onClick={() => setWizard(true)}>{t("machines:connect")}</Button>,
+        }}
+      />
+      <ConnectTargetWizard tenant={tenant} open={wizard} onOpenChange={setWizard} />
+    </div>
+  );
+}
+
+/** 机器列表的列（机器页与项目详情的"可用机器"共用）。 */
+export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
+  const { t } = useTranslation("machines");
+  const projects = useQuery(tenantProjectsQuery(tenant));
+  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  return [
+    {
+      id: "name",
+      header: t("fields.name"),
+      cell: ({ row }) => (
+        <Link
+          to="/t/$tenantSlug/targets/$targetId"
+          params={{ tenantSlug: tenant, targetId: row.original.id }}
+          className="font-medium hover:underline"
+        >
+          {row.original.name}
+        </Link>
+      ),
+    },
+    { id: "type", header: t("fields.type"), cell: ({ row }) => t(`types.${row.original.type}`) },
+    {
+      id: "status",
+      header: t("fields.status"),
+      cell: ({ row }) => <StatusBadge kind="target" status={row.original.status} />,
+    },
+    {
+      id: "nodes",
+      header: t("fields.nodes"),
+      meta: { label: t("fields.nodes") },
+      cell: ({ row }) => (
+        <span className="tabular-nums">
+          {t("nodesReady", { ready: row.original.nodes_ready, total: row.original.nodes_total })}
+        </span>
+      ),
+    },
+    {
+      id: "visibility",
+      header: t("fields.visibility"),
+      meta: { label: t("fields.visibility") },
+      cell: ({ row }) =>
+        row.original.visibility === "tenant" ? (
+          <span className="text-muted-foreground">{t("visibility.tenant")}</span>
+        ) : (
+          <div className="flex flex-wrap gap-1">
+            {row.original.project_ids.map((id) => (
+              <Badge key={id} variant="outline">
+                {projectName(id)}
+              </Badge>
+            ))}
+          </div>
+        ),
+    },
+    {
+      id: "sandbox",
+      header: t("fields.minSandbox"),
+      meta: { label: t("fields.minSandbox") },
+      cell: ({ row }) => <span className="font-mono">{row.original.min_sandbox_level}</span>,
+    },
+    {
+      id: "labels",
+      header: t("fields.labels"),
+      meta: { label: t("fields.labels") },
+      cell: ({ row }) => (
+        <div className="flex flex-wrap gap-1">
+          {Object.entries(row.original.labels).map(([k, v]) => (
+            <Badge key={k} variant="secondary" className="font-mono">
+              {k}={String(v)}
+            </Badge>
+          ))}
+        </div>
+      ),
+    },
+    {
+      id: "created",
+      header: t("fields.created"),
+      meta: { label: t("fields.created") },
+      cell: ({ row }) => (
+        <span className="text-muted-foreground tabular-nums">
+          {formatDate(row.original.created_at)}
+        </span>
+      ),
+    },
+  ];
+}

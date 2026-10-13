@@ -8,17 +8,31 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import type { InstanceFilters } from "~/features/instances/api";
+import { InstancesTable } from "~/features/instances/components/InstancesTable";
 import { projectQuery } from "~/features/projects/api";
+import { ProjectMachinesTab } from "~/features/projects/components/ProjectMachinesTab";
 import { ProjectMembersTab } from "~/features/projects/components/ProjectMembersTab";
 import { ProjectOverviewTab } from "~/features/projects/components/ProjectOverviewTab";
 
-export const PROJECT_TABS = ["overview", "members"] as const;
+export const PROJECT_TABS = ["overview", "members", "machines", "instances"] as const;
 export type ProjectTab = (typeof PROJECT_TABS)[number];
 
-type ProjectDetailPageProps = { tenant: string; projectId: string; tab: ProjectTab };
+type ProjectDetailPageProps = {
+  tenant: string;
+  projectId: string;
+  tab: ProjectTab;
+  /** 实例标签页的筛选（与实例页相同的 URL 参数）。 */
+  instanceFilters: InstanceFilters;
+};
 
-/** 项目详情（需求文档 §10.2.15）：概要与设置、成员；其余标签页（机器、实例、配额、策略、密钥、出站、Skill 与 MCP）随对应页面加入。 */
-export function ProjectDetailPage({ tenant, projectId, tab }: ProjectDetailPageProps) {
+/** 项目详情（需求文档 §10.2.15）：概要与设置、成员、可用机器、实例；其余标签页（配额、策略、密钥、出站、Skill 与 MCP）随对应页面加入。 */
+export function ProjectDetailPage({
+  tenant,
+  projectId,
+  tab,
+  instanceFilters,
+}: ProjectDetailPageProps) {
   const { t } = useTranslation(["projects", "nav"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/projects/$projectId" });
   const query = useQuery(projectQuery(tenant, projectId));
@@ -63,6 +77,19 @@ export function ProjectDetailPage({ tenant, projectId, tab }: ProjectDetailPageP
           </TabsContent>
           <TabsContent value="members" className="pt-4">
             <ProjectMembersTab tenant={tenant} project={query.data} />
+          </TabsContent>
+          <TabsContent value="machines" className="pt-4">
+            <ProjectMachinesTab tenant={tenant} project={query.data} />
+          </TabsContent>
+          <TabsContent value="instances" className="pt-4">
+            <InstancesTable
+              tenant={tenant}
+              fixedProject={query.data.id}
+              filters={instanceFilters}
+              onFiltersChange={(f) =>
+                void navigate({ search: { tab: "instances", ...f }, replace: true })
+              }
+            />
           </TabsContent>
         </Tabs>
       ) : null}

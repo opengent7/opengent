@@ -1,0 +1,321 @@
+{
+  "allProjects": "全部项目",
+  "actionsFor": "{name} 的操作",
+  "validation": {
+    "required": "必填",
+    "number": "请输入数字"
+  },
+  "targetTypes": {
+    "docker": "Docker",
+    "kubernetes": "Kubernetes",
+    "ssh": "SSH"
+  },
+  "classes": {
+    "create": "新建规格",
+    "edit": "修改规格",
+    "description": "成员创建实例时可以选择的资源规格。已有实例保留创建时的资源。",
+    "default": "默认",
+    "makeDefault": "设为默认",
+    "defaultSet": "{name} 已设为默认规格",
+    "created": "规格已创建",
+    "updated": "规格已更新",
+    "deleted": "规格已删除",
+    "deleteTitle": "删除规格？",
+    "deleteDescription": "{name} 将不能再用于新建实例，已有实例不受影响。",
+    "empty": "还没有规格",
+    "sandboxHelp": "本版本 Docker 机器只支持 standard；gvisor / kata 需要 Kubernetes 机器（即将支持）。",
+    "capableTargets": "当前有 {count} 台就绪的机器支持 {level}。",
+    "fields": {
+      "name": "名称",
+      "key": "标识",
+      "resources": "资源",
+      "cpu": "CPU（核）",
+      "memory": "内存（GiB）",
+      "disk": "磁盘（GiB）",
+      "sandbox": "沙箱等级",
+      "targetTypes": "允许的机器类型",
+      "projects": "可用项目",
+      "default": "设为默认规格（必须对全部项目可用）"
+    },
+    "validation": {
+      "key": "1–63 个小写字母、数字或连字符，以字母或数字开头",
+      "targetTypes": "至少选择一种机器类型",
+      "dockerStandard": "允许 Docker 时沙箱等级只能是 standard",
+      "defaultAllProjects": "默认规格必须对全部项目可用"
+    }
+  },
+  "lifecycle": {
+    "tenantTitle": "租户策略",
+    "tenantDescription": "未设置的字段使用平台默认值。项目、机器、规格层可以覆盖；成员在允许时可以调整自己实例的存活时间。",
+    "saved": "策略已保存",
+    "removed": "覆盖已删除",
+    "updatedAt": "最后修改于 {when}",
+    "overridesTitle": "覆盖",
+    "overridesDescription": "按 租户 < 项目 < 机器 < 规格 < 实例 的顺序合并，后面的层覆盖前面的值。",
+    "addOverride": "添加覆盖",
+    "editOverride": "修改覆盖",
+    "overrideHelp": "勾选要在这一层设置的字段，未勾选的继承上一层。",
+    "noOverrides": "还没有覆盖",
+    "removeTitle": "删除覆盖？",
+    "removeDescription": "{scope} 将改为继承上一层的策略。",
+    "level": "层级",
+    "scope": "对象",
+    "overrides": "覆盖的字段",
+    "pickScope": "选择对象",
+    "any": "不限",
+    "levels": {
+      "platform": "平台默认",
+      "tenant": "租户",
+      "project": "项目",
+      "target": "机器",
+      "instance_class": "规格",
+      "instance": "实例"
+    },
+    "effectiveTitle": "生效策略预览",
+    "effectiveDescription": "选择项目（可加机器与规格）查看合并后的最终值及其来源。",
+    "noProjects": "还没有项目。",
+    "field": "字段",
+    "value": "生效值",
+    "source": "来源",
+    "inherit": "继承上一层",
+    "inheritValue": "继承：{value}",
+    "override": "在本层设置 {field}",
+    "never": "不自动休眠",
+    "yes": "是",
+    "no": "否",
+    "range": "取值范围 {min} – {max}",
+    "daysInvalid": "用逗号分隔的天数，例如 7, 1",
+    "fields": {
+      "idle_timeout_minutes": "存活时间（分钟）",
+      "member_adjustable": "成员可调整存活时间",
+      "keep_awake_max_hours": "保持唤醒上限（小时）",
+      "pending_approval_hold_minutes": "待确认操作阻止休眠（分钟）",
+      "hibernate_grace_seconds": "休眠宽限（秒）",
+      "member_pin_allowed": "成员可以钉住实例",
+      "deletion_grace_hours": "删除宽限期（小时）",
+      "reclaim_after_days": "长期未用回收（天）",
+      "reclaim_notice_days": "回收前通知（提前天数）",
+      "snapshot_on_reclaim": "回收前创建快照",
+      "archive_retention_days": "归档保留（天）"
+    },
+    "help": {
+      "idle_timeout_minutes": "没有活跃会话、终端命令与待确认操作超过这段时间后自动休眠。",
+      "member_adjustable": "允许成员在上级范围内调整自己实例的存活时间。",
+      "keep_awake_max_hours": "成员一次最多保持唤醒多久（1–49）。",
+      "pending_approval_hold_minutes": "有等待确认的权限请求时推迟休眠的最长时间；0 表示不推迟。",
+      "hibernate_grace_seconds": "休眠前给进程优雅退出的时间。",
+      "member_pin_allowed": "钉住的实例不会被长期未用回收。",
+      "deletion_grace_hours": "删除后可以撤销的时间。",
+      "reclaim_after_days": "长期未使用的实例被回收（M4 生效，当前只保存）。",
+      "reclaim_notice_days": "回收前按这些天数提前通知所有者。",
+      "snapshot_on_reclaim": "回收前保存快照以便恢复。",
+      "archive_retention_days": "归档实例的保留时间。"
+    }
+  },
+  "quotas": {
+    "tenantTitle": "租户上限与用量",
+    "tenantDescription": "上限来自套餐与平台的覆盖，只读。",
+    "defaultsTitle": "成员默认配额",
+    "defaultsDescription": "每个成员默认的上限；留空沿用套餐默认值（占位符显示）。",
+    "projectsTitle": "项目配额",
+    "projectsDescription": "项目内全部成员合计的上限；留空表示不在项目级限制。",
+    "membersTitle": "成员配额",
+    "membersDescription": "生效值 = 套餐默认 < 成员默认配额 < 单独设置。",
+    "project": "项目",
+    "member": "成员",
+    "saved": "配额已保存",
+    "unlimited": "不限",
+    "invalid": "请输入非负整数",
+    "noProjects": "还没有项目",
+    "noMembers": "还没有成员",
+    "editProject": "{name} 的项目配额",
+    "editProjectHelp": "整体替换项目配额；留空的项不在项目级限制。",
+    "editMember": "{name} 的单独配额",
+    "editMemberHelp": "留空的项使用成员默认配额。",
+    "keys": {
+      "instances": "实例数",
+      "running_instances": "同时运行",
+      "cpu_cores": "CPU（核）",
+      "memory_gib": "内存（GiB）",
+      "storage_gib": "存储（GiB）"
+    }
+  },
+  "providers": {
+    "tab": "模型供应商",
+    "create": "添加供应商",
+    "edit": "修改 {name}",
+    "description": "成员在实例中只能选到这里列出的模型。修改后需要重启实例生效。",
+    "created": "供应商已添加",
+    "updated": "供应商已更新",
+    "deleted": "供应商已删除",
+    "deleteTitle": "删除供应商？",
+    "deleteDescription": "使用 {name} 的实例在重启后将无法访问该供应商。",
+    "empty": "还没有模型供应商",
+    "emptyDescription": "添加 Anthropic（Claude Code）或 OpenAI（Codex）供应商后，实例才能调用模型。",
+    "types": {
+      "anthropic": "Anthropic",
+      "openai": "OpenAI（Responses API）"
+    },
+    "typeHelp": {
+      "anthropic": "供 Claude Code 使用。",
+      "openai": "供 Codex 使用。"
+    },
+    "baseUrlHelp": "留空使用官方地址；可以填写兼容的网关地址。",
+    "apiKeyHelp": "保存为租户级密钥，只写不读。",
+    "modelsHelp": "模型标识与显示名；成员只能选到这里的模型。",
+    "displayName": "显示名（可选）",
+    "addModel": "添加模型",
+    "modelSlug": "模型 {n} 的标识",
+    "modelName": "模型 {n} 的显示名",
+    "removeModel": "移除模型 {n}",
+    "fields": {
+      "type": "类型",
+      "name": "名称",
+      "baseUrl": "Base URL",
+      "apiKey": "API Key",
+      "models": "可用模型",
+      "projects": "可用项目"
+    }
+  },
+  "secrets": {
+    "tab": "租户级密钥",
+    "create": "新建密钥",
+    "edit": "修改 {name}",
+    "writeOnly": "密钥值只写不读，保存后只显示末 4 位。",
+    "created": "密钥已创建",
+    "updated": "密钥已更新",
+    "rotated": "密钥已轮换",
+    "deleted": "密钥已删除",
+    "deleteTitle": "删除密钥？",
+    "deleteDescription": "实例上对 {name} 的绑定会解除，下次启动时不再注入。",
+    "empty": "还没有密钥",
+    "emptyDescription": "密钥以环境变量或文件的形式注入实例，明文只存在于实例内存中。",
+    "keepValue": "留空保持不变（当前末 4 位 {last4}）",
+    "fileHelp": "写入实例内 /run/opengent/secrets/{name}。",
+    "editLabel": "修改 {name}",
+    "deleteLabel": "删除 {name}",
+    "types": {
+      "env": "环境变量",
+      "file": "文件",
+      "api_key": "API Key"
+    },
+    "typeHelp": {
+      "env": "注入为环境变量（同时写入密钥文件）。",
+      "file": "只写入实例内的密钥文件。",
+      "api_key": "供模型供应商引用，不能绑定到实例。"
+    },
+    "fields": {
+      "type": "类型",
+      "name": "名称",
+      "envName": "环境变量名",
+      "fileName": "文件名",
+      "value": "值",
+      "newValue": "新值（轮换）",
+      "description": "说明",
+      "projects": "可用项目",
+      "updated": "更新时间"
+    },
+    "validation": {
+      "name": "字母或数字开头，可包含字母、数字、_ . -",
+      "env": "大写字母、数字与下划线，例如 GH_TOKEN"
+    }
+  },
+  "egress": {
+    "tabs": {
+      "rules": "白名单规则",
+      "presets": "内置预设",
+      "requests": "放行申请",
+      "blocks": "拦截记录"
+    },
+    "addRule": "添加规则",
+    "ruleHelp": "出站默认拒绝，只放行白名单；拒绝规则优先。规则在 60 秒内下发到节点。",
+    "ruleCreated": "规则已添加",
+    "ruleDeleted": "规则已删除",
+    "deleteTitle": "删除规则？",
+    "deleteDescription": "{target} 的规则将在 60 秒内失效。",
+    "deleteLabel": "删除 {target} 的规则",
+    "tenantScope": "租户级",
+    "permanent": "永久",
+    "private": "私有地址段",
+    "privateWarning": "这是私有或本地地址段，放行后实例可以访问内网服务，请确认风险。云元数据地址任何情况下都不会放行。",
+    "targetHelp": "域名（支持 *. 通配）或 IP / CIDR。",
+    "invalidTarget": "请输入域名、IP 或 CIDR",
+    "invalidPorts": "用逗号分隔的端口（1–65535）",
+    "noRules": "还没有规则",
+    "noRulesDescription": "内置预设已放行模型供应商、Git 托管与包管理器等常用地址。",
+    "actions": {
+      "allow": "放行",
+      "deny": "拒绝"
+    },
+    "sources": {
+      "manual": "手动",
+      "request": "申请",
+      "capability": "Skill / MCP / 插件"
+    },
+    "fields": {
+      "scope": "范围",
+      "target": "目标",
+      "ports": "端口",
+      "action": "动作",
+      "source": "来源",
+      "expires": "到期时间",
+      "description": "说明",
+      "reason": "理由",
+      "requester": "申请人",
+      "decision": "处理结果",
+      "status": "状态",
+      "host": "目标",
+      "blockReason": "原因",
+      "instance": "实例",
+      "count": "次数",
+      "lastSeen": "最近一次"
+    },
+    "presets": {
+      "model_providers": "模型供应商",
+      "agent_endpoints": "Agent 服务端点",
+      "git_hosting": "Git 托管",
+      "package_managers": "包管理器",
+      "system_sources": "系统软件源"
+    },
+    "presetHelp": {
+      "model_providers": "按已配置的模型供应商生成。",
+      "agent_endpoints": "Claude Code、Codex 等 Agent 的服务地址。",
+      "git_hosting": "GitHub、GitLab 等代码托管。",
+      "package_managers": "npm、PyPI、Go 模块等包仓库。",
+      "system_sources": "操作系统软件源。"
+    },
+    "presetEnabled": "预设已启用",
+    "presetDisabled": "预设已停用",
+    "presetEmpty": "没有域名",
+    "statuses": {
+      "pending": "待审批",
+      "approved": "已批准",
+      "rejected": "已拒绝"
+    },
+    "noRequests": {
+      "pending": "没有待审批的申请",
+      "approved": "没有已批准的申请",
+      "rejected": "没有已拒绝的申请"
+    },
+    "approve": "批准",
+    "reject": "拒绝",
+    "approved": "申请已批准",
+    "rejected": "申请已拒绝",
+    "approveTitle": "批准放行申请",
+    "rejectTitle": "拒绝放行申请",
+    "decisionSummary": "{project} 申请放行 {target}。",
+    "narrowHelp": "可以收窄范围（例如把通配域名改为具体域名）。",
+    "toTenant": "升级为租户级规则（对全部项目生效）",
+    "rejectReason": "拒绝原因（会通知申请人）",
+    "searchHost": "按目标搜索",
+    "noBlocks": "最近 7 天没有拦截",
+    "noBlocksDescription": "实例访问白名单之外的地址时会记录在这里。",
+    "blockReasons": {
+      "dns_not_allowed": "域名不在白名单（DNS）",
+      "domain_not_allowed": "域名不在白名单",
+      "address_not_allowed": "地址不在白名单",
+      "no_target_host": "缺少目标主机名",
+      "resolve_failed": "解析失败"
+    }
+  }
+}

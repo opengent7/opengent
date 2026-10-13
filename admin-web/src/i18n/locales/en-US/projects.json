@@ -16,7 +16,9 @@
   "actionsFor": "Actions for {name}",
   "tabs": {
     "overview": "Overview",
-    "members": "Members"
+    "members": "Members",
+    "machines": "Machines",
+    "instances": "Instances"
   },
   "create": {
     "open": "New project",
@@ -75,5 +77,20 @@
     "description": "Projects appear here once a tenant admin makes you a project admin.",
     "adminDescription": "Create a project and add members so they can use instances in it.",
     "filtered": "No projects match the filters"
+  },
+  "machines": {
+    "assign": "Assign machines",
+    "assignDescription": "Tenant-shared machines are available to every project; here you choose which machines limited to selected projects include this one.",
+    "noAssignable": "No machines are limited to selected projects.",
+    "onlyProject": "Assigned only to this project; change it on the machine page",
+    "saved": "Machines updated",
+    "empty": "No machines available to this project",
+    "emptyDescription": "Instances can be created once a tenant admin connects a machine and shares it with the tenant or this project."
+  },
+  "scope": {
+    "all": "All projects",
+    "selected": "Selected projects",
+    "none": "No projects yet",
+    "pickOne": "Select at least one project; otherwise all projects are included"
   }
 }

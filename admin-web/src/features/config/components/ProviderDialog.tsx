@@ -1,0 +1,226 @@
+import type { components } from "@opengent/sdk";
+import { PlusIcon, XIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Spinner } from "~/components/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { configKeys } from "~/features/config/api";
+import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type Provider = components["schemas"]["ModelProvider"];
+type Model = components["schemas"]["ProviderModel"];
+const TYPES = ["anthropic", "openai"] as const;
+
+type ProviderDialogProps = {
+  tenant: string;
+  initial: Provider | null;
+  usedTypes: string[];
+  onClose: () => void;
+};
+
+/**
+ * 模型供应商（需求文档 §10.2.9）：anthropic 供 Claude Code、openai（Responses API）供 Codex，每种最多一个。API Key 保存为
+ * 租户级密钥，只写不读；可用模型手工填写（成员只能选到这里列出的模型）。
+ */
+export function ProviderDialog({ tenant, initial, usedTypes, onClose }: ProviderDialogProps) {
+  const { t } = useTranslation(["config", "common"]);
+  const [type, setType] = useState<(typeof TYPES)[number]>(
+    initial?.type ?? TYPES.find((x) => !usedTypes.includes(x)) ?? "anthropic",
+  );
+  const [name, setName] = useState(initial?.name ?? "");
+  const [baseURL, setBaseURL] = useState(initial?.base_url ?? "");
+  const [apiKey, setApiKey] = useState("");
+  const [models, setModels] = useState<Model[]>(initial?.models ?? [{ slug: "", name: "" }]);
+  const [projects, setProjects] = useState<string[]>(initial?.allowed_project_ids ?? []);
+  const [error, setError] = useState<unknown>(null);
+  const cleaned = models
+    .filter((m) => m.slug.trim() !== "")
+    .map((m) => ({ slug: m.slug.trim(), name: m.name?.trim() || undefined }));
+  const urlValid = baseURL === "" || /^https?:\/\/\S+$/.test(baseURL);
+  const valid =
+    name.trim() !== "" && urlValid && cleaned.length > 0 && (initial !== null || apiKey !== "");
+  const save = useApiMutation({
+    mutationFn: () => {
+      const body = {
+        name: name.trim(),
+        base_url: baseURL || undefined,
+        models: cleaned,
+        allowed_project_ids: projects,
+        api_key: apiKey || undefined,
+      };
+      return initial
+        ? api.modelProviders.update({ path: { provider: initial.id }, body })
+        : api.modelProviders.create({ body: { ...body, type } });
+    },
+    invalidate: [configKeys.providers(tenant), configKeys.secrets(tenant)],
+    success: initial ? t("config:providers.updated") : t("config:providers.created"),
+    onSuccess: onClose,
+  });
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            {initial
+              ? t("config:providers.edit", { name: initial.name })
+              : t("config:providers.create")}
+          </DialogTitle>
+          <DialogDescription>{t("config:providers.description")}</DialogDescription>
+        </DialogHeader>
+        <div className="max-h-[65vh] overflow-y-auto">
+          <FieldGroup>
+            {error ? <ErrorAlert error={error} /> : null}
+            <Field>
+              <FieldLabel>{t("config:providers.fields.type")}</FieldLabel>
+              <ToggleGroup
+                variant="outline"
+                size="sm"
+                aria-label={t("config:providers.fields.type")}
+                disabled={Boolean(initial)}
+                value={[type]}
+                onValueChange={(v) => v[0] && setType(v[0] as (typeof TYPES)[number])}
+              >
+                {TYPES.map((x) => (
+                  <ToggleGroupItem key={x} value={x} disabled={!initial && usedTypes.includes(x)}>
+                    {t(`config:providers.types.${x}`)}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              <FieldDescription>{t(`config:providers.typeHelp.${type}`)}</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="provider-name">{t("config:providers.fields.name")}</FieldLabel>
+              <Input id="provider-name" value={name} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Field data-invalid={!urlValid}>
+              <FieldLabel htmlFor="provider-url">{t("config:providers.fields.baseUrl")}</FieldLabel>
+              <Input
+                id="provider-url"
+                className="font-mono"
+                placeholder={
+                  type === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"
+                }
+                value={baseURL}
+                onChange={(e) => setBaseURL(e.target.value.trim())}
+              />
+              <FieldDescription>{t("config:providers.baseUrlHelp")}</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="provider-key">{t("config:providers.fields.apiKey")}</FieldLabel>
+              <Input
+                id="provider-key"
+                type="password"
+                autoComplete="off"
+                placeholder={
+                  initial
+                    ? t("config:secrets.keepValue", { last4: initial.api_key_last4 })
+                    : undefined
+                }
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+              />
+              <FieldDescription>{t("config:providers.apiKeyHelp")}</FieldDescription>
+            </Field>
+            <FieldSet>
+              <FieldLegend variant="label">{t("config:providers.fields.models")}</FieldLegend>
+              <FieldDescription>{t("config:providers.modelsHelp")}</FieldDescription>
+              <div className="flex flex-col gap-2">
+                {models.map((m, i) => (
+                  // oxlint-disable-next-line react/no-array-index-key -- 可编辑行没有稳定 ID，按位置对应输入框。
+                  <div key={i} className="flex gap-2">
+                    <Input
+                      aria-label={t("config:providers.modelSlug", { n: i + 1 })}
+                      className="font-mono"
+                      placeholder={type === "anthropic" ? "claude-sonnet-5-5" : "gpt-6"}
+                      value={m.slug}
+                      onChange={(e) =>
+                        setModels(
+                          models.map((x, j) => (j === i ? { ...x, slug: e.target.value } : x)),
+                        )
+                      }
+                    />
+                    <Input
+                      aria-label={t("config:providers.modelName", { n: i + 1 })}
+                      placeholder={t("config:providers.displayName")}
+                      value={m.name ?? ""}
+                      onChange={(e) =>
+                        setModels(
+                          models.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)),
+                        )
+                      }
+                    />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={t("config:providers.removeModel", { n: i + 1 })}
+                      onClick={() => setModels(models.filter((_, j) => j !== i))}
+                    >
+                      <XIcon />
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="self-start"
+                  onClick={() => setModels([...models, { slug: "", name: "" }])}
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  {t("config:providers.addModel")}
+                </Button>
+              </div>
+            </FieldSet>
+            <Field>
+              <FieldLabel>{t("config:providers.fields.projects")}</FieldLabel>
+              <ProjectScopePicker
+                tenant={tenant}
+                idPrefix="provider-project"
+                label={t("config:providers.fields.projects")}
+                value={projects}
+                onChange={setProjects}
+              />
+            </Field>
+          </FieldGroup>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            disabled={!valid || save.isPending}
+            onClick={() => {
+              setError(null);
+              save.mutate(undefined, { onError: setError });
+            }}
+          >
+            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("common:actions.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

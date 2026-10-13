@@ -1,0 +1,114 @@
+import { expect, test } from "@playwright/test";
+
+import { mockApi } from "./mockApi";
+
+test.describe("machines", () => {
+  test("connects a Docker host through the wizard and waits for the node", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/targets");
+    await page.getByRole("button", { name: "接入机器" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("button", { name: /Kubernetes/ })).toBeDisabled();
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByLabel("名称").fill("edge");
+    await dialog.getByLabel("标签").fill("zone=sh-a");
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByRole("button", { name: "指定项目" }).click();
+    await expect(dialog.getByRole("button", { name: "创建并生成安装命令" })).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: "Web" }).click();
+    await dialog.getByRole("button", { name: "创建并生成安装命令" }).click();
+
+    await expect(dialog.getByLabel("安装命令")).toHaveValue(/--token ogn_test --target tgt_edge/);
+    await expect(dialog.getByRole("listitem").filter({ hasText: "节点上报并就绪" })).toBeVisible();
+    await dialog.getByRole("button", { name: "查看机器" }).click({ timeout: 15_000 });
+    await expect(page).toHaveURL(/\/t\/acme\/targets\/tgt_edge$/);
+    await expect(page.getByText("fresh-host")).toBeVisible();
+  });
+
+  test("manages nodes, visibility and deletion of a machine", async ({ page }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/targets/tgt_main");
+    await page.getByRole("button", { name: "worker-1 的操作" }).click();
+    await page.getByRole("menuitem", { name: "封锁" }).click();
+    await expect(page.getByRole("row", { name: /worker-1/ }).getByText("已封锁")).toBeVisible();
+
+    await page.getByRole("tab", { name: "可见范围" }).click();
+    await page.getByRole("button", { name: "指定项目" }).click();
+    await page.getByRole("checkbox", { name: "API" }).click();
+    await page.getByRole("button", { name: "保存" }).click();
+    await expect
+      .poll(() => state.targets[0])
+      .toMatchObject({ visibility: "projects", project_ids: ["prj_api"] });
+
+    await page.getByRole("tab", { name: "设置" }).click();
+    await expect(page.getByRole("button", { name: "删除机器" })).toBeDisabled();
+  });
+
+  test("lists nodes across machines", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/nodes");
+    const row = page.getByRole("row", { name: /worker-1/ });
+    await expect(row.getByRole("link", { name: "main" })).toBeVisible();
+    await expect(row.getByText("就绪")).toBeVisible();
+  });
+});
+
+test.describe("instances", () => {
+  test("filters through the URL and runs lifecycle actions with progress", async ({ page }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/instances?state=running");
+    await expect(page.getByRole("link", { name: "bob-dev" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "bob-old" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "bob-dev 的操作" }).click();
+    await expect(page.getByRole("menuitem", { name: "启动" })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "休眠" }).click();
+    await expect(page.getByText("bob-dev 已休眠")).toBeVisible();
+    expect(state.instances.find((i) => i.id === "ins_bob-dev")?.state).toBe("hibernated");
+
+    await page.getByRole("button", { name: "清除筛选" }).click();
+    await expect(page).toHaveURL(/\/instances$/);
+    await page.getByLabel("搜索实例名称").fill("carol");
+    await expect(page).toHaveURL(/q=carol/);
+    await expect(page.getByRole("link", { name: "carol-api" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "bob-dev" })).toHaveCount(0);
+  });
+
+  test("bulk-stops the selected instances", async ({ page }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/instances");
+    await page.getByRole("checkbox", { name: "选择本页全部" }).click();
+    await expect(page.getByText("已选 3 个")).toBeVisible();
+    await page.getByRole("button", { name: "停止 (2)" }).click();
+    await expect
+      .poll(() => state.instances.map((i) => i.state))
+      .toEqual(["stopped", "stopped", "stopped"]);
+  });
+
+  test("instance detail enables actions by state and never offers entering the instance", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/instances/ins_bob-old");
+    const toolbar = page.getByRole("toolbar", { name: "生命周期操作" });
+    await expect(toolbar.getByRole("button", { name: "启动" })).toBeVisible();
+    await expect(toolbar.getByRole("button", { name: "停止" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /进入|打开实例|连接/ })).toHaveCount(0);
+
+    await toolbar.getByRole("button", { name: "立即删除" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog.getByRole("button", { name: "立即删除" })).toBeDisabled();
+    await dialog.getByLabel("输入 bob-old 以确认").fill("bob-old");
+    await dialog.getByRole("button", { name: "立即删除" }).click();
+    await expect.poll(() => state.instances.some((i) => i.id === "ins_bob-old")).toBe(false);
+  });
+
+  test("project tabs show the project's machines and instances", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/projects/prj_api?tab=instances");
+    await expect(page.getByRole("link", { name: "carol-api" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "bob-dev" })).toHaveCount(0);
+    await page.getByRole("tab", { name: "可用机器" }).click();
+    await expect(page.getByRole("link", { name: "main" })).toBeVisible();
+  });
+});

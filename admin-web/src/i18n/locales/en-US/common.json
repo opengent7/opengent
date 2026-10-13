@@ -60,7 +60,10 @@
     "edit": "Edit",
     "delete": "Delete",
     "add": "Add",
-    "remove": "Remove"
+    "remove": "Remove",
+    "back": "Back",
+    "next": "Next",
+    "confirm": "Confirm"
   },
   "placeholder": {
     "title": "Coming soon",

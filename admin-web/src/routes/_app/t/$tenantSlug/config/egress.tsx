@@ -1,9 +1,23 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
+import { z } from "zod";
 
-import { SectionPlaceholder } from "~/components/SectionPlaceholder";
 import { requireCan } from "~/features/access/guard";
+import { EGRESS_TABS, EgressPage } from "~/features/config/components/EgressPage";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/egress")({
+  validateSearch: z.object({
+    tab: z.enum(EGRESS_TABS).catch("rules").default("rules"),
+    status: z.enum(["pending", "approved", "rejected"]).catch("pending").default("pending"),
+    host: z.string().optional(),
+    cursor: z.string().optional(),
+  }),
+  search: {
+    middlewares: [stripSearchParams({ tab: "rules" as const, status: "pending" as const })],
+  },
   beforeLoad: requireCan("config.view"),
-  component: () => <SectionPlaceholder navKey="egress" />,
+  component: EgressRoute,
 });
+
+function EgressRoute() {
+  return <EgressPage tenant={Route.useParams().tenantSlug} search={Route.useSearch()} />;
+}

@@ -60,7 +60,10 @@
     "edit": "编辑",
     "delete": "删除",
     "add": "添加",
-    "remove": "移除"
+    "remove": "移除",
+    "back": "上一步",
+    "next": "下一步",
+    "confirm": "确定"
   },
   "placeholder": {
     "title": "即将推出",
