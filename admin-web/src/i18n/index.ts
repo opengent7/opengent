@@ -17,6 +17,7 @@ import enMachines from "./locales/en-US/machines.json";
 import enInstances from "./locales/en-US/instances.json";
 import enProjects from "./locales/en-US/projects.json";
 import enUsers from "./locales/en-US/users.json";
+import enPlatform from "./locales/en-US/platform.json";
 import zhAuth from "./locales/zh-CN/auth.json";
 import zhCommon from "./locales/zh-CN/common.json";
 import zhNav from "./locales/zh-CN/nav.json";
@@ -32,6 +33,7 @@ import zhMachines from "./locales/zh-CN/machines.json";
 import zhInstances from "./locales/zh-CN/instances.json";
 import zhProjects from "./locales/zh-CN/projects.json";
 import zhUsers from "./locales/zh-CN/users.json";
+import zhPlatform from "./locales/zh-CN/platform.json";
 
 export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -57,6 +59,7 @@ export const resources = {
     instances: zhInstances,
     projects: zhProjects,
     users: zhUsers,
+    platform: zhPlatform,
   },
   "en-US": {
     common: enCommon,
@@ -74,6 +77,7 @@ export const resources = {
     instances: enInstances,
     projects: enProjects,
     users: enUsers,
+    platform: enPlatform,
   },
 } as const;
 

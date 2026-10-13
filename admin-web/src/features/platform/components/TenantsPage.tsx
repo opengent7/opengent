@@ -1,0 +1,194 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import type { ColumnDef } from "@tanstack/react-table";
+import { Building2Icon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { DataTable } from "~/components/DataTable";
+import { PageHeader } from "~/components/PageHeader";
+import { StatusBadge } from "~/components/StatusBadge";
+import { Button } from "~/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
+import { platformKeys, plansQuery, tenantPageQuery } from "~/features/platform/api";
+import { CreateTenantDialog } from "~/features/platform/components/CreateTenantDialog";
+import { TenantPlanDialog } from "~/features/platform/components/TenantPlanDialog";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
+import { formatDate } from "~/lib/format";
+
+type Tenant = components["schemas"]["Tenant"];
+
+/** 租户管理（需求文档 §10.2.14）：创建、进入租户视图、更换套餐与配额覆盖、停用 / 恢复。 */
+export function TenantsPage({ cursor }: { cursor?: string }) {
+  const { t } = useTranslation(["platform", "nav", "common"]);
+  const navigate = useNavigate({ from: "/platform/tenants" });
+  const query = useQuery(tenantPageQuery(cursor));
+  const plans = useQuery(plansQuery());
+  const pagination = useCursorPage(
+    cursor,
+    (c) => void navigate({ search: { cursor: c }, replace: true }),
+    query.data?.next_page_token,
+  );
+  const [creating, setCreating] = useState(false);
+  const [planOf, setPlanOf] = useState<Tenant | null>(null);
+  const [suspending, setSuspending] = useState<Tenant | null>(null);
+  const invalidate = [platformKeys.tenants()];
+  const suspend = useApiMutation({
+    mutationFn: (x: Tenant) => api.tenants.suspend({ path: { tenant: x.id }, body: {} }),
+    invalidate,
+    success: (_, x) => t("platform:tenants.suspended", { name: x.name }),
+  });
+  const resume = useApiMutation({
+    mutationFn: (x: Tenant) => api.tenants.resume({ path: { tenant: x.id }, body: {} }),
+    invalidate,
+    success: (_, x) => t("platform:tenants.resumed", { name: x.name }),
+  });
+  const planName = (id: string) => plans.data?.items.find((p) => p.id === id)?.name ?? id;
+  const columns: ColumnDef<Tenant>[] = [
+    {
+      id: "name",
+      header: t("platform:tenants.name"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <Link
+            to="/t/$tenantSlug"
+            params={{ tenantSlug: row.original.slug }}
+            className="font-medium hover:underline"
+          >
+            {row.original.name}
+          </Link>
+          <span className="font-mono text-muted-foreground">{row.original.slug}</span>
+        </div>
+      ),
+    },
+    {
+      id: "status",
+      header: t("platform:tenants.status"),
+      cell: ({ row }) => <StatusBadge kind="tenant" status={row.original.status} />,
+    },
+    {
+      id: "plan",
+      header: t("platform:tenants.plan"),
+      cell: ({ row }) => planName(row.original.plan_id),
+    },
+    {
+      id: "overrides",
+      header: t("platform:tenants.overrides"),
+      meta: { label: t("platform:tenants.overrides") },
+      cell: ({ row }) => {
+        const n = Object.keys(row.original.quota_overrides).length;
+        return (
+          <span className="text-muted-foreground">
+            {n ? t("platform:tenants.overrideCount", { count: n }) : "—"}
+          </span>
+        );
+      },
+    },
+    {
+      id: "created",
+      header: t("platform:tenants.created_at"),
+      meta: { label: t("platform:tenants.created_at") },
+      cell: ({ row }) => (
+        <span className="text-muted-foreground tabular-nums">
+          {formatDate(row.original.created_at)}
+        </span>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-10" },
+      cell: ({ row }) => {
+        const x = row.original;
+        return (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("platform:actionsFor", { name: x.name })}
+                />
+              }
+            >
+              <MoreHorizontalIcon />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuGroup>
+                <DropdownMenuItem
+                  render={<Link to="/t/$tenantSlug" params={{ tenantSlug: x.slug }} />}
+                >
+                  {t("platform:tenants.enterView")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setPlanOf(x)}>
+                  {t("platform:tenants.changePlan")}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                {x.status === "active" ? (
+                  <DropdownMenuItem variant="destructive" onClick={() => setSuspending(x)}>
+                    {t("platform:tenants.suspend")}
+                  </DropdownMenuItem>
+                ) : x.status === "suspended" ? (
+                  <DropdownMenuItem onClick={() => resume.mutate(x)}>
+                    {t("platform:tenants.resume")}
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        );
+      },
+    },
+  ];
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={t("nav:items.tenants")}
+        description={t("nav:descriptions.tenants")}
+        actions={
+          <Button onClick={() => setCreating(true)}>
+            <PlusIcon data-icon="inline-start" />
+            {t("platform:tenants.create")}
+          </Button>
+        }
+      />
+      <DataTable
+        columns={columns}
+        data={query.data?.items}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(x) => x.id}
+        pagination={pagination}
+        empty={{ icon: Building2Icon, title: t("platform:tenants.empty") }}
+      />
+      {creating ? <CreateTenantDialog onClose={() => setCreating(false)} /> : null}
+      {planOf ? <TenantPlanDialog tenant={planOf} onClose={() => setPlanOf(null)} /> : null}
+      <ConfirmDialog
+        open={suspending !== null}
+        onOpenChange={(o) => !o && setSuspending(null)}
+        title={t("platform:tenants.suspendTitle")}
+        description={t("platform:tenants.suspendDescription", { name: suspending?.name ?? "" })}
+        confirmLabel={t("platform:tenants.suspend")}
+        destructive
+        typeToConfirm={suspending?.slug}
+        onConfirm={async () => {
+          if (suspending) await suspend.mutateAsync(suspending);
+        }}
+      />
+    </div>
+  );
+}

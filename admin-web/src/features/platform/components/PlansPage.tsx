@@ -1,0 +1,116 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { PageHeader } from "~/components/PageHeader";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
+import { platformKeys, plansQuery } from "~/features/platform/api";
+import { PlanQuotasForm, planQuotasValid } from "~/features/platform/components/PlanQuotasForm";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type Plan = components["schemas"]["Plan"];
+
+/** 套餐定义（需求文档 §10.2.14）：配额模板与项目数上限；修改对使用该套餐的租户立即生效。 */
+export function PlansPage() {
+  const { t } = useTranslation(["platform", "nav"]);
+  const query = useQuery(plansQuery());
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t("nav:items.plans")} description={t("nav:descriptions.plans")} />
+      {query.isPending ? (
+        <Skeleton className="h-64" />
+      ) : query.isError ? (
+        <ErrorAlert error={query.error} />
+      ) : (
+        query.data.items.map((p) => <PlanCard key={`${p.id}:${JSON.stringify(p)}`} plan={p} />)
+      )}
+    </div>
+  );
+}
+
+function PlanCard({ plan }: { plan: Plan }) {
+  const { t } = useTranslation(["platform", "common"]);
+  const [name, setName] = useState(plan.name);
+  const [maxProjects, setMaxProjects] = useState(plan.max_projects ?? 0);
+  const [quotas, setQuotas] = useState(plan.default_quotas);
+  const dirty =
+    name !== plan.name ||
+    maxProjects !== (plan.max_projects ?? 0) ||
+    JSON.stringify(quotas) !== JSON.stringify(plan.default_quotas);
+  const valid =
+    name.trim() !== "" &&
+    Number.isInteger(maxProjects) &&
+    maxProjects >= 0 &&
+    planQuotasValid(quotas);
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.tenants.updatePlan({
+        path: { plan: plan.id },
+        body: { name: name.trim(), max_projects: maxProjects, default_quotas: quotas },
+      }),
+    invalidate: [platformKeys.plans()],
+    success: t("platform:plans.saved"),
+  });
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          {plan.name}
+          <span className="font-mono text-xs font-normal text-muted-foreground">{plan.key}</span>
+          {plan.is_default ? <Badge>{t("platform:plans.default")}</Badge> : null}
+        </CardTitle>
+        <CardDescription>{t("platform:plans.description")}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <FieldGroup>
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field className="sm:col-span-2">
+              <FieldLabel htmlFor={`plan-${plan.id}-name`}>{t("platform:plans.name")}</FieldLabel>
+              <Input
+                id={`plan-${plan.id}-name`}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`plan-${plan.id}-projects`}>
+                {t("platform:plans.maxProjects")}
+              </FieldLabel>
+              <Input
+                id={`plan-${plan.id}-projects`}
+                type="number"
+                min={0}
+                value={maxProjects}
+                onChange={(e) => setMaxProjects(e.target.value === "" ? 0 : Number(e.target.value))}
+              />
+              <FieldDescription>{t("platform:plans.maxProjectsHelp")}</FieldDescription>
+            </Field>
+          </div>
+          <PlanQuotasForm idPrefix={`plan-${plan.id}`} value={quotas} onChange={setQuotas} />
+        </FieldGroup>
+      </CardContent>
+      <CardFooter className="justify-end pt-4">
+        <Button disabled={!dirty || !valid || save.isPending} onClick={() => save.mutate()}>
+          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+          {t("common:actions.save")}
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}

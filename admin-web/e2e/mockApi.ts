@@ -185,6 +185,11 @@ export type MockState = {
   passwordChanges: number;
   preferenceUpdates: unknown[];
   notifications: { id: string; title: string; body: string; read: boolean }[];
+  /** 平台区（超级管理员）。 */
+  tenants: Record<string, unknown>[];
+  plans: Record<string, unknown>[];
+  runtimes: Record<string, unknown>[];
+  agentVersions: Record<string, unknown>[];
 };
 
 export const PASSWORD = "correct-horse-battery";
@@ -233,6 +238,10 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     enterViewCalls: [],
     passwordChanges: 0,
     preferenceUpdates: [],
+    tenants: [],
+    plans: [],
+    runtimes: [],
+    agentVersions: [],
     notifications: opts.notifications ?? [],
   };
   const role = ROLE[opts.persona];
@@ -429,6 +438,67 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     created_at: "2026-10-10T08:00:00Z",
   });
 
+  state.tenants = [tenant(acme), { ...tenant(globex), status: "suspended" }];
+  state.plans = [
+    {
+      id: "pln_default",
+      key: "default",
+      name: "标准版",
+      default_quotas: { instances: 20, running_instances: 10 },
+      is_default: true,
+    },
+    { id: "pln_pro", key: "pro", name: "专业版", default_quotas: {}, is_default: false },
+  ];
+  state.runtimes = [
+    {
+      id: "rtv_1",
+      version: "0.3.0",
+      image: `registry.example.com/opengent/runtime@sha256:${"a".repeat(64)}`,
+      t3_version: "0.0.46",
+      runtime_agent_version: "0.3.0",
+      min_client_version: "0.3.0",
+      agent_constraints: {},
+      status: "published",
+      is_default: true,
+      blocked_reason: "",
+      created_at: now,
+    },
+    {
+      id: "rtv_2",
+      version: "0.4.0",
+      image: `registry.example.com/opengent/runtime@sha256:${"b".repeat(64)}`,
+      t3_version: "0.0.47",
+      runtime_agent_version: "0.4.0",
+      min_client_version: "0.3.0",
+      agent_constraints: {},
+      status: "testing",
+      is_default: false,
+      blocked_reason: "",
+      created_at: now,
+    },
+  ];
+  state.agentVersions = [
+    {
+      id: "agv_2",
+      agent_key: "claude-code",
+      version: "2.1.40",
+      status: "published",
+      channel: "stable",
+      compatible_runtime: ">=0.3",
+      blocked_reason: "",
+      created_at: now,
+    },
+    {
+      id: "agv_1",
+      agent_key: "claude-code",
+      version: "2.1.10",
+      status: "blocked",
+      compatible_runtime: "",
+      blocked_reason: "安全问题",
+      created_at: now,
+    },
+  ];
+
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -503,7 +573,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     }
     if (key === "GET /tenants") {
       if (opts.persona !== "superAdmin") return error(route, 403, "PERMISSION_DENIED");
-      return json(route, 200, { items: [tenant(acme), tenant(globex)] });
+      return json(route, 200, { items: state.tenants });
     }
     const getTenant = /^GET \/tenants\/([^/:]+)$/.exec(key);
     if (getTenant) {
@@ -811,29 +881,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       });
     }
     if (key === "GET /agents/claude-code/versions") {
-      return json(route, 200, {
-        items: [
-          {
-            id: "agv_2",
-            agent_key: "claude-code",
-            version: "2.1.40",
-            status: "published",
-            channel: "stable",
-            compatible_runtime: ">=0.3",
-            blocked_reason: "",
-            created_at: now,
-          },
-          {
-            id: "agv_1",
-            agent_key: "claude-code",
-            version: "2.1.10",
-            status: "blocked",
-            compatible_runtime: "",
-            blocked_reason: "安全问题",
-            created_at: now,
-          },
-        ],
-      });
+      return json(route, 200, { items: state.agentVersions });
     }
     const getPolicy = /^GET \/lifecycle-policies\/(project)\/([^/]+)$/.exec(key);
     if (getPolicy) {
@@ -1330,7 +1378,244 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       state.invitations = state.invitations.filter((x) => x.id !== inv[1]);
       return route.fulfill({ status: 204 });
     }
+    const platform = platformRoute(key, url, state, body, now);
+    if (platform) return json(route, platform.status, platform.body);
     return error(route, 404, "NOT_FOUND");
   });
   return state;
+}
+
+/** 平台区接口：返回响应，不处理时返回 undefined。 */
+function platformRoute(
+  key: string,
+  url: URL,
+  state: MockState,
+  body: () => Record<string, unknown>,
+  now: string,
+): { status: number; body: unknown } | undefined {
+  const ok = (b: unknown, status = 200) => ({ status, body: b });
+  if (key === "POST /tenants") {
+    const b = body();
+    const t = {
+      id: `tnt_${b.slug}`,
+      slug: b.slug,
+      name: b.name,
+      status: "active",
+      plan_id: b.plan_id ?? "pln_default",
+      default_locale: b.default_locale,
+      default_timezone: b.default_timezone,
+      quota_overrides: {},
+      quotas: {},
+      branding: {},
+      security_policy: { min_sandbox_level: "standard", allow_member_capabilities: true },
+      created_at: now,
+    };
+    state.tenants.push(t);
+    const admin = b.admin as { email: string };
+    return ok(
+      {
+        tenant: t,
+        admin: {
+          user_id: "usr_new",
+          email: admin.email,
+          created: true,
+          initial_password: "Init-Pass-123",
+        },
+        default_project_id: "prj_default",
+      },
+      201,
+    );
+  }
+  const tenantAction = /^POST \/tenants\/([^/:]+):(suspend|resume)$/.exec(key);
+  if (tenantAction) {
+    body();
+    const t = state.tenants.find((x) => x.slug === tenantAction[1] || x.id === tenantAction[1])!;
+    t.status = tenantAction[2] === "suspend" ? "suspended" : "active";
+    return ok(t);
+  }
+  const setPlan = /^PUT \/tenants\/([^/:]+)\/plan$/.exec(key);
+  if (setPlan) {
+    const b = body();
+    const t = state.tenants.find((x) => x.slug === setPlan[1] || x.id === setPlan[1])!;
+    Object.assign(t, b);
+    return ok(t);
+  }
+  if (key === "GET /plans") return ok({ items: state.plans });
+  const plan = /^PATCH \/plans\/([^/:]+)$/.exec(key);
+  if (plan) {
+    const p = state.plans.find((x) => x.id === plan[1])!;
+    Object.assign(p, body());
+    return ok(p);
+  }
+  if (key === "GET /runtimes") return ok({ items: state.runtimes });
+  if (key === "POST /runtimes") {
+    const b = body();
+    const r = {
+      id: `rtv_${state.runtimes.length + 1}`,
+      agent_constraints: {},
+      ...b,
+      status: "testing",
+      is_default: false,
+      blocked_reason: "",
+      created_at: now,
+    };
+    state.runtimes.push(r);
+    return ok(r, 201);
+  }
+  const rt = /^POST \/runtimes\/([^/:]+):(publish|set-default|deprecate|block)$/.exec(key);
+  if (rt) {
+    const b = body();
+    const r = state.runtimes.find((x) => x.version === rt[1])!;
+    if (rt[2] === "set-default") {
+      for (const x of state.runtimes) x.is_default = x === r;
+    } else {
+      r.status = { publish: "published", deprecate: "deprecated", block: "blocked" }[rt[2]!];
+      if (rt[2] === "block") r.blocked_reason = b?.reason ?? "";
+    }
+    return ok(r);
+  }
+  const agent = /^PATCH \/agents\/([^/:]+)$/.exec(key);
+  if (agent) return ok({ key: agent[1], ...body() });
+  if (key === "POST /agents/claude-code/versions") {
+    const b = body();
+    const v = {
+      id: `agv_${state.agentVersions.length + 1}`,
+      agent_key: "claude-code",
+      compatible_runtime: "",
+      ...b,
+      status: "testing",
+      blocked_reason: "",
+      created_at: now,
+    };
+    state.agentVersions.unshift(v);
+    return ok(v, 201);
+  }
+  const av =
+    /^POST \/agents\/claude-code\/versions\/([^/:]+):(verify|publish|deprecate|block)$/.exec(key);
+  if (av) {
+    const b = body();
+    const v = state.agentVersions.find((x) => x.version === av[1] || x.id === av[1])!;
+    v.status = {
+      verify: "verified",
+      publish: "published",
+      deprecate: "deprecated",
+      block: "blocked",
+    }[av[2]!];
+    if (av[2] === "publish") v.channel = b?.channel;
+    if (av[2] === "block") v.blocked_reason = b?.reason ?? "";
+    return ok(v);
+  }
+  if (key === "GET /platform/projects") {
+    const q = url.searchParams.get("q") ?? "";
+    const tenantID = url.searchParams.get("tenant_id");
+    const items = [
+      {
+        id: "prj_web",
+        tenant_id: "tnt_acme",
+        tenant_slug: "acme",
+        tenant_name: "Acme",
+        slug: "web",
+        name: "Web",
+        status: "active",
+        member_count: 3,
+        instance_count: 2,
+        created_at: now,
+      },
+      {
+        id: "prj_ops",
+        tenant_id: "tnt_globex",
+        tenant_slug: "globex",
+        tenant_name: "Globex",
+        slug: "ops",
+        name: "Ops",
+        status: "archived",
+        member_count: 1,
+        instance_count: 0,
+        created_at: now,
+      },
+    ].filter(
+      (x) =>
+        (!q || x.name.toLowerCase().includes(q.toLowerCase())) &&
+        (!tenantID || x.tenant_id === tenantID),
+    );
+    return ok({ items });
+  }
+  if (key === "GET /platform/users") {
+    const q = url.searchParams.get("q") ?? "";
+    const items = [
+      {
+        id: "usr_1",
+        email: "alice@example.com",
+        name: "Alice Zhang",
+        status: "active",
+        is_super_admin: true,
+        tenants: [],
+        last_login_at: now,
+        created_at: now,
+      },
+      {
+        id: "usr_2",
+        email: "bob@example.com",
+        name: "Bob Li",
+        status: "active",
+        is_super_admin: false,
+        tenants: [{ id: "tnt_acme", slug: "acme", role: "tenant_admin" }],
+        created_at: now,
+      },
+    ].filter((x) => !q || `${x.name} ${x.email}`.toLowerCase().includes(q.toLowerCase()));
+    return ok({ items });
+  }
+  if (key === "GET /platform/audit-logs") {
+    const tenantID = url.searchParams.get("tenant_id");
+    const items = [
+      {
+        id: "aud_p1",
+        tenant_id: "tnt_globex",
+        actor_type: "user",
+        actor_id: "usr_1",
+        actor_role: "super_admin",
+        ip: "203.0.113.9",
+        user_agent: "Mozilla/5.0",
+        action: "suspendTenant",
+        resource_type: "tenant",
+        resource_id: "tnt_globex",
+        params: {},
+        result: "success",
+        created_at: now,
+      },
+      {
+        id: "aud_p2",
+        actor_type: "user",
+        actor_id: "usr_x",
+        actor_role: "",
+        ip: "198.51.100.4",
+        user_agent: "curl/8",
+        action: "login",
+        resource_type: "user",
+        resource_id: "",
+        params: {},
+        result: "failure",
+        created_at: now,
+      },
+    ].filter((x) => !tenantID || x.tenant_id === tenantID);
+    return ok({ items });
+  }
+  if (key === "GET /settings") {
+    return ok({
+      branding: { display_name: "OpenGent" },
+      default_locale: "zh-CN",
+      default_timezone: "Asia/Shanghai",
+      public_url: "https://console.example.com",
+      env_domain: "env.console.example.com",
+      updated_at: now,
+    });
+  }
+  if (key === "PUT /settings")
+    return ok({
+      ...body(),
+      public_url: "https://console.example.com",
+      env_domain: "env.console.example.com",
+      updated_at: now,
+    });
+  return undefined;
 }

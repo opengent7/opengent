@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { SectionPlaceholder } from "~/components/SectionPlaceholder";
+import { AgentCatalogPage } from "~/features/platform/components/AgentCatalogPage";
 
 export const Route = createFileRoute("/_app/platform/agents")({
-  component: () => <SectionPlaceholder navKey="agentCatalog" />,
+  component: AgentCatalogPage,
 });

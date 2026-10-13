@@ -1,0 +1,95 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Spinner } from "~/components/ui/spinner";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { platformKeys, plansQuery } from "~/features/platform/api";
+import {
+  PlanQuotasForm,
+  type PlanQuotas,
+  planQuotasValid,
+} from "~/features/platform/components/PlanQuotasForm";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type Tenant = components["schemas"]["Tenant"];
+
+/** 更换套餐与配额覆盖（需求文档 §10.2.14）：覆盖整体替换，留空的项沿用套餐默认值。 */
+export function TenantPlanDialog({ tenant, onClose }: { tenant: Tenant; onClose: () => void }) {
+  const { t } = useTranslation(["platform", "common"]);
+  const plans = useQuery(plansQuery());
+  const [plan, setPlan] = useState(tenant.plan_id);
+  const [overrides, setOverrides] = useState<PlanQuotas>(tenant.quota_overrides);
+  const [error, setError] = useState<unknown>(null);
+  const defaults = plans.data?.items.find((p) => p.id === plan)?.default_quotas;
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.tenants.setPlan({
+        path: { tenant: tenant.id },
+        body: { plan_id: plan, quota_overrides: overrides },
+      }),
+    invalidate: [platformKeys.tenants()],
+    success: t("platform:tenants.planSaved"),
+    onSuccess: onClose,
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{t("platform:tenants.planTitle", { name: tenant.name })}</DialogTitle>
+          <DialogDescription>{t("platform:tenants.planDescription")}</DialogDescription>
+        </DialogHeader>
+        <FieldGroup>
+          {error ? <ErrorAlert error={error} /> : null}
+          <Field className="w-64">
+            <FieldLabel>{t("platform:tenants.plan")}</FieldLabel>
+            <OptionSelect
+              label={t("platform:tenants.plan")}
+              value={plan}
+              options={(plans.data?.items ?? []).map((p) => ({ value: p.id, label: p.name }))}
+              onChange={setPlan}
+            />
+          </Field>
+          <Field>
+            <FieldLabel>{t("platform:tenants.overrides")}</FieldLabel>
+            <PlanQuotasForm
+              idPrefix="tenant-override"
+              value={overrides}
+              onChange={setOverrides}
+              placeholders={defaults}
+            />
+            <FieldDescription>{t("platform:tenants.overridesHelp")}</FieldDescription>
+          </Field>
+        </FieldGroup>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            disabled={!planQuotasValid(overrides) || save.isPending}
+            onClick={() => {
+              setError(null);
+              save.mutate(undefined, { onError: setError });
+            }}
+          >
+            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("common:actions.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

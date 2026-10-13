@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { SectionPlaceholder } from "~/components/SectionPlaceholder";
+import { SystemSettingsPage } from "~/features/platform/components/SystemSettingsPage";
 
 export const Route = createFileRoute("/_app/platform/settings")({
-  component: () => <SectionPlaceholder navKey="systemSettings" />,
+  component: SystemSettingsPage,
 });
