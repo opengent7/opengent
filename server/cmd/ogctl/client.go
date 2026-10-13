@@ -79,19 +79,24 @@ func (c *client) do(method, path string, body any, opts ...opt) response {
 	const maxResponseBody = 4 << 20
 
 	var rd io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
+	contentType := "application/json"
+	switch b := body.(type) {
+	case nil:
+	case rawBody:
+		rd, contentType = bytes.NewReader(b.data), b.contentType
+	default:
+		raw, err := json.Marshal(body)
 		if err != nil {
 			return response{err: err}
 		}
-		rd = bytes.NewReader(b)
+		rd = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequest(method, c.base+path, rd) //nolint:gosec // 命令行工具：平台地址由使用者配置
 	if err != nil {
 		return response{err: err}
 	}
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 	}
 	for _, o := range opts {
 		o(req)
@@ -132,4 +137,10 @@ func (c *client) login(email, password string) (string, error) {
 		return "", fmt.Errorf("login %s: response missing access_token", email)
 	}
 	return token, nil
+}
+
+// rawBody 是非 JSON 的请求体（例如上传 zip 包）。
+type rawBody struct {
+	contentType string
+	data        []byte
 }

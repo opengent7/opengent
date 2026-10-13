@@ -1,0 +1,153 @@
+package codex
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
+)
+
+func zipOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range files {
+		w, _ := zw.Create(name)
+		_, _ = w.Write([]byte(data))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+type fakeRunner struct{ calls []string }
+
+func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	return nil, nil
+}
+
+func (f *fakeRunner) Has(string) bool { return true }
+
+func readTOML(t *testing.T, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // 测试临时目录
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]any{}
+	if err := toml.Unmarshal(b, &out); err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	return out
+}
+
+func TestApplyCapabilities(t *testing.T) {
+	home := t.TempDir()
+	run := &fakeRunner{}
+	rep := &capsync.Report{}
+	e := capsync.Env{Home: home, Runner: run, Report: rep}
+	ctx := context.Background()
+	// M1a 写入的整份 config.toml（平台供应商）加上成员自己的设置与 MCP。
+	_ = os.MkdirAll(filepath.Join(home, ".codex"), 0o700)
+	_ = os.WriteFile(filepath.Join(home, ConfigPath), []byte(`model = "old"
+model_provider = "opengent"
+approval_policy = "on-request"
+
+[model_providers.opengent]
+name = "OpenGent"
+base_url = "https://old.example.com/v1"
+
+[mcp_servers.mine]
+command = "my-server"
+
+[plugins."other@elsewhere"]
+enabled = true
+`), 0o600)
+
+	plan := capsync.Plan{
+		CodexProvider: &capsync.CodexProvider{Model: "gpt-6-luna", BaseURL: "https://llm.example.com/v1", EnvKey: "OPENAI_API_KEY"},
+		Skills:        []capsync.Skill{{ID: "skl_1", Name: "review", Tag: "1", Zip: zipOf(t, map[string]string{"SKILL.md": "v1"})}},
+		MCP: []capsync.MCP{
+			{
+				Name: "scanner", Kind: "stdio", Command: "npx", Args: []string{"-y", "@acme/mcp@1.2.3"},
+				Env: map[string]capsync.Value{"ACME_KEY": {Var: "ACME_KEY"}, "MODE": {Literal: "ro"}},
+			},
+			{
+				Name: "remote", Kind: "remote", URL: "https://mcp.example.com/x", Transport: "streamable_http",
+				Headers: map[string]capsync.Value{"Authorization": {Var: "OG_MCP_REMOTE_AUTHORIZATION"}, "X-Team": {Literal: "core"}},
+			},
+			{Name: "legacy", Kind: "remote", URL: "https://sse.example.com", Transport: "sse"},
+			{Name: "claude-only", Agents: []string{"claude-code"}, Kind: "stdio", Command: "x"},
+		},
+		Plugins: []capsync.Plugin{{
+			ID: "plg_1", Name: "cf", Agent: "codex", Tag: "0.1.2-og.1",
+			Zip: zipOf(t, map[string]string{".codex-plugin/plugin.json": `{"name":"cf","version":"0.1.2","skills":"./skills/"}`, "skills/a/SKILL.md": "x"}),
+		}},
+	}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	cfg := readTOML(t, filepath.Join(home, ConfigPath))
+	if cfg["model"] != "gpt-6-luna" || cfg["model_provider"] != "opengent" || cfg["approval_policy"] != "on-request" {
+		t.Fatalf("top-level keys: %v", cfg)
+	}
+	provider := cfg["model_providers"].(map[string]any)["opengent"].(map[string]any)
+	if provider["base_url"] != "https://llm.example.com/v1" || provider["env_key"] != "OPENAI_API_KEY" || provider["wire_api"] != "responses" {
+		t.Fatalf("provider must be replaced (platform-owned): %v", provider)
+	}
+	servers := cfg["mcp_servers"].(map[string]any)
+	scanner := servers["scanner"].(map[string]any)
+	if scanner["env"].(map[string]any)["MODE"] != "ro" || scanner["env_vars"].([]any)[0] != "ACME_KEY" || servers["mine"] == nil {
+		t.Fatalf("stdio server: %v", servers)
+	}
+	remote := servers["remote"].(map[string]any)
+	if remote["env_http_headers"].(map[string]any)["Authorization"] != "OG_MCP_REMOTE_AUTHORIZATION" || remote["http_headers"].(map[string]any)["X-Team"] != "core" {
+		t.Fatalf("remote server: %v", remote)
+	}
+	if servers["legacy"] != nil || servers["claude-only"] != nil {
+		t.Fatalf("unsupported or other-agent servers must be skipped: %v", servers)
+	}
+	if cfg["plugins"].(map[string]any)["other@elsewhere"] == nil {
+		t.Fatal("member plugins must be kept")
+	}
+	if b, _ := os.ReadFile(filepath.Join(home, ".codex/skills/review/SKILL.md")); string(b) != "v1" { //nolint:gosec // 测试临时目录
+		t.Fatalf("skill: %q", b)
+	}
+	if !strings.Contains(strings.Join(rep.Warnings, "\n"), "SSE") {
+		t.Fatalf("warnings: %v", rep.Warnings)
+	}
+	want := "codex plugin marketplace add " + filepath.Join(home, MarketplaceDir) + "\ncodex plugin add cf@opengent"
+	if strings.Join(run.calls, "\n") != want {
+		t.Fatalf("commands:\n%s", strings.Join(run.calls, "\n"))
+	}
+	mp, _ := os.ReadFile(filepath.Join(home, MarketplaceDir, ".agents/plugins/marketplace.json"))     //nolint:gosec // 测试临时目录
+	pj, _ := os.ReadFile(filepath.Join(home, MarketplaceDir, "plugins/cf/.codex-plugin/plugin.json")) //nolint:gosec // 同上
+	if !strings.Contains(string(mp), `"path": "./plugins/cf"`) || !strings.Contains(string(pj), `"0.1.2-og.1"`) {
+		t.Fatalf("marketplace:\n%s\n%s", mp, pj)
+	}
+
+	// 去掉供应商、MCP 与插件：托管键删除，成员设置保留。
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, capsync.Plan{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg = readTOML(t, filepath.Join(home, ConfigPath))
+	if cfg["model"] != nil || cfg["model_provider"] != nil || cfg["model_providers"] != nil || cfg["approval_policy"] != "on-request" {
+		t.Fatalf("managed keys must be removed: %v", cfg)
+	}
+	if servers := cfg["mcp_servers"].(map[string]any); len(servers) != 1 || servers["mine"] == nil {
+		t.Fatalf("only the member server remains: %v", servers)
+	}
+	if strings.Join(run.calls, "\n") != "codex plugin remove cf@opengent" {
+		t.Fatalf("commands: %v", run.calls)
+	}
+}

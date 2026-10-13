@@ -270,3 +270,83 @@ func TestCapabilities(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodDelete, "/secrets/"+scanner, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 }
+
+// TestCapabilityDelivery（M1b 任务 S2）：实例启动时随配置下发启用的 Skill、MCP 与插件（含密钥的值，只在内存中经过）；
+// 成员开关、拉黑与新版本推送到运行中的实例。
+func TestCapabilityDelivery(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	post := func(path string, body any) response {
+		t.Helper()
+		r := c.do(http.MethodPost, path, body, bearer(w.adminA), h)
+		if r.status >= 300 {
+			t.Fatalf("POST %s: %d %v", path, r.status, r.body)
+		}
+		return r
+	}
+	skill := post("/skills", map[string]any{"scope": "tenant", "name": "review"}).str("id")
+	expect(t, c.upload("/skills/"+skill+"/versions", zipOf(t, map[string]string{"SKILL.md": "# v1"}), bearer(w.adminA), h), http.StatusCreated, "")
+	token := post("/secrets", map[string]any{"scope": "tenant", "name": "jira", "type": "env", "env_name": "JIRA_TOKEN", "value": "jira-secret"}).str("id")
+	post("/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "jira", "kind": "remote", "applicable_agents": []string{"claude-code"},
+		"remote": map[string]any{
+			"url": "https://mcp.example.com", "transport": "streamable_http",
+			"headers": []map[string]any{{"name": "Authorization", "secret_id": token, "prefix": "Bearer "}},
+		},
+	})
+	scanner := post("/secrets", map[string]any{"scope": "tenant", "name": "scanner", "type": "env", "env_name": "SCANNER_TOKEN", "value": "scan-secret"}).str("id")
+	plugin := post("/agent-plugins", map[string]any{"name": "sec", "agent": "claude-code"}).str("id")
+	r := c.upload("/agent-plugins/"+plugin+"/versions", zipOf(t, map[string]string{
+		".claude-plugin/plugin.json": `{"name":"sec","version":"0.3.0"}`,
+		"hooks/hooks.json":           `{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"check $SCANNER_TOKEN"}]}]}}`,
+	}), bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	expect(t, c.do(http.MethodPatch, "/agent-plugins/"+plugin, map[string]any{"secret_refs": []map[string]any{{"env_name": "SCANNER_TOKEN", "secret_id": scanner}}}, bearer(w.adminA), h), http.StatusOK, "")
+	post("/agent-plugins/"+plugin+"/versions/"+r.str("id")+":approve", nil)
+
+	// 启动时随配置下发：Skill（默认启用）与 MCP（密钥的值拼上前缀）；可选的插件不下发。
+	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "deliver", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	inst := instOf(r)["id"].(string)
+	lp.waitState(t, inst, "running")
+	caps := f.rt.lastConfig().Capabilities
+	if caps == nil || len(caps.Skills) != 1 || caps.Skills[0].Name != "review" || len(caps.Skills[0].Zip) == 0 || len(caps.Plugins) != 0 {
+		t.Fatalf("start capabilities: %+v", caps)
+	}
+	if len(caps.MCP) != 1 || caps.MCP[0].Headers[0].Value != "Bearer jira-secret" || !caps.MCP[0].Headers[0].Secret ||
+		caps.MCP[0].Agents[0] != "claude-code" {
+		t.Fatalf("mcp payload: %+v", caps.MCP)
+	}
+	if auditCount(t, "useCapabilitySecrets", inst, "success") != 1 {
+		t.Fatal("decrypting capability secrets must be audited")
+	}
+
+	// 成员打开插件：推送到运行中的实例（含插件需要的密钥）。
+	pushes := f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/instances/"+inst+"/capabilities", map[string]any{"items": []map[string]any{
+		{"capability_type": "plugin", "capability_id": plugin, "enabled": true},
+	}}, bearer(w.memberA), h), http.StatusOK, "")
+	eventually(t, "capabilities pushed", func() bool { return f.rt.pushes.Load() > pushes })
+	got := f.rt.lastCapabilities()
+	if len(got.Plugins) != 1 || got.Plugins[0].Tag != "0.3.0-og.1" || got.Plugins[0].Env["SCANNER_TOKEN"] != "scan-secret" || len(got.Plugins[0].Zip) == 0 {
+		t.Fatalf("plugin push: %+v", got.Plugins)
+	}
+
+	// 拉黑 Skill：推送后不再包含。
+	pushes = f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/skills/"+skill, map[string]any{"status": "blocked"}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "push after block", func() bool { return f.rt.pushes.Load() > pushes && len(f.rt.lastCapabilities().Skills) == 0 })
+
+	// 新的插件版本确认后推送新版本号。
+	pushes = f.rt.pushes.Load()
+	r = c.upload("/agent-plugins/"+plugin+"/versions", zipOf(t, map[string]string{".claude-plugin/plugin.json": `{"name":"sec","version":"0.4.0"}`}), bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	post("/agent-plugins/"+plugin+"/versions/"+r.str("id")+":approve", nil)
+	eventually(t, "push after approve", func() bool {
+		ps := f.rt.lastCapabilities().Plugins
+		return f.rt.pushes.Load() > pushes && len(ps) == 1 && ps[0].Tag == "0.4.0-og.2"
+	})
+}

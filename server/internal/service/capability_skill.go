@@ -218,6 +218,7 @@ func (s *CapabilityService) UpdateSkill(ctx context.Context, id string, in Skill
 	if err != nil {
 		return SkillView{}, fmt.Errorf("update skill: %w", err)
 	}
+	s.changed(ctx, "")
 	return out, nil
 }
 
@@ -242,6 +243,7 @@ func (s *CapabilityService) DeleteSkill(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("delete skill: %w", err)
 	}
+	s.changed(ctx, "")
 	return nil
 }
 
@@ -318,5 +320,6 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 	if err != nil {
 		return sqlc.CreateSkillVersionRow{}, fmt.Errorf("create skill version: %w", err)
 	}
+	s.changed(ctx, "")
 	return out, nil
 }

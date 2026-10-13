@@ -2,6 +2,7 @@ package oginit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -17,19 +18,30 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 type fakeRuntime struct {
 	env     map[string]string
 	running bool
+	starts  int
 }
 
-func (f *fakeRuntime) Start(env map[string]string) error { f.env, f.running = env, true; return nil }
+func (f *fakeRuntime) Start(env map[string]string) error {
+	f.env, f.running = env, true
+	f.starts++
+	return nil
+}
 
 func (f *fakeRuntime) Status() Status { return Status{RuntimeRunning: f.running} }
 
 type fakeAgent struct {
 	files   []File
 	secrets []SecretFile
+	plan    json.RawMessage
 	scopes  []string
 }
 
 func (f *fakeAgent) WriteSecrets(_ context.Context, s []SecretFile) error { f.secrets = s; return nil }
+
+func (f *fakeAgent) SyncCapabilities(_ context.Context, plan json.RawMessage) ([]string, error) {
+	f.plan = plan
+	return []string{"skill x: skipped"}, nil
+}
 
 func (f *fakeAgent) WriteFiles(_ context.Context, files []File) error { f.files = files; return nil }
 
@@ -89,6 +101,19 @@ func TestHandle(t *testing.T) {
 	}
 	if r := s.Handle(ctx, Request{Op: OpStartRuntime, Secrets: []SecretFile{{Name: "gh-token", Content: "x"}}}); !r.OK || len(ag.secrets) != 1 {
 		t.Fatalf("secrets: %+v", r)
+	}
+	// Skill、MCP 与插件：启动时同步并返回警告；单独同步不重启 T3。
+	starts := rt.starts
+	r = s.Handle(ctx, Request{Op: OpStartRuntime, Capabilities: json.RawMessage(`{"skills":[]}`)})
+	if !r.OK || len(r.Warnings) != 1 || string(ag.plan) != `{"skills":[]}` {
+		t.Fatalf("start with capabilities: %+v", r)
+	}
+	r = s.Handle(ctx, Request{Op: OpSyncCapabilities, Capabilities: json.RawMessage(`{"mcp":[]}`)})
+	if !r.OK || string(ag.plan) != `{"mcp":[]}` || rt.starts != starts+1 {
+		t.Fatalf("sync must not restart the runtime: %+v starts=%d", r, rt.starts)
+	}
+	if r := s.Handle(ctx, Request{Op: OpSyncCapabilities}); r.OK {
+		t.Fatal("sync without a plan must fail")
 	}
 	for _, name := range []string{"../escape", "a/b", "", ".hidden"} {
 		if r := s.Handle(ctx, Request{Op: OpStartRuntime, Secrets: []SecretFile{{Name: name, Content: "x"}}}); r.OK {

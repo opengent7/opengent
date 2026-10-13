@@ -492,6 +492,34 @@ func (q *Queries) GetAgentPluginForUpdate(ctx context.Context, arg GetAgentPlugi
 	return i, err
 }
 
+const getAgentPluginPackage = `-- name: GetAgentPluginPackage :one
+SELECT version, sha256, manifest, content FROM agent_plugin_versions WHERE tenant_id = $1 AND id = $2
+`
+
+type GetAgentPluginPackageParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetAgentPluginPackageRow struct {
+	Version  int32
+	Sha256   string
+	Manifest []byte
+	Content  []byte
+}
+
+func (q *Queries) GetAgentPluginPackage(ctx context.Context, arg GetAgentPluginPackageParams) (GetAgentPluginPackageRow, error) {
+	row := q.db.QueryRow(ctx, getAgentPluginPackage, arg.TenantID, arg.ID)
+	var i GetAgentPluginPackageRow
+	err := row.Scan(
+		&i.Version,
+		&i.Sha256,
+		&i.Manifest,
+		&i.Content,
+	)
+	return i, err
+}
+
 const getAgentPluginVersion = `-- name: GetAgentPluginVersion :one
 SELECT id, tenant_id, plugin_id, version, sha256, size_bytes, source, git_commit, manifest, approved_by, approved_at, created_by, created_at
 FROM agent_plugin_versions WHERE tenant_id = $1 AND plugin_id = $2 AND id = $3
@@ -659,6 +687,29 @@ func (q *Queries) GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdatePa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getSkillPackage = `-- name: GetSkillPackage :one
+SELECT version, sha256, content FROM skill_versions WHERE tenant_id = $1 AND id = $2
+`
+
+type GetSkillPackageParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetSkillPackageRow struct {
+	Version int32
+	Sha256  string
+	Content []byte
+}
+
+// Skill 版本的包（下发到实例时读取）。
+func (q *Queries) GetSkillPackage(ctx context.Context, arg GetSkillPackageParams) (GetSkillPackageRow, error) {
+	row := q.db.QueryRow(ctx, getSkillPackage, arg.TenantID, arg.ID)
+	var i GetSkillPackageRow
+	err := row.Scan(&i.Version, &i.Sha256, &i.Content)
 	return i, err
 }
 
@@ -863,6 +914,67 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances
+WHERE tenant_id = $1 AND state = 'running' AND node_id IS NOT NULL
+  AND ($2::text IS NULL OR id = $2)
+`
+
+type ListRunningInstancesForSyncParams struct {
+	TenantID string
+	ID       pgtype.Text
+}
+
+// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
+func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error) {
+	rows, err := q.db.Query(ctx, listRunningInstancesForSync, arg.TenantID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentInstance{}
+	for rows.Next() {
+		var i AgentInstance
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.State,
+			&i.DesiredState,
+			&i.TargetID,
+			&i.NodeID,
+			&i.InstanceClass,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.DiskBytes,
+			&i.RuntimeVersionID,
+			&i.Image,
+			&i.SandboxRuntime,
+			&i.ActualState,
+			&i.ActualDetail,
+			&i.StatusReason,
+			&i.StatusMessage,
+			&i.DeleteAfter,
+			&i.Pinned,
+			&i.LastActiveAt,
+			&i.StateChangedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SandboxLevel,
+			&i.KeepAwakeUntil,
 		); err != nil {
 			return nil, err
 		}

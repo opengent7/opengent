@@ -1,7 +1,7 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-10-12（提交 55b5ed8）
+> 最后核对：2026-10-13（M1b S2）
 > 关联代码：Makefile、server/go.mod、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链
@@ -49,6 +49,7 @@ OPENGENT_TUNNEL__HUB_LISTEN_ADDR=127.0.0.1:8444 OPENGENT_TUNNEL__CONTROL_LISTEN_
 - 租户网络使用固定地址池（测试中 `10.213.0.0/16`、`10.214.0.0/16`），避免 Docker 默认地址池与开发机网段冲突；Node Agent 用 `--subnet-pool` 指定。
 - 需要从宿主机直接访问容器地址的用例（Docker Provider、Node Agent、Runtime 容器、真实 Docker 上的实例生命周期）依赖宿主机到容器网络的路由。macOS 上的 OrbStack / Docker Desktop 偶尔不提供该路由，此时这些用例失败而其他用例正常；CI（Linux）中稳定运行。`make e2e-m1a` 的 Node Agent 在容器内使用宿主机网络，不受影响。
 - 真实 Runtime 镜像的冒烟测试默认跳过：`OPENGENT_TEST_RUNTIME_IMAGE=<镜像> go test -tags=integration -run TestRealRuntimeImage ./server/test/`。
+- 插件安装与配置合并用真实的 Agent 命令验证（本机需安装 Claude Code 与 Codex，HOME / CODEX_HOME 指向临时目录，不影响本机配置）：`cd server && go test -tags=agentcli ./internal/runtimeagent/adapter/...`。Agent 升级后先跑这组测试（PRD 9.4 版本验证门禁）。
 - 测试与日志检查约定：每个成功的写操作都必须写审计（集成测试检查审计中间件的告警），日志中不得出现密码、令牌、配对凭据、API Key。
 
 ## 系统代理

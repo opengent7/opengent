@@ -160,3 +160,16 @@ DELETE FROM instance_capabilities WHERE tenant_id = $1 AND instance_id = $2 AND 
 -- 引用该密钥的 MCP Server 与 Agent 插件数（被引用的密钥不能撤销）。
 SELECT (SELECT count(*) FROM mcp_servers m WHERE m.tenant_id = $1 AND sqlc.arg('secret_id')::text = ANY (m.secret_ids))
      + (SELECT count(*) FROM agent_plugins p WHERE p.tenant_id = $1 AND sqlc.arg('secret_id')::text = ANY (p.secret_ids));
+
+-- name: GetSkillPackage :one
+-- Skill 版本的包（下发到实例时读取）。
+SELECT version, sha256, content FROM skill_versions WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetAgentPluginPackage :one
+SELECT version, sha256, manifest, content FROM agent_plugin_versions WHERE tenant_id = $1 AND id = $2;
+
+-- name: ListRunningInstancesForSync :many
+-- 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
+SELECT * FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running' AND node_id IS NOT NULL
+  AND (sqlc.narg('id')::text IS NULL OR id = sqlc.narg('id'));

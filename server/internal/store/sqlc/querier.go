@@ -97,6 +97,7 @@ type Querier interface {
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
 	GetAgentPlugin(ctx context.Context, arg GetAgentPluginParams) (AgentPlugin, error)
 	GetAgentPluginForUpdate(ctx context.Context, arg GetAgentPluginForUpdateParams) (AgentPlugin, error)
+	GetAgentPluginPackage(ctx context.Context, arg GetAgentPluginPackageParams) (GetAgentPluginPackageRow, error)
 	GetAgentPluginVersion(ctx context.Context, arg GetAgentPluginVersionParams) (GetAgentPluginVersionRow, error)
 	GetAgentVersion(ctx context.Context, arg GetAgentVersionParams) (AgentVersion, error)
 	// 加 FOR UPDATE，使同一令牌的并发刷新串行化。
@@ -148,6 +149,8 @@ type Querier interface {
 	GetSecretForUpdate(ctx context.Context, arg GetSecretForUpdateParams) (Secret, error)
 	GetSkill(ctx context.Context, arg GetSkillParams) (Skill, error)
 	GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdateParams) (Skill, error)
+	// Skill 版本的包（下发到实例时读取）。
+	GetSkillPackage(ctx context.Context, arg GetSkillPackageParams) (GetSkillPackageRow, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
 	// 普通成员读取单个机器时在数据库内完成可见性判断，避免先全量列举目标。
 	GetTargetForMember(ctx context.Context, arg GetTargetForMemberParams) (ExecutionTarget, error)
@@ -246,6 +249,8 @@ type Querier interface {
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]Project, error)
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]Project, error)
+	// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
+	ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error)
 	ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error)
 	// 调度候选：指定目标下的节点及其已分配资源（占用计算资源的实例之和）。
 	ListSchedulableNodes(ctx context.Context, arg ListSchedulableNodesParams) ([]ListSchedulableNodesRow, error)

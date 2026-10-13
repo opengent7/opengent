@@ -169,6 +169,15 @@ type fakeRuntime struct {
 	last    runtimeagent.ConfigRequest
 	// activity 是 GET /v1/activity 的响应；为 nil 时为"已知且空闲"。
 	activity atomic.Pointer[runtimeagent.Activity]
+	// pushes 是 PUT /v1/capabilities 收到的推送次数；lastCaps 为最近一次。
+	pushes   atomic.Int32
+	lastCaps runtimeagent.Capabilities
+}
+
+func (r *fakeRuntime) lastCapabilities() runtimeagent.Capabilities {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastCaps
 }
 
 func (r *fakeRuntime) lastConfig() runtimeagent.ConfigRequest {
@@ -193,6 +202,18 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.mu.Unlock()
 		configs.Add(1)
 		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("PUT /v1/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		var caps runtimeagent.Capabilities
+		if json.NewDecoder(r.Body).Decode(&caps) != nil {
+			http.Error(w, "bad capabilities", http.StatusBadRequest)
+			return
+		}
+		rt.mu.Lock()
+		rt.lastCaps = caps
+		rt.mu.Unlock()
+		rt.pushes.Add(1)
+		_ = json.NewEncoder(w).Encode(runtimeagent.SyncResult{})
 	})
 	mux.HandleFunc("POST /v1/pairing", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(runtimeagent.Pairing{

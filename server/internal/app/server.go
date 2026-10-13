@@ -33,9 +33,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // RunServer 启动控制面，阻塞直到 ctx 取消后完成优雅关闭。
@@ -249,7 +251,17 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	} else if n > 0 {
 		logger.InfoContext(ctx, "migrated model provider keys to secrets", "count", n)
 	}
-	lc, err := buildLifecycle(cfg, db, ca, rec, providers.InstanceConfig, logger)
+	caps := service.NewCapabilityService(db, rec, box, &capability.Fetcher{}, logger.With("component", "capabilities"))
+	// 实例启动时下发的配置：模型供应商与绑定的密钥，加上启用的 Skill、MCP 与插件（S2）。
+	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+		cfg, err := providers.InstanceConfig(ctx, inst)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.Capabilities, err = caps.InstancePayload(ctx, inst)
+		return cfg, err
+	}
+	lc, err := buildLifecycle(cfg, db, ca, rec, instanceConfig, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +283,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 
 		ModelProviders:    providers,
 		Secrets:           service.NewSecretService(db, rec, box),
-		Capabilities:      service.NewCapabilityService(db, rec, box, &capability.Fetcher{}),
+		Capabilities:      caps,
 		InstanceClasses:   service.NewInstanceClassService(db, rec),
 		Quotas:            service.NewQuotaService(db, rec),
 		AuditLogs:         service.NewAuditLogService(db, rec),
@@ -293,6 +305,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	egressSvc := service.NewEgressService(db, rec, clk, lc.Queue, lc.Controller, notifier, logger.With("component", "egress"))
 	api.Egress, api.EgressRequests, api.EgressBlocks = egressSvc, egressSvc, egressSvc
 	lc.Controller.SetEgressSyncer(egressSvc)
+	lc.Controller.SetCapabilitySource(caps.InstancePayload)
+	caps.SetSyncer(lc.Queue)
 	lc.Controller.SetUsageRoller(service.NewUsageService(db, logger.With("component", "usage")))
 	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
 	return &Server{Handler: h, Nodes: nodes, CA: ca, Lifecycle: lc, Bus: bus, DB: db}, nil

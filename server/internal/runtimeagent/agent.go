@@ -26,10 +26,12 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
 // Config 是 Runtime Agent 的配置。
@@ -57,6 +59,11 @@ type Agent struct {
 	fwd      net.Listener
 	ctl      net.Listener
 	http     *http.Server
+
+	// 最近一次启动 T3 时的环境与 Codex 供应商：同步 Skill / MCP / 插件时不重启 T3，据此判断是否缺少新的环境变量。
+	mu       sync.Mutex
+	runEnv   map[string]string
+	provider *capsync.CodexProvider
 }
 
 // New 创建 Agent：生成本进程的服务端证书，并只信任平台 CA 签发的客户端证书。
@@ -105,6 +112,7 @@ func (a *Agent) Addrs() (forward, control string) {
 func (a *Agent) Serve(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /v1/config", a.platformOnly(a.putConfig))
+	mux.HandleFunc("PUT /v1/capabilities", a.platformOnly(a.putCapabilities))
 	mux.HandleFunc("POST /v1/pairing", a.platformOnly(a.issuePairing))
 	mux.HandleFunc("POST /v1/sessions:revoke", a.platformOnly(a.revokeSessions))
 	mux.HandleFunc("GET /v1/status", a.status)
@@ -197,6 +205,18 @@ type ConfigRequest struct {
 	ModelProviders []adapter.ModelProvider `json:"model_providers,omitempty"`
 	// Secrets 是实例绑定的密钥（G4）：写入 tmpfs 中的密钥文件，env 类型同时注入环境变量。
 	Secrets []Secret `json:"secrets,omitempty"`
+	// Capabilities 是实例启用的 Skill、MCP 与 Agent 插件（S2）；nil 表示没有（托管条目全部移除）。
+	Capabilities *Capabilities `json:"capabilities,omitempty"`
+}
+
+// MaxConfigBytes 是下发配置的上限（含 Skill 与插件包）。
+const MaxConfigBytes = 160 << 20
+
+// SyncResult 是同步 Skill、MCP 与插件的结果。RestartRequired 表示新的条目需要 T3 进程环境中还没有的变量（例如新绑定的
+// MCP 密钥），重启实例后生效。
+type SyncResult struct {
+	RestartRequired bool     `json:"restart_required"`
+	Warnings        []string `json:"warnings,omitempty"`
 }
 
 // Secret 是一个下发到实例的密钥。
@@ -208,11 +228,11 @@ type Secret struct {
 
 func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	var req ConfigRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxConfigBytes)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid config"})
 		return
 	}
-	env, files, err := Expand(req)
+	ex, err := Expand(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -221,14 +241,72 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	for _, s := range req.Secrets {
 		secrets = append(secrets, oginit.SecretFile{Name: s.FileName, Content: s.Value})
 	}
-	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: env, Files: files, Secrets: secrets}); err != nil {
+	plan, err := json.Marshal(ex.Plan)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
+		return
+	}
+	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: ex.Env, Files: ex.Files, Secrets: secrets, Capabilities: plan})
+	if err != nil {
 		a.cfg.Logger.Warn("apply config", "error", err)
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
-	a.cfg.Logger.Info("config applied", "env_keys", len(env), "files", len(files), "model_providers", len(req.ModelProviders),
-		"secrets", len(req.Secrets))
+	a.mu.Lock()
+	a.runEnv, a.provider = ex.Env, ex.Plan.CodexProvider
+	a.mu.Unlock()
+	a.logWarnings(append(ex.Warnings, resp.Warnings...))
+	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
+		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// putCapabilities 同步 Skill、MCP 与插件而不重启 T3（需求文档 §9.8"收到变更通知时同步"）：文件立即更新，Agent 在下一次
+// 会话加载时生效；需要新的环境变量时返回 restart_required。T3 还没有启动过时返回 409（等待实例启动时的完整配置）。
+func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
+	var caps Capabilities
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxConfigBytes)).Decode(&caps); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid capabilities"})
+		return
+	}
+	a.mu.Lock()
+	runEnv, provider := a.runEnv, a.provider
+	a.mu.Unlock()
+	if runEnv == nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "the runtime has not been configured yet"})
+		return
+	}
+	need := map[string]string{}
+	res := SyncResult{}
+	plan := capabilityPlan(&caps, need, func(format string, args ...any) { res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...)) })
+	plan.CodexProvider = provider
+	for k, v := range need {
+		if cur, ok := runEnv[k]; !ok || cur != v {
+			res.RestartRequired = true
+		}
+	}
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
+		return
+	}
+	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpSyncCapabilities, Capabilities: raw})
+	if err != nil {
+		a.cfg.Logger.Warn("sync capabilities", "error", err)
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	res.Warnings = append(res.Warnings, resp.Warnings...)
+	a.logWarnings(res.Warnings)
+	a.cfg.Logger.Info("capabilities synced", "skills", len(plan.Skills), "mcp", len(plan.MCP), "plugins", len(plan.Plugins),
+		"restart_required", res.RestartRequired)
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *Agent) logWarnings(ws []string) {
+	for _, w := range ws {
+		a.cfg.Logger.Warn("capability sync", "warning", w)
+	}
 }
 
 func (a *Agent) issuePairing(w http.ResponseWriter, r *http.Request) {

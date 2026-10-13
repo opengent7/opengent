@@ -7,12 +7,15 @@
 //   - 收到 start_runtime 后以 agent 身份写入家目录配置并启动 T3 Runtime（只监听 127.0.0.1:3773）。
 //
 // `og-init write-files` 是内部子命令：由 og-init 以 agent 身份执行，把配置文件写入 agent 家目录；
-// `og-init write-secrets` 同样以 agent 身份执行，把密钥文件写入 tmpfs（oginit.SecretsDir）。
+// `og-init write-secrets` 同样以 agent 身份执行，把密钥文件写入 tmpfs（oginit.SecretsDir）；
+// `og-init write-capabilities` 以 agent 身份把 Skill、MCP 与插件写入各 Agent 的目录与配置。
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -24,6 +27,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capapply"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 	"github.com/opengent7/opengent/server/internal/version"
 )
 
@@ -48,6 +53,17 @@ func main() {
 		if err := syscall.Kill(-pgid, syscall.Signal(sig)); err != nil && !errors.Is(err, syscall.ESRCH) {
 			os.Exit(1)
 		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "write-capabilities" {
+		// 内部子命令：以 agent 身份执行 Skill、MCP 与插件的同步计划（标准输入），在标准输出打印警告。
+		var plan capsync.Plan
+		if err := json.NewDecoder(io.LimitReader(os.Stdin, oginit.MaxRequestBytes)).Decode(&plan); err != nil {
+			_, _ = os.Stderr.WriteString("decode plan: " + err.Error() + "\n")
+			os.Exit(1)
+		}
+		rep := capapply.Apply(context.Background(), agentHome, plan, nil)
+		_ = json.NewEncoder(os.Stdout).Encode(rep)
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "write-secrets" {

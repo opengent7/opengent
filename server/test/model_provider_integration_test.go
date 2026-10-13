@@ -83,11 +83,11 @@ func TestModelProviders(t *testing.T) {
 		t.Fatalf("provider config: %+v", p)
 	}
 	// 配置经适配层展开后，密钥只出现在环境变量中。
-	env, files, err := runtimeagent.Expand(cfg)
-	if err != nil || env["ANTHROPIC_AUTH_TOKEN"] != "sk-rotated-wxyz" {
-		t.Fatalf("expand: %v %v", env, err)
+	ex, err := runtimeagent.Expand(cfg)
+	if err != nil || ex.Env["ANTHROPIC_AUTH_TOKEN"] != "sk-rotated-wxyz" {
+		t.Fatalf("expand: %v %v", ex.Env, err)
 	}
-	for _, file := range files {
+	for _, file := range ex.Files {
 		if strings.Contains(file.Content, "sk-rotated") {
 			t.Fatalf("%s contains the api key", file.Path)
 		}

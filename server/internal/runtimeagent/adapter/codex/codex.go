@@ -2,39 +2,32 @@
 package codex
 
 import (
-	"fmt"
-	"strconv"
-
-	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
 // ConfigPath 是 Codex 配置文件相对 agent 家目录的路径。
 const ConfigPath = ".codex/config.toml"
 
-// Configure 返回 Codex 的配置：config.toml 声明平台供应商并只引用环境变量名，密钥只在 OPENAI_API_KEY 中。
+// Configure 返回 Codex 使用平台供应商所需的环境变量与 T3 模型列表。config.toml 中的供应商由同步计划（Provider）以托管键
+// 合并写入，保留成员的其他设置（M1b S2，D-034）；密钥只在 OPENAI_API_KEY 中。
 func Configure(p adapter.ModelProvider) adapter.Output {
+	return adapter.Output{
+		Env:          map[string]string{"OPENAI_API_KEY": p.APIKey},
+		T3Driver:     "codex",
+		CustomModels: adapter.CustomModels(p.Models),
+	}
+}
+
+// Provider 返回 config.toml 中的平台供应商（只引用环境变量名）。
+func Provider(p adapter.ModelProvider) *capsync.CodexProvider {
 	baseURL := p.BaseURL
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
 	}
-	toml := ""
+	cp := &capsync.CodexProvider{BaseURL: baseURL, EnvKey: "OPENAI_API_KEY"}
 	if len(p.Models) > 0 {
-		toml += fmt.Sprintf("model = %s\n", strconv.Quote(p.Models[0].Slug))
+		cp.Model = p.Models[0].Slug
 	}
-	toml += fmt.Sprintf(`model_provider = "opengent"
-
-# 由 OpenGent 平台管理，实例启动时覆盖。
-[model_providers.opengent]
-name = "OpenGent"
-base_url = %s
-env_key = "OPENAI_API_KEY"
-wire_api = "responses"
-`, strconv.Quote(baseURL))
-	return adapter.Output{
-		Env:          map[string]string{"OPENAI_API_KEY": p.APIKey},
-		Files:        []oginit.File{{Path: ConfigPath, Content: toml, Mode: 0o600}},
-		T3Driver:     "codex",
-		CustomModels: adapter.CustomModels(p.Models),
-	}
+	return cp
 }

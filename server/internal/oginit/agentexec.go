@@ -53,7 +53,11 @@ var secretLine = regexp.MustCompile(`(?i)(token|pair|credential|secret|password)
 func dropSecretLine(line string) bool { return secretLine.MatchString(line) }
 
 func (a *AgentExec) run(ctx context.Context, stdin []byte, path string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	return a.runFor(ctx, 60*time.Second, stdin, path, args...)
+}
+
+func (a *AgentExec) runFor(ctx context.Context, timeout time.Duration, stdin []byte, path string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // 固定命令与参数，不来自外部输入
 	cmd.Env = a.baseEnv()
@@ -71,6 +75,22 @@ func (a *AgentExec) run(ctx context.Context, stdin []byte, path string, args ...
 		return nil, fmt.Errorf("%s %s: %w: %s", filepath.Base(path), args[0], err, msg)
 	}
 	return stdout.Bytes(), nil
+}
+
+// SyncCapabilities 以 agent 身份执行 Skill、MCP 与插件的同步计划（write-capabilities 子命令，计划经标准输入传递），
+// 返回子命令输出的警告。安装插件会调用 Agent 的命令行，最长 6 分钟。
+func (a *AgentExec) SyncCapabilities(ctx context.Context, plan json.RawMessage) ([]string, error) {
+	out, err := a.runFor(ctx, 6*time.Minute, plan, a.Self, "write-capabilities")
+	if err != nil {
+		return nil, err
+	}
+	var rep struct {
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(lastJSON(out), &rep); err != nil {
+		return nil, fmt.Errorf("decode capability report: %w", err)
+	}
+	return rep.Warnings, nil
 }
 
 // WriteSecrets 以 agent 身份整体替换 SecretsDir 中的密钥文件（write-secrets 子命令，内容经标准输入传递）。

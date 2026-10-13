@@ -262,6 +262,7 @@ func (s *CapabilityService) UpdateAgentPlugin(ctx context.Context, id string, in
 	if err != nil {
 		return PluginView{}, fmt.Errorf("update agent plugin: %w", err)
 	}
+	s.changed(ctx, "")
 	return out, nil
 }
 
@@ -286,6 +287,7 @@ func (s *CapabilityService) DeleteAgentPlugin(ctx context.Context, id string) er
 	if err != nil {
 		return fmt.Errorf("delete agent plugin: %w", err)
 	}
+	s.changed(ctx, "")
 	return nil
 }
 
@@ -450,5 +452,6 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 	if err != nil {
 		return PluginView{}, fmt.Errorf("approve agent plugin version: %w", err)
 	}
+	s.changed(ctx, "")
 	return out, nil
 }

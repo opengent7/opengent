@@ -153,6 +153,7 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 	if err != nil {
 		return McpView{}, fmt.Errorf("create mcp server: %w", err)
 	}
+	s.changed(ctx, "")
 	return out, nil
 }
 
@@ -253,6 +254,7 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 	if err != nil {
 		return McpView{}, fmt.Errorf("update mcp server: %w", err)
 	}
+	s.changed(ctx, "")
 	return out, nil
 }
 
@@ -277,5 +279,6 @@ func (s *CapabilityService) DeleteMcpServer(ctx context.Context, id string) erro
 	if err != nil {
 		return fmt.Errorf("delete mcp server: %w", err)
 	}
+	s.changed(ctx, "")
 	return nil
 }

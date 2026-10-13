@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"unicode/utf8"
 
@@ -27,15 +28,17 @@ type GitFetcher interface {
 // CapabilityService 管理 Skill、MCP Server 与 Agent 插件（需求文档 §9.8；M1b S1，D-033）：租户公用 / 项目自用条目
 // （插件只有租户公用）、版本包、下发方式与成员的实例开关。下发到实例在 S2。
 type CapabilityService struct {
-	store Store
-	audit *audit.Recorder
-	box   *secret.Box
-	git   GitFetcher
+	store  Store
+	audit  *audit.Recorder
+	box    *secret.Box
+	git    GitFetcher
+	sync   CapabilitySyncer
+	logger *slog.Logger
 }
 
 // NewCapabilityService 创建 CapabilityService。
-func NewCapabilityService(s Store, rec *audit.Recorder, box *secret.Box, git GitFetcher) *CapabilityService {
-	return &CapabilityService{store: s, audit: rec, box: box, git: git}
+func NewCapabilityService(s Store, rec *audit.Recorder, box *secret.Box, git GitFetcher, logger *slog.Logger) *CapabilityService {
+	return &CapabilityService{store: s, audit: rec, box: box, git: git, logger: logger}
 }
 
 // capAccess 是调用者对条目的可见与维护范围。
@@ -472,6 +475,7 @@ func (s *CapabilityService) SetAssignment(ctx context.Context, in AssignmentInpu
 	if err != nil {
 		return AssignmentView{}, fmt.Errorf("set capability assignment: %w", err)
 	}
+	s.changed(ctx, "")
 	return out, nil
 }
 
@@ -584,5 +588,6 @@ func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, 
 	if err != nil {
 		return nil, fmt.Errorf("set instance capabilities: %w", err)
 	}
+	s.changed(ctx, instanceID)
 	return out, nil
 }

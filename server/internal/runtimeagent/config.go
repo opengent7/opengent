@@ -9,71 +9,77 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/claudecode"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/codex"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
 // T3SettingsPath 是 T3 服务端设置文件相对 agent 家目录的路径（T3CODE_HOME=~/.t3）。
 const T3SettingsPath = ".t3/userdata/settings.json"
 
-// Expand 把下发的配置展开为 T3 进程的环境变量与要写入家目录的文件：每个模型供应商经对应 Agent 的适配器
-// 生成环境变量与配置文件，并把供应商提供的模型写入 T3 设置（providerInstances.<driver>.config.customModels），
-// 使模型选择器列出这些模型（需求文档 §6.5、R7）。
+// Expanded 是展开后的配置：T3 进程环境、写入家目录的文件、Skill / MCP / 插件与 Codex 供应商的同步计划（不含密钥的值）
+// 以及展开中的警告。
+type Expanded struct {
+	Env      map[string]string
+	Files    []oginit.File
+	Plan     capsync.Plan
+	Warnings []string
+}
+
+// Expand 把下发的配置展开为 T3 进程的环境变量、要写入家目录的文件与同步计划：每个模型供应商经对应 Agent 的适配器
+// 生成环境变量（Codex 的 config.toml 改由同步计划合并托管键，保留成员的设置），并把供应商提供的模型写入 T3 设置
+// （providerInstances.<driver>.config.customModels），使模型选择器列出这些模型（需求文档 §6.5、R7）。
 //
-// M1a 中平台只管理 providerInstances 顶层字段，每次启动合并更新该字段；成员在 T3 中对 Provider 的修改不保留
+// 平台只管理 providerInstances 顶层字段，每次启动合并更新该字段；成员在 T3 中对 Provider 的修改不保留
 // （平台模式下这些设置项在客户端只读，见需求文档 C7）。
-func Expand(req ConfigRequest) (map[string]string, []oginit.File, error) {
-	env := maps.Clone(req.Env)
-	if env == nil {
-		env = map[string]string{}
+func Expand(req ConfigRequest) (Expanded, error) {
+	out := Expanded{Env: maps.Clone(req.Env)}
+	if out.Env == nil {
+		out.Env = map[string]string{}
 	}
-	files := append([]oginit.File(nil), req.Files...)
+	out.Files = append([]oginit.File(nil), req.Files...)
 	instances := map[string]any{}
 	seen := map[string]bool{}
 	for _, p := range req.ModelProviders {
 		if seen[p.Type] {
-			return nil, nil, fmt.Errorf("duplicate model provider type %q", p.Type)
+			return Expanded{}, fmt.Errorf("duplicate model provider type %q", p.Type)
 		}
 		seen[p.Type] = true
-		var out adapter.Output
+		var o adapter.Output
 		switch p.Type {
 		case "anthropic":
-			out = claudecode.Configure(p)
+			o = claudecode.Configure(p)
 		case "openai":
-			out = codex.Configure(p)
+			o = codex.Configure(p)
+			out.Plan.CodexProvider = codex.Provider(p)
 		default:
-			return nil, nil, fmt.Errorf("unsupported model provider type %q", p.Type)
+			return Expanded{}, fmt.Errorf("unsupported model provider type %q", p.Type)
 		}
-		maps.Copy(env, out.Env)
-		files = append(files, out.Files...)
-		instances[out.T3Driver] = map[string]any{
-			"driver": out.T3Driver,
-			"config": map[string]any{"customModels": out.CustomModels},
+		maps.Copy(out.Env, o.Env)
+		out.Files = append(out.Files, o.Files...)
+		instances[o.T3Driver] = map[string]any{
+			"driver": o.T3Driver,
+			"config": map[string]any{"customModels": o.CustomModels},
 		}
-	}
-	// 绑定的密钥在模型供应商之后注入：成员或项目可以用自己的 env 密钥覆盖同名变量（例如自带的 API Key）。
-	for _, s := range req.Secrets {
-		if s.EnvName != "" {
-			env[s.EnvName] = s.Value
-		}
-	}
-	if len(req.Secrets) > 0 {
-		env["OPENGENT_SECRETS_DIR"] = oginit.SecretsDir
 	}
 	settings, err := json.MarshalIndent(map[string]any{"providerInstances": instances}, "", "  ")
 	if err != nil {
-		return nil, nil, err
+		return Expanded{}, err
 	}
-	files = append(files, oginit.File{Path: T3SettingsPath, Content: string(settings) + "\n", Mode: 0o600, MergeJSON: true})
-	if !seen["openai"] && !hasFilePath(files, codex.ConfigPath) {
-		files = append(files, oginit.File{Path: codex.ConfigPath, Delete: true})
-	}
-	return env, files, nil
-}
-
-func hasFilePath(files []oginit.File, path string) bool {
-	for _, f := range files {
-		if f.Path == path {
-			return true
+	out.Files = append(out.Files, oginit.File{Path: T3SettingsPath, Content: string(settings) + "\n", Mode: 0o600, MergeJSON: true})
+	// 绑定的密钥在模型供应商之后注入：成员或项目可以用自己的 env 密钥覆盖同名变量（例如自带的 API Key）。
+	for _, s := range req.Secrets {
+		if s.EnvName != "" {
+			out.Env[s.EnvName] = s.Value
 		}
 	}
-	return false
+	if len(req.Secrets) > 0 {
+		out.Env["OPENGENT_SECRETS_DIR"] = oginit.SecretsDir
+	}
+	if req.Capabilities != nil {
+		plan := capabilityPlan(req.Capabilities, out.Env, func(format string, args ...any) {
+			out.Warnings = append(out.Warnings, fmt.Sprintf(format, args...))
+		})
+		plan.CodexProvider = out.Plan.CodexProvider
+		out.Plan = plan
+	}
+	return out, nil
 }
