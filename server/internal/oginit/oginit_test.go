@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -22,9 +24,12 @@ func (f *fakeRuntime) Start(env map[string]string) error { f.env, f.running = en
 func (f *fakeRuntime) Status() Status { return Status{RuntimeRunning: f.running} }
 
 type fakeAgent struct {
-	files  []File
-	scopes []string
+	files   []File
+	secrets []SecretFile
+	scopes  []string
 }
+
+func (f *fakeAgent) WriteSecrets(_ context.Context, s []SecretFile) error { f.secrets = s; return nil }
 
 func (f *fakeAgent) WriteFiles(_ context.Context, files []File) error { f.files = files; return nil }
 
@@ -82,6 +87,14 @@ func TestHandle(t *testing.T) {
 	if r := s.Handle(ctx, Request{Op: OpStartRuntime, Env: map[string]string{"LD_PRELOAD": "/x.so"}}); r.OK {
 		t.Fatal("dangerous env must be rejected")
 	}
+	if r := s.Handle(ctx, Request{Op: OpStartRuntime, Secrets: []SecretFile{{Name: "gh-token", Content: "x"}}}); !r.OK || len(ag.secrets) != 1 {
+		t.Fatalf("secrets: %+v", r)
+	}
+	for _, name := range []string{"../escape", "a/b", "", ".hidden"} {
+		if r := s.Handle(ctx, Request{Op: OpStartRuntime, Secrets: []SecretFile{{Name: name, Content: "x"}}}); r.OK {
+			t.Fatalf("secret file name %q must be rejected", name)
+		}
+	}
 	// 调用方不能指定权限范围：始终签发固定的成员权限。
 	r = s.Handle(ctx, Request{Op: OpIssuePairing})
 	if !r.OK || r.Pairing.Credential != "secret-cred" || len(ag.scopes) != 12 {
@@ -132,5 +145,42 @@ func TestPeerUIDIsEnforced(t *testing.T) {
 func TestDropSecretLine(t *testing.T) {
 	if !dropSecretLine("Token: abc") || !dropSecretLine("Pairing URL: http://x/pair#token=y") || dropSecretLine("Listening on 127.0.0.1:3773") {
 		t.Fatal("secret filter")
+	}
+}
+
+func TestWriteSecrets(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "stale"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write := func(files string) error { return writeSecrets(strings.NewReader(files), dir) }
+	if err := write(`[{"name":"gh-token","content":"ghp_x"},{"name":"id_ed25519","content":"KEY"}]`); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 2 {
+		t.Fatalf("stale secret must be removed: %v", entries)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "gh-token"))
+	if err != nil || fi.Mode().Perm() != 0o400 {
+		t.Fatalf("secret file mode: %v %v", fi, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "id_ed25519")); string(b) != "KEY" { //nolint:gosec // 测试临时目录
+		t.Fatalf("content: %q", b)
+	}
+	// 轮换：覆盖只读文件。
+	if err := write(`[{"name":"gh-token","content":"ghp_y"}]`); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "gh-token")); string(b) != "ghp_y" { //nolint:gosec // 测试临时目录
+		t.Fatalf("rotated content: %q", b)
+	}
+	// 没有挂载 tmpfs：没有密钥时什么也不做，有密钥时报错（不会写到别处）。
+	missing := filepath.Join(dir, "missing")
+	if err := writeSecrets(strings.NewReader(`[]`), missing); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSecrets(strings.NewReader(`[{"name":"a","content":"x"}]`), missing); err == nil {
+		t.Fatal("writing secrets without the tmpfs must fail")
 	}
 }

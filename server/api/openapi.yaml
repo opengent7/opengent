@@ -56,6 +56,8 @@ tags:
     description: 生命周期策略
   - name: egress
     description: 出站网络
+  - name: secrets
+    description: 密钥
 paths:
   /healthz:
     get:
@@ -3748,7 +3750,9 @@ paths:
                     name: 内部网关
                     base_url: https://llm.example.com/anthropic
                     models: [{slug: glm-5.3-flash, name: GLM Flash}]
+                    secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i8
                     api_key_last4: x9Qz
+                    allowed_project_ids: []
                     created_at: "2026-10-11T08:00:00Z"
                     updated_at: "2026-10-11T08:00:00Z"
         "401":
@@ -3762,8 +3766,9 @@ paths:
       tags: [model-providers]
       summary: 新建模型供应商
       description: |
-        租户管理员。`anthropic` 类型供 Claude Code 使用，`openai` 类型（Responses API）供 Codex 使用；每种类型最多一个，
-        对租户内全部项目可用。API Key 信封加密保存，只写不读。实例在启动时获得供应商配置，修改后需重启实例生效。
+        租户管理员。`anthropic` 类型供 Claude Code 使用，`openai` 类型（Responses API）供 Codex 使用；每种类型最多一个。
+        `allowed_project_ids` 为空表示对全部项目可用。API Key 保存为租户级 `api_key` 密钥（信封加密，只写不读），供应商引用它；
+        也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
         错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
       requestBody:
         required: true
@@ -3790,7 +3795,9 @@ paths:
                 name: 内部网关
                 base_url: https://llm.example.com/anthropic
                 models: [{slug: glm-5.3-flash, name: GLM Flash}]
+                secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i8
                 api_key_last4: mple
+                allowed_project_ids: []
                 created_at: "2026-10-11T08:00:00Z"
                 updated_at: "2026-10-11T08:00:00Z"
         "400":
@@ -3833,7 +3840,9 @@ paths:
                 name: OpenAI 兼容
                 base_url: https://llm.example.com/v1
                 models: [{slug: gpt-6-luna}]
+                secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i8
                 api_key_last4: x9Qz
+                allowed_project_ids: []
                 created_at: "2026-10-11T08:00:00Z"
                 updated_at: "2026-10-11T08:00:00Z"
         "401":
@@ -3846,7 +3855,7 @@ paths:
       operationId: updateModelProvider
       tags: [model-providers]
       summary: 修改模型供应商
-      description: 租户管理员。省略的字段不修改；`api_key` 只能替换，不能读取。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`。
+      description: 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`。
       requestBody:
         required: true
         content:
@@ -3868,7 +3877,9 @@ paths:
                 name: OpenAI 兼容
                 base_url: https://llm.example.com/v1
                 models: [{slug: gpt-6-luna}]
+                secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i8
                 api_key_last4: ated
+                allowed_project_ids: []
                 created_at: "2026-10-11T08:00:00Z"
                 updated_at: "2026-10-11T09:00:00Z"
         "400":
@@ -3889,6 +3900,299 @@ paths:
       responses:
         "204":
           description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /secrets:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listSecrets
+      tags: [secrets]
+      summary: 密钥列表
+      description: |
+        只返回元数据与末 4 位，不返回明文或密文（需求文档 §6.5）。可见范围：租户管理员看到租户级与全部项目级密钥；
+        项目管理员与成员看到自己所在项目可用的租户级密钥（`api_key` 类型除外）与这些项目的项目级密钥；成员级密钥只有本人可见。
+        可按 `scope`、`project_id`（该项目可用的密钥）筛选。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [tenant, project, user]
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 密钥
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretList"
+              example:
+                items:
+                  - id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    scope: project
+                    project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: github-token
+                    type: env
+                    env_name: GH_TOKEN
+                    file_name: ""
+                    description: CI 机器人
+                    allowed_project_ids: []
+                    last4: "9f3a"
+                    created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_at: "2026-10-12T08:00:00Z"
+                    updated_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createSecret
+      tags: [secrets]
+      summary: 新建密钥
+      description: |
+        `scope=tenant`：租户管理员，`allowed_project_ids` 为空表示全部项目可用；`scope=project`：租户管理员或该项目的项目管理员；
+        `scope=user`：成员本人（只有本人可见、可绑定）。类型：`env` 注入为环境变量 `env_name`（同时写入密钥文件）；
+        `file` 只写入实例内 tmpfs 的 `/run/opengent/secrets/{file_name}`；`api_key` 是模型供应商引用的租户级密钥，不能绑定到实例。
+        值信封加密保存，只写不读，最大 64 KiB。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）、
+        `UNAVAILABLE`（未配置密钥主密钥）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSecretRequest"
+            example:
+              scope: project
+              project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+              name: github-token
+              type: env
+              env_name: GH_TOKEN
+              value: ghp_example
+              description: CI 机器人
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+              example:
+                id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: project
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: github-token
+                type: env
+                env_name: GH_TOKEN
+                file_name: ""
+                description: CI 机器人
+                allowed_project_ids: []
+                last4: mple
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-12T08:00:00Z"
+                updated_at: "2026-10-12T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /secrets/{secret}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: secret
+        in: path
+        required: true
+        schema:
+          type: string
+          example: sec_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getSecret
+      tags: [secrets]
+      summary: 密钥详情
+      description: 只返回元数据与末 4 位。不可见的密钥返回 `NOT_FOUND`。
+      responses:
+        "200":
+          description: 密钥
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+              example:
+                id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: user
+                name: my-openai
+                type: env
+                env_name: OPENAI_API_KEY
+                file_name: ""
+                description: ""
+                allowed_project_ids: []
+                last4: "x9Qz"
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-12T08:00:00Z"
+                updated_at: "2026-10-12T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateSecret
+      tags: [secrets]
+      summary: 修改或轮换密钥
+      description: |
+        权限同新建。省略的字段不修改；提供 `value` 即轮换（只能替换，不能读取）。作用域与类型不能修改。运行中的实例在重启后
+        使用新值（需求文档 §6.5：P0 要求重启生效）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSecretRequest"
+            example:
+              value: ghp_rotated
+      responses:
+        "200":
+          description: 密钥
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+              example:
+                id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: project
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                name: github-token
+                type: env
+                env_name: GH_TOKEN
+                file_name: ""
+                description: CI 机器人
+                allowed_project_ids: []
+                last4: ated
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-12T08:00:00Z"
+                updated_at: "2026-10-12T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteSecret
+      tags: [secrets]
+      summary: 撤销密钥
+      description: |
+        权限同新建。实例上的绑定随之解除（下次启动时不再注入）。被模型供应商引用的密钥不能删除（`CONFLICT`）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+      responses:
+        "204":
+          description: 已撤销
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}/secret-bindings:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: instance
+        in: path
+        required: true
+        schema:
+          type: string
+          example: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: listInstanceSecretBindings
+      tags: [secrets]
+      summary: 实例绑定的密钥
+      description: |
+        实例所有者。`usable` 为假表示密钥对该实例已不可用（例如租户级密钥不再对该项目开放、所有者已离开项目），
+        启动时不会注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 绑定
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceSecretBindingList"
+              example:
+                items:
+                  - secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: github-token
+                    scope: project
+                    type: env
+                    usable: true
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setInstanceSecretBindings
+      tags: [secrets]
+      summary: 设置实例绑定的密钥
+      description: |
+        实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
+        所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetSecretBindingsRequest"
+            example:
+              secret_ids: [sec_01j9z3k6x8q2w5e7r9t1y3u5i7]
+      responses:
+        "200":
+          description: 绑定
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceSecretBindingList"
+              example:
+                items:
+                  - secret_id: sec_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: github-token
+                    scope: project
+                    type: env
+                    usable: true
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -7158,6 +7462,12 @@ components:
         target_id:
           type: string
           description: 指定机器（必须是项目可用的机器）；省略时由调度器选择
+        secret_ids:
+          type: array
+          maxItems: 50
+          description: 绑定的密钥（规则同 `setInstanceSecretBindings`）
+          items:
+            type: string
     Operation:
       type: object
       required: [id, instance_id, type, status, error_code, error_message, created_at]
@@ -7207,7 +7517,7 @@ components:
           description: 显示名
     ModelProvider:
       type: object
-      required: [id, type, name, base_url, models, api_key_last4, created_at, updated_at]
+      required: [id, type, name, base_url, models, secret_id, api_key_last4, allowed_project_ids, created_at, updated_at]
       properties:
         id:
           type: string
@@ -7223,8 +7533,16 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProviderModel"
+        secret_id:
+          type: string
+          description: 引用的租户级 `api_key` 密钥
         api_key_last4:
           type: string
+        allowed_project_ids:
+          type: array
+          description: 可用的项目；空表示全部项目
+          items:
+            type: string
         created_at:
           type: string
           format: date-time
@@ -7241,7 +7559,8 @@ components:
             $ref: "#/components/schemas/ModelProvider"
     CreateModelProviderRequest:
       type: object
-      required: [type, name, api_key, models]
+      required: [type, name, models]
+      description: "`api_key` 与 `secret_id` 二选一：提供 `api_key` 时自动创建租户级 `api_key` 密钥并引用它"
       properties:
         type:
           type: string
@@ -7255,6 +7574,14 @@ components:
         api_key:
           type: string
           maxLength: 4096
+        secret_id:
+          type: string
+          description: 引用已有的租户级 `api_key` 密钥
+        allowed_project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
         models:
           type: array
           minItems: 1
@@ -7263,6 +7590,7 @@ components:
             $ref: "#/components/schemas/ProviderModel"
     UpdateModelProviderRequest:
       type: object
+      description: "`api_key` 轮换当前引用的密钥；`secret_id` 改为引用另一个租户级 `api_key` 密钥"
       properties:
         name:
           type: string
@@ -7273,12 +7601,167 @@ components:
         api_key:
           type: string
           maxLength: 4096
+        secret_id:
+          type: string
+        allowed_project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
         models:
           type: array
           minItems: 1
           maxItems: 50
           items:
             $ref: "#/components/schemas/ProviderModel"
+    Secret:
+      type: object
+      required: [id, scope, name, type, env_name, file_name, description, allowed_project_ids, last4, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        scope:
+          type: string
+          enum: [tenant, project, user]
+        project_id:
+          type: string
+          description: 项目级密钥所属项目
+        owner_id:
+          type: string
+          description: 成员级密钥的所有者
+        name:
+          type: string
+        type:
+          type: string
+          enum: [env, file, api_key]
+        env_name:
+          type: string
+          description: "`env` 类型注入的环境变量名"
+        file_name:
+          type: string
+          description: 实例内 `/run/opengent/secrets/` 下的文件名
+        description:
+          type: string
+        allowed_project_ids:
+          type: array
+          description: 租户级密钥可用的项目；空表示全部项目
+          items:
+            type: string
+        last4:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    SecretList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Secret"
+    CreateSecretRequest:
+      type: object
+      required: [scope, name, type, value]
+      properties:
+        scope:
+          type: string
+          enum: [tenant, project, user]
+        project_id:
+          type: string
+          description: "`scope=project` 时必填"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+        type:
+          type: string
+          enum: [env, file, api_key]
+        env_name:
+          type: string
+          maxLength: 128
+          description: "`env` 类型必填，形如 `GH_TOKEN`；不能使用 `OPENGENT_`、`T3CODE_` 前缀与 `PATH`、`HOME` 等保留名"
+        file_name:
+          type: string
+          maxLength: 64
+          description: 缺省为 `name`
+        value:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        description:
+          type: string
+          maxLength: 500
+        allowed_project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+    UpdateSecretRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+        env_name:
+          type: string
+          maxLength: 128
+        file_name:
+          type: string
+          maxLength: 64
+        value:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        description:
+          type: string
+          maxLength: 500
+        allowed_project_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+    InstanceSecretBinding:
+      type: object
+      required: [secret_id, name, scope, type, usable]
+      properties:
+        secret_id:
+          type: string
+        name:
+          type: string
+        scope:
+          type: string
+          enum: [tenant, project, user]
+        type:
+          type: string
+          enum: [env, file, api_key]
+        usable:
+          type: boolean
+    InstanceSecretBindingList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InstanceSecretBinding"
+    SetSecretBindingsRequest:
+      type: object
+      required: [secret_ids]
+      properties:
+        secret_ids:
+          type: array
+          maxItems: 50
+          items:
+            type: string
     ConnectResponse:
       type: object
       required: [environment_url, pairing_url, pairing_credential, expires_at]

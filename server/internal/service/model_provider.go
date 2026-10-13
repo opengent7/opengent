@@ -21,7 +21,8 @@ import (
 )
 
 // ModelProviderService 管理租户的模型供应商（需求文档 §6.5、§10.2.9；M1a 任务 B6），并在实例启动时生成
-// 下发给 Runtime Agent 的供应商配置。API Key 信封加密（D-018），只写不读，接口只返回末 4 位。
+// 下发给 Runtime Agent 的配置（本项目可用的供应商与实例绑定的密钥）。API Key 保存为租户级 api_key 密钥
+// （G4，信封加密，只写不读），供应商引用它；接口只返回末 4 位。
 type ModelProviderService struct {
 	store Store
 	audit *audit.Recorder
@@ -37,18 +38,29 @@ func NewModelProviderService(s Store, rec *audit.Recorder, box *secret.Box) *Mod
 type ModelProvider struct {
 	sqlc.ModelProvider
 	Models []domain.ProviderModel
+	// KeyLast4 是引用的密钥的末 4 位。
+	KeyLast4 string
 }
 
-func providerView(p sqlc.ModelProvider) (*ModelProvider, error) {
+func providerView(ctx context.Context, q *sqlc.Queries, p sqlc.ModelProvider) (*ModelProvider, error) {
 	var models []domain.ProviderModel
 	if err := json.Unmarshal(p.Models, &models); err != nil {
 		return nil, fmt.Errorf("decode models of %s: %w", p.ID, err)
 	}
-	p.ApiKeyEnc = nil
-	return &ModelProvider{ModelProvider: p, Models: models}, nil
+	v := &ModelProvider{ModelProvider: p, Models: models, KeyLast4: p.ApiKeyLast4}
+	v.ApiKeyEnc = nil
+	if p.SecretID.Valid {
+		sec, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: p.TenantID, ID: p.SecretID.String})
+		if err != nil {
+			return nil, fmt.Errorf("load secret of %s: %w", p.ID, err)
+		}
+		v.KeyLast4 = sec.Last4
+	}
+	return v, nil
 }
 
-func keyPurpose(tenantID, providerID string) string {
+// legacyKeyPurpose 是 G4 之前供应商自己保存 API Key 时的加密用途（只用于迁移旧数据）。
+func legacyKeyPurpose(tenantID, providerID string) string {
 	return "model_provider:" + tenantID + ":" + providerID
 }
 
@@ -79,7 +91,7 @@ func (s *ModelProviderService) List(ctx context.Context) ([]*ModelProvider, erro
 		}
 		out = make([]*ModelProvider, 0, len(rows))
 		for _, r := range rows {
-			v, err := providerView(r)
+			v, err := providerView(ctx, q, r)
 			if err != nil {
 				return err
 			}
@@ -101,19 +113,21 @@ func (s *ModelProviderService) Get(ctx context.Context, id string) (*ModelProvid
 		if err != nil {
 			return err
 		}
-		out, err = providerView(p)
+		out, err = providerView(ctx, q, p)
 		return err
 	})
 	return out, err
 }
 
-// ModelProviderInput 是新建或修改供应商的参数；修改时 nil 表示不修改。
+// ModelProviderInput 是新建或修改供应商的参数；修改时 nil 表示不修改。APIKey 与 SecretID 二选一。
 type ModelProviderInput struct {
-	Type    string
-	Name    *string
-	BaseURL *string
-	APIKey  *string
-	Models  []domain.ProviderModel
+	Type              string
+	Name              *string
+	BaseURL           *string
+	APIKey            *string
+	SecretID          *string
+	AllowedProjectIDs *[]string
+	Models            []domain.ProviderModel
 }
 
 type normalizedProvider struct {
@@ -137,6 +151,9 @@ func normalizeProvider(in ModelProviderInput, creating bool) (normalizedProvider
 		}
 		out.baseURL = u
 	}
+	if in.APIKey != nil && in.SecretID != nil {
+		return out, invalidArgument("api_key", errors.New("api_key and secret_id are mutually exclusive"))
+	}
 	if in.APIKey != nil {
 		if err := domain.ValidateAPIKey(*in.APIKey); err != nil {
 			return out, invalidArgument("api_key", err)
@@ -154,13 +171,66 @@ func normalizeProvider(in ModelProviderInput, creating bool) (normalizedProvider
 	return out, nil
 }
 
+// providerKeyName 是供应商自动创建的 api_key 密钥的名称。
+func providerKeyName(providerType string) string { return "model-provider-" + providerType }
+
+// apiKeySecret 校验 secretID 是租户级 api_key 密钥。
+func apiKeySecret(ctx context.Context, q *sqlc.Queries, tenantID, secretID string) error {
+	sec, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: tenantID, ID: secretID})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && sec.Type != domain.SecretTypeAPIKey) {
+		return invalidArgument("secret_id", errors.New("must be a tenant api_key secret"))
+	}
+	return err
+}
+
+// newProviderKey 为供应商新建 api_key 密钥；同名密钥已存在时（例如删除供应商后重建）轮换它。
+// 先查后写：事务中的唯一约束冲突会让整个事务失效，不能用插入失败来判断。
+func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queries, tenantID, userID, providerType, value string) (string, error) {
+	spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: providerKeyName(providerType)}
+	rows, err := q.ListTenantSecrets(ctx, sqlc.ListTenantSecretsParams{TenantID: tenantID, UserID: userID})
+	if err != nil {
+		return "", err
+	}
+	for _, r := range rows {
+		if r.Scope == domain.SecretScopeTenant && r.Name == spec.Name {
+			if r.Type != domain.SecretTypeAPIKey {
+				return "", errs.New(errs.CodeConflict, "a tenant secret named "+spec.Name+" already exists").
+					WithDetails(map[string]any{"field": "api_key"})
+			}
+			return r.ID, s.rotateKey(ctx, q, tenantID, r.ID, value)
+		}
+	}
+	sec, err := createSecretRow(ctx, q, s.box, tenantID, spec, "", "", "", value, []string{}, userID)
+	if err != nil {
+		return "", err
+	}
+	return sec.ID, s.audit.Record(ctx, q, audit.Entry{Action: "createSecret", ResourceType: "secret", ResourceID: sec.ID, Params: secretParams(sec)})
+}
+
+// rotateKey 轮换供应商引用的密钥。
+func (s *ModelProviderService) rotateKey(ctx context.Context, q *sqlc.Queries, tenantID, secretID, value string) error {
+	enc, err := sealSecret(s.box, tenantID, secretID, value)
+	if err != nil {
+		return err
+	}
+	if _, err := q.UpdateSecret(ctx, sqlc.UpdateSecretParams{
+		TenantID: tenantID, ID: secretID, ValueEnc: enc, Last4: text(secret.Last4(value)),
+	}); err != nil {
+		return err
+	}
+	return s.audit.Record(ctx, q, audit.Entry{
+		Action: "updateSecret", ResourceType: "secret", ResourceID: secretID,
+		Params: map[string]any{"value_rotated": true},
+	})
+}
+
 // Create 新建供应商（租户管理员）。每种类型最多一个。
 func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput) (*ModelProvider, error) {
 	if err := domain.ValidateModelProviderType(in.Type); err != nil {
 		return nil, invalidArgument("type", err)
 	}
-	if in.Name == nil || in.APIKey == nil {
-		return nil, invalidArgument("name", errors.New("name and api_key are required"))
+	if in.Name == nil || (in.APIKey == nil && in.SecretID == nil) {
+		return nil, invalidArgument("api_key", errors.New("name and one of api_key or secret_id are required"))
 	}
 	if in.BaseURL == nil {
 		empty := ""
@@ -172,17 +242,33 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 	}
 	var out *ModelProvider
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
-		id := ids.New(ids.ModelProvider)
-		enc, err := s.box.Seal([]byte(*in.APIKey), keyPurpose(tenantID, id))
-		if errors.Is(err, secret.ErrNotConfigured) {
-			return errs.Wrap(errs.CodeUnavailable, "secret storage is not configured", err)
+		allowed := []string{}
+		if in.AllowedProjectIDs != nil {
+			if allowed, err = checkAllowedProjects(ctx, q, tenantID, *in.AllowedProjectIDs); err != nil {
+				return err
+			}
 		}
+		existing, err := q.ListModelProviders(ctx, tenantID)
 		if err != nil {
 			return err
 		}
+		for _, e := range existing {
+			if e.Type == in.Type {
+				return errs.New(errs.CodeConflict, "a model provider of this type already exists").WithDetails(map[string]any{"field": "type"})
+			}
+		}
+		var secretID string
+		if in.SecretID != nil {
+			if err := apiKeySecret(ctx, q, tenantID, *in.SecretID); err != nil {
+				return err
+			}
+			secretID = *in.SecretID
+		} else if secretID, err = s.newProviderKey(ctx, q, tenantID, userID, in.Type, *in.APIKey); err != nil {
+			return err
+		}
 		p, err := q.CreateModelProvider(ctx, sqlc.CreateModelProviderParams{
-			ID: id, TenantID: tenantID, Type: in.Type, Name: n.name, BaseUrl: n.baseURL,
-			ApiKeyEnc: enc, ApiKeyLast4: secret.Last4(*in.APIKey), Models: n.models, CreatedBy: text(userID),
+			ID: ids.New(ids.ModelProvider), TenantID: tenantID, Type: in.Type, Name: n.name, BaseUrl: n.baseURL,
+			SecretID: text(secretID), AllowedProjectIds: allowed, Models: n.models, CreatedBy: text(userID),
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "a model provider of this type already exists").WithDetails(map[string]any{"field": "type"})
@@ -192,11 +278,14 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createModelProvider", ResourceType: "model_provider", ResourceID: p.ID,
-			Params: map[string]any{"type": in.Type, "name": n.name, "base_url": n.baseURL, "models": len(in.Models)},
+			Params: map[string]any{
+				"type": in.Type, "name": n.name, "base_url": n.baseURL, "models": len(in.Models),
+				"secret_id": secretID, "allowed_project_ids": allowed,
+			},
 		}); err != nil {
 			return err
 		}
-		out, err = providerView(p)
+		out, err = providerView(ctx, q, p)
 		return err
 	})
 	return out, err
@@ -209,7 +298,14 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 		return nil, err
 	}
 	var out *ModelProvider
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+		cur, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tenantID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("model provider")
+		}
+		if err != nil {
+			return err
+		}
 		arg := sqlc.UpdateModelProviderParams{TenantID: tenantID, ID: id, Models: n.models}
 		changed := map[string]any{}
 		if in.Name != nil {
@@ -221,20 +317,32 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 		if n.models != nil {
 			changed["models"] = len(in.Models)
 		}
-		if in.APIKey != nil {
-			enc, err := s.box.Seal([]byte(*in.APIKey), keyPurpose(tenantID, id))
-			if errors.Is(err, secret.ErrNotConfigured) {
-				return errs.Wrap(errs.CodeUnavailable, "secret storage is not configured", err)
-			}
+		if in.AllowedProjectIDs != nil {
+			allowed, err := checkAllowedProjects(ctx, q, tenantID, *in.AllowedProjectIDs)
 			if err != nil {
 				return err
 			}
-			arg.ApiKeyEnc, arg.ApiKeyLast4, changed["api_key_changed"] = enc, text(secret.Last4(*in.APIKey)), true
+			arg.AllowedProjectIds, changed["allowed_project_ids"] = allowed, allowed
+		}
+		switch {
+		case in.SecretID != nil:
+			if err := apiKeySecret(ctx, q, tenantID, *in.SecretID); err != nil {
+				return err
+			}
+			arg.SecretID, changed["secret_id"] = text(*in.SecretID), *in.SecretID
+		case in.APIKey != nil && cur.SecretID.Valid:
+			if err := s.rotateKey(ctx, q, tenantID, cur.SecretID.String, *in.APIKey); err != nil {
+				return err
+			}
+			changed["api_key_changed"] = true
+		case in.APIKey != nil:
+			secretID, err := s.newProviderKey(ctx, q, tenantID, userID, cur.Type, *in.APIKey)
+			if err != nil {
+				return err
+			}
+			arg.SecretID, changed["api_key_changed"] = text(secretID), true
 		}
 		p, err := q.UpdateModelProvider(ctx, arg)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("model provider")
-		}
 		if err != nil {
 			return err
 		}
@@ -243,13 +351,13 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 		}); err != nil {
 			return err
 		}
-		out, err = providerView(p)
+		out, err = providerView(ctx, q, p)
 		return err
 	})
 	return out, err
 }
 
-// Delete 删除供应商（租户管理员）。
+// Delete 删除供应商（租户管理员）。引用的密钥保留（可在密钥列表中撤销）。
 func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
 	return s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		n, err := q.DeleteModelProvider(ctx, sqlc.DeleteModelProviderParams{TenantID: tenantID, ID: id})
@@ -263,18 +371,62 @@ func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
 	})
 }
 
-// InstanceConfig 生成实例启动时下发给 Runtime Agent 的配置（lifecycle.ConfigSource）：解密租户的模型供应商。
-// 每次下发都写审计（需求文档 §6.7"密钥使用（实例拉取）"），明文只出现在返回值中。
+// MigrateLegacyKeys 把 G4 之前供应商自己保存的 API Key 迁移为租户级 api_key 密钥（控制面启动时执行，幂等）。
+// 需要应用的主密钥重新加密，因此不能在 SQL 迁移中完成。
+func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, error) {
+	if !s.box.Configured() {
+		return 0, nil
+	}
+	var n int
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		rows, err := q.ListLegacyModelProviderKeys(ctx)
+		if err != nil {
+			return err
+		}
+		for _, p := range rows {
+			key, err := s.box.Open(p.ApiKeyEnc, legacyKeyPurpose(p.TenantID, p.ID))
+			if err != nil {
+				return fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
+			}
+			spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: providerKeyName(p.Type)}
+			sec, err := createSecretRow(ctx, q, s.box, p.TenantID, spec, "", "", "", string(key), []string{}, p.CreatedBy.String)
+			if err != nil {
+				return fmt.Errorf("migrate api key of %s: %w", p.ID, err)
+			}
+			if err := q.SetModelProviderSecret(ctx, sqlc.SetModelProviderSecretParams{TenantID: p.TenantID, ID: p.ID, SecretID: text(sec.ID)}); err != nil {
+				return err
+			}
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				TenantID: p.TenantID, ActorType: audit.ActorSystem, ActorID: "migration", Action: "migrateModelProviderKey",
+				ResourceType: "model_provider", ResourceID: p.ID, Params: map[string]any{"secret_id": sec.ID},
+			}); err != nil {
+				return err
+			}
+			n++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("migrate model provider keys: %w", err)
+	}
+	return n, nil
+}
+
+// InstanceConfig 生成实例启动时下发给 Runtime Agent 的配置（lifecycle.ConfigSource）：解密实例所在项目可用的模型供应商
+// 与实例绑定且仍可用的密钥。每次下发都写审计（需求文档 §6.7"密钥使用（实例拉取）"），明文只出现在返回值中。
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
 	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		rows, err := q.ListModelProviders(ctx, inst.TenantID)
+		rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
 		if err != nil {
 			return err
 		}
 		used := make([]string, 0, len(rows))
 		for _, r := range rows {
-			key, err := s.box.Open(r.ApiKeyEnc, keyPurpose(r.TenantID, r.ID))
+			if !domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) {
+				continue
+			}
+			key, err := s.box.Open(r.KeyEnc, secretPurpose(r.TenantID, r.SecretID.String))
 			if err != nil {
 				return fmt.Errorf("decrypt api key of %s: %w", r.ID, err)
 			}
@@ -287,12 +439,25 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			})
 			used = append(used, r.ID)
 		}
-		if len(used) == 0 {
+		secrets, secretIDs, skipped, err := instanceSecrets(ctx, q, s.box, inst)
+		if err != nil {
+			return err
+		}
+		cfg.Secrets = secrets
+		if len(used) > 0 {
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelProviderKeys",
+				ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"model_provider_ids": used},
+			}); err != nil {
+				return err
+			}
+		}
+		if len(secretIDs) == 0 && len(skipped) == 0 {
 			return nil
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelProviderKeys",
-			ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"model_provider_ids": used},
+			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useInstanceSecrets",
+			ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"secret_ids": secretIDs, "skipped_secret_ids": skipped},
 		})
 	})
 	if err != nil {

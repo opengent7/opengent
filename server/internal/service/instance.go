@@ -205,6 +205,8 @@ type CreateInstanceInput struct {
 	InstanceClass  string
 	TargetID       string
 	IdempotencyKey string
+	// SecretIDs 是绑定到实例的密钥（G4）。
+	SecretIDs []string
 }
 
 // Create 在项目中为调用者创建实例并开始异步创建（202）。
@@ -287,6 +289,11 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		if err != nil {
 			return err
 		}
+		if len(in.SecretIDs) > 0 {
+			if err := bindInstanceSecrets(ctx, q, inst, in.SecretIDs); err != nil {
+				return err
+			}
+		}
 		op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpCreate, domain.StatePending,
 			lifecycle.Actor{UserID: p.UserID}, in.IdempotencyKey)
 		if err != nil {
@@ -297,7 +304,7 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 			Action: "createInstance", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{
 				"name": name, "project_id": project.ID, "instance_class": class.Key, "target_id": in.TargetID,
-				"runtime_version_id": rv.ID, "operation_id": op.ID,
+				"runtime_version_id": rv.ID, "operation_id": op.ID, "secret_ids": in.SecretIDs,
 			},
 		})
 	})

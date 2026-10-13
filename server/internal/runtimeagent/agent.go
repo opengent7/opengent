@@ -195,6 +195,15 @@ type ConfigRequest struct {
 	Files []oginit.File     `json:"files"`
 	// ModelProviders 由适配层转换为各 Agent 的环境变量、配置文件与 T3 模型列表（任务 B6）。
 	ModelProviders []adapter.ModelProvider `json:"model_providers,omitempty"`
+	// Secrets 是实例绑定的密钥（G4）：写入 tmpfs 中的密钥文件，env 类型同时注入环境变量。
+	Secrets []Secret `json:"secrets,omitempty"`
+}
+
+// Secret 是一个下发到实例的密钥。
+type Secret struct {
+	FileName string `json:"file_name"`
+	EnvName  string `json:"env_name,omitempty"`
+	Value    string `json:"value"`
 }
 
 func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
@@ -208,12 +217,17 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: env, Files: files}); err != nil {
+	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
+	for _, s := range req.Secrets {
+		secrets = append(secrets, oginit.SecretFile{Name: s.FileName, Content: s.Value})
+	}
+	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: env, Files: files, Secrets: secrets}); err != nil {
 		a.cfg.Logger.Warn("apply config", "error", err)
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
-	a.cfg.Logger.Info("config applied", "env_keys", len(env), "files", len(files), "model_providers", len(req.ModelProviders))
+	a.cfg.Logger.Info("config applied", "env_keys", len(env), "files", len(files), "model_providers", len(req.ModelProviders),
+		"secrets", len(req.Secrets))
 	w.WriteHeader(http.StatusNoContent)
 }
 

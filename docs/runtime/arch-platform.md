@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-12（M1b N2）
+> 最后核对：2026-10-13（M1b G4）
 > 关联代码：server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
 本文描述 M1a 完成时（2026-10-11）已实现的平台结构。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md` 的 D-014 至 D-023。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -62,12 +62,14 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 - 出站代理模式（默认）下每个实例一个内部网络 `og-{instance}-net`（/28），网络中只有实例与本节点的出站代理（arch-egress.md）；开放模式（仅开发）下每个租户一个网络 `og-{tenant}`，`icc=false`，分配 /24。地址都来自 Node Agent `--subnet-pool` 指定的固定地址池。
 - 两个持久卷：`og-{实例}-home`（`/home/agent`）与 `og-{实例}-workspace`（`/workspace`）。
 - 加固：cap-drop ALL 只加 SETUID / SETGID、no-new-privileges、只读根文件系统 + tmpfs、pids / CPU / 内存限制、可选沙箱运行时（runsc）；不发布端口，不使用 `docker cp`；规格摘要变化时重建容器、保留卷；`unless-stopped`。
-- 进程身份：og-init（root，只有 SETUID / SETGID）→ Runtime Agent（og-runtime，uid 10002）与 T3（agent，uid 10001）。init.sock 按对端 uid 只对 og-runtime 开放；家目录写入与发信号都以目标用户身份执行。密钥只经套接字进入 og-init 内存与 T3 进程环境，不进入进程参数、文件与日志。
+- 进程身份：og-init（root，只有 SETUID / SETGID）→ Runtime Agent（og-runtime，uid 10002）与 T3（agent，uid 10001）。init.sock 按对端 uid 只对 og-runtime 开放；家目录写入与发信号都以目标用户身份执行。密钥只经套接字进入 og-init 内存、T3 进程环境与 `/run/opengent/secrets`（归 agent 所有的 tmpfs，0700、noexec），不进入进程参数、持久卷与日志。
 - Runtime 镜像（`runtime/Dockerfile`）：T3 nightly、Codex、Claude Code 预装；入口 tini → og-init。Runtime 版本必须以固定 digest 登记，新实例使用唯一的默认版本。
 
-## 模型供应商（D-022）
+## 密钥与模型供应商（D-022、D-032）
 
-租户级，每种类型一条：`anthropic`（Claude Code）、`openai`（Codex，Responses API）。Key 信封加密（D-018）只写不读。实例启动的配置阶段，控制面解密并下发与 Agent 无关的条目（同一操作只解密一次并写一条 `useModelProviderKeys` 审计）；Runtime Agent 的适配层（`internal/runtimeagent/adapter/<agent>`）生成 Claude Code 的 `ANTHROPIC_*` 环境变量、Codex 的 `~/.codex/config.toml`（只引用 `OPENAI_API_KEY`）与 T3 `settings.json` 的 `customModels`（合并，保留其他设置）。修改供应商需要重启实例生效。
+- 密钥分租户 / 项目 / 成员三个作用域（`/secrets`），类型 `env`、`file`、`api_key`，值信封加密（D-018），接口只返回元数据与末 4 位。实例所有者把可用的 `env` / `file` 密钥绑定到实例（`secret_ids` 或 `/instances/{id}/secret-bindings`）。每次下发配置时重新判定可用性：租户级密钥对实例所在项目开放、项目级密钥属于该项目、成员级密钥属于所有者，且所有者仍是项目成员。写一条 `useInstanceSecrets` 审计（含跳过的密钥）。Runtime Agent 把密钥交给 og-init，由它以 agent 身份写入 `/run/opengent/secrets`（整体替换），`env` 类型同时进入 T3 环境并设置 `OPENGENT_SECRETS_DIR`。
+
+模型供应商为租户级，每种类型一条：`anthropic`（Claude Code）、`openai`（Codex，Responses API），可限定项目（`allowed_project_ids`），Key 保存为租户级 `api_key` 密钥并以 `secret_id` 引用。实例启动的配置阶段，控制面解密本项目可用的供应商并下发与 Agent 无关的条目（同一操作只解密一次并写一条 `useModelProviderKeys` 审计）；Runtime Agent 的适配层（`internal/runtimeagent/adapter/<agent>`）生成 Claude Code 的 `ANTHROPIC_*` 环境变量、Codex 的 `~/.codex/config.toml`（只引用 `OPENAI_API_KEY`）与 T3 `settings.json` 的 `customModels`（合并，保留其他设置）。修改供应商需要重启实例生效。
 
 ## 租户、用户与平台设置（D-024）
 
@@ -94,7 +96,7 @@ M1a 为让端到端流程独立可用，以下能力用简化方式提供（2026
 | --- | --- | --- |
 | 管理界面 | 平台 API 与 `ogctl` | Admin Web（M1b） |
 | 成员客户端 | 未改造的 T3 Web，由实例自身提供；`:connect` + 一次性票据建立 `og_gw` 后打开 T3 配对链接；只有 Cookie 的写请求接受实例自身来源（D-023） | T3 平台模式登录（M3），之后收紧为 PRD 的严格规则 |
-| 模型 Key | 租户级模型供应商，每种类型一条，对全部项目可用 | 三作用域密钥与按项目限定（M1b） |
+| 模型 Key | 租户级模型供应商（每种类型一条，可限定项目）引用租户级密钥；成员可绑定自己的 `env` 密钥覆盖同名变量 | 真实 Key 不进入实例的 LLM 代理（P2） |
 | Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M1b / M2） |
 | 实例出站 | 普通 bridge 网络，只用于本地开发与测试 | 内部网络 + 出站代理（M1b），生产部署前必须切换 |
 | 生命周期 | 创建、启动、停止、删除（宽限与撤销）、重试 | 休眠、唤醒、重启、升级、快照、重建（M1b 起） |

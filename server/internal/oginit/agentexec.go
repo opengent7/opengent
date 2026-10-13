@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,6 +71,64 @@ func (a *AgentExec) run(ctx context.Context, stdin []byte, path string, args ...
 		return nil, fmt.Errorf("%s %s: %w: %s", filepath.Base(path), args[0], err, msg)
 	}
 	return stdout.Bytes(), nil
+}
+
+// WriteSecrets 以 agent 身份整体替换 SecretsDir 中的密钥文件（write-secrets 子命令，内容经标准输入传递）。
+func (a *AgentExec) WriteSecrets(ctx context.Context, files []SecretFile) error {
+	if files == nil {
+		files = []SecretFile{}
+	}
+	b, err := json.Marshal(files)
+	if err != nil {
+		return err
+	}
+	_, err = a.run(ctx, b, a.Self, "write-secrets")
+	return err
+}
+
+// WriteSecretsFromStdin 是 write-secrets 子命令（以 agent 身份运行）：从标准输入读取密钥文件，写入 dir（权限 0400），
+// 删除不在列表中的旧文件。dir 不存在（执行目标没有挂载密钥 tmpfs）时：没有密钥则什么也不做，有密钥则报错，
+// 不会退而写到持久卷。
+func WriteSecretsFromStdin(dir string) error { return writeSecrets(os.Stdin, dir) }
+
+func writeSecrets(r io.Reader, dir string) error {
+	var files []SecretFile
+	if err := json.NewDecoder(r).Decode(&files); err != nil {
+		return fmt.Errorf("decode secrets: %w", err)
+	}
+	if err := ValidateSecrets(files); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		if len(files) == 0 {
+			return nil
+		}
+		return fmt.Errorf("the secrets directory %s is not mounted", dir)
+	}
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, f := range files {
+		keep[f.Name] = true
+		dst := filepath.Join(dir, f.Name)
+		tmp := filepath.Join(dir, ".og-tmp-"+f.Name)
+		if err := os.WriteFile(tmp, []byte(f.Content), 0o400); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			return err
+		}
+	}
+	for _, e := range entries {
+		if !keep[e.Name()] {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // WriteFiles 以 agent 身份把文件写入家目录（同时确保 T3 home 存在）。

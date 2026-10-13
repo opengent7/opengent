@@ -1931,8 +1931,9 @@ export interface paths {
         put?: never;
         /**
          * 新建模型供应商
-         * @description 租户管理员。`anthropic` 类型供 Claude Code 使用，`openai` 类型（Responses API）供 Codex 使用；每种类型最多一个，
-         *     对租户内全部项目可用。API Key 信封加密保存，只写不读。实例在启动时获得供应商配置，修改后需重启实例生效。
+         * @description 租户管理员。`anthropic` 类型供 Claude Code 使用，`openai` 类型（Responses API）供 Codex 使用；每种类型最多一个。
+         *     `allowed_project_ids` 为空表示对全部项目可用。API Key 保存为租户级 `api_key` 密钥（信封加密，只写不读），供应商引用它；
+         *     也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
          *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
          */
         post: operations["createModelProvider"];
@@ -1970,9 +1971,109 @@ export interface paths {
         head?: never;
         /**
          * 修改模型供应商
-         * @description 租户管理员。省略的字段不修改；`api_key` 只能替换，不能读取。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`。
+         * @description 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`。
          */
         patch: operations["updateModelProvider"];
+        trace?: never;
+    };
+    "/secrets": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 密钥列表
+         * @description 只返回元数据与末 4 位，不返回明文或密文（需求文档 §6.5）。可见范围：租户管理员看到租户级与全部项目级密钥；
+         *     项目管理员与成员看到自己所在项目可用的租户级密钥（`api_key` 类型除外）与这些项目的项目级密钥；成员级密钥只有本人可见。
+         *     可按 `scope`、`project_id`（该项目可用的密钥）筛选。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+         */
+        get: operations["listSecrets"];
+        put?: never;
+        /**
+         * 新建密钥
+         * @description `scope=tenant`：租户管理员，`allowed_project_ids` 为空表示全部项目可用；`scope=project`：租户管理员或该项目的项目管理员；
+         *     `scope=user`：成员本人（只有本人可见、可绑定）。类型：`env` 注入为环境变量 `env_name`（同时写入密钥文件）；
+         *     `file` 只写入实例内 tmpfs 的 `/run/opengent/secrets/{file_name}`；`api_key` 是模型供应商引用的租户级密钥，不能绑定到实例。
+         *     值信封加密保存，只写不读，最大 64 KiB。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）、
+         *     `UNAVAILABLE`（未配置密钥主密钥）。
+         */
+        post: operations["createSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/secrets/{secret}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                secret: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 密钥详情
+         * @description 只返回元数据与末 4 位。不可见的密钥返回 `NOT_FOUND`。
+         */
+        get: operations["getSecret"];
+        put?: never;
+        post?: never;
+        /**
+         * 撤销密钥
+         * @description 权限同新建。实例上的绑定随之解除（下次启动时不再注入）。被模型供应商引用的密钥不能删除（`CONFLICT`）。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+         */
+        delete: operations["deleteSecret"];
+        options?: never;
+        head?: never;
+        /**
+         * 修改或轮换密钥
+         * @description 权限同新建。省略的字段不修改；提供 `value` 即轮换（只能替换，不能读取）。作用域与类型不能修改。运行中的实例在重启后
+         *     使用新值（需求文档 §6.5：P0 要求重启生效）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+         */
+        patch: operations["updateSecret"];
+        trace?: never;
+    };
+    "/instances/{instance}/secret-bindings": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 实例绑定的密钥
+         * @description 实例所有者。`usable` 为假表示密钥对该实例已不可用（例如租户级密钥不再对该项目开放、所有者已离开项目），
+         *     启动时不会注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listInstanceSecretBindings"];
+        /**
+         * 设置实例绑定的密钥
+         * @description 实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
+         *     所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+         */
+        put: operations["setInstanceSecretBindings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/quotas": {
@@ -3570,6 +3671,8 @@ export interface components {
             instance_class?: string;
             /** @description 指定机器（必须是项目可用的机器）；省略时由调度器选择 */
             target_id?: string;
+            /** @description 绑定的密钥（规则同 `setInstanceSecretBindings`） */
+            secret_ids?: string[];
         };
         Operation: {
             id: string;
@@ -3605,7 +3708,11 @@ export interface components {
             /** @description 为空表示官方地址 */
             base_url: string;
             models: components["schemas"]["ProviderModel"][];
+            /** @description 引用的租户级 `api_key` 密钥 */
+            secret_id: string;
             api_key_last4: string;
+            /** @description 可用的项目；空表示全部项目 */
+            allowed_project_ids: string[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -3614,19 +3721,93 @@ export interface components {
         ModelProviderList: {
             items: components["schemas"]["ModelProvider"][];
         };
+        /** @description `api_key` 与 `secret_id` 二选一：提供 `api_key` 时自动创建租户级 `api_key` 密钥并引用它 */
         CreateModelProviderRequest: {
             /** @enum {string} */
             type: "anthropic" | "openai";
             name: string;
             base_url?: string;
-            api_key: string;
+            api_key?: string;
+            /** @description 引用已有的租户级 `api_key` 密钥 */
+            secret_id?: string;
+            allowed_project_ids?: string[];
             models: components["schemas"]["ProviderModel"][];
         };
+        /** @description `api_key` 轮换当前引用的密钥；`secret_id` 改为引用另一个租户级 `api_key` 密钥 */
         UpdateModelProviderRequest: {
             name?: string;
             base_url?: string;
             api_key?: string;
+            secret_id?: string;
+            allowed_project_ids?: string[];
             models?: components["schemas"]["ProviderModel"][];
+        };
+        Secret: {
+            id: string;
+            /** @enum {string} */
+            scope: "tenant" | "project" | "user";
+            /** @description 项目级密钥所属项目 */
+            project_id?: string;
+            /** @description 成员级密钥的所有者 */
+            owner_id?: string;
+            name: string;
+            /** @enum {string} */
+            type: "env" | "file" | "api_key";
+            /** @description `env` 类型注入的环境变量名 */
+            env_name: string;
+            /** @description 实例内 `/run/opengent/secrets/` 下的文件名 */
+            file_name: string;
+            description: string;
+            /** @description 租户级密钥可用的项目；空表示全部项目 */
+            allowed_project_ids: string[];
+            last4: string;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SecretList: {
+            items: components["schemas"]["Secret"][];
+        };
+        CreateSecretRequest: {
+            /** @enum {string} */
+            scope: "tenant" | "project" | "user";
+            /** @description `scope=project` 时必填 */
+            project_id?: string;
+            name: string;
+            /** @enum {string} */
+            type: "env" | "file" | "api_key";
+            /** @description `env` 类型必填，形如 `GH_TOKEN`；不能使用 `OPENGENT_`、`T3CODE_` 前缀与 `PATH`、`HOME` 等保留名 */
+            env_name?: string;
+            /** @description 缺省为 `name` */
+            file_name?: string;
+            value: string;
+            description?: string;
+            allowed_project_ids?: string[];
+        };
+        UpdateSecretRequest: {
+            name?: string;
+            env_name?: string;
+            file_name?: string;
+            value?: string;
+            description?: string;
+            allowed_project_ids?: string[];
+        };
+        InstanceSecretBinding: {
+            secret_id: string;
+            name: string;
+            /** @enum {string} */
+            scope: "tenant" | "project" | "user";
+            /** @enum {string} */
+            type: "env" | "file" | "api_key";
+            usable: boolean;
+        };
+        InstanceSecretBindingList: {
+            items: components["schemas"]["InstanceSecretBinding"][];
+        };
+        SetSecretBindingsRequest: {
+            secret_ids: string[];
         };
         ConnectResponse: {
             /** @description 实例地址 `{scheme}://{instanceId}.{env_domain}` */
@@ -7959,7 +8140,9 @@ export interface operations {
                      *               "name": "GLM Flash"
                      *             }
                      *           ],
+                     *           "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i8",
                      *           "api_key_last4": "x9Qz",
+                     *           "allowed_project_ids": [],
                      *           "created_at": "2026-10-11T08:00:00Z",
                      *           "updated_at": "2026-10-11T08:00:00Z"
                      *         }
@@ -8022,7 +8205,9 @@ export interface operations {
                      *           "name": "GLM Flash"
                      *         }
                      *       ],
+                     *       "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i8",
                      *       "api_key_last4": "mple",
+                     *       "allowed_project_ids": [],
                      *       "created_at": "2026-10-11T08:00:00Z",
                      *       "updated_at": "2026-10-11T08:00:00Z"
                      *     }
@@ -8069,7 +8254,9 @@ export interface operations {
                      *           "slug": "gpt-6-luna"
                      *         }
                      *       ],
+                     *       "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i8",
                      *       "api_key_last4": "x9Qz",
+                     *       "allowed_project_ids": [],
                      *       "created_at": "2026-10-11T08:00:00Z",
                      *       "updated_at": "2026-10-11T08:00:00Z"
                      *     }
@@ -8148,7 +8335,9 @@ export interface operations {
                      *           "slug": "gpt-6-luna"
                      *         }
                      *       ],
+                     *       "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i8",
                      *       "api_key_last4": "ated",
+                     *       "allowed_project_ids": [],
                      *       "created_at": "2026-10-11T08:00:00Z",
                      *       "updated_at": "2026-10-11T09:00:00Z"
                      *     }
@@ -8161,6 +8350,340 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    listSecrets: {
+        parameters: {
+            query?: {
+                scope?: "tenant" | "project" | "user";
+                project_id?: string;
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 密钥 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "scope": "project",
+                     *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "name": "github-token",
+                     *           "type": "env",
+                     *           "env_name": "GH_TOKEN",
+                     *           "file_name": "",
+                     *           "description": "CI 机器人",
+                     *           "allowed_project_ids": [],
+                     *           "last4": "9f3a",
+                     *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "created_at": "2026-10-12T08:00:00Z",
+                     *           "updated_at": "2026-10-12T08:00:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SecretList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    createSecret: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "scope": "project",
+                 *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                 *       "name": "github-token",
+                 *       "type": "env",
+                 *       "env_name": "GH_TOKEN",
+                 *       "value": "ghp_example",
+                 *       "description": "CI 机器人"
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateSecretRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "scope": "project",
+                     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "name": "github-token",
+                     *       "type": "env",
+                     *       "env_name": "GH_TOKEN",
+                     *       "file_name": "",
+                     *       "description": "CI 机器人",
+                     *       "allowed_project_ids": [],
+                     *       "last4": "mple",
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-12T08:00:00Z",
+                     *       "updated_at": "2026-10-12T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Secret"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getSecret: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                secret: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 密钥 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "scope": "user",
+                     *       "name": "my-openai",
+                     *       "type": "env",
+                     *       "env_name": "OPENAI_API_KEY",
+                     *       "file_name": "",
+                     *       "description": "",
+                     *       "allowed_project_ids": [],
+                     *       "last4": "x9Qz",
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-12T08:00:00Z",
+                     *       "updated_at": "2026-10-12T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Secret"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteSecret: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                secret: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已撤销 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    updateSecret: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                secret: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "value": "ghp_rotated"
+                 *     }
+                 */
+                "application/json": components["schemas"]["UpdateSecretRequest"];
+            };
+        };
+        responses: {
+            /** @description 密钥 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "scope": "project",
+                     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "name": "github-token",
+                     *       "type": "env",
+                     *       "env_name": "GH_TOKEN",
+                     *       "file_name": "",
+                     *       "description": "CI 机器人",
+                     *       "allowed_project_ids": [],
+                     *       "last4": "ated",
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-12T08:00:00Z",
+                     *       "updated_at": "2026-10-12T09:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Secret"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listInstanceSecretBindings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 绑定 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "name": "github-token",
+                     *           "scope": "project",
+                     *           "type": "env",
+                     *           "usable": true
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["InstanceSecretBindingList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    setInstanceSecretBindings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "secret_ids": [
+                 *         "sec_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["SetSecretBindingsRequest"];
+            };
+        };
+        responses: {
+            /** @description 绑定 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "secret_id": "sec_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "name": "github-token",
+                     *           "scope": "project",
+                     *           "type": "env",
+                     *           "usable": true
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["InstanceSecretBindingList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     getTenantQuota: {

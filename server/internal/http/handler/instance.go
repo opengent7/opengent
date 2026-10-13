@@ -71,6 +71,7 @@ func (a *API) CreateInstance(ctx context.Context, req gen.CreateInstanceRequestO
 	out, err := a.Instances.Create(ctx, service.CreateInstanceInput{
 		Name: req.Body.Name, ProjectID: req.Body.ProjectId, InstanceClass: deref(req.Body.InstanceClass),
 		TargetID: deref(req.Body.TargetId), IdempotencyKey: deref(req.Params.IdempotencyKey),
+		SecretIDs: deref(req.Body.SecretIds),
 	})
 	if err != nil {
 		return nil, err
