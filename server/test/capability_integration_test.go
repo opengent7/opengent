@@ -350,3 +350,135 @@ func TestCapabilityDelivery(t *testing.T) {
 		return f.rt.pushes.Load() > pushes && len(ps) == 1 && ps[0].Tag == "0.4.0-og.2"
 	})
 }
+
+// TestCapabilityEgress（M1b 任务 S3）：启用远程 MCP 或发布需要远程域名的插件时，平台列出未放行的域名；管理员确认后才加入
+// 出站白名单（租户公用 → 租户级规则；项目管理员确认项目自用 MCP → 放行申请，租户管理员审批后生效）。
+func TestCapabilityEgress(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	remote := func(scope, project, name, url string) map[string]any {
+		return map[string]any{
+			"scope": scope, "project_id": project, "name": name, "kind": "remote",
+			"remote": map[string]any{"url": url, "transport": "streamable_http"},
+		}
+	}
+	egress := func(token, path string) map[string]map[string]any {
+		t.Helper()
+		r := c.do(http.MethodGet, path, nil, bearer(token), h)
+		expect(t, r, http.StatusOK, "")
+		out := map[string]map[string]any{}
+		for _, it := range r.body["items"].([]any) {
+			m := it.(map[string]any)
+			out[m["domain"].(string)] = m
+		}
+		return out
+	}
+
+	// 租户公用的远程 MCP：新建时提示未放行的域名；成员不能查看或确认。
+	r := c.do(http.MethodPost, "/mcp-servers", remote("tenant", "", "jira", "https://mcp.acme.example/jira"), bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	jira := r.str("id")
+	if d := r.body["uncovered_domains"].([]any); len(d) != 1 || d[0] != "mcp.acme.example" {
+		t.Fatalf("uncovered domains: %v", r.body)
+	}
+	if st := egress(w.adminA, "/mcp-servers/"+jira+"/egress")["mcp.acme.example"]; st["status"] != "missing" || st["port"] != float64(443) {
+		t.Fatalf("egress: %v", st)
+	}
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+jira+"/egress", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodPost, "/mcp-servers/"+jira+"/egress:allow", map[string]any{}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodPost, "/mcp-servers/"+jira+"/egress:allow", map[string]any{"domains": []string{"other.example"}}, bearer(w.adminA), h),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+jira+"/egress", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+
+	// 确认后加入租户级规则（来源 capability）；规则下发到节点由出站测试覆盖。
+	r = c.do(http.MethodPost, "/mcp-servers/"+jira+"/egress:allow", map[string]any{}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if st := r.body["items"].([]any)[0].(map[string]any); st["status"] != "allowed" {
+		t.Fatalf("after allow: %v", st)
+	}
+	rules := c.do(http.MethodGet, "/egress-rules", nil, bearer(w.adminA), h)
+	found := false
+	for _, it := range rules.body["items"].([]any) {
+		m := it.(map[string]any)
+		if m["domain"] == "mcp.acme.example" && m["source"] == "capability" && m["project_id"] == nil {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("tenant rule from the capability: %v", rules.body)
+	}
+	if r = c.do(http.MethodGet, "/mcp-servers/"+jira, nil, bearer(w.adminA), h); len(r.body["uncovered_domains"].([]any)) != 0 {
+		t.Fatalf("no uncovered domains after allow: %v", r.body)
+	}
+	// 再次确认不会重复添加规则。
+	before := len(rules.body["items"].([]any))
+	expect(t, c.do(http.MethodPost, "/mcp-servers/"+jira+"/egress:allow", map[string]any{}, bearer(w.adminA), h), http.StatusOK, "")
+	if after := len(c.do(http.MethodGet, "/egress-rules", nil, bearer(w.adminA), h).body["items"].([]any)); after != before {
+		t.Fatalf("rules duplicated: %d → %d", before, after)
+	}
+
+	// 预设已覆盖的域名不需要确认。
+	r = c.do(http.MethodPost, "/mcp-servers", remote("tenant", "", "gh", "https://github.com/mcp"), bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	if d := r.body["uncovered_domains"].([]any); len(d) != 0 {
+		t.Fatalf("preset domains are already allowed: %v", d)
+	}
+
+	// 拒绝规则优先：确认后仍为 denied，不添加规则。
+	expect(t, c.do(http.MethodPost, "/egress-rules", map[string]any{"domain": "blocked.example.org", "action": "deny"}, bearer(w.adminA), h), http.StatusCreated, "")
+	blocked := c.do(http.MethodPost, "/mcp-servers", remote("tenant", "", "blocked", "https://blocked.example.org"), bearer(w.adminA), h).str("id")
+	r = c.do(http.MethodPost, "/mcp-servers/"+blocked+"/egress:allow", map[string]any{}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if st := r.body["items"].([]any)[0].(map[string]any); st["status"] != "denied" {
+		t.Fatalf("deny rule wins: %v", st)
+	}
+
+	// 项目自用 MCP：项目管理员确认 → 放行申请（pending）；租户管理员批准后 allowed。
+	r = c.do(http.MethodPost, "/mcp-servers", remote("project", w.p2, "wiki", "https://wiki.p2.example:8443/mcp"), bearer(w.memberA), h)
+	expect(t, r, http.StatusCreated, "")
+	wiki := r.str("id")
+	r = c.do(http.MethodPost, "/mcp-servers/"+wiki+"/egress:allow", map[string]any{}, bearer(w.memberA), h)
+	expect(t, r, http.StatusOK, "")
+	st := r.body["items"].([]any)[0].(map[string]any)
+	if st["status"] != "pending" || st["request_id"] == "" || st["port"] != float64(8443) {
+		t.Fatalf("project admin confirmation becomes a request: %v", st)
+	}
+	expect(t, c.do(http.MethodPost, "/egress-rule-requests/"+st["request_id"].(string)+":approve", nil, bearer(w.adminA), h), http.StatusOK, "")
+	if st := egress(w.memberA, "/mcp-servers/"+wiki+"/egress")["wiki.p2.example"]; st["status"] != "allowed" {
+		t.Fatalf("after approval: %v", st)
+	}
+
+	// 插件：上传后提示未放行的域名；发布时一并确认（只能是插件需要的域名）。
+	plugin := c.do(http.MethodPost, "/agent-plugins", map[string]any{"name": "sec", "agent": "claude-code"}, bearer(w.adminA), h).str("id")
+	r = c.upload("/agent-plugins/"+plugin+"/versions", zipOf(t, map[string]string{
+		".claude-plugin/plugin.json": `{"name":"sec","version":"1.0.0"}`,
+		".mcp.json":                  `{"mcpServers":{"scanner":{"type":"http","url":"https://scanner.example.com/mcp"}}}`,
+	}), bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	version := r.str("id")
+	if d := r.body["uncovered_domains"].([]any); len(d) != 1 || d[0] != "scanner.example.com" {
+		t.Fatalf("plugin uncovered domains: %v", r.body)
+	}
+	if st := egress(w.adminA, "/agent-plugins/"+plugin+"/egress?version_id="+version)["scanner.example.com"]; st["status"] != "missing" {
+		t.Fatalf("plugin egress: %v", st)
+	}
+	expect(t, c.do(http.MethodPost, "/agent-plugins/"+plugin+"/versions/"+version+":approve", map[string]any{"allow_domains": []string{"evil.example"}}, bearer(w.adminA), h),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
+	if r = c.do(http.MethodGet, "/agent-plugins/"+plugin, nil, bearer(w.adminA), h); r.body["current_version"] != float64(0) {
+		t.Fatalf("a rejected confirmation must not publish the version: %v", r.body)
+	}
+	expect(t, c.do(http.MethodPost, "/agent-plugins/"+plugin+"/versions/"+version+":approve", map[string]any{"allow_domains": []string{"scanner.example.com"}}, bearer(w.adminA), h),
+		http.StatusOK, "")
+	if st := egress(w.adminA, "/agent-plugins/"+plugin+"/egress")["scanner.example.com"]; st["status"] != "allowed" {
+		t.Fatalf("plugin domain allowed on approval: %v", st)
+	}
+	for _, a := range []string{"allowMcpServerEgress"} {
+		if auditCount(t, a, jira, "success") < 1 {
+			t.Fatalf("%s must be audited", a)
+		}
+	}
+	if auditCount(t, "allowAgentPluginEgress", plugin, "success") != 1 {
+		t.Fatal("allowAgentPluginEgress must be audited")
+	}
+}

@@ -1,7 +1,7 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-12（M1b N2 / N3 / N5）
+> 最后核对：2026-10-13（M1b S3）
 > 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）。
@@ -34,6 +34,12 @@
 - 项目管理员用 `POST /egress-rule-requests` 申请租户白名单之外的放行（理由必填，可设到期时间）；云元数据地址不受理，已被白名单覆盖的返回 `CONFLICT`。提交后租户管理员收到站内信与邮件，审批前不生效。
 - 租户管理员 `:approve`（可修改范围，或 `to_tenant` 升级为租户级规则）或 `:reject`（必须填写原因）；批准时生成来源为 `request` 的规则，60 秒内下发；申请人收到站内信与邮件。申请私有地址段时 `private` 为真，界面高亮风险。
 - 临时规则（直接添加或经审批）在到期前 1 天提醒创建者与申请人（River 定时任务）；到期后不再下发，代理也按到期时间忽略。
+
+## Skill、MCP 与插件需要的域名（S3）
+
+- 远程 MCP Server 的地址（域名与端口，缺省 443）与 Agent 插件审查摘要中的远程域名（443）需要在出站白名单中。新建、修改、查看远程 MCP 与上传插件版本时，响应中的 `uncovered_domains` 列出尚未放行的域名，界面据此提示管理员确认；`GET /mcp-servers/{id}/egress`、`GET /agent-plugins/{id}/egress?version_id=` 返回每个域名的状态：`allowed`（租户规则、启用的预设或本项目规则已放行）、`pending`（项目的放行申请待审批）、`missing`、`denied`（被拒绝规则拦截，拒绝优先）。
+- 只有管理员确认后才加入白名单：`POST /mcp-servers/{id}/egress:allow`、`POST /agent-plugins/{id}/egress:allow`，或在 `:approve` 发布插件版本时用 `allow_domains` 一并确认。租户公用条目由租户管理员确认，加入租户级规则；项目自用 MCP 由租户管理员确认时加入项目级规则，由项目管理员确认时为每个域名提交放行申请（N4）。规则来源为 `capability`，描述记录条目；已放行、待审批与 `denied` 的域名不处理，60 秒内下发到节点。
+- stdio 型 MCP 的安装来源（npm / PyPI）由包管理器预设覆盖，不在这里确认。
 
 ## 判定规则
 

@@ -33,6 +33,7 @@ type CapabilityService struct {
 	box    *secret.Box
 	git    GitFetcher
 	sync   CapabilitySyncer
+	egress EgressAllower
 	logger *slog.Logger
 }
 

@@ -2,11 +2,13 @@
 
 export const operations = {
   agentPlugins: {
+    allowEgress: { method: "post", path: "/agent-plugins/{plugin}/egress:allow", operationId: "allowAgentPluginEgress" },
     approveVersion: { method: "post", path: "/agent-plugins/{plugin}/versions/{version}:approve", operationId: "approveAgentPluginVersion" },
     create: { method: "post", path: "/agent-plugins", operationId: "createAgentPlugin" },
     createVersion: { method: "post", path: "/agent-plugins/{plugin}/versions", operationId: "createAgentPluginVersion" },
     delete: { method: "delete", path: "/agent-plugins/{plugin}", operationId: "deleteAgentPlugin" },
     get: { method: "get", path: "/agent-plugins/{plugin}", operationId: "getAgentPlugin" },
+    getEgress: { method: "get", path: "/agent-plugins/{plugin}/egress", operationId: "getAgentPluginEgress" },
     list: { method: "get", path: "/agent-plugins", operationId: "listAgentPlugins" },
     listVersions: { method: "get", path: "/agent-plugins/{plugin}/versions", operationId: "listAgentPluginVersions" },
     update: { method: "patch", path: "/agent-plugins/{plugin}", operationId: "updateAgentPlugin" },
@@ -91,9 +93,11 @@ export const operations = {
     set: { method: "put", path: "/lifecycle-policies/{level}/{scope_id}", operationId: "setLifecyclePolicy" },
   },
   mcpServers: {
+    allowEgress: { method: "post", path: "/mcp-servers/{mcp_server}/egress:allow", operationId: "allowMcpServerEgress" },
     create: { method: "post", path: "/mcp-servers", operationId: "createMcpServer" },
     delete: { method: "delete", path: "/mcp-servers/{mcp_server}", operationId: "deleteMcpServer" },
     get: { method: "get", path: "/mcp-servers/{mcp_server}", operationId: "getMcpServer" },
+    getEgress: { method: "get", path: "/mcp-servers/{mcp_server}/egress", operationId: "getMcpServerEgress" },
     list: { method: "get", path: "/mcp-servers", operationId: "listMcpServers" },
     update: { method: "patch", path: "/mcp-servers/{mcp_server}", operationId: "updateMcpServer" },
   },

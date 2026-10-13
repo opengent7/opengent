@@ -37,6 +37,8 @@ type PluginView struct {
 type PluginVersionView struct {
 	sqlc.ListAgentPluginVersionsRow
 	Manifest capability.Manifest
+	// UncoveredDomains 是该版本需要但尚未放行的域名（S3）。
+	UncoveredDomains []string
 }
 
 func pluginEntry(r sqlc.AgentPlugin) domain.CapabilityEntry {
@@ -322,6 +324,9 @@ func (s *CapabilityService) ListAgentPluginVersions(ctx context.Context, id stri
 	if err != nil {
 		return nil, fmt.Errorf("list agent plugin versions: %w", err)
 	}
+	for i := range out {
+		out[i].UncoveredDomains = s.uncovered(ctx, "", manifestTargets(out[i].Manifest))
+	}
 	return out, nil
 }
 
@@ -389,12 +394,13 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 	if err != nil {
 		return PluginVersionView{}, fmt.Errorf("create agent plugin version: %w", err)
 	}
+	out.UncoveredDomains = s.uncovered(ctx, "", manifestTargets(out.Manifest))
 	return out, nil
 }
 
 // ApproveAgentPluginVersion 确认审查摘要并发布版本（租户管理员）：摘要中需要的环境变量必须都选择了密钥；
 // 被拉黑的插件不能发布。
-func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, pluginID, versionID string) (PluginView, error) {
+func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, pluginID, versionID string, allowDomains []string) (PluginView, error) {
 	var out PluginView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadPlugin(ctx, q, a, pluginID, true)
@@ -414,6 +420,9 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 		v, err := pluginVersionView(sqlc.ListAgentPluginVersionsRow(row))
 		if err != nil {
 			return err
+		}
+		if _, err := selectTargets(manifestTargets(v.Manifest), allowDomains); err != nil {
+			return err // 在发布前校验要一并放行的域名
 		}
 		var refs []PluginSecretRef
 		if err := json.Unmarshal(cur.SecretRefs, &refs); err != nil {
@@ -453,5 +462,11 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 		return PluginView{}, fmt.Errorf("approve agent plugin version: %w", err)
 	}
 	s.changed(ctx, "")
+	if len(allowDomains) > 0 {
+		// 管理员在发布时一并确认的域名加入租户级白名单（S3）。
+		if _, err := s.AllowPluginEgress(ctx, pluginID, versionID, allowDomains); err != nil {
+			return PluginView{}, err
+		}
+	}
 	return out, nil
 }

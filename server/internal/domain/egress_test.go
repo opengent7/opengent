@@ -99,3 +99,49 @@ func TestBuildEgressPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestCapabilityEgressTargets(t *testing.T) {
+	now := time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		url    string
+		want   EgressTarget
+		parsed bool
+	}{
+		{"https://MCP.Example.com/x", EgressTarget{"mcp.example.com", 443}, true},
+		{"https://mcp.example.com:8443/x", EgressTarget{"mcp.example.com", 8443}, true},
+		{"https://10.0.0.1/x", EgressTarget{}, false},
+		{"::bad", EgressTarget{}, false},
+	}
+	for _, c := range cases {
+		got, ok := RemoteTarget(c.url)
+		if ok != c.parsed || got != c.want {
+			t.Errorf("%s: %+v %v", c.url, got, ok)
+		}
+	}
+	past := now.Add(-time.Hour)
+	rules := []EgressRule{
+		{Domain: "*.example.com", Action: "allow"},
+		{Domain: "api.example.org", Ports: []int32{8443}, Action: "allow"},
+		{Domain: "evil.example.com", Action: "deny"},
+		{Domain: "old.example.net", Action: "allow", ExpiresAt: &past},
+	}
+	statuses := []struct {
+		t    EgressTarget
+		want string
+	}{
+		{EgressTarget{"mcp.example.com", 443}, EgressAllowed},
+		{EgressTarget{"mcp.example.com", 8443}, EgressMissing},
+		{EgressTarget{"api.example.org", 8443}, EgressAllowed},
+		{EgressTarget{"evil.example.com", 443}, EgressDenied},
+		{EgressTarget{"old.example.net", 443}, EgressMissing},
+		{EgressTarget{"github.com", 443}, EgressMissing},
+	}
+	for _, c := range statuses {
+		if got := EgressTargetStatus(c.t, rules, now); got != c.want {
+			t.Errorf("%+v: got %s, want %s", c.t, got, c.want)
+		}
+	}
+	if got := EgressTargetStatus(EgressTarget{"github.com", 443}, PresetRules([]string{"github.com"}), now); got != EgressAllowed {
+		t.Errorf("preset: %s", got)
+	}
+}

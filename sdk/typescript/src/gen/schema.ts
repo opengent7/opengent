@@ -2353,9 +2353,121 @@ export interface paths {
         /**
          * 确认发布插件版本
          * @description 租户管理员确认审查摘要后发布该版本，成为插件的当前版本，已启用的实例在下次同步时更新。审查摘要中需要的环境变量都必须在
-         *     插件的 `secret_refs` 中选择了密钥。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（缺少密钥选择或插件已拉黑）。
+         *     插件的 `secret_refs` 中选择了密钥。可以在同一步确认插件需要的远程域名（`allow_domains`，加入租户级出站白名单，见
+         *     `allowAgentPluginEgress`）；未确认的域名不会放行。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+         *     `INVALID_STATE`（缺少密钥选择或插件已拉黑）。
          */
         post: operations["approveAgentPluginVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{mcp_server}/egress": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * MCP Server需要的出站域名
+         * @description MCP Server访问的远程域名及其在出站白名单中的状态（需求文档 §9.8"密钥与网络"、§8.6.7）。`status`：`allowed` 已被白名单（租户规则、预设或本项目规则）放行；`pending` 项目的放行申请等待租户管理员审批；`missing` 尚未放行；
+         *     `denied` 被拒绝规则拦截（需要先修改拒绝规则）。
+         *     可以维护该条目的人可以查看。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["getMcpServerEgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/{mcp_server}/egress:allow": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认并放行MCP Server需要的域名
+         * @description 管理员确认后才把域名加入出站白名单：租户公用条目由租户管理员确认，加入租户级放行规则；项目自用条目由租户管理员确认时
+         *     直接加入项目级规则，由项目管理员确认时为每个域名提交放行申请（需求文档 §8.6.7 N4，租户管理员审批后生效）。
+         *     规则来源记为 `capability`。`domains` 缺省时确认全部未放行的域名；只能确认该条目需要的域名，`denied` 的域名不处理。
+         *     规则在 60 秒内下发到节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+         */
+        post: operations["allowMcpServerEgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plugins/{plugin}/egress": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Agent 插件需要的出站域名
+         * @description Agent 插件访问的远程域名及其在出站白名单中的状态（需求文档 §9.8"密钥与网络"、§8.6.7）。`status`：`allowed` 已被白名单（租户规则、预设或本项目规则）放行；`pending` 项目的放行申请等待租户管理员审批；`missing` 尚未放行；
+         *     `denied` 被拒绝规则拦截（需要先修改拒绝规则）。
+         *     可以维护该条目的人可以查看。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["getAgentPluginEgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-plugins/{plugin}/egress:allow": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认并放行Agent 插件需要的域名
+         * @description 管理员确认后才把域名加入出站白名单：租户公用条目由租户管理员确认，加入租户级放行规则；项目自用条目由租户管理员确认时
+         *     直接加入项目级规则，由项目管理员确认时为每个域名提交放行申请（需求文档 §8.6.7 N4，租户管理员审批后生效）。
+         *     规则来源记为 `capability`。`domains` 缺省时确认全部未放行的域名；只能确认该条目需要的域名，`denied` 的域名不处理。
+         *     规则在 60 秒内下发到节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+         */
+        post: operations["allowAgentPluginEgress"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3244,10 +3356,10 @@ export interface components {
             expires_at?: string;
             description: string;
             /**
-             * @description manual 为直接添加；request 为审批通过的申请
+             * @description manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
              * @enum {string}
              */
-            source: "manual" | "request";
+            source: "manual" | "request" | "capability";
             /** @description 放行了私有地址段（风险提示） */
             private: boolean;
             created_by: string;
@@ -4284,6 +4396,8 @@ export interface components {
             /** @enum {string} */
             mode: "default" | "optional" | "disabled";
             config_version: number;
+            /** @description 远程 MCP 需要但尚未放行的域名（新建、修改与详情中返回，界面据此提示管理员确认，见 `allowMcpServerEgress`） */
+            uncovered_domains?: string[];
             created_by: string;
             /** Format: date-time */
             created_at: string;
@@ -4391,6 +4505,8 @@ export interface components {
             git_commit: string;
             manifest: components["schemas"]["PluginManifest"];
             approved: boolean;
+            /** @description 该版本需要但尚未放行的域名（界面据此提示管理员确认） */
+            uncovered_domains?: string[];
             approved_by?: string;
             /** Format: date-time */
             approved_at?: string;
@@ -4449,6 +4565,26 @@ export interface components {
                 /** @description 缺省表示恢复为下发方式的默认值 */
                 enabled?: boolean;
             }[];
+        };
+        CapabilityEgress: {
+            domain: string;
+            /** Format: int32 */
+            port: number;
+            /** @enum {string} */
+            status: "allowed" | "pending" | "missing" | "denied";
+            /** @description `pending` 时为等待审批的放行申请 */
+            request_id: string;
+        };
+        CapabilityEgressList: {
+            items: components["schemas"]["CapabilityEgress"][];
+        };
+        AllowCapabilityEgressRequest: {
+            domains?: string[];
+            /** @description 只用于 Agent 插件：确认某个待发布版本的域名（缺省为当前版本） */
+            version_id?: string;
+        };
+        ApproveAgentPluginVersionRequest: {
+            allow_domains?: string[];
         };
         ConnectResponse: {
             /** @description 实例地址 `{scheme}://{instanceId}.{env_domain}` */
@@ -10428,7 +10564,18 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "allow_domains": [
+                 *         "scanner.example.com"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["ApproveAgentPluginVersionRequest"];
+            };
+        };
         responses: {
             /** @description 插件 */
             200: {
@@ -10463,6 +10610,193 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    getMcpServerEgress: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 域名 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "domain": "scanner.example.com",
+                     *           "port": 443,
+                     *           "status": "missing",
+                     *           "request_id": ""
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CapabilityEgressList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    allowMcpServerEgress: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mcp_server: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "domains": [
+                 *         "scanner.example.com"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["AllowCapabilityEgressRequest"];
+            };
+        };
+        responses: {
+            /** @description 确认后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "domain": "scanner.example.com",
+                     *           "port": 443,
+                     *           "status": "allowed",
+                     *           "request_id": ""
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CapabilityEgressList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getAgentPluginEgress: {
+        parameters: {
+            query?: {
+                /** @description 查看某个待确认版本（缺省为当前发布的版本） */
+                version_id?: string;
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 域名 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "domain": "scanner.example.com",
+                     *           "port": 443,
+                     *           "status": "missing",
+                     *           "request_id": ""
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CapabilityEgressList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    allowAgentPluginEgress: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                plugin: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "domains": [
+                 *         "scanner.example.com"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["AllowCapabilityEgressRequest"];
+            };
+        };
+        responses: {
+            /** @description 确认后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "domain": "scanner.example.com",
+                     *           "port": 443,
+                     *           "status": "allowed",
+                     *           "request_id": ""
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["CapabilityEgressList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     listCapabilityAssignments: {

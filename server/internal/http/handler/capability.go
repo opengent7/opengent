@@ -41,7 +41,11 @@ type CapabilityService interface {
 	DeleteAgentPlugin(ctx context.Context, id string) error
 	ListAgentPluginVersions(ctx context.Context, id string) ([]service.PluginVersionView, error)
 	CreateAgentPluginVersion(ctx context.Context, id string, in service.PackageInput) (service.PluginVersionView, error)
-	ApproveAgentPluginVersion(ctx context.Context, pluginID, versionID string) (service.PluginView, error)
+	ApproveAgentPluginVersion(ctx context.Context, pluginID, versionID string, allowDomains []string) (service.PluginView, error)
+	McpEgress(ctx context.Context, id string) ([]service.CapabilityEgress, error)
+	AllowMcpEgress(ctx context.Context, id string, domains []string) ([]service.CapabilityEgress, error)
+	PluginEgress(ctx context.Context, id, versionID string) ([]service.CapabilityEgress, error)
+	AllowPluginEgress(ctx context.Context, id, versionID string, domains []string) ([]service.CapabilityEgress, error)
 
 	ListAssignments(ctx context.Context, projectID string) ([]service.AssignmentView, error)
 	SetAssignment(ctx context.Context, in service.AssignmentInput) (service.AssignmentView, error)
@@ -246,7 +250,8 @@ func mcpDTO(v service.McpView) (gen.McpServer, error) {
 		Id: v.ID, Scope: gen.McpServerScope(v.Scope), ProjectId: optional(v.ProjectID), Name: v.Name, Description: v.Description,
 		Kind: gen.McpServerKind(v.Kind), ApplicableAgents: agentKinds(v.ApplicableAgents), Status: gen.McpServerStatus(v.Status),
 		Mode: gen.McpServerMode(v.Mode), ConfigVersion: int(v.ConfigVersion), CreatedBy: v.CreatedBy.String,
-		CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
+		UncoveredDomains: optionalList(v.UncoveredDomains),
+		CreatedAt:        v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
 	}
 	if v.Config.Stdio != nil {
 		s, err := recast[gen.McpStdio](v.Config.Stdio)
@@ -396,6 +401,7 @@ func pluginVersionDTO(v service.PluginVersionView) (gen.AgentPluginVersion, erro
 	out := gen.AgentPluginVersion{
 		Id: v.ID, Version: int(v.Version), Sha256: v.Sha256, SizeBytes: v.SizeBytes, Source: src, GitCommit: v.GitCommit,
 		Manifest: manifest, Approved: v.ApprovedAt.Valid, CreatedBy: v.CreatedBy.String, CreatedAt: v.CreatedAt.Time.UTC(),
+		UncoveredDomains: optionalList(v.UncoveredDomains),
 	}
 	if v.ApprovedAt.Valid {
 		at := v.ApprovedAt.Time.UTC()
@@ -506,7 +512,11 @@ func (a *API) CreateAgentPluginVersion(ctx context.Context, req gen.CreateAgentP
 
 // ApproveAgentPluginVersion 确认发布插件版本。
 func (a *API) ApproveAgentPluginVersion(ctx context.Context, req gen.ApproveAgentPluginVersionRequestObject) (gen.ApproveAgentPluginVersionResponseObject, error) {
-	v, err := a.Capabilities.ApproveAgentPluginVersion(ctx, req.Plugin, req.Version)
+	var allow []string
+	if req.Body != nil && req.Body.AllowDomains != nil {
+		allow = *req.Body.AllowDomains
+	}
+	v, err := a.Capabilities.ApproveAgentPluginVersion(ctx, req.Plugin, req.Version, allow)
 	if err != nil {
 		return nil, err
 	}
@@ -584,4 +594,63 @@ func (a *API) SetInstanceCapabilities(ctx context.Context, req gen.SetInstanceCa
 		return nil, err
 	}
 	return gen.SetInstanceCapabilities200JSONResponse(instanceCapabilitiesDTO(vs)), nil
+}
+
+func optionalList(s []string) *[]string {
+	if s == nil {
+		return nil
+	}
+	return &s
+}
+
+func egressDTO(items []service.CapabilityEgress) gen.CapabilityEgressList {
+	out := gen.CapabilityEgressList{Items: make([]gen.CapabilityEgress, 0, len(items))}
+	for _, it := range items {
+		out.Items = append(out.Items, gen.CapabilityEgress{
+			Domain: it.Domain, Port: it.Port, Status: gen.CapabilityEgressStatus(it.Status), RequestId: it.RequestID,
+		})
+	}
+	return out
+}
+
+// GetMcpServerEgress 返回远程 MCP 需要的域名及其状态。
+func (a *API) GetMcpServerEgress(ctx context.Context, req gen.GetMcpServerEgressRequestObject) (gen.GetMcpServerEgressResponseObject, error) {
+	items, err := a.Capabilities.McpEgress(ctx, req.McpServer)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetMcpServerEgress200JSONResponse(egressDTO(items)), nil
+}
+
+// AllowMcpServerEgress 确认并放行远程 MCP 需要的域名。
+func (a *API) AllowMcpServerEgress(ctx context.Context, req gen.AllowMcpServerEgressRequestObject) (gen.AllowMcpServerEgressResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	items, err := a.Capabilities.AllowMcpEgress(ctx, req.McpServer, deref(req.Body.Domains))
+	if err != nil {
+		return nil, err
+	}
+	return gen.AllowMcpServerEgress200JSONResponse(egressDTO(items)), nil
+}
+
+// GetAgentPluginEgress 返回插件需要的域名及其状态。
+func (a *API) GetAgentPluginEgress(ctx context.Context, req gen.GetAgentPluginEgressRequestObject) (gen.GetAgentPluginEgressResponseObject, error) {
+	items, err := a.Capabilities.PluginEgress(ctx, req.Plugin, deref(req.Params.VersionId))
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetAgentPluginEgress200JSONResponse(egressDTO(items)), nil
+}
+
+// AllowAgentPluginEgress 确认并放行插件需要的域名。
+func (a *API) AllowAgentPluginEgress(ctx context.Context, req gen.AllowAgentPluginEgressRequestObject) (gen.AllowAgentPluginEgressResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	items, err := a.Capabilities.AllowPluginEgress(ctx, req.Plugin, deref(req.Body.VersionId), deref(req.Body.Domains))
+	if err != nil {
+		return nil, err
+	}
+	return gen.AllowAgentPluginEgress200JSONResponse(egressDTO(items)), nil
 }

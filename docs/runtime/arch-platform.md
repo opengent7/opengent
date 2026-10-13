@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b S2）
+> 最后核对：2026-10-13（M1b S3）
 > 关联代码：server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
 本文描述 M1a 完成时（2026-10-11）已实现的平台结构。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md` 的 D-014 至 D-023。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -84,7 +84,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | MCP | `~/.claude.json` 的 `mcpServers`（`${VAR}`） | `~/.codex/config.toml` 的 `mcp_servers`（`env_vars`、`env_http_headers`；不支持 SSE） |
 | 插件 | 本地市场 `~/.opengent/marketplaces/claude` + `claude plugin marketplace add / install / update / uninstall` | 本地市场 `~/.opengent/marketplaces/codex` + `codex plugin marketplace add`、`codex plugin add / remove` |
 
-  托管的 Skill 目录带 `.opengent-managed.json` 且只读；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），成员的条目保留，同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
+  远程 MCP 与插件需要的域名由管理员确认后才加入出站白名单（S3，见 arch-egress.md）。托管的 Skill 目录带 `.opengent-managed.json` 且只读；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），成员的条目保留，同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
 
 ## 租户、用户与平台设置（D-024）
 

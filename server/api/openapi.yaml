@@ -5039,7 +5039,17 @@ paths:
       summary: 确认发布插件版本
       description: |
         租户管理员确认审查摘要后发布该版本，成为插件的当前版本，已启用的实例在下次同步时更新。审查摘要中需要的环境变量都必须在
-        插件的 `secret_refs` 中选择了密钥。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（缺少密钥选择或插件已拉黑）。
+        插件的 `secret_refs` 中选择了密钥。可以在同一步确认插件需要的远程域名（`allow_domains`，加入租户级出站白名单，见
+        `allowAgentPluginEgress`）；未确认的域名不会放行。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
+        `INVALID_STATE`（缺少密钥选择或插件已拉黑）。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveAgentPluginVersionRequest"
+            example:
+              allow_domains: [scanner.example.com]
       responses:
         "200":
           description: 插件
@@ -5066,6 +5076,183 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+
+  /mcp-servers/{mcp_server}/egress:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: mcp_server
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getMcpServerEgress
+      tags: [mcp-servers]
+      summary: MCP Server需要的出站域名
+      description: |
+        MCP Server访问的远程域名及其在出站白名单中的状态（需求文档 §9.8"密钥与网络"、§8.6.7）。`status`：`allowed` 已被白名单（租户规则、预设或本项目规则）放行；`pending` 项目的放行申请等待租户管理员审批；`missing` 尚未放行；
+        `denied` 被拒绝规则拦截（需要先修改拒绝规则）。
+        可以维护该条目的人可以查看。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 域名
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilityEgressList"
+              example:
+                items:
+                  - domain: scanner.example.com
+                    port: 443
+                    status: missing
+                    request_id: ""
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /mcp-servers/{mcp_server}/egress:allow:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: mcp_server
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: allowMcpServerEgress
+      tags: [mcp-servers]
+      summary: 确认并放行MCP Server需要的域名
+      description: |
+        管理员确认后才把域名加入出站白名单：租户公用条目由租户管理员确认，加入租户级放行规则；项目自用条目由租户管理员确认时
+        直接加入项目级规则，由项目管理员确认时为每个域名提交放行申请（需求文档 §8.6.7 N4，租户管理员审批后生效）。
+        规则来源记为 `capability`。`domains` 缺省时确认全部未放行的域名；只能确认该条目需要的域名，`denied` 的域名不处理。
+        规则在 60 秒内下发到节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AllowCapabilityEgressRequest"
+            example:
+              domains: [scanner.example.com]
+      responses:
+        "200":
+          description: 确认后的状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilityEgressList"
+              example:
+                items:
+                  - domain: scanner.example.com
+                    port: 443
+                    status: allowed
+                    request_id: ""
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /agent-plugins/{plugin}/egress:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+          example: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getAgentPluginEgress
+      tags: [agent-plugins]
+      summary: Agent 插件需要的出站域名
+      description: |
+        Agent 插件访问的远程域名及其在出站白名单中的状态（需求文档 §9.8"密钥与网络"、§8.6.7）。`status`：`allowed` 已被白名单（租户规则、预设或本项目规则）放行；`pending` 项目的放行申请等待租户管理员审批；`missing` 尚未放行；
+        `denied` 被拒绝规则拦截（需要先修改拒绝规则）。
+        可以维护该条目的人可以查看。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - name: version_id
+          in: query
+          required: false
+          description: 查看某个待确认版本（缺省为当前发布的版本）
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 域名
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilityEgressList"
+              example:
+                items:
+                  - domain: scanner.example.com
+                    port: 443
+                    status: missing
+                    request_id: ""
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /agent-plugins/{plugin}/egress:allow:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+          example: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: allowAgentPluginEgress
+      tags: [agent-plugins]
+      summary: 确认并放行Agent 插件需要的域名
+      description: |
+        管理员确认后才把域名加入出站白名单：租户公用条目由租户管理员确认，加入租户级放行规则；项目自用条目由租户管理员确认时
+        直接加入项目级规则，由项目管理员确认时为每个域名提交放行申请（需求文档 §8.6.7 N4，租户管理员审批后生效）。
+        规则来源记为 `capability`。`domains` 缺省时确认全部未放行的域名；只能确认该条目需要的域名，`denied` 的域名不处理。
+        规则在 60 秒内下发到节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AllowCapabilityEgressRequest"
+            example:
+              domains: [scanner.example.com]
+      responses:
+        "200":
+          description: 确认后的状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilityEgressList"
+              example:
+                items:
+                  - domain: scanner.example.com
+                    port: 443
+                    status: allowed
+                    request_id: ""
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
 
   /capability-assignments:
@@ -7060,8 +7247,8 @@ components:
           type: string
         source:
           type: string
-          enum: [manual, request]
-          description: manual 为直接添加；request 为审批通过的申请
+          enum: [manual, request, capability]
+          description: manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
         private:
           type: boolean
           description: 放行了私有地址段（风险提示）
@@ -9053,6 +9240,11 @@ components:
           enum: [default, optional, disabled]
         config_version:
           type: integer
+        uncovered_domains:
+          type: array
+          description: 远程 MCP 需要但尚未放行的域名（新建、修改与详情中返回，界面据此提示管理员确认，见 `allowMcpServerEgress`）
+          items:
+            type: string
         created_by:
           type: string
         created_at:
@@ -9287,6 +9479,11 @@ components:
           $ref: "#/components/schemas/PluginManifest"
         approved:
           type: boolean
+        uncovered_domains:
+          type: array
+          description: 该版本需要但尚未放行的域名（界面据此提示管理员确认）
+          items:
+            type: string
         approved_by:
           type: string
         approved_at:
@@ -9401,6 +9598,48 @@ components:
               enabled:
                 type: boolean
                 description: 缺省表示恢复为下发方式的默认值
+    CapabilityEgress:
+      type: object
+      required: [domain, port, status, request_id]
+      properties:
+        domain:
+          type: string
+        port:
+          type: integer
+          format: int32
+        status:
+          type: string
+          enum: [allowed, pending, missing, denied]
+        request_id:
+          type: string
+          description: "`pending` 时为等待审批的放行申请"
+    CapabilityEgressList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CapabilityEgress"
+    AllowCapabilityEgressRequest:
+      type: object
+      properties:
+        domains:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+        version_id:
+          type: string
+          description: 只用于 Agent 插件：确认某个待发布版本的域名（缺省为当前版本）
+    ApproveAgentPluginVersionRequest:
+      type: object
+      properties:
+        allow_domains:
+          type: array
+          maxItems: 50
+          items:
+            type: string
     ConnectResponse:
       type: object
       required: [environment_url, pairing_url, pairing_credential, expires_at]

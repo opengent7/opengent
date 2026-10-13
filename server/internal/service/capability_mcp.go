@@ -21,6 +21,8 @@ type McpView struct {
 	sqlc.McpServer
 	Config domain.MCPConfig
 	Mode   string
+	// UncoveredDomains 是远程 MCP 需要但尚未放行的域名（新建、修改与详情中计算，界面据此提示确认；S3）。
+	UncoveredDomains []string
 }
 
 func mcpEntry(r sqlc.McpServer) domain.CapabilityEntry {
@@ -153,6 +155,7 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 	if err != nil {
 		return McpView{}, fmt.Errorf("create mcp server: %w", err)
 	}
+	out.UncoveredDomains = s.uncovered(ctx, out.ProjectID, mcpTargets(out.McpServer))
 	s.changed(ctx, "")
 	return out, nil
 }
@@ -194,6 +197,7 @@ func (s *CapabilityService) GetMcpServer(ctx context.Context, id string) (McpVie
 	if err != nil {
 		return McpView{}, fmt.Errorf("get mcp server: %w", err)
 	}
+	out.UncoveredDomains = s.uncovered(ctx, out.ProjectID, mcpTargets(out.McpServer))
 	return out, nil
 }
 
@@ -254,6 +258,7 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 	if err != nil {
 		return McpView{}, fmt.Errorf("update mcp server: %w", err)
 	}
+	out.UncoveredDomains = s.uncovered(ctx, out.ProjectID, mcpTargets(out.McpServer))
 	s.changed(ctx, "")
 	return out, nil
 }

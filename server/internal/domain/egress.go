@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -206,6 +207,69 @@ func BuildEgressPolicy(rules []EgressRule, presetDomains []string, now time.Time
 		if p, err := r.Proxy(); err == nil {
 			out.Rules = append(out.Rules, p)
 		}
+	}
+	return out
+}
+
+// EgressTarget 是 MCP Server 或 Agent 插件需要访问的远程域名与端口（M1b S3）。
+type EgressTarget struct {
+	Domain string
+	Port   int32
+}
+
+// 出站白名单中目标的状态。
+const (
+	EgressAllowed = "allowed"
+	EgressPending = "pending"
+	EgressMissing = "missing"
+	EgressDenied  = "denied"
+)
+
+// RemoteTarget 从远程 MCP 的地址取出域名与端口（缺省 443）。IP 字面量与无效地址返回 false。
+func RemoteTarget(rawURL string) (EgressTarget, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return EgressTarget{}, false
+	}
+	host := strings.ToLower(u.Hostname())
+	if _, err := netip.ParseAddr(host); err == nil {
+		return EgressTarget{}, false
+	}
+	port := int32(443)
+	if p := u.Port(); p != "" {
+		n, err := strconv.ParseUint(p, 10, 16)
+		if err != nil || n == 0 {
+			return EgressTarget{}, false
+		}
+		port = int32(n) //nolint:gosec // n <= 65535
+	}
+	return EgressTarget{Domain: host, Port: port}, true
+}
+
+// Rule 返回放行该目标的规则。
+func (t EgressTarget) Rule() EgressRule {
+	return EgressRule{Domain: t.Domain, Ports: []int32{t.Port}, Action: egress.ActionAllow}
+}
+
+// EgressTargetStatus 判断目标在规则中的状态：被生效中的拒绝规则覆盖为 denied（拒绝优先），被允许规则覆盖为 allowed，否则 missing。
+func EgressTargetStatus(t EgressTarget, rules []EgressRule, now time.Time) string {
+	for _, r := range rules {
+		if r.Action == egress.ActionDeny && ruleActive(r, now) && r.Domain != "" && domainCovers(r.Domain, t.Domain) &&
+			slices.Contains(effectivePorts(r.Ports), t.Port) {
+			return EgressDenied
+		}
+	}
+	if t.Rule().CoveredBy(rules, now) {
+		return EgressAllowed
+	}
+	return EgressMissing
+}
+
+// PresetRules 把启用的预设域名转换为允许规则（端口 80、443），用于判断目标是否已被预设放行。
+func PresetRules(domains []string) []EgressRule {
+	out := make([]EgressRule, 0, len(domains))
+	for _, d := range domains {
+		out = append(out, EgressRule{Domain: d, Action: egress.ActionAllow})
 	}
 	return out
 }
