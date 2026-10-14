@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-10-11（基线提交：f40a16d）
+> 最后核对：2026-10-14（提交 9d6bb40）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -111,7 +111,6 @@ flowchart LR
 | [prd-opengent-overview.html](design/prd-opengent-overview.html) | 有效 | 需求概览页（单文件 HTML，浏览器直接打开）：系统是什么、架构、租户与角色、核心能力、生命周期、典型流程、推进计划；内容随 PRD 更新 |
 | [plan-api-and-data-model.md](design/plan-api-and-data-model.md) | 进行中 | 平台 API、Gateway 代理、隧道协议与数据模型初版设计（从 PRD §15–16 拆出） |
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |
-| [plan-m1b-governance.md](design/plan-m1b-governance.md) | 进行中 | M1b 执行计划：治理能力与 Admin Web 的任务清单、范围边界、推进顺序与待确认事项 |
 | [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 草稿（评审中） | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
 | [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 草稿（评审中） | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证结论：T3 Code 改造可行性、gVisor、出站代理、双模式；结论已回写当前 PRD v1.18 |
@@ -131,6 +130,9 @@ flowchart LR
 | [arch-platform.md](runtime/arch-platform.md) | 有效 | 平台组件与通信路径、节点隧道、实例容器、模型供应商、认证与数据、当前范围与限制 |
 | [arch-egress.md](runtime/arch-egress.md) | 有效 | 出站代理：DNS 引流、SNI / Host 判定、CONNECT、规则判定、策略文件、拦截记录与已知限制 |
 | [arch-gateway-auth.md](runtime/arch-gateway-auth.md) | 有效 | Gateway 路由、实例访问的两层鉴权（请求头、一次性票据、og_gw）、转发与 CORS |
+| [spec-lifecycle-policy.md](runtime/spec-lifecycle-policy.md) | 有效 | 生命周期策略的层级合并与写入规则、空闲判定与自动休眠、显式与访问唤醒、性能 |
+| [guide-admin-tenant.md](runtime/guide-admin-tenant.md) | 有效 | 租户管理员使用 Admin Web：接入机器、项目与成员、规格 / 配额 / 生命周期、模型供应商与密钥、出站、Skill / MCP / 插件、审计与设置 |
+| [guide-admin-platform.md](runtime/guide-admin-platform.md) | 有效 | 超级管理员使用 Admin Web 平台区：上线准备（Runtime 版本、系统设置、套餐）、租户管理、跨租户查看与审计、Agent 目录 |
 
 后续预计建立：`ops-deploy-helm.md`（M2）。
 
@@ -138,6 +140,7 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
+| [plan-m1b-governance.md](archive/plan-m1b-governance.md) | 已完成 | M1b 执行计划：治理能力与 Admin Web 的任务清单、进度与验收记录、范围边界；有效内容已迁移到 `runtime/` |
 | [plan-m1a-platform-foundation.md](archive/plan-m1a-platform-foundation.md) | 已完成 | M1a 执行计划：任务清单、进度与验收记录、范围边界；有效内容已迁移到 `runtime/` |
 
 ## 八、维护约定
@@ -154,3 +157,4 @@ flowchart LR
 | 原路径 | 现路径 | 日期 |
 | --- | --- | --- |
 | `docs/OpenGent-需求设计文档.md` | [design/prd-opengent.md](design/prd-opengent.md) | 2026-10-10 |
+| `docs/design/plan-m1b-governance.md` | [archive/plan-m1b-governance.md](archive/plan-m1b-governance.md) | 2026-10-14 |
