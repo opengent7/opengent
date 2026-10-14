@@ -139,6 +139,7 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 				return // 客户端已断开（例如页面跳转取消了请求），不记录也不响应
 			}
 			o.Logger.WarnContext(r.Context(), "instance proxy", "host", r.Host, "error", err)
+			p.corsHeaders(w.Header(), r.Header.Get("Origin"))
 			p.writeError(w, r, errs.New(errs.CodeInstanceUnavailable, "the instance did not respond"))
 		},
 	}
@@ -208,6 +209,10 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() { cancel(); p.touch(route, true) }()
 		go p.monitorWebSocket(proxyCtx, cancel, route)
 	}
+	// 转发的响应由 modifyResponse 设置 CORS 头；ReverseProxy 会把响应头追加到 w 上，
+	// 先清掉上面为 Gateway 自身响应预设的值，避免浏览器拒绝重复的 Access-Control-Allow-Origin。
+	clearInstanceCORSHeaders(w.Header())
+	w.Header().Del("Vary")
 	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(proxyCtx, routeKey{}, route)))
 }
 
@@ -542,6 +547,11 @@ func (p *instanceProxy) corsHeaders(h http.Header, origin string) {
 	h.Add("Vary", "Origin")
 }
 
+// preflightAllowedHeaders 是跨域请求可携带的请求头：平台层凭据头，以及 T3 Runtime 自身对浏览器放行的请求头
+// （T3 会话凭据、DPoP、链路追踪 traceparent / tracestate / b3、编排协议版本）。改造版客户端从平台地址跨域访问实例时会发送这些头。
+const preflightAllowedHeaders = "Authorization, Content-Type, DPoP, " + AuthorizationHeader +
+	", X-Requested-With, X-T3-Orchestration-Protocol, traceparent, tracestate, b3"
+
 // preflight 处理 CORS 预检（需求文档 §7.3 第 4 条）：只对白名单来源放行，允许平台层凭据头。
 func (p *instanceProxy) preflight(w http.ResponseWriter, _ *http.Request, origin string) {
 	if !p.originAllowed(origin) {
@@ -551,7 +561,7 @@ func (p *instanceProxy) preflight(w http.ResponseWriter, _ *http.Request, origin
 	h := w.Header()
 	p.corsHeaders(h, origin)
 	h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
-	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, DPoP, "+AuthorizationHeader+", X-Requested-With")
+	h.Set("Access-Control-Allow-Headers", preflightAllowedHeaders)
 	h.Set("Access-Control-Max-Age", "600")
 	w.WriteHeader(http.StatusNoContent)
 }
