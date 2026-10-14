@@ -1,8 +1,21 @@
 # M1b 执行计划：治理能力与 Admin Web
 
 > 状态：已完成
-> 最后核对：2026-10-14（M1b E1–E3）
-> 关联代码：server/、admin-web/（新建）、sdk/typescript/（新建）、runtime/、deploy/
+> 最后核对：2026-10-14（提交 9d6bb40）
+> 关联代码：server/、admin-web/、sdk/typescript/、runtime/、deploy/、scripts/e2e-m1a.sh
+
+**M1b 已于 2026-10-14 完成**：全部任务完成，`make e2e-m1b` 在 CI 中通过，测试主机上用真实 Runtime 镜像完成出站、休眠唤醒性能与 Admin Web 验收（E2）。本文只供追溯，不再维护。仍然有效的内容已迁移：
+
+| 内容 | 现在的位置 |
+| --- | --- |
+| 组件（出站代理、Admin Web）与 M1b 的范围边界（第二节中推迟到后续阶段的能力） | `docs/runtime/arch-platform.md` 的"当前范围与限制" |
+| 出站代理、Docker 接入、规则下发、项目申请审批、拦截记录 | `docs/runtime/arch-egress.md` |
+| 生命周期策略合并与写入规则、空闲判定、唤醒、性能结果 | `docs/runtime/spec-lifecycle-policy.md` |
+| 负向验收（第一节） | `docs/runtime/spec-access-control.md` 的"安全矩阵" |
+| 用量计量 | `docs/runtime/spec-usage-metering.md` |
+| `make e2e-m1b` 的检查范围、测试主机验收与性能复测方法 | `docs/runtime/ops-deploy-compose.md` 的"端到端检查" |
+| Admin Web 的使用 | `docs/runtime/guide-admin-tenant.md`、`docs/runtime/guide-admin-platform.md` |
+| 实现决策 | `docs/design/decisions.md`（D-024 至 D-034、D-036） |
 
 本文把需求文档（`prd-opengent.md` v1.21）§17.1 中的 M1b 阶段拆成可执行的任务。需求与验收口径以 PRD 为准，工程约定以 `AGENTS.md` 为准；M1a 已完成的平台现状见 `docs/runtime/`（`arch-platform.md` 的"当前范围与限制"一节列出了 M1b 要替换的简化实现）。
 
@@ -38,7 +51,7 @@
 | W2 | 已完成 | 见 git log | 登录（账号密码、租户 OIDC 跳转）与首次登录强制改密（会话靠 `__Host-og_refresh` Cookie 恢复，Access Token 只在内存）；`/_app` 壳层：可折叠侧边栏、顶栏（租户切换保留页面类型、⌘K 命令面板、语言与主题、通知、用户菜单）；`permissions.ts` 的 `can` / `useCan` 与路由守卫，四种角色加审计员的菜单表驱动测试；项目列表与详情新增 `my_role`（项目管理员只看到自己管理的项目）；超级管理员平台区（独立导航与标识）与租户视图提示条（`enterTenantView` 审计）；登录后偏好以账号为准并写回；W3 / W4 页面先放占位页。Playwright 用模拟 API 覆盖登录、改密、各角色菜单、租户视图、切换租户、命令面板、通知、偏好写回、退出；另在本机对真实控制面走通登录、改密、刷新恢复会话与租户视图 |
 | W3 | 已完成 | 见 git log | W3a：通用组件（`DataTable`：游标分页、列显示配置、加载 / 空 / 错误三态；`StatusBadge` 与集中的状态映射 `lib/status.ts`；`ConfirmDialog` 含输入资源名确认；`useApiMutation` 统一提示与缓存失效）；用户页（成员列表、邀请并在未发邮件时显示一次性邀请链接、修改租户角色、停用 / 恢复、撤销邀请）；项目页（搜索与状态筛选同步到 URL、创建、归档 / 恢复、删除；详情的概要与成员标签页）。接口暂无的列（项目的成员数、实例数，用户的所属项目、最后登录）未显示，待后端补充。W3b：机器（列表、Docker 接入向导：类型 → 基本信息 → 可见范围 → 安装命令并等待节点注册；机器详情：节点封锁 / 解除 / 排空 / 移除、可见范围、设置与删除）、节点页（全部机器的节点）、实例（项目 / 状态 / 所有者 / 机器筛选与名称搜索，后端 `listInstances` 新增对应参数；批量休眠 / 停止 / 删除；详情按状态启用操作，202 操作以 toast 跟踪进度；无"进入实例"）；项目详情加入可用机器（可调整指定关系）与实例标签页。W3c：配置（实例规格：资源、沙箱等级与机器类型校验、可用项目、默认规格；生命周期策略：租户层逐字段设置或继承并显示平台默认值、项目 / 机器 / 规格层覆盖、生效策略预览与来源；配额：租户上限与用量、成员默认配额、项目配额、成员单独配额；模型供应商与租户级密钥：只写不读、末 4 位、可用项目与模型；网络出站：规则（私有地址段风险提示）、内置预设开关、申请审批（可收窄或升级为租户级、拒绝须填原因）、拦截记录）。W3d-1：概览（指标卡、近 7 天运行时长（后端新增 `GET /usage/daily`）、各机器容量、告警：节点离线 / 容量 > 85% / 失败实例 / 待删除 / 待审批出站申请；平均唤醒耗时待后端提供）、审计日志（时间 / 操作者 / 动作 / 资源 / 结果筛选，详情抽屉）、租户设置（基本信息、品牌：主色在浅色 / 深色背景的对比度检查与预览、Logo 上传；单点登录：角色映射与连接测试；安全策略；套餐与用量）、Agent 版本（只读目录）、项目详情的配额、生命周期（项目管理员只能设置 3 个字段）、项目级密钥、出站规则与放行申请。W3d-2：Skill、MCP 与插件（租户公用条目：上传 zip（application/zip）或 Git 来源、版本历史与 SHA-256、下发方式、停用 / 拉黑 / 删除；MCP 的 stdio 与远程配置，环境变量与请求头引用平台密钥；远程域名确认放行；插件上传后审查清单——命令、子 Agent、钩子、Skill、MCP、环境变量与域名——为环境变量选择密钥并确认域名后发布）与项目详情的 Skill / MCP / 插件（租户公用条目的项目覆盖、项目自用 Skill 与 MCP）。租户区不再有占位页 |
 | W4 | 已完成 | 见 git log | 平台区：概览（租户数、默认 Runtime、Agent 数与告警：未设默认 Runtime、已暂停租户；不调用会写审计的跨租户列表）；租户管理（创建租户并指定首个管理员，新建账号时一次性显示初始密码；默认语言沿用平台设置，默认时区预选 Asia/Shanghai；调整套餐与按租户覆盖配额；输入租户标识确认后暂停、恢复；进入租户视图）；全部项目与全部用户（搜索防抖后写入 URL，因为每次查询都写审计；项目可按租户筛选）；套餐定义（名称、项目数上限与默认配额）；Agent 目录（新租户默认启用开关；添加版本、验证、发布到稳定 / Beta 渠道、弃用、填写原因后拉黑）；Runtime 版本（镜像必须带 sha256 摘要；发布、设为默认、弃用、拉黑；默认版本不能弃用或拉黑）；跨租户审计（复用租户审计页，增加租户列与租户筛选，操作者按 ID 筛选）；系统设置（控制台地址与实例域名只读，二者相同或互为子域名时提示风险；平台品牌、默认语言与时区）。品牌表单抽成 `BrandingFields` 供租户与平台共用；占位页组件已删除 |
-| E1 | 已完成 | 见 git log | `make e2e-m1b`（`E2E_M1B=1 scripts/e2e-m1a.sh`，CI 由 e2e-m1a 改为运行这一项）：在 M1a 流程（含成员密钥、Skill / MCP 下发、出站代理）之上检查 Gateway 提供的 Admin Web 与 CSP、项目管理员不能管理其他项目、项目级与成员级密钥的作用域、进入租户视图写审计、租户规则 60 秒内生效与撤回、元数据地址规则被拒、项目申请审批前不生效、伪造 SNI / Host 被拦截并记录、休眠与访问唤醒（匿名不唤醒、并发只唤醒一次）与 `:wake`，最后用 Playwright（`admin-web/e2e-live`）以租户管理员与超级管理员走查全部页面。同时：Gateway 在 `/admin/` 下提供 Admin Web（镜像内构建，`/` 跳转），平台 CSP 不放宽（首屏脚本改为同源文件、图表颜色改为 CSS 变量，D-035）；根目录 `.dockerignore`。进行中的回合不被打断由集成测试覆盖；插件安装由适配器命令行测试覆盖 |
+| E1 | 已完成 | 见 git log | `make e2e-m1b`（`E2E_M1B=1 scripts/e2e-m1a.sh`，CI 由 e2e-m1a 改为运行这一项）：在 M1a 流程（含成员密钥、Skill / MCP 下发、出站代理）之上检查 Gateway 提供的 Admin Web 与 CSP、项目管理员不能管理其他项目、项目级与成员级密钥的作用域、进入租户视图写审计、租户规则 60 秒内生效与撤回、元数据地址规则被拒、项目申请审批前不生效、伪造 SNI / Host 被拦截并记录、休眠与访问唤醒（匿名不唤醒、并发只唤醒一次）与 `:wake`，最后用 Playwright（`admin-web/e2e-live`）以租户管理员与超级管理员走查全部页面。同时：Gateway 在 `/admin/` 下提供 Admin Web（镜像内构建，`/` 跳转），平台 CSP 不放宽（首屏脚本改为同源文件、图表颜色改为 CSS 变量，D-036）；根目录 `.dockerignore`。进行中的回合不被打断由集成测试覆盖；插件安装由适配器命令行测试覆盖 |
 | E2 | 已完成 | 见 git log | 2026-10-14 在测试主机（4 核 6G，Docker 26.1）上用真实 Runtime 镜像（T3 0.0.46 nightly、Claude Code 2.1.296、Codex 0.162.1）：`ogctl e2e-m1a accept` 在实例内验证 git（github.com）、npm、PyPI、Go 模块代理、Debian 源、模型供应商（Anthropic、OpenAI，未鉴权 401 即可达）均可访问，白名单外域名、直连 IP、元数据地址不可达；Admin Web 走查（经 SSH 隧道运行 `e2e:live`）通过；休眠 P95 2.2 秒、访问唤醒 P95 5.3 秒、`:wake` P95 6.3 秒（各 20 次，满足 < 15 秒）。复测：`E2E_RUNTIME_IMAGE=… E2E_ACCEPT=1 E2E_BENCH=20 E2E_BENCH_PATH=/ scripts/e2e-m1a.sh` |
 | E3 | 已完成 | 见 git log | 新增 `spec-lifecycle-policy.md`、`guide-admin-tenant.md`、`guide-admin-platform.md`；更新 `arch-platform.md`（组件与"当前范围与限制"）、`arch-egress.md`、`spec-access-control.md`（M1b 负向验收）、`ops-deploy-compose.md`、`ops-local-dev.md` |
 
