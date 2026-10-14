@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -135,5 +136,16 @@ func TestWriteFilesFromStdinRejectsJSONNull(t *testing.T) {
 	os.Stdin = input
 	if err := WriteFilesFromStdin(home, filepath.Join(home, ".t3")); err == nil {
 		t.Fatal("JSON null must not be treated as an object")
+	}
+}
+
+func TestRuntimeSpecPlatformMode(t *testing.T) {
+	a := &AgentExec{T3Bin: "/usr/local/bin/t3", Home: "/home/agent", T3Home: "/home/agent/.t3"}
+	spec := a.RuntimeSpec(map[string]string{"T3CODE_OPENGENT_PLATFORM": "0", "FOO": "bar"})
+	if last := spec.Env[len(spec.Env)-1]; last != "T3CODE_OPENGENT_PLATFORM=1" {
+		t.Fatalf("platform mode must be the last (winning) variable, got %q", last)
+	}
+	if !slices.Contains(spec.Args, "127.0.0.1") {
+		t.Fatalf("args: %v", spec.Args)
 	}
 }

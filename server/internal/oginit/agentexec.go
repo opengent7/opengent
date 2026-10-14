@@ -51,6 +51,9 @@ func (a *AgentExec) RuntimeSpec(env map[string]string) ProcSpec {
 	for k, v := range env {
 		e = append(e, k+"="+v)
 	}
+	// 平台模式（M3 R0 / R12）：T3 不在启动时签发或打印配对凭据，凭据只由平台经 og-init 按成员签发。放在平台下发的
+	// 环境变量之后，不能被覆盖（exec 取同名变量的最后一个）。dropSecretLine 保留为兜底。
+	e = append(e, "T3CODE_OPENGENT_PLATFORM=1")
 	return ProcSpec{
 		Path: a.T3Bin, Args: []string{"serve", "--host", "127.0.0.1", "--port", "3773", "--no-browser"},
 		Env: e, UID: a.UID, GID: a.GID, Dir: a.Home, DropLine: dropSecretLine,
