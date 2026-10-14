@@ -25,6 +25,29 @@ jobs:
         run: make test
       - name: integration test
         run: make test-int
+  # t3code 子模块（私有镜像）每次更新指针都必须已发布对应的 t3 制品（M3 R-B，ops-t3code-sync.md）。
+  # CI 不检出私有子模块，按 gitlink 从私有镜像仓库拉取，检查两种架构的归档都在且内容完整。
+  t3-artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: registry.cn-hangzhou.aliyuncs.com
+          username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
+          password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      - name: fetch the t3 artifacts for the recorded t3code commit
+        run: make t3-fetch
+      - name: both architectures are present and complete
+        run: |
+          rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
+          for arch in x64 arm64; do
+            archive=$(ls runtime/.build/t3-archive/t3-*og-$rev-linux-$arch.tar.gz)
+            tar -tzf "$archive" > /tmp/files
+            grep -qE '^[^/]+/t3$' /tmp/files && grep -qE '^[^/]+/client/index\.html$' /tmp/files \
+              || { echo "incomplete archive: $archive" >&2; exit 1; }
+            echo "ok: $(basename "$archive")"
+          done
   e2e-m1b:
     runs-on: ubuntu-latest
     needs: server
