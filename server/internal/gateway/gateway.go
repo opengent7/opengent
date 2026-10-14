@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,6 +37,8 @@ type Options struct {
 	EnvDomain string
 	// Instances 处理实例域名上的请求（C2）；为 nil 时实例域名返回 404。
 	Instances http.Handler
+	// AllowedOrigins 是允许跨域调用平台 API 的来源（http.allowed_origins，例如桌面端渲染进程的 t3code://app）。
+	AllowedOrigins []string
 }
 
 // installFiles 是 /install/ 下允许下载的文件：URL 名 → 目录中的文件名。
@@ -55,7 +58,7 @@ func NewHandler(o Options) (http.Handler, error) {
 		o.EnvDomain = "." + o.EnvDomain
 	}
 	platform := http.NewServeMux()
-	platform.Handle("/api/v1/", apiProxy(o.ControlPlane, o.Logger))
+	platform.Handle("/api/v1/", apiCORS(o.AllowedOrigins, apiProxy(o.ControlPlane, o.Logger)))
 	platform.HandleFunc("GET /install/{file}", o.install)
 	platform.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -100,6 +103,40 @@ func isEnvHost(host, envDomain string) bool {
 		host = h
 	}
 	return strings.HasSuffix(strings.ToLower(host), envDomain)
+}
+
+// apiCORSAllowedHeaders 是跨域调用平台 API 时可携带的请求头。
+const apiCORSAllowedHeaders = "Authorization, Content-Type, Accept-Language, Idempotency-Key, X-OpenGent-Tenant, " +
+	"X-OpenGent-Client, traceparent, tracestate"
+
+// apiCORS 允许白名单来源跨域调用平台 API（桌面端渲染进程的来源与平台地址不同，M3 C3）。只放行 Bearer 访问：
+// 不返回 Access-Control-Allow-Credentials，浏览器不会在跨域请求中携带平台 Cookie（Refresh Token）。
+// 非白名单来源的预检返回 403，普通请求不带任何 CORS 头。
+func apiCORS(allowed []string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		ok := origin != "" && slices.Contains(allowed, origin)
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			if !ok {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE")
+			h.Set("Access-Control-Allow-Headers", apiCORSAllowedHeaders)
+			h.Set("Access-Control-Max-Age", "600")
+			h.Add("Vary", "Origin")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if ok {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Expose-Headers", "Retry-After, X-Request-ID")
+			w.Header().Add("Vary", "Origin")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // apiProxy 把 /api/v1/* 原样转发到控制面。客户端带来的 X-Forwarded-* 被丢弃，由 Gateway 重新设置，
