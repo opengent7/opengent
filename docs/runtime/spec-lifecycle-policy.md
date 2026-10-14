@@ -1,0 +1,59 @@
+# 生命周期策略与空闲休眠
+
+> 状态：有效
+> 最后核对：2026-10-13（M1b E3）
+> 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/gateway/、server/internal/runtimeagent/activity.go
+
+需求见 PRD §5.3（空闲判定、休眠、唤醒、保持唤醒、钉住、删除宽限）与 §5.3.6（策略层级）；决策见 D-025、D-029、D-030。接口以 `openapi.yaml` 的 `lifecycle-policies` 为准，实例状态与操作矩阵见 `spec-instance-state-machine.md`。
+
+## 层级与合并
+
+策略按 **平台默认 < 租户 < 项目 < 执行目标 < 实例规格 < 实例** 合并。平台默认在代码中，其余五层各至多一份，存于 `lifecycle_policies`（RLS）。合并**按字段**进行：下层设置的字段覆盖上层，未设置的继承；每个生效值记录来源层级，`GET /lifecycle-policies:effective` 返回值与来源，Admin Web 的"生效策略预览"据此展示。
+
+| 字段 | 平台默认 | 取值范围 | 当前是否生效 |
+| --- | --- | --- | --- |
+| `idle_timeout_minutes` 存活时间 | 120 | 0（不自动休眠）或 10 – 43200（30 天） | 生效（空闲休眠） |
+| `member_adjustable` 成员可调整存活时间 | 是 | — | 生效 |
+| `keep_awake_max_hours` 保持唤醒上限 | 49 | 1 – 49 | 生效 |
+| `member_pin_allowed` 成员可钉住 | 否 | — | 生效 |
+| `deletion_grace_hours` 删除宽限 | 24 | 0 – 720 | 生效 |
+| `pending_approval_hold_minutes` 待处理确认阻止休眠 | 0（不阻止） | 0 – 10080 | 生效（见下文"空闲判定"） |
+| `hibernate_grace_seconds` 休眠优雅停止时间 | 60 | 10 – 600 | 保存与展示 |
+| `reclaim_after_days`、`reclaim_notice_days`、`snapshot_on_reclaim`、`archive_retention_days` | 30、[7, 1]、是、30 | 见校验 | 保存与展示（回收在 M4） |
+
+## 写入规则
+
+| 写入者 | 可写层级 | 可写字段 | 数值约束 |
+| --- | --- | --- | --- |
+| 租户管理员 | 租户、项目、执行目标、实例规格、实例 | 全部（实例层只有存活时间） | 平台范围内任意值；实例层同下 |
+| 项目管理员 | 本项目 | 存活时间、保持唤醒上限、成员可调整 | 不超过租户生效值；记录标记 `bounded`，合并时也封顶（租户之后调低同样生效） |
+| 实例所有者 | 自己的实例 | 存活时间 | 不超过上级生效值，且上级允许成员调整 |
+
+"不超过"的含义：上级为"不自动休眠"（0）时下级可设任意时长；上级为有限值时下级不能设为 0，也不能大于上级。超出范围或上限返回 `INVALID_ARGUMENT`；项目管理员、成员写入不允许的字段，或上级不允许成员调整时写实例层，返回 `PERMISSION_DENIED`。修改存活时间对运行中的实例立即生效，空闲计时从修改时刻重新开始，避免调低后立即批量休眠。
+
+## 空闲判定与自动休眠
+
+River 周期任务（选主节点，`lifecycle.idle_check_interval`，默认 1 分钟）筛选运行中、按访问时间已空闲至少 10 分钟的实例（每次最多 500 个），逐个判定：
+
+1. **空闲起点** = 最近访问时间 `last_active_at`、进入 `running` 的时间、`keep_awake_until` 三者中最晚者。Gateway 在每个经过鉴权的实例请求（同一实例 30 秒内只记一次）、WebSocket 连接期间每 30 秒及断开时前移 `last_active_at`。
+2. 空闲起点 + 生效存活时间未到，或存活时间为 0：不处理。实例响应中的 `hibernate_at` 是同一计算的预计时间。
+3. 到期后经 Runtime Agent `GET /v1/activity` 查询实例内活跃度（只在此时查询）。以下任一情况视为仍在使用，记一次活跃（前移 `last_active_at`）后不休眠：
+   - 有进行中的 Agent 回合（T3 编排状态中 `activeRunId` 非空的线程）；
+   - 终端中有前台进程（agent 用户在伪终端上、前台进程组中、不是交互式 shell）；
+   - 有待处理的权限确认，且 `pending_approval_hold_minutes` > 0、等待时间未超过该值；
+   - 活跃度读取失败或状态未知（宁可不休眠，D-030）。
+4. 否则在行锁内再次确认状态与空闲起点未变，以系统身份发起 `hibernate` 操作，写审计 `hibernateInstance`（`reason=idle`）。
+
+PRD §5.3.1 的条件 5（浏览器标签页可见）与 7（CPU 阈值）目前不参与判定，计划在 M2 细化。
+
+## 唤醒
+
+- 显式：`:wake`（受运行配额限制）；`:keep-awake` 对休眠实例同时唤醒。
+- 访问唤醒：通过平台层鉴权的**所有者**经 Gateway 访问休眠实例，或调用 `:connect`，在行锁内发起 `wake`，返回 `503 INSTANCE_WAKING`（`Retry-After: 3`）；并发请求只唤醒一次。匿名与非所有者的访问不会唤醒（401 / 404）。唤醒被拒绝或失败返回 `409 INSTANCE_WAKE_FAILED` 与 `details.reason`（错误码见 `spec-api-errors.md`，Gateway 行为见 `arch-gateway-auth.md`）。
+- 性能（M1b L5，测试主机 4 核 6G）：休眠 P95 2.2 秒，访问唤醒 P95 5.3 秒，`:wake` P95 5.3 秒。
+
+## 验证
+
+- 合并与写入规则：`server/internal/domain/lifecycle_policy_test.go`（全部层级组合）。
+- 空闲判定：`server/internal/service/idle_test.go`；`server/test/idle_integration_test.go`（注入时钟推进，含进行中回合不休眠）。
+- 唤醒：`server/test/wake_integration_test.go`；`make e2e-m1b`（真实 Docker 上的休眠、匿名访问不唤醒、并发访问唤醒一次、`:wake`）。

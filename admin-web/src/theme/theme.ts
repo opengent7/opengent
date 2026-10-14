@@ -16,7 +16,7 @@ export const DEFAULT_COLOR_THEME: ColorTheme = "zinc";
 
 export type ThemePreference = { mode: ThemeMode; color: ColorTheme };
 
-/** 本地偏好的存储键；index.html 中的首屏脚本读取同一个键，修改时两处一起改。 */
+/** 本地偏好的存储键；public/boot.js（首屏脚本）读取同一个键，修改时两处一起改。 */
 export const THEME_STORAGE_KEY = "opengent:theme";
 
 export const DEFAULT_THEME: ThemePreference = { mode: "system", color: DEFAULT_COLOR_THEME };

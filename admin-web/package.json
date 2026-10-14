@@ -9,10 +9,11 @@
     "preview": "vp preview",
     "typecheck": "tsc --noEmit",
     "test": "vp test run --passWithNoTests",
-    "lint": "vp lint src e2e && node scripts/check-i18n.mjs",
-    "fmt": "vp fmt src e2e scripts vite.config.ts playwright.config.ts",
+    "lint": "vp lint src e2e e2e-live && node scripts/check-i18n.mjs",
+    "fmt": "vp fmt src e2e e2e-live scripts vite.config.ts playwright.config.ts playwright.live.config.ts",
     "e2e": "playwright test",
-    "fmt:check": "vp fmt --check src e2e scripts vite.config.ts playwright.config.ts"
+    "fmt:check": "vp fmt --check src e2e e2e-live scripts vite.config.ts playwright.config.ts playwright.live.config.ts",
+    "e2e:live": "playwright test -c playwright.live.config.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",

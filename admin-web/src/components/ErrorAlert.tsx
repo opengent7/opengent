@@ -11,7 +11,8 @@ export function ErrorAlert({ error, title, className }: ErrorAlertProps) {
   const { t } = useTranslation();
   const requestId = errorRequestId(error);
   return (
-    <Alert variant="destructive" className={className}>
+    // data-api-error：端到端用例据此判断页面是否出现接口错误。
+    <Alert variant="destructive" className={className} data-api-error="">
       <CircleAlertIcon />
       {title ? <AlertTitle>{title}</AlertTitle> : null}
       <AlertDescription>

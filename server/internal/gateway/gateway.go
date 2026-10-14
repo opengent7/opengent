@@ -1,6 +1,7 @@
 // Package gateway 实现 Gateway 的 HTTP 入口（需求文档 §7；M1a 任务 C1–C3）：
 //
-//   - 平台域名：`/api/v1/*` 反向代理到控制面，`/install/*` 提供节点安装脚本与二进制，其余路径为静态资源（占位）；
+//   - 平台域名：`/api/v1/*` 反向代理到控制面，`/install/*` 提供节点安装脚本与二进制，`/admin/` 为 Admin Web，
+//     其余路径为用户 Web（M3 之前 `/` 跳转到 `/admin/`）；
 //   - 实例域名 `{instanceId}.{env_domain}`：经隧道转发到实例内 T3 Runtime（C2），平台层鉴权见 C3。
 package gateway
 
@@ -27,8 +28,10 @@ type Options struct {
 	// InstallDir 存放节点安装脚本与二进制（install-node.sh、uninstall-node.sh、opengent-node-linux-{amd64,arm64}）；
 	// 为空表示不提供下载。
 	InstallDir string
-	// WebRoot 是用户 Web 静态资源目录；为空时返回占位页（用户 Web 与 Admin Web 在后续阶段接入）。
+	// WebRoot 是用户 Web 静态资源目录；为空时返回占位页（用户 Web 在 M3 接入）。
 	WebRoot string
+	// AdminRoot 是 Admin Web 构建产物目录，在 /admin/ 下提供；为空表示不提供。
+	AdminRoot string
 	// EnvDomain 是实例域名的后缀（需求文档 §7.7）；为空表示不提供实例代理。
 	EnvDomain string
 	// Instances 处理实例域名上的请求（C2）；为 nil 时实例域名返回 404。
@@ -59,13 +62,22 @@ func NewHandler(o Options) (http.Handler, error) {
 		_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
 	})
 	static := o.static()
-	platform.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
+	if o.AdminRoot != "" {
+		admin := http.StripPrefix("/admin", spa(http.Dir(o.AdminRoot)))
+		platform.Handle("/admin/", readOnly(admin))
+		platform.Handle("GET /admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
+		if o.WebRoot == "" {
+			// M3 的用户 Web 上线前，平台首页跳转到 Admin Web（M1b 已确认事项 6）。
+			static = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/" {
+					http.NotFound(w, r)
+					return
+				}
+				http.Redirect(w, r, "/admin/", http.StatusFound)
+			})
 		}
-		static.ServeHTTP(w, r)
-	})
+	}
+	platform.Handle("/", readOnly(static))
 
 	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if o.EnvDomain != "" && isEnvHost(r.Host, o.EnvDomain) {
@@ -144,7 +156,18 @@ const placeholder = `<!doctype html>
 <body><h1>OpenGent</h1><p>平台 API 位于 <code>/api/v1</code>。用户 Web 与 Admin Web 将在后续版本提供。</p></body></html>
 `
 
-// static 返回静态资源处理器：配置了 WebRoot 时提供该目录（单页应用回退到 index.html），否则返回占位页。
+// readOnly 只允许 GET 与 HEAD。
+func readOnly(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// static 返回用户 Web 的处理器：配置了 WebRoot 时提供该目录（单页应用回退到 index.html），否则返回占位页。
 func (o Options) static() http.Handler {
 	if o.WebRoot == "" {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,15 +179,31 @@ func (o Options) static() http.Handler {
 			_, _ = w.Write([]byte(placeholder))
 		})
 	}
-	root := http.Dir(o.WebRoot)
+	return spa(http.Dir(o.WebRoot))
+}
+
+// spa 提供单页应用的构建产物：存在的文件直接返回，其余路径（前端路由）回退到 index.html。
+// Vite 输出到 assets/ 的文件名带内容摘要，可以长期缓存；index.html 每次重新验证，保证发布后加载新版本。
+func spa(root http.Dir) http.Handler {
 	fs := http.FileServer(root)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// http.Dir 拒绝越出根目录的路径；不存在的路径（前端路由）回退到 index.html。
-		if r.URL.Path != "/" && !isFile(root, r.URL.Path) {
+		// http.Dir 拒绝越出根目录的路径。缺失的构建资源返回 404，而不是回退成 HTML。
+		file := r.URL.Path != "/" && isFile(root, r.URL.Path)
+		if !file && strings.HasPrefix(r.URL.Path, "/assets/") {
+			http.NotFound(w, r)
+			return
+		}
+		if !file {
+			w.Header().Set("Cache-Control", "no-cache")
 			r2 := r.Clone(r.Context())
 			r2.URL.Path = "/"
 			fs.ServeHTTP(w, r2)
 			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
 		}
 		fs.ServeHTTP(w, r)
 	})

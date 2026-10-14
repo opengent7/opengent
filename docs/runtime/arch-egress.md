@@ -1,7 +1,7 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b S3）
+> 最后核对：2026-10-13（M1b E1）
 > 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）。
@@ -69,6 +69,11 @@
 - 基于 SNI / Host 的判定无法识别"域前置"（同一 CDN 上的其他站点通过允许的 SNI 访问）；需要更强隔离时应收窄规则或使用专用出口。
 - 只转发 IPv4；目标只有 IPv6 地址时连接失败。
 - 透明端口只识别 TLS 与 HTTP；其他协议需要通过 CONNECT 端口显式使用代理。
+
+## 验证
+
+- 判定与代理：`server/internal/egress` 的单元测试（白名单内外、直连 IP、伪造 SNI、元数据地址、私有地址段）；规则、申请与下发：`server/test/egress_integration_test.go`。
+- 真实 Docker 节点：`make e2e-m1b` 在实例内检查 DNS 引流、白名单外域名与直连 IP / 元数据地址 / 宿主机端口不可达、租户规则 60 秒内生效与撤回、项目申请审批前不生效、伪造 SNI 与 Host 被拦截并出现在 `/egress-blocks`（`ops-deploy-compose.md`）。
 
 ## 运行
 

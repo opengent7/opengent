@@ -1,6 +1,23 @@
 # OpenGent 平台组件镜像（server、gateway、node、egress），构建上下文为仓库根目录：
 #   docker build -f deploy/docker/Dockerfile --target server -t opengent/server .
 # Compose 部署见 deploy/compose。
+
+# Admin Web 构建产物，由 Gateway 在 /admin/ 下提供。NPM_CONFIG_REGISTRY 可按网络环境覆盖。
+FROM node:24-bookworm-slim AS web
+ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
+ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY}
+RUN corepack enable
+WORKDIR /src
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY admin-web/package.json admin-web/
+COPY sdk/typescript/package.json sdk/typescript/
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
+COPY sdk/typescript/ sdk/typescript/
+COPY admin-web/ admin-web/
+# Source map 只用于本地排障，不随镜像对外提供。
+RUN pnpm -C admin-web build && find admin-web/dist -name "*.map" -delete
+
 FROM golang:1.27-bookworm AS build
 # GOPROXY 可按网络环境覆盖（例如 --build-arg GOPROXY=https://goproxy.cn,direct）。
 ARG GOPROXY=https://proxy.golang.org,direct
@@ -31,6 +48,8 @@ ENTRYPOINT ["/usr/local/bin/opengent-server"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS gateway
 COPY --from=build /out/gateway /usr/local/bin/opengent-gateway
+COPY --from=web /src/admin-web/dist /opt/opengent/admin
+ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
 ENTRYPOINT ["/usr/local/bin/opengent-gateway"]
 
 # Node Agent 需要访问宿主机的 Docker 套接字，以 root 运行（与 systemd 安装方式一致）；带 nft 用于宿主机侧的补充防线。

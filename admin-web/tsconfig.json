@@ -19,5 +19,13 @@
       "@opengent/sdk": ["../sdk/typescript/src/index.ts"]
     }
   },
-  "include": ["src", "e2e", "scripts", "vite.config.ts", "playwright.config.ts"]
+  "include": [
+    "src",
+    "e2e",
+    "e2e-live",
+    "scripts",
+    "vite.config.ts",
+    "playwright.config.ts",
+    "playwright.live.config.ts"
+  ]
 }

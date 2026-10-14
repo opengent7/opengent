@@ -31,3 +31,19 @@ test("unknown pages show the not-found state", async ({ page }) => {
   await page.goto("./login/no-such-page");
   await expect(page.getByText("页面不存在")).toBeVisible();
 });
+
+test("pages run under the platform CSP without violations", async ({ page }) => {
+  const violations: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error" && m.text().includes("Content Security Policy"))
+      violations.push(m.text());
+  });
+  await mockApi(page, { persona: "tenantAdmin" });
+  // 概览含图表（颜色变量）；品牌设置含 Logo 预览。
+  await page.goto("./t/acme");
+  await expect(page.getByText("今天已唤醒 4 次")).toBeVisible();
+  await expect(page.locator("[data-slot=chart]").first()).toBeVisible();
+  await page.goto("./t/acme/settings?tab=branding");
+  await expect(page.getByLabel("主色", { exact: true })).toBeVisible();
+  expect(violations).toEqual([]);
+});

@@ -1,21 +1,23 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b S3）
+> 最后核对：2026-10-13（M1b E3）
 > 关联代码：server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
-本文描述 M1a 完成时（2026-10-11）已实现的平台结构。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md` 的 D-014 至 D-023。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
+本文描述已实现的平台结构（截至 M1b，2026-10-13）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
 ## 组件
 
 | 组件 | 命令 | 职责 |
 | --- | --- | --- |
 | 控制面 | `server/cmd/server` | 平台 API（`/api/v1`）、认证与授权、租户 / 项目 / 成员、机器与节点、Agent 目录与 Runtime 版本、模型供应商、实例生命周期控制器（River 任务队列）、节点注册服务 |
-| Gateway | `server/cmd/gateway` | 统一入口：`/api/v1` 反向代理、节点安装文件下载、实例域名代理与平台层鉴权；承载 Tunnel Hub 与 NodeControlService（D-019、D-021） |
+| Gateway | `server/cmd/gateway` | 统一入口：`/api/v1` 反向代理、Admin Web（`/admin/`，`http.admin_root`；M3 前 `/` 跳转到 `/admin/`）、节点安装文件下载、实例域名代理与平台层鉴权；承载 Tunnel Hub 与 NodeControlService（D-019、D-021） |
 | Node Agent | `server/cmd/node` | `opengent-node register / run`：经隧道接收指令，用 Docker Provider 管理实例容器、卷与网络，上报心跳、实例状态与对账结果 |
 | og-init | `server/cmd/og-init` | 实例容器的 PID 1 之后的极小 root 进程：以对应用户启动 Runtime Agent 与 T3，代签配对凭据（D-010、D-020） |
 | Runtime Agent | `server/cmd/runtime-agent` | 实例内伴随进程：转发端口与控制 API，把平台配置交给 og-init 启动 T3 |
-| ogctl | `server/cmd/ogctl` | 命令行工具：登录、调用 API、M1a 端到端检查 |
+| 出站代理 | `server/cmd/egress` | 每个 Docker 节点一个 `opengent-egress`：DNS 引流与 SNI / Host 判定的白名单代理（`arch-egress.md`） |
+| Admin Web | `admin-web/` | 租户管理员与超级管理员的管理界面，构建产物打包进 Gateway 镜像（`guide-admin-tenant.md`、`guide-admin-platform.md`） |
+| ogctl | `server/cmd/ogctl` | 命令行工具：登录、调用 API、端到端检查（`make e2e-m1a` / `make e2e-m1b`）与唤醒耗时测量 |
 
 所有组件共用一个 Go module；PostgreSQL 是唯一必需的有状态依赖（River 也在 PostgreSQL 中）。
 
@@ -105,16 +107,18 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 ## 当前范围与限制
 
-M1a 为让端到端流程独立可用，以下能力用简化方式提供（2026-10-10 确认，见 PRD §17.1）；后续阶段替换时同步修改本节：
+以下能力目前以简化方式提供，或在后续阶段实现；替换时同步修改本节：
 
 | 能力 | 当前实现 | 计划 |
 | --- | --- | --- |
-| 管理界面 | 平台 API 与 `ogctl` | Admin Web（M1b） |
+| 管理界面 | Admin Web（`/admin/`）覆盖 PRD §10.2 的 P0 页面；K8s 接入向导、快照、对象存储与镜像仓库设置未提供 | 随 M2 能力补充 |
 | 成员客户端 | 未改造的 T3 Web，由实例自身提供；`:connect` + 一次性票据建立 `og_gw` 后打开 T3 配对链接；只有 Cookie 的写请求接受实例自身来源（D-023） | T3 平台模式登录（M3），之后收紧为 PRD 的严格规则 |
 | 模型 Key | 租户级模型供应商（每种类型一条，可限定项目）引用租户级密钥；成员可绑定自己的 `env` 密钥覆盖同名变量 | 真实 Key 不进入实例的 LLM 代理（P2） |
-| Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M1b / M2） |
-| 实例出站 | 普通 bridge 网络，只用于本地开发与测试 | 内部网络 + 出站代理（M1b），生产部署前必须切换 |
-| 生命周期 | 创建、启动、停止、删除（宽限与撤销）、重试 | 休眠、唤醒、重启、升级、快照、重建（M1b 起） |
+| Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M2，依赖对象存储） |
+| 实例出站 | Docker：每实例内部网络 + 节点出站代理 + 宿主机 nftables（`arch-egress.md`）；开放模式只用于本地开发 | K8s（M2） |
+| 生命周期 | 创建、启动、停止、休眠、唤醒（显式与访问唤醒）、重启、保持唤醒、钉住、删除（宽限与撤销）、重试；空闲自动休眠（`spec-lifecycle-policy.md`） | 升级、快照、重建（M2）；空闲条件 5（标签页可见）与 7（CPU 阈值）细化（M2）；长期未用回收（M4） |
 | 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格只能是 `standard` 沙箱等级 | Docker 上的 gVisor（M5） |
+| Skill、MCP 与插件 | 包存于 PostgreSQL（单个 ≤ 10 MB）；适配 Claude Code 与 Codex | 对象存储（M2）；OpenCode、Cursor 适配 |
+| 用量 | 采集并按小时汇总（`spec-usage-metering.md`），概览页显示近 7 天运行时长 | 报表与导出（P1） |
 | 执行目标 | 只有 Docker | K8s / K3s、SSH（后续阶段） |
 | 部署 | 单机 Compose；单 Gateway | Helm 多副本（M2） |

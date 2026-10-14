@@ -6,6 +6,16 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
+## D-035 Admin Web 由 Gateway 镜像提供；平台 CSP 保持 `default-src 'self'`，前端不使用内联脚本与样式（2026-10-13，有效）
+
+- 背景：计划第二节要求 Gateway 在平台域名的 `/admin/` 下提供 Admin Web，M3 之前 `/` 跳转到 `/admin/`。Gateway 对平台域名的响应带 `default-src 'self'` 的 CSP（PRD §7.6），而 Admin Web 的首屏主题脚本是内联脚本，shadcn 的图表组件向页面插入内联 `<style>`，在该 CSP 下都会被拦截。
+- 决策：
+  1. Gateway 镜像增加 Node 构建阶段编译 `admin-web/`（删除 source map），产物放在 `/opt/opengent/admin`，配置 `http.admin_root` 指向它；Gateway 在 `/admin/` 下按单页应用提供（`assets/` 下带摘要的文件长期缓存、其余每次重新验证、缺失的构建资源返回 404 而不是回退成 HTML）。未配置用户 Web（`http.web_root`）时 `/` 跳转到 `/admin/`。
+  2. CSP 不放宽：首屏脚本改为同源文件 `/admin/boot.js` 同步加载；图表颜色改为写在容器 `style` 上的 CSS 变量（经 CSSOM 设置，不受 CSP 限制），不再支持按明暗主题分别配置图表颜色（用主题令牌代替）。`vp preview` 使用相同的 CSP，Playwright 用例检查页面没有 CSP 违规。
+  3. 仓库根目录增加 `.dockerignore`，排除依赖目录、构建产物、子模块与本地凭据文件。
+- 放弃：给 CSP 加 `'unsafe-inline'` 或脚本哈希（前者削弱防护，后者每次修改首屏脚本都要同步 Gateway）；Admin Web 单独的静态文件容器（Compose 与 Helm 多一个组件，且与 Gateway 的安全头分离）。
+- 影响：新增前端代码不能依赖内联脚本或内联 `<style>`；引入的第三方组件如果在运行时注入样式，需要先在 Playwright 的 CSP 用例中验证。
+
 ## D-034 Skill、MCP 与 Agent 插件的下发：启动时随配置、变更时推送；托管段合并；插件经本地市场与 Agent 命令安装（2026-10-13，有效）
 
 - 背景：S2 需要把实例启用的条目写入各 Agent（PRD §9.8）：Skill 放入 Skill 目录，MCP 写入配置中的托管段并保留成员的条目，插件的效果等同 `claude plugin marketplace add` + `claude plugin install <插件>@<市场>` / `codex plugin add`。实测（claude 2.1.x、codex 0.162）：

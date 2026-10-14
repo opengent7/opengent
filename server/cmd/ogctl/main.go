@@ -4,6 +4,7 @@
 //	ogctl api METHOD PATH [JSON]               调用平台 API（令牌取自 OPENGENT_API_KEY，租户取自 OPENGENT_TENANT）
 //	ogctl e2e-m1a prepare --state FILE --runtime-image REF --mailpit URL   （超级管理员初始密码从标准输入读取）
 //	ogctl e2e-m1a verify --state FILE
+//	ogctl e2e-m1a accept --state FILE   （测试主机验收：真实 Runtime 镜像中的出站检查）
 //
 // 平台地址取自 OPENGENT_BASE_URL（默认 http://localhost:8080，即 Gateway）。
 package main
@@ -47,7 +48,8 @@ func usage() {
   ogctl login --email EMAIL            (password from stdin)
   ogctl api METHOD PATH [JSON]
   ogctl e2e-m1a prepare --state FILE --runtime-image REF --mailpit URL   (super admin initial password from stdin)
-  ogctl e2e-m1a verify --state FILE [--check-egress]
+  ogctl e2e-m1a verify --state FILE [--check-egress] [--m1b]
+  ogctl e2e-m1a accept --state FILE
   ogctl e2e-m1a bench --state FILE [--samples 20] [--trigger both] [--path /api/ping] [--json FILE]
   ogctl bench-wake --email EMAIL --tenant TENANT --instance ID [--samples 20] [--trigger both|access|api] [--path /] [--json FILE]
                                        (owner password from stdin; hibernate / wake P95, M1b L5)`)
