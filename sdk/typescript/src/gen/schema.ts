@@ -1604,7 +1604,13 @@ export interface paths {
         delete: operations["deleteInstance"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 重命名实例
+         * @description 修改实例名称（需求文档 §11.4.2"实例管理"）。所有者、所在项目的项目管理员与租户管理员可以修改，其他人 `NOT_FOUND`。
+         *     名称在同一项目内同一所有者的实例中唯一；删除中与已清除的实例不能修改。
+         *     错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`（重名）、`INVALID_STATE`。
+         */
+        patch: operations["updateInstance"];
         trace?: never;
     };
     "/instances/{instance}:start": {
@@ -4242,6 +4248,9 @@ export interface components {
         InstanceList: {
             items: components["schemas"]["Instance"][];
             next_page_token?: string;
+        };
+        UpdateInstanceRequest: {
+            name: string;
         };
         CreateInstanceRequest: {
             name: string;
@@ -8684,6 +8693,44 @@ export interface operations {
             202: components["responses"]["InstanceOperation"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    updateInstance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "payments-api"
+                 *     }
+                 */
+                "application/json": components["schemas"]["UpdateInstanceRequest"];
+            };
+        };
+        responses: {
+            /** @description 修改后的实例 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instance"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
         };

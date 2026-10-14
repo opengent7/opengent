@@ -1199,6 +1199,55 @@ func (q *Queries) RecordOperationNodeResult(ctx context.Context, arg RecordOpera
 	return result.RowsAffected(), nil
 }
 
+const renameInstance = `-- name: RenameInstance :one
+UPDATE agent_instances SET name = $1, updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version
+`
+
+type RenameInstanceParams struct {
+	Name     string
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) RenameInstance(ctx context.Context, arg RenameInstanceParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, renameInstance, arg.Name, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+	)
+	return i, err
+}
+
 const resetIdleClock = `-- name: ResetIdleClock :exec
 UPDATE agent_instances SET last_active_at = $1
 WHERE tenant_id = $2 AND state = 'running'

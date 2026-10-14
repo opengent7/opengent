@@ -281,3 +281,37 @@ func (cancelAuthorizer) AuthorizeSession(ctx context.Context, _, _, _ string) (R
 func (cancelAuthorizer) ReauthorizeSession(ctx context.Context, _, _, _ string) (Route, error) {
 	return Route{}, ctx.Err()
 }
+
+func TestAPICORS(t *testing.T) {
+	h, _ := newGateway(t, func(o *Options) { o.AllowedOrigins = []string{"t3code://app"} })
+	preflight := func(origin string) *httptest.ResponseRecorder {
+		return serve(h, http.MethodOptions, "https://opengent.test/api/v1/me", func(r *http.Request) {
+			r.Header.Set("Origin", origin)
+			r.Header.Set("Access-Control-Request-Method", "GET")
+			r.Header.Set("Access-Control-Request-Headers", "authorization,x-opengent-tenant")
+		})
+	}
+	rec := preflight("t3code://app")
+	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "t3code://app" ||
+		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "X-OpenGent-Tenant") {
+		t.Fatalf("preflight: %d %v", rec.Code, rec.Header())
+	}
+	// 只放行 Bearer：跨域请求不允许携带平台 Cookie。
+	if rec.Header().Get("Access-Control-Allow-Credentials") != "" {
+		t.Fatalf("credentials must not be allowed: %v", rec.Header())
+	}
+	if rec := preflight("https://evil.example"); rec.Code != http.StatusForbidden {
+		t.Fatalf("preflight from an unknown origin: %d", rec.Code)
+	}
+
+	get := func(origin string) *httptest.ResponseRecorder {
+		return serve(h, http.MethodGet, "https://opengent.test/api/v1/me", func(r *http.Request) { r.Header.Set("Origin", origin) })
+	}
+	if rec := get("t3code://app"); rec.Code != http.StatusOK || len(rec.Header().Values("Access-Control-Allow-Origin")) != 1 ||
+		rec.Header().Get("Access-Control-Allow-Origin") != "t3code://app" {
+		t.Fatalf("allowed origin: %d %v", rec.Code, rec.Header())
+	}
+	if rec := get("https://evil.example"); rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("unknown origin got CORS headers: %v", rec.Header())
+	}
+}

@@ -881,3 +881,39 @@ func clearInstanceSessionRevokeInDB(t *testing.T, tenantID, instanceID string, v
 	}
 	return rows
 }
+
+func TestInstanceRename(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	lp.setupFakeNode(t)
+	create := func(name string) string {
+		r := c.do(http.MethodPost, "/instances", map[string]any{"name": name, "project_id": w.p1}, bearer(w.memberA), h)
+		expect(t, r, http.StatusAccepted, "")
+		return instOf(r)["id"].(string)
+	}
+	rename := func(token, id, name string, opts ...opt) response {
+		return c.do(http.MethodPatch, "/instances/"+id, map[string]any{"name": name}, append([]opt{bearer(token), h}, opts...)...)
+	}
+	one, two := create("one"), create("two")
+
+	// 所有者可以重命名；结果与之后的读取一致。
+	r := rename(w.memberA, one, "payments-api")
+	expect(t, r, http.StatusOK, "")
+	if r.body["name"] != "payments-api" || r.body["id"] != one {
+		t.Fatalf("renamed instance: %v", r.body)
+	}
+	if got := c.do(http.MethodGet, "/instances/"+one, nil, bearer(w.memberA), h); got.body["name"] != "payments-api" {
+		t.Fatalf("get after rename: %v", got.body)
+	}
+	// 同名冲突；非法名称。
+	expect(t, rename(w.memberA, two, "payments-api"), http.StatusConflict, "CONFLICT")
+	expect(t, rename(w.memberA, two, ""), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, rename(w.memberA, two, strings.Repeat("x", 200)), http.StatusBadRequest, "INVALID_ARGUMENT")
+	// 租户管理员可以修改；其他成员与其他租户 404（成员私有）。
+	expect(t, rename(w.adminA, two, "renamed-by-admin"), http.StatusOK, "")
+	expect(t, rename(w.auditorA, one, "x"), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodPatch, "/instances/"+one, map[string]any{"name": "x"}, bearer(w.memberB), tenantHeader(w.slugB)),
+		http.StatusNotFound, "NOT_FOUND")
+}

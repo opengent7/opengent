@@ -186,9 +186,16 @@ func TestInstanceProxy(t *testing.T) {
 	// CORS 预检：白名单来源放行（含平台层凭据头），其他来源拒绝。
 	pre := map[string]string{"Origin": "t3code://app", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "x-opengent-authorization"}
 	resp, _ = gwRequest(t, gw, http.MethodOptions, host, "/api/rpc", pre)
+	allowed := resp.Header.Get("Access-Control-Allow-Headers")
 	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("Access-Control-Allow-Origin") != "t3code://app" ||
-		!strings.Contains(resp.Header.Get("Access-Control-Allow-Headers"), "X-OpenGent-Authorization") {
+		!strings.Contains(allowed, "X-OpenGent-Authorization") {
 		t.Fatalf("preflight: %d %v", resp.StatusCode, resp.Header)
+	}
+	// 改造版客户端跨域访问实例时带 T3 自身的请求头（链路追踪、编排协议版本）。
+	for _, h := range []string{"traceparent", "b3", "X-T3-Orchestration-Protocol", "DPoP"} {
+		if !strings.Contains(allowed, h) {
+			t.Fatalf("preflight must allow %s: %q", h, allowed)
+		}
 	}
 	pre["Origin"] = "https://evil.example"
 	if resp, _ := gwRequest(t, gw, http.MethodOptions, host, "/api/rpc", pre); resp.StatusCode != http.StatusForbidden {
@@ -196,7 +203,10 @@ func TestInstanceProxy(t *testing.T) {
 	}
 	hdr = platform(w.memberA)
 	hdr["Origin"] = "https://opengent.test"
+	// 浏览器拒绝重复的 Access-Control-Allow-Origin：转发的响应只能带一个值。
 	if resp, _ := gwRequest(t, gw, http.MethodGet, host, "/", hdr); resp.Header.Get("Access-Control-Allow-Origin") != "https://opengent.test" ||
+		len(resp.Header.Values("Access-Control-Allow-Origin")) != 1 ||
+		len(resp.Header.Values("Access-Control-Allow-Credentials")) != 1 ||
 		resp.Header.Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatalf("cors headers must replace the runtime's wildcard: %v", resp.Header)
 	}

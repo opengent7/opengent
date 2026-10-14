@@ -262,3 +262,8 @@ SELECT * FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY crea
 UPDATE operations SET stop_grace_seconds = coalesce(stop_grace_seconds, sqlc.arg('grace_seconds')::integer)
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING stop_grace_seconds;
+
+-- name: RenameInstance :one
+UPDATE agent_instances SET name = sqlc.arg('name'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
