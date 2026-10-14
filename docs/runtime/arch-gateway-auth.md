@@ -1,7 +1,7 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-13（基线提交：6775a1e，含本次会话撤销修复）
+> 最后核对：2026-10-14（M3：平台 API 与实例的跨域访问）
 > 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023。错误码见 `spec-api-errors.md`。
@@ -14,6 +14,8 @@ Gateway 按 `Host` 分流：
 | --- | --- |
 | 平台域名 | `/api/v1/*` 反向代理到控制面（`http.control_plane_url`）；`/install/*` 下载节点安装文件（`http.install_dir` 白名单：`node.sh`、`uninstall-node.sh`、`opengent-node-linux-{amd64,arm64}`）；`/healthz`；其他路径为静态资源（`http.web_root`，单页应用回退到 `index.html`；未配置时为占位页）。平台域名响应带 HSTS、CSP、`X-Frame-Options: DENY`、`nosniff` |
 | `{实例 ID}.{env_domain}` | 实例代理（本文其余部分）；实例域名上的 `/api/v1` 不会到达控制面 |
+
+平台 API 的跨域访问：`http.allowed_origins` 中的来源（例如桌面端渲染进程 `t3code://app`）的预检返回 204，响应带 `Access-Control-Allow-Origin`；只允许 Bearer 访问，不返回 `Access-Control-Allow-Credentials`，平台 Cookie 不会随跨域请求发送；其他来源的预检返回 403。Compose 默认的 `allowed_origins` 为平台地址与 `t3code://app`（`OPENGENT_ALLOWED_ORIGINS` 可覆盖）。
 
 转发到控制面时，客户端带来的 `X-Forwarded-*` 被丢弃，由 Gateway 重新设置；控制面只信任 `http.trusted_proxies` 中的 Gateway 地址。到控制面的连接与响应头有超时上限，事件流建立后持续传输。访问日志记录主机、方法、路径、状态、字节数与耗时，不记录查询串。
 
