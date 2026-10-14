@@ -29,7 +29,8 @@ ENV VP_NODE_VERSION=26.8.2
 #（Node 的 fetch 需要 NODE_USE_ENV_PROXY=1 才读代理变量），以及 cargo 从 crates.io 下载依赖。apt、npm 不经过它。
 ARG T3_BUILD_PROXY=
 RUN if [ -n "${T3_BUILD_PROXY}" ]; then export HTTPS_PROXY="${T3_BUILD_PROXY}" HTTP_PROXY="${T3_BUILD_PROXY}" NODE_USE_ENV_PROXY=1; fi; \
-    pnpm exec vp run --filter t3 build
+    # 版本对齐后 vp run 会重新执行 pnpm install；默认约 2 GB 的堆在小内存主机上不够。
+    NODE_OPTIONS=--max-old-space-size=3584 pnpm exec vp run --filter t3 build
 COPY --from=sea-node /usr/local/bin/node /opt/sea-node/bin/node
 RUN PATH=/opt/sea-node/bin:$PATH node apps/server/scripts/cli.ts build-exe --verbose
 RUN --mount=type=cache,target=/root/.cargo/registry \
