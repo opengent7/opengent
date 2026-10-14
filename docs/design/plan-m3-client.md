@@ -15,9 +15,9 @@
 | P1 | 已完成 | 见 git log | 桌面端登录：`/admin/native-login` 页面 + `POST /auth/native/authorizations` / `POST /auth/native/token`（授权码 + PKCE，授权码只存哈希、2 分钟、一次性，绑定 S256 挑战值与 `auth.native_redirect_uris`；不匹配即作废，重放吊销已开始的会话） |
 | P3 | 已完成 | 见 git log | 实例响应增加 `hibernate_at`（运行中实例的预计休眠时间，与 `:effective` 一致）；成员读取自己的配额沿用 `GET /tenants/{tenant}/members/{user}/quota` |
 | R0 + R12 | 已完成 | 镜像 `m3/step-1` | T3：`T3CODE_OPENGENT_PLATFORM=1` 时启动不签发、不打印配对凭据；og-init 启动 T3 时固定设置该变量（不可被覆盖），按行过滤保留为兜底。2026-10-14 测试主机上 `TestRealRuntimeImage`（镜像安装 R-B 的归档）通过，直接检查 T3 自身输出 |
-| R-B | 已完成 | 见 git log | `make t3-runtime`（`scripts/build-t3-runtime.sh`）在构建容器中从 t3code 子模块构建 Linux CLI 归档：版本对齐（`<上游标签>.og-<提交>`）→ JS bundle → 单可执行文件（Node 26）→ resource-monitor → 归档 + 冒烟测试；需要代理时 `T3_BUILD_PROXY` 只用于许可证数据与 crates.io 下载。linux-arm64（本机）与 linux-x64（测试主机，`DOCKER_HOST=ssh://…`）均已构建；Runtime 镜像按架构安装归档，没有归档时退回 npm 上游包（`/opt/t3/SOURCE` 记录来源） |
+| R-B | 已完成 | 见 git log | 制品经私有镜像仓库分发：`make t3-publish` 发布 `registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交>`，CI 用 `make t3-fetch` 按 gitlink 拉取，不需要私有源码仓库权限（2026-10-14 决定）。`make t3-runtime`（`scripts/build-t3-runtime.sh`）在构建容器中从 t3code 子模块构建 Linux CLI 归档：版本对齐（`<上游标签>.og-<提交>`）→ JS bundle → 单可执行文件（Node 26）→ resource-monitor → 归档 + 冒烟测试；需要代理时 `T3_BUILD_PROXY` 只用于许可证数据与 crates.io 下载。linux-arm64（本机）与 linux-x64（测试主机，`DOCKER_HOST=ssh://…`）均已构建；Runtime 镜像按架构安装归档，没有归档时退回 npm 上游包（`/opt/t3/SOURCE` 记录来源） |
 | C0 | 已完成 | 镜像 `m3/step-1` | `OPENGENT_REMOTE=1` → `import.meta.env.VITE_OPENGENT_REMOTE`（`apps/web/src/opengent/mode.ts`）；`@opengent/sdk`（主仓库 SDK 的构建产物，`make t3code-sdk` 同步、`CHECK=1` 校验）、`@opengent/auth`（PKCE、桌面登录地址与回调解析）、`@opengent/instances`（实例状态 → 连接阶段） |
-| D1 | 进行中 | 镜像 `m3/step-1` | `OPENGENT_REMOTE=1` 时：electron-builder 使用 `com.opengent.desktop`、产品名 OpenGent、`opengent://`、不带上游更新源；运行时使用独立的用户数据目录、AppUserModelId、Linux 窗口类与桌面项。macOS arm64 未签名包已在本机构建并核对 Info.plist；Linux、Windows 打包与启动验证待完成 |
+| D1 | 进行中 | 镜像 `m3/step-1` | `OPENGENT_REMOTE=1` 时：electron-builder 使用 `com.opengent.desktop`、产品名 OpenGent、`opengent://`、不带上游更新源；运行时使用独立的用户数据目录、AppUserModelId、Linux 窗口类与桌面项。macOS arm64 未签名包已在本机构建并核对 Info.plist；Linux AppImage 验证进行中；Windows 打包验证按 2026-10-14 决定暂缓（与 D2 签名一起进行） |
 
 ## 一、目标与完成标准
 
