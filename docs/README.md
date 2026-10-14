@@ -122,6 +122,7 @@ flowchart LR
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
 | [ops-t3code-sync.md](runtime/ops-t3code-sync.md) | 有效 | T3 Code 私有镜像与上游同步流程 |
+| [ops-desktop-release.md](runtime/ops-desktop-release.md) | 有效 | 桌面端打包与签名：开发测试阶段的自签名材料、macOS / Linux 签名与核对、CI 密钥、正式签名计划 |
 | [ops-local-dev.md](runtime/ops-local-dev.md) | 有效 | 本地开发：工具链、常用命令、go run 调试、集成测试注意事项 |
 | [ops-deploy-compose.md](runtime/ops-deploy-compose.md) | 有效 | 单机 Compose 部署：首次启动、接入同机 Docker 机器、Runtime 镜像、使用实例、端到端检查、排障 |
 | [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、配额、策略触发的停止 |

@@ -1,10 +1,20 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-13（主仓库 HEAD e450fac；T3 基线 5d6e4192bf）
+> 最后核对：2026-10-14（M3 D2 开发签名）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-037 开发测试阶段桌面安装包使用自签名材料，正式证书到位后改为 Developer ID / Authenticode（2026-10-14，有效）
+
+- 背景：PRD §11.9 与 M3 计划 D2 要求签名与公证的安装包，但 Apple Developer ID、Windows Authenticode 证书需要公司主体，尚在申请。M3 其余工作（登录、实例、更新）需要可安装的包；未签名的 macOS 包每次更新的签名身份都不同，钥匙串条目与隐私权限会失效。
+- 决策：
+  1. 正式证书到位前，开发测试包使用自签名材料：`scripts/desktop-dev-signing.sh init` 生成仅限代码签名用途的自签证书（独立钥匙串文件，不修改登录钥匙串）与 GPG 签名密钥（独立 GNUPGHOME）。
+  2. macOS：镜像的 afterPack 钩子在设置 `OPENGENT_MAC_SIGN_IDENTITY`（与 `OPENGENT_MAC_SIGN_KEYCHAIN`）时用该身份签名整个应用，否则 ad-hoc 签名；不做 Hardened Runtime 与公证。Linux：`SHA256SUMS` + 开发 GPG 密钥的分离签名。Windows：打包验证与签名一起暂缓（2026-10-14 决定）。
+  3. 自签材料只用于开发测试，不对外分发，不提交到仓库；CI 中以密钥库保存 `signing.p12` 与密码。
+- 放弃：继续只用 ad-hoc 签名（每次构建签名身份不同，更新后钥匙串与权限失效）；在登录钥匙串中信任自签证书（改变系统信任设置，范围过大）。
+- 影响：Gatekeeper / SmartScreen 仍会拦截这些包（测试者需右键打开或在系统设置中允许）；D2 的完成标准仍以正式证书与公证为准，届时只替换签名身份与 CI 密钥，不改流程。
 
 ## D-036 Admin Web 由 Gateway 镜像提供；平台 CSP 保持 `default-src 'self'`，前端不使用内联脚本与样式（2026-10-13，有效）
 

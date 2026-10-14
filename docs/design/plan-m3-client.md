@@ -22,6 +22,7 @@
 | C3 | 评审中 | 镜像 PR #4 | `@opengent/auth` 的 `PlatformSession`（单飞刷新、到期前刷新、SDK 的 401 刷新也走传输层）；Web 用 `__Host-og_refresh` Cookie（Web Locks 串行跨标签刷新）；桌面端主进程完成系统浏览器登录（P1）、Refresh Token 用 safeStorage 加密保存（无真实钥匙串时只在内存）、串行轮换、登出吊销，渲染进程只拿 Access Token。平台 Web 登录前置（密码、租户 SSO、初始密码提示、租户选择，跳过 T3 首次配对向导）；桌面端在账户菜单中可选登录。本地平台上以 Playwright 验证登录、刷新恢复、登出；桌面端浏览器往返待安装包验证 |
 | C2 / C1 | 评审中 | 镜像 PR #5；主仓库 `m3/step-2` | OpenGent 线路：实例请求附加 `X-OpenGent-Authorization`（被 Gateway 拒绝时刷新一次），WebSocket 在 T3 申请自身票据时同步取 `og_ticket`；只对 `:connect` 返回的 `{实例}.` 来源附加平台令牌。进入实例：按需唤醒 / 启动 → `:connect` → T3 自身配对 → 打开环境；登出移除该账号的实例环境。侧边栏"我的实例"（按项目分组）。本地平台 + 真实 Runtime 镜像验证：进入、刷新重连、休眠唤醒、停止后启动、登出清理。联调发现并修复 Gateway CORS（预检放行 T3 的 traceparent / b3 / 编排协议头；转发响应不再重复 `Access-Control-Allow-Origin`） |
 | C5 | 评审中 | 镜像 PR #6 | "我的实例"每行的操作菜单（按状态：唤醒、休眠、重启、停止、启动、重试、保持唤醒 1/4/8/24 小时或取消、删除（二次确认，可撤销）、撤销删除；升级 / 快照 / 重建 M2 前隐藏）；创建实例（名称、项目、项目可用的规格与机器，配额与冲突显示平台的本地化消息）；详情与设置（状态、规格、预计休眠时间、保持唤醒截止、最近活跃，存活时间在策略允许范围内可调）；平台模式落地页与空列表引导创建。本地平台 + 真实 Runtime 镜像以 Playwright 验证。实例重命名缺平台接口（P3 待补）；状态横幅、密钥与能力面板随 C9 / C18 / C19 |
+| D2 | 进行中（开发签名） | 主仓库 `m3/step-2`；镜像 `m3/d2-dev-signing` | 2026-10-14 决定：正式证书到位前，开发测试包使用自签名材料（D-037）。`scripts/desktop-dev-signing.sh` 生成自签代码签名证书（独立钥匙串）与 GPG 密钥；macOS afterPack 钩子按 `OPENGENT_MAC_SIGN_IDENTITY` 签名（否则 ad-hoc），Linux 生成并签名 `SHA256SUMS`；手册 `docs/runtime/ops-desktop-release.md`。正式 Developer ID / Authenticode 签名与公证待证书 |
 
 ## 一、目标与完成标准
 
@@ -168,7 +169,7 @@ C14（终端）、C15（浏览器标签页）复用上游，只在验收中检�
 ## 六、已确认事项（2026-10-14）
 
 1. 采用第二节的范围边界：移动端在 M5；升级、快照、重建在 M2 完成前隐藏；R9、R10 不做；更新源 M3 先由 Gateway 从本地目录分发，M2 后改为对象存储。
-2. 签名证书尚未到位：先完成未签名安装包的打包与自动更新（D1、D3），D2 在证书到位后进行；M3 的其余部分以未签名包验收，签名项单独补验。
+2. 签名证书尚未到位：开发测试阶段使用自签名材料（2026-10-14 决定，D-037，`docs/runtime/ops-desktop-release.md`）；正式签名与公证在证书到位后进行，M3 的其余部分以自签名包验收，正式签名项单独补验。
 3. 客户端 i18n 由另一条线按 `plan-t3code-i18n.md` 推进；M3 新增界面的文案按该计划的约定（zh-CN / en-US）实现，不负责 T3 原有界面的翻译。
 4. T3 子模块的改动在镜像仓库 `opengent7/t3code` 中按开发线开 PR，合并到镜像 `main` 后在主仓库更新子模块指针。
 5. 默认值（可调整）：客户端只显示平台品牌名称与 Logo，主色沿用 T3 外观设置；桌面端产品名 `OpenGent`、应用 ID `com.opengent.desktop`、深链协议 `opengent://`。
