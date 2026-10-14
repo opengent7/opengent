@@ -718,3 +718,50 @@ func instanceErr(err error) error {
 	}
 	return err
 }
+
+// HibernateTimes 返回运行中实例按生效策略预计的自动休眠时间（实例响应的 hibernate_at，需求文档 §11.4.2）。
+// 只对运行中的实例计算；同一请求内按规格缓存规格查找。
+func (s *InstanceService) HibernateTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]time.Time, error) {
+	out := map[string]time.Time{}
+	running := false
+	for _, inst := range insts {
+		running = running || inst.State == string(domain.StateRunning)
+	}
+	if !running {
+		return out, nil
+	}
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		classIDs := map[string]string{}
+		for _, inst := range insts {
+			if inst.State != string(domain.StateRunning) {
+				continue
+			}
+			classID, ok := classIDs[inst.InstanceClass]
+			if !ok {
+				c, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{TenantID: inst.TenantID, Key: inst.InstanceClass})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				classID, classIDs[inst.InstanceClass] = c.ID, c.ID
+			}
+			policy, err := effectiveLifecycle(ctx, q, inst.TenantID, PolicyRef{
+				ProjectID: inst.ProjectID, InstanceID: inst.ID, TargetID: inst.TargetID.String, ClassID: classID,
+			})
+			if err != nil {
+				return err
+			}
+			if at := HibernateAt(inst, policy); at != nil {
+				out[inst.ID] = *at
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("hibernate times: %w", err)
+	}
+	return out, nil
+}

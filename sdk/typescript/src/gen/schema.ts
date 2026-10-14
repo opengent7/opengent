@@ -4181,6 +4181,11 @@ export interface components {
              * @description 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
              */
             last_active_at?: string;
+            /**
+             * Format: date-time
+             * @description 按生效存活时间预计自动休眠的时间（只对运行中的实例给出；不自动休眠时缺省）。实例内仍在使用时会推迟（spec-lifecycle-policy）
+             */
+            hibernate_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */

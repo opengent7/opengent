@@ -53,6 +53,25 @@ func TestIdleHibernation(t *testing.T) {
 	if err != nil || at.Before(start.Add(9*time.Minute)) || at.After(start.Add(11*time.Minute)) {
 		t.Fatalf("hibernate_at: %v %v", r.body, err)
 	}
+	// 实例响应中的 hibernate_at（M3 P3）与生效策略预览一致；保持唤醒的实例推迟到保持唤醒截止之后。
+	if got := lp.instance(w.memberA, id).str("hibernate_at"); got != r.str("hibernate_at") {
+		t.Fatalf("instance hibernate_at %q, effective %q", got, r.str("hibernate_at"))
+	}
+	list := c.do(http.MethodGet, "/instances?scope=mine", nil, bearer(w.memberA), h).body["items"].([]any)
+	for _, it := range list {
+		m := it.(map[string]any)
+		hat, _ := m["hibernate_at"].(string)
+		switch m["id"] {
+		case id:
+			if hat != r.str("hibernate_at") {
+				t.Fatalf("list hibernate_at %q, effective %q", hat, r.str("hibernate_at"))
+			}
+		case keep:
+			if parsed, err := time.Parse(time.RFC3339Nano, hat); err != nil || parsed.Before(start.Add(2*time.Hour)) {
+				t.Fatalf("keep-awake instance hibernate_at: %q", hat)
+			}
+		}
+	}
 
 	// 未到存活时间：不休眠。
 	sweep(start.Add(5 * time.Minute))
