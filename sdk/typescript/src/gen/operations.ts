@@ -81,6 +81,7 @@ export const operations = {
     stop: { method: "post", path: "/instances/{instance}:stop", operationId: "stopInstance" },
     undelete: { method: "post", path: "/instances/{instance}:undelete", operationId: "undeleteInstance" },
     unpin: { method: "post", path: "/instances/{instance}:unpin", operationId: "unpinInstance" },
+    update: { method: "patch", path: "/instances/{instance}", operationId: "updateInstance" },
     wake: { method: "post", path: "/instances/{instance}:wake", operationId: "wakeInstance" },
   },
   invitations: {

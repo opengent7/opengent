@@ -22,6 +22,7 @@ type InstanceService interface {
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error)
+	Rename(ctx context.Context, instanceID, name string) (sqlc.AgentInstance, error)
 }
 
 // ConnectInstance 签发配对凭据（只有所有者）。
@@ -249,6 +250,18 @@ func (a *API) PinInstance(ctx context.Context, req gen.PinInstanceRequestObject)
 		return nil, err
 	}
 	return gen.PinInstance200JSONResponse(instanceDTO(inst)), nil
+}
+
+// UpdateInstance 重命名实例。
+func (a *API) UpdateInstance(ctx context.Context, req gen.UpdateInstanceRequestObject) (gen.UpdateInstanceResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	inst, err := a.Instances.Rename(ctx, req.Instance, req.Body.Name)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateInstance200JSONResponse(instanceDTO(inst)), nil
 }
 
 // UnpinInstance 取消钉住。

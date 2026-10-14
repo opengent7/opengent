@@ -586,6 +586,56 @@ func (s *InstanceService) SetPinned(ctx context.Context, instanceID string, pinn
 	return out, nil
 }
 
+// Rename 修改实例名称（需求文档 §11.4.2）。所有者与管理员可以修改；名称在同一项目内同一所有者的实例中唯一，
+// 重名返回 CONFLICT；删除中与已清除的实例返回 INVALID_STATE。
+func (s *InstanceService) Rename(ctx context.Context, instanceID, name string) (sqlc.AgentInstance, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return sqlc.AgentInstance{}, err
+	}
+	name, err = domain.NormalizeName(name)
+	if err != nil {
+		return sqlc.AgentInstance{}, invalidArgument("name", err)
+	}
+	var out sqlc.AgentInstance
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: sc.TenantID, ID: instanceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("instance")
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
+			return err
+		}
+		switch domain.InstanceState(inst.State) {
+		case domain.StateDeleting, domain.StateReclaiming, domain.StateArchived, domain.StatePurged:
+			return stateErr(domain.ErrInvalidState, inst.State)
+		}
+		if inst.Name == name {
+			out = inst
+			return nil
+		}
+		out, err = q.RenameInstance(ctx, sqlc.RenameInstanceParams{TenantID: inst.TenantID, ID: inst.ID, Name: name})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "an instance with this name already exists").
+				WithDetails(map[string]any{"field": "name"})
+		}
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "updateInstance", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{"name": name},
+		})
+	})
+	if err != nil {
+		return sqlc.AgentInstance{}, fmt.Errorf("rename instance %s: %w", instanceID, instanceErr(err))
+	}
+	return out, nil
+}
+
 // delete 释放计算资源并进入删除宽限期（需求文档 §5.3.5）；force 时宽限期为零，释放后立即清除。
 // 已在宽限期中的实例被立即删除时直接开始清除。
 func (s *InstanceService) delete(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, force bool,
