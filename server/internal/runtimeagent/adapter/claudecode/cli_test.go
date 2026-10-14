@@ -30,8 +30,8 @@ func TestRealClaudeCLI(t *testing.T) {
 		})}
 	}
 	ctx := context.Background()
-	if err := ApplyCapabilities(ctx, e, capsync.Plan{Plugins: []capsync.Plugin{plugin("0.3.0-og.1", "v1")}}); err != nil || len(rep.Warnings) > 0 {
-		t.Fatalf("install: %v %v", err, rep.Warnings)
+	if err := ApplyCapabilities(ctx, e, capsync.Plan{Plugins: []capsync.Plugin{plugin("0.3.0-og.1", "v1")}}); err != nil || len(rep.Warnings) > 0 || len(rep.Failures) > 0 {
+		t.Fatalf("install: err=%v warnings=%v failures=%v", err, rep.Warnings, rep.Failures)
 	}
 	check := func(want string) {
 		t.Helper()
@@ -53,12 +53,12 @@ func TestRealClaudeCLI(t *testing.T) {
 		t.Logf("%s: %s", want, b)
 	}
 	check("0.3.0-og.1")
-	if err := ApplyCapabilities(ctx, e, capsync.Plan{Plugins: []capsync.Plugin{plugin("0.3.0-og.2", "v2")}}); err != nil || len(rep.Warnings) > 0 {
-		t.Fatalf("update: %v %v", err, rep.Warnings)
+	if err := ApplyCapabilities(ctx, e, capsync.Plan{Plugins: []capsync.Plugin{plugin("0.3.0-og.2", "v2")}}); err != nil || len(rep.Warnings) > 0 || len(rep.Failures) > 0 {
+		t.Fatalf("update: err=%v warnings=%v failures=%v", err, rep.Warnings, rep.Failures)
 	}
 	check("0.3.0-og.2")
-	if err := ApplyCapabilities(ctx, e, capsync.Plan{}); err != nil || len(rep.Warnings) > 0 {
-		t.Fatalf("uninstall: %v %v", err, rep.Warnings)
+	if err := ApplyCapabilities(ctx, e, capsync.Plan{}); err != nil || len(rep.Warnings) > 0 || len(rep.Failures) > 0 {
+		t.Fatalf("uninstall: err=%v warnings=%v failures=%v", err, rep.Warnings, rep.Failures)
 	}
 	check("")
 }

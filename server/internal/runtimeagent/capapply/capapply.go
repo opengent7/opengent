@@ -4,15 +4,21 @@ package capapply
 
 import (
 	"context"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/claudecode"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/codex"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
-// Apply 执行计划，返回警告（冲突、跳过的条目、命令失败），不含密钥。
+// applyTimeout 给前置文件/密钥写入以及 og-init 启动 Runtime、编码响应预留至少一分钟。
+const applyTimeout = 5 * time.Minute
+
+// Apply 执行计划，返回不含密钥的同步报告。
 func Apply(ctx context.Context, home string, plan capsync.Plan, runner capsync.Runner) capsync.Report {
 	rep := capsync.Report{}
+	ctx, cancel := context.WithTimeout(ctx, applyTimeout)
+	defer cancel()
 	if runner == nil {
 		runner = capsync.ExecRunner{Dir: home}
 	}
@@ -21,8 +27,16 @@ func Apply(ctx context.Context, home string, plan capsync.Plan, runner capsync.R
 		agent string
 		fn    func(context.Context, capsync.Env, capsync.Plan) error
 	}{{claudecode.Agent, claudecode.ApplyCapabilities}, {codex.Agent, codex.ApplyCapabilities}} {
+		if err := ctx.Err(); err != nil {
+			rep.Fail("capability apply: %v", err)
+			break
+		}
 		if err := apply.fn(ctx, e, plan); err != nil {
-			rep.Warn("%s: %v", apply.agent, err)
+			rep.Fail("%s: %v", apply.agent, err)
+		}
+		if err := ctx.Err(); err != nil {
+			rep.Fail("capability apply: %v", err)
+			break
 		}
 	}
 	return rep

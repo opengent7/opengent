@@ -45,6 +45,7 @@ func NewCapabilityService(s Store, rec *audit.Recorder, box *secret.Box, git Git
 // capAccess 是调用者对条目的可见与维护范围。
 type capAccess struct {
 	tenantID    string
+	tx          pgx.Tx
 	p           authz.Principal
 	tenantAdmin bool
 	roles       map[string]string
@@ -58,8 +59,8 @@ func (s *CapabilityService) withAccess(ctx context.Context, fn func(q *sqlc.Quer
 	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
 		return err
 	}
-	return s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		a := capAccess{tenantID: sc.TenantID, p: p, tenantAdmin: authz.CanTenant(p, authz.CapabilityManage) == nil, roles: map[string]string{}}
+	return s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		a := capAccess{tenantID: sc.TenantID, tx: tx, p: p, tenantAdmin: authz.CanTenant(p, authz.CapabilityManage) == nil, roles: map[string]string{}}
 		rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: p.UserID})
 		if err != nil {
 			return err
@@ -436,7 +437,7 @@ type AssignmentInput struct {
 // SetAssignment 设置下发方式（租户层或项目层），inherit 取消项目层覆盖。
 func (s *CapabilityService) SetAssignment(ctx context.Context, in AssignmentInput) (AssignmentView, error) {
 	var out AssignmentView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		if err := s.assignmentAccess(ctx, q, a, in.ProjectID); err != nil {
 			return err
 		}
@@ -476,7 +477,6 @@ func (s *CapabilityService) SetAssignment(ctx context.Context, in AssignmentInpu
 	if err != nil {
 		return AssignmentView{}, fmt.Errorf("set capability assignment: %w", err)
 	}
-	s.changed(ctx, "")
 	return out, nil
 }
 
@@ -551,7 +551,7 @@ type InstanceToggle struct {
 // SetInstance 设置实例上的条目开关（实例所有者；只能设置可见的条目）。
 func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, toggles []InstanceToggle) ([]InstanceCapability, error) {
 	var out []InstanceCapability
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err := s.withChange(ctx, instanceID, func(q *sqlc.Queries, a capAccess) error {
 		inst, err := ownerOfInstance(ctx, q, a.tenantID, instanceID, a.p)
 		if err != nil {
 			return err
@@ -589,6 +589,5 @@ func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, 
 	if err != nil {
 		return nil, fmt.Errorf("set instance capabilities: %w", err)
 	}
-	s.changed(ctx, instanceID)
 	return out, nil
 }

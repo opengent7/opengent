@@ -271,12 +271,12 @@ func presetDomains(ctx context.Context, q *sqlc.Queries, tenantID string) ([]Egr
 			v.Enabled = e
 		}
 		if preset.Key == domain.PresetModelProviders {
-			urls, err := q.ListModelProviderBaseURLs(ctx, tenantID)
+			providers, err := q.ListModelProviderEndpoints(ctx, tenantID)
 			if err != nil {
 				return nil, err
 			}
-			for _, u := range urls {
-				if d := domain.ModelProviderDomain(u); d != "" && !slices.Contains(v.Domains, d) {
+			for _, provider := range providers {
+				if d := domain.ModelProviderDomain(provider.Type, provider.BaseUrl); d != "" && !slices.Contains(v.Domains, d) {
 					v.Domains = append(v.Domains, d)
 				}
 			}

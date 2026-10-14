@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-12
+> 最后核对：2026-10-13（基线提交：6775a1e）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -60,6 +60,7 @@
 | `NODE_OPERATION_FAILED` | 节点执行失败（拉取镜像、建卷、启动容器等），`status_message` 带节点给出的说明 |
 | `NODE_TIMEOUT` | 节点未在时限内回报结果 |
 | `RUNTIME_NOT_READY` | 容器已启动，但 Runtime Agent 未接受配置或 T3 未在时限内就绪 |
+| `SESSION_REVOKE_FAILED` | 启动前未能在时限内吊销权限变更遗留的 Runtime 会话；保留待撤销标记，重试成功后才允许启动 T3 |
 | `NODE_REMOVED` | 实例所在节点已被移除 |
 
 ## 维护规则

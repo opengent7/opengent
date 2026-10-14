@@ -11,6 +11,27 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearInstanceSessionRevokePending = `-- name: ClearInstanceSessionRevokePending :execrows
+UPDATE agent_instances
+SET session_revoke_version = 0, updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+  AND session_revoke_version = $3
+`
+
+type ClearInstanceSessionRevokePendingParams struct {
+	TenantID             string
+	ID                   string
+	SessionRevokeVersion int64
+}
+
+func (q *Queries) ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearInstanceSessionRevokePending, arg.TenantID, arg.ID, arg.SessionRevokeVersion)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countProjectInstances = `-- name: CountProjectInstances :one
 SELECT count(*) FROM agent_instances WHERE tenant_id = $1 AND project_id = $2 AND state <> 'purged'
 `
@@ -32,7 +53,7 @@ const createInstance = `-- name: CreateInstance :one
 INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class,
                              cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
 VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version
 `
 
 type CreateInstanceParams struct {
@@ -97,6 +118,7 @@ func (q *Queries) CreateInstance(ctx context.Context, arg CreateInstanceParams) 
 		&i.UpdatedAt,
 		&i.SandboxLevel,
 		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
 	)
 	return i, err
 }
@@ -105,7 +127,7 @@ const createOperation = `-- name: CreateOperation :one
 INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type, requested_by, idempotency_key,
                         started_at, finished_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds
 `
 
 type CreateOperationParams struct {
@@ -160,6 +182,7 @@ func (q *Queries) CreateOperation(ctx context.Context, arg CreateOperationParams
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.StopGraceSeconds,
 	)
 	return i, err
 }
@@ -169,7 +192,7 @@ UPDATE operations
 SET status = $1, error_code = $2, error_message = $3,
     started_at = coalesce(started_at, now()), finished_at = now(), updated_at = now()
 WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds
 `
 
 type FinishOperationParams struct {
@@ -210,12 +233,13 @@ func (q *Queries) FinishOperation(ctx context.Context, arg FinishOperationParams
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.StopGraceSeconds,
 	)
 	return i, err
 }
 
 const getActiveOperation = `-- name: GetActiveOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running')
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running')
 `
 
 type GetActiveOperationParams struct {
@@ -247,12 +271,13 @@ func (q *Queries) GetActiveOperation(ctx context.Context, arg GetActiveOperation
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.StopGraceSeconds,
 	)
 	return i, err
 }
 
 const getInstance = `-- name: GetInstance :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged'
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged'
 `
 
 type GetInstanceParams struct {
@@ -292,12 +317,13 @@ func (q *Queries) GetInstance(ctx context.Context, arg GetInstanceParams) (Agent
 		&i.UpdatedAt,
 		&i.SandboxLevel,
 		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
 	)
 	return i, err
 }
 
 const getInstanceAnyState = `-- name: GetInstanceAnyState :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version FROM agent_instances WHERE tenant_id = $1 AND id = $2
 `
 
 type GetInstanceAnyStateParams struct {
@@ -338,6 +364,7 @@ func (q *Queries) GetInstanceAnyState(ctx context.Context, arg GetInstanceAnySta
 		&i.UpdatedAt,
 		&i.SandboxLevel,
 		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
 	)
 	return i, err
 }
@@ -345,10 +372,12 @@ func (q *Queries) GetInstanceAnyState(ctx context.Context, arg GetInstanceAnySta
 const getInstanceRoute = `-- name: GetInstanceRoute :one
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.state, i.node_id,
        t.status AS tenant_status,
+       p.status AS project_status,
        coalesce(m.status, '')::text AS membership_status,
        (pm.user_id IS NOT NULL)::boolean AS owner_in_project
 FROM agent_instances i
 JOIN tenants t ON t.id = i.tenant_id
+JOIN projects p ON p.tenant_id = i.tenant_id AND p.id = i.project_id
 LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
 LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
 WHERE i.id = $1 AND i.state <> 'purged'
@@ -362,12 +391,13 @@ type GetInstanceRouteRow struct {
 	State            string
 	NodeID           pgtype.Text
 	TenantStatus     string
+	ProjectStatus    string
 	MembershipStatus string
 	OwnerInProject   bool
 }
 
 // Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
-// 是否仍是项目成员、租户状态。
+// 是否仍是项目成员、租户与项目状态。
 func (q *Queries) GetInstanceRoute(ctx context.Context, id string) (GetInstanceRouteRow, error) {
 	row := q.db.QueryRow(ctx, getInstanceRoute, id)
 	var i GetInstanceRouteRow
@@ -379,6 +409,7 @@ func (q *Queries) GetInstanceRoute(ctx context.Context, id string) (GetInstanceR
 		&i.State,
 		&i.NodeID,
 		&i.TenantStatus,
+		&i.ProjectStatus,
 		&i.MembershipStatus,
 		&i.OwnerInProject,
 	)
@@ -386,7 +417,7 @@ func (q *Queries) GetInstanceRoute(ctx context.Context, id string) (GetInstanceR
 }
 
 const getLatestOperation = `-- name: GetLatestOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1
 `
 
 type GetLatestOperationParams struct {
@@ -419,12 +450,13 @@ func (q *Queries) GetLatestOperation(ctx context.Context, arg GetLatestOperation
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.StopGraceSeconds,
 	)
 	return i, err
 }
 
 const getOperation = `-- name: GetOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at FROM operations WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds FROM operations WHERE tenant_id = $1 AND id = $2
 `
 
 type GetOperationParams struct {
@@ -456,12 +488,13 @@ func (q *Queries) GetOperation(ctx context.Context, arg GetOperationParams) (Ope
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.StopGraceSeconds,
 	)
 	return i, err
 }
 
 const getOperationByIdempotencyKey = `-- name: GetOperationByIdempotencyKey :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at FROM operations
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds FROM operations
 WHERE tenant_id = $1 AND requested_by = $2 AND idempotency_key = $3
   AND created_at > $4
 ORDER BY created_at DESC
@@ -505,8 +538,30 @@ func (q *Queries) GetOperationByIdempotencyKey(ctx context.Context, arg GetOpera
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.StopGraceSeconds,
 	)
 	return i, err
+}
+
+const instanceHasPlacementHistory = `-- name: InstanceHasPlacementHistory :one
+SELECT EXISTS (
+    SELECT 1 FROM operations
+    WHERE tenant_id = $1 AND instance_id = $2 AND type IN ('create', 'retry')
+      AND phase NOT IN ('', 'schedule')
+) AS placed
+`
+
+type InstanceHasPlacementHistoryParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+// 已完成调度的创建/重试会离开 schedule 阶段；用于节点记录缺失时阻止本地卷被误迁移。
+func (q *Queries) InstanceHasPlacementHistory(ctx context.Context, arg InstanceHasPlacementHistoryParams) (bool, error) {
+	row := q.db.QueryRow(ctx, instanceHasPlacementHistory, arg.TenantID, arg.InstanceID)
+	var placed bool
+	err := row.Scan(&placed)
+	return placed, err
 }
 
 const instanceUsage = `-- name: InstanceUsage :one
@@ -588,22 +643,31 @@ func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (I
 }
 
 const listIdleCandidates = `-- name: ListIdleCandidates :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version FROM agent_instances
 WHERE state = 'running'
   AND GREATEST(coalesce(last_active_at, '-infinity'), state_changed_at, coalesce(keep_awake_until, '-infinity')) < $1
-ORDER BY state_changed_at
-LIMIT $2
+AND ($2::timestamptz IS NULL
+       OR (state_changed_at, id) > ($2, $3::text))
+ORDER BY state_changed_at, id
+LIMIT $4
 `
 
 type ListIdleCandidatesParams struct {
-	Cutoff  pgtype.Timestamptz
-	MaxRows int32
+	Cutoff              pgtype.Timestamptz
+	AfterStateChangedAt pgtype.Timestamptz
+	AfterID             string
+	MaxRows             int32
 }
 
 // 空闲休眠的候选（平台作用域的系统任务，跨租户）：运行中、且最近活跃时间（访问、转为运行、保持唤醒截止中最晚者）
 // 早于 cutoff 的实例。是否真正空闲由调用方按生效策略与实例内活跃度判定。
 func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error) {
-	rows, err := q.db.Query(ctx, listIdleCandidates, arg.Cutoff, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listIdleCandidates,
+		arg.Cutoff,
+		arg.AfterStateChangedAt,
+		arg.AfterID,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -640,6 +704,7 @@ func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidates
 			&i.UpdatedAt,
 			&i.SandboxLevel,
 			&i.KeepAwakeUntil,
+			&i.SessionRevokeVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -652,7 +717,7 @@ func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidates
 }
 
 const listInstancesPage = `-- name: ListInstancesPage :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until FROM agent_instances i
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version FROM agent_instances i
 WHERE i.tenant_id = $1
   AND i.state <> 'purged'
   AND ($2::text IS NULL OR i.project_id = $2)
@@ -735,6 +800,7 @@ func (q *Queries) ListInstancesPage(ctx context.Context, arg ListInstancesPagePa
 			&i.UpdatedAt,
 			&i.SandboxLevel,
 			&i.KeepAwakeUntil,
+			&i.SessionRevokeVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -747,7 +813,7 @@ func (q *Queries) ListInstancesPage(ctx context.Context, arg ListInstancesPagePa
 }
 
 const listInstancesToStop = `-- name: ListInstancesToStop :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version FROM agent_instances
 WHERE tenant_id = $1
   AND ($2::text IS NULL OR project_id = $2)
   AND ($3::text IS NULL OR owner_id = $3)
@@ -802,6 +868,7 @@ func (q *Queries) ListInstancesToStop(ctx context.Context, arg ListInstancesToSt
 			&i.UpdatedAt,
 			&i.SandboxLevel,
 			&i.KeepAwakeUntil,
+			&i.SessionRevokeVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -904,7 +971,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 }
 
 const lockInstance = `-- name: LockInstance :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE
 `
 
 type LockInstanceParams struct {
@@ -944,12 +1011,13 @@ func (q *Queries) LockInstance(ctx context.Context, arg LockInstanceParams) (Age
 		&i.UpdatedAt,
 		&i.SandboxLevel,
 		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
 	)
 	return i, err
 }
 
 const lockOperation = `-- name: LockOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at FROM operations WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds FROM operations WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockOperationParams struct {
@@ -981,6 +1049,7 @@ func (q *Queries) LockOperation(ctx context.Context, arg LockOperationParams) (O
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.StopGraceSeconds,
 	)
 	return i, err
 }
@@ -994,6 +1063,43 @@ SELECT pg_advisory_xact_lock(hashtextextended('opengent.instances:' || $1::text,
 // 同一租户内创建 / 启动实例时串行化配额检查（事务级 advisory lock，事务结束自动释放）。
 func (q *Queries) LockTenantInstances(ctx context.Context, tenantID string) error {
 	_, err := q.db.Exec(ctx, lockTenantInstances, tenantID)
+	return err
+}
+
+const markInstanceSessionRevokePending = `-- name: MarkInstanceSessionRevokePending :exec
+UPDATE agent_instances
+SET session_revoke_version = session_revoke_version + 1, updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND state <> 'purged'
+`
+
+type MarkInstanceSessionRevokePendingParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) MarkInstanceSessionRevokePending(ctx context.Context, arg MarkInstanceSessionRevokePendingParams) error {
+	_, err := q.db.Exec(ctx, markInstanceSessionRevokePending, arg.TenantID, arg.ID)
+	return err
+}
+
+const markInstanceSessionsForRevocation = `-- name: MarkInstanceSessionsForRevocation :exec
+UPDATE agent_instances
+SET session_revoke_version = session_revoke_version + 1, updated_at = now()
+WHERE tenant_id = $1
+  AND ($2::text IS NULL OR project_id = $2)
+  AND ($3::text IS NULL OR owner_id = $3)
+  AND state <> 'purged'
+`
+
+type MarkInstanceSessionsForRevocationParams struct {
+	TenantID  string
+	ProjectID pgtype.Text
+	OwnerID   pgtype.Text
+}
+
+// 授权变化要覆盖当前未占用计算资源但仍保留工作卷的实例；下次启动前必须清理旧 T3 会话。
+func (q *Queries) MarkInstanceSessionsForRevocation(ctx context.Context, arg MarkInstanceSessionsForRevocationParams) error {
+	_, err := q.db.Exec(ctx, markInstanceSessionsForRevocation, arg.TenantID, arg.ProjectID, arg.OwnerID)
 	return err
 }
 
@@ -1012,6 +1118,26 @@ type MarkUnreportedInstancesMissingParams struct {
 func (q *Queries) MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error {
 	_, err := q.db.Exec(ctx, markUnreportedInstancesMissing, arg.NodeID, arg.ReportedIds)
 	return err
+}
+
+const pinOperationStopGrace = `-- name: PinOperationStopGrace :one
+UPDATE operations SET stop_grace_seconds = coalesce(stop_grace_seconds, $1::integer)
+WHERE tenant_id = $2 AND id = $3
+RETURNING stop_grace_seconds
+`
+
+type PinOperationStopGraceParams struct {
+	GraceSeconds int32
+	TenantID     string
+	ID           string
+}
+
+// 首次发送停止指令时固定宽限时间，重试与等待共用同一值。
+func (q *Queries) PinOperationStopGrace(ctx context.Context, arg PinOperationStopGraceParams) (pgtype.Int4, error) {
+	row := q.db.QueryRow(ctx, pinOperationStopGrace, arg.GraceSeconds, arg.TenantID, arg.ID)
+	var stop_grace_seconds pgtype.Int4
+	err := row.Scan(&stop_grace_seconds)
+	return stop_grace_seconds, err
 }
 
 const recordInstanceActualState = `-- name: RecordInstanceActualState :execrows
@@ -1140,7 +1266,7 @@ func (q *Queries) SetInstanceDesiredState(ctx context.Context, arg SetInstanceDe
 const setInstanceKeepAwake = `-- name: SetInstanceKeepAwake :one
 UPDATE agent_instances SET keep_awake_until = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version
 `
 
 type SetInstanceKeepAwakeParams struct {
@@ -1181,6 +1307,7 @@ func (q *Queries) SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepA
 		&i.UpdatedAt,
 		&i.SandboxLevel,
 		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
 	)
 	return i, err
 }
@@ -1188,7 +1315,7 @@ func (q *Queries) SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepA
 const setInstancePinned = `-- name: SetInstancePinned :one
 UPDATE agent_instances SET pinned = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version
 `
 
 type SetInstancePinnedParams struct {
@@ -1229,6 +1356,7 @@ func (q *Queries) SetInstancePinned(ctx context.Context, arg SetInstancePinnedPa
 		&i.UpdatedAt,
 		&i.SandboxLevel,
 		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
 	)
 	return i, err
 }
@@ -1265,7 +1393,7 @@ SET phase = $1, status = 'running', attempts = $2,
     node_result = '', node_error = '',
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = $3 AND id = $4
-RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds
 `
 
 type SetOperationPhaseParams struct {
@@ -1305,6 +1433,7 @@ func (q *Queries) SetOperationPhase(ctx context.Context, arg SetOperationPhasePa
 		&i.StartedAt,
 		&i.FinishedAt,
 		&i.UpdatedAt,
+		&i.StopGraceSeconds,
 	)
 	return i, err
 }
@@ -1335,7 +1464,7 @@ SET state = $1,
     state_changed_at = now(),
     updated_at = now()
 WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version
 `
 
 type UpdateInstanceStateParams struct {
@@ -1384,6 +1513,7 @@ func (q *Queries) UpdateInstanceState(ctx context.Context, arg UpdateInstanceSta
 		&i.UpdatedAt,
 		&i.SandboxLevel,
 		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
 	)
 	return i, err
 }

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -449,6 +451,28 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 		t.Fatal("a removed node must not reconnect")
 	}
 	stopLive()
+
+	// 节点承载未清除实例时不能移除，避免清空 node_id 后把本地卷误迁移到其他机器。
+	dbCtx := context.Background()
+	if err := db.WithScopeTx(dbCtx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(dbCtx, `
+		INSERT INTO agent_instances
+		    (id, tenant_id, project_id, owner_id, name, state, target_id, node_id, instance_class,
+		     cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
+		SELECT 'ins_node_delete_guard', $1, $2, $3, 'node-delete-guard', 'stopped', $4, $5,
+		       'standard-2c4g', 2000, 4294967296, 21474836480, id, image_ref, 'standard'
+		FROM runtime_versions WHERE is_default LIMIT 1`, w.tenantA, w.p1, mustUserID(t, c, w.memberA), target, nodeID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, c.do(http.MethodDelete, "/targets/"+target+"/nodes/"+nodeID, nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
+	if err := db.WithScopeTx(dbCtx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(dbCtx, `UPDATE agent_instances SET state = 'purged' WHERE id = 'ins_node_delete_guard'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// 心跳中断超过宽限期：not_ready。
 	stopNode()

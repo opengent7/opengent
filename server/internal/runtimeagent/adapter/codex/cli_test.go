@@ -42,8 +42,8 @@ func TestRealCodexCLI(t *testing.T) {
 		}
 		return string(out)
 	}
-	if err := ApplyCapabilities(ctx, e, plan); err != nil || len(rep.Warnings) > 0 {
-		t.Fatalf("install: %v %v", err, rep.Warnings)
+	if err := ApplyCapabilities(ctx, e, plan); err != nil || len(rep.Warnings) > 0 || len(rep.Failures) > 0 {
+		t.Fatalf("install: err=%v warnings=%v failures=%v", err, rep.Warnings, rep.Failures)
 	}
 	if l := list(); !strings.Contains(l, "cf@opengent") || !strings.Contains(l, "0.1.2-og.1") {
 		t.Fatalf("plugin list:\n%s", l)
@@ -53,14 +53,14 @@ func TestRealCodexCLI(t *testing.T) {
 		t.Fatalf("codex must read the merged config: %v\n%s", err, out)
 	}
 	plan.Plugins = []capsync.Plugin{plugin("0.1.2-og.2")}
-	if err := ApplyCapabilities(ctx, e, plan); err != nil || len(rep.Warnings) > 0 {
-		t.Fatalf("update: %v %v", err, rep.Warnings)
+	if err := ApplyCapabilities(ctx, e, plan); err != nil || len(rep.Warnings) > 0 || len(rep.Failures) > 0 {
+		t.Fatalf("update: err=%v warnings=%v failures=%v", err, rep.Warnings, rep.Failures)
 	}
 	if l := list(); !strings.Contains(l, "0.1.2-og.2") {
 		t.Fatalf("plugin list after update:\n%s", l)
 	}
-	if err := ApplyCapabilities(ctx, e, capsync.Plan{}); err != nil || len(rep.Warnings) > 0 {
-		t.Fatalf("remove: %v %v", err, rep.Warnings)
+	if err := ApplyCapabilities(ctx, e, capsync.Plan{}); err != nil || len(rep.Warnings) > 0 || len(rep.Failures) > 0 {
+		t.Fatalf("remove: err=%v warnings=%v failures=%v", err, rep.Warnings, rep.Failures)
 	}
 	if l := list(); strings.Contains(l, "cf@opengent  installed") {
 		t.Fatalf("plugin still installed:\n%s", l)

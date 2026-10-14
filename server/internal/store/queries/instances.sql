@@ -35,6 +35,14 @@ RETURNING *;
 -- name: GetInstance :one
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged';
 
+-- name: InstanceHasPlacementHistory :one
+-- 已完成调度的创建/重试会离开 schedule 阶段；用于节点记录缺失时阻止本地卷被误迁移。
+SELECT EXISTS (
+    SELECT 1 FROM operations
+    WHERE tenant_id = $1 AND instance_id = $2 AND type IN ('create', 'retry')
+      AND phase NOT IN ('', 'schedule')
+) AS placed;
+
 -- name: LockInstance :one
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE;
 
@@ -82,6 +90,26 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 -- name: SetInstanceDesiredState :exec
 UPDATE agent_instances SET desired_state = sqlc.arg('desired_state'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: MarkInstanceSessionRevokePending :exec
+UPDATE agent_instances
+SET session_revoke_version = session_revoke_version + 1, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state <> 'purged';
+
+-- name: MarkInstanceSessionsForRevocation :exec
+-- 授权变化要覆盖当前未占用计算资源但仍保留工作卷的实例；下次启动前必须清理旧 T3 会话。
+UPDATE agent_instances
+SET session_revoke_version = session_revoke_version + 1, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('owner_id')::text IS NULL OR owner_id = sqlc.narg('owner_id'))
+  AND state <> 'purged';
+
+-- name: ClearInstanceSessionRevokePending :execrows
+UPDATE agent_instances
+SET session_revoke_version = 0, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+  AND session_revoke_version = sqlc.arg('session_revoke_version');
 
 -- name: ListInstancesToStop :many
 -- 停用租户、归档项目、移出成员、停用账号时需要停止的实例（需求文档 §5.3.5、§6.8.2）：仍可能占用计算资源的实例。
@@ -175,13 +203,15 @@ SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2;
 
 -- name: GetInstanceRoute :one
 -- Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
--- 是否仍是项目成员、租户状态。
+-- 是否仍是项目成员、租户与项目状态。
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.state, i.node_id,
        t.status AS tenant_status,
+       p.status AS project_status,
        coalesce(m.status, '')::text AS membership_status,
        (pm.user_id IS NOT NULL)::boolean AS owner_in_project
 FROM agent_instances i
 JOIN tenants t ON t.id = i.tenant_id
+JOIN projects p ON p.tenant_id = i.tenant_id AND p.id = i.project_id
 LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
 LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
 WHERE i.id = $1 AND i.state <> 'purged';
@@ -208,7 +238,9 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 SELECT * FROM agent_instances
 WHERE state = 'running'
   AND GREATEST(coalesce(last_active_at, '-infinity'), state_changed_at, coalesce(keep_awake_until, '-infinity')) < sqlc.arg('cutoff')
-ORDER BY state_changed_at
+AND (sqlc.narg('after_state_changed_at')::timestamptz IS NULL
+       OR (state_changed_at, id) > (sqlc.narg('after_state_changed_at'), sqlc.arg('after_id')::text))
+ORDER BY state_changed_at, id
 LIMIT sqlc.arg('max_rows');
 
 -- name: ResetIdleClock :exec
@@ -224,3 +256,9 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running'
 -- name: GetLatestOperation :one
 -- 实例最近一次的操作（判断失败是否来自唤醒）。
 SELECT * FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1;
+
+-- name: PinOperationStopGrace :one
+-- 首次发送停止指令时固定宽限时间，重试与等待共用同一值。
+UPDATE operations SET stop_grace_seconds = coalesce(stop_grace_seconds, sqlc.arg('grace_seconds')::integer)
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING stop_grace_seconds;

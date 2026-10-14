@@ -176,8 +176,18 @@ func EgressPresetKnown(key string) bool {
 	return slices.ContainsFunc(EgressPresets, func(p EgressPreset) bool { return p.Key == key })
 }
 
-// ModelProviderDomain 从模型供应商的 Base URL 取得域名（无效时返回空字符串）。
-func ModelProviderDomain(baseURL string) string {
+// ModelProviderDomain 返回模型供应商实际访问的域名（无效时返回空字符串）。
+func ModelProviderDomain(providerType, baseURL string) string {
+	if baseURL == "" {
+		switch providerType {
+		case ModelProviderAnthropic:
+			return "api.anthropic.com"
+		case ModelProviderOpenAI:
+			return "api.openai.com"
+		default:
+			return ""
+		}
+	}
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Hostname() == "" {
 		return ""

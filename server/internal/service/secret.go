@@ -385,6 +385,15 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 		if spec, err = spec.Normalize(); err != nil {
 			return secretFieldErr(err)
 		}
+		if spec.EnvName != cur.EnvName || spec.FileName != cur.FileName {
+			bound, err := q.SecretHasBindings(ctx, sqlc.SecretHasBindingsParams{TenantID: a.tenantID, SecretID: id})
+			if err != nil {
+				return err
+			}
+			if bound {
+				return errs.New(errs.CodeConflict, "cannot change injection names while the secret is bound to an instance")
+			}
+		}
 		arg := sqlc.UpdateSecretParams{
 			TenantID: a.tenantID, ID: id, Name: text(spec.Name), EnvName: text(spec.EnvName), FileName: text(spec.FileName),
 		}
@@ -399,6 +408,15 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 			allowed, err := checkAllowedProjects(ctx, q, a.tenantID, *in.AllowedProjectIDs)
 			if err != nil {
 				return err
+			}
+			if len(allowed) > 0 {
+				used, err := q.SecretUsedByAgentPlugin(ctx, sqlc.SecretUsedByAgentPluginParams{TenantID: a.tenantID, SecretID: id})
+				if err != nil {
+					return err
+				}
+				if used {
+					return errs.New(errs.CodeConflict, "agent plugin secrets must be available to all tenant projects")
+				}
 			}
 			arg.AllowedProjectIds, changed["allowed_project_ids"] = allowed, allowed
 		}
@@ -415,6 +433,11 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 		}
 		if err != nil {
 			return err
+		}
+		if in.Value != nil {
+			if err := syncLegacyProviderKeys(ctx, q, s.box, a.tenantID, id, []byte(*in.Value)); err != nil {
+				return err
+			}
 		}
 		out = SecretView(r)
 		return s.audit.Record(ctx, q, audit.Entry{Action: "updateSecret", ResourceType: "secret", ResourceID: id, Params: changed})
@@ -570,7 +593,7 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 	}
 	envs, files := map[string]bool{}, map[string]bool{}
 	for _, id := range ids {
-		r, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: inst.TenantID, ID: id})
+		r, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: inst.TenantID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return invalidArgument("secret_ids", fmt.Errorf("secret %s is not available to this instance", id))
 		}

@@ -1,7 +1,9 @@
 package claudecode
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -125,13 +127,13 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 		return nil
 	}
 	if !e.Runner.Has("claude") {
-		e.Report.Warn("claude is not installed; %d plugin(s) were not installed", len(want))
+		e.Report.Fail("claude is not installed; managed plugin state was not applied")
 		return nil
 	}
 	run := func(args ...string) bool {
 		out, err := e.Runner.Run(ctx, "claude", args...)
 		if err != nil {
-			e.Report.Warn("claude %s: %v: %s", strings.Join(args, " "), err, truncate(string(out), 300))
+			e.Report.Fail("claude %s: %v: %s", strings.Join(args, " "), err, truncate(string(out), 300))
 			return false
 		}
 		return true
@@ -152,9 +154,7 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 		case prevTag != want[name]:
 			ok = run("plugin", "update", id, "--scope", "user")
 		}
-		if ok {
-			// 成员可能在实例内停用过，平台的开关以平台为准；已启用时命令返回错误，忽略。
-			_, _ = e.Runner.Run(ctx, "claude", "plugin", "enable", id, "--scope", "user")
+		if ok && enablePlugin(ctx, e, id) {
 			next.Installed[name] = want[name]
 		} else if prevTag, had := prev.Installed[name]; had {
 			next.Installed[name] = prevTag
@@ -169,6 +169,24 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 		}
 	}
 	return capsync.SavePluginState(e, pluginState, next)
+}
+
+func enablePlugin(ctx context.Context, e capsync.Env, id string) bool {
+	args := []string{"plugin", "enable", id, "--scope", "user", "--json"}
+	out, err := e.Runner.Run(ctx, "claude", args...)
+	if err == nil {
+		return true
+	}
+	line, _, _ := bytes.Cut(out, []byte{'\n'})
+	var result struct {
+		FailureCode        string `json:"failureCode"`
+		AlreadyInGoalState bool   `json:"alreadyInGoalState"`
+	}
+	if json.Unmarshal(line, &result) == nil && result.FailureCode == "already_in_goal_state" && result.AlreadyInGoalState {
+		return true
+	}
+	e.Report.Fail("claude %s: %v: %s", strings.Join(args, " "), err, truncate(string(out), 300))
+	return false
 }
 
 func truncate(s string, n int) string {

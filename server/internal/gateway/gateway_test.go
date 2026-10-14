@@ -277,3 +277,7 @@ func (cancelAuthorizer) AuthorizeTicket(ctx context.Context, _, _ string) (Route
 func (cancelAuthorizer) AuthorizeSession(ctx context.Context, _, _, _ string) (Route, error) {
 	return Route{}, ctx.Err()
 }
+
+func (cancelAuthorizer) ReauthorizeSession(ctx context.Context, _, _, _ string) (Route, error) {
+	return Route{}, ctx.Err()
+}

@@ -1,10 +1,83 @@
 package gateway
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
+
+type reauthOnlyAuthorizer struct {
+	authorizeCalls atomic.Int32
+	reauthorized   chan struct{}
+}
+
+func (*reauthOnlyAuthorizer) AuthorizeToken(context.Context, string, string) (Route, error) {
+	return Route{}, nil
+}
+
+func (*reauthOnlyAuthorizer) AuthorizeTicket(context.Context, string, string) (Route, error) {
+	return Route{}, nil
+}
+
+func (a *reauthOnlyAuthorizer) AuthorizeSession(context.Context, string, string, string) (Route, error) {
+	a.authorizeCalls.Add(1)
+	return Route{}, nil
+}
+
+func (a *reauthOnlyAuthorizer) ReauthorizeSession(context.Context, string, string, string) (Route, error) {
+	select {
+	case a.reauthorized <- struct{}{}:
+	default:
+	}
+	return Route{}, nil
+}
+
+func TestWebSocketRevalidationHasNoInitialAccessSideEffects(t *testing.T) {
+	authorizer := &reauthOnlyAuthorizer{reauthorized: make(chan struct{}, 1)}
+	p := &instanceProxy{o: InstanceOptions{
+		Authorizer: authorizer, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		WebSocketReauthorizeInterval: time.Millisecond,
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.monitorWebSocket(ctx, cancel, Route{InstanceID: "ins_test", UserID: "usr_test", SessionID: "ses_test"})
+	select {
+	case <-authorizer.reauthorized:
+	case <-time.After(time.Second):
+		t.Fatal("websocket was not revalidated")
+	}
+	if calls := authorizer.authorizeCalls.Load(); calls != 0 {
+		t.Fatalf("revalidation used initial authorization and may enqueue a wake, calls=%d", calls)
+	}
+}
+
+func TestRuntimeSessionRevocationOnlyForAuthorizationLoss(t *testing.T) {
+	for _, tt := range []struct {
+		code errs.Code
+		want bool
+	}{
+		{errs.CodeUnauthenticated, true},
+		{errs.CodePermissionDenied, true},
+		{errs.CodeNotFound, true},
+		{errs.CodeAccountDisabled, true},
+		{errs.CodePasswordChangeRequired, true},
+		{errs.CodeTenantSuspended, true},
+		{errs.CodeInternal, false},
+		{errs.CodeUnavailable, false},
+		{errs.CodeInstanceStopped, false},
+	} {
+		if got := revokesRuntimeSessions(tt.code); got != tt.want {
+			t.Errorf("code %s: got %v, want %v", tt.code, got, tt.want)
+		}
+	}
+}
 
 func TestInstanceProxyModifyResponseSanitizesRuntimeHeaders(t *testing.T) {
 	tests := []struct {

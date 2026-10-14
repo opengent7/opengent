@@ -7,11 +7,14 @@ package test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // upload 以 application/zip 上传包。
@@ -192,6 +195,26 @@ func TestCapabilities(t *testing.T) {
 	if r.body["current_version"] != float64(1) {
 		t.Fatalf("approved plugin: %v", r.body)
 	}
+	// 已发布版本的必需密钥不能通过修改引用绕过审批；失败不能改变原有引用。
+	for _, refs := range [][]map[string]any{
+		{},
+		{{"env_name": "WRONG_TOKEN", "secret_id": scanner}},
+	} {
+		r := c.do(http.MethodPatch, "/agent-plugins/"+plugin, map[string]any{"secret_refs": refs}, bearer(w.adminA), h)
+		expect(t, r, http.StatusConflict, "INVALID_STATE")
+		missing := r.body["error"].(map[string]any)["details"].(map[string]any)["missing_env"].([]any)
+		if len(missing) != 1 || missing[0] != "SCANNER_TOKEN" {
+			t.Fatalf("missing plugin env: %v", r.body)
+		}
+	}
+	r = c.do(http.MethodGet, "/agent-plugins/"+plugin, nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	refs := r.body["secret_refs"].([]any)
+	if len(refs) != 1 || refs[0].(map[string]any)["secret_id"] != scanner || refs[0].(map[string]any)["env_name"] != "SCANNER_TOKEN" {
+		t.Fatalf("rejected update changed plugin refs: %v", refs)
+	}
+	expect(t, c.do(http.MethodPatch, "/agent-plugins/"+plugin, map[string]any{"secret_refs": []map[string]any{{"env_name": "SCANNER_TOKEN", "secret_id": scanner}}},
+		bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/agent-plugins/"+plugin, nil, bearer(w.memberA), h), http.StatusOK, "")
 	expect(t, post(w.memberA, "/agent-plugins/"+plugin+"/versions/"+version+":approve", nil), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/agent-plugins/"+plugin+"/versions", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
@@ -334,6 +357,32 @@ func TestCapabilityDelivery(t *testing.T) {
 	if len(got.Plugins) != 1 || got.Plugins[0].Tag != "0.3.0-og.1" || got.Plugins[0].Env["SCANNER_TOKEN"] != "scan-secret" || len(got.Plugins[0].Zip) == 0 {
 		t.Fatalf("plugin push: %+v", got.Plugins)
 	}
+
+	// 模拟旧服务留下的无效已发布配置；下次同步移除插件并审计，不下发缺密钥的包。
+	ctx := context.Background()
+	if err := db.WithTenant(ctx, w.tenantA, "", func(q *sqlc.Queries) error {
+		_, err := q.UpdateAgentPlugin(ctx, sqlc.UpdateAgentPluginParams{TenantID: w.tenantA, ID: plugin, SecretRefs: []byte("[]"), SecretIds: []string{}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pushes = f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/agent-plugins/"+plugin, map[string]any{"description": "trigger reconciliation"}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "invalid plugin removed", func() bool {
+		return f.rt.pushes.Load() > pushes && len(f.rt.lastCapabilities().Plugins) == 0
+	})
+	r = c.do(http.MethodGet, "/audit-logs?action=useCapabilitySecrets&resource_id="+inst, nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	params := r.body["items"].([]any)[0].(map[string]any)["params"].(map[string]any)
+	if skipped, ok := params["skipped_plugin_ids"].([]any); !ok || len(skipped) != 1 || skipped[0] != plugin {
+		t.Fatalf("missing skipped plugin audit: %v", params)
+	}
+	pushes = f.rt.pushes.Load()
+	expect(t, c.do(http.MethodPatch, "/agent-plugins/"+plugin, map[string]any{"secret_refs": []map[string]any{{"env_name": "SCANNER_TOKEN", "secret_id": scanner}}}, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "repaired plugin delivered", func() bool {
+		ps := f.rt.lastCapabilities().Plugins
+		return f.rt.pushes.Load() > pushes && len(ps) == 1 && ps[0].Env["SCANNER_TOKEN"] == "scan-secret"
+	})
 
 	// 拉黑 Skill：推送后不再包含。
 	pushes = f.rt.pushes.Load()

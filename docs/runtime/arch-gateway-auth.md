@@ -1,8 +1,8 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-12（M1b L4）
-> 关联代码：server/internal/gateway/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql
+> 最后核对：2026-10-13（基线提交：6775a1e，含本次会话撤销修复）
+> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023。错误码见 `spec-api-errors.md`。
 
@@ -61,5 +61,6 @@ Gateway 按 `Host` 分流：
 - 转发前移除 `X-OpenGent-Authorization`、查询参数 `og_ticket` 与 Cookie `og_gw`（保留其他 Cookie）。
 - 响应：删除 Runtime 返回的 `Access-Control-*`，只对 `http.allowed_origins` 中的来源按白名单重新生成 CORS 头；丢弃 Runtime 试图设置的 `og_gw`；补 `X-Content-Type-Options: nosniff`。T3 Web 页面由 Runtime 提供，因此不对 HTML 响应加 `sandbox`。
 - CORS 预检（`OPTIONS` + `Access-Control-Request-Method`）由 Gateway 处理，不需要凭据：白名单来源返回 204 并允许 `X-OpenGent-Authorization`、`Authorization`、`DPoP` 等请求头，其他来源 403。
-- WebSocket 原样透传，每个实例最多 20 条并发连接（超出 `RATE_LIMITED`）；HTTP 响应头超时 300 秒。
+- WebSocket 原样透传，每个实例最多 20 条并发连接（超出 `RATE_LIMITED`）；HTTP 响应头超时 300 秒。连接建立后，Gateway 每 30 秒以原用户、平台登录会话和实例重新执行完整平台层鉴权，重验本身不唤醒实例。会话吊销、账号停用、成员移除、租户停用、实例删除或所有权转移时，Gateway 取消代理上下文并关闭连接，同时经 Runtime Agent 吊销该实例内的全部 T3 会话；吊销调用幂等，失败时最多重试 3 次并记录错误。临时数据库或网络错误以及实例停止、休眠、不可用等状态变化同样按失效关闭 WebSocket，但不会据此吊销 Runtime 会话。
+- 会触发策略停止的授权变化（停用租户或成员、归档项目、移出项目成员）在同一数据库事务中递增实例的待撤销版本，包含已经停止或休眠但仍保留工作卷的实例；实例删除也会递增该版本。生命周期控制器先向 Runtime Agent 撤销会话，再向 Node 下发 Stop；Runtime 暂不可达时最多尝试 3 次，之后保留版本并继续停止。下次启动时必须在下发 T3 配置前成功消费该版本，否则实例不能进入就绪状态。消费使用版本比较更新，撤销调用期间发生的更新不会被旧调用结果清除。
 - 客户端取消的请求（例如页面跳转）不记录为错误。

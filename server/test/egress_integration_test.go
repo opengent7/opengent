@@ -86,10 +86,30 @@ func TestEgressRules(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/egress-rules", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
 	// 预设：默认全部启用；成员可以查看、不能修改。
+	for _, provider := range []map[string]any{
+		{"type": "anthropic", "name": "Anthropic", "api_key": "sk-ant", "models": []map[string]any{{"slug": "claude-test"}}},
+		{"type": "openai", "name": "OpenAI compatible", "base_url": "https://LLM.Example.net/v1", "api_key": "sk-openai", "models": []map[string]any{{"slug": "gpt-test"}}},
+	} {
+		expect(t, c.do(http.MethodPost, "/model-providers", provider, bearer(w.adminA), h), http.StatusCreated, "")
+	}
 	r = c.do(http.MethodGet, "/egress-presets", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusOK, "")
 	if n := len(r.body["items"].([]any)); n != 5 {
 		t.Fatalf("presets: %v", r.body)
+	}
+	var providerDomains []string
+	for _, item := range r.body["items"].([]any) {
+		preset := item.(map[string]any)
+		if preset["key"] != "model_providers" {
+			continue
+		}
+		for _, domain := range preset["domains"].([]any) {
+			providerDomains = append(providerDomains, domain.(string))
+		}
+	}
+	if !slices.Contains(providerDomains, "api.anthropic.com") || !slices.Contains(providerDomains, "llm.example.net") ||
+		slices.Contains(providerDomains, "api.openai.com") {
+		t.Fatalf("model provider preset domains: %v", providerDomains)
 	}
 	expect(t, c.do(http.MethodPut, "/egress-presets/package_managers", map[string]any{"enabled": false}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
@@ -102,7 +122,8 @@ func TestEgressRules(t *testing.T) {
 	eventually(t, "node receives the egress policy", func() bool {
 		p := f.egress.Load()
 		return p != nil && len(p.GetInstances()) == 1 && p.GetInstances()[0].GetInstanceId() == id &&
-			slices.Contains(policyDomains(p, key), "*.example.com") && slices.Contains(policyDomains(p, key), "registry.npmjs.org")
+			slices.Contains(policyDomains(p, key), "*.example.com") && slices.Contains(policyDomains(p, key), "registry.npmjs.org") &&
+			slices.Contains(policyDomains(p, key), "api.anthropic.com") && slices.Contains(policyDomains(p, key), "llm.example.net")
 	})
 	version := f.egress.Load().GetVersion()
 
@@ -110,7 +131,7 @@ func TestEgressRules(t *testing.T) {
 	expect(t, c.do(http.MethodPut, "/egress-presets/package_managers", map[string]any{"enabled": false}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+privateRule, nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+privateRule, nil, bearer(w.adminA), h), http.StatusNoContent, "")
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(65 * time.Second)
 	for {
 		p := f.egress.Load()
 		if p.GetVersion() != version && !slices.Contains(policyDomains(p, key), "registry.npmjs.org") {

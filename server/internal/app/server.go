@@ -267,6 +267,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	tenants := service.NewTenantService(db, rec, hasher, lc.Queue)
 	bus := pubsub.NewPostgres(db.Pool(), logger)
+	policies := service.NewLifecyclePolicyService(db, rec, clk)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
@@ -289,7 +290,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		AuditLogs:         service.NewAuditLogService(db, rec),
 		BrandAssets:       service.NewBrandAssetService(db),
 		Events:            service.NewEventService(db, bus, logger),
-		LifecyclePolicies: service.NewLifecyclePolicyService(db, rec, clk),
+		LifecyclePolicies: policies,
 		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
 			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain,
 		}),
@@ -311,6 +312,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	usage := service.NewUsageService(db, logger.With("component", "usage"))
 	lc.Controller.SetUsageRoller(usage)
 	api.Usage = usage
+	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)
 	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
 	return &Server{Handler: h, Nodes: nodes, CA: ca, Lifecycle: lc, Bus: bus, DB: db}, nil
 }

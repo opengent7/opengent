@@ -23,7 +23,7 @@ type ActivityReader interface {
 	Activity(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Activity, error)
 }
 
-// idleBatch 是一次检查最多处理的候选实例数；其余在下一个周期处理。
+// idleBatch 是候选分页大小；每轮继续读取后续页，避免不休眠的实例占满第一页。
 const idleBatch = 500
 
 // IdleService 检查空闲的运行中实例并发起休眠（需求文档 §5.3.1、§5.3.2；M1b L3）。
@@ -79,24 +79,34 @@ func busy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.
 // SweepIdle 检查一次：对超过生效存活时间的运行中实例查询实例内活跃度，仍在使用的记为活跃，否则发起休眠。
 // 单个实例的失败只记录日志，不影响其他实例。
 func (s *IdleService) SweepIdle(ctx context.Context, now time.Time) error {
-	var candidates []sqlc.AgentInstance
-	// 系统任务跨租户读取候选（平台作用域）；之后的判定与写入都在各租户作用域内进行。
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		candidates, err = q.ListIdleCandidates(ctx, sqlc.ListIdleCandidatesParams{
-			Cutoff: ts(now.Add(-domain.MinIdleTimeoutMinutes * time.Minute)), MaxRows: idleBatch,
+	arg := sqlc.ListIdleCandidatesParams{
+		Cutoff: ts(now.Add(-domain.MinIdleTimeoutMinutes * time.Minute)), MaxRows: idleBatch,
+	}
+	for {
+		var candidates []sqlc.AgentInstance
+		// 候选跨租户读取；判定与写入仍在各租户作用域内。
+		err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			var err error
+			candidates, err = q.ListIdleCandidates(ctx, arg)
+			return err
 		})
-		return err
-	})
-	if err != nil {
-		return fmt.Errorf("list idle candidates: %w", err)
-	}
-	for _, inst := range candidates {
-		if err := s.check(ctx, inst, now); err != nil {
-			s.logger.WarnContext(ctx, "idle check failed", "instance_id", inst.ID, "tenant_id", inst.TenantID, "error", err)
+		if err != nil {
+			return fmt.Errorf("list idle candidates: %w", err)
 		}
+		for _, inst := range candidates {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := s.check(ctx, inst, now); err != nil {
+				s.logger.WarnContext(ctx, "idle check failed", "instance_id", inst.ID, "tenant_id", inst.TenantID, "error", err)
+			}
+		}
+		if len(candidates) < idleBatch {
+			return nil
+		}
+		last := candidates[len(candidates)-1]
+		arg.AfterStateChangedAt, arg.AfterID = last.StateChangedAt, last.ID
 	}
-	return nil
 }
 
 func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now time.Time) error {

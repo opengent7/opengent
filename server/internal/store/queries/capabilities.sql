@@ -173,3 +173,13 @@ SELECT version, sha256, manifest, content FROM agent_plugin_versions WHERE tenan
 SELECT * FROM agent_instances
 WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running' AND node_id IS NOT NULL
   AND (sqlc.narg('id')::text IS NULL OR id = sqlc.narg('id'));
+
+-- name: NextCapabilitySyncRevision :one
+SELECT nextval('capability_sync_revisions')::bigint;
+
+-- name: ListCapabilitySyncInstances :many
+-- 周期对账以显式平台作用域读取全部运行实例；租户变更必须提供 tenant_id。
+SELECT tenant_id, id FROM agent_instances
+WHERE state = 'running' AND node_id IS NOT NULL
+  AND (sqlc.narg('tenant_id')::text IS NULL OR tenant_id = sqlc.narg('tenant_id'))
+ORDER BY tenant_id, id;

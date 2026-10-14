@@ -88,3 +88,34 @@ func TestSyncSkillsLinksIntoTheStore(t *testing.T) {
 		t.Fatalf("warnings: %v", rep.Warnings)
 	}
 }
+
+func TestRemovingOneAgentSkillLinkKeepsSharedSkillReadable(t *testing.T) {
+	home := t.TempDir()
+	e := Env{Home: home, Runner: noRunner{}, Report: &Report{}}
+	skill := Skill{ID: "skl_1", Name: "review", Tag: "1", Zip: zipOf(t, map[string]string{"SKILL.md": "shared"})}
+
+	if err := SyncSkills(e, ".claude/skills", []Skill{skill}, []Skill{skill}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSkills(e, ".codex/skills", []Skill{skill}, []Skill{skill}); err != nil {
+		t.Fatal(err)
+	}
+	codexOnly := skill
+	codexOnly.Agents = []string{"codex"}
+	if err := SyncSkills(e, ".claude/skills", nil, []Skill{codexOnly}); err != nil {
+		t.Fatal(err)
+	}
+
+	shared := filepath.Join(home, SkillStore, skill.Name)
+	info, err := os.Stat(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o755 {
+		t.Fatalf("shared skill mode changed when only the Claude link was removed: got %04o, want 0755", got)
+	}
+	content, err := os.ReadFile(filepath.Join(home, ".codex/skills/review/SKILL.md")) //nolint:gosec // 测试临时目录
+	if err != nil || string(content) != "shared" {
+		t.Fatalf("Codex retained skill is unreadable: content=%q error=%v", content, err)
+	}
+}

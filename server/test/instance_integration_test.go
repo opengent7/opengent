@@ -15,18 +15,22 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc"
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -104,8 +108,10 @@ type fakeNode struct {
 	runtime string
 	rt      *fakeRuntime
 	// forward 是模拟的 Runtime Agent 转发端口（7443）地址；为空表示不提供。
-	forward    string
-	failEnsure atomic.Bool
+	forward      string
+	closeForward func()
+	failEnsure   atomic.Bool
+	stopGrace    atomic.Int32
 	// egress 是最近收到的出站策略。
 	egress     atomic.Pointer[tunnelv1.EgressPolicy]
 	mu         sync.Mutex
@@ -134,6 +140,10 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 			ok, state = false, "missing"
 		}
 	case *tunnelv1.ControlMessage_Stop:
+		if f.rt != nil {
+			f.rt.recordEvent("node_stop")
+		}
+		f.stopGrace.Store(m.Stop.GraceSeconds)
 		opID, instanceID, state = m.Stop.GetOperationId(), m.Stop.GetInstanceId(), "stopped"
 	case *tunnelv1.ControlMessage_Delete:
 		opID, instanceID, state = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), "missing"
@@ -144,6 +154,9 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 	}
 	f.state[instanceID] = state
 	f.mu.Unlock()
+	if state == "stopped" && f.closeForward != nil {
+		f.closeForward()
+	}
 	go func() {
 		res := &tunnelv1.OperationResult{OperationId: opID, Ok: ok}
 		if !ok {
@@ -171,8 +184,24 @@ type fakeRuntime struct {
 	// activity 是 GET /v1/activity 的响应；为 nil 时为"已知且空闲"。
 	activity atomic.Pointer[runtimeagent.Activity]
 	// pushes 是 PUT /v1/capabilities 收到的推送次数；lastCaps 为最近一次。
-	pushes   atomic.Int32
-	lastCaps runtimeagent.Capabilities
+	pushes           atomic.Int32
+	failCapabilities atomic.Bool
+	lastCaps         runtimeagent.Capabilities
+	revokeCalls      atomic.Int32
+	revokeFailures   atomic.Int32
+	events           []string
+}
+
+func (r *fakeRuntime) recordEvent(event string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, event)
+}
+
+func (r *fakeRuntime) eventSnapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.events)
 }
 
 func (r *fakeRuntime) lastCapabilities() runtimeagent.Capabilities {
@@ -200,11 +229,16 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		rt.mu.Lock()
 		rt.last = req
+		rt.events = append(rt.events, "config")
 		rt.mu.Unlock()
 		configs.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("PUT /v1/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		if rt.failCapabilities.Load() {
+			http.Error(w, "temporary capability failure", http.StatusServiceUnavailable)
+			return
+		}
 		var caps runtimeagent.Capabilities
 		if json.NewDecoder(r.Body).Decode(&caps) != nil {
 			http.Error(w, "bad capabilities", http.StatusBadRequest)
@@ -231,6 +265,15 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 	})
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0})
+	})
+	mux.HandleFunc("POST /v1/sessions:revoke", func(w http.ResponseWriter, _ *http.Request) {
+		rt.recordEvent("revoke")
+		rt.revokeCalls.Add(1)
+		if remaining := rt.revokeFailures.Add(-1); remaining >= 0 {
+			http.Error(w, "temporary revoke failure", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]int{"revoked": 1})
 	})
 	srv := httptest.NewUnstartedServer(mux)
 	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: np.built.CA.Pool()}
@@ -283,15 +326,26 @@ func (lp *lifecyclePlatform) setupFakeNode(t *testing.T) (*fakeNode, string, str
 	t.Helper()
 	h := tenantHeader(lp.w.slugA)
 	target := lp.c.do(http.MethodPost, "/targets", map[string]any{"name": "docker-" + ids.New(ids.Target)[4:12], "type": "docker"}, bearer(lp.w.adminA), h).str("id")
+	f, nodeID := lp.setupFakeNodeForTarget(t, target)
+	return f, target, nodeID
+}
+
+// setupFakeNodeForTarget 在已有目标中再接入一台机器并等待 Ready。
+func (lp *lifecyclePlatform) setupFakeNodeForTarget(t *testing.T, target string) (*fakeNode, string) {
+	t.Helper()
+	h := tenantHeader(lp.w.slugA)
 	token := lp.c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(lp.w.adminA), h).str("token")
 	f := &fakeNode{}
 	f.runtime, f.rt = startFakeRuntimeAgent(t, lp.nodePlatform)
 	nodeID := lp.runFakeNode(token, f)
 	eventually(t, "node ready", func() bool {
 		items, _ := lp.c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(lp.w.adminA), h).body["items"].([]any)
-		return len(items) == 1 && items[0].(map[string]any)["status"] == "ready"
+		return slices.ContainsFunc(items, func(item any) bool {
+			node, _ := item.(map[string]any)
+			return node["id"] == nodeID && node["status"] == "ready"
+		})
 	})
-	return f, target, nodeID
+	return f, nodeID
 }
 
 func (lp *lifecyclePlatform) instance(token, id string) response {
@@ -556,19 +610,66 @@ func TestInstanceFailureAndRetry(t *testing.T) {
 		t.Fatalf("failed operation: %v", op.body)
 	}
 
-	// 重试：回到原节点并运行。
+	// 原节点不可用时，重试不能迁移到同一目标中的另一台机器（本地卷仍在原节点）。
 	f.failEnsure.Store(false)
+	other, otherNodeID := lp.setupFakeNodeForTarget(t, target)
+	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":cordon", nil, bearer(w.adminA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":retry", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	if got := lp.waitState(t, id, "failed"); got.str("node_id") != nodeID || got.str("status_reason") != "NO_CAPACITY" {
+		t.Fatalf("retry must stay on original node: %v", got.body)
+	}
+	if other.count(other.ensures, id) != 0 {
+		t.Fatalf("retry was sent to replacement node %s", otherNodeID)
+	}
+
+	// 原节点恢复后，重试回到原节点并运行。
+	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":uncordon", nil, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":retry", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	if got := lp.waitState(t, id, "running"); got.str("node_id") != nodeID || got.str("status_reason") != "" {
-		t.Fatalf("retry: %v", got.body)
+		t.Fatalf("retry after node recovery: %v", got.body)
+	}
+
+	// 创建卷后即使节点没有回报实际状态，调度历史也要阻止 node_id 丢失后的误迁移。
+	ctx := context.Background()
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET state = 'failed', node_id = NULL, actual_state = '', status_reason = '', status_message = ''
+			WHERE tenant_id = $1 AND id = $2`, w.tenantA, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	otherEnsures := other.count(other.ensures, id)
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":retry", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	if got := lp.waitState(t, id, "failed"); got.str("node_id") != "" || got.str("status_reason") != "NODE_REMOVED" {
+		t.Fatalf("retry with missing placement record: %v", got.body)
+	}
+	if other.count(other.ensures, id) != otherEnsures {
+		t.Fatal("instance with placement history migrated to replacement node")
 	}
 
 	// 没有可用节点：封锁唯一节点后新建的实例 Failed（NO_CAPACITY）。
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+nodeID+":cordon", nil, bearer(w.adminA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/"+otherNodeID+":cordon", nil, bearer(w.adminA), h), http.StatusOK, "")
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "nowhere", "project_id": w.p2}, bearer(w.adminA), h)
 	expect(t, r, http.StatusAccepted, "")
 	if got := lp.waitState(t, instOf(r)["id"].(string), "failed"); got.str("status_reason") != "NO_CAPACITY" {
 		t.Fatalf("no capacity: %v", got.body)
+	}
+
+	// 完全未放置的实例可在机器接入后重新调度。
+	emptyTarget := c.do(http.MethodPost, "/targets", map[string]any{"name": "empty", "type": "docker"}, bearer(w.adminA), h).str("id")
+	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "late-node", "project_id": w.p2, "target_id": emptyTarget}, bearer(w.adminA), h)
+	expect(t, r, http.StatusAccepted, "")
+	unplacedID := instOf(r)["id"].(string)
+	if got := lp.waitState(t, unplacedID, "failed"); got.str("node_id") != "" || got.str("status_reason") != "NO_CAPACITY" {
+		t.Fatalf("unplaced failure: %v", got.body)
+	}
+	_, lateNodeID := lp.setupFakeNodeForTarget(t, emptyTarget)
+	expect(t, c.do(http.MethodPost, "/instances/"+unplacedID+":retry", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	if got := lp.waitState(t, unplacedID, "running"); got.str("node_id") != lateNodeID {
+		t.Fatalf("unplaced retry: %v", got.body)
 	}
 }
 
@@ -609,6 +710,112 @@ func TestPolicyStopsInstances(t *testing.T) {
 	}
 }
 
+func TestStoppedInstanceConsumesPendingSessionRevocationBeforeRestart(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "stopped-revoke", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	lp.waitState(t, id, "running")
+
+	// 普通停止不撤销会话；随后移出项目时实例已经离线，只持久化待撤销版本。
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "stopped")
+	if f.rt.revokeCalls.Load() != 0 {
+		t.Fatal("ordinary stop must not revoke runtime sessions")
+	}
+	memberID := mustUserID(t, c, w.memberA)
+	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	if version := instanceSessionRevokeVersionInDB(t, id); version == 0 {
+		t.Fatal("removing the owner of a stopped instance must persist a pending session revocation")
+	}
+	baseline := len(f.rt.eventSnapshot())
+
+	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{
+		"user_id": memberID, "role": "project_member",
+	}, bearer(w.adminA), h), http.StatusCreated, "")
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "running")
+
+	events := f.rt.eventSnapshot()
+	if len(events) < baseline+2 || events[baseline] != "revoke" || events[baseline+1] != "config" {
+		t.Fatalf("restart must revoke persisted sessions before configuring T3: baseline=%d events=%v", baseline, events)
+	}
+	if version := instanceSessionRevokeVersionInDB(t, id); version != 0 {
+		t.Fatalf("successful pre-start revocation did not clear version: %d", version)
+	}
+}
+
+func TestAuthorizationDrivenStopKeepsPendingRevocationWhenRuntimeUnavailable(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "offline-revoke", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	lp.waitState(t, id, "running")
+
+	// Runtime 撤销连续失败时停止仍要有界完成，同时保留版本供下一次启动清理。
+	f.rt.revokeFailures.Store(3)
+	memberID := mustUserID(t, c, w.memberA)
+	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	lp.waitState(t, id, "stopped")
+	if calls := f.rt.revokeCalls.Load(); calls != 3 {
+		t.Fatalf("pre-stop revocation attempts = %d, want 3", calls)
+	}
+	if version := instanceSessionRevokeVersionInDB(t, id); version == 0 {
+		t.Fatal("failed pre-stop revocation must remain pending")
+	}
+	baseline := len(f.rt.eventSnapshot())
+
+	// 权限恢复后重启不能直接复用旧会话：先成功撤销，再配置并暴露 T3。
+	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{
+		"user_id": memberID, "role": "project_member",
+	}, bearer(w.adminA), h), http.StatusCreated, "")
+	f.rt.revokeFailures.Store(0)
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "running")
+	events := f.rt.eventSnapshot()
+	if len(events) < baseline+2 || events[baseline] != "revoke" || events[baseline+1] != "config" {
+		t.Fatalf("recovery must revoke before configuring T3: baseline=%d events=%v", baseline, events)
+	}
+	if version := instanceSessionRevokeVersionInDB(t, id); version != 0 {
+		t.Fatalf("successful recovery did not clear pending version: %d", version)
+	}
+}
+
+func TestSessionRevocationVersionCASPreservesConcurrentMark(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	lp.setupFakeNode(t)
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "revoke-cas", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	lp.waitState(t, id, "running")
+
+	stale := markInstanceSessionRevokeInDB(t, w.tenantA, id)
+	current := markInstanceSessionRevokeInDB(t, w.tenantA, id)
+	if stale == 0 || current <= stale {
+		t.Fatalf("revocation versions did not advance: stale=%d current=%d", stale, current)
+	}
+	if rows := clearInstanceSessionRevokeInDB(t, w.tenantA, id, stale); rows != 0 {
+		t.Fatalf("stale revocation result cleared a newer authorization change: rows=%d", rows)
+	}
+	if got := instanceSessionRevokeVersionInDB(t, id); got != current {
+		t.Fatalf("newer revocation version was overwritten: got=%d want=%d", got, current)
+	}
+	if rows := clearInstanceSessionRevokeInDB(t, w.tenantA, id, current); rows != 1 {
+		t.Fatalf("current revocation result did not clear its version: rows=%d", rows)
+	}
+}
+
 // instanceStateInDB 在平台作用域中直接读取实例状态。
 func instanceStateInDB(t *testing.T, id string) string {
 	t.Helper()
@@ -626,4 +833,51 @@ func instanceStateInDB(t *testing.T, id string) string {
 		t.Fatal(err)
 	}
 	return state
+}
+
+func instanceSessionRevokeVersionInDB(t *testing.T, id string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	var version int64
+	if err := tx.QueryRowContext(ctx, `SELECT session_revoke_version FROM agent_instances WHERE id = $1`, id).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	return version
+}
+
+func markInstanceSessionRevokeInDB(t *testing.T, tenantID, instanceID string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		return q.MarkInstanceSessionRevokePending(ctx, sqlc.MarkInstanceSessionRevokePendingParams{
+			TenantID: tenantID, ID: instanceID,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return instanceSessionRevokeVersionInDB(t, instanceID)
+}
+
+func clearInstanceSessionRevokeInDB(t *testing.T, tenantID, instanceID string, version int64) int64 {
+	t.Helper()
+	ctx := context.Background()
+	var rows int64
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var err error
+		rows, err = q.ClearInstanceSessionRevokePending(ctx, sqlc.ClearInstanceSessionRevokePendingParams{
+			TenantID: tenantID, ID: instanceID, SessionRevokeVersion: version,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }

@@ -27,6 +27,16 @@ type AgentExec struct {
 	Self string
 }
 
+// CapabilityApplyError 表示计划已被正确解析，但一个或多个 Agent 适配器未能达到期望状态。
+// 冷启动可以继续启动 T3，后续的能力同步仍应返回失败以触发重试。
+type CapabilityApplyError struct {
+	Failures []string
+}
+
+func (e *CapabilityApplyError) Error() string {
+	return "capability apply failed: " + strings.Join(e.Failures, "; ")
+}
+
 func (a *AgentExec) baseEnv() []string {
 	return []string{
 		"HOME=" + a.Home, "USER=agent", "LOGNAME=agent", "T3CODE_HOME=" + a.T3Home, "LANG=C.UTF-8",
@@ -78,17 +88,25 @@ func (a *AgentExec) runFor(ctx context.Context, timeout time.Duration, stdin []b
 }
 
 // SyncCapabilities 以 agent 身份执行 Skill、MCP 与插件的同步计划（write-capabilities 子命令，计划经标准输入传递），
-// 返回子命令输出的警告。安装插件会调用 Agent 的命令行，最长 6 分钟。
+// 返回子命令输出的警告。安装插件会调用 Agent 的命令行，最长 8 分钟（与实例配置调用预算一致）。
 func (a *AgentExec) SyncCapabilities(ctx context.Context, plan json.RawMessage) ([]string, error) {
-	out, err := a.runFor(ctx, 6*time.Minute, plan, a.Self, "write-capabilities")
+	out, err := a.runFor(ctx, 8*time.Minute, plan, a.Self, "write-capabilities")
 	if err != nil {
 		return nil, err
 	}
+	return decodeCapabilityReport(out)
+}
+
+func decodeCapabilityReport(out []byte) ([]string, error) {
 	var rep struct {
 		Warnings []string `json:"warnings"`
+		Failures []string `json:"failures"`
 	}
 	if err := json.Unmarshal(lastJSON(out), &rep); err != nil {
 		return nil, fmt.Errorf("decode capability report: %w", err)
+	}
+	if len(rep.Failures) > 0 {
+		return rep.Warnings, &CapabilityApplyError{Failures: rep.Failures}
 	}
 	return rep.Warnings, nil
 }

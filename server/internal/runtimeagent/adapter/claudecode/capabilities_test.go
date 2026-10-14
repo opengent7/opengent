@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,12 +30,18 @@ func zipOf(t *testing.T, files map[string]string) []byte {
 
 // fakeRunner 记录执行的命令。
 type fakeRunner struct {
-	calls   []string
-	missing bool
+	calls        []string
+	missing      bool
+	failContains string
+	failOutput   []byte
 }
 
 func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
-	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	call := name + " " + strings.Join(args, " ")
+	f.calls = append(f.calls, call)
+	if f.failContains != "" && strings.Contains(call, f.failContains) {
+		return f.failOutput, errors.New("command failed")
+	}
 	return nil, nil
 }
 
@@ -133,7 +140,7 @@ func TestApplyCapabilities(t *testing.T) {
 		"claude plugin marketplace add " + filepath.Join(home, MarketplaceDir) + " --scope user",
 		"claude plugin marketplace update opengent",
 		"claude plugin install sec@opengent --scope user",
-		"claude plugin enable sec@opengent --scope user",
+		"claude plugin enable sec@opengent --scope user --json",
 	}
 	if strings.Join(run.calls, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("commands:\n%s", strings.Join(run.calls, "\n"))
@@ -181,6 +188,44 @@ func TestApplyCapabilities(t *testing.T) {
 	}
 }
 
+func TestEnablePluginFailureIsReported(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		output        string
+		wantFailure   bool
+		wantInstalled bool
+	}{
+		{name: "real failure", output: `{"command":"enable","outcome":"failed","failureCode":"permission_denied"}`, wantFailure: true},
+		{
+			name: "already enabled",
+			output: `{"command":"enable","outcome":"failed","failureCode":"already_in_goal_state","alreadyInGoalState":true}` + "\n" +
+				`Failed to enable plugin: already enabled`,
+			wantInstalled: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			runner := &fakeRunner{failContains: "plugin enable", failOutput: []byte(tc.output)}
+			report := &capsync.Report{}
+			e := capsync.Env{Home: home, Runner: runner, Report: report}
+			plugin := capsync.Plugin{
+				Name: "sec", Agent: Agent, Tag: "1-og.1",
+				Zip: zipOf(t, map[string]string{".claude-plugin/plugin.json": `{"name":"sec"}`}),
+			}
+			if err := ApplyCapabilities(context.Background(), e, capsync.Plan{Plugins: []capsync.Plugin{plugin}}); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(report.Failures) > 0; got != tc.wantFailure {
+				t.Fatalf("failure reported=%v, want %v: %v", got, tc.wantFailure, report.Failures)
+			}
+			_, installed := capsync.LoadPluginState(e, pluginState).Installed["sec"]
+			if installed != tc.wantInstalled {
+				t.Fatalf("installed state=%v, want %v", installed, tc.wantInstalled)
+			}
+		})
+	}
+}
+
 func TestApplyWithoutClaudeCLI(t *testing.T) {
 	rep := &capsync.Report{}
 	e := capsync.Env{Home: t.TempDir(), Runner: &fakeRunner{missing: true}, Report: rep}
@@ -188,7 +233,7 @@ func TestApplyWithoutClaudeCLI(t *testing.T) {
 		Name: "sec", Agent: Agent, Tag: "1-og.1",
 		Zip: zipOf(t, map[string]string{".claude-plugin/plugin.json": `{"name":"sec"}`}),
 	}}})
-	if err != nil || len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "claude is not installed") {
-		t.Fatalf("err %v warnings %v", err, rep.Warnings)
+	if err != nil || len(rep.Failures) != 1 || !strings.Contains(rep.Failures[0], "claude is not installed") {
+		t.Fatalf("err %v failures %v", err, rep.Failures)
 	}
 }

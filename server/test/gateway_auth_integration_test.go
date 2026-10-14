@@ -29,7 +29,7 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 	id, other := create(w.p1, "main"), create(w.p2, "second")
 	lp.waitState(t, id, "running")
 	lp.waitState(t, other, "running")
-	gw := startGateway(t, lp)
+	gw := startGatewayWithReauthorizeInterval(t, lp, 100*time.Millisecond)
 	host := id + "." + envDomain
 
 	// :connect：只有所有者；返回实例地址与 T3 配对链接；凭据不进入审计。
@@ -144,8 +144,105 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+other+":connect", nil, bearer(w.memberA), h), http.StatusConflict, "INSTANCE_STOPPED")
 
 	// 登录会话被吊销后 Cookie 立即失效（不等 15 分钟过期）。
+	ws, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ws.Close() }()
+	_, _ = io.WriteString(ws, "GET /ws?og_ticket="+ticket(id)+" HTTP/1.1\r\nHost: "+host+"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+	wsReader := bufio.NewReader(ws)
+	line, err := wsReader.ReadString('\n')
+	if err != nil || !strings.Contains(line, "101") {
+		t.Fatalf("persistent websocket upgrade: %q %v", line, err)
+	}
+	for {
+		line, err = wsReader.ReadString('\n')
+		if err != nil || line == "\r\n" {
+			break
+		}
+	}
+	// 至少经过一次重验，正常授权的连接仍应保持双向可用。
+	time.Sleep(250 * time.Millisecond)
+	_ = ws.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = io.WriteString(ws, "still-authorized")
+	echo := make([]byte, len("still-authorized"))
+	if _, err := io.ReadFull(wsReader, echo); err != nil || string(echo) != "still-authorized" {
+		t.Fatalf("authorized websocket did not survive revalidation: %q %v", echo, err)
+	}
+
+	f.rt.revokeFailures.Store(2)
 	execPlatform(t, `UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, mustUserID(t, c, w.memberA))
+	_ = ws.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := wsReader.ReadByte(); err == nil {
+		t.Fatal("websocket remained open after its platform session was revoked")
+	}
+	eventually(t, "runtime session revocation retried", func() bool { return f.rt.revokeCalls.Load() == 3 })
 	if resp, _ := gwRequest(t, gw, http.MethodGet, host, "/", withCookie(nil)); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("cookie of a revoked session: %d", resp.StatusCode)
+	}
+}
+
+// 撤权事务会立即排队停止实例。即使后端先于 Gateway 的下一次周期重验断流，控制器也必须先经 Runtime Agent
+// 清理持久化的 T3 会话，再向 Node 下发 Stop。
+func TestProjectMemberRemovalRevokesRuntimeSessionsBeforeBackendStops(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	f.forward, f.closeForward = startClosableFakeForward(t, lp.nodePlatform)
+
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "revoked-owner", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	lp.waitState(t, id, "running")
+
+	// 一小时重验间隔保证下面的断开来自 Node Stop 关闭后端，而不是 Gateway 周期检查抢先执行。
+	gw := startGatewayWithReauthorizeInterval(t, lp, time.Hour)
+	ticket := c.do(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, bearer(w.memberA), h).str("ticket")
+	ws, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ws.Close() }()
+	_, _ = io.WriteString(ws, "GET /ws?og_ticket="+ticket+" HTTP/1.1\r\nHost: "+id+"."+envDomain+"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+	reader := bufio.NewReader(ws)
+	line, err := reader.ReadString('\n')
+	if err != nil || !strings.Contains(line, "101") {
+		t.Fatalf("websocket upgrade: %q %v", line, err)
+	}
+	for {
+		line, err = reader.ReadString('\n')
+		if err != nil || line == "\r\n" {
+			break
+		}
+	}
+
+	memberID := mustUserID(t, c, w.memberA)
+	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	_ = ws.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := reader.ReadByte(); err == nil {
+		t.Fatal("websocket remained open after authorization-driven backend stop")
+	}
+	lp.waitState(t, id, "stopped")
+
+	events := f.rt.eventSnapshot()
+	revokeAt, stopAt := -1, -1
+	for i, event := range events {
+		switch event {
+		case "revoke":
+			if revokeAt < 0 {
+				revokeAt = i
+			}
+		case "node_stop":
+			if stopAt < 0 {
+				stopAt = i
+			}
+		}
+	}
+	if revokeAt < 0 || stopAt < 0 || revokeAt > stopAt {
+		t.Fatalf("runtime session revocation must precede Node Stop: %v", events)
 	}
 }

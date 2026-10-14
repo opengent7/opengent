@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,16 +20,70 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
+type directRuntime struct {
+	running bool
+}
+
+func (r *directRuntime) Start(map[string]string) error {
+	r.running = true
+	return nil
+}
+
+func (r *directRuntime) Status() oginit.Status { return oginit.Status{RuntimeRunning: r.running} }
+
+type directCapabilityAgent struct {
+	fail  bool
+	syncs int
+}
+
+func (*directCapabilityAgent) WriteFiles(context.Context, []oginit.File) error { return nil }
+
+func (*directCapabilityAgent) WriteSecrets(context.Context, []oginit.SecretFile) error {
+	return nil
+}
+
+func (a *directCapabilityAgent) SyncCapabilities(context.Context, json.RawMessage) ([]string, error) {
+	a.syncs++
+	if a.fail {
+		return nil, &oginit.CapabilityApplyError{Failures: []string{"plugin install failed"}}
+	}
+	return nil, nil
+}
+
+func (*directCapabilityAgent) IssuePairing(context.Context, []string) (*oginit.Pairing, error) {
+	return nil, nil
+}
+
+func (*directCapabilityAgent) RevokeSessions(context.Context) (int, error) { return 0, nil }
+
+func (*directCapabilityAgent) IssueSession(context.Context, []string, string, string) (string, error) {
+	return "", nil
+}
+
+type directInit struct {
+	server *oginit.Server
+}
+
+func (d directInit) Do(ctx context.Context, req oginit.Request) (*oginit.Response, error) {
+	resp := d.server.Handle(ctx, req)
+	if !resp.OK {
+		return &resp, fmt.Errorf("og-init: %s", resp.Error)
+	}
+	return &resp, nil
+}
+
 // fakeInit 模拟 og-init：记录请求，start_runtime 后报告运行中。
 type fakeInit struct {
-	mu      sync.Mutex
-	reqs    []oginit.Request
-	running bool
-	tokens  int
+	mu         sync.Mutex
+	reqs       []oginit.Request
+	running    bool
+	tokens     int
+	staleStart bool
 }
 
 func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
@@ -36,6 +92,9 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 	f.reqs = append(f.reqs, req)
 	switch req.Op {
 	case oginit.OpStartRuntime:
+		if f.staleStart {
+			return &oginit.Response{OK: true, Stale: true}, nil
+		}
 		f.running = true
 		return &oginit.Response{OK: true}, nil
 	case oginit.OpIssuePairing:
@@ -49,6 +108,72 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		return &oginit.Response{OK: true, Token: fmt.Sprintf("reader-%d", f.tokens)}, nil
 	}
 	return &oginit.Response{Error: "unknown"}, nil
+}
+
+func TestPutConfigDoesNotCacheStaleConfiguration(t *testing.T) {
+	init := &fakeInit{staleStart: true}
+	provider := &capsync.CodexProvider{Model: "current", BaseURL: "https://current.example.com", EnvKey: "CURRENT_KEY"}
+	agent := &Agent{
+		cfg:    Config{Init: init, Logger: quiet},
+		runEnv: map[string]string{"MODEL": "current"}, provider: provider,
+	}
+	body, err := json.Marshal(ConfigRequest{
+		Env:          map[string]string{"MODEL": "stale"},
+		Capabilities: &Capabilities{Revision: 10},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body))
+	recorder := httptest.NewRecorder()
+	agent.putConfig(recorder, req)
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if agent.runEnv["MODEL"] != "current" || agent.provider != provider {
+		t.Fatalf("stale config changed cached runtime state: env=%v provider=%+v", agent.runEnv, agent.provider)
+	}
+}
+
+func TestCapabilityFailureDoesNotBlockReadyAndHotSyncRecovers(t *testing.T) {
+	t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer t3.Close()
+	runtime := &directRuntime{}
+	capAgent := &directCapabilityAgent{fail: true}
+	init := directInit{server: &oginit.Server{Runtime: runtime, Agent: capAgent, Logger: quiet}}
+	agent := &Agent{cfg: Config{Init: init, Logger: quiet, RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"), Version: "test"}}
+
+	body, err := json.Marshal(ConfigRequest{Env: map[string]string{}, Capabilities: &Capabilities{Revision: 7}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	agent.putConfig(recorder, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body)))
+	if recorder.Code != http.StatusNoContent || !runtime.running {
+		t.Fatalf("capability failure blocked startup: status=%d body=%s running=%v", recorder.Code, recorder.Body.String(), runtime.running)
+	}
+	recorder = httptest.NewRecorder()
+	agent.status(recorder, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
+	var status StatusResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &status); err != nil || !status.Ready {
+		t.Fatalf("started runtime must become ready: status=%+v err=%v", status, err)
+	}
+
+	capsBody, err := json.Marshal(Capabilities{Revision: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder = httptest.NewRecorder()
+	agent.putCapabilities(recorder, httptest.NewRequest(http.MethodPut, "/v1/capabilities", bytes.NewReader(capsBody)))
+	if recorder.Code != http.StatusUnprocessableEntity || capAgent.syncs != 2 {
+		t.Fatalf("hot sync failure must request a retry: status=%d syncs=%d", recorder.Code, capAgent.syncs)
+	}
+	capAgent.fail = false
+	recorder = httptest.NewRecorder()
+	agent.putCapabilities(recorder, httptest.NewRequest(http.MethodPut, "/v1/capabilities", bytes.NewReader(capsBody)))
+	if recorder.Code != http.StatusOK || capAgent.syncs != 3 {
+		t.Fatalf("same revision did not recover: status=%d body=%s syncs=%d", recorder.Code, recorder.Body.String(), capAgent.syncs)
+	}
 }
 
 type harness struct {

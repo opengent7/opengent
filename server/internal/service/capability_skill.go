@@ -181,7 +181,7 @@ func (s *CapabilityService) UpdateSkill(ctx context.Context, id string, in Skill
 		return SkillView{}, invalidArgument("description", errors.New("must be at most 500 characters"))
 	}
 	var out SkillView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadSkill(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -218,13 +218,12 @@ func (s *CapabilityService) UpdateSkill(ctx context.Context, id string, in Skill
 	if err != nil {
 		return SkillView{}, fmt.Errorf("update skill: %w", err)
 	}
-	s.changed(ctx, "")
 	return out, nil
 }
 
 // DeleteSkill 删除 Skill 及其版本、下发方式与实例开关。
 func (s *CapabilityService) DeleteSkill(ctx context.Context, id string) error {
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadSkill(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -243,7 +242,6 @@ func (s *CapabilityService) DeleteSkill(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("delete skill: %w", err)
 	}
-	s.changed(ctx, "")
 	return nil
 }
 
@@ -293,7 +291,7 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 	}
 	srcJSON, _ := json.Marshal(src)
 	var out sqlc.CreateSkillVersionRow
-	err = s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err = s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		if _, err := loadSkill(ctx, q, a, id, true); err != nil {
 			return err
 		}
@@ -320,6 +318,5 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 	if err != nil {
 		return sqlc.CreateSkillVersionRow{}, fmt.Errorf("create skill version: %w", err)
 	}
-	s.changed(ctx, "")
 	return out, nil
 }

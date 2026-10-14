@@ -75,7 +75,7 @@ services:
       OPENGENT_TUNNEL__HUB_PUBLIC_ADDR: ${OPENGENT_HUB_PUBLIC_ADDR:-127.0.0.1:8444}
       OPENGENT_TUNNEL__CONTROL_ADDR: gateway:8445
     ports:
-      - "127.0.0.1:8443:8443"
+      - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:8443:8443"
     volumes:
       - platform:/var/lib/opengent
     networks:
@@ -103,10 +103,9 @@ services:
       OPENGENT_TUNNEL__CONTROL_LISTEN_ADDR: 0.0.0.0:8445
     ports:
       - "${OPENGENT_HTTP_BIND:-127.0.0.1}:${OPENGENT_HTTP_PORT:-8080}:8080"
-      - "127.0.0.1:8444:8444"
+      - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:8444:8444"
     volumes:
       - platform:/var/lib/opengent:ro
-      - ../scripts:/opt/opengent/install:ro
     restart: on-failure
     networks:
       default:

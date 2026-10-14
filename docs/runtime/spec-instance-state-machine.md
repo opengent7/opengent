@@ -1,7 +1,7 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-12
+> 最后核对：2026-10-13（基线提交：6775a1e）
 > 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
@@ -86,7 +86,7 @@
 
 ## 调度
 
-候选机器 = 项目可用的机器（租户共享 + 指定给该项目，与机器列表接口同一查询）；候选节点必须 Ready（2 分钟内有心跳）、未封锁、未排空，支持实例规格与机器最低沙箱等级中较强者对应的运行时，且剩余 CPU 与内存满足规格（已分配 = 该节点上占用计算资源的实例之和）。在满足条件的节点中选剩余内存最多的；重试时优先原节点（持久卷在原节点上）。同一租户的调度串行进行。
+候选机器 = 项目可用的机器（租户共享 + 指定给该项目，与机器列表接口同一查询）；候选节点必须 Ready（2 分钟内有心跳）、未封锁、未排空，支持实例规格与机器最低沙箱等级中较强者对应的运行时，且剩余 CPU 与内存满足规格（已分配 = 该节点上占用计算资源的实例之和）。在满足条件的节点中选剩余内存最多的；已放置实例重试时固定回到原节点，原节点不可用则失败，不自动迁移本地持久卷。完全未放置且因无容量失败的实例仍可在节点就绪后重试调度。节点上仍有未清除实例时不能移除节点。同一租户的调度串行进行。
 
 ## 删除与清除
 

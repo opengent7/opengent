@@ -436,3 +436,14 @@ func projectRole(ctx context.Context, q *sqlc.Queries, tenantID, projectID, user
 	}
 	return role, err
 }
+
+// HibernateGrace 返回实例当前生效的休眠停止宽限时间。
+func (s *LifecyclePolicyService) HibernateGrace(ctx context.Context, inst sqlc.AgentInstance) (time.Duration, error) {
+	var policy domain.Lifecycle
+	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		var err error
+		policy, err = instanceLifecycle(ctx, q, inst)
+		return err
+	})
+	return time.Duration(policy.HibernateGraceSeconds) * time.Second, err
+}

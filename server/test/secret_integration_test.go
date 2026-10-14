@@ -6,9 +6,11 @@ package test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -155,6 +157,13 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 	if providerKey == "" || r.str("api_key_last4") != "-key" || len(r.body["allowed_project_ids"].([]any)) != 1 {
 		t.Fatalf("provider: %v", r.body)
 	}
+	var legacyCompatible bool
+	if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT api_key_enc IS NOT NULL AND api_key_last4 = '-key'
+			FROM model_providers WHERE id = $1`, r.str("id")).Scan(&legacyCompatible)
+	}); err != nil || !legacyCompatible {
+		t.Fatalf("new provider must retain the previous-version key columns: %v", err)
+	}
 	expect(t, c.do(http.MethodDelete, "/secrets/"+providerKey, nil, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
 	if got := c.do(http.MethodGet, "/secrets", nil, bearer(w.memberA), h); strings.Contains(got.raw(), providerKey) {
 		t.Fatal("members must not see api_key secrets")
@@ -183,6 +192,15 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 	if len(got) != 2 || got["npm|NPM_TOKEN"] != "npm-value" || got["id_ed25519|"] != "PRIVATE-KEY" {
 		t.Fatalf("secrets: %v", got)
 	}
+	// 供应商和它引用的密钥都必须对项目开放；密钥收窄到 p3 后，p1 实例不再收到该供应商。
+	expect(t, c.do(http.MethodPatch, "/secrets/"+providerKey, map[string]any{"allowed_project_ids": []string{w.p3}}, bearer(w.adminA), h), http.StatusOK, "")
+	before := f.rt.configs.Load()
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	eventually(t, "provider config re-applied", func() bool { return f.rt.configs.Load() > before })
+	lp.waitState(t, id, "running")
+	if cfg = f.rt.lastConfig(); len(cfg.ModelProviders) != 0 {
+		t.Fatalf("provider with project-restricted secret must be skipped: %+v", cfg.ModelProviders)
+	}
 
 	// 绑定只由所有者维护：租户管理员 403，其他租户 404；重复的环境变量名不能同时绑定。
 	expect(t, c.do(http.MethodGet, "/instances/"+id+"/secret-bindings", nil, bearer(w.adminA), h), http.StatusForbidden, "PERMISSION_DENIED")
@@ -191,6 +209,40 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 	dup := secret(w.memberA, map[string]any{"scope": "user", "name": "npm2", "type": "env", "env_name": "NPM_TOKEN", "value": "x"})
 	expect(t, c.do(http.MethodPut, "/instances/"+id+"/secret-bindings", map[string]any{"secret_ids": []string{tenantAll, dup}}, bearer(w.memberA), h),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
+	// 已绑定密钥的注入目标不能改名；同值更新仍允许。
+	expect(t, c.do(http.MethodPatch, "/secrets/"+tenantAll, map[string]any{"env_name": "NPM_TOKEN"}, bearer(w.adminA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, "/secrets/"+tenantAll, map[string]any{"env_name": "RENAMED_TOKEN"}, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
+	expect(t, c.do(http.MethodPatch, "/secrets/"+own, map[string]any{"file_name": "id_ed25519"}, bearer(w.memberA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, "/secrets/"+own, map[string]any{"file_name": "other_key"}, bearer(w.memberA), h), http.StatusConflict, "CONFLICT")
+
+	// 绑定会等待并发改名提交，再按提交后的名称检查冲突。
+	raceA := secret(w.memberA, map[string]any{"scope": "user", "name": "race-a", "type": "file", "file_name": "race_a", "value": "a"})
+	time.Sleep(time.Millisecond)
+	raceB := secret(w.memberA, map[string]any{"scope": "user", "name": "race-b", "type": "file", "file_name": "shared", "value": "b"})
+	bound := make(chan response, 1)
+	err := db.WithScopeTx(context.Background(), store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(context.Background(), `UPDATE secrets SET file_name = 'shared' WHERE id = $1`, raceA); err != nil {
+			return err
+		}
+		go func() {
+			bound <- c.do(http.MethodPut, "/instances/"+id+"/secret-bindings", map[string]any{"secret_ids": []string{raceA, raceB}}, bearer(w.memberA), h)
+		}()
+		select {
+		case r := <-bound:
+			return fmt.Errorf("binding completed before rename commit: status %d", r.status)
+		case <-time.After(200 * time.Millisecond):
+			return nil
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-bound:
+		expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
+	case <-time.After(5 * time.Second):
+		t.Fatal("binding did not resume after rename commit")
+	}
 
 	// 租户级密钥不再对 p1 开放后：绑定仍在但不可用，重启后不再注入。
 	expect(t, c.do(http.MethodPatch, "/secrets/"+tenantAll, map[string]any{"allowed_project_ids": []string{w.p3}}, bearer(w.adminA), h), http.StatusOK, "")
@@ -204,7 +256,7 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 	if len(usable) != 2 || usable[tenantAll] || !usable[own] {
 		t.Fatalf("bindings: %v", usable)
 	}
-	before := f.rt.configs.Load()
+	before = f.rt.configs.Load()
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	eventually(t, "config re-applied", func() bool { return f.rt.configs.Load() > before })
 	lp.waitState(t, id, "running")
@@ -244,6 +296,11 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := service.NewModelProviderService(db, audit.NewRecorder(clock.Real{}), box)
+	// 滚动升级期间旧进程新建的供应商还没有 secret_id，新进程也必须立即可用。
+	cfg, err := svc.InstanceConfig(ctx, sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1})
+	if err != nil || len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != "sk-legacy-abcd" {
+		t.Fatalf("legacy create compatibility: %+v %v", cfg.ModelProviders, err)
+	}
 	for i, want := range []int{1, 0} {
 		n, err := svc.MigrateLegacyKeys(ctx)
 		if err != nil || n != want {
@@ -251,15 +308,142 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 		}
 	}
 	var secretID string
-	var value []byte
+	var value, legacyValue []byte
+	var legacyLast4 string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT s.id, s.value_enc FROM model_providers p JOIN secrets s ON s.id = p.secret_id
-			WHERE p.id = $1 AND p.api_key_enc IS NULL AND s.type = 'api_key' AND s.scope = 'tenant'`, providerID).Scan(&secretID, &value)
+		return tx.QueryRow(ctx, `SELECT s.id, s.value_enc, p.api_key_enc, p.api_key_last4
+			FROM model_providers p JOIN secrets s ON s.id = p.secret_id
+			WHERE p.id = $1 AND s.type = 'api_key' AND s.scope = 'tenant'`, providerID).
+			Scan(&secretID, &value, &legacyValue, &legacyLast4)
 	}); err != nil {
 		t.Fatalf("provider must reference a tenant api_key secret: %v", err)
 	}
 	plain, err := box.Open(value, "secret:"+w.tenantA+":"+secretID)
 	if err != nil || string(plain) != "sk-legacy-abcd" {
 		t.Fatalf("migrated value: %q %v", plain, err)
+	}
+	legacyPlain, err := box.Open(legacyValue, "model_provider:"+w.tenantA+":"+providerID)
+	if err != nil || string(legacyPlain) != "sk-legacy-abcd" || legacyLast4 != "abcd" {
+		t.Fatalf("legacy compatibility value: %q %q %v", legacyPlain, legacyLast4, err)
+	}
+
+	// 修复旧 G4 版本已清空的兼容密文，并保持幂等。
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE model_providers SET api_key_enc = NULL, api_key_last4 = '' WHERE id = $1`, providerID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int{1, 0} {
+		n, err := svc.MigrateLegacyKeys(ctx)
+		if err != nil || n != want {
+			t.Fatalf("repair run %d: repaired %d, want %d (%v)", i, n, want, err)
+		}
+	}
+
+	// 旧版本只更新密钥表时，过期的兼容列不能影响 API 或实例配置。
+	secretOnly := "sk-secret-only-ijkl"
+	secretOnlyEnc, err := box.Seal([]byte(secretOnly), "secret:"+w.tenantA+":"+secretID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE secrets SET value_enc = $2, last4 = 'ijkl' WHERE id = $1`, secretID, secretOnlyEnc)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := c.do(http.MethodGet, "/model-providers/"+providerID, nil, bearer(w.adminA), tenantHeader(w.slugA))
+	expect(t, r, http.StatusOK, "")
+	if r.str("api_key_last4") != "ijkl" {
+		t.Fatalf("provider view must use the referenced secret: %v", r.body)
+	}
+	cfg, err = svc.InstanceConfig(ctx, sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1})
+	if err != nil || len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != secretOnly {
+		t.Fatalf("referenced secret authority: %+v %v", cfg.ModelProviders, err)
+	}
+}
+
+func TestModelProviderReferenceWaitsForSecretRotation(t *testing.T) {
+	c := newClient(t, func(cfg *config.Server) { cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" })
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+
+	r := c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope": "tenant", "name": "concurrent-provider-key", "type": "api_key", "value": "sk-before-abcd",
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	secretID := r.str("id")
+
+	key, err := secret.ParseMasterKey("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := secret.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated := "sk-after-wxyz"
+	rotatedEnc, err := box.Seal([]byte(rotated), "secret:"+w.tenantA+":"+secretID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	created := make(chan response, 1)
+	err = db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		var blockerPID int32
+		if err := tx.QueryRow(context.Background(), `SELECT pg_backend_pid() FROM secrets WHERE id = $1 FOR UPDATE`, secretID).Scan(&blockerPID); err != nil {
+			return err
+		}
+		go func() {
+			created <- c.do(http.MethodPost, "/model-providers", map[string]any{
+				"type": "openai", "name": "OpenAI", "secret_id": secretID,
+				"models": []map[string]any{{"slug": "gpt-6-luna"}},
+			}, bearer(w.adminA), h)
+		}()
+		eventually(t, "provider reference to wait for the secret lock", func() bool {
+			var blocked bool
+			if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, checkTx pgx.Tx) error {
+				return checkTx.QueryRow(context.Background(), `SELECT EXISTS (
+					SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
+				)`, blockerPID).Scan(&blocked)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return blocked
+		})
+		_, err := tx.Exec(context.Background(), `UPDATE secrets SET value_enc = $2, last4 = 'wxyz' WHERE id = $1`, secretID, rotatedEnc)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r = <-created:
+		expect(t, r, http.StatusCreated, "")
+	case <-time.After(5 * time.Second):
+		t.Fatal("provider reference did not resume after secret rotation")
+	}
+	if r.str("api_key_last4") != "wxyz" {
+		t.Fatalf("provider response used stale secret metadata: %v", r.body)
+	}
+	providerID := r.str("id")
+
+	var legacyEnc []byte
+	if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT api_key_enc FROM model_providers WHERE id = $1`, providerID).Scan(&legacyEnc)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := box.Open(legacyEnc, "model_provider:"+w.tenantA+":"+providerID)
+	if err != nil || string(legacy) != rotated {
+		t.Fatalf("compatibility key was stale: %q %v", legacy, err)
+	}
+	svc := service.NewModelProviderService(db, audit.NewRecorder(clock.Real{}), box)
+	cfg, err := svc.InstanceConfig(context.Background(), sqlc.AgentInstance{
+		ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1,
+	})
+	if err != nil || len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != rotated {
+		t.Fatalf("instance config used stale key: %+v %v", cfg.ModelProviders, err)
 	}
 }

@@ -2,10 +2,26 @@ package oginit
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestDecodeCapabilityReportReturnsFailures(t *testing.T) {
+	warnings, err := decodeCapabilityReport([]byte("diagnostic\n" + `{"warnings":["member conflict"],"failures":["plugin install failed"]}`))
+	if len(warnings) != 1 || warnings[0] != "member conflict" {
+		t.Fatalf("warnings: %v", warnings)
+	}
+	if err == nil || !strings.Contains(err.Error(), "plugin install failed") {
+		t.Fatalf("failure was not returned: %v", err)
+	}
+	var applyErr *CapabilityApplyError
+	if !errors.As(err, &applyErr) || len(applyErr.Failures) != 1 {
+		t.Fatalf("adapter failures must remain distinguishable: %#v", err)
+	}
+}
 
 func TestWriteFilesFromStdinMergesSettingsAndDeletesFiles(t *testing.T) {
 	home := t.TempDir()
