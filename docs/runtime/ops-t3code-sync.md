@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-10-13（主仓库 HEAD e450fac；T3 基线 5d6e4192bf）
+> 最后核对：2026-10-14（主仓库 6280f61；T3 基线 5d6e4192bf，镜像 main 已推进）
 > 关联代码：scripts/sync-t3code-upstream.sh、t3code/、.gitmodules、runtime/Dockerfile
 
 ## 仓库布局
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-本地升级目标为 `v0.0.46-nightly.20261013.3042`（`5d6e4192bfcf9eca09741605e12c72b5970025e4`），`runtime/Dockerfile` 安装同版本的 npm 包 `t3@0.0.46-nightly.20261013.3042`。正式版仍为 v0.0.45，缺少 PRD 要求的能力；选用已发布 npm 制品的 nightly，不直接使用未发布制品的上游 main。目标标签已在私有镜像中可取；工作区版本更新不代表镜像 `main` 已推进或客户端回归已完成。M0 的旧基线与历史验证证据保持不变。
+本地升级目标为 `v0.0.46-nightly.20261013.3042`（`5d6e4192bfcf9eca09741605e12c72b5970025e4`），`runtime/Dockerfile` 安装同版本的 npm 包 `t3@0.0.46-nightly.20261013.3042`。正式版仍为 v0.0.45，缺少 PRD 要求的能力；选用已发布 npm 制品的 nightly，不直接使用未发布制品的上游 main。目标标签已在私有镜像中可取，镜像 `main` 已于 2026-10-14 快进到该提交（`main` 上没有 OpenGent 补丁）；Runtime 冒烟检查已在测试主机通过，PRD §11.6 的客户端回归本次按决定跳过。M0 的旧基线与历史验证证据保持不变。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
