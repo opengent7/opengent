@@ -10,9 +10,10 @@ import (
 // Capabilities 是控制面下发的 Skill、MCP 与 Agent 插件（需求文档 §9.8；M1b S2）。MCP 与插件需要的密钥以明文出现在这里，
 // 只在内存中经过：Runtime Agent 把它们放进 T3 进程环境，交给 og-init 的同步计划中只有环境变量名。
 type Capabilities struct {
-	Skills  []capsync.Skill `json:"skills"`
-	MCP     []MCPPayload    `json:"mcp"`
-	Plugins []PluginPayload `json:"plugins"`
+	Revision int64           `json:"revision,omitempty"`
+	Skills   []capsync.Skill `json:"skills"`
+	MCP      []MCPPayload    `json:"mcp"`
+	Plugins  []PluginPayload `json:"plugins"`
 }
 
 // MCPValue 是 MCP 的环境变量或请求头：Secret 为真时值来自平台密钥（已拼上前缀）。
@@ -55,7 +56,7 @@ func headerVar(server, header string) string {
 // capabilityPlan 把下发的条目转换为同步计划：密钥写入 env（stdio MCP 与插件按原名透传，远程 MCP 请求头用平台生成的名称），
 // 计划中只引用变量名。同一个变量名需要不同的值时，后出现的条目跳过该值并警告。
 func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) capsync.Plan {
-	plan := capsync.Plan{Skills: c.Skills}
+	plan := capsync.Plan{Revision: c.Revision, Skills: c.Skills}
 	set := func(name, value, owner string) bool {
 		if cur, ok := env[name]; ok && cur != value {
 			warn("%s: environment variable %s is already set to a different value; skipped", owner, name)

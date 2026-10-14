@@ -181,7 +181,12 @@ func (q *Queries) DeleteTargetAssignments(ctx context.Context, arg DeleteTargetA
 }
 
 const deleteTargetNode = `-- name: DeleteTargetNode :execrows
-DELETE FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3
+DELETE FROM target_nodes n
+WHERE n.tenant_id = $1 AND n.target_id = $2 AND n.id = $3
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_instances i
+      WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state <> 'purged'
+  )
 `
 
 type DeleteTargetNodeParams struct {
@@ -325,7 +330,7 @@ func (q *Queries) GetTargetForMember(ctx context.Context, arg GetTargetForMember
 }
 
 const getTargetNode = `-- name: GetTargetNode :one
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3 FOR UPDATE
 `
 
 type GetTargetNodeParams struct {

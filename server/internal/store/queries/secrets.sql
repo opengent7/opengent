@@ -45,3 +45,14 @@ DELETE FROM instance_secret_bindings WHERE tenant_id = $1 AND instance_id = $2;
 -- name: AddInstanceSecretBinding :exec
 INSERT INTO instance_secret_bindings (tenant_id, instance_id, secret_id) VALUES ($1, $2, $3)
 ON CONFLICT DO NOTHING;
+
+-- name: SecretHasBindings :one
+SELECT EXISTS (
+    SELECT 1 FROM instance_secret_bindings WHERE tenant_id = $1 AND secret_id = $2
+);
+
+-- name: SecretUsedByAgentPlugin :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_plugins
+    WHERE tenant_id = sqlc.arg('tenant_id') AND sqlc.arg('secret_id')::text = ANY (secret_ids)
+);

@@ -1351,7 +1351,7 @@ export interface paths {
         post?: never;
         /**
          * 移除节点
-         * @description 租户管理员。移除后该节点的证书不能再连上隧道。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         * @description 租户管理员。节点上仍有未清除实例时拒绝；移除后该节点的证书不能再连上隧道。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
          */
         delete: operations["deleteTargetNode"];
         options?: never;
@@ -2041,6 +2041,7 @@ export interface paths {
          * 修改或轮换密钥
          * @description 权限同新建。省略的字段不修改；提供 `value` 即轮换（只能替换，不能读取）。作用域与类型不能修改。运行中的实例在重启后
          *     使用新值（需求文档 §6.5：P0 要求重启生效）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+         *     仍被 Agent 插件引用的密钥必须对全部项目开放，不能收窄 `allowed_project_ids`；违反时返回 `CONFLICT`。
          */
         patch: operations["updateSecret"];
         trace?: never;
@@ -2297,7 +2298,8 @@ export interface paths {
         /**
          * 修改Agent 插件
          * @description 租户管理员。`secret_refs` 为插件需要的环境变量选择租户级密钥（整体替换）；`status` 规则同 Skill。
-         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+         *     已发布插件的引用必须继续满足当前版本所需的全部环境变量，否则返回 `INVALID_STATE`，`details.missing_env` 列出缺失项。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
          */
         patch: operations["updateAgentPlugin"];
         trace?: never;
@@ -7927,6 +7929,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     cordonNode: {

@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -129,8 +130,10 @@ var DefaultEgressSubnetPool = netip.MustParsePrefix("10.213.0.0/16")
 
 // Provider 管理本节点上的 Docker 实例。
 type Provider struct {
-	cli  *client.Client
-	opts Options
+	cli              *client.Client
+	opts             Options
+	egressMu         sync.Mutex
+	egressReconciled bool
 }
 
 // New 用本机 Docker（DOCKER_HOST 等环境变量）创建 Provider。
@@ -342,6 +345,8 @@ func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []ne
 		return netip.Addr{}, fmt.Errorf("network %s must have a /%d subnet for the egress proxy", netName, instanceSubnetBits)
 	}
 	addr := hostAddr(ipam[0].Subnet, egressHost)
+	p.egressMu.Lock()
+	defer p.egressMu.Unlock()
 	if err := p.ensureEgressContainer(ctx); err != nil {
 		return netip.Addr{}, err
 	}
@@ -352,26 +357,33 @@ func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []ne
 	if _, ok := insp.Container.NetworkSettings.Networks[netName]; ok {
 		return addr, nil
 	}
-	_, err = p.cli.NetworkConnect(ctx, netName, client.NetworkConnectOptions{
-		Container:      egressContainer,
-		EndpointConfig: &network.EndpointSettings{IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: addr}},
-	})
-	if err != nil && !errdefs.IsConflict(err) && !strings.Contains(err.Error(), "already exists") {
-		return netip.Addr{}, fmt.Errorf("connect %s to %s: %w", egressContainer, netName, err)
+	if err := p.connectEgressNetwork(ctx, egressNetwork{name: netName, addr: addr}); err != nil {
+		return netip.Addr{}, err
 	}
 	return addr, nil
 }
 
 // ensureEgressContainer 确保本节点的出站代理容器存在并运行：接入外网网络 opengent-egress-out，只读挂载策略目录，
-// 非 root、只保留绑定低端口的能力、根文件系统只读。镜像变化时重建（之后按需重新接入各实例网络）。
+// 非 root、只保留绑定低端口的能力、根文件系统只读。镜像变化时先准备新镜像，再重建并恢复全部托管实例网络。
 func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 	e := p.opts.Egress
 	insp, err := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
-	if err == nil && insp.Container.Config.Labels[LabelEgress] != "true" {
+	containerExists := err == nil
+	if err == nil && (insp.Container.Config.Labels[LabelManaged] != "true" || insp.Container.Config.Labels[LabelEgress] != "true") {
 		return fmt.Errorf("container %s exists but is not managed by OpenGent; remove or rename it", egressContainer)
 	}
 	switch {
 	case err == nil && insp.Container.Config.Image == e.Image:
+		if !p.egressReconciled {
+			networks, err := p.managedEgressNetworks(ctx)
+			if err != nil {
+				return err
+			}
+			if err := p.connectEgressNetworks(ctx, networks); err != nil {
+				return err
+			}
+			p.egressReconciled = true
+		}
 		if insp.Container.State != nil && insp.Container.State.Running {
 			return nil
 		}
@@ -380,24 +392,27 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 		}
 		return nil
 	case err == nil:
-		if _, err := p.cli.ContainerRemove(ctx, egressContainer, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-			return fmt.Errorf("remove outdated %s: %w", egressContainer, err)
-		}
+		// 镜像不同，下面在所有前置资源准备完成后替换。
 	case !errdefs.IsNotFound(err):
 		return fmt.Errorf("inspect %s: %w", egressContainer, err)
 	}
-	if _, err := p.cli.NetworkInspect(ctx, egressOutNetwork, client.NetworkInspectOptions{}); errdefs.IsNotFound(err) {
-		_, err := p.cli.NetworkCreate(ctx, egressOutNetwork, client.NetworkCreateOptions{
-			Driver: "bridge", Labels: map[string]string{LabelManaged: "true", LabelEgress: "true"},
-		})
-		if err != nil && !errdefs.IsConflict(err) {
-			return fmt.Errorf("create network %s: %w", egressOutNetwork, err)
-		}
-	} else if err != nil {
-		return fmt.Errorf("inspect network %s: %w", egressOutNetwork, err)
+	// 后续任一步失败时，下一次调用必须重新枚举并补齐全部实例网络。
+	p.egressReconciled = false
+	networks, err := p.managedEgressNetworks(ctx)
+	if err != nil {
+		return err
 	}
+	if err := p.ensureEgressOutNetwork(ctx); err != nil {
+		return err
+	}
+	// 拉取可能失败或耗时；必须在删除仍服务现有实例的旧代理之前完成。
 	if err := p.ensureImage(ctx, e.Image); err != nil {
 		return err
+	}
+	if containerExists {
+		if _, err := p.cli.ContainerRemove(ctx, egressContainer, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+			return fmt.Errorf("remove outdated %s: %w", egressContainer, err)
+		}
 	}
 	policyMount := mount.Mount{Type: mount.TypeBind, Source: e.PolicyDir, Target: "/etc/opengent-egress", ReadOnly: true}
 	if e.PolicyVolume != "" {
@@ -420,11 +435,102 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 			NetworkMode:    container.NetworkMode(egressOutNetwork),
 		},
 	})
-	if err != nil && !errdefs.IsConflict(err) {
-		return fmt.Errorf("create %s: %w", egressContainer, err)
+	if err != nil {
+		if !errdefs.IsConflict(err) {
+			return fmt.Errorf("create %s: %w", egressContainer, err)
+		}
+		conflict, inspectErr := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
+		if inspectErr != nil {
+			return fmt.Errorf("inspect conflicting %s: %w", egressContainer, inspectErr)
+		}
+		if conflict.Container.Config.Labels[LabelManaged] != "true" || conflict.Container.Config.Labels[LabelEgress] != "true" ||
+			conflict.Container.Config.Image != e.Image {
+			return fmt.Errorf("container %s was replaced by an unexpected container", egressContainer)
+		}
 	}
+	if err := p.connectEgressNetworks(ctx, networks); err != nil {
+		return err
+	}
+	p.egressReconciled = true
 	if _, err := p.cli.ContainerStart(ctx, egressContainer, client.ContainerStartOptions{}); err != nil {
 		return fmt.Errorf("start %s: %w", egressContainer, err)
+	}
+	return nil
+}
+
+type egressNetwork struct {
+	name string
+	addr netip.Addr
+}
+
+// managedEgressNetworks 返回由当前 Provider 创建的实例网络及代理固定地址。严格检查标签、名称与 IPAM，
+// 避免在代理重建时接入同名但不属于 OpenGent 的网络。
+func (p *Provider) managedEgressNetworks(ctx context.Context) ([]egressNetwork, error) {
+	res, err := p.cli.NetworkList(ctx, client.NetworkListOptions{
+		Filters: client.Filters{}.Add("label", LabelManaged+"=true"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list managed networks: %w", err)
+	}
+	networks := make([]egressNetwork, 0, len(res.Items))
+	for _, item := range res.Items {
+		instanceID := item.Labels[LabelInstance]
+		if instanceID == "" || item.Labels[LabelTenant] == "" || item.Name != p.instanceNetwork(instanceID, "") {
+			continue
+		}
+		insp, err := p.cli.NetworkInspect(ctx, item.ID, client.NetworkInspectOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("inspect managed network %s: %w", item.Name, err)
+		}
+		if insp.Network.Labels[LabelManaged] != "true" || insp.Network.Labels[LabelInstance] != instanceID ||
+			insp.Network.Labels[LabelTenant] == "" || !insp.Network.Internal || len(insp.Network.IPAM.Config) == 0 ||
+			!insp.Network.IPAM.Config[0].Subnet.Addr().Is4() || insp.Network.IPAM.Config[0].Subnet.Bits() != instanceSubnetBits {
+			return nil, fmt.Errorf("managed instance network %s has invalid labels or IPAM", item.Name)
+		}
+		networks = append(networks, egressNetwork{
+			name: item.Name,
+			addr: hostAddr(insp.Network.IPAM.Config[0].Subnet, egressHost),
+		})
+	}
+	sort.Slice(networks, func(i, j int) bool { return networks[i].name < networks[j].name })
+	return networks, nil
+}
+
+func (p *Provider) ensureEgressOutNetwork(ctx context.Context) error {
+	insp, err := p.cli.NetworkInspect(ctx, egressOutNetwork, client.NetworkInspectOptions{})
+	if errdefs.IsNotFound(err) {
+		if _, err := p.cli.NetworkCreate(ctx, egressOutNetwork, client.NetworkCreateOptions{
+			Driver: "bridge", Labels: map[string]string{LabelManaged: "true", LabelEgress: "true"},
+		}); err != nil && !errdefs.IsConflict(err) {
+			return fmt.Errorf("create network %s: %w", egressOutNetwork, err)
+		}
+		insp, err = p.cli.NetworkInspect(ctx, egressOutNetwork, client.NetworkInspectOptions{})
+	}
+	if err != nil {
+		return fmt.Errorf("inspect network %s: %w", egressOutNetwork, err)
+	}
+	if insp.Network.Labels[LabelManaged] != "true" || insp.Network.Labels[LabelEgress] != "true" {
+		return fmt.Errorf("network %s exists but is not managed by OpenGent; remove or rename it", egressOutNetwork)
+	}
+	return nil
+}
+
+func (p *Provider) connectEgressNetwork(ctx context.Context, net egressNetwork) error {
+	_, err := p.cli.NetworkConnect(ctx, net.name, client.NetworkConnectOptions{
+		Container:      egressContainer,
+		EndpointConfig: &network.EndpointSettings{IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: net.addr}},
+	})
+	if err != nil && !errdefs.IsConflict(err) && !strings.Contains(err.Error(), "already exists") {
+		return fmt.Errorf("connect %s to %s: %w", egressContainer, net.name, err)
+	}
+	return nil
+}
+
+func (p *Provider) connectEgressNetworks(ctx context.Context, networks []egressNetwork) error {
+	for _, net := range networks {
+		if err := p.connectEgressNetwork(ctx, net); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -558,6 +664,8 @@ func (p *Provider) removeInstanceNetwork(ctx context.Context, instanceID string)
 	if p.opts.Egress == nil {
 		return nil
 	}
+	p.egressMu.Lock()
+	defer p.egressMu.Unlock()
 	name := p.instanceNetwork(instanceID, "")
 	_, err := p.cli.NetworkDisconnect(ctx, name, client.NetworkDisconnectOptions{Container: egressContainer, Force: true})
 	if err != nil && !errdefs.IsNotFound(err) && !strings.Contains(err.Error(), "is not connected") {

@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b E1）
+> 最后核对：2026-10-14（M1b 收尾，含节点安装文件随 Gateway 镜像提供）
 > 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -10,7 +10,7 @@
 
 - Docker ≥ 24（含 Compose v2）。Linux 主机，或 macOS 上的 OrbStack / Docker Desktop。
 - 同机 Docker 机器需要 cgroup v2；Node Agent 容器使用宿主机网络与 Docker 套接字，直接访问租户网络中的实例。
-- 端口：`8080`（Gateway）只在回环上发布（`OPENGENT_HTTP_BIND`）；`8443`（节点注册）、`8444`（Tunnel Hub）、`5000`（镜像仓库）、`8025`（Mailpit）、`5432`（PostgreSQL）都只在回环上发布。
+- 端口：`8080`（Gateway）默认只在回环上发布（`OPENGENT_HTTP_BIND`）；`8443`（节点注册）与 `8444`（Tunnel Hub）默认由 `OPENGENT_TUNNEL_BIND=127.0.0.1` 限制在回环；`5000`（镜像仓库）、`8025`（Mailpit）、`5432`（PostgreSQL）固定只在回环上发布。
 
 ## 首次启动
 
@@ -45,7 +45,17 @@ make node-up ARGS='--enroll 127.0.0.1:8443 --hub 127.0.0.1:8444 --server-name lo
 
 Node Agent 默认以出站代理模式运行（`.env` 中 `OPENGENT_NODE_EGRESS=proxy`）：`make node-up` 同时构建出站代理镜像 `opengent/egress:local`，Node Agent 在本机创建 `opengent-egress` 容器，实例只能访问内置预设与出站规则中的地址（`/egress-presets`、`/egress-rules`）。本地开发需要实例直接出站时设置 `OPENGENT_NODE_EGRESS=open` 与 `OPENGENT_NODE_DEV=1`。其他主机上的 Node Agent 默认拉取与自身同版本的 `registry.cn-hangzhou.aliyuncs.com/opengent/egress:{版本}`（CI 工作流 `images` 在 main 与 `v*` 标签上发布 `registry.cn-hangzhou.aliyuncs.com/opengent/{server,gateway,node,egress}` 四个镜像，需要仓库 Secrets `ALIYUN_REGISTRY_USERNAME` / `ALIYUN_REGISTRY_PASSWORD`）；内网环境用 `--egress-image` 指定可拉取的镜像。
 
-节点身份与证书保存在 `node` 数据卷中，之后 `make dev` / `docker compose --profile node up -d node` 直接复用。其他 Linux 主机用 `curl http://<平台>/install/node.sh | sudo bash -s -- …` 安装（`deploy/scripts/install-node.sh`，需要能访问注册服务与 Tunnel Hub 的地址，见 `.env` 中的 `OPENGENT_ENROLL_PUBLIC_ADDR` / `OPENGENT_HUB_PUBLIC_ADDR`）。
+节点身份与证书保存在 `node` 数据卷中，之后 `make dev` / `docker compose --profile node up -d node` 直接复用。Gateway 镜像内置安装脚本以及 Linux amd64 / arm64 的 Node Agent 二进制，其他 Linux 主机可直接执行 API 返回的 `curl https://<平台>/install/node.sh | sudo bash -s -- …` 安装命令。
+
+接入其他主机前，在 `.env` 中把隧道端口发布到宿主机网络，并配置 Node Agent 实际可达的公开地址：
+
+```dotenv
+OPENGENT_TUNNEL_BIND=0.0.0.0
+OPENGENT_ENROLL_PUBLIC_ADDR=opengent.example.com:8443
+OPENGENT_HUB_PUBLIC_ADDR=opengent.example.com:8444
+```
+
+重新构建并启动 `server` 与 `gateway` 后，安装命令会使用这两个公开地址。防火墙或安全组必须允许远程 Node Agent 访问 TCP `8443` / `8444`，并应把来源限制为受管节点网段；平台 HTTP 入口仍按“对外部署注意事项”放在 TLS 终止之后。
 
 ## Runtime 镜像与模型供应商
 

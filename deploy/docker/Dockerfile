@@ -40,6 +40,15 @@ RUN apt-get update \
 # 数据目录：命名卷首次挂载时继承这里的属主，非 root 进程可以写入 CA 与初始密码文件。
 RUN mkdir -p /out/data && chown 65532:65532 /out/data && chmod 0700 /out/data
 
+# 仅 Gateway 需要两种架构的 Node Agent 下载物，不增加其他镜像目标的交叉编译开销。
+FROM build AS node-install
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    mkdir -p /out/install \
+    && for arch in amd64 arm64; do \
+      GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X github.com/opengent7/opengent/server/internal/version.Version=${VERSION} -X github.com/opengent7/opengent/server/internal/version.Commit=${COMMIT}" \
+        -o /out/install/opengent-node-linux-$arch ./cmd/node || exit 1; \
+    done
+
 FROM gcr.io/distroless/static-debian12:nonroot AS server
 COPY --from=build /out/server /usr/local/bin/opengent-server
 COPY --from=build --chown=65532:65532 /out/data /var/lib/opengent
@@ -50,6 +59,9 @@ FROM gcr.io/distroless/static-debian12:nonroot AS gateway
 COPY --from=build /out/gateway /usr/local/bin/opengent-gateway
 COPY --from=web /src/admin-web/dist /opt/opengent/admin
 ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
+COPY --from=node-install /out/install/ /opt/opengent/install/
+COPY --chmod=0644 deploy/scripts/install-node.sh /opt/opengent/install/install-node.sh
+COPY --chmod=0644 deploy/scripts/uninstall-node.sh /opt/opengent/install/uninstall-node.sh
 ENTRYPOINT ["/usr/local/bin/opengent-gateway"]
 
 # Node Agent 需要访问宿主机的 Docker 套接字，以 root 运行（与 systemd 安装方式一致）；带 nft 用于宿主机侧的补充防线。

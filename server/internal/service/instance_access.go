@@ -61,10 +61,19 @@ func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken,
 
 // AuthorizeSession 以平台登录会话授权对实例的访问（og_gw Cookie 中记录的会话）：会话被吊销、用户被停用时立即失效。
 func (s *InstanceAccessService) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (InstanceRoute, error) {
+	return s.authorizeSession(ctx, userID, sessionID, instanceID, true)
+}
+
+// ReauthorizeSession 重验已建立连接；不因状态变化触发实例唤醒。
+func (s *InstanceAccessService) ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (InstanceRoute, error) {
+	return s.authorizeSession(ctx, userID, sessionID, instanceID, false)
+}
+
+func (s *InstanceAccessService) authorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (InstanceRoute, error) {
 	if err := s.checkSession(ctx, userID, sessionID); err != nil {
 		return InstanceRoute{}, err
 	}
-	r, err := s.route(ctx, userID, instanceID)
+	r, err := s.route(ctx, userID, instanceID, wake)
 	r.SessionID = sessionID
 	return r, err
 }
@@ -119,7 +128,7 @@ func (s *InstanceAccessService) checkSession(ctx context.Context, userID, sessio
 }
 
 // route 校验 userID 能否访问实例并返回路由。不是所有者时与实例不存在一样返回 NOT_FOUND。
-func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID string) (InstanceRoute, error) {
+func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID string, wake bool) (InstanceRoute, error) {
 	var r sqlc.GetInstanceRouteRow
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
@@ -138,11 +147,13 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 	switch {
 	case r.TenantStatus != "active":
 		return InstanceRoute{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
+	case r.ProjectStatus != "active":
+		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "project is archived")
 	case r.MembershipStatus != "active" || !r.OwnerInProject:
 		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
 	}
 	// 访问休眠的实例时唤醒它（需求文档 §5.3.3、§7.4），只在完成上面的授权之后进行。
-	if r.State == string(domain.StateHibernated) && s.waker != nil {
+	if wake && r.State == string(domain.StateHibernated) && s.waker != nil {
 		return InstanceRoute{}, s.waker.WakeForAccess(ctx, r.TenantID, r.ID, userID)
 	}
 	if r.State == string(domain.StateFailed) {

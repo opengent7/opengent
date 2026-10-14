@@ -28,8 +28,9 @@ func (q *Queries) CountProvidersUsingSecret(ctx context.Context, arg CountProvid
 }
 
 const createModelProvider = `-- name: CreateModelProvider :one
-INSERT INTO model_providers (id, tenant_id, type, name, base_url, secret_id, allowed_project_ids, models, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO model_providers (id, tenant_id, type, name, base_url, secret_id, allowed_project_ids, models,
+                             api_key_enc, api_key_last4, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids
 `
 
@@ -42,10 +43,12 @@ type CreateModelProviderParams struct {
 	SecretID          pgtype.Text
 	AllowedProjectIds []string
 	Models            []byte
+	ApiKeyEnc         []byte
+	ApiKeyLast4       string
 	CreatedBy         pgtype.Text
 }
 
-// API Key 保存为租户级 api_key 密钥（secret_id），供应商不再自己保存密文（G4）。
+// 兼容期同时写 api_key_enc；上一版本仍从该列读取，后续版本再删除（G4）。
 func (q *Queries) CreateModelProvider(ctx context.Context, arg CreateModelProviderParams) (ModelProvider, error) {
 	row := q.db.QueryRow(ctx, createModelProvider,
 		arg.ID,
@@ -56,6 +59,8 @@ func (q *Queries) CreateModelProvider(ctx context.Context, arg CreateModelProvid
 		arg.SecretID,
 		arg.AllowedProjectIds,
 		arg.Models,
+		arg.ApiKeyEnc,
+		arg.ApiKeyLast4,
 		arg.CreatedBy,
 	)
 	var i ModelProvider
@@ -203,14 +208,13 @@ func (q *Queries) ListModelProviders(ctx context.Context, tenantID string) ([]Mo
 	return items, nil
 }
 
-const listModelProvidersWithKeys = `-- name: ListModelProvidersWithKeys :many
+const listModelProvidersMissingLegacyKeys = `-- name: ListModelProvidersMissingLegacyKeys :many
 SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, s.value_enc AS key_enc
 FROM model_providers p JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
-WHERE p.tenant_id = $1
-ORDER BY p.type
+WHERE p.api_key_enc IS NULL
 `
 
-type ListModelProvidersWithKeysRow struct {
+type ListModelProvidersMissingLegacyKeysRow struct {
 	ID                string
 	TenantID          string
 	Type              string
@@ -227,16 +231,16 @@ type ListModelProvidersWithKeysRow struct {
 	KeyEnc            []byte
 }
 
-// 供应商与其引用的密钥（实例下发配置时解密使用）。
-func (q *Queries) ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error) {
-	rows, err := q.db.Query(ctx, listModelProvidersWithKeys, tenantID)
+// 已被旧 G4 代码清空兼容密文的供应商（平台作用域，启动时修复，保证上一版本可回退）。
+func (q *Queries) ListModelProvidersMissingLegacyKeys(ctx context.Context) ([]ListModelProvidersMissingLegacyKeysRow, error) {
+	rows, err := q.db.Query(ctx, listModelProvidersMissingLegacyKeys)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListModelProvidersWithKeysRow{}
+	items := []ListModelProvidersMissingLegacyKeysRow{}
 	for rows.Next() {
-		var i ListModelProvidersWithKeysRow
+		var i ListModelProvidersMissingLegacyKeysRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -263,8 +267,136 @@ func (q *Queries) ListModelProvidersWithKeys(ctx context.Context, tenantID strin
 	return items, nil
 }
 
+const listModelProvidersUsingSecret = `-- name: ListModelProvidersUsingSecret :many
+SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids FROM model_providers WHERE tenant_id = $1 AND secret_id = $2 ORDER BY id
+`
+
+type ListModelProvidersUsingSecretParams struct {
+	TenantID string
+	SecretID pgtype.Text
+}
+
+func (q *Queries) ListModelProvidersUsingSecret(ctx context.Context, arg ListModelProvidersUsingSecretParams) ([]ModelProvider, error) {
+	rows, err := q.db.Query(ctx, listModelProvidersUsingSecret, arg.TenantID, arg.SecretID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelProvider{}
+	for rows.Next() {
+		var i ModelProvider
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Type,
+			&i.Name,
+			&i.BaseUrl,
+			&i.ApiKeyEnc,
+			&i.ApiKeyLast4,
+			&i.Models,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SecretID,
+			&i.AllowedProjectIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelProvidersWithKeys = `-- name: ListModelProvidersWithKeys :many
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
+FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+WHERE p.tenant_id = $1
+ORDER BY p.type
+`
+
+type ListModelProvidersWithKeysRow struct {
+	ID                   string
+	TenantID             string
+	Type                 string
+	Name                 string
+	BaseUrl              string
+	ApiKeyEnc            []byte
+	ApiKeyLast4          string
+	Models               []byte
+	CreatedBy            pgtype.Text
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	SecretID             pgtype.Text
+	AllowedProjectIds    []string
+	KeyEnc               []byte
+	KeyAllowedProjectIds []string
+}
+
+// 供应商与其引用的密钥（实例下发配置时解密使用）；p.api_key_enc 只供无 secret_id 的旧记录回退。
+func (q *Queries) ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error) {
+	rows, err := q.db.Query(ctx, listModelProvidersWithKeys, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelProvidersWithKeysRow{}
+	for rows.Next() {
+		var i ListModelProvidersWithKeysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Type,
+			&i.Name,
+			&i.BaseUrl,
+			&i.ApiKeyEnc,
+			&i.ApiKeyLast4,
+			&i.Models,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SecretID,
+			&i.AllowedProjectIds,
+			&i.KeyEnc,
+			&i.KeyAllowedProjectIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setModelProviderLegacyKey = `-- name: SetModelProviderLegacyKey :exec
+UPDATE model_providers
+SET api_key_enc = $1, api_key_last4 = $2, updated_at = now()
+WHERE tenant_id = $3 AND id = $4
+`
+
+type SetModelProviderLegacyKeyParams struct {
+	ApiKeyEnc   []byte
+	ApiKeyLast4 string
+	TenantID    string
+	ID          string
+}
+
+func (q *Queries) SetModelProviderLegacyKey(ctx context.Context, arg SetModelProviderLegacyKeyParams) error {
+	_, err := q.db.Exec(ctx, setModelProviderLegacyKey,
+		arg.ApiKeyEnc,
+		arg.ApiKeyLast4,
+		arg.TenantID,
+		arg.ID,
+	)
+	return err
+}
+
 const setModelProviderSecret = `-- name: SetModelProviderSecret :exec
-UPDATE model_providers SET secret_id = $3, api_key_enc = NULL, updated_at = now() WHERE tenant_id = $1 AND id = $2
+UPDATE model_providers SET secret_id = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2
 `
 
 type SetModelProviderSecretParams struct {
@@ -285,8 +417,10 @@ SET name = coalesce($1, name),
     secret_id = coalesce($3, secret_id),
     allowed_project_ids = coalesce($4::text[], allowed_project_ids),
     models = coalesce($5, models),
+    api_key_enc = coalesce($6, api_key_enc),
+    api_key_last4 = coalesce($7, api_key_last4),
     updated_at = now()
-WHERE tenant_id = $6 AND id = $7
+WHERE tenant_id = $8 AND id = $9
 RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids
 `
 
@@ -296,6 +430,8 @@ type UpdateModelProviderParams struct {
 	SecretID          pgtype.Text
 	AllowedProjectIds []string
 	Models            []byte
+	ApiKeyEnc         []byte
+	ApiKeyLast4       pgtype.Text
 	TenantID          string
 	ID                string
 }
@@ -307,6 +443,8 @@ func (q *Queries) UpdateModelProvider(ctx context.Context, arg UpdateModelProvid
 		arg.SecretID,
 		arg.AllowedProjectIds,
 		arg.Models,
+		arg.ApiKeyEnc,
+		arg.ApiKeyLast4,
 		arg.TenantID,
 		arg.ID,
 	)

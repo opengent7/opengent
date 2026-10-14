@@ -88,8 +88,20 @@ func TestBuildEgressPolicy(t *testing.T) {
 	if !p.DomainAllowed("api.example.com", 443, now) || p.DomainAllowed("old.test", 443, now) {
 		t.Fatal("expired rules must not be delivered")
 	}
-	if ModelProviderDomain("https://API.Example.com/v1") != "api.example.com" || ModelProviderDomain("http://10.0.0.5:8080") != "" {
-		t.Fatal("ModelProviderDomain")
+	for _, tc := range []struct {
+		providerType string
+		baseURL      string
+		want         string
+	}{
+		{ModelProviderAnthropic, "", "api.anthropic.com"},
+		{ModelProviderOpenAI, "", "api.openai.com"},
+		{ModelProviderOpenAI, "https://API.Example.com/v1", "api.example.com"},
+		{ModelProviderOpenAI, "http://10.0.0.5:8080", ""},
+		{"unknown", "", ""},
+	} {
+		if got := ModelProviderDomain(tc.providerType, tc.baseURL); got != tc.want {
+			t.Errorf("ModelProviderDomain(%q, %q) = %q, want %q", tc.providerType, tc.baseURL, got, tc.want)
+		}
 	}
 	for _, preset := range EgressPresets {
 		for _, d := range preset.Domains {

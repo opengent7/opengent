@@ -19,6 +19,7 @@ type Querier interface {
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
+	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
 	// Gateway 兑换票据：原子地标记为已使用，并绑定租户与实例，只有未使用且未过期的票据成功。
 	ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTicketParams) (ConsumeGatewayTicketRow, error)
 	// 一次性：取出即删除。
@@ -49,7 +50,7 @@ type Querier interface {
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (TenantInvitation, error)
 	CreateMcpServer(ctx context.Context, arg CreateMcpServerParams) (McpServer, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
-	// API Key 保存为租户级 api_key 密钥（secret_id），供应商不再自己保存密文（G4）。
+	// 兼容期同时写 api_key_enc；上一版本仍从该列读取，后续版本再删除（G4）。
 	CreateModelProvider(ctx context.Context, arg CreateModelProviderParams) (ModelProvider, error)
 	// 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
 	CreateNotification(ctx context.Context, arg CreateNotificationParams) error
@@ -117,7 +118,7 @@ type Querier interface {
 	GetInstanceClass(ctx context.Context, arg GetInstanceClassParams) (InstanceClass, error)
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
 	// Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
-	// 是否仍是项目成员、租户状态。
+	// 是否仍是项目成员、租户与项目状态。
 	GetInstanceRoute(ctx context.Context, id string) (GetInstanceRouteRow, error)
 	// 平台作用域内调用（接受邀请时还不知道租户）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
@@ -173,6 +174,8 @@ type Querier interface {
 	InsertStorageSample(ctx context.Context, arg InsertStorageSampleParams) (int64, error)
 	// 续传位置是否仍在保留期内。
 	InstanceEventExists(ctx context.Context, arg InstanceEventExistsParams) (bool, error)
+	// 已完成调度的创建/重试会离开 schedule 阶段；用于节点记录缺失时阻止本地卷被误迁移。
+	InstanceHasPlacementHistory(ctx context.Context, arg InstanceHasPlacementHistoryParams) (bool, error)
 	// 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
 	// CPU / 内存之和与全部实例的磁盘之和。counted_states / running_states 由 domain 层给出。
 	InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error)
@@ -188,6 +191,8 @@ type Querier interface {
 	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
 	// 租户层（project_id 为空）与指定项目的下发方式。
 	ListCapabilityAssignments(ctx context.Context, arg ListCapabilityAssignmentsParams) ([]CapabilityAssignment, error)
+	// 周期对账以显式平台作用域读取全部运行实例；租户变更必须提供 tenant_id。
+	ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error)
 	// 拦截记录，按最近一次出现倒序游标分页。owner_id / project_ids 用于成员与项目管理员的可见范围；为空表示不限制。
 	ListEgressBlocks(ctx context.Context, arg ListEgressBlocksParams) ([]EgressBlock, error)
 	// 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
@@ -226,10 +231,13 @@ type Querier interface {
 	ListMcpServers(ctx context.Context, tenantID string) ([]McpServer, error)
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
-	ListModelProviderBaseURLs(ctx context.Context, tenantID string) ([]string, error)
+	ListModelProviderEndpoints(ctx context.Context, tenantID string) ([]ListModelProviderEndpointsRow, error)
 	// 模型供应商（M1a 任务 B6）。
 	ListModelProviders(ctx context.Context, tenantID string) ([]ModelProvider, error)
-	// 供应商与其引用的密钥（实例下发配置时解密使用）。
+	// 已被旧 G4 代码清空兼容密文的供应商（平台作用域，启动时修复，保证上一版本可回退）。
+	ListModelProvidersMissingLegacyKeys(ctx context.Context) ([]ListModelProvidersMissingLegacyKeysRow, error)
+	ListModelProvidersUsingSecret(ctx context.Context, arg ListModelProvidersUsingSecretParams) ([]ModelProvider, error)
+	// 供应商与其引用的密钥（实例下发配置时解密使用）；p.api_key_enc 只供无 secret_id 的旧记录回退。
 	ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error)
 	// 用户在租户内各项目中的角色（项目列表的 my_role）。
 	ListMyProjectRoles(ctx context.Context, arg ListMyProjectRolesParams) ([]ListMyProjectRolesRow, error)
@@ -283,6 +291,9 @@ type Querier interface {
 	// 同一租户内创建 / 启动实例时串行化配额检查（事务级 advisory lock，事务结束自动释放）。
 	LockTenantInstances(ctx context.Context, tenantID string) error
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)
+	MarkInstanceSessionRevokePending(ctx context.Context, arg MarkInstanceSessionRevokePendingParams) error
+	// 授权变化要覆盖当前未占用计算资源但仍保留工作卷的实例；下次启动前必须清理旧 T3 会话。
+	MarkInstanceSessionsForRevocation(ctx context.Context, arg MarkInstanceSessionsForRevocationParams) error
 	MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error
 	MarkNodeDisconnected(ctx context.Context, id string) error
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
@@ -290,7 +301,10 @@ type Querier interface {
 	// 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
+	NextCapabilitySyncRevision(ctx context.Context) (int64, error)
 	NextSkillVersion(ctx context.Context, arg NextSkillVersionParams) (int32, error)
+	// 首次发送停止指令时固定宽限时间，重试与等待共用同一值。
+	PinOperationStopGrace(ctx context.Context, arg PinOperationStopGraceParams) (pgtype.Int4, error)
 	// 各插件已发布版本的版本号。
 	PluginVersionNumbers(ctx context.Context, tenantID string) ([]PluginVersionNumbersRow, error)
 	// 删除超过保留期（7 天）的拦截记录（平台作用域的系统维护）。
@@ -317,6 +331,8 @@ type Querier interface {
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeOtherAuthSessionFamilies(ctx context.Context, arg RevokeOtherAuthSessionFamiliesParams) error
 	RevokePendingInvitationsForEmail(ctx context.Context, arg RevokePendingInvitationsForEmailParams) error
+	SecretHasBindings(ctx context.Context, arg SecretHasBindingsParams) (bool, error)
+	SecretUsedByAgentPlugin(ctx context.Context, arg SecretUsedByAgentPluginParams) (bool, error)
 	// 补齐默认规格：已存在同名规格时跳过（幂等，可并发调用）。
 	SeedInstanceClass(ctx context.Context, arg SeedInstanceClassParams) error
 	SetDefaultInstanceClass(ctx context.Context, arg SetDefaultInstanceClassParams) (int64, error)
@@ -330,6 +346,7 @@ type Querier interface {
 	// 三级配额的管理（M1b 任务 G3）。
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)
+	SetModelProviderLegacyKey(ctx context.Context, arg SetModelProviderLegacyKeyParams) error
 	SetModelProviderSecret(ctx context.Context, arg SetModelProviderSecretParams) error
 	SetNodeEgressPolicyHash(ctx context.Context, arg SetNodeEgressPolicyHashParams) error
 	SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingParams) (TargetNode, error)

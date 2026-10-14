@@ -140,7 +140,8 @@ func TestExpandCapabilities(t *testing.T) {
 	ex, err := Expand(ConfigRequest{
 		Env: map[string]string{"ACME_KEY": "taken"},
 		Capabilities: &Capabilities{
-			Skills: []capsync.Skill{{Name: "review", Tag: "t"}},
+			Revision: 42,
+			Skills:   []capsync.Skill{{Name: "review", Tag: "t"}},
 			MCP: []MCPPayload{
 				{
 					Name: "jira", Kind: "remote", URL: "https://mcp.example.com", Transport: "streamable_http",
@@ -169,7 +170,7 @@ func TestExpandCapabilities(t *testing.T) {
 	if _, ok := ex.Plan.MCP[1].Env["ACME_KEY"]; ok || ex.Plan.MCP[1].Env["MODE"].Literal != "ro" || len(ex.Warnings) != 1 {
 		t.Fatalf("conflicting variable must be skipped: %+v %v", ex.Plan.MCP[1], ex.Warnings)
 	}
-	if len(ex.Plan.Skills) != 1 || len(ex.Plan.Plugins) != 1 {
+	if ex.Plan.Revision != 42 || len(ex.Plan.Skills) != 1 || len(ex.Plan.Plugins) != 1 {
 		t.Fatalf("plan: %+v", ex.Plan)
 	}
 }

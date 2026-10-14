@@ -638,23 +638,28 @@ func (q *Queries) ListEgressRulesForProjects(ctx context.Context, arg ListEgress
 	return items, nil
 }
 
-const listModelProviderBaseURLs = `-- name: ListModelProviderBaseURLs :many
-SELECT base_url FROM model_providers WHERE tenant_id = $1
+const listModelProviderEndpoints = `-- name: ListModelProviderEndpoints :many
+SELECT type, base_url FROM model_providers WHERE tenant_id = $1
 `
 
-func (q *Queries) ListModelProviderBaseURLs(ctx context.Context, tenantID string) ([]string, error) {
-	rows, err := q.db.Query(ctx, listModelProviderBaseURLs, tenantID)
+type ListModelProviderEndpointsRow struct {
+	Type    string
+	BaseUrl string
+}
+
+func (q *Queries) ListModelProviderEndpoints(ctx context.Context, tenantID string) ([]ListModelProviderEndpointsRow, error) {
+	rows, err := q.db.Query(ctx, listModelProviderEndpoints, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListModelProviderEndpointsRow{}
 	for rows.Next() {
-		var base_url string
-		if err := rows.Scan(&base_url); err != nil {
+		var i ListModelProviderEndpointsRow
+		if err := rows.Scan(&i.Type, &i.BaseUrl); err != nil {
 			return nil, err
 		}
-		items = append(items, base_url)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

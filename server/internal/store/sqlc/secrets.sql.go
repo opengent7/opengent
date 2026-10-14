@@ -286,6 +286,43 @@ func (q *Queries) ListTenantSecrets(ctx context.Context, arg ListTenantSecretsPa
 	return items, nil
 }
 
+const secretHasBindings = `-- name: SecretHasBindings :one
+SELECT EXISTS (
+    SELECT 1 FROM instance_secret_bindings WHERE tenant_id = $1 AND secret_id = $2
+)
+`
+
+type SecretHasBindingsParams struct {
+	TenantID string
+	SecretID string
+}
+
+func (q *Queries) SecretHasBindings(ctx context.Context, arg SecretHasBindingsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, secretHasBindings, arg.TenantID, arg.SecretID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const secretUsedByAgentPlugin = `-- name: SecretUsedByAgentPlugin :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_plugins
+    WHERE tenant_id = $1 AND $2::text = ANY (secret_ids)
+)
+`
+
+type SecretUsedByAgentPluginParams struct {
+	TenantID string
+	SecretID string
+}
+
+func (q *Queries) SecretUsedByAgentPlugin(ctx context.Context, arg SecretUsedByAgentPluginParams) (bool, error) {
+	row := q.db.QueryRow(ctx, secretUsedByAgentPlugin, arg.TenantID, arg.SecretID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const updateSecret = `-- name: UpdateSecret :one
 UPDATE secrets
 SET name = coalesce($1, name),

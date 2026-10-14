@@ -1,7 +1,7 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b E1）
+> 最后核对：2026-10-14（M1b 收尾，含官方模型端点修复）
 > 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）。
@@ -16,7 +16,7 @@
 
 ## 规则与下发（N3）
 
-- 规则：`/egress-rules`（租户级与项目级；域名或 CIDR、端口、允许 / 拒绝、到期时间），内置预设 `/egress-presets`（模型供应商、Agent 服务端点、Git 托管、包管理器、系统软件源，默认全部启用；Agent 服务端点暂时为 `opengent.com` 与 `*.opengent.com`）。项目管理员可以直接添加拒绝规则与已被租户白名单覆盖的放行规则，超出的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，改为提交申请（N4）。
+- 规则：`/egress-rules`（租户级与项目级；域名或 CIDR、端口、允许 / 拒绝、到期时间），内置预设 `/egress-presets`（模型供应商、Agent 服务端点、Git 托管、包管理器、系统软件源，默认全部启用；Agent 服务端点暂时为 `opengent.com` 与 `*.opengent.com`）。模型供应商预设只收集已配置供应商的实际端点域名：空 `base_url` 的 `anthropic` / `openai` 分别使用 `api.anthropic.com` / `api.openai.com`，自定义地址使用其主机名。项目管理员可以直接添加拒绝规则与已被租户白名单覆盖的放行规则，超出的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，改为提交申请（N4）。
 - 实例的规则 = 启用的预设 + 租户级规则 + 所在项目的规则（拒绝优先）。控制面按节点生成 `EgressPolicy`（实例 ID 与每个"租户 / 项目"的规则，内容摘要作为版本）：规则或预设变化、实例放到节点时立即下发，另每 30 秒周期执行（覆盖规则到期与补发）；节点重连后重新下发。Node Agent 换成容器地址后原子写入策略文件，容器创建后再次生成；代理 5 秒内加载。
 
 ## 工作方式

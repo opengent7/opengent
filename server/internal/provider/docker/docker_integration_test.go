@@ -3,10 +3,12 @@
 package docker
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"io"
 	"net/netip"
+	"strconv"
 	"testing"
 	"time"
 
@@ -174,4 +176,159 @@ func TestInfo(t *testing.T) {
 	if c.CPUMillis <= 0 || c.MemoryBytes <= 0 || len(c.SandboxRuntimes) == 0 {
 		t.Fatalf("capacity: %+v", c)
 	}
+}
+
+func TestEgressImageUpgradeReconnectsAllInstanceNetworks(t *testing.T) {
+	ctx := context.Background()
+	probe, err := New(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := probe.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{}); err == nil {
+		_ = probe.Close()
+		t.Skipf("%s already exists; refusing to alter a non-test proxy", egressContainer)
+	} else if !errdefs.IsNotFound(err) {
+		_ = probe.Close()
+		t.Fatal(err)
+	}
+	if _, err := probe.cli.NetworkInspect(ctx, egressOutNetwork, client.NetworkInspectOptions{}); err == nil {
+		_ = probe.Close()
+		t.Skipf("%s already exists; refusing to alter a non-test network", egressOutNetwork)
+	} else if !errdefs.IsNotFound(err) {
+		_ = probe.Close()
+		t.Fatal(err)
+	}
+	_ = probe.Close()
+
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
+	beforeImage := "opengent-test-egress:before-" + suffix
+	afterImage := "opengent-test-egress:after-" + suffix
+	p, err := New(Options{
+		ReadOnlyRootfs: true,
+		StopGrace:      2 * time.Second,
+		SubnetPool:     netip.MustParsePrefix("10.215.0.0/16"),
+		Egress: &EgressOptions{
+			Image:     beforeImage,
+			PolicyDir: t.TempDir(),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs := []Spec{
+		{InstanceID: ids.New(ids.Instance), TenantID: ids.New(ids.Tenant), Image: "busybox:1.36", Cmd: []string{"sleep", "300"}},
+		{InstanceID: ids.New(ids.Instance), TenantID: ids.New(ids.Tenant), Image: "busybox:1.36", Cmd: []string{"sleep", "300"}},
+	}
+	t.Cleanup(func() {
+		for _, spec := range specs {
+			_ = p.Delete(context.Background(), spec.InstanceID, false)
+		}
+		_, _ = p.cli.ContainerRemove(context.Background(), egressContainer, client.ContainerRemoveOptions{Force: true})
+		_, _ = p.cli.NetworkRemove(context.Background(), egressOutNetwork, client.NetworkRemoveOptions{})
+		_, _ = p.cli.ImageRemove(context.Background(), afterImage, client.ImageRemoveOptions{Force: true})
+		_, _ = p.cli.ImageRemove(context.Background(), beforeImage, client.ImageRemoveOptions{Force: true})
+		_ = p.Close()
+	})
+	buildEgressFixtureImage(t, p, beforeImage, afterImage)
+	for _, spec := range specs {
+		if err := p.Ensure(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Container.State == nil || !before.Container.State.Running {
+		t.Fatalf("initial egress fixture is not running: %+v", before.Container.State)
+	}
+
+	p.opts.Egress.Image = afterImage
+	if err := p.Ensure(ctx, specs[0]); err != nil {
+		t.Fatal(err)
+	}
+	after, err := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Container.ID == before.Container.ID || after.Container.Config.Image != afterImage || after.Container.State == nil || !after.Container.State.Running {
+		t.Fatalf("egress proxy was not upgraded: before=%s after=%s image=%s", before.Container.ID, after.Container.ID, after.Container.Config.Image)
+	}
+	for _, spec := range specs {
+		name := p.instanceNetwork(spec.InstanceID, spec.TenantID)
+		netInsp, err := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := hostAddr(netInsp.Network.IPAM.Config[0].Subnet, egressHost)
+		ep := after.Container.NetworkSettings.Networks[name]
+		if ep == nil || ep.IPAddress.Unmap() != want {
+			t.Fatalf("proxy network %s address = %v, want %s", name, ep, want)
+		}
+		assertContainerCanConnect(t, p, containerName(spec.InstanceID), want, 3128)
+	}
+}
+
+// buildEgressFixtureImage 构建一个接受 Provider 固定 `run ...` 参数、并在 3128 端口回显的测试代理镜像。
+// 两个 tag 指向同一测试镜像即可触发按镜像引用执行的替换路径。
+func buildEgressFixtureImage(t *testing.T, p *Provider, beforeImage, afterImage string) {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	dockerfile := []byte("FROM busybox:1.36\nENTRYPOINT [\"sh\",\"-c\",\"while true; do nc -l -p 3128 -e cat; done\",\"--\"]\n")
+	if err := tw.WriteHeader(&tar.Header{Name: "Dockerfile", Mode: 0o644, Size: int64(len(dockerfile))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(dockerfile); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := p.cli.ImageBuild(context.Background(), &buf, client.ImageBuildOptions{Tags: []string{beforeImage}, Remove: true})
+	if err != nil {
+		t.Fatalf("build egress fixture: %v", err)
+	}
+	out, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if bytes.Contains(out, []byte(`"error"`)) {
+		t.Fatalf("build egress fixture: %s", out)
+	}
+	if _, err := p.cli.ImageTag(context.Background(), client.ImageTagOptions{Source: beforeImage, Target: afterImage}); err != nil {
+		t.Fatalf("tag upgraded egress fixture: %v", err)
+	}
+}
+
+func assertContainerCanConnect(t *testing.T, p *Provider, containerName string, addr netip.Addr, port uint16) {
+	t.Helper()
+	cmd := []string{"sh", "-c", "test \"$(echo ping | nc -w 2 " + addr.String() + " " + strconv.Itoa(int(port)) + ")\" = ping"}
+	deadline := time.Now().Add(10 * time.Second)
+	var last client.ExecInspectResult
+	for time.Now().Before(deadline) {
+		exec, err := p.cli.ExecCreate(context.Background(), containerName, client.ExecCreateOptions{Cmd: cmd})
+		if err != nil {
+			t.Fatalf("create connectivity check in %s: %v", containerName, err)
+		}
+		if _, err := p.cli.ExecStart(context.Background(), exec.ID, client.ExecStartOptions{}); err != nil {
+			t.Fatalf("run connectivity check in %s: %v", containerName, err)
+		}
+		for time.Now().Before(deadline) {
+			last, err = p.cli.ExecInspect(context.Background(), exec.ID, client.ExecInspectOptions{})
+			if err != nil {
+				t.Fatalf("inspect connectivity check in %s: %v", containerName, err)
+			}
+			if !last.Running {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if !last.Running && last.ExitCode == 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("%s cannot connect to %s:%d: running=%v exit=%d", containerName, addr, port, last.Running, last.ExitCode)
 }

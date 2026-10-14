@@ -79,7 +79,10 @@ func (UsageRollupArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
-// CapabilitySyncArgs 把 Skill、MCP 与插件的变更推送到运行中的实例（M1b S2；InstanceID 为空表示租户内全部运行中实例）。
+// CapabilitySyncInterval 是短暂故障耗尽重试后的全量对账间隔。
+const CapabilitySyncInterval = 15 * time.Minute
+
+// CapabilitySyncArgs 把能力变更推送到运行实例。InstanceID 为空时分发实例任务；TenantID 也为空时做平台周期对账。
 // 推送是幂等的，不去重：执行期间发生的变更由后放入的任务覆盖。
 type CapabilitySyncArgs struct {
 	TenantID   string `json:"tenant_id"`
@@ -92,12 +95,20 @@ func (CapabilitySyncArgs) Kind() string { return "capability_sync" }
 // InsertOpts 实现 river.JobArgsWithInsertOpts。
 func (CapabilitySyncArgs) InsertOpts() river.InsertOpts { return river.InsertOpts{MaxAttempts: 3} }
 
-// EnqueueCapabilitySync 放入一次推送（在业务事务提交之后调用；离线或未运行的实例在下次启动时得到完整配置）。
-func (q *Queue) EnqueueCapabilitySync(ctx context.Context, tenantID, instanceID string) error {
+func periodicCapabilitySyncJob() (river.JobArgs, *river.InsertOpts) {
+	// ByQueue 同时隔离旧版默认状态生成的键，避免已完成的旧任务继续阻塞周期对账。
+	return CapabilitySyncArgs{}, &river.InsertOpts{UniqueOpts: river.UniqueOpts{ByArgs: true, ByQueue: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable,
+		rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
+// EnqueueCapabilitySync 在业务事务中放入一次推送；离线实例在下次启动时得到完整配置。
+func (q *Queue) EnqueueCapabilitySync(ctx context.Context, tx pgx.Tx, tenantID, instanceID string) error {
 	if q == nil || q.client == nil {
 		return ErrQueueNotStarted
 	}
-	if _, err := q.client.Insert(ctx, CapabilitySyncArgs{TenantID: tenantID, InstanceID: instanceID}, nil); err != nil {
+	if _, err := q.client.InsertTx(ctx, tx, CapabilitySyncArgs{TenantID: tenantID, InstanceID: instanceID}, nil); err != nil {
 		return fmt.Errorf("enqueue capability sync: %w", err)
 	}
 	return nil
@@ -230,6 +241,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			func() (river.JobArgs, *river.InsertOpts) { return EgressSyncArgs{}, nil },
 			nil,
 		), river.NewPeriodicJob(
+			river.PeriodicInterval(CapabilitySyncInterval),
+			periodicCapabilitySyncJob,
+			&river.PeriodicJobOpts{RunOnStart: true},
+		), river.NewPeriodicJob(
 			river.PeriodicInterval(UsageRollupInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return UsageRollupArgs{}, nil },
 			&river.PeriodicJobOpts{RunOnStart: true},
@@ -256,7 +271,9 @@ func (w *operationWorker) Work(ctx context.Context, job *river.Job[OperationArgs
 	return w.c.Advance(ctx, job.Args.TenantID, job.Args.OperationID)
 }
 
-func (w *operationWorker) Timeout(*river.Job[OperationArgs]) time.Duration { return 2 * time.Minute }
+func (w *operationWorker) Timeout(*river.Job[OperationArgs]) time.Duration {
+	return runtimeConfigureTimeout + 2*time.Minute
+}
 
 type purgeWorker struct {
 	river.WorkerDefaults[PurgeArgs]

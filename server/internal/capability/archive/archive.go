@@ -222,7 +222,7 @@ func (fs Files) Extract(dir string) error {
 // RemoveAll 删除托管目录（其中的文件是只读的，先恢复写权限再删除）。
 func RemoveAll(dir string) error {
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err == nil {
+		if err == nil && d.Type()&os.ModeSymlink == 0 {
 			mode := os.FileMode(0o644)
 			if d.IsDir() {
 				mode = 0o755

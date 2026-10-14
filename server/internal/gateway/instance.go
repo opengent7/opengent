@@ -18,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
 // 平台层凭据（需求文档 §7.3），转发到实例前一律移除。
@@ -58,6 +59,8 @@ type Authorizer interface {
 	AuthorizeTicket(ctx context.Context, ticket, instanceID string) (Route, error)
 	// AuthorizeSession 校验 og_gw Cookie 中记录的登录会话仍然有效。
 	AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (Route, error)
+	// ReauthorizeSession 重验已建立连接，不触发实例唤醒等访问副作用。
+	ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (Route, error)
 }
 
 // ActivityRecorder 记录实例最近一次被访问的时间（空闲判定的条件 1，需求文档 §5.3.1）。
@@ -95,6 +98,8 @@ type InstanceOptions struct {
 	Now func() time.Time
 	// Activity 记录实例的访问时间；为 nil 时不记录。
 	Activity ActivityRecorder
+	// WebSocketReauthorizeInterval 是已建立 WebSocket 的平台权限重验间隔；0 使用 30 秒。
+	WebSocketReauthorizeInterval time.Duration
 }
 
 type routeKey struct{}
@@ -112,6 +117,9 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.WebSocketReauthorizeInterval <= 0 {
+		o.WebSocketReauthorizeInterval = activityInterval
 	}
 	p := &instanceProxy{o: o, ws: map[string]int{}, touched: map[string]time.Time{}, cookies: cookieCodec{key: o.CookieKey}}
 	transport := &http.Transport{
@@ -185,6 +193,7 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.touch(route, false)
+	proxyCtx := r.Context()
 	if isUpgrade(r) {
 		release, ok := p.acquireWebSocket(id)
 		if !ok {
@@ -193,23 +202,73 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
-		// 连接期间持续记录访问时间，断开时再记录一次（空闲从最后一个连接断开时开始计算）。
-		stop := make(chan struct{})
-		defer func() { close(stop); p.touch(route, true) }()
-		go func() {
-			t := time.NewTicker(activityInterval)
-			defer t.Stop()
-			for {
-				select {
-				case <-stop:
-					return
-				case <-t.C:
-					p.touch(route, true)
-				}
-			}
-		}()
+		// 已建立连接仍要重验平台会话与实例归属；取消请求上下文会让 ReverseProxy 关闭上下游连接。
+		var cancel context.CancelFunc
+		proxyCtx, cancel = context.WithCancel(proxyCtx)
+		defer func() { cancel(); p.touch(route, true) }()
+		go p.monitorWebSocket(proxyCtx, cancel, route)
 	}
-	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), routeKey{}, route)))
+	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(proxyCtx, routeKey{}, route)))
+}
+
+func (p *instanceProxy) monitorWebSocket(ctx context.Context, cancel context.CancelFunc, route Route) {
+	ticker := time.NewTicker(p.o.WebSocketReauthorizeInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			checkCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+			_, err := p.o.Authorizer.ReauthorizeSession(checkCtx, route.UserID, route.SessionID, route.InstanceID)
+			stop()
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				code := errs.From(err).Code
+				p.o.Logger.WarnContext(ctx, "closing unauthorized instance websocket", "instance_id", route.InstanceID, "user_id", route.UserID, "code", code)
+				cancel()
+				if revokesRuntimeSessions(code) {
+					p.revokeRuntimeSessions(route)
+				}
+				return
+			}
+			p.touch(route, true)
+		}
+	}
+}
+
+func revokesRuntimeSessions(code errs.Code) bool {
+	switch code {
+	case errs.CodeUnauthenticated, errs.CodePermissionDenied, errs.CodeNotFound, errs.CodeAccountDisabled,
+		errs.CodePasswordChangeRequired, errs.CodeTenantSuspended:
+		return true
+	}
+	return false
+}
+
+// revokeRuntimeSessions 吊销实例内全部 T3 会话。调用幂等；失败时做三次有界重试并留下最终错误日志。
+func (p *instanceProxy) revokeRuntimeSessions(route Route) {
+	go func() {
+		client := &runtimeagent.Client{Cert: p.o.ClientCert, Dial: func(ctx context.Context) (net.Conn, error) {
+			return p.o.Streams.OpenStream(ctx, route.NodeID, route.InstanceID, runtimeagent.ControlPort)
+		}}
+		for attempt := 1; attempt <= 3; attempt++ {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			revoked, err := client.RevokeSessions(ctx)
+			cancel()
+			if err == nil {
+				p.o.Logger.Info("runtime sessions revoked", "instance_id", route.InstanceID, "count", revoked)
+				return
+			}
+			p.o.Logger.Warn("revoke runtime sessions", "instance_id", route.InstanceID, "attempt", attempt, "error", err)
+			if attempt < 3 {
+				time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+			}
+		}
+		p.o.Logger.Error("runtime sessions could not be revoked", "instance_id", route.InstanceID)
+	}()
 }
 
 // authorize 按优先级校验平台层凭据（需求文档 §7.3、§7.7）：

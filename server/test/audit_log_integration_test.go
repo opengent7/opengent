@@ -4,10 +4,13 @@
 package test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 func TestAuditLogs(t *testing.T) {
@@ -113,5 +116,34 @@ func TestAuditLogs(t *testing.T) {
 	list(w.super, "/platform/audit-logs?tenant_id=tnt_missing")
 	if got := list(w.super, "/platform/audit-logs?action=listPlatformAuditLogs"); len(got) < 3 {
 		t.Fatalf("platform reads must be audited: %v", got)
+	}
+}
+
+func TestSuperAdminMembershipAudit(t *testing.T) {
+	c := newClient(t, nil)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	ctx := context.Background()
+	userID := mustUserID(t, c, w.super)
+	if err := db.WithTenant(ctx, w.tenantA, userID, func(q *sqlc.Queries) error {
+		_, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{TenantID: w.tenantA, UserID: userID, Role: "tenant_admin"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, c.do(http.MethodPut, "/projects/"+w.p1+"/quota", map[string]any{"instances": 5}, bearer(w.super), h), http.StatusOK, "")
+	rows := auditRows(t, "setProjectQuota", w.p1, "")
+	if len(rows) != 1 || rows[0].actorRole != "super_admin" {
+		t.Fatalf("dual-role write audit: %+v", rows)
+	}
+	expect(t, c.do(http.MethodGet, "/audit-logs", nil, bearer(w.super), h), http.StatusOK, "")
+	rows = auditRows(t, "listAuditLogs", w.tenantA, "")
+	if len(rows) != 1 || rows[0].actorRole != "super_admin" {
+		t.Fatalf("dual-role read audit: %+v", rows)
+	}
+	// 普通租户管理员的查询仍不额外写审计。
+	expect(t, c.do(http.MethodGet, "/audit-logs", nil, bearer(w.adminA), h), http.StatusOK, "")
+	if auditCount(t, "listAuditLogs", w.tenantA, "success") != 1 {
+		t.Fatal("tenant admin read added an audit entry")
 	}
 }

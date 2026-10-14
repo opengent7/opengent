@@ -7,9 +7,10 @@ SELECT * FROM model_providers WHERE tenant_id = $1 ORDER BY type;
 SELECT * FROM model_providers WHERE tenant_id = $1 AND id = $2;
 
 -- name: CreateModelProvider :one
--- API Key 保存为租户级 api_key 密钥（secret_id），供应商不再自己保存密文（G4）。
-INSERT INTO model_providers (id, tenant_id, type, name, base_url, secret_id, allowed_project_ids, models, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+-- 兼容期同时写 api_key_enc；上一版本仍从该列读取，后续版本再删除（G4）。
+INSERT INTO model_providers (id, tenant_id, type, name, base_url, secret_id, allowed_project_ids, models,
+                             api_key_enc, api_key_last4, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, sqlc.arg('api_key_enc'), sqlc.arg('api_key_last4'), sqlc.arg('created_by'))
 RETURNING *;
 
 -- name: UpdateModelProvider :one
@@ -19,6 +20,8 @@ SET name = coalesce(sqlc.narg('name'), name),
     secret_id = coalesce(sqlc.narg('secret_id'), secret_id),
     allowed_project_ids = coalesce(sqlc.narg('allowed_project_ids')::text[], allowed_project_ids),
     models = coalesce(sqlc.narg('models'), models),
+    api_key_enc = coalesce(sqlc.narg('api_key_enc'), api_key_enc),
+    api_key_last4 = coalesce(sqlc.narg('api_key_last4'), api_key_last4),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
@@ -28,18 +31,32 @@ DELETE FROM model_providers WHERE tenant_id = $1 AND id = $2;
 
 
 -- name: ListModelProvidersWithKeys :many
--- 供应商与其引用的密钥（实例下发配置时解密使用）。
-SELECT p.*, s.value_enc AS key_enc
-FROM model_providers p JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+-- 供应商与其引用的密钥（实例下发配置时解密使用）；p.api_key_enc 只供无 secret_id 的旧记录回退。
+SELECT p.*, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
+FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.tenant_id = $1
 ORDER BY p.type;
 
 -- name: CountProvidersUsingSecret :one
 SELECT count(*) FROM model_providers WHERE tenant_id = $1 AND secret_id = $2;
 
+-- name: ListModelProvidersUsingSecret :many
+SELECT * FROM model_providers WHERE tenant_id = $1 AND secret_id = $2 ORDER BY id;
+
 -- name: ListLegacyModelProviderKeys :many
 -- 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
 SELECT * FROM model_providers WHERE secret_id IS NULL AND api_key_enc IS NOT NULL;
 
+-- name: ListModelProvidersMissingLegacyKeys :many
+-- 已被旧 G4 代码清空兼容密文的供应商（平台作用域，启动时修复，保证上一版本可回退）。
+SELECT p.*, s.value_enc AS key_enc
+FROM model_providers p JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+WHERE p.api_key_enc IS NULL;
+
 -- name: SetModelProviderSecret :exec
-UPDATE model_providers SET secret_id = $3, api_key_enc = NULL, updated_at = now() WHERE tenant_id = $1 AND id = $2;
+UPDATE model_providers SET secret_id = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2;
+
+-- name: SetModelProviderLegacyKey :exec
+UPDATE model_providers
+SET api_key_enc = sqlc.arg('api_key_enc'), api_key_last4 = sqlc.arg('api_key_last4'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');

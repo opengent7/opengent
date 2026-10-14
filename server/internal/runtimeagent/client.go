@@ -5,15 +5,18 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"time"
 )
 
 // ControlPort 是 Runtime Agent 的 mTLS 控制端口。
 const ControlPort = 7444
+
+// ErrStaleConfiguration 表示实例已接受更新的能力计划，调用方必须重建完整配置后重试。
+var ErrStaleConfiguration = errors.New("stale runtime configuration")
 
 // Client 是平台访问实例内 Runtime Agent 控制 API 的客户端（D-020）。连接经节点隧道到达实例，
 // 因此 Dial 由调用方提供；Runtime Agent 使用自签名服务端证书，身份由隧道路径保证，客户端以平台组件证书认证。
@@ -31,7 +34,7 @@ type Pairing struct {
 }
 
 func (c *Client) http() *http.Client {
-	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
+	return &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			raw, err := c.Dial(ctx)
@@ -74,6 +77,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != want {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if path == "/v1/config" && resp.StatusCode == http.StatusConflict {
+			return fmt.Errorf("%w: %s", ErrStaleConfiguration, bytes.TrimSpace(msg))
+		}
 		return fmt.Errorf("%s %s: status %d: %s", method, path, resp.StatusCode, bytes.TrimSpace(msg))
 	}
 	if out != nil {

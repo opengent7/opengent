@@ -201,11 +201,21 @@ func checkPluginSecrets(ctx context.Context, q *sqlc.Queries, tenantID string, r
 			return nil, invalidArgument("secret_refs", fmt.Errorf("invalid or duplicate env_name %q", r.EnvName))
 		}
 		seen[r.EnvName] = true
-		if _, err := referencedSecret(ctx, q, tenantID, "tenant", "", r.SecretID); err != nil {
-			return nil, err
-		}
 		if !slices.Contains(secretIDs, r.SecretID) {
 			secretIDs = append(secretIDs, r.SecretID)
+		}
+	}
+	// 与密钥范围更新共用锁，并固定多密钥的加锁顺序。
+	slices.Sort(secretIDs)
+	for _, secretID := range secretIDs {
+		if _, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: tenantID, ID: secretID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, invalidArgument("secret_id", fmt.Errorf("secret %s cannot be used here", secretID))
+			}
+			return nil, err
+		}
+		if _, err := referencedSecret(ctx, q, tenantID, "tenant", "", secretID); err != nil {
+			return nil, err
 		}
 	}
 	if secretIDs == nil {
@@ -220,7 +230,7 @@ func (s *CapabilityService) UpdateAgentPlugin(ctx context.Context, id string, in
 		return PluginView{}, invalidArgument("description", errors.New("must be at most 500 characters"))
 	}
 	var out PluginView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadPlugin(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -240,6 +250,19 @@ func (s *CapabilityService) UpdateAgentPlugin(ctx context.Context, id string, in
 			secretIDs, err := checkPluginSecrets(ctx, q, a.tenantID, *in.SecretRefs)
 			if err != nil {
 				return err
+			}
+			if cur.CurrentVersionID.Valid {
+				version, err := q.GetAgentPluginVersion(ctx, sqlc.GetAgentPluginVersionParams{TenantID: a.tenantID, PluginID: id, ID: cur.CurrentVersionID.String})
+				if err != nil {
+					return err
+				}
+				v, err := pluginVersionView(sqlc.ListAgentPluginVersionsRow(version))
+				if err != nil {
+					return err
+				}
+				if err := checkRequiredPluginSecrets(v.Manifest.Env, *in.SecretRefs); err != nil {
+					return err
+				}
 			}
 			refs := *in.SecretRefs
 			if refs == nil {
@@ -264,13 +287,12 @@ func (s *CapabilityService) UpdateAgentPlugin(ctx context.Context, id string, in
 	if err != nil {
 		return PluginView{}, fmt.Errorf("update agent plugin: %w", err)
 	}
-	s.changed(ctx, "")
 	return out, nil
 }
 
 // DeleteAgentPlugin 删除插件及其版本、下发方式与实例开关（租户管理员）。
 func (s *CapabilityService) DeleteAgentPlugin(ctx context.Context, id string) error {
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadPlugin(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -289,7 +311,6 @@ func (s *CapabilityService) DeleteAgentPlugin(ctx context.Context, id string) er
 	if err != nil {
 		return fmt.Errorf("delete agent plugin: %w", err)
 	}
-	s.changed(ctx, "")
 	return nil
 }
 
@@ -402,7 +423,7 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 // 被拉黑的插件不能发布。
 func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, pluginID, versionID string, allowDomains []string) (PluginView, error) {
 	var out PluginView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadPlugin(ctx, q, a, pluginID, true)
 		if err != nil {
 			return err
@@ -428,15 +449,11 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 		if err := json.Unmarshal(cur.SecretRefs, &refs); err != nil {
 			return err
 		}
-		var missing []string
-		for _, env := range v.Manifest.Env {
-			if !slices.ContainsFunc(refs, func(r PluginSecretRef) bool { return r.EnvName == env }) {
-				missing = append(missing, env)
-			}
+		if _, err := checkPluginSecrets(ctx, q, a.tenantID, refs); err != nil {
+			return err
 		}
-		if len(missing) > 0 {
-			return errs.New(errs.CodeInvalidState, "choose a secret for every environment variable the plugin needs").
-				WithDetails(map[string]any{"missing_env": missing})
+		if err := checkRequiredPluginSecrets(v.Manifest.Env, refs); err != nil {
+			return err
 		}
 		if err := q.ApproveAgentPluginVersion(ctx, sqlc.ApproveAgentPluginVersionParams{TenantID: a.tenantID, ID: versionID, ApprovedBy: text(a.p.UserID)}); err != nil {
 			return err
@@ -461,7 +478,6 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 	if err != nil {
 		return PluginView{}, fmt.Errorf("approve agent plugin version: %w", err)
 	}
-	s.changed(ctx, "")
 	if len(allowDomains) > 0 {
 		// 管理员在发布时一并确认的域名加入租户级白名单（S3）。
 		if _, err := s.AllowPluginEgress(ctx, pluginID, versionID, allowDomains); err != nil {
@@ -469,4 +485,18 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 		}
 	}
 	return out, nil
+}
+
+func checkRequiredPluginSecrets(required []string, refs []PluginSecretRef) error {
+	var missing []string
+	for _, env := range required {
+		if !slices.ContainsFunc(refs, func(r PluginSecretRef) bool { return r.EnvName == env }) {
+			missing = append(missing, env)
+		}
+	}
+	if len(missing) > 0 {
+		return errs.New(errs.CodeInvalidState, "choose a secret for every environment variable the plugin needs").
+			WithDetails(map[string]any{"missing_env": missing})
+	}
+	return nil
 }

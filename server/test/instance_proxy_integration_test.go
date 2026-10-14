@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,7 +26,16 @@ const envDomain = "env.opengent.test"
 // startFakeForward 模拟实例内的转发端口：mTLS（只接受平台 CA 签发的证书），回显收到的请求；
 // WebSocket 升级后逐字节回显。
 func startFakeForward(t *testing.T, np *nodePlatform) string {
+	addr, _ := startClosableFakeForward(t, np)
+	return addr
+}
+
+func startClosableFakeForward(t *testing.T, np *nodePlatform) (string, func()) {
 	t.Helper()
+	var (
+		mu    sync.Mutex
+		conns = map[net.Conn]struct{}{}
+	)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			hj, _ := w.(http.Hijacker)
@@ -33,7 +43,15 @@ func startFakeForward(t *testing.T, np *nodePlatform) string {
 			if err != nil {
 				return
 			}
-			defer func() { _ = conn.Close() }()
+			mu.Lock()
+			conns[conn] = struct{}{}
+			mu.Unlock()
+			defer func() {
+				mu.Lock()
+				delete(conns, conn)
+				mu.Unlock()
+				_ = conn.Close()
+			}()
 			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
 			_ = rw.Flush()
 			_, _ = io.Copy(conn, rw)
@@ -53,11 +71,22 @@ func startFakeForward(t *testing.T, np *nodePlatform) string {
 	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: np.built.CA.Pool()}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return srv.Listener.Addr().String()
+	closeActive := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for conn := range conns {
+			_ = conn.Close()
+		}
+	}
+	return srv.Listener.Addr().String(), closeActive
 }
 
 // startGateway 运行 Gateway 的 HTTP 入口（与 app.RunGateway 相同的组装），实例域名为 env.opengent.test。
 func startGateway(t *testing.T, lp *lifecyclePlatform) *httptest.Server {
+	return startGatewayWithReauthorizeInterval(t, lp, 0)
+}
+
+func startGatewayWithReauthorizeInterval(t *testing.T, lp *lifecyclePlatform, interval time.Duration) *httptest.Server {
 	t.Helper()
 	cfg := &config.Gateway{
 		HTTP: config.GatewayHTTP{
@@ -66,7 +95,9 @@ func startGateway(t *testing.T, lp *lifecyclePlatform) *httptest.Server {
 		},
 		Auth: config.GatewayAuth{SigningKey: testConfig().Auth.SigningKey},
 	}
-	h, err := app.GatewayHandler(cfg, app.GatewayDeps{DB: db, Hub: lp.hub, CA: lp.built.CA}, discard)
+	h, err := app.GatewayHandler(cfg, app.GatewayDeps{
+		DB: db, Hub: lp.hub, CA: lp.built.CA, WebSocketReauthorizeInterval: interval,
+	}, discard)
 	if err != nil {
 		t.Fatal(err)
 	}

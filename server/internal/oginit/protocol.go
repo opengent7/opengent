@@ -97,6 +97,7 @@ type File struct {
 type Response struct {
 	OK      bool     `json:"ok"`
 	Error   string   `json:"error,omitempty"`
+	Stale   bool     `json:"stale,omitempty"`
 	Pairing *Pairing `json:"pairing,omitempty"`
 	Revoked int      `json:"revoked,omitempty"`
 	// Warnings 是同步 Skill、MCP 与插件时的警告（不含密钥）。

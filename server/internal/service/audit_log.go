@@ -66,8 +66,7 @@ func NewAuditLogService(s *store.Store, rec *audit.Recorder) *AuditLogService {
 	return &AuditLogService{store: s, audit: rec}
 }
 
-// List 返回当前租户的审计日志（租户管理员、审计员）。超级管理员不是本租户的租户管理员时属于跨租户访问，
-// 本次查询写入审计。
+// List 返回当前租户的审计日志（租户管理员、审计员）。超级管理员的查询始终写入审计。
 func (s *AuditLogService) List(ctx context.Context, f AuditLogFilter, pageSize int, pageToken string) (*AuditLogPage, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

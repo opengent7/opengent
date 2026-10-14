@@ -605,6 +605,12 @@ func (s *InstanceService) delete(ctx context.Context, q *sqlc.Queries, tx pgx.Tx
 	if err := q.SetInstanceDeleteAfter(ctx, sqlc.SetInstanceDeleteAfterParams{TenantID: inst.TenantID, ID: inst.ID, DeleteAfter: ts(deleteAfter)}); err != nil {
 		return sqlc.Operation{}, inst, err
 	}
+	if err := q.MarkInstanceSessionRevokePending(ctx, sqlc.MarkInstanceSessionRevokePendingParams{
+		TenantID: inst.TenantID, ID: inst.ID,
+	}); err != nil {
+		return sqlc.Operation{}, inst, err
+	}
+	inst.SessionRevokeVersion++
 	op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpDelete, domain.StateDeletePending, actor, key)
 	if err != nil {
 		return op, inst, err

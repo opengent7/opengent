@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -30,20 +32,33 @@ func (f *fakeRuntime) Start(env map[string]string) error {
 func (f *fakeRuntime) Status() Status { return Status{RuntimeRunning: f.running} }
 
 type fakeAgent struct {
-	files   []File
-	secrets []SecretFile
-	plan    json.RawMessage
-	scopes  []string
+	files        []File
+	secrets      []SecretFile
+	plan         json.RawMessage
+	plans        []json.RawMessage
+	scopes       []string
+	syncErr      error
+	fileWrites   int
+	secretWrites int
 }
 
-func (f *fakeAgent) WriteSecrets(_ context.Context, s []SecretFile) error { f.secrets = s; return nil }
+func (f *fakeAgent) WriteSecrets(_ context.Context, s []SecretFile) error {
+	f.secretWrites++
+	f.secrets = s
+	return nil
+}
 
 func (f *fakeAgent) SyncCapabilities(_ context.Context, plan json.RawMessage) ([]string, error) {
 	f.plan = plan
-	return []string{"skill x: skipped"}, nil
+	f.plans = append(f.plans, append(json.RawMessage(nil), plan...))
+	return []string{"skill x: skipped"}, f.syncErr
 }
 
-func (f *fakeAgent) WriteFiles(_ context.Context, files []File) error { f.files = files; return nil }
+func (f *fakeAgent) WriteFiles(_ context.Context, files []File) error {
+	f.fileWrites++
+	f.files = files
+	return nil
+}
 
 func (f *fakeAgent) IssuePairing(_ context.Context, scopes []string) (*Pairing, error) {
 	f.scopes = scopes
@@ -141,6 +156,198 @@ func TestHandle(t *testing.T) {
 	}
 	if r := s.Handle(ctx, Request{Op: "exec"}); r.OK {
 		t.Fatal("unknown operations must be rejected")
+	}
+}
+
+type blockingRuntime struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (r *blockingRuntime) Start(map[string]string) error {
+	r.once.Do(func() { close(r.started) })
+	<-r.release
+	return nil
+}
+
+func (*blockingRuntime) Status() Status { return Status{} }
+
+type observingAgent struct {
+	fakeAgent
+	syncStarted chan struct{}
+	once        sync.Once
+}
+
+func (a *observingAgent) SyncCapabilities(_ context.Context, plan json.RawMessage) ([]string, error) {
+	a.once.Do(func() { close(a.syncStarted) })
+	a.plan = plan
+	return nil, nil
+}
+
+func TestHandleSerializesRuntimeConfigurationAndCapabilitySync(t *testing.T) {
+	runtime := &blockingRuntime{started: make(chan struct{}), release: make(chan struct{})}
+	agent := &observingAgent{syncStarted: make(chan struct{})}
+	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
+	startDone := make(chan Response, 1)
+	go func() {
+		startDone <- server.Handle(context.Background(), Request{Op: OpStartRuntime})
+	}()
+	<-runtime.started
+
+	syncDone := make(chan Response, 1)
+	go func() {
+		syncDone <- server.Handle(context.Background(), Request{
+			Op: OpSyncCapabilities, Capabilities: json.RawMessage(`{"skills":[]}`),
+		})
+	}()
+	select {
+	case <-agent.syncStarted:
+		t.Fatal("capability sync entered while runtime configuration was still in progress")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(runtime.release)
+	if response := <-startDone; !response.OK {
+		t.Fatalf("start runtime: %+v", response)
+	}
+	select {
+	case <-agent.syncStarted:
+	case <-time.After(time.Second):
+		t.Fatal("capability sync did not proceed after runtime configuration completed")
+	}
+	if response := <-syncDone; !response.OK {
+		t.Fatalf("sync capabilities: %+v", response)
+	}
+}
+
+func TestHandleSkipsStaleCapabilityRevisions(t *testing.T) {
+	runtime, agent := &fakeRuntime{}, &fakeAgent{}
+	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
+	apply := func(op string, plan json.RawMessage) {
+		t.Helper()
+		response := server.Handle(context.Background(), Request{Op: op, Capabilities: plan})
+		if !response.OK {
+			t.Fatalf("apply %s %s: %+v", op, plan, response)
+		}
+	}
+
+	apply(OpSyncCapabilities, json.RawMessage(`{"skills":[]}`))
+	apply(OpSyncCapabilities, json.RawMessage(`{"revision":2,"skills":[{"tag":"new"}]}`))
+	apply(OpSyncCapabilities, json.RawMessage(`{"revision":1,"skills":[{"tag":"old"}]}`))
+	apply(OpSyncCapabilities, json.RawMessage(`{"skills":[{"tag":"legacy"}]}`))
+	if got := len(agent.plans); got != 2 {
+		t.Fatalf("stale and legacy plans must be skipped after revision 2, sync calls=%d", got)
+	}
+
+	apply(OpSyncCapabilities, json.RawMessage(`{"revision":2,"skills":[{"tag":"retry"}]}`))
+	if got := len(agent.plans); got != 3 {
+		t.Fatalf("the current revision must remain retryable, sync calls=%d", got)
+	}
+	starts := runtime.starts
+	response := server.Handle(context.Background(), Request{
+		Op: OpStartRuntime, Capabilities: json.RawMessage(`{"revision":1,"skills":[{"tag":"old-start"}]}`),
+	})
+	if !response.OK || !response.Stale {
+		t.Fatalf("a stale start plan must return a stale response: %+v", response)
+	}
+	if got := len(agent.plans); got != 3 {
+		t.Fatalf("a stale start plan must not overwrite current capabilities, sync calls=%d", got)
+	}
+	if runtime.starts != starts {
+		t.Fatalf("a stale complete config must not restart the runtime, starts=%d", runtime.starts)
+	}
+}
+
+func TestStaleStartRuntimeDoesNotMutateInstance(t *testing.T) {
+	runtime, agent := &fakeRuntime{}, &fakeAgent{}
+	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
+	initial := Request{
+		Op:           OpStartRuntime,
+		Env:          map[string]string{"MODEL": "current"},
+		Files:        []File{{Path: ".codex/config.toml", Content: "current"}},
+		Secrets:      []SecretFile{{Name: "token", Content: "current"}},
+		Capabilities: json.RawMessage(`{"revision":10,"skills":[]}`),
+	}
+	if response := server.Handle(context.Background(), initial); !response.OK || response.Stale {
+		t.Fatalf("initial config: %+v", response)
+	}
+	if response := server.Handle(context.Background(), Request{
+		Op: OpSyncCapabilities, Capabilities: json.RawMessage(`{"revision":11,"skills":[]}`),
+	}); !response.OK || response.Stale {
+		t.Fatalf("new capability sync: %+v", response)
+	}
+
+	stale := Request{
+		Op:           OpStartRuntime,
+		Env:          map[string]string{"MODEL": "stale"},
+		Files:        []File{{Path: ".codex/config.toml", Content: "stale"}},
+		Secrets:      []SecretFile{{Name: "token", Content: "stale"}},
+		Capabilities: json.RawMessage(`{"revision":10,"skills":[]}`),
+	}
+	response := server.Handle(context.Background(), stale)
+	if !response.OK || !response.Stale {
+		t.Fatalf("stale complete config: %+v", response)
+	}
+	if agent.fileWrites != 1 || agent.secretWrites != 1 || len(agent.plans) != 2 || runtime.starts != 1 {
+		t.Fatalf("stale config mutated the instance: file_writes=%d secret_writes=%d plans=%d starts=%d",
+			agent.fileWrites, agent.secretWrites, len(agent.plans), runtime.starts)
+	}
+	if runtime.env["MODEL"] != "current" || agent.files[0].Content != "current" || agent.secrets[0].Content != "current" {
+		t.Fatalf("stale values replaced current state: env=%v files=%v secrets=%v", runtime.env, agent.files, agent.secrets)
+	}
+}
+
+func TestFailedCapabilityPlanRejectsOlderRevisionsAndAllowsRetry(t *testing.T) {
+	runtime := &fakeRuntime{}
+	agent := &fakeAgent{syncErr: errors.New("install failed")}
+	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
+	response := server.Handle(context.Background(), Request{
+		Op: OpStartRuntime, Capabilities: json.RawMessage(`{"revision":4,"skills":[]}`),
+	})
+	if response.OK || runtime.starts != 0 {
+		t.Fatalf("an unclassified sync failure must block startup: response=%+v starts=%d", response, runtime.starts)
+	}
+
+	agent.syncErr = nil
+	response = server.Handle(context.Background(), Request{
+		Op: OpSyncCapabilities, Capabilities: json.RawMessage(`{"revision":3,"skills":[]}`),
+	})
+	if !response.OK || len(agent.plans) != 1 {
+		t.Fatalf("revision 3 must be skipped after revision 4 was accepted: response=%+v plans=%d", response, len(agent.plans))
+	}
+	response = server.Handle(context.Background(), Request{
+		Op: OpSyncCapabilities, Capabilities: json.RawMessage(`{"skills":[]}`),
+	})
+	if !response.OK || len(agent.plans) != 1 {
+		t.Fatalf("a legacy plan must be skipped after revision 4 was accepted: response=%+v plans=%d", response, len(agent.plans))
+	}
+	response = server.Handle(context.Background(), Request{
+		Op: OpSyncCapabilities, Capabilities: json.RawMessage(`{"revision":4,"skills":[]}`),
+	})
+	if !response.OK || len(agent.plans) != 2 {
+		t.Fatalf("revision 4 must remain retryable after failure: response=%+v plans=%d", response, len(agent.plans))
+	}
+}
+
+func TestCapabilityApplyFailureDoesNotBlockRuntimeStartup(t *testing.T) {
+	runtime := &fakeRuntime{}
+	agent := &fakeAgent{syncErr: &CapabilityApplyError{Failures: []string{"plugin install failed"}}}
+	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
+	plan := json.RawMessage(`{"revision":4,"plugins":[]}`)
+
+	response := server.Handle(context.Background(), Request{Op: OpStartRuntime, Capabilities: plan})
+	if !response.OK || runtime.starts != 1 || len(response.Warnings) != 2 || !strings.Contains(response.Warnings[1], "plugin install failed") {
+		t.Fatalf("adapter failure must be visible without blocking runtime startup: response=%+v starts=%d", response, runtime.starts)
+	}
+	response = server.Handle(context.Background(), Request{Op: OpSyncCapabilities, Capabilities: plan})
+	if response.OK || len(agent.plans) != 2 {
+		t.Fatalf("hot sync failure must remain retryable: response=%+v plans=%d", response, len(agent.plans))
+	}
+	agent.syncErr = nil
+	response = server.Handle(context.Background(), Request{Op: OpSyncCapabilities, Capabilities: plan})
+	if !response.OK || len(agent.plans) != 3 {
+		t.Fatalf("the same revision must recover after retry: response=%+v plans=%d", response, len(agent.plans))
 	}
 }
 

@@ -87,7 +87,7 @@ SELECT * FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 ORDER BY crea
 SELECT * FROM target_nodes WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[]);
 
 -- name: GetTargetNode :one
-SELECT * FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3;
+SELECT * FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3 FOR UPDATE;
 
 -- name: SetNodeScheduling :one
 UPDATE target_nodes SET cordoned = $4, draining = $5, updated_at = now()
@@ -95,7 +95,12 @@ WHERE tenant_id = $1 AND target_id = $2 AND id = $3
 RETURNING *;
 
 -- name: DeleteTargetNode :execrows
-DELETE FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3;
+DELETE FROM target_nodes n
+WHERE n.tenant_id = $1 AND n.target_id = $2 AND n.id = $3
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_instances i
+      WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state <> 'purged'
+  );
 
 -- name: CreateRegistrationToken :one
 INSERT INTO registration_tokens (id, tenant_id, target_id, token_hash, expires_at, created_by)

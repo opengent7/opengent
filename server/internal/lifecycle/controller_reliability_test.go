@@ -1,0 +1,226 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+func TestSyncCapabilitiesReturnsBuildFailure(t *testing.T) {
+	buildErr := errors.New("invalid capability bundle")
+	nodes := &reliabilityNodeControl{}
+	c := reliabilityController([]sqlc.AgentInstance{
+		{ID: "ins_bad", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}},
+	}, nodes)
+	c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
+		return nil, buildErr
+	})
+	if err := c.syncCapabilities(context.Background(), "tnt_test", "ins_bad"); !errors.Is(err, buildErr) {
+		t.Fatalf("sync error = %v, want build error", err)
+	}
+	if len(nodes.opened) != 0 {
+		t.Fatalf("must not push an incomplete plan: %v", nodes.opened)
+	}
+}
+
+func TestSyncCapabilitiesReturnsRuntimeFailure(t *testing.T) {
+	rpcErr := errors.New("runtime unavailable")
+	nodes := &reliabilityNodeControl{openErr: rpcErr}
+	c := reliabilityController([]sqlc.AgentInstance{
+		{ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}},
+	}, nodes)
+	c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
+		return &runtimeagent.Capabilities{}, nil
+	})
+
+	err := c.syncCapabilities(context.Background(), "tnt_test", "ins_test")
+	if !errors.Is(err, rpcErr) {
+		t.Fatalf("sync error = %v, want runtime error", err)
+	}
+	if !reflect.DeepEqual(nodes.opened, []string{"ins_test"}) {
+		t.Fatalf("runtime calls = %v, want ins_test", nodes.opened)
+	}
+}
+
+func TestStopTimeoutIncludesPersistedGrace(t *testing.T) {
+	c := NewController(Options{StopTimeout: 3 * time.Minute, StopGrace: time.Minute})
+	for _, graceSeconds := range []int32{300, 600} {
+		t.Run((time.Duration(graceSeconds) * time.Second).String(), func(t *testing.T) {
+			op := sqlc.Operation{StopGraceSeconds: pgtype.Int4{Int32: graceSeconds, Valid: true}}
+			want := time.Duration(graceSeconds)*time.Second + time.Minute
+			if got := c.stopTimeout(op); got != want {
+				t.Fatalf("stopTimeout(%ds) = %s, want %s", graceSeconds, got, want)
+			}
+		})
+	}
+}
+
+func TestOperationWorkerTimeoutCoversRuntimeConfiguration(t *testing.T) {
+	got := (&operationWorker{}).Timeout(nil)
+	if got <= runtimeConfigureTimeout {
+		t.Fatalf("operation worker timeout = %s, must exceed runtime configuration timeout %s", got, runtimeConfigureTimeout)
+	}
+	if got < 8*time.Minute {
+		t.Fatalf("operation worker timeout = %s, want at least 8m", got)
+	}
+}
+
+func reliabilityController(instances []sqlc.AgentInstance, nodes *reliabilityNodeControl) *Controller {
+	return NewController(Options{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Store:  reliabilityStore{db: &reliabilityDB{instances: instances}},
+		Nodes:  nodes,
+	})
+}
+
+type reliabilityStore struct{ db *reliabilityDB }
+
+func (s reliabilityStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+	return fn(sqlc.New(s.db))
+}
+
+func (reliabilityStore) WithScopeTx(context.Context, store.Scope, func(*sqlc.Queries, pgx.Tx) error) error {
+	return errors.New("unexpected transaction")
+}
+
+type reliabilityDB struct{ instances []sqlc.AgentInstance }
+
+func (*reliabilityDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("unexpected exec")
+}
+
+func (db *reliabilityDB) Query(_ context.Context, query string, _ ...any) (pgx.Rows, error) {
+	if !strings.Contains(query, "ListRunningInstancesForSync") {
+		return nil, errors.New("unexpected query")
+	}
+	return &reliabilityRows{instances: db.instances, index: -1}, nil
+}
+
+func (*reliabilityDB) QueryRow(context.Context, string, ...any) pgx.Row {
+	return reliabilityRow{err: errors.New("unexpected query row")}
+}
+
+type reliabilityRow struct{ err error }
+
+func (r reliabilityRow) Scan(...any) error { return r.err }
+
+type reliabilityRows struct {
+	instances []sqlc.AgentInstance
+	index     int
+	closed    bool
+}
+
+func (r *reliabilityRows) Close()                                     { r.closed = true }
+func (*reliabilityRows) Err() error                                   { return nil }
+func (*reliabilityRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (*reliabilityRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (*reliabilityRows) RawValues() [][]byte                          { return nil }
+func (*reliabilityRows) Conn() *pgx.Conn                              { return nil }
+func (*reliabilityRows) TypeMap() *pgtype.Map                         { return nil }
+
+func (r *reliabilityRows) Next() bool {
+	r.index++
+	if r.index >= len(r.instances) {
+		r.Close()
+		return false
+	}
+	return true
+}
+
+func (r *reliabilityRows) Values() ([]any, error) {
+	if r.index < 0 || r.index >= len(r.instances) {
+		return nil, errors.New("no current row")
+	}
+	return reliabilityInstanceValues(r.instances[r.index]), nil
+}
+
+func (r *reliabilityRows) Scan(dest ...any) error {
+	values, err := r.Values()
+	if err != nil {
+		return err
+	}
+	if len(dest) != len(values) {
+		return errors.New("unexpected scan width")
+	}
+	for i := range dest {
+		dst := reflect.ValueOf(dest[i])
+		if dst.Kind() != reflect.Pointer || dst.IsNil() {
+			return errors.New("scan destination is not a pointer")
+		}
+		dst.Elem().Set(reflect.ValueOf(values[i]))
+	}
+	return nil
+}
+
+func reliabilityInstanceValues(i sqlc.AgentInstance) []any {
+	return []any{
+		i.ID, i.TenantID, i.ProjectID, i.OwnerID, i.Name, i.State, i.DesiredState, i.TargetID, i.NodeID,
+		i.InstanceClass, i.CpuMillis, i.MemoryBytes, i.DiskBytes, i.RuntimeVersionID, i.Image, i.SandboxRuntime,
+		i.ActualState, i.ActualDetail, i.StatusReason, i.StatusMessage, i.DeleteAfter, i.Pinned, i.LastActiveAt,
+		i.StateChangedAt, i.CreatedAt, i.UpdatedAt, i.SandboxLevel, i.KeepAwakeUntil, i.SessionRevokeVersion,
+	}
+}
+
+type reliabilityNodeControl struct {
+	dial    func(context.Context) (net.Conn, error)
+	openErr error
+	opened  []string
+}
+
+func (*reliabilityNodeControl) Send(context.Context, string, *tunnelv1.ControlMessage) error {
+	return errors.New("unexpected control message")
+}
+
+func (n *reliabilityNodeControl) OpenStream(ctx context.Context, _, instanceID string, _ uint32) (net.Conn, error) {
+	n.opened = append(n.opened, instanceID)
+	if n.dial != nil {
+		return n.dial(ctx)
+	}
+	return nil, n.openErr
+}
+
+func TestConfigureRebuildsSnapshotAfterStaleResponse(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "stale configuration", http.StatusConflict)
+	}))
+	defer server.Close()
+	nodes := &reliabilityNodeControl{dial: func(ctx context.Context) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}}
+	c := reliabilityController(nil, nodes)
+	c.o.PlatformCert = server.TLS.Certificates[0]
+	calls := 0
+	c.o.Config = func(context.Context, sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+		calls++
+		return runtimeagent.ConfigRequest{Capabilities: &runtimeagent.Capabilities{Revision: int64(calls)}}, nil
+	}
+	inst := sqlc.AgentInstance{ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}}
+	op := sqlc.Operation{ID: "op_test", TenantID: "tnt_test"}
+	next, err := c.configure(context.Background(), op, inst)
+	if err != nil || next.wait == 0 {
+		t.Fatalf("stale configuration should retry: next=%+v err=%v", next, err)
+	}
+	cfg, err := c.configFor(context.Background(), op.ID, inst)
+	if err != nil || calls != 2 || cfg.Capabilities.Revision != 2 {
+		t.Fatalf("configuration was not rebuilt: calls=%d err=%v", calls, err)
+	}
+	c.clearConfig(op.ID)
+}

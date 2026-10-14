@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"sync"
 	"time"
 )
 
@@ -40,6 +42,10 @@ type Server struct {
 	PeerUID    PeerUID
 	AllowedUID uint32
 	Logger     *slog.Logger
+
+	applyMu sync.Mutex
+	// latestRevision 由 applyMu 保护；0 表示尚未接收带版本的计划。
+	latestRevision int64
 }
 
 // Serve 接受连接直到监听关闭。
@@ -97,16 +103,29 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateSecrets(req.Secrets); err != nil {
 			return fail(err)
 		}
+		s.applyMu.Lock()
+		defer s.applyMu.Unlock()
+		if s.acceptCapabilityRevision(req.Capabilities) {
+			return Response{OK: true, Stale: true}
+		}
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			return fail(err)
 		}
 		if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
 			return fail(err)
 		}
-		// Skill、MCP 与插件同步失败不阻止 T3 启动（实例仍可使用），只记录警告。
-		warnings := s.syncCapabilities(ctx, req.Capabilities)
+		// 适配器安装失败不阻止 T3 启动；协议、配置与执行错误仍阻止实例就绪。
+		warnings, syncErr := s.syncCapabilities(ctx, req.Capabilities)
+		var applyErr *CapabilityApplyError
+		if syncErr != nil && !errors.As(syncErr, &applyErr) {
+			return fail(syncErr)
+		}
 		if err := s.Runtime.Start(req.Env); err != nil {
 			return fail(err)
+		}
+		if applyErr != nil {
+			warnings = append(warnings, applyErr.Error())
+			s.Logger.Warn("runtime started with capability failures", "failures", len(applyErr.Failures))
 		}
 		s.Logger.Info("runtime (re)started", "env_keys", len(req.Env), "files", len(req.Files), "secrets", len(req.Secrets))
 		return Response{OK: true, Warnings: warnings}
@@ -114,7 +133,16 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if len(req.Capabilities) == 0 {
 			return fail(errors.New("capabilities are required"))
 		}
-		return Response{OK: true, Warnings: s.syncCapabilities(ctx, req.Capabilities)}
+		s.applyMu.Lock()
+		defer s.applyMu.Unlock()
+		if s.acceptCapabilityRevision(req.Capabilities) {
+			return Response{OK: true, Stale: true}
+		}
+		warnings, err := s.syncCapabilities(ctx, req.Capabilities)
+		if err != nil {
+			return fail(err)
+		}
+		return Response{OK: true, Warnings: warnings}
 	case OpIssuePairing:
 		p, err := s.Agent.IssuePairing(ctx, MemberScopes)
 		if err != nil {
@@ -144,20 +172,40 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	return fail(errors.New("unknown operation"))
 }
 
-// syncCapabilities 以 agent 身份执行同步计划；失败转为警告。
-func (s *Server) syncCapabilities(ctx context.Context, plan json.RawMessage) []string {
+// acceptCapabilityRevision 在完整应用前接受计划版本。返回 true 表示已有更新版本，调用方不得再修改实例状态。
+// 相同版本允许重试；revision 0 只在尚未接收带版本的计划时兼容。调用方必须持有 applyMu。
+func (s *Server) acceptCapabilityRevision(plan json.RawMessage) bool {
+	var meta struct {
+		Revision int64 `json:"revision"`
+	}
+	valid := len(plan) == 0
+	if len(plan) > 0 {
+		valid = json.Unmarshal(plan, &meta) == nil
+	}
+	if valid && meta.Revision < s.latestRevision {
+		s.Logger.Info("skipped stale capability plan", "revision", meta.Revision, "latest_revision", s.latestRevision)
+		return true
+	}
+	if valid && meta.Revision > s.latestRevision {
+		s.latestRevision = meta.Revision
+	}
+	return false
+}
+
+// syncCapabilities 以 agent 身份执行同步计划。
+func (s *Server) syncCapabilities(ctx context.Context, plan json.RawMessage) ([]string, error) {
 	if len(plan) == 0 {
-		return nil
+		return nil, nil
 	}
 	warnings, err := s.Agent.SyncCapabilities(ctx, plan)
-	if err != nil {
-		warnings = append(warnings, "sync capabilities: "+err.Error())
-	}
 	for _, w := range warnings {
 		s.Logger.Warn("capability sync", "warning", w)
+	}
+	if err != nil {
+		return warnings, fmt.Errorf("sync capabilities: %w", err)
 	}
 	if len(warnings) == 0 {
 		s.Logger.Info("capabilities synced")
 	}
-	return warnings
+	return warnings, nil
 }

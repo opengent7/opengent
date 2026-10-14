@@ -25,28 +25,36 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
+// runtimeConfigureTimeout 包含包安装时间；River worker 必须给配置调用留出完整预算。
+const runtimeConfigureTimeout = 8 * time.Minute
+
 // 操作的执行阶段，与 operations.phase 一致。
 const (
-	phaseSchedule    = "schedule"
-	phaseEnsure      = "ensure"
-	phaseAwaitEnsure = "await_ensure"
-	phaseConfigure   = "configure"
-	phaseAwaitReady  = "await_ready"
-	phaseStop        = "stop"
-	phaseAwaitStop   = "await_stop"
-	phaseDelete      = "delete"
-	phaseAwaitDelete = "await_delete"
+	phaseSchedule               = "schedule"
+	phaseEnsure                 = "ensure"
+	phaseAwaitEnsure            = "await_ensure"
+	phaseConfigure              = "configure"
+	phaseAwaitReady             = "await_ready"
+	phaseRevokeBeforeStop       = "revoke_sessions_before_stop"
+	phaseRevokeBeforeConfigure  = "revoke_sessions_before_configure"
+	phaseStop                   = "stop"
+	phaseAwaitStop              = "await_stop"
+	phaseStopWithPendingRevoke  = "stop_with_pending_session_revoke"
+	phaseAwaitStopPendingRevoke = "await_stop_with_pending_session_revoke"
+	phaseDelete                 = "delete"
+	phaseAwaitDelete            = "await_delete"
 )
 
 // 操作失败时写入实例 status_reason 与 operations.error_code 的原因码。
 const (
-	ReasonNoCapacity       = "NO_CAPACITY"
-	ReasonNodeUnavailable  = "NODE_UNAVAILABLE"
-	ReasonNodeFailed       = "NODE_OPERATION_FAILED"
-	ReasonNodeTimeout      = "NODE_TIMEOUT"
-	ReasonRuntimeNotReady  = "RUNTIME_NOT_READY"
-	ReasonNodeRemoved      = "NODE_REMOVED"
-	ReasonInstanceNotFound = "INSTANCE_NOT_FOUND"
+	ReasonNoCapacity          = "NO_CAPACITY"
+	ReasonNodeUnavailable     = "NODE_UNAVAILABLE"
+	ReasonNodeFailed          = "NODE_OPERATION_FAILED"
+	ReasonNodeTimeout         = "NODE_TIMEOUT"
+	ReasonRuntimeNotReady     = "RUNTIME_NOT_READY"
+	ReasonSessionRevokeFailed = "SESSION_REVOKE_FAILED"
+	ReasonNodeRemoved         = "NODE_REMOVED"
+	ReasonInstanceNotFound    = "INSTANCE_NOT_FOUND"
 )
 
 // timeNow 是控制器的当前时间。阶段起始时间由数据库写入，控制器与数据库在同一时钟体系下比较。
@@ -100,14 +108,15 @@ type IdleSweeper interface {
 
 // Controller 推进实例操作。
 type Controller struct {
-	o          Options
-	queue      *Queue
-	configMu   sync.Mutex
-	configByOp map[string]*configEntry
-	idle       IdleSweeper
-	egress     EgressSyncer
-	usage      UsageRoller
-	caps       CapabilitySource
+	o              Options
+	queue          *Queue
+	configMu       sync.Mutex
+	configByOp     map[string]*configEntry
+	idle           IdleSweeper
+	egress         EgressSyncer
+	usage          UsageRoller
+	caps           CapabilitySource
+	hibernateGrace func(context.Context, sqlc.AgentInstance) (time.Duration, error)
 }
 
 // UsageRoller 把原始用量事件按小时汇总（G7，由 service 层实现）。
@@ -300,10 +309,18 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 		return c.configure(ctx, op, inst)
 	case phaseAwaitReady:
 		return c.awaitReady(ctx, op, inst)
+	case phaseRevokeBeforeStop:
+		return c.revokePendingSessions(ctx, op, inst, phaseStop)
+	case phaseRevokeBeforeConfigure:
+		return c.revokePendingSessions(ctx, op, inst, phaseConfigure)
 	case phaseStop:
 		return c.sendStop(ctx, op, inst)
 	case phaseAwaitStop:
-		return c.awaitNode(ctx, op, inst, c.o.StopTimeout, phaseStop, c.stopped)
+		return c.awaitNode(ctx, op, inst, c.stopTimeout(op), phaseStop, c.stopped)
+	case phaseStopWithPendingRevoke:
+		return c.sendStopCommand(ctx, op, inst, phaseStopWithPendingRevoke, phaseAwaitStopPendingRevoke)
+	case phaseAwaitStopPendingRevoke:
+		return c.awaitNode(ctx, op, inst, c.stopTimeout(op), phaseStopWithPendingRevoke, c.stopped)
 	case phaseDelete:
 		return c.sendDelete(ctx, op, inst)
 	case phaseAwaitDelete:
@@ -316,7 +333,24 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	hasNode := inst.NodeID.Valid
 	switch op.Type {
-	case OpCreate, OpRetry:
+	case OpCreate:
+		return c.setPhase(ctx, op, phaseSchedule, 0)
+	case OpRetry:
+		if !hasNode {
+			var placed bool
+			if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+				var err error
+				placed, err = q.InstanceHasPlacementHistory(ctx, sqlc.InstanceHasPlacementHistoryParams{
+					TenantID: inst.TenantID, InstanceID: inst.ID,
+				})
+				return err
+			}); err != nil {
+				return next{}, fmt.Errorf("check placement history of %s: %w", inst.ID, err)
+			}
+			if placed {
+				return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
+			}
+		}
 		return c.setPhase(ctx, op, phaseSchedule, 0)
 	case OpStart, OpWake:
 		if !hasNode {
@@ -327,10 +361,16 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 		if !hasNode {
 			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
 		}
+		if inst.SessionRevokeVersion > 0 {
+			return c.setPhase(ctx, op, phaseRevokeBeforeStop, 0)
+		}
 		return c.setPhase(ctx, op, phaseStop, 0)
 	case OpStop, OpDelete, OpHibernate:
 		if !hasNode {
 			return c.stopped(ctx, op, inst)
+		}
+		if inst.SessionRevokeVersion > 0 {
+			return c.setPhase(ctx, op, phaseRevokeBeforeStop, 0)
 		}
 		return c.setPhase(ctx, op, phaseStop, 0)
 	case OpPurge:
@@ -404,7 +444,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			}
 			cands = append(cands, cand)
 		}
-		// 重试时优先使用原节点：持久卷在原节点上。
+		// 已放置实例只能回到原节点；本地持久卷不会随重试迁移。
 		var chosen domain.NodeCandidate
 		if inst.NodeID.Valid {
 			for _, cand := range cands {
@@ -414,8 +454,10 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 					}
 				}
 			}
-		}
-		if chosen.NodeID == "" {
+			if chosen.NodeID == "" {
+				return domain.ErrNoCapacity
+			}
+		} else {
 			if chosen, err = domain.PickNode(cands, inst.CpuMillis, inst.MemoryBytes, ""); err != nil {
 				return err
 			}
@@ -483,12 +525,53 @@ func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sql
 }
 
 func (c *Controller) sendStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	grace := int32(c.o.StopGrace / time.Second) //nolint:gosec // 配置值，远小于 int32 上限
-	return c.send(ctx, op, inst, phaseStop, phaseAwaitStop, func(id string) *tunnelv1.ControlMessage {
+	// 授权撤销可能发生在另一个生命周期操作期间；停止容器前再检查一次持久标记。
+	if inst.SessionRevokeVersion > 0 {
+		return c.setPhase(ctx, op, phaseRevokeBeforeStop, 0)
+	}
+	return c.sendStopCommand(ctx, op, inst, phaseStop, phaseAwaitStop)
+}
+
+func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
+	grace := c.o.StopGrace
+	if op.StopGraceSeconds.Valid {
+		grace = time.Duration(op.StopGraceSeconds.Int32) * time.Second
+	} else if op.Type == OpHibernate && c.hibernateGrace != nil {
+		var err error
+		grace, err = c.hibernateGrace(ctx, inst)
+		if err != nil {
+			return next{}, fmt.Errorf("load hibernate grace: %w", err)
+		}
+	}
+	var seconds pgtype.Int4
+	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var err error
+		seconds, err = q.PinOperationStopGrace(ctx, sqlc.PinOperationStopGraceParams{
+			TenantID: op.TenantID, ID: op.ID, GraceSeconds: int32(grace / time.Second), //nolint:gosec // 配置与策略均有上限
+		})
+		return err
+	}); err != nil {
+		return next{}, fmt.Errorf("pin stop grace: %w", err)
+	}
+	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(id string) *tunnelv1.ControlMessage {
 		return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-			OperationId: id, InstanceId: inst.ID, GraceSeconds: grace,
+			OperationId: id, InstanceId: inst.ID, GraceSeconds: seconds.Int32,
 		}}}
 	})
+}
+
+// stopTimeout 覆盖下发的完整宽限时间，并为节点回报预留一分钟。
+func (c *Controller) stopTimeout(op sqlc.Operation) time.Duration {
+	grace := c.o.StopGrace
+	if op.StopGraceSeconds.Valid {
+		grace = time.Duration(op.StopGraceSeconds.Int32) * time.Second
+	}
+	return max(c.o.StopTimeout, grace+time.Minute)
+}
+
+// SetHibernateGraceSource 设置休眠策略读取函数（组装时注入）。
+func (c *Controller) SetHibernateGraceSource(source func(context.Context, sqlc.AgentInstance) (time.Duration, error)) {
+	c.hibernateGrace = source
 }
 
 func (c *Controller) sendDelete(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -537,7 +620,11 @@ func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.A
 				return err
 			}
 		}
-		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseConfigure})
+		nextPhase := phaseConfigure
+		if inst.SessionRevokeVersion > 0 {
+			nextPhase = phaseRevokeBeforeConfigure
+		}
+		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: nextPhase})
 		return err
 	})
 	if err != nil {
@@ -552,17 +639,80 @@ func (c *Controller) agent(inst sqlc.AgentInstance) *runtimeagent.Client {
 	}}
 }
 
+// revokePendingSessions 消费授权撤销留下的实例级标记。停止前暂时不可达时保留标记并继续停止；
+// 启动时则必须在 T3 配置与就绪前成功清理，避免持久卷中的旧会话在权限恢复后被复用。
+func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, nextPhase string) (next, error) {
+	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	revoked, err := c.agent(inst).RevokeSessions(rctx)
+	cancel()
+	if err == nil {
+		cleared := false
+		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			n, err := q.ClearInstanceSessionRevokePending(ctx, sqlc.ClearInstanceSessionRevokePendingParams{
+				TenantID: inst.TenantID, ID: inst.ID, SessionRevokeVersion: inst.SessionRevokeVersion,
+			})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return nil
+			}
+			cleared = true
+			_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
+				TenantID: op.TenantID, ID: op.ID, Phase: nextPhase,
+			})
+			return err
+		}); err != nil {
+			return next{}, fmt.Errorf("complete session revocation for %s: %w", inst.ID, err)
+		}
+		if !cleared {
+			// 远端调用期间又发生了授权变化；保留较新的版本并再次执行，不能用旧结果覆盖它。
+			return proceed, nil
+		}
+		c.o.Logger.InfoContext(ctx, "runtime sessions revoked", "instance_id", inst.ID, "count", revoked)
+		return proceed, nil
+	}
+
+	if nextPhase == phaseConfigure {
+		if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
+			return c.fail(ctx, op, inst, ReasonSessionRevokeFailed, "the runtime sessions could not be revoked before startup")
+		}
+		c.o.Logger.DebugContext(ctx, "runtime agent not reachable for session revocation", "instance_id", inst.ID, "error", err)
+		return waitFor(2 * c.o.PollInterval), nil
+	}
+
+	attempt := op.Attempts + 1
+	c.o.Logger.WarnContext(ctx, "revoke runtime sessions before stop", "instance_id", inst.ID, "attempt", attempt, "error", err)
+	if int(attempt) >= c.o.MaxAttempts {
+		// 权限已由控制面拒绝；继续释放计算资源，并让持久标记在下次启动前强制清理旧会话。
+		c.o.Logger.ErrorContext(ctx, "runtime sessions remain pending revocation after stop", "instance_id", inst.ID)
+		return c.setPhase(ctx, op, phaseStopWithPendingRevoke, 0)
+	}
+	if _, setErr := c.setPhase(ctx, op, phaseRevokeBeforeStop, attempt); setErr != nil {
+		return next{}, setErr
+	}
+	return waitFor(min(time.Duration(1<<min(attempt, 6))*time.Second, time.Minute)), nil
+}
+
 // configure 向 Runtime Agent 下发配置并启动 T3 Runtime。容器刚启动时 Runtime Agent 可能尚未监听，失败后重试，
 // 直到超过就绪时限。
 func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	// 标记可能在 ensure 与 configure 之间由授权事务写入，配置 T3 前必须再次检查。
+	if inst.SessionRevokeVersion > 0 {
+		return c.setPhase(ctx, op, phaseRevokeBeforeConfigure, 0)
+	}
 	cfg, err := c.configFor(ctx, op.ID, inst)
 	if err != nil {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not build the instance configuration")
 	}
 	// 配置中带有 Skill 与插件包，Runtime Agent 安装插件会调用 Agent 的命令行，给足时间。
-	cctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
 	if err := c.agent(inst).PutConfig(cctx, cfg); err != nil {
+		if errors.Is(err, runtimeagent.ErrStaleConfiguration) {
+			c.clearConfig(op.ID)
+			return waitFor(c.o.PollInterval), nil
+		}
 		if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
 			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "the runtime agent did not accept the configuration in time")
 		}
@@ -777,11 +927,25 @@ func (c *Controller) SendControl(ctx context.Context, nodeID string, msg *tunnel
 // SetCapabilitySource 设置 Skill、MCP 与插件的来源（应用组装时注入）。
 func (c *Controller) SetCapabilitySource(s CapabilitySource) { c.caps = s }
 
-// syncCapabilities 把实例启用的 Skill、MCP 与插件推送到运行中的实例（不重启 T3）。单个实例失败只记录日志：
-// 实例下次启动时会得到完整配置。
+// syncCapabilities 推送运行中实例的能力配置；收集失败并返回，使 River 重试。
 func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID string) error {
 	if c.caps == nil {
 		return nil
+	}
+	if instanceID == "" {
+		// 每个实例独立获得完整超时与重试预算，慢实例不会阻塞同租户的后排实例。
+		return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID, Platform: tenantID == ""}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			rows, err := q.ListCapabilitySyncInstances(ctx, pgtype.Text{String: tenantID, Valid: tenantID != ""})
+			if err != nil {
+				return fmt.Errorf("list instances to reconcile: %w", err)
+			}
+			for _, inst := range rows {
+				if err := c.queue.EnqueueCapabilitySync(ctx, tx, inst.TenantID, inst.ID); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 	}
 	var rows []sqlc.AgentInstance
 	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -794,22 +958,26 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 	if err != nil {
 		return fmt.Errorf("list instances to sync: %w", err)
 	}
+	var failures []error
 	for _, inst := range rows {
+		if ctx.Err() != nil {
+			return errors.Join(append(failures, ctx.Err())...)
+		}
 		caps, err := c.caps(ctx, inst)
 		if err != nil {
-			c.o.Logger.WarnContext(ctx, "build capabilities", "instance_id", inst.ID, "error", err)
+			failures = append(failures, fmt.Errorf("build capabilities for %s: %w", inst.ID, err))
 			continue
 		}
-		cctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+		cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 		res, err := c.agent(inst).PutCapabilities(cctx, *caps)
 		cancel()
 		if err != nil {
-			c.o.Logger.WarnContext(ctx, "push capabilities", "instance_id", inst.ID, "error", err)
+			failures = append(failures, fmt.Errorf("push capabilities to %s: %w", inst.ID, err))
 			continue
 		}
 		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", res.RestartRequired, "warnings", len(res.Warnings))
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // SetUsageRoller 设置用量小时汇总（应用组装时注入）。

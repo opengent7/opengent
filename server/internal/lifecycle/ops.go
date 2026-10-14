@@ -156,6 +156,11 @@ func RequestStop(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, 
 	if f.OwnerID != "" {
 		arg.OwnerID = pgtype.Text{String: f.OwnerID, Valid: true}
 	}
+	if err := q.MarkInstanceSessionsForRevocation(ctx, sqlc.MarkInstanceSessionsForRevocationParams{
+		TenantID: f.TenantID, ProjectID: arg.ProjectID, OwnerID: arg.OwnerID,
+	}); err != nil {
+		return 0, err
+	}
 	insts, err := q.ListInstancesToStop(ctx, arg)
 	if err != nil {
 		return 0, err

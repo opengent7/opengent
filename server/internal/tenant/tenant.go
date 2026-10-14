@@ -26,7 +26,7 @@ func (s Scope) Principal(userID string) authz.Principal {
 
 // ActorRole 返回写入审计的角色。
 func (s Scope) ActorRole() string {
-	if s.SuperAdmin && s.Role != authz.TenantAdmin {
+	if s.SuperAdmin {
 		return "super_admin"
 	}
 	return s.Role

@@ -1,7 +1,7 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b E1）
+> 最后核对：2026-10-14（M1b 收尾，含审计身份修复）
 > 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
@@ -64,7 +64,7 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 - 每个成功的写操作在业务事务内写一条审计，动作名为 OpenAPI 的 `operationId`；失败由中间件补记（`result = failure`）。成功的写操作没有审计时记错误日志，集成测试据此失败。
 - 敏感读与系统动作也写审计：`:connect`（只记配对 ID）、实例启动时使用模型供应商 Key（`useModelProviderKeys`）与绑定的密钥（`useInstanceSecrets`，含因不再可用而跳过的密钥）、宽限期到期清除实例（`purgeInstance`，主体为系统）、Idempotency-Key 重放。
 - `audit_logs` 只追加：迁移撤销了应用角色的 UPDATE / DELETE 权限。
-- 查询：`GET /audit-logs` 返回当前租户的记录（时间范围、操作者、动作、资源类型 / ID、结果筛选，按时间倒序游标分页）；`GET /platform/audit-logs` 只允许超级管理员，可按租户筛选，不属于任何租户的记录（如登录失败）只在这里可见。超级管理员的查询本身写审计：以租户视图查询记为 `listAuditLogs`，跨租户查询记为 `listPlatformAuditLogs`（筛选了租户时记在该租户下，该租户管理员可见）；租户管理员与审计员的查询不写审计。
+- 查询：`GET /audit-logs` 返回当前租户的记录（时间范围、操作者、动作、资源类型 / ID、结果筛选，按时间倒序游标分页）；`GET /platform/audit-logs` 只允许超级管理员，可按租户筛选，不属于任何租户的记录（如登录失败）只在这里可见。超级管理员的查询本身写审计：以租户视图查询记为 `listAuditLogs`，跨租户查询记为 `listPlatformAuditLogs`（筛选了租户时记在该租户下，该租户管理员可见）；即使同时是该租户的管理员，审计角色仍为 `super_admin`，查询仍被记录。普通租户管理员与审计员的查询不写审计。
 
 ## 凭据与日志
 

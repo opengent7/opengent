@@ -335,7 +335,6 @@ func (s *TargetService) SetVisibility(ctx context.Context, targetID, mode string
 }
 
 // Delete 删除机器（租户管理员）；仍有节点时拒绝，先移除节点。
-// TODO(B5): 机器上仍有实例时拒绝删除。
 func (s *TargetService) Delete(ctx context.Context, targetID string) error {
 	return s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		if _, err := q.LockTarget(ctx, sqlc.LockTargetParams{TenantID: sc.tenantID, ID: targetID}); errors.Is(err, pgx.ErrNoRows) {
@@ -454,12 +453,17 @@ func (s *TargetService) SetNodeScheduling(ctx context.Context, targetID, nodeID,
 // DeleteNode 移除节点（租户管理员）。移除后该节点的证书不能再连上隧道（Hub 在连接时查不到节点即拒绝）。
 func (s *TargetService) DeleteNode(ctx context.Context, targetID, nodeID string) error {
 	return s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		if _, err := q.GetTargetNode(ctx, sqlc.GetTargetNodeParams{TenantID: sc.tenantID, TargetID: targetID, ID: nodeID}); errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("node")
+		} else if err != nil {
+			return err
+		}
 		n, err := q.DeleteTargetNode(ctx, sqlc.DeleteTargetNodeParams{TenantID: sc.tenantID, TargetID: targetID, ID: nodeID})
 		if err != nil {
 			return err
 		}
 		if n == 0 {
-			return errs.NotFound("node")
+			return errs.New(errs.CodeInvalidState, "delete or purge instances on this node first").WithDetails(map[string]any{"instances": true})
 		}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "deleteNode", ResourceType: "node", ResourceID: nodeID, Params: map[string]any{"target_id": targetID}})
 	})

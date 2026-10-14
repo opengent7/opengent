@@ -129,9 +129,10 @@ func ServeNodeControl(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logg
 
 // GatewayDeps 是 Gateway HTTP 入口依赖的组件。
 type GatewayDeps struct {
-	DB  *store.Store
-	Hub gateway.StreamOpener
-	CA  *pki.CA
+	DB                           *store.Store
+	Hub                          gateway.StreamOpener
+	CA                           *pki.CA
+	WebSocketReauthorizeInterval time.Duration
 }
 
 // GatewayHandler 组装 Gateway 的 HTTP 入口：平台域名（C1）与实例域名（C2、C3）。
@@ -188,6 +189,7 @@ func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (
 		Logger: logger, EnvDomain: cfg.HTTP.EnvDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
 		ClientCert: cert, AllowedOrigins: cfg.HTTP.AllowedOrigins, PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
 		CookieKey: gateway.DeriveCookieKey(seed), Activity: access,
+		WebSocketReauthorizeInterval: deps.WebSocketReauthorizeInterval,
 	}), nil
 }
 
@@ -213,6 +215,10 @@ func (a accessAuthorizer) AuthorizeTicket(ctx context.Context, ticket, instanceI
 
 func (a accessAuthorizer) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (gateway.Route, error) {
 	return toRoute(a.s.AuthorizeSession(ctx, userID, sessionID, instanceID))
+}
+
+func (a accessAuthorizer) ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (gateway.Route, error) {
+	return toRoute(a.s.ReauthorizeSession(ctx, userID, sessionID, instanceID))
 }
 
 // serveHTTP 在 addr 上运行 h，返回停止函数（优雅关闭，受 timeout 约束）与错误通道。

@@ -151,13 +151,13 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 		return nil
 	}
 	if !e.Runner.Has("codex") {
-		e.Report.Warn("codex is not installed; %d plugin(s) were not installed", len(want))
+		e.Report.Fail("codex is not installed; managed plugin state was not applied")
 		return nil
 	}
 	run := func(args ...string) bool {
 		out, err := e.Runner.Run(ctx, "codex", args...)
 		if err != nil {
-			e.Report.Warn("codex %s: %v: %s", strings.Join(args, " "), err, truncate(string(out), 300))
+			e.Report.Fail("codex %s: %v: %s", strings.Join(args, " "), err, truncate(string(out), 300))
 			return false
 		}
 		return true

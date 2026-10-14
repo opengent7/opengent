@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -16,25 +18,23 @@ import (
 
 // CapabilitySyncer 把条目的变更推送到运行中的实例（*lifecycle.Queue 满足）。
 type CapabilitySyncer interface {
-	EnqueueCapabilitySync(ctx context.Context, tenantID, instanceID string) error
+	EnqueueCapabilitySync(ctx context.Context, tx pgx.Tx, tenantID, instanceID string) error
 }
 
 // SetSyncer 设置变更推送（应用组装时注入；为 nil 时只在实例启动时下发）。
 func (s *CapabilityService) SetSyncer(syncer CapabilitySyncer) { s.sync = syncer }
 
-// changed 在条目变更提交后推送到运行中的实例（instanceID 为空表示租户内全部）。推送失败只影响运行中的实例，
-// 它们在下次启动时得到完整配置，因此只记录日志。
-func (s *CapabilityService) changed(ctx context.Context, instanceID string) {
-	if s.sync == nil {
-		return
-	}
-	sc, _, err := scopeAndPrincipal(ctx)
-	if err != nil {
-		return
-	}
-	if err := s.sync.EnqueueCapabilitySync(ctx, sc.TenantID, instanceID); err != nil && s.logger != nil {
-		s.logger.WarnContext(ctx, "enqueue capability sync", "error", err)
-	}
+// withChange 原子提交业务变更和推送任务；入队失败时回滚变更。
+func (s *CapabilityService) withChange(ctx context.Context, instanceID string, fn func(*sqlc.Queries, capAccess) error) error {
+	return s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+		if err := fn(q, a); err != nil {
+			return err
+		}
+		if s.sync != nil {
+			return s.sync.EnqueueCapabilitySync(ctx, a.tx, a.tenantID, instanceID)
+		}
+		return nil
+	})
 }
 
 // InstancePayload 生成实例启用的 Skill、MCP 与插件（实例启动时随配置下发，变更时推送；需求文档 §9.8，D-034）：
@@ -42,6 +42,12 @@ func (s *CapabilityService) changed(ctx context.Context, instanceID string) {
 func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
 	out := &runtimeagent.Capabilities{Skills: []capsync.Skill{}, MCP: []runtimeagent.MCPPayload{}, Plugins: []runtimeagent.PluginPayload{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		// 在读取配置前分配跨进程单调序号，实例端拒绝晚到的旧计划。
+		revision, err := q.NextCapabilitySyncRevision(ctx)
+		if err != nil {
+			return err
+		}
+		out.Revision = revision
 		items, err := instanceCapabilities(ctx, q, inst)
 		if err != nil {
 			return err
@@ -65,12 +71,14 @@ func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.Agent
 		if err := d.plugins(ctx, enabled, out); err != nil {
 			return err
 		}
-		if len(d.secretIDs) == 0 {
+		if len(d.secretIDs) == 0 && len(d.skippedPlugins) == 0 {
 			return nil
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useCapabilitySecrets",
-			ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"secret_ids": d.secretIDs, "skipped_secret_ids": d.skipped},
+			ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{
+				"secret_ids": d.secretIDs, "skipped_secret_ids": d.skipped, "skipped_plugin_ids": d.skippedPlugins,
+			},
 		})
 	})
 	if err != nil {
@@ -80,11 +88,12 @@ func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.Agent
 }
 
 type delivery struct {
-	s         *CapabilityService
-	q         *sqlc.Queries
-	inst      sqlc.AgentInstance
-	secretIDs []string
-	skipped   []string
+	s              *CapabilityService
+	q              *sqlc.Queries
+	inst           sqlc.AgentInstance
+	secretIDs      []string
+	skipped        []string
+	skippedPlugins []string
 }
 
 func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *runtimeagent.Capabilities) error {
@@ -200,17 +209,24 @@ func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *ru
 		p := runtimeagent.PluginPayload{Plugin: capsync.Plugin{
 			ID: r.ID, Name: r.Name, Agent: r.Agent, Tag: capsync.PluginTag(manifest.Version, pkg.Version), Zip: pkg.Content,
 		}}
+		var available []PluginSecretRef
 		for _, ref := range refs {
 			v, ok, err := d.secretValue(ctx, ref.SecretID)
 			if err != nil {
 				return err
 			}
 			if ok {
+				available = append(available, ref)
 				if p.Env == nil {
 					p.Env = map[string]string{}
 				}
 				p.Env[ref.EnvName] = v
 			}
+		}
+		// 旧版本留下的无效引用或已收窄的密钥权限不能继续下发不完整插件。
+		if err := checkRequiredPluginSecrets(manifest.Env, available); err != nil {
+			d.skippedPlugins = append(d.skippedPlugins, r.ID)
+			continue
 		}
 		out.Plugins = append(out.Plugins, p)
 	}

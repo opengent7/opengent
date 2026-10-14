@@ -75,34 +75,35 @@ type AgentDefinition struct {
 }
 
 type AgentInstance struct {
-	ID               string
-	TenantID         string
-	ProjectID        string
-	OwnerID          string
-	Name             string
-	State            string
-	DesiredState     string
-	TargetID         pgtype.Text
-	NodeID           pgtype.Text
-	InstanceClass    string
-	CpuMillis        int64
-	MemoryBytes      int64
-	DiskBytes        int64
-	RuntimeVersionID string
-	Image            string
-	SandboxRuntime   string
-	ActualState      string
-	ActualDetail     string
-	StatusReason     string
-	StatusMessage    string
-	DeleteAfter      pgtype.Timestamptz
-	Pinned           bool
-	LastActiveAt     pgtype.Timestamptz
-	StateChangedAt   pgtype.Timestamptz
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	SandboxLevel     string
-	KeepAwakeUntil   pgtype.Timestamptz
+	ID                   string
+	TenantID             string
+	ProjectID            string
+	OwnerID              string
+	Name                 string
+	State                string
+	DesiredState         string
+	TargetID             pgtype.Text
+	NodeID               pgtype.Text
+	InstanceClass        string
+	CpuMillis            int64
+	MemoryBytes          int64
+	DiskBytes            int64
+	RuntimeVersionID     string
+	Image                string
+	SandboxRuntime       string
+	ActualState          string
+	ActualDetail         string
+	StatusReason         string
+	StatusMessage        string
+	DeleteAfter          pgtype.Timestamptz
+	Pinned               bool
+	LastActiveAt         pgtype.Timestamptz
+	StateChangedAt       pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	SandboxLevel         string
+	KeepAwakeUntil       pgtype.Timestamptz
+	SessionRevokeVersion int64
 }
 
 type AgentPlugin struct {
@@ -418,26 +419,27 @@ type OidcLoginState struct {
 }
 
 type Operation struct {
-	ID             string
-	TenantID       string
-	ProjectID      string
-	InstanceID     string
-	Type           string
-	Status         string
-	Phase          string
-	PhaseStartedAt pgtype.Timestamptz
-	ActorType      string
-	RequestedBy    pgtype.Text
-	IdempotencyKey pgtype.Text
-	Attempts       int32
-	NodeResult     string
-	NodeError      string
-	ErrorCode      string
-	ErrorMessage   string
-	CreatedAt      pgtype.Timestamptz
-	StartedAt      pgtype.Timestamptz
-	FinishedAt     pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	ID               string
+	TenantID         string
+	ProjectID        string
+	InstanceID       string
+	Type             string
+	Status           string
+	Phase            string
+	PhaseStartedAt   pgtype.Timestamptz
+	ActorType        string
+	RequestedBy      pgtype.Text
+	IdempotencyKey   pgtype.Text
+	Attempts         int32
+	NodeResult       string
+	NodeError        string
+	ErrorCode        string
+	ErrorMessage     string
+	CreatedAt        pgtype.Timestamptz
+	StartedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	StopGraceSeconds pgtype.Int4
 }
 
 type Plan struct {

@@ -120,7 +120,7 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 		return McpView{}, err
 	}
 	var out McpView
-	err = s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err = s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		if err := newEntryChecks(ctx, q, a, in.Scope, in.ProjectID, in.Name, deref(in.Description)); err != nil {
 			return err
 		}
@@ -156,7 +156,6 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 		return McpView{}, fmt.Errorf("create mcp server: %w", err)
 	}
 	out.UncoveredDomains = s.uncovered(ctx, out.ProjectID, mcpTargets(out.McpServer))
-	s.changed(ctx, "")
 	return out, nil
 }
 
@@ -207,7 +206,7 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 		return McpView{}, invalidArgument("description", errors.New("must be at most 500 characters"))
 	}
 	var out McpView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadMcp(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -259,13 +258,12 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 		return McpView{}, fmt.Errorf("update mcp server: %w", err)
 	}
 	out.UncoveredDomains = s.uncovered(ctx, out.ProjectID, mcpTargets(out.McpServer))
-	s.changed(ctx, "")
 	return out, nil
 }
 
 // DeleteMcpServer 删除 MCP Server 及其下发方式与实例开关。
 func (s *CapabilityService) DeleteMcpServer(ctx context.Context, id string) error {
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadMcp(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -284,6 +282,5 @@ func (s *CapabilityService) DeleteMcpServer(ctx context.Context, id string) erro
 	if err != nil {
 		return fmt.Errorf("delete mcp server: %w", err)
 	}
-	s.changed(ctx, "")
 	return nil
 }

@@ -24,9 +24,10 @@ import (
 
 // Plan 是一次同步的期望状态（实例启用的全部条目；未列出的托管条目会被移除）。
 type Plan struct {
-	Skills  []Skill  `json:"skills"`
-	MCP     []MCP    `json:"mcp"`
-	Plugins []Plugin `json:"plugins"`
+	Revision int64    `json:"revision,omitempty"`
+	Skills   []Skill  `json:"skills"`
+	MCP      []MCP    `json:"mcp"`
+	Plugins  []Plugin `json:"plugins"`
 	// CodexProvider 是 Codex 的平台模型供应商（config.toml 中的托管键）；nil 表示移除。
 	CodexProvider *CodexProvider `json:"codex_provider,omitempty"`
 }
@@ -91,14 +92,20 @@ func For[T interface{ agents() []string }](items []T, agent string) []T {
 func (s Skill) agents() []string { return s.Agents }
 func (m MCP) agents() []string   { return m.Agents }
 
-// Report 收集同步中的警告（冲突、不支持的配置、命令失败），不含密钥。
+// Report 收集同步中的警告与失败，不含密钥。警告表示可降级或成员配置冲突；失败表示期望状态未完整应用，调用方应重试。
 type Report struct {
 	Warnings []string `json:"warnings,omitempty"`
+	Failures []string `json:"failures,omitempty"`
 }
 
 // Warn 记录一条警告。
 func (r *Report) Warn(format string, args ...any) {
 	r.Warnings = append(r.Warnings, fmt.Sprintf(format, args...))
+}
+
+// Fail 记录一次未能应用期望状态的失败；调用方应重试完整计划。
+func (r *Report) Fail(format string, args ...any) {
+	r.Failures = append(r.Failures, fmt.Sprintf(format, args...))
 }
 
 // Runner 执行 Agent 的命令行（以当前用户身份，即 agent）。
@@ -118,6 +125,7 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // 固定的 Agent 命令，参数来自平台计划
 	cmd.Dir = r.Dir
+	cmd.WaitDelay = 5 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
@@ -261,7 +269,7 @@ func SyncSkillDirs(e Env, root string, skills []Skill) error {
 		}
 		files, err := archive.FromZip(s.Zip)
 		if err != nil {
-			e.Report.Warn("skill %s: %v", name, err)
+			e.Report.Fail("skill %s: %v", name, err)
 			continue
 		}
 		if err := installDir(filepath.Join(dir, name), files, marker{Source: "opengent", ID: s.ID, Tag: s.Tag}); err != nil {
@@ -467,13 +475,13 @@ func BuildMarketplace(e Env, mk Marketplace, plugins []Plugin) ([]Plugin, error)
 	for _, p := range plugins {
 		files, err := archive.FromZip(p.Zip)
 		if err != nil {
-			e.Report.Warn("plugin %s: %v", p.Name, err)
+			e.Report.Fail("plugin %s: %v", p.Name, err)
 			continue
 		}
 		manifest := map[string]any{}
 		f, has := files[mk.PluginManifest]
 		if !has || json.Unmarshal(f.Data, &manifest) != nil {
-			e.Report.Warn("plugin %s: missing or invalid %s", p.Name, mk.PluginManifest)
+			e.Report.Fail("plugin %s: missing or invalid %s", p.Name, mk.PluginManifest)
 			continue
 		}
 		manifest["version"] = p.Tag

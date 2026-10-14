@@ -61,7 +61,7 @@ type Agent struct {
 	http     *http.Server
 
 	// 最近一次启动 T3 时的环境与 Codex 供应商：同步 Skill / MCP / 插件时不重启 T3，据此判断是否缺少新的环境变量。
-	mu       sync.Mutex
+	applyMu  sync.Mutex
 	runEnv   map[string]string
 	provider *capsync.CodexProvider
 }
@@ -246,15 +246,20 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
 		return
 	}
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
 	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: ex.Env, Files: ex.Files, Secrets: secrets, Capabilities: plan})
 	if err != nil {
 		a.cfg.Logger.Warn("apply config", "error", err)
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		return
 	}
-	a.mu.Lock()
+	if resp.Stale {
+		a.cfg.Logger.Info("skipped stale runtime config", "revision", ex.Plan.Revision)
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})
+		return
+	}
 	a.runEnv, a.provider = ex.Env, ex.Plan.CodexProvider
-	a.mu.Unlock()
 	a.logWarnings(append(ex.Warnings, resp.Warnings...))
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
 		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins))
@@ -269,9 +274,9 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid capabilities"})
 		return
 	}
-	a.mu.Lock()
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
 	runEnv, provider := a.runEnv, a.provider
-	a.mu.Unlock()
 	if runEnv == nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the runtime has not been configured yet"})
 		return

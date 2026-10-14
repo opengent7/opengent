@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b E3）
+> 最后核对：2026-10-14（M1b 收尾，含治理与运行时修复）
 > 关联代码：server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
 本文描述已实现的平台结构（截至 M1b，2026-10-13）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -73,10 +73,12 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 模型供应商为租户级，每种类型一条：`anthropic`（Claude Code）、`openai`（Codex，Responses API），可限定项目（`allowed_project_ids`），Key 保存为租户级 `api_key` 密钥并以 `secret_id` 引用。实例启动的配置阶段，控制面解密本项目可用的供应商并下发与 Agent 无关的条目（同一操作只解密一次并写一条 `useModelProviderKeys` 审计）；Runtime Agent 的适配层（`internal/runtimeagent/adapter/<agent>`）生成 Claude Code 的 `ANTHROPIC_*` 环境变量、Codex 的 `~/.codex/config.toml` 托管段（只引用 `OPENAI_API_KEY`，保留成员的其他设置）与 T3 `settings.json` 的 `customModels`（合并，保留其他设置）。修改供应商需要重启实例生效。
 
+供应商存在 `secret_id` 时，下发的 Key 与接口返回的末 4 位均以引用的密钥为准；供应商表中的兼容副本只供没有密钥引用的旧记录读取。创建或切换密钥引用与轮换密钥共用行锁，避免并发操作写入过期副本。
+
 ## Skill、MCP 与 Agent 插件（D-033）
 
 - 条目：Skill（租户公用 / 项目自用，版本为 zip 包）、MCP Server（同两级，stdio 或远程配置，值引用密钥）、Agent 插件（只有租户公用，`claude-code` / `codex`，版本经租户管理员确认后发布）。包存 PostgreSQL（≤ 10 MB），确定性重新打包并记录 SHA-256；Git 来源由控制面以 HTTPS 拉取（拒绝内网与元数据地址），可按插件市场名称选择插件。
-- 插件版本登记时生成审查摘要（命令、子 Agent、钩子及命令、Skill、MCP Server、环境变量、域名）；摘要中的环境变量都在插件的 `secret_refs` 中选择了租户级密钥后才能 `:approve`。
+- 插件版本登记时生成审查摘要（命令、子 Agent、钩子及命令、Skill、MCP Server、环境变量、域名）；摘要中的环境变量都在插件的 `secret_refs` 中选择了对全部项目开放的租户级密钥后才能 `:approve`，批准时重新校验引用。发布后修改引用仍须满足当前版本的必需变量；仍被插件引用的密钥不能收窄项目范围。下发时若必需密钥缺失或已不可用，跳过该插件，并在 `useCapabilitySecrets` 审计中记录 `skipped_plugin_ids`。
 - 下发方式：租户层（`default` / `optional`，插件缺省 `optional`）与项目层覆盖（还可 `disabled`）；实例上可见的条目要求启用、有发布版本、项目中未停用；是否启用以成员的设置为准，否则跟随下发方式。拉黑只有租户管理员；被 MCP 或插件引用的密钥不能撤销。
 - 下发到实例（D-034）：启动时随配置下发，变更后由 `capability_sync` 任务推送（`PUT /v1/capabilities`，不重启 T3；需要新的环境变量时返回 `restart_required`）。密钥只进入 T3 进程环境，配置中只引用变量名。og-init 以 agent 身份写入：
 
@@ -87,6 +89,10 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | 插件 | 本地市场 `~/.opengent/marketplaces/claude` + `claude plugin marketplace add / install / update / uninstall` | 本地市场 `~/.opengent/marketplaces/codex` + `codex plugin marketplace add`、`codex plugin add / remove` |
 
   远程 MCP 与插件需要的域名由管理员确认后才加入出站白名单（S3，见 arch-egress.md）。托管的 Skill 只在 `~/.opengent/skills` 存一份（带 `.opengent-managed.json`、只读），各 Agent 的 Skill 目录中是指向它的符号链接；成员自己的同名目录或链接不覆盖；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），成员的条目保留，同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
+
+控制面启动时和此后每 15 分钟还会向运行中的实例安排补偿同步。周期扫描仅对尚未结束的任务去重，已完成任务不阻止下一轮；普通变更任务独立入队，每个实例的同步失败由 River 重试。
+
+启动时，能力计划已解析但适配器应用失败（例如插件命令不存在、安装失败或超时）会记录告警；只要 T3 成功启动且响应就绪探测，实例即可进入运行状态。适配器同步总预算为 5 分钟，短于配置请求的 8 分钟，为报告失败和启动 T3 留出时间。启动所需的基础配置或密钥文件写入失败、同步子进程执行或报告解码失败、T3 启动失败仍阻止就绪。后续能力热同步保留失败响应，由事件任务重试及周期补偿恢复，不反复重启 T3。
 
 ## 租户、用户与平台设置（D-024）
 

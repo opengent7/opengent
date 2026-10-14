@@ -848,6 +848,39 @@ func (q *Queries) ListCapabilityAssignments(ctx context.Context, arg ListCapabil
 	return items, nil
 }
 
+const listCapabilitySyncInstances = `-- name: ListCapabilitySyncInstances :many
+SELECT tenant_id, id FROM agent_instances
+WHERE state = 'running' AND node_id IS NOT NULL
+  AND ($1::text IS NULL OR tenant_id = $1)
+ORDER BY tenant_id, id
+`
+
+type ListCapabilitySyncInstancesRow struct {
+	TenantID string
+	ID       string
+}
+
+// 周期对账以显式平台作用域读取全部运行实例；租户变更必须提供 tenant_id。
+func (q *Queries) ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error) {
+	rows, err := q.db.Query(ctx, listCapabilitySyncInstances, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCapabilitySyncInstancesRow{}
+	for rows.Next() {
+		var i ListCapabilitySyncInstancesRow
+		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInstanceCapabilityOverrides = `-- name: ListInstanceCapabilityOverrides :many
 SELECT tenant_id, instance_id, capability_type, capability_id, enabled, created_at, updated_at FROM instance_capabilities WHERE tenant_id = $1 AND instance_id = $2
 `
@@ -926,7 +959,7 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 }
 
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version FROM agent_instances
 WHERE tenant_id = $1 AND state = 'running' AND node_id IS NOT NULL
   AND ($2::text IS NULL OR id = $2)
 `
@@ -975,6 +1008,7 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 			&i.UpdatedAt,
 			&i.SandboxLevel,
 			&i.KeepAwakeUntil,
+			&i.SessionRevokeVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -1089,6 +1123,17 @@ type NextAgentPluginVersionParams struct {
 func (q *Queries) NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error) {
 	row := q.db.QueryRow(ctx, nextAgentPluginVersion, arg.TenantID, arg.PluginID)
 	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const nextCapabilitySyncRevision = `-- name: NextCapabilitySyncRevision :one
+SELECT nextval('capability_sync_revisions')::bigint
+`
+
+func (q *Queries) NextCapabilitySyncRevision(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, nextCapabilitySyncRevision)
+	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
