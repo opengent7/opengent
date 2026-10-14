@@ -23,6 +23,7 @@
 | C2 / C1 | 评审中 | 镜像 PR #5；主仓库 `m3/step-2` | OpenGent 线路：实例请求附加 `X-OpenGent-Authorization`（被 Gateway 拒绝时刷新一次），WebSocket 在 T3 申请自身票据时同步取 `og_ticket`；只对 `:connect` 返回的 `{实例}.` 来源附加平台令牌。进入实例：按需唤醒 / 启动 → `:connect` → T3 自身配对 → 打开环境；登出移除该账号的实例环境。侧边栏"我的实例"（按项目分组）。本地平台 + 真实 Runtime 镜像验证：进入、刷新重连、休眠唤醒、停止后启动、登出清理。联调发现并修复 Gateway CORS（预检放行 T3 的 traceparent / b3 / 编排协议头；转发响应不再重复 `Access-Control-Allow-Origin`） |
 | C5 | 评审中 | 镜像 PR #6 | "我的实例"每行的操作菜单（按状态：唤醒、休眠、重启、停止、启动、重试、保持唤醒 1/4/8/24 小时或取消、删除（二次确认，可撤销）、撤销删除；升级 / 快照 / 重建 M2 前隐藏）；创建实例（名称、项目、项目可用的规格与机器，配额与冲突显示平台的本地化消息）；详情与设置（状态、规格、预计休眠时间、保持唤醒截止、最近活跃，存活时间在策略允许范围内可调）；平台模式落地页与空列表引导创建。本地平台 + 真实 Runtime 镜像以 Playwright 验证。实例重命名缺平台接口（P3 待补）；状态横幅、密钥与能力面板随 C9 / C18 / C19 |
 | D2 | 进行中（开发签名） | 主仓库 `m3/step-2`；镜像 `m3/d2-dev-signing` | 2026-10-14 决定：正式证书到位前，开发测试包使用自签名材料（D-037）。`scripts/desktop-dev-signing.sh` 生成自签代码签名证书（独立钥匙串）与 GPG 密钥；macOS afterPack 钩子按 `OPENGENT_MAC_SIGN_IDENTITY` 签名（否则 ad-hoc），Linux 生成并签名 `SHA256SUMS`；手册 `docs/runtime/ops-desktop-release.md`。正式 Developer ID / Authenticode 签名与公证待证书 |
+| P2 | 进行中 | 主仓库 `m3/step-2` | Gateway 以 `http.web_root` 提供用户 Web（`OPENGENT_REMOTE=1` 构建）：制品构建增加 `t3-web-opengent-<版本>.tar.gz`，Gateway 镜像经 `T3_ARTIFACT` 从制品镜像取出；用户 Web 的 CSP（内联脚本按哈希、`connect-src` / `frame-src` 只放行实例地址），Admin Web 与 API 保持严格 CSP；没有构建产物时首页仍跳转 `/admin/`。本地以 Playwright 验证：登录、进入实例，0 个 CSP 违规。待子模块指针更新后发布含用户 Web 的制品 |
 
 ## 一、目标与完成标准
 

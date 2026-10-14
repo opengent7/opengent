@@ -3,6 +3,8 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -313,5 +315,78 @@ func TestAPICORS(t *testing.T) {
 	}
 	if rec := get("https://evil.example"); rec.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Fatalf("unknown origin got CORS headers: %v", rec.Header())
+	}
+}
+
+func TestUserWeb(t *testing.T) {
+	root := t.TempDir()
+	html := "<!doctype html><html><head><script>window.theme='dark'</script>" +
+		`<script type="module" src="/assets/index.js"></script></head><body></body></html>`
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte(html), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := newGateway(t, func(o *Options) {
+		o.WebRoot = root
+		o.EnvDomain = "env.example.com"
+		o.EnvScheme = "https"
+		o.AdminRoot = t.TempDir()
+	})
+	rec := serve(h, http.MethodGet, "https://opengent.test/", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "window.theme") {
+		t.Fatalf("user web: %d %s", rec.Code, rec.Body.String())
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	sum := sha256.Sum256([]byte("window.theme='dark'"))
+	for _, want := range []string{
+		"script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'",
+		"connect-src 'self' https://*.env.example.com wss://*.env.example.com",
+		"frame-ancestors 'none'",
+		"object-src 'none'",
+	} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("CSP lacks %q: %s", want, csp)
+		}
+	}
+	// 只放行首屏内联脚本的哈希，不放行任意内联脚本。
+	if strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("inline scripts must be allowed by hash only: %s", csp)
+	}
+	// 单页应用的深链接回退到 index.html；平台 API 与 Admin Web 保持严格 CSP。
+	if rec := serve(h, http.MethodGet, "https://opengent.test/settings/general", nil); rec.Code != http.StatusOK {
+		t.Fatalf("deep link: %d", rec.Code)
+	}
+	if rec := serve(h, http.MethodGet, "https://opengent.test/api/v1/me", nil); rec.Header().Get("Content-Security-Policy") != "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'" {
+		t.Fatalf("API CSP: %s", rec.Header().Get("Content-Security-Policy"))
+	}
+}
+
+func TestUserWebWithoutBuild(t *testing.T) {
+	h, _ := newGateway(t, func(o *Options) {
+		o.WebRoot = t.TempDir() // 空目录：没有构建产物
+		o.AdminRoot = t.TempDir()
+	})
+	if rec := serve(h, http.MethodGet, "https://opengent.test/", nil); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/admin/" {
+		t.Fatalf("without a user web build the home page goes to Admin Web: %d %v", rec.Code, rec.Header())
+	}
+}
+
+func TestInstanceSources(t *testing.T) {
+	cases := []struct {
+		scheme string
+		port   int
+		want   []string
+	}{
+		{"https", 0, []string{"https://*.env.example.com", "wss://*.env.example.com"}},
+		{"https", 443, []string{"https://*.env.example.com", "wss://*.env.example.com"}},
+		{"http", 8080, []string{"http://*.env.example.com:8080", "ws://*.env.example.com:8080"}},
+	}
+	for _, c := range cases {
+		got := instanceSources(c.scheme, ".env.example.com", c.port)
+		if strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%s:%d = %v, want %v", c.scheme, c.port, got, c.want)
+		}
+	}
+	if instanceSources("https", "", 0) != nil {
+		t.Error("no env domain, no instance sources")
 	}
 }

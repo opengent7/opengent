@@ -12,8 +12,10 @@ Gateway 按 `Host` 分流：
 
 | Host | 处理 |
 | --- | --- |
-| 平台域名 | `/api/v1/*` 反向代理到控制面（`http.control_plane_url`）；`/install/*` 下载节点安装文件（`http.install_dir` 白名单：`node.sh`、`uninstall-node.sh`、`opengent-node-linux-{amd64,arm64}`）；`/healthz`；其他路径为静态资源（`http.web_root`，单页应用回退到 `index.html`；未配置时为占位页）。平台域名响应带 HSTS、CSP、`X-Frame-Options: DENY`、`nosniff` |
+| 平台域名 | `/api/v1/*` 反向代理到控制面（`http.control_plane_url`）；`/install/*` 下载节点安装文件（`http.install_dir` 白名单：`node.sh`、`uninstall-node.sh`、`opengent-node-linux-{amd64,arm64}`）；`/healthz`；`/admin/` 为 Admin Web；其他路径为用户 Web（`http.web_root`，T3 改造版客户端的 `OPENGENT_REMOTE=1` 构建，单页应用回退到 `index.html`；未配置或目录中没有 `index.html` 时首页跳转到 `/admin/`）。平台域名响应带 HSTS、CSP、`X-Frame-Options: DENY`、`nosniff` |
 | `{实例 ID}.{env_domain}` | 实例代理（本文其余部分）；实例域名上的 `/api/v1` 不会到达控制面 |
+
+用户 Web 的 CSP 只放宽它需要的部分：首屏内联脚本按启动时从 `index.html` 计算的 SHA-256 哈希放行（不使用 `unsafe-inline`）；样式允许内联；图片、字体、Worker 允许 `data:` / `blob:`；`connect-src` 与 `frame-src` 只允许实例地址 `{public_scheme}://*.{env_domain}[:{env_port}]` 及对应的 `ws(s)`。Admin Web、平台 API 与其他响应保持 `default-src 'self'`。
 
 平台 API 的跨域访问：`http.allowed_origins` 中的来源（例如桌面端渲染进程 `t3code://app`）的预检返回 204，响应带 `Access-Control-Allow-Origin`；只允许 Bearer 访问，不返回 `Access-Control-Allow-Credentials`，平台 Cookie 不会随跨域请求发送；其他来源的预检返回 403。Compose 默认的 `allowed_origins` 为平台地址与 `t3code://app`（`OPENGENT_ALLOWED_ORIGINS` 可覆盖）。
 

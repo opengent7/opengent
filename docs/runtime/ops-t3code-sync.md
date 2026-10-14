@@ -65,6 +65,6 @@ Runtime 镜像安装从私有镜像源码构建的 `t3`（含平台模式等改�
    make t3-runtime T3_PLATFORM=linux/arm64                              # 本机（Apple Silicon）
    DOCKER_HOST=ssh://<amd64 主机> make t3-runtime T3_PLATFORM=linux/amd64  # 或任意 amd64 Docker
    ```
-   归档写到 `runtime/.build/t3-archive/t3-<上游标签>.og-<提交>-linux-{x64,arm64}.tar.gz`。构建容器需要访问 npm、Debian、crates.io 与 raw.githubusercontent.com；本机网络需要代理时设置 `T3_BUILD_PROXY`（构建容器能访问的地址，只用于许可证数据与 crates.io 的下载）。
-2. `docker login registry.cn-hangzhou.aliyuncs.com` 后执行 `make t3-publish`，发布 `registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交前 10 位>`（只含归档文件的 scratch 镜像）。
+   归档写到 `runtime/.build/t3-archive/t3-<上游标签>.og-<提交>-linux-{x64,arm64}.tar.gz`；同时生成用户 Web（`OPENGENT_REMOTE=1` 构建的 Web 客户端，带 OpenGent 图标、不含 source map）`t3-web-opengent-<版本>.tar.gz`，与架构无关。构建容器需要访问 npm、Debian、crates.io 与 raw.githubusercontent.com；本机网络需要代理时设置 `T3_BUILD_PROXY`（构建容器能访问的地址，只用于许可证数据与 crates.io 的下载）。
+2. `docker login registry.cn-hangzhou.aliyuncs.com` 后执行 `make t3-publish`，发布 `registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交前 10 位>`（只含归档文件的 scratch 镜像：两种架构的 CLI 归档与用户 Web）。Gateway 镜像以 `--build-arg T3_ARTIFACT=<该制品镜像>` 取出用户 Web（`make dev` 按子模块提交自动设置）。
 3. CI 与其他环境不需要私有源码仓库的权限：`make t3-fetch` 按主仓库记录的子模块提交（`git ls-tree`）拉取制品并放到 `runtime/.build/t3-archive`，随后 `make runtime-image` 安装它。镜像中 `/opt/t3/SOURCE` 记录 t3 的来源。

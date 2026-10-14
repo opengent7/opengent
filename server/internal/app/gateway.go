@@ -143,7 +143,8 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 	}
 	opts := gateway.Options{
 		Logger: logger, ControlPlane: cp, InstallDir: cfg.HTTP.InstallDir, WebRoot: cfg.HTTP.WebRoot, AdminRoot: cfg.HTTP.AdminRoot,
-		EnvDomain: cfg.HTTP.EnvDomain, AllowedOrigins: cfg.HTTP.AllowedOrigins,
+		EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.PublicScheme, EnvPort: cfg.HTTP.EnvPort,
+		AllowedOrigins: cfg.HTTP.AllowedOrigins,
 	}
 	if cfg.HTTP.EnvDomain != "" {
 		if opts.Instances, err = instanceProxy(cfg, deps, logger); err != nil {

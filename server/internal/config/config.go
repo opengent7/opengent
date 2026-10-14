@@ -295,7 +295,9 @@ type GatewayHTTP struct {
 	// AllowedOrigins 是允许跨域访问实例的来源（用户 Web 的平台地址、桌面端自定义协议源，逗号分隔）。
 	AllowedOrigins []string `koanf:"allowed_origins"`
 	// PublicScheme 是用户访问 Gateway 的协议，写入转发到实例的 X-Forwarded-Proto，默认 https。
-	PublicScheme    string        `koanf:"public_scheme"`
+	PublicScheme string `koanf:"public_scheme"`
+	// EnvPort 是实例地址中的端口（与控制面的 http.env_port 一致）；0 表示协议默认端口。用于用户 Web 的 CSP。
+	EnvPort         int           `koanf:"env_port"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
 }
 

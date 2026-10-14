@@ -40,6 +40,15 @@ RUN set -eu; arch="$(uname -m)"; case "$arch" in x86_64) key=linux-x64; a=x64 ;;
     mkdir -p /tmp/rm/$key && cp native/resource-monitor/target/release/t3-resource-monitor /tmp/rm/$key/; \
     node scripts/build-cli-archive.ts --platform linux --arch "$a" --version "${T3_VERSION}" --resource-monitor-dir /tmp/rm --output-dir /out \
  && node scripts/smoke-cli-archive.ts --archive /out/* --expect-version "${T3_VERSION}"
+# 用户 Web（M3 P2）：同一源码以 OPENGENT_REMOTE=1 构建 Web 客户端并换上 OpenGent 图标，Gateway 镜像以 http.web_root 提供。
+# 与架构无关，两种架构的构建产物相同。
+RUN if [ -n "${T3_BUILD_PROXY}" ]; then export HTTPS_PROXY="${T3_BUILD_PROXY}" HTTP_PROXY="${T3_BUILD_PROXY}" NODE_USE_ENV_PROXY=1; fi; \
+    set -eu; rm -rf apps/web/dist; \
+    (cd apps/web && OPENGENT_REMOTE=1 NODE_OPTIONS=--max-old-space-size=3584 vp build) \
+ && OPENGENT_REMOTE=1 node scripts/apply-web-brand-assets.ts production apps/web/dist \
+ && find apps/web/dist -name "*.map" -delete \
+ && test -f apps/web/dist/index.html \
+ && tar -C apps/web/dist -czf "/out/t3-web-opengent-${T3_VERSION}.tar.gz" .
 
 FROM scratch
 COPY --from=build /out/ /
