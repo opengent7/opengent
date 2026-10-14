@@ -137,6 +137,9 @@ type Auth struct {
 	// LoginRateLimit 是每个来源 IP 在 LoginRateWindow 内允许的登录请求数。
 	LoginRateLimit  int           `koanf:"login_rate_limit"`
 	LoginRateWindow time.Duration `koanf:"login_rate_window"`
+	// NativeRedirectURIs 是桌面端登录（授权码 + PKCE）允许跳回的地址，按完整字符串匹配。只接受自定义协议或回环地址的
+	// http（RFC 8252 第 7 节），避免授权码被送到任意网站。
+	NativeRedirectURIs []string `koanf:"native_redirect_uris"`
 }
 
 // SigningKeySeed 解码签名密钥种子；未配置时返回 nil。
@@ -199,6 +202,7 @@ var serverDefaults = map[string]any{
 	"auth.lockout_duration":         "15m",
 	"auth.login_rate_limit":         20,
 	"auth.login_rate_window":        "1m",
+	"auth.native_redirect_uris":     []string{"opengent://auth/callback"},
 	"http.public_url":               "http://localhost:8080",
 	"http.env_domain":               defaultEnvDomain,
 	"http.env_scheme":               defaultEnvScheme,
@@ -244,7 +248,7 @@ func load(defaults map[string]any, configFile string, out any) error {
 		Prefix: "OPENGENT_",
 		TransformFunc: func(key, value string) (string, any) {
 			key = strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(key, "OPENGENT_")), "__", ".")
-			if key == "http.trusted_proxies" || key == "http.allowed_origins" {
+			if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" {
 				return key, splitList(value)
 			}
 			return key, value
@@ -370,6 +374,11 @@ func (c *Server) Validate() error {
 	if c.HTTP.Addr == "" {
 		errs = append(errs, errors.New("http.addr is required"))
 	}
+	for _, u := range c.Auth.NativeRedirectURIs {
+		if err := validateNativeRedirectURI(u); err != nil {
+			errs = append(errs, fmt.Errorf("auth.native_redirect_uris: %w", err))
+		}
+	}
 	if c.HTTP.MaxBodyBytes < 1<<10 {
 		errs = append(errs, errors.New("http.max_body_bytes must be at least 1024"))
 	}
@@ -448,6 +457,26 @@ func validateEnvironment(domain, scheme, schemeKey string) error {
 			if c != '-' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
 				return invalid
 			}
+		}
+	}
+	return nil
+}
+
+// validateNativeRedirectURI 接受自定义协议（如 opengent://auth/callback）或回环地址上的 http（RFC 8252 第 7.1、7.3 节）。
+func validateNativeRedirectURI(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" {
+		return fmt.Errorf("%q is not an absolute URI", raw)
+	}
+	if u.Fragment != "" || u.RawQuery != "" {
+		return fmt.Errorf("%q must not have a query or fragment", raw)
+	}
+	switch u.Scheme {
+	case "https":
+		return fmt.Errorf("%q: use a custom scheme or a loopback http address for desktop clients", raw)
+	case "http":
+		if h := u.Hostname(); h != "127.0.0.1" && h != "::1" {
+			return fmt.Errorf("%q: http is only allowed on 127.0.0.1 or [::1]", raw)
 		}
 	}
 	return nil

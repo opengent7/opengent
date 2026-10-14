@@ -28,6 +28,8 @@ type AuthService interface {
 	ChangePassword(ctx context.Context, id auth.Identity, current, next string) error
 	ListSessions(ctx context.Context, id auth.Identity) ([]service.Session, error)
 	RevokeSession(ctx context.Context, id auth.Identity, sessionID string) error
+	CreateNativeAuthorization(ctx context.Context, id auth.Identity, in service.NativeAuthorizationInput) (*service.NativeAuthorization, error)
+	ExchangeNativeAuthorization(ctx context.Context, in service.NativeTokenInput) (*service.Tokens, error)
 }
 
 // MeService 是当前用户视图依赖的用例（*service.MeService 满足该接口）。

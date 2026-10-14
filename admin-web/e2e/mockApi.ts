@@ -536,6 +536,14 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (!state.loggedIn) return error(route, 401, "UNAUTHENTICATED");
 
     if (key === "GET /me") return json(route, 200, me());
+    if (key === "POST /auth/native/authorizations") {
+      const b = req.postDataJSON() as { redirect_uri: string; state?: string };
+      state.writes.push({ key, body: b });
+      return json(route, 201, {
+        redirect_url: `${b.redirect_uri}?code=ogn_test&state=${b.state ?? ""}`,
+        expires_at: new Date(Date.now() + 120_000).toISOString(),
+      });
+    }
     if (key === "PATCH /me") {
       state.preferenceUpdates.push(req.postDataJSON());
       return json(route, 200, me());

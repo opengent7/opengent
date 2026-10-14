@@ -29,6 +29,8 @@ export const operations = {
     listPlatform: { method: "get", path: "/platform/audit-logs", operationId: "listPlatformAuditLogs" },
   },
   auth: {
+    createNativeAuthorization: { method: "post", path: "/auth/native/authorizations", operationId: "createNativeAuthorization" },
+    exchangeNativeAuthorization: { method: "post", path: "/auth/native/token", operationId: "exchangeNativeAuthorization" },
     login: { method: "post", path: "/auth/login", operationId: "login" },
     logout: { method: "post", path: "/auth/logout", operationId: "logout" },
     refreshToken: { method: "post", path: "/auth/refresh", operationId: "refreshToken" },

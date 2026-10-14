@@ -86,7 +86,8 @@ func testConfig() *config.Server {
 			RefreshReuseGrace: 0, LockoutThreshold: 5, LockoutDuration: 15 * time.Minute,
 			LoginRateLimit: 1000, LoginRateWindow: time.Minute,
 			// 固定签名密钥，使多个处理链实例签发的令牌互认。
-			SigningKey: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+			SigningKey:         "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+			NativeRedirectURIs: []string{"opengent://auth/callback"},
 		},
 		Bootstrap: config.Bootstrap{
 			AdminEmail: "admin@opengent.test", AdminName: "Admin", InitialPasswordFile: initialPasswordFile,

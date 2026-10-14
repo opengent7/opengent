@@ -396,6 +396,18 @@ type ModelProvider struct {
 	AllowedProjectIds []string
 }
 
+type NativeAuthCode struct {
+	CodeHash        string
+	UserID          string
+	CodeChallenge   string
+	RedirectUri     string
+	ExpiresAt       pgtype.Timestamptz
+	UsedAt          pgtype.Timestamptz
+	SessionFamilyID pgtype.Text
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type Notification struct {
 	ID        string
 	UserID    string

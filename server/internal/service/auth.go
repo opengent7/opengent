@@ -45,6 +45,8 @@ type AuthConfig struct {
 	LockoutDuration  time.Duration
 	// RefreshReuseGrace 内重放已轮换的 Refresh Token 视为并发刷新，不吊销整次登录。
 	RefreshReuseGrace time.Duration
+	// NativeRedirectURIs 是桌面端登录允许跳回的地址（auth.native_redirect_uris）。
+	NativeRedirectURIs []string
 }
 
 // AuthService 实现登录、刷新、登出、Access Token 校验与密码修改。
