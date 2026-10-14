@@ -93,7 +93,7 @@ M1a 的负向验收。每一项都有自动化测试，任何一项失败都视�
 | 日志、错误、审计参数中不出现凭据 | — | `auth_integration_test.go`、`model_provider_integration_test.go`、`secret_integration_test.go`、`runtime_container_integration_test.go` |
 | 生产模式缺少签名密钥或初始密码交付方式 | 拒绝启动 | `internal/config` 与 `internal/app` 测试 |
 
-M1b 新增的负向验收（计划 `plan-m1b-governance.md` 第一节）：
+M1b 新增的负向验收（`docs/archive/plan-m1b-governance.md` 第一节）：
 
 | 场景 | 期望 | 验证 |
 | --- | --- | --- |

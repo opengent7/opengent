@@ -6,7 +6,7 @@
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
-## D-035 Admin Web 由 Gateway 镜像提供；平台 CSP 保持 `default-src 'self'`，前端不使用内联脚本与样式（2026-10-13，有效）
+## D-036 Admin Web 由 Gateway 镜像提供；平台 CSP 保持 `default-src 'self'`，前端不使用内联脚本与样式（2026-10-13，有效）
 
 - 背景：计划第二节要求 Gateway 在平台域名的 `/admin/` 下提供 Admin Web，M3 之前 `/` 跳转到 `/admin/`。Gateway 对平台域名的响应带 `default-src 'self'` 的 CSP（PRD §7.6），而 Admin Web 的首屏主题脚本是内联脚本，shadcn 的图表组件向页面插入内联 `<style>`，在该 CSP 下都会被拦截。
 - 决策：

@@ -120,5 +120,8 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格只能是 `standard` 沙箱等级 | Docker 上的 gVisor（M5） |
 | Skill、MCP 与插件 | 包存于 PostgreSQL（单个 ≤ 10 MB）；适配 Claude Code 与 Codex | 对象存储（M2）；OpenCode、Cursor 适配 |
 | 用量 | 采集并按小时汇总（`spec-usage-metering.md`），概览页显示近 7 天运行时长 | 报表与导出（P1） |
+| 密钥 | 实例启动或重启时注入（`/run/opengent/secrets` 与环境变量） | 不重启的热加载（P1） |
+| 审计 | 查询、筛选与跨租户审计 | 导出（P1） |
+| SDK | TypeScript SDK（`sdk/typescript`，Admin Web 使用） | Go、Python SDK（M5） |
 | 执行目标 | 只有 Docker | K8s / K3s、SSH（后续阶段） |
 | 部署 | 单机 Compose；单 Gateway | Helm 多副本（M2） |
