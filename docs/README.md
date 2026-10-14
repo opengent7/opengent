@@ -107,7 +107,7 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
-| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求设计文档 v1.21（已确认，当前需求基线，含 M0 结论） |
+| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求设计文档 v1.23（已确认，当前需求基线，含 M0 结论） |
 | [prd-opengent-overview.html](design/prd-opengent-overview.html) | 有效 | 需求概览页（单文件 HTML，浏览器直接打开）：系统是什么、架构、租户与角色、核心能力、生命周期、典型流程、推进计划；内容随 PRD 更新 |
 | [plan-api-and-data-model.md](design/plan-api-and-data-model.md) | 进行中 | 平台 API、Gateway 代理、隧道协议与数据模型初版设计（从 PRD §15–16 拆出） |
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |

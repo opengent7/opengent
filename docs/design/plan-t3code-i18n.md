@@ -1,7 +1,7 @@
 # T3 Code 客户端国际化改造实施计划
 
 > 状态：草稿（评审中）
-> 最后核对：2026-10-11（基线提交 37f0685）
+> 最后核对：2026-10-13（主仓库 HEAD e450fac；T3 基线 5d6e4192bf）
 > 关联代码：t3code/apps/web/src/AppRoot.tsx、t3code/apps/web/src/hooks/useSettings.ts、t3code/apps/web/src/timestampFormat.ts、t3code/apps/desktop/src/electron/ElectronApp.ts、t3code/packages/contracts/src/settings.ts、t3code/packages/client-runtime/src/state/sharedSettings.ts、t3code/apps/mobile/src/App.tsx
 
 本文把 `docs/design/prd-opengent.md` §10.4、§11.4.5、§11.4.6、§11.6、§11.7、§11.8 的客户端国际化要求拆成可执行任务。M0 的 T3 Code 验证结论见 `docs/design/research-t3code-poc.md`；需求规则以 PRD 和 `AGENTS.md` 为准；T3 Code 的上游同步流程见 `docs/runtime/ops-t3code-sync.md`。
@@ -127,7 +127,7 @@ settings.language.label
 ### 3.3 偏好持久化与模式隔离
 
 - 在 `packages/contracts/src/settings.ts` 的 `ClientSettings` 和 `ClientSettingsPatch` 中增加 `locale`。
-- Web / Desktop 沿用现有客户端设置持久化；语言属于两种模式共享的配置区。
+- Web / Desktop 沿用 `useSettings` → `ensureLocalApi().persistence` 的本地客户端设置持久化；语言属于两种模式共享的配置区。`packages/client-runtime/src/state/sharedSettings.ts` 同步的是跨环境服务端设置，不承担 `ClientSettings.locale` 的同步。
 - 平台模式加载账号和租户信息后，读取用户 locale 与租户默认 locale；用户修改先更新本机共享设置，再异步写入 `/me/preferences`。
 - 本地模式不调用平台 API，使用本机偏好、系统语言或浏览器语言。
 - 平台账号切换时只切换平台账号对应的服务端偏好和平台数据分区；本机共享语言设置不被清除。
@@ -165,7 +165,7 @@ settings.language.label
 - `t3code/packages/contracts/src/settings.ts`：客户端语言偏好及 patch 类型
 - `t3code/apps/web/src/AppRoot.tsx`：Provider 挂载
 - `t3code/apps/web/src/hooks/useSettings.ts`：读取和持久化语言设置
-- `t3code/apps/web/src/index.html`：首屏 `lang` 初始值和可翻译启动壳边界
+- `t3code/apps/web/index.html`：首屏 `lang` 初始值和可翻译启动壳边界
 - `t3code/apps/desktop/src/electron/ElectronApp.ts`：复用系统 locale，不新增第二套系统语言读取
 - `t3code/packages/client-runtime/`：放置跨端纯 locale 解析 / 格式化逻辑（如果现有 Web helper 不能直接复用）
 - OpenGent Web 路由和新增 UI 包：使用 `t(namespace.key)`

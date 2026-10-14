@@ -1,8 +1,8 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-10-11（基线提交 f40a16d）
-> 关联代码：scripts/sync-t3code-upstream.sh、t3code/、.gitmodules
+> 最后核对：2026-10-13（主仓库 HEAD e450fac；T3 基线 5d6e4192bf）
+> 关联代码：scripts/sync-t3code-upstream.sh、t3code/、.gitmodules、runtime/Dockerfile
 
 ## 仓库布局
 
@@ -18,9 +18,13 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 
 | 分支 / 标签 | 内容 | 谁来更新 |
 | --- | --- | --- |
-| `main` | OpenGent 开发分支，基于锁定的上游提交（当前 nightly `v0.0.46-nightly.20261010.2922`，`bd2346eda`） | 开发者 |
+| `main` | OpenGent 开发分支；同步脚本不会推进此分支 | 开发者 |
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
+
+本地升级目标为 `v0.0.46-nightly.20261013.3042`（`5d6e4192bfcf9eca09741605e12c72b5970025e4`），`runtime/Dockerfile` 安装同版本的 npm 包 `t3@0.0.46-nightly.20261013.3042`。正式版仍为 v0.0.45，缺少 PRD 要求的能力；选用已发布 npm 制品的 nightly，不直接使用未发布制品的上游 main。目标标签已在私有镜像中可取；工作区版本更新不代表镜像 `main` 已推进或客户端回归已完成。M0 的旧基线与历史验证证据保持不变。
+
+`t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
 镜像仓库的 GitHub Actions 处于**关闭**状态：上游自带的工作流在我们的仓库里会因缺少上游密钥而失败，并消耗额度。M3 需要为客户端建 CI 时，只启用 OpenGent 自己的工作流（按工作流文件路径或在仓库设置中限制）。
 
@@ -34,17 +38,20 @@ scripts/sync-t3code-upstream.sh
 
 ## 把上游新版本合并进 OpenGent
 
-1. 运行同步脚本，选定目标标签（优先正式标签，没有时选 nightly 标签）。
+1. 先检查主仓库和子模块的 `git status`、分支与工作树，保留未提交工作；运行同步脚本，选定包含所需能力的目标标签（优先正式标签，否则选 nightly）。用 `npm view t3@<版本> version optionalDependencies --registry=https://registry.npmjs.org` 确认对应制品已发布。
 2. 在 `t3code/` 子模块中：
 
    ```bash
    git fetch origin --tags
-   git switch main
-   git switch -c chore/merge-upstream-<标签>
+   git log --left-right --oneline main...origin/main
+   # 先核对本地与远端独有提交，再选择包含全部 OpenGent 改动的开发基点
+   git switch -c chore/merge-upstream-<标签> <已核对的开发基点>
    git merge <标签>
    # 解决冲突；OpenGent 改动应集中在 packages/opengent-* 与 PRD §11.7 的扩展点中
    ```
 
-3. 按 PRD §11.6 运行回归用例，通过后合并到镜像的 `main` 并推送。
-4. 在主仓库更新 submodule 指针并提交：`git add t3code && git commit -m "chore(t3code): bump to <标签>"`。
-5. 同步更新 `docs/design/decisions.md` 中 D-009 记录的基线版本（追加新条目）。
+   若当前基线没有 OpenGent 补丁，并且 `git merge-base --is-ancestor <基点> <标签>` 对当前 HEAD、本地 `main` 和 `origin/main` 均成功，可直接 `git switch --detach <标签>`，不需要创建合并提交。任一检查失败时，先审查独有提交并合并，不能跳过本地改动。镜像中必须已有目标标签，确保其他开发者能够获取该 gitlink。
+
+3. 同步修改 `runtime/Dockerfile` 的 `T3_VERSION`，避免源码和实例 Runtime 版本分离。检查 og-init 的启动、配对与会话 CLI，Runtime Agent 的编排协议、活跃度读取和 Provider 设置是否兼容。构建新镜像后运行 `OPENGENT_TEST_RUNTIME_IMAGE=<镜像> go test -tags=integration -run '^TestRealRuntimeImage$' -count=1 ./test/`（在 `server/` 中）。这是 Runtime 冒烟检查；PRD §11.6 的真实实例 Web / Electron 回归仍需单独执行。
+4. 按 PRD §11.6 完成回归后，再合并镜像的 `main` 并推送；主仓库提交 submodule 指针、Runtime 版本和文档。只切换工作区不会更新已提交的 gitlink，也不会改变已部署实例。
+5. 更新本文的当前基线与核对日期；在 `docs/design/decisions.md` 追加基线选择，保留 D-009 的历史记录。PRD 的当前基线引用与版本记录一并更新；M0 调研、归档、PoC 镜像、API 示例和版本格式测试中的旧版本不代表当前运行版本，无需逐一替换。

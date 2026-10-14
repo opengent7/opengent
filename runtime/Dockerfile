@@ -10,7 +10,7 @@
 # M1a 中 Codex 与 Claude Code 预装在镜像里（计划第二节），Agent Package 分发在 M1b / M2。
 
 FROM node:24-trixie-slim
-ARG T3_VERSION=0.0.46-nightly.20261010.2922
+ARG T3_VERSION=0.0.46-nightly.20261013.3042
 ARG CODEX_VERSION=latest
 ARG CLAUDE_CODE_VERSION=latest
 # libatomic1：npm 发布的 t3 是原生二进制，依赖它（M0 发现 1）；bubblewrap：Codex 在 Linux 上的自带沙箱。
