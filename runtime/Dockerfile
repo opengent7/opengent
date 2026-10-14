@@ -22,8 +22,20 @@ RUN apt-get update \
 RUN groupadd -g 10001 agent && useradd -m -u 10001 -g agent -s /bin/bash agent && chmod 0700 /home/agent \
  && groupadd -g 10002 og-runtime && useradd -M -d /nonexistent -u 10002 -g og-runtime -s /usr/sbin/nologin og-runtime \
  && mkdir -p /workspace && chown agent:agent /workspace
-RUN npm install -g "t3@${T3_VERSION}" "@openai/codex@${CODEX_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+RUN npm install -g "@openai/codex@${CODEX_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && npm cache clean --force
+# T3 Runtime（M3 R-B）：优先安装从私有镜像源码构建的 CLI 归档（make t3-runtime → .build/t3-archive/*.tar.gz，含平台模式改动）；
+# 没有归档时退回 npm 上同版本的上游包（只用于本地开发，平台模式改动不生效）。安装来源记录在 /opt/t3/SOURCE。
+COPY .build/t3-archive/ /tmp/t3-archive/
+RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
+    archive="$(find /tmp/t3-archive -maxdepth 1 -name "*-$key.tar.gz" | sort | tail -n 1)"; \
+    if [ -n "$archive" ]; then \
+      mkdir -p /opt/t3 && tar -xzf "$archive" -C /opt/t3 --strip-components=1 \
+      && ln -sf /opt/t3/t3 /usr/local/bin/t3 && echo "archive $(basename "$archive")" > /opt/t3/SOURCE; \
+    else \
+      npm install -g "t3@${T3_VERSION}" && npm cache clean --force \
+      && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
+    fi; rm -rf /tmp/t3-archive; t3 --version
 COPY .build/og-init .build/runtime-agent /opt/opengent/runtime/
 ENV OPENGENT_T3_BIN=/usr/local/bin/t3
 ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]

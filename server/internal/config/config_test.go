@@ -134,3 +134,20 @@ func TestLoadServerProductionMode(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateNativeRedirectURI(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"opengent://auth/callback":        true,
+		"http://127.0.0.1:53682/callback": true,
+		"http://[::1]:53682/callback":     true,
+		"https://opengent.example.com/cb": false,
+		"http://example.com/cb":           false,
+		"opengent://auth/callback?x=1":    false,
+		"opengent://auth/callback#x":      false,
+		"/relative":                       false,
+	} {
+		if err := validateNativeRedirectURI(raw); (err == nil) != ok {
+			t.Errorf("%q: err=%v, want ok=%v", raw, err, ok)
+		}
+	}
+}

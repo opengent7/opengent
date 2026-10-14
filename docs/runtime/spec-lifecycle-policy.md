@@ -1,7 +1,7 @@
 # 生命周期策略与空闲休眠
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b E3）
+> 最后核对：2026-10-14（M3 P3）
 > 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/gateway/、server/internal/runtimeagent/activity.go
 
 需求见 PRD §5.3（空闲判定、休眠、唤醒、保持唤醒、钉住、删除宽限）与 §5.3.6（策略层级）；决策见 D-025、D-029、D-030。接口以 `openapi.yaml` 的 `lifecycle-policies` 为准，实例状态与操作矩阵见 `spec-instance-state-machine.md`。
@@ -36,7 +36,7 @@
 River 周期任务（选主节点，`lifecycle.idle_check_interval`，默认 1 分钟）筛选运行中、按访问时间已空闲至少 10 分钟的实例（每次最多 500 个），逐个判定：
 
 1. **空闲起点** = 最近访问时间 `last_active_at`、进入 `running` 的时间、`keep_awake_until` 三者中最晚者。Gateway 在每个经过鉴权的实例请求（同一实例 30 秒内只记一次）、WebSocket 连接期间每 30 秒及断开时前移 `last_active_at`。
-2. 空闲起点 + 生效存活时间未到，或存活时间为 0：不处理。实例响应中的 `hibernate_at` 是同一计算的预计时间。
+2. 空闲起点 + 生效存活时间未到，或存活时间为 0：不处理。实例响应（`GET /instances`、`GET /instances/{id}`，只对运行中的实例给出）与 `:effective` 中的 `hibernate_at` 是同一计算的预计时间。
 3. 到期后经 Runtime Agent `GET /v1/activity` 查询实例内活跃度（只在此时查询）。以下任一情况视为仍在使用，记一次活跃（前移 `last_active_at`）后不休眠：
    - 有进行中的 Agent 回合（T3 编排状态中 `activeRunId` 非空的线程）；
    - 终端中有前台进程（agent 用户在伪终端上、前台进程组中、不是交互式 shell）；

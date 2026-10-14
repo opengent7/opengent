@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b sdk lint fmt runtime-image runtime-image-push
+.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b sdk t3-runtime t3-publish t3-fetch t3code-sdk lint fmt runtime-image runtime-image-push
 
 dev: ## 构建并启动单机部署：PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway（http://localhost:8080）
 	@test -f deploy/compose/.env || { echo "请先复制 deploy/compose/.env.example 为 deploy/compose/.env 并填写密钥"; exit 1; }
@@ -83,10 +83,22 @@ fmt: ## 格式化：gofumpt / goimports + vp fmt
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
 	$(WEB) fmt $(NO_PNPM)
 
+t3-runtime: ## 从 t3code 子模块构建 Linux CLI 归档到 runtime/.build/t3-archive（M3 R-B；需要代理时设置 T3_BUILD_PROXY）
+	./scripts/build-t3-runtime.sh $(T3_PLATFORM)
+
+t3-publish: ## 把 runtime/.build/t3-archive 中当前 t3code 提交的两种架构归档发布为制品镜像（registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<提交>）
+	./scripts/publish-t3-runtime.sh
+
+t3-fetch: ## 按主仓库记录的 t3code 提交拉取制品镜像，取出归档到 runtime/.build/t3-archive（CI 使用，不需要子模块访问权限）
+	./scripts/fetch-t3-runtime.sh
+
+t3code-sdk: ## 把 sdk/typescript 的构建产物同步到 t3code/packages/opengent-sdk（CHECK=1 只检查）
+	./scripts/sync-t3code-sdk.sh $(if $(CHECK),--check,)
+
 RUNTIME_IMAGE ?= opengent/runtime:$(VERSION)
 RUNTIME_ARCH ?= $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null || echo amd64)
 runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + og-init + runtime-agent）
-	@mkdir -p runtime/.build
+	@mkdir -p runtime/.build/t3-archive
 	@for c in og-init runtime-agent; do (cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$(RUNTIME_ARCH) go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o ../runtime/.build/$$c ./cmd/$$c) || exit 1; done
 	docker build -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
 

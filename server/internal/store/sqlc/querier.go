@@ -52,6 +52,7 @@ type Querier interface {
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
 	// 兼容期同时写 api_key_enc；上一版本仍从该列读取，后续版本再删除（G4）。
 	CreateModelProvider(ctx context.Context, arg CreateModelProviderParams) (ModelProvider, error)
+	CreateNativeAuthCode(ctx context.Context, arg CreateNativeAuthCodeParams) error
 	// 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
 	CreateNotification(ctx context.Context, arg CreateNotificationParams) error
 	CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginStateParams) error
@@ -88,6 +89,8 @@ type Querier interface {
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
 	DeleteSecret(ctx context.Context, arg DeleteSecretParams) (int64, error)
 	DeleteSkill(ctx context.Context, arg DeleteSkillParams) (int64, error)
+	// 过期一天以上的授权码不再需要（重放检测只在有效期附近有意义）。
+	DeleteStaleNativeAuthCodes(ctx context.Context, before pgtype.Timestamptz) error
 	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
 	DeleteTargetAssignments(ctx context.Context, arg DeleteTargetAssignmentsParams) error
 	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
@@ -131,6 +134,7 @@ type Querier interface {
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
 	GetMembershipQuota(ctx context.Context, arg GetMembershipQuotaParams) ([]byte, error)
 	GetModelProvider(ctx context.Context, arg GetModelProviderParams) (ModelProvider, error)
+	GetNativeAuthCodeForUpdate(ctx context.Context, codeHash string) (NativeAuthCode, error)
 	// 平台作用域内调用（隧道连接只知道节点 ID）。
 	GetNodeByID(ctx context.Context, id string) (TargetNode, error)
 	// 拦截记录对应的实例必须在上报的节点上（节点不能伪造其他节点或租户的记录）。
@@ -295,6 +299,7 @@ type Querier interface {
 	// 授权变化要覆盖当前未占用计算资源但仍保留工作卷的实例；下次启动前必须清理旧 T3 会话。
 	MarkInstanceSessionsForRevocation(ctx context.Context, arg MarkInstanceSessionsForRevocationParams) error
 	MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error
+	MarkNativeAuthCodeUsed(ctx context.Context, arg MarkNativeAuthCodeUsedParams) error
 	MarkNodeDisconnected(ctx context.Context, id string) error
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error

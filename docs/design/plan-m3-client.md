@@ -12,7 +12,12 @@
 
 | 任务 | 状态 | 提交 | 备注 |
 | --- | --- | --- | --- |
-| — | — | — | 计划已确认（第六节），从第 1 步开始 |
+| P1 | 已完成 | 见 git log | 桌面端登录：`/admin/native-login` 页面 + `POST /auth/native/authorizations` / `POST /auth/native/token`（授权码 + PKCE，授权码只存哈希、2 分钟、一次性，绑定 S256 挑战值与 `auth.native_redirect_uris`；不匹配即作废，重放吊销已开始的会话） |
+| P3 | 已完成 | 见 git log | 实例响应增加 `hibernate_at`（运行中实例的预计休眠时间，与 `:effective` 一致）；成员读取自己的配额沿用 `GET /tenants/{tenant}/members/{user}/quota` |
+| R0 + R12 | 已完成 | 镜像 `m3/step-1` | T3：`T3CODE_OPENGENT_PLATFORM=1` 时启动不签发、不打印配对凭据；og-init 启动 T3 时固定设置该变量（不可被覆盖），按行过滤保留为兜底。2026-10-14 测试主机上 `TestRealRuntimeImage`（镜像安装 R-B 的归档）通过，直接检查 T3 自身输出 |
+| R-B | 已完成 | 见 git log | 制品经私有镜像仓库分发：`make t3-publish` 发布 `registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交>`，CI 用 `make t3-fetch` 按 gitlink 拉取，不需要私有源码仓库权限（2026-10-14 决定）。`make t3-runtime`（`scripts/build-t3-runtime.sh`）在构建容器中从 t3code 子模块构建 Linux CLI 归档：版本对齐（`<上游标签>.og-<提交>`）→ JS bundle → 单可执行文件（Node 26）→ resource-monitor → 归档 + 冒烟测试；需要代理时 `T3_BUILD_PROXY` 只用于许可证数据与 crates.io 下载。linux-arm64（本机）与 linux-x64（测试主机，`DOCKER_HOST=ssh://…`）均已构建；Runtime 镜像按架构安装归档，没有归档时退回 npm 上游包（`/opt/t3/SOURCE` 记录来源） |
+| C0 | 已完成 | 镜像 `m3/step-1` | `OPENGENT_REMOTE=1` → `import.meta.env.VITE_OPENGENT_REMOTE`（`apps/web/src/opengent/mode.ts`）；`@opengent/sdk`（主仓库 SDK 的构建产物，`make t3code-sdk` 同步、`CHECK=1` 校验）、`@opengent/auth`（PKCE、桌面登录地址与回调解析）、`@opengent/instances`（实例状态 → 连接阶段） |
+| D1 | 进行中 | 镜像 `m3/step-1` | `OPENGENT_REMOTE=1` 时：electron-builder 使用 `com.opengent.desktop`、产品名 OpenGent、`opengent://`、不带上游更新源；运行时使用独立的用户数据目录、AppUserModelId、Linux 窗口类与桌面项。未签名包已构建并核对身份：macOS arm64（Info.plist：`com.opengent.desktop`、OpenGent、`opengent`）、Linux x64 AppImage / deb（`opengent.desktop`：可执行文件 `/opt/OpenGent/opengent`、`StartupWMClass=opengent`、`x-scheme-handler/opengent`）。安装后启动的界面检查与描述文字、metainfo 等品牌内容随 C13；Windows 打包验证按 2026-10-14 决定暂缓（与 D2 签名一起进行） |
 
 ## 一、目标与完成标准
 
@@ -93,6 +98,7 @@ M1a / M1b 已经在不修改 T3 的前提下完成了 R1（只监听回环）、
 | R12 | 平台模式下跳过启动时的配对签发与打印（替代 og-init 的按行过滤） | 启动日志中没有凭据；og-init 的过滤保留为兜底 | — |
 | R13 | Skill / MCP / 插件变更后，在 Provider 空闲时重建 Agent 会话加载新配置，不打断进行中的回合 | 集成测试：推送后新回合使用新配置，进行中的回合不受影响 | — |
 | R0 | 平台模式开关：上述行为由一个 Runtime 设置（或环境变量）统一打开；镜像默认平台模式 | `OPENGENT_REMOTE=0` 时行为与上游一致 | — |
+| R-B | Runtime 镜像改为安装从私有镜像源码构建的 `t3`：在 Linux 构建容器中按上游 `build-cli-archive.ts` 构建 linux-x64 / arm64 CLI 归档（单可执行文件、Web 客户端、resource-monitor、node-pty 等外部依赖），`runtime/Dockerfile` 从归档安装，不再用 npm 上的上游包。与 D1 共用构建流程 | 真实 Runtime 镜像集成测试通过，启动日志中没有配对凭据（R12） | R0 |
 
 ### C：客户端（`t3code/packages/opengent-*` 与 §11.7 的扩展点）
 
@@ -134,7 +140,7 @@ C14（终端）、C15（浏览器标签页）复用上游，只在验收中检�
 ## 四、推进顺序
 
 ```text
-第 1 步（地基，可并行）：C0、P1、P3、R0 + R12、D1
+第 1 步（地基，可并行）：C0、P1、P3、R0 + R12、R-B、D1
 第 2 步（三条线并行）：
   ├─ 连接线：C3 → C2/C9 → C1/C4 → C5 → C18、C6 → C8；P5（C2 之后）
   ├─ Runtime 线：R4、R6、R7、R8、R11、R13（之后 C7）

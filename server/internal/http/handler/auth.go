@@ -103,3 +103,38 @@ func refreshCookie(value string, maxAge int) string {
 	}
 	return c.String()
 }
+
+// CreateNativeAuthorization 为桌面端签发一次性授权码（浏览器中已登录的身份）。
+func (a *API) CreateNativeAuthorization(ctx context.Context, req gen.CreateNativeAuthorizationRequestObject) (gen.CreateNativeAuthorizationResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	id, err := identity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	res, err := a.Auth.CreateNativeAuthorization(ctx, id, service.NativeAuthorizationInput{
+		CodeChallenge: b.CodeChallenge, CodeChallengeMethod: string(b.CodeChallengeMethod), RedirectURI: b.RedirectUri, State: deref(b.State),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateNativeAuthorization201JSONResponse{RedirectUrl: res.RedirectURL, ExpiresAt: res.ExpiresAt}, nil
+}
+
+// ExchangeNativeAuthorization 用授权码与 code_verifier 换取令牌；Refresh Token 总是在响应体中返回。
+func (a *API) ExchangeNativeAuthorization(ctx context.Context, req gen.ExchangeNativeAuthorizationRequestObject) (gen.ExchangeNativeAuthorizationResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	tokens, err := a.Auth.ExchangeNativeAuthorization(ctx, service.NativeTokenInput{
+		Code: b.Code, CodeVerifier: b.CodeVerifier, RedirectURI: b.RedirectUri, Device: deref(b.Device),
+	})
+	if err != nil {
+		return nil, err
+	}
+	body, _ := a.tokenResponse(tokens, false)
+	return gen.ExchangeNativeAuthorization200JSONResponse(body), nil
+}

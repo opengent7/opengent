@@ -195,10 +195,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	authSvc := service.NewAuthService(db, hasher, signer,
 		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk),
 		rec, clk, service.AuthConfig{
-			RefreshTokenTTL:   cfg.Auth.RefreshTokenTTL,
-			LockoutThreshold:  cfg.Auth.LockoutThreshold,
-			LockoutDuration:   cfg.Auth.LockoutDuration,
-			RefreshReuseGrace: cfg.Auth.RefreshReuseGrace,
+			RefreshTokenTTL:    cfg.Auth.RefreshTokenTTL,
+			LockoutThreshold:   cfg.Auth.LockoutThreshold,
+			LockoutDuration:    cfg.Auth.LockoutDuration,
+			RefreshReuseGrace:  cfg.Auth.RefreshReuseGrace,
+			NativeRedirectURIs: cfg.Auth.NativeRedirectURIs,
 		})
 
 	if err := bootstrapSuperAdmin(ctx, cfg, authSvc, logger); err != nil {

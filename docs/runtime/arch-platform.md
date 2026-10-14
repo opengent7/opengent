@@ -1,8 +1,8 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-14（M1b 收尾，含治理与运行时修复）
-> 关联代码：server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
+> 最后核对：2026-10-14（M3 P1）
+> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
 本文描述已实现的平台结构（截至 M1b，2026-10-13）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
@@ -106,6 +106,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 ## 认证与数据
 
 - Access Token：Ed25519 签名的 JWT（15 分钟，D-014），控制面与 Gateway 共用签名密钥；Refresh Token 为不透明令牌，按登录会话族轮换，宽限期外重放会吊销整个会话族。Web 端 Refresh Token 放在 `__Host-og_refresh` Cookie（Secure、HttpOnly、SameSite=Strict、Path=/）。
+- 桌面端登录（OAuth 2.0 原生应用授权码 + PKCE，RFC 8252 / 7636）：客户端在系统浏览器中打开 `/admin/native-login?code_challenge=…&redirect_uri=opengent://auth/callback&state=…`，用户以账号密码或租户 OIDC 登录后，页面调用 `POST /auth/native/authorizations` 取得一次性授权码并跳回客户端；客户端用 `POST /auth/native/token` 以授权码与 `code_verifier` 换取令牌（Refresh Token 只在响应体中返回，由客户端存系统钥匙串），每次兑换开始一个独立的登录会话。授权码只存哈希、2 分钟有效、只能兑换一次，绑定 S256 挑战值与跳回地址（`auth.native_redirect_uris`，只接受自定义协议或回环 http）；任何不匹配都作废授权码，已兑换的授权码被重放时吊销它开始的会话。
 - 本地账号 Argon2id；登录限流与连续失败锁定；首次启动生成超级管理员初始密码（写入 0600 文件，首次登录必须修改）。租户级 OIDC：授权码 + PKCE，组声明映射角色，Client Secret 信封加密。
 - PostgreSQL 行级安全：应用以 `opengent_app` 角色查询，事务内设置作用域（`store.WithScope`）；未设置作用域时读不到租户数据。`audit_logs` 撤销了该角色的 UPDATE / DELETE 权限。
 - 时间一律以 UTC 存取与返回（RFC 3339）。

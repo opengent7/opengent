@@ -157,6 +157,19 @@ func TestRealRuntimeImage(t *testing.T) {
 		t.Fatal("the pairing credential must not appear in container logs")
 	}
 
+	// R12：平台模式下 T3 启动时不签发、不打印配对凭据。直接读取 T3 自身的输出（不经 og-init 的按行过滤）；
+	// 镜像中的 t3 来自 npm 上游包时（没有执行 make t3-runtime）不包含该改动，跳过。
+	if source, _ := execOutput("docker", "exec", name, "cat", "/opt/t3/SOURCE"); bytes.HasPrefix(source, []byte("archive")) {
+		out, _ := execOutput("docker", "exec", "-u", "10001", name, "sh", "-c",
+			`d=$(mktemp -d); T3CODE_OPENGENT_PLATFORM=1 T3CODE_HOME="$d" timeout 25 t3 serve --host 127.0.0.1 --port 3999 --no-browser 2>&1; true`)
+		lower := strings.ToLower(string(out))
+		if !strings.Contains(string(out), "OpenGent platform mode") || strings.Contains(lower, "pairing url") || strings.Contains(lower, "token:") {
+			t.Fatalf("platform mode must not issue or print pairing credentials at startup:\n%s", out)
+		}
+	} else {
+		t.Logf("t3 installed from npm (%s); skipping the platform-mode startup check", bytes.TrimSpace(source))
+	}
+
 	if err := prov.Stop(ctx, spec.InstanceID, 20*time.Second); err != nil {
 		t.Fatal(err)
 	}

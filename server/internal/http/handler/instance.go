@@ -12,6 +12,7 @@ import (
 
 // InstanceService 是实例接口依赖的用例。
 type InstanceService interface {
+	HibernateTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]time.Time, error)
 	List(ctx context.Context, f service.InstanceFilter, pageSize int, pageToken string) (*service.InstancePage, error)
 	Get(ctx context.Context, instanceID string) (sqlc.AgentInstance, error)
 	GetOperation(ctx context.Context, operationID string) (sqlc.Operation, error)
@@ -62,9 +63,13 @@ func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObj
 	if err != nil {
 		return nil, err
 	}
+	hibernate, err := a.Instances.HibernateTimes(ctx, page.Items)
+	if err != nil {
+		return nil, err
+	}
 	resp := gen.ListInstances200JSONResponse{Items: make([]gen.Instance, 0, len(page.Items))}
 	for _, inst := range page.Items {
-		resp.Items = append(resp.Items, instanceDTO(inst))
+		resp.Items = append(resp.Items, withHibernateAt(instanceDTO(inst), hibernate))
 	}
 	if page.NextPageToken != "" {
 		resp.NextPageToken = &page.NextPageToken
@@ -94,7 +99,11 @@ func (a *API) GetInstance(ctx context.Context, req gen.GetInstanceRequestObject)
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetInstance200JSONResponse(instanceDTO(inst)), nil
+	hibernate, err := a.Instances.HibernateTimes(ctx, []sqlc.AgentInstance{inst})
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetInstance200JSONResponse(withHibernateAt(instanceDTO(inst), hibernate)), nil
 }
 
 // DeleteInstance 删除实例（进入宽限期；force 时立即清除）。
@@ -151,6 +160,15 @@ func (a *API) GetOperation(ctx context.Context, req gen.GetOperationRequestObjec
 		return nil, err
 	}
 	return gen.GetOperation200JSONResponse(operationDTO(op)), nil
+}
+
+// withHibernateAt 填入预计休眠时间（由 InstanceService.HibernateTimes 计算）。
+func withHibernateAt(out gen.Instance, times map[string]time.Time) gen.Instance {
+	if at, ok := times[out.Id]; ok {
+		at = at.UTC()
+		out.HibernateAt = &at
+	}
+	return out
 }
 
 func instanceDTO(i sqlc.AgentInstance) gen.Instance {

@@ -1147,6 +1147,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/native/authorizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 为桌面端签发一次性授权码
+         * @description 桌面端登录（OAuth 2.0 原生应用授权码 + PKCE，RFC 8252 / 7636）的第二步：用户在系统浏览器中登录平台后，
+         *     页面以当前登录身份调用本接口，取得一次性授权码与跳回客户端的地址（`redirect_url` = `redirect_uri?code=…&state=…`）。
+         *     授权码 2 分钟内有效，只能兑换一次，并绑定 `code_challenge`（只支持 `S256`）与 `redirect_uri`；
+         *     `redirect_uri` 必须在平台配置 `auth.native_redirect_uris` 中（默认 `opengent://auth/callback`）。
+         *     错误码：`UNAUTHENTICATED`、`PASSWORD_CHANGE_REQUIRED`、`INVALID_ARGUMENT`。
+         */
+        post: operations["createNativeAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/native/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 桌面端用授权码换取令牌
+         * @description 桌面端登录的第三步：用一次性授权码与 PKCE `code_verifier` 换取 Access Token 与 Refresh Token（总是在响应体中返回，
+         *     由桌面端存入系统钥匙串），每次兑换开始一次新的登录会话。授权码无效、过期、已兑换，或 `code_verifier`、`redirect_uri`
+         *     不匹配时一律返回 `UNAUTHENTICATED`；已兑换的授权码再次出现时，吊销它此前开始的登录会话。同一来源 IP 另有速率限制。
+         *     错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+         */
+        post: operations["exchangeNativeAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/oidc/{tenant_slug}/authorize": {
         parameters: {
             query?: never;
@@ -3184,6 +3231,27 @@ export interface components {
             /** @description 为 true 时，除修改密码、查询当前用户与登出外的接口都返回 `PASSWORD_CHANGE_REQUIRED` */
             must_change_password: boolean;
         };
+        NativeAuthorizationRequest: {
+            /** @description PKCE S256 挑战值（base64url，无填充） */
+            code_challenge: string;
+            /** @enum {string} */
+            code_challenge_method: "S256";
+            redirect_uri: string;
+            /** @description 客户端生成的随机值，原样附加在 `redirect_url` 中 */
+            state?: string;
+        };
+        NativeAuthorization: {
+            redirect_url: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        NativeTokenRequest: {
+            code: string;
+            code_verifier: string;
+            redirect_uri: string;
+            /** @description 显示在登录设备列表中的名称 */
+            device?: string;
+        };
         ChangePasswordRequest: {
             current_password: string;
             new_password: string;
@@ -4113,6 +4181,11 @@ export interface components {
              * @description 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
              */
             last_active_at?: string;
+            /**
+             * Format: date-time
+             * @description 按生效存活时间预计自动休眠的时间（只对运行中的实例给出；不自动休眠时缺省）。实例内仍在使用时会推迟（spec-lifecycle-policy）
+             */
+            hibernate_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -7485,6 +7558,92 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    createNativeAuthorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                 *       "code_challenge_method": "S256",
+                 *       "redirect_uri": "opengent://auth/callback",
+                 *       "state": "7d6f1c2e"
+                 *     }
+                 */
+                "application/json": components["schemas"]["NativeAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description 已签发 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "redirect_url": "opengent://auth/callback?code=ogn_x1y2z3&state=7d6f1c2e",
+                     *       "expires_at": "2026-10-14T08:02:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["NativeAuthorization"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    exchangeNativeAuthorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "code": "ogn_x1y2z3",
+                 *       "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+                 *       "redirect_uri": "opengent://auth/callback",
+                 *       "device": "OpenGent Desktop (macOS)"
+                 *     }
+                 */
+                "application/json": components["schemas"]["NativeTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description 登录成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "access_token": "eyJhbGciOiJFZERTQSJ9.e30.sig",
+                     *       "token_type": "Bearer",
+                     *       "expires_in": 900,
+                     *       "refresh_token": "ogr_3q2-7wE...",
+                     *       "must_change_password": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["TokenResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            429: components["responses"]["Error"];
         };
     };
     oidcAuthorize: {
