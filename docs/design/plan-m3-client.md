@@ -21,6 +21,7 @@
 | C13 | 评审中 | 镜像 PR #3 | `OPENGENT_REMOTE=1` 构建的图标（`assets/opengent`，由 SVG 导出 macOS / Linux / Windows / Web 图标）、包名 `opengent`、描述 / 主页 / 作者、Linux synopsis / maintainer、`.deb` 的 AppStream metainfo（`com.opengent.desktop`）与 `/usr/share/doc/opengent/copyright`（MIT LICENSE）、macOS 权限说明文案；应用内名称、侧边栏标识，"关于"中以"基于 T3 Code（MIT）"替换 T3 的隐私政策链接。Linux arm64 包核对：控制文件与 `.desktop` 均为 OpenGent，除 metainfo 中的致谢外无上游品牌 |
 | C3 | 评审中 | 镜像 PR #4 | `@opengent/auth` 的 `PlatformSession`（单飞刷新、到期前刷新、SDK 的 401 刷新也走传输层）；Web 用 `__Host-og_refresh` Cookie（Web Locks 串行跨标签刷新）；桌面端主进程完成系统浏览器登录（P1）、Refresh Token 用 safeStorage 加密保存（无真实钥匙串时只在内存）、串行轮换、登出吊销，渲染进程只拿 Access Token。平台 Web 登录前置（密码、租户 SSO、初始密码提示、租户选择，跳过 T3 首次配对向导）；桌面端在账户菜单中可选登录。本地平台上以 Playwright 验证登录、刷新恢复、登出；桌面端浏览器往返待安装包验证 |
 | C2 / C1 | 评审中 | 镜像 PR #5；主仓库 `m3/step-2` | OpenGent 线路：实例请求附加 `X-OpenGent-Authorization`（被 Gateway 拒绝时刷新一次），WebSocket 在 T3 申请自身票据时同步取 `og_ticket`；只对 `:connect` 返回的 `{实例}.` 来源附加平台令牌。进入实例：按需唤醒 / 启动 → `:connect` → T3 自身配对 → 打开环境；登出移除该账号的实例环境。侧边栏"我的实例"（按项目分组）。本地平台 + 真实 Runtime 镜像验证：进入、刷新重连、休眠唤醒、停止后启动、登出清理。联调发现并修复 Gateway CORS（预检放行 T3 的 traceparent / b3 / 编排协议头；转发响应不再重复 `Access-Control-Allow-Origin`） |
+| C5 | 评审中 | 镜像 PR #6 | "我的实例"每行的操作菜单（按状态：唤醒、休眠、重启、停止、启动、重试、保持唤醒 1/4/8/24 小时或取消、删除（二次确认，可撤销）、撤销删除；升级 / 快照 / 重建 M2 前隐藏）；创建实例（名称、项目、项目可用的规格与机器，配额与冲突显示平台的本地化消息）；详情与设置（状态、规格、预计休眠时间、保持唤醒截止、最近活跃，存活时间在策略允许范围内可调）；平台模式落地页与空列表引导创建。本地平台 + 真实 Runtime 镜像以 Playwright 验证。实例重命名缺平台接口（P3 待补）；状态横幅、密钥与能力面板随 C9 / C18 / C19 |
 
 ## 一、目标与完成标准
 
