@@ -48,14 +48,11 @@ jobs:
               || { echo "incomplete archive: $archive" >&2; exit 1; }
             echo "ok: $(basename "$archive")"
           done
-          # 用户 Web（M3 P2）：在发布它之前的子模块提交没有该文件。
+          # 用户 Web（M3 P2）：制品必须包含。
           web=$(ls runtime/.build/t3-archive/t3-web-opengent-*og-$rev.tar.gz 2>/dev/null || true)
-          if [ -z "$web" ]; then
-            echo "::warning::no user web bundle for t3code $rev (published before M3 P2)"
-          else
-            tar -tzf "$web" | grep -qxE '(\./)?index\.html' || { echo "incomplete user web: $web" >&2; exit 1; }
-            echo "ok: $(basename "$web")"
-          fi
+          [ -n "$web" ] || { echo "missing user web bundle for t3code $rev" >&2; exit 1; }
+          tar -tzf "$web" | grep -qxE '(\./)?index\.html' || { echo "incomplete user web: $web" >&2; exit 1; }
+          echo "ok: $(basename "$web")"
   e2e-m1b:
     runs-on: ubuntu-latest
     needs: server
