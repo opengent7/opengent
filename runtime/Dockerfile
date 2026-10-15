@@ -18,6 +18,13 @@ ARG CLAUDE_CODE_VERSION=latest
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl tini ripgrep fd-find jq procps python3 sqlite3 libatomic1 bubblewrap \
  && rm -rf /var/lib/apt/lists/*
+# T3 浏览器标签页与 HTML 预览使用 chrome-headless-shell（首次使用时由 T3 下载），这里预装它的系统依赖
+# （与 t3 browser setup 的 DEBIAN_PACKAGES 一致；Debian 13 的包名带 t64 后缀）。
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
+    libdbus-1-3 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1 \
+    fonts-liberation \
+ && rm -rf /var/lib/apt/lists/*
 # agent：成员工作负载（家目录 0700，root 无 DAC 能力也进不去）；og-runtime：平台伴随进程，无登录 shell、无家目录。
 RUN groupadd -g 10001 agent && useradd -m -u 10001 -g agent -s /bin/bash agent && chmod 0700 /home/agent \
  && groupadd -g 10002 og-runtime && useradd -M -d /nonexistent -u 10002 -g og-runtime -s /usr/sbin/nologin og-runtime \
