@@ -6,12 +6,13 @@
 # 用法：make e2e-m1a            （E2E_KEEP=1 保留环境）
 #       make e2e-m1b            （E2E_M1B=1：增加 M1b 检查——Admin Web、作用域、出站规则与审批、伪造 SNI / Host、休眠唤醒，
 #                                 以及对真实环境运行的 Admin Web Playwright 用例 admin-web/e2e-live）
+#       make e2e-m3             （E2E_M3=1：真实 Runtime + T3_ARTIFACT 的成员 Web 用例）
 # 默认使用独立的 Compose 项目 opengent-e2e 与临时 .env，不影响 make dev 的数据。
 # 可选：
 #   E2E_HTTP_PORT=18080           Gateway 端口（本机 8080 被占用时）
 #   E2E_REGISTRY_PORT=15000       本地镜像仓库端口（macOS 的 AirPlay 接收器占用 5000 时）
 #   E2E_RUNTIME_IMAGE=REF         使用已构建的 Runtime 镜像（例如 make runtime-image 的真实 T3 镜像）代替 T3 替身；
-#                                 此时跳过依赖替身的 verify，只做 E2E_BENCH
+#                                 此时跳过依赖替身的 verify，可运行 M3、E2E_ACCEPT 或 E2E_BENCH
 #   E2E_OGCTL=PATH                使用预先编译的 ogctl（主机上没有 Go 时）
 #   E2E_ACCEPT=1                  与 E2E_RUNTIME_IMAGE 一起使用：测试主机验收（M1b E2），在真实镜像的实例中检查出站
 #   E2E_STATE_FILE=PATH           状态文件（含测试账号密码，0600）写到这里并保留，供之后对同一环境运行 admin-web e2e:live
@@ -20,11 +21,25 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# M3 不允许静默退回 T3 替身或不带用户 Web 的 Gateway。
+if [ "${E2E_M3:-}" = 1 ]; then
+  if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
+    echo "M3 requires E2E_RUNTIME_IMAGE: build a real T3 Runtime with make runtime-image first." >&2
+    exit 1
+  fi
+  export T3_ARTIFACT=${T3_ARTIFACT:-registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')}
+  if [ "$T3_ARTIFACT" = no-t3-artifact ]; then
+    echo "M3 requires T3_ARTIFACT with the OpenGent user Web (same default as make dev)." >&2
+    exit 1
+  fi
+fi
+
 PROJECT=${E2E_PROJECT:-opengent-e2e}
 REGISTRY=localhost:${E2E_REGISTRY_PORT:-5000}
 WORK=$(mktemp -d)
 ENV_FILE=$WORK/e2e.env
 STATE=${E2E_STATE_FILE:-$WORK/state.json}
+case "$STATE" in /*) ;; *) STATE="$PWD/$STATE" ;; esac
 compose() { docker compose -p "$PROJECT" -f deploy/compose/docker-compose.yml --env-file "$ENV_FILE" "$@"; }
 
 # egress_diagnostics 输出出站隔离的排障信息：Docker 版本、代理容器状态与日志，以及实例绕过内嵌 DNS 直接查询代理的结果。
@@ -125,6 +140,11 @@ fi
 if [ -n "${E2E_M1B:-}" ] && [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
   echo "==> Admin Web against the live platform (Playwright)"
   E2E_BASE_URL="$OPENGENT_BASE_URL" OPENGENT_E2E_STATE="$STATE" pnpm -C admin-web e2e:live
+fi
+
+if [ "${E2E_M3:-}" = 1 ]; then
+  echo "==> member Web against the real Runtime (Playwright)"
+  E2E_BASE_URL="$OPENGENT_BASE_URL" E2E_STATE_FILE="$STATE" pnpm -C admin-web e2e:live
 fi
 
 if [ -n "${E2E_ACCEPT:-}" ]; then

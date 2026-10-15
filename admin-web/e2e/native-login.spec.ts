@@ -17,7 +17,9 @@ test.describe("desktop sign-in", () => {
     await page.getByRole("button", { name: "登录", exact: true }).click();
     // 不自动签发：先确认用哪个账号登录客户端。
     await expect(page.getByRole("button", { name: "以 alice@example.com 继续" })).toBeVisible();
-    expect(state.writes.filter((w) => w.key === "POST /auth/native/authorizations")).toHaveLength(0);
+    expect(state.writes.filter((w) => w.key === "POST /auth/native/authorizations")).toHaveLength(
+      0,
+    );
     await page.getByRole("button", { name: "以 alice@example.com 继续" }).click();
 
     await expect
