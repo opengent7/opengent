@@ -37,7 +37,7 @@ func instanceSources(scheme, envDomain string, port int) []string {
 		scheme = "https"
 	}
 	host := "*" + envDomain // envDomain 以 "." 开头
-	if port > 0 && !(scheme == "https" && port == 443) && !(scheme == "http" && port == 80) {
+	if port > 0 && (scheme != "https" || port != 443) && (scheme != "http" || port != 80) {
 		host += ":" + strconv.Itoa(port)
 	}
 	ws := "wss"

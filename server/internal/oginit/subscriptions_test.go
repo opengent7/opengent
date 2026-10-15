@@ -32,7 +32,7 @@ func TestScrubSubscriptions(t *testing.T) {
 		{name: "nothing to remove", files: map[string]string{".claude/settings.json": "{}"}, wantKept: []string{".claude/settings.json"}},
 		{
 			name:        "subscription logins",
-			files:       map[string]string{".claude/.credentials.json": `{"claudeAiOauth":{}}`, ".codex/auth.json": `{"auth_mode":"chatgpt","tokens":{"id_token":"x"}}`},
+			files:       map[string]string{".claude/.credentials.json": `{"claudeAiOauth":{}}`, ".codex/auth.json": `{"auth_mode":"chatgpt","tokens":{"id_token":"x"}}`}, //nolint:gosec // 测试用的假凭据路径与内容
 			wantRemoved: []string{".claude/.credentials.json", ".codex/auth.json"},
 		},
 		{
