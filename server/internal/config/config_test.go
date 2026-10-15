@@ -161,9 +161,9 @@ func TestGatewayDownloadsDirFromEnv(t *testing.T) {
 	if err != nil || cfg.HTTP.DownloadsDir != "" {
 		t.Fatalf("disabled default: %v, %v", cfg, err)
 	}
-	t.Setenv("OPENGENT_HTTP__DOWNLOADS_DIR", "/var/lib/opengent/downloads")
+	t.Setenv("OPENGENT_HTTP__DOWNLOADS_DIR", "/srv/opengent/downloads")
 	cfg, err = LoadGateway("")
-	if err != nil || cfg.HTTP.DownloadsDir != "/var/lib/opengent/downloads" {
+	if err != nil || cfg.HTTP.DownloadsDir != "/srv/opengent/downloads" {
 		t.Fatalf("downloads_dir: %v, %v", cfg, err)
 	}
 }

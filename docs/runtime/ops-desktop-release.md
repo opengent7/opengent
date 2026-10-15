@@ -80,7 +80,7 @@ Windows 打包验证与签名一起暂缓（2026-10-14 决定）。开发阶段�
 
 ## 桌面端版本与更新源
 
-M3 的更新源由 Gateway 从本地目录提供，M2 再接入对象存储。配置 `http.downloads_dir`（环境变量 `OPENGENT_HTTP__DOWNLOADS_DIR`）；默认空字符串，禁用下载。Compose 已配置 `/var/lib/opengent/downloads`，对应 `downloads` 命名卷，在 Gateway 中只读挂载。发布时将该命名卷以可写方式挂载到发布工具容器，Gateway 保持只读。
+M3 的更新源由 Gateway 从本地目录提供，M2 再接入对象存储。配置 `http.downloads_dir`（环境变量 `OPENGENT_HTTP__DOWNLOADS_DIR`）；默认空字符串，禁用下载。Compose 已配置 `/srv/opengent/downloads`，对应 `downloads` 命名卷，在 Gateway 中只读挂载。发布时将该命名卷以可写方式挂载到发布工具容器，Gateway 保持只读。
 
 1. 将 electron-builder 的安装包、更新所需的 zip、blockmap 与 `latest*.yml`（例如 `latest-mac.yml`、`latest-linux.yml`、`latest.yml`；若构建器输出 `beta*.yml`，也一并保留）复制到 `<downloads_dir>/desktop/<channel>/`。通道只有 `stable` / `beta`；文件名必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`，不能有空格或子目录，构建时应按此设置 artifactName。先发布安装包和 blockmap，最后原子替换 YAML，避免客户端下载尚不存在的文件。macOS 自动更新还需要 zip，只发布 dmg 不够。
 2. 分批发布在 YAML 中设置 `stagingPercentage: 25`（0–100），由 electron-updater 执行分批选择；完整发布设为 100。保留 electron-builder 生成的版本、文件大小与 SHA-512 字段；安装包内容变更后必须重新生成清单，不手改摘要。

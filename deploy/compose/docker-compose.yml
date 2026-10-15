@@ -103,7 +103,7 @@ services:
       # 用户 Web（平台地址）与桌面端渲染进程（t3code://app）跨域访问平台 API 与实例。
       OPENGENT_HTTP__ALLOWED_ORIGINS: ${OPENGENT_ALLOWED_ORIGINS:-${OPENGENT_PUBLIC_URL:-http://localhost:8080},t3code://app}
       OPENGENT_HTTP__INSTALL_DIR: /opt/opengent/install
-      OPENGENT_HTTP__DOWNLOADS_DIR: /var/lib/opengent/downloads
+      OPENGENT_HTTP__DOWNLOADS_DIR: /srv/opengent/downloads
       OPENGENT_TUNNEL__HUB_LISTEN_ADDR: 0.0.0.0:8444
       OPENGENT_TUNNEL__CONTROL_LISTEN_ADDR: 0.0.0.0:8445
     ports:
@@ -111,7 +111,7 @@ services:
       - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:8444:8444"
     volumes:
       - platform:/var/lib/opengent:ro
-      - downloads:/var/lib/opengent/downloads:ro
+      - downloads:/srv/opengent/downloads:ro
     restart: on-failure
     networks:
       default:
