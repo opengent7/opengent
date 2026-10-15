@@ -1,0 +1,55 @@
+# 成员客户端原理（双模式、OpenGent 线路、登录与更新）
+
+> 状态：进行中（随 t3code 镜像 PR #16–#21 合入与子模块指针更新生效）
+> 最后核对：2026-10-15（M3 E3）
+> 关联代码：t3code/apps/web/src/opengent/、t3code/apps/desktop/src/opengent/、t3code/apps/server/src/opengent/、t3code/packages/opengent-auth/、t3code/packages/opengent-sdk/、server/internal/gateway/
+
+需求来源为 PRD §11；实施计划见 `design/plan-m3-client.md`；Gateway 侧的鉴权见 `arch-gateway-auth.md`。客户端是 T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建的版本；关闭该开关时行为等同上游。OpenGent 代码集中在各包的 `opengent/` 目录，上游文件只有薄接入点。
+
+## 分发形态
+
+| 形态 | 来源 | 模式 |
+| --- | --- | --- |
+| 用户 Web | Gateway 以 `http.web_root` 在平台域名 `/` 提供（制品 `t3-web-opengent-<版本>.tar.gz`，CSP 见 `arch-gateway-auth.md`） | 只有平台模式 |
+| 桌面端 | electron-builder 安装包，`com.opengent.desktop`、`opengent://`（`ops-desktop-release.md`） | 平台模式 + 本地模式 |
+| 实例 Runtime | 同一镜像构建的 `t3` CLI，安装在 Runtime 镜像中，`T3CODE_OPENGENT_PLATFORM=1` 启动 | — |
+
+## 登录与令牌（C3、P1）
+
+- `@opengent/auth` 的 `PlatformSession` 持有 Access Token，到期前刷新；并发刷新只发一次（单飞），SDK 收到 401 时经同一传输层刷新后重试一次。
+- 用户 Web：Refresh Token 在 `__Host-og_refresh` Cookie 中；多个标签页用 Web Locks 串行刷新。
+- 桌面端：主进程完成系统浏览器登录（授权码 + PKCE，`opengent://auth/callback`），Refresh Token 用 Electron `safeStorage` 加密保存，渲染进程只经 `window.opengentDesktop` 桥取得 Access Token。
+- 登录新账号时移除其他账号留下的实例环境；退出时先结束平台会话，再移除本账号的实例环境与 Gateway 路由。
+
+## OpenGent 线路（C2、C1、P5）
+
+1. 进入实例：按需唤醒 / 启动 → `POST /instances/{id}:connect` 取得 `environment_url` 与配对链接 → T3 的 `connectPairing` 完成配对 → 设为当前环境。
+2. 之后对 `{实例}.{env_domain}` 的 HTTP 请求由 fetch 包装附加 `X-OpenGent-Authorization`（只对 `:connect` 登记过的来源附加，被拒绝时刷新令牌重试一次）；WebSocket 升级在 T3 申请自身票据时同步取一次性 `og_ticket` 附加到 URL。
+3. 客户端不依赖 `og_gw` Cookie；Gateway 对只有 Cookie 的写请求与 WebSocket 升级返回 403（D-038）。
+4. 实例状态经 `GET /events/stream`（SSE）推送；实例就绪事件触发 T3 的重连唤醒，不等待退避计时。
+
+## 双模式与数据分区（C20、C10）
+
+- 桌面端始终运行本地服务端，不使用上游 `localEnvironmentEnabled`。模式保存在本地存储中，切换只改变显示：不重载、不退出登录、不断开另一模式的连接，另一模式的回合继续运行。
+- 实例环境配对时登记归属 `[平台地址, 用户 ID]`。`visibleEnvironmentCatalogAtom` 只过滤界面使用的环境目录：本地模式显示未登记的环境，平台模式只显示当前账号的环境；连接目录与订阅本身不受影响。
+- 通知复用上游的回合完成与等待审批通知；来自当前未显示模式的通知标注来源模式，点击时先切换模式再打开线程。
+- 系统设置（主题、语言、快捷键等）两种模式共享。
+
+## 实例内的平台模式限制（R4、R7、R8、R11、C7）
+
+Runtime 在平台模式（`T3CODE_OPENGENT_PLATFORM=1`）下通过环境描述符的 `capabilities.opengentPlatform` 告知客户端，并在服务端执行限制，客户端隐藏入口只是体验：
+
+| 限制 | 服务端 | 客户端 |
+| --- | --- | --- |
+| 目录浏览只允许 `/workspace` 与家目录（R4） | 浏览 RPC 解析符号链接后校验根目录，返回 `roots` | 浏览从 `/workspace` 开始 |
+| 不安装 / 升级 CLI、不自更新（R7） | 相关 RPC 拒绝 | 隐藏入口 |
+| 不允许个人订阅登录（R8） | 认证 RPC 拒绝；镜像中的包装脚本拒绝 `login`（`runtime/bin/`），og-init 定期清理凭据文件 | 隐藏入口 |
+| MCP 端点默认关闭（R11） | `T3CODE_MCP_ENDPOINT=1` 才开启 | — |
+| 智能体设置只读（C7） | 拒绝修改 `providerInstances`（Runtime Agent 直接写 `settings.json`，不受影响） | 只读展示智能体、版本与模型 |
+| Workspace 上传（C8） | `projects.writeFile` 的分块上传：只在平台模式、限于两个根目录、拒绝 `..` 与符号链接、单文件 100 MB、`link(2)` 发布不覆盖、空闲 5 分钟回收 | 上传文件 / 文件夹 |
+
+## 桌面端更新（D3、P4）
+
+- 构建时 OpenGent 安装包写入 generic 更新源（占位地址），electron-builder 照常生成 `latest*.yml` 与 blockmap，不检查 GitHub。
+- 主进程在知道平台地址后读取公开的 `GET /api/v1/desktop-releases/policy`（启动、每小时、唤醒时），按通道（默认 stable，上游的 nightly 对应 beta）`setFeedURL` 到策略中的 `update_url`（相对地址按平台地址解析）。
+- 推荐 / 最低版本为空表示不限制；读取失败或未加载时不阻止任何请求。低于最低版本时，平台请求与实例连接被拒绝并显示强制更新界面；本地模式不受影响。

@@ -88,4 +88,4 @@ M3 的更新源由 Gateway 从本地目录提供，M2 再接入对象存储。�
 4. 在 Admin Web → 平台 → 系统设置 → 桌面端版本，查看登记列表并分别设置 stable / beta 的推荐版本与最低版本。两者都设置时最低版本不能高于推荐版本；留空可清除。公开的 `GET /api/v1/desktop-releases/policy` 返回两个通道及更新地址，使用控制面的 `http.public_url`，未配置地址时返回相对路径。
 5. 验证 `GET` / `HEAD /downloads/desktop/stable/latest-mac.yml` 及清单引用的文件。YAML 响应 `Cache-Control: no-cache`，安装包与 blockmap 长期缓存（immutable），所以发布新版本必须使用新的文件名；不要覆盖已经发布的同名安装包。下载支持 Range，缺失或非法文件返回 404。
 
-桌面端 generic provider 使用策略中的 `update_url` 作为 base URL，再请求相应的通道 YAML；目录和构建器的清单文件名必须与 electron-updater 的 channel 设置一致。推荐 / 最低版本是平台策略元数据，客户端读取并执行强制更新属于 D3；P4 不改变客户端，也不代表已完成签名安装包的实际升级验收。
+桌面端 generic provider 使用策略中的 `update_url` 作为 base URL，再请求相应的通道 YAML；目录和构建器的清单文件名必须与 electron-updater 的 channel 设置一致。客户端按 `arch-client.md`"桌面端更新"读取策略：推荐 / 最低版本为空表示不限制，低于最低版本时只阻止平台模式。签名安装包经平台更新源实际升级的验收尚未完成。

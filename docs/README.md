@@ -131,9 +131,11 @@ flowchart LR
 | [spec-access-control.md](runtime/spec-access-control.md) | 有效 | 角色与权限矩阵、跨租户与成员私有规则、审计、凭据与日志、生产模式启动检查、安全矩阵 |
 | [arch-platform.md](runtime/arch-platform.md) | 有效 | 平台组件与通信路径、节点隧道、实例容器、模型供应商、认证与数据、当前范围与限制 |
 | [arch-egress.md](runtime/arch-egress.md) | 有效 | 出站代理：DNS 引流、SNI / Host 判定、CONNECT、规则判定、策略文件、拦截记录与已知限制 |
+| [arch-client.md](runtime/arch-client.md) | 进行中 | 成员客户端：分发形态、登录与令牌、OpenGent 线路、双模式与数据分区、实例内平台模式限制、桌面端更新 |
 | [arch-gateway-auth.md](runtime/arch-gateway-auth.md) | 有效 | Gateway 路由、实例访问的两层鉴权（请求头、一次性票据、og_gw）、转发与 CORS |
 | [spec-lifecycle-policy.md](runtime/spec-lifecycle-policy.md) | 有效 | 生命周期策略的层级合并与写入规则、空闲判定与自动休眠、显式与访问唤醒、性能 |
 | [guide-admin-tenant.md](runtime/guide-admin-tenant.md) | 有效 | 租户管理员使用 Admin Web：接入机器、项目与成员、规格 / 配额 / 生命周期、模型供应商与密钥、出站、Skill / MCP / 插件、审计与设置 |
+| [guide-member-client.md](runtime/guide-member-client.md) | 进行中 | 成员使用用户 Web 与桌面端：登录、我的实例、Workspace 与上传、个人设置、双模式、更新 |
 | [guide-admin-platform.md](runtime/guide-admin-platform.md) | 有效 | 超级管理员使用 Admin Web 平台区：上线准备（Runtime 版本、系统设置、套餐）、租户管理、跨租户查看与审计、Agent 目录 |
 
 后续预计建立：`ops-deploy-helm.md`（M2）。
