@@ -54,6 +54,8 @@ func (a *AgentExec) RuntimeSpec(env map[string]string) ProcSpec {
 	}
 	// 平台模式（M3 R0 / R12）：T3 不在启动时签发或打印配对凭据，凭据只由平台经 og-init 按成员签发。放在平台下发的
 	// 环境变量之后，不能被覆盖（exec 取同名变量的最后一个）。dropSecretLine 保留为兜底。
+	// 实例容器不允许创建用户命名空间，Chrome 的沙箱起不来；容器本身是隔离边界，T3 的浏览器标签页不再套一层沙箱。
+	e = append(e, "T3CODE_SERVER_BROWSER_SANDBOX=0")
 	e = append(e, "T3CODE_OPENGENT_PLATFORM=1")
 	return ProcSpec{
 		Path: a.T3Bin, Args: []string{"serve", "--host", "127.0.0.1", "--port", "3773", "--no-browser"},

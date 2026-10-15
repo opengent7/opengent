@@ -142,6 +142,9 @@ func TestWriteFilesFromStdinRejectsJSONNull(t *testing.T) {
 func TestRuntimeSpecPlatformMode(t *testing.T) {
 	a := &AgentExec{T3Bin: "/usr/local/bin/t3", Home: "/home/agent", T3Home: "/home/agent/.t3"}
 	spec := a.RuntimeSpec(map[string]string{"T3CODE_OPENGENT_PLATFORM": "0", "FOO": "bar"})
+	if !slices.Contains(spec.Env, "T3CODE_SERVER_BROWSER_SANDBOX=0") {
+		t.Fatalf("browser sandbox must be disabled inside the container: %v", spec.Env)
+	}
 	if last := spec.Env[len(spec.Env)-1]; last != "T3CODE_OPENGENT_PLATFORM=1" {
 		t.Fatalf("platform mode must be the last (winning) variable, got %q", last)
 	}
