@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-15（M3 P5：成员经用户 Web 进入实例）
+> 最后核对：2026-10-15（基线 fc89ce6；M3 E1）
 > 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -79,12 +79,15 @@ make runtime-image-push       # 输出 localhost:5000/opengent/runtime@sha256:�
 
 ```bash
 make e2e-m1a      # 独立的 Compose 项目 opengent-e2e 与临时 .env，结束后清理（E2E_KEEP=1 保留）
+E2E_RUNTIME_IMAGE=opengent/runtime:<版本> make e2e-m3 # M3 成员 Web（真实 Runtime）
 make e2e-m1b      # 在 e2e-m1a 之上增加 M1b 检查（CI 运行这一项）
 ```
 
 `e2e-m1a` 按 M1a 完成标准走完整流程并检查安全矩阵，另检查成员密钥写入实例 tmpfs、Skill 与 MCP 下发、出站代理（白名单内外、直连 IP、元数据地址、宿主机端口）；Runtime 使用 `deploy/e2e/runtime-test.Dockerfile`（真实 og-init 与 runtime-agent，T3 为替身），不调用模型。
 
 `e2e-m1b`（`E2E_M1B=1`）再检查：Gateway 提供的 Admin Web 与 CSP；项目管理员不能管理其他项目；其他项目的密钥不可见、不可绑定，成员密钥对管理员不可见；进入租户视图写审计；租户规则 60 秒内生效、删除后撤回，元数据地址的规则被拒绝；项目管理员的放行申请审批前不生效、批准后生效；伪造 SNI 与 Host 被拦截并记录；休眠、匿名访问不唤醒、并发访问只唤醒一次、`:wake`。最后用 Playwright 在同一环境中以租户管理员与超级管理员走查 Admin Web 的全部页面（`admin-web/e2e-live`，需要 Node.js 24、pnpm 与 `pnpm -C admin-web exec playwright install chromium`）。进行中的回合不被空闲休眠打断由集成测试覆盖（存活时间最短 10 分钟，端到端不等待）；Agent 插件安装由适配器的命令行测试覆盖（e2e 镜像没有 Agent 命令行）。
+
+`e2e-m3`（`E2E_M3=1`）复用平台准备与 Docker 机器注册，只运行 `member-web.spec.ts`：成员登录、创建与进入实例、平台请求头与 WebSocket 票据、只读智能体设置、上传与工作区、个人密钥、实例能力、Cookie-only 写请求拒绝、登出和 CSP。必须先用 `make runtime-image` 从 t3code 制品构建真实 Runtime，并设置 `E2E_RUNTIME_IMAGE`；Gateway 的 `T3_ARTIFACT` 默认与 `make dev` 相同，必须包含改造版用户 Web，不能设置为 `no-t3-artifact`。需要 Node.js 24、pnpm 和 `pnpm -C admin-web exec playwright install chromium`。复用保留的环境可运行 `E2E_M3=1 E2E_BASE_URL=… E2E_STATE_FILE=… pnpm -C admin-web e2e:live`；状态文件包含密码，保持 0600。此用例不代表桌面端、真实模型对话或 E1 的全部验收已经完成。
 
 休眠 / 唤醒耗时（G5）：`E2E_BENCH=20` 在验证之后测量每种触发方式（经 Gateway 访问唤醒、`:wake`）各 20 次，并输出 P50 / P95 与阶段拆分（排队、启动到就绪、Runtime 首个响应）。用真实 Runtime 镜像测量时加上 `E2E_RUNTIME_IMAGE=opengent/runtime:<版本>`（`make runtime-image` 构建）与 `E2E_BENCH_PATH=/`，此时跳过依赖替身的验证。测试主机验收（M1b E2）：同时设置 `E2E_RUNTIME_IMAGE` 与 `E2E_ACCEPT=1`，在真实镜像的实例中检查 git、npm、PyPI、Go 模块代理、Debian 源与模型供应商可达，白名单外域名、直连 IP 与元数据地址不可达；`E2E_STATE_FILE`（与 `E2E_KEEP=1` 一起）保留状态文件，之后可对同一环境运行 `E2E_BASE_URL=… OPENGENT_E2E_STATE=… pnpm -C admin-web e2e:live`。其他选项：`E2E_HTTP_PORT`（8080 被占用时）、`E2E_REGISTRY_PORT`（5000 被占用时，例如 macOS 的 AirPlay 接收器）、`E2E_OGCTL`（主机上没有 Go 时使用预先编译的 ogctl），见脚本头部。
 
