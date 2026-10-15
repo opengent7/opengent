@@ -338,7 +338,7 @@ func TestUserWeb(t *testing.T) {
 	csp := rec.Header().Get("Content-Security-Policy")
 	sum := sha256.Sum256([]byte("window.theme='dark'"))
 	for _, want := range []string{
-		"script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'",
+		"script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "' 'wasm-unsafe-eval'",
 		"connect-src 'self' https://*.env.example.com wss://*.env.example.com",
 		"frame-ancestors 'none'",
 		"object-src 'none'",
