@@ -147,3 +147,41 @@ func TestInstanceProxyModifyResponseSanitizesRuntimeHeaders(t *testing.T) {
 		})
 	}
 }
+
+func TestCookieOnlyAllowsReadsOnly(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	key := DeriveCookieKey([]byte("seed-0123456789abcdef0123456789ab"))
+	authorizer := &reauthOnlyAuthorizer{}
+	p := &instanceProxy{
+		o:       InstanceOptions{Authorizer: authorizer, CookieKey: key, PublicScheme: "https", Now: func() time.Time { return now }},
+		cookies: cookieCodec{key: key},
+	}
+	session := p.cookies.encode(sessionClaims{InstanceID: "ins_a", UserID: "usr_a", SessionID: "ses_a", Expires: now.Add(SessionTTL).Unix()})
+	for _, tt := range []struct {
+		name    string
+		method  string
+		headers map[string]string
+		want    errs.Code
+	}{
+		{"read", http.MethodGet, nil, ""},
+		{"head", http.MethodHead, nil, ""},
+		{"write from the instance itself", http.MethodPost, map[string]string{"Origin": "https://ins_a.env.example", "Sec-Fetch-Site": "same-origin"}, errs.CodePermissionDenied},
+		{"write from elsewhere", http.MethodDelete, map[string]string{"Origin": "https://evil.example"}, errs.CodePermissionDenied},
+		{"websocket upgrade", http.MethodGet, map[string]string{"Upgrade": "websocket", "Connection": "Upgrade"}, errs.CodePermissionDenied},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(tt.method, "https://ins_a.env.example/api/rpc", nil)
+			for k, v := range tt.headers {
+				r.Header.Set(k, v)
+			}
+			_, err := p.authorize(httptest.NewRecorder(), r, "ins_a", Credentials{Session: session})
+			var got errs.Code
+			if err != nil {
+				got = errs.From(err).Code
+			}
+			if got != tt.want {
+				t.Fatalf("code = %q, want %q (err %v)", got, tt.want, err)
+			}
+		})
+	}
+}

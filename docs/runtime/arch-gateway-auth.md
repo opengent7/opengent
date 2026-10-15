@@ -1,10 +1,10 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-14（M3：平台 API 与实例的跨域访问）
+> 最后核对：2026-10-15（M3 P5：只有 Cookie 时只读）
 > 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql
 
-需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023。错误码见 `spec-api-errors.md`。
+需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
 
 ## 路由
 
@@ -43,14 +43,14 @@ Gateway 按 `Host` 分流：
 | 不是实例所有者（包括租户管理员、超级管理员、其他租户的用户），或实例不存在 | `404 NOT_FOUND`（成员私有，PRD §3.2；Break-glass 为 P1） |
 | 所有者已被停用或移出项目 | `403 PERMISSION_DENIED` |
 | 租户已停用 | `403 TENANT_SUSPENDED` |
-| 只有 Cookie 的状态变更请求（非 GET / HEAD），且 `Origin` 不是实例自身地址（或 `Sec-Fetch-Site` 不是 same-origin） | `403 PERMISSION_DENIED` |
+| 只有 Cookie 的状态变更请求（非 GET / HEAD）或 WebSocket 升级 | `403 PERMISSION_DENIED` |
 | 实例休眠 | 通过平台层鉴权（所有者）后发起唤醒，返回 `503 INSTANCE_WAKING`，`Retry-After: 3`；并发访问只唤醒一次。唤醒被拒绝（配额不足、项目已归档）返回 `409 INSTANCE_WAKE_FAILED` 与 `details.reason` |
 | 实例启动 / 唤醒中 | `503 INSTANCE_WAKING`，`Retry-After: 3` |
 | 唤醒失败（实例因唤醒操作失败进入 `failed`） | `409 INSTANCE_WAKE_FAILED`，`details.reason` 为失败原因码 |
 | 实例已停止 | `409 INSTANCE_STOPPED` |
 | 其他不可访问的状态，或实例未响应 | `409 INSTANCE_UNAVAILABLE` |
 
-**Cookie 写请求的同源例外（D-023）**：M1a 使用未改造的 T3 Web（页面由实例自身提供），它兑换配对凭据与调用 RPC 都是同源 POST，无法附加平台请求头。因此只有 Cookie 时，Gateway 接受 `Origin` 与 `{public_scheme}://{Host}` 完全一致的写请求，其他来源（包括其他实例与平台域名）一律拒绝，跨实例 CSRF 仍被阻止。客户端在 M3 改造为平台模式后恢复 PRD 的严格规则。
+**只有 Cookie 时只读（D-038）**：成员客户端（用户 Web 与桌面端）的 HTTP 请求带 `X-OpenGent-Authorization`，WebSocket 升级带 `og_ticket`；`og_gw` 只用于浏览器直接读取实例资源。只有 Cookie 时，非 GET / HEAD 请求与 WebSocket 升级一律拒绝，不判断 `Origin`。M1a 的同源例外（D-023）已取消，因此直接打开 `{environment_url}` 使用实例自带的 T3 Web 不再可用。
 
 ### `:connect` 与 `/_og/session`
 
