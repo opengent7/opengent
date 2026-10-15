@@ -32,6 +32,7 @@
 | C20 / C10 | 已实现（桌面端实机验收待做） | 镜像 PR #18 | 桌面端侧边栏与设置中切换模式，不重载、不退出、不断开另一模式；实例环境按 `[平台地址, 用户]` 登记，界面按模式过滤；跨模式通知标注来源并点击切换。桌面端实机验收待做 |
 | D3 | 已实现（实机升级验收进行中） | 镜像 PR #20 | generic 更新源，按平台策略 `setFeedURL`；空版本不限制、策略失败不阻止；低于最低版本只阻止平台模式。签名安装包经平台更新源的实际升级待验收 |
 | E3 | 已完成 | 主仓库 PR #33 | `guide-member-client.md`、`arch-client.md`（t3code a255ee691c 起有效） |
+| E2（Web） | 进行中 | 主仓库 PR #36、#37；镜像 PR #23 | 2026-10-15 测试主机（4 核 6 GB，Runtime `og-a255ee691c`，真实模型 gpt-6-luna 经供应商）用户 Web 验收，客户端在本机经 SSH 隧道访问（ICMP 往返约 221 ms，隧道 HTTP 往返 P50 266 ms）。通过：网络抖动 15 秒（显示"…is offline / Reconnect"，恢复后回合不中断，40/40 行）；多设备同一线程同时看到进行中状态与结果；关闭客户端 45 秒后重开看到完整结果；休眠实例进入时显示"正在连接…"，10 秒就绪；重启时显示"重启中"与"is reconnecting"，16 秒恢复且可继续对话；等待审批时离开再回来审批仍在；平台会话被吊销后 3 秒内回到登录页；空闲 17 分钟后令牌静默刷新（无登录提示）。延迟：终端回显 P50 261 ms / P95 285 ms（与网络往返持平）；浏览器标签页按键到画面更新 P50 336 ms / P95 531 ms（含 Chrome 渲染与 100 ms 帧节奏）。修复：终端 Wasm 被 CSP 拦截（#36）；Runtime 缺 Chrome 依赖、Chrome 沙箱（#37）；浏览器标签页的预览流不带 `og_ticket`（镜像 #23）。未通过 / 待定：唤醒后进入的是新草稿而不是上次的线程；重新登录后未发送的输入丢失；Supervised / Auto 模式下 Codex 沙箱（bwrap）在容器内无法创建命名空间，命令执行失败；默认模型 GPT-6-Astra 不在供应商模型中，回合重试约 6 分钟；无头浏览器下无法验证系统通知；桌面端各场景未跑 |
 | R8（镜像与 og-init） | 已完成 | 主仓库 `m3/step-2` | Runtime 镜像的 `/opt/opengent/bin/{claude,codex}` 包装脚本拒绝 `login` / `setup-token` / `auth login`（中英文提示），其他命令交给原始命令行；og-init 让 agent 的 PATH 以 `/opt/opengent/bin` 开头，并以 agent 身份每分钟删除订阅凭据（`~/.claude/.credentials.json`、含 ChatGPT tokens 的 `~/.codex/auth.json`，只含 API Key 的保留），日志只记文件名。T3 侧隐藏订阅登录入口在镜像分支 `m3/runtime-platform-mode`（R4 / R7 / R8 / R11） |
 
 ## 一、目标与完成标准
