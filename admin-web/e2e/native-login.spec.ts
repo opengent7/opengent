@@ -15,6 +15,10 @@ test.describe("desktop sign-in", () => {
     await page.locator("#login-email").fill("alice@example.com");
     await page.locator("#login-password").fill(PASSWORD);
     await page.getByRole("button", { name: "登录", exact: true }).click();
+    // 不自动签发：先确认用哪个账号登录客户端。
+    await expect(page.getByRole("button", { name: "以 alice@example.com 继续" })).toBeVisible();
+    expect(state.writes.filter((w) => w.key === "POST /auth/native/authorizations")).toHaveLength(0);
+    await page.getByRole("button", { name: "以 alice@example.com 继续" }).click();
 
     await expect
       .poll(() => state.writes.find((w) => w.key === "POST /auth/native/authorizations")?.body)
@@ -32,5 +36,14 @@ test.describe("desktop sign-in", () => {
     expect(state.writes.filter((w) => w.key === "POST /auth/native/authorizations")).toHaveLength(
       1,
     );
+  });
+
+  test("signs the browser out to sign in to the client with another account", async ({ page }) => {
+    const state = await mockApi(page, { persona: "member", loggedIn: true });
+    await page.goto(`./native-login?${query}`);
+    await page.getByRole("button", { name: "使用其他账号" }).click();
+    await expect(page).toHaveURL(/\/login\?redirect=.*native-login/);
+    expect(state.loggedIn).toBe(false);
+    expect(state.writes.some((w) => w.key === "POST /auth/native/authorizations")).toBe(false);
   });
 });
