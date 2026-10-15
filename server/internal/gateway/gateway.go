@@ -15,6 +15,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +30,8 @@ type Options struct {
 	// InstallDir 存放节点安装脚本与二进制（install-node.sh、uninstall-node.sh、opengent-node-linux-{amd64,arm64}）；
 	// 为空表示不提供下载。
 	InstallDir string
+	// DownloadsDir 存放 desktop/{stable,beta} 下的更新清单与安装包；为空表示禁用。
+	DownloadsDir string
 	// WebRoot 是用户 Web（T3 改造版客户端，OPENGENT_REMOTE=1 构建）的静态资源目录；为空或没有 index.html 时返回占位页。
 	WebRoot string
 	// AdminRoot 是 Admin Web 构建产物目录，在 /admin/ 下提供；为空表示不提供。
@@ -63,6 +66,8 @@ func NewHandler(o Options) (http.Handler, error) {
 	platform := http.NewServeMux()
 	platform.Handle("/api/v1/", apiCORS(o.AllowedOrigins, apiProxy(o.ControlPlane, o.Logger)))
 	platform.HandleFunc("GET /install/{file}", o.install)
+	platform.HandleFunc("GET /downloads/desktop/{channel}/{file}", o.desktopDownload)
+	platform.Handle("/downloads/", readOnly(http.NotFoundHandler()))
 	platform.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
@@ -98,6 +103,11 @@ func NewHandler(o Options) (http.Handler, error) {
 			return
 		}
 		securityHeaders(w.Header())
+		// 下载路径不做 ServeMux 的目录规范化重定向，非法路径直接拒绝。
+		if strings.HasPrefix(r.URL.Path, "/downloads/") && path.Clean(r.URL.Path) != r.URL.Path {
+			http.NotFound(w, r)
+			return
+		}
 		platform.ServeHTTP(w, r)
 	})
 	return accessLog(o.Logger, h), nil

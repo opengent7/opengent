@@ -37,6 +37,8 @@ const (
 	Notification   Kind = "ntf"
 	AgentVersion   Kind = "agv"
 	RuntimeVersion Kind = "rtv"
+	// DesktopRelease 是桌面端版本。
+	DesktopRelease Kind = "drl"
 	SSOProvider    Kind = "sso"
 	// RegistrationToken 是节点注册令牌。
 	RegistrationToken Kind = "rgt"
@@ -67,7 +69,7 @@ var prefixes = map[Kind]bool{
 	Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
 	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
-	AgentVersion: true, RuntimeVersion: true, SSOProvider: true, RegistrationToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
+	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 }
 

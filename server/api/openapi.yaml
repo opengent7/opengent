@@ -34,6 +34,8 @@ tags:
     description: 执行目标（机器）与节点
   - name: agents
     description: Agent 目录
+  - name: desktop-releases
+    description: 桌面端版本与更新策略
   - name: runtimes
     description: Runtime 版本
   - name: instances
@@ -6047,6 +6049,136 @@ paths:
         "413":
           $ref: "#/components/responses/Error"
 
+  /desktop-releases:
+    get:
+      operationId: listDesktopReleases
+      tags: [desktop-releases]
+      summary: 桌面端版本列表（超级管理员）
+      description: 按创建时间倒序，游标分页。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: channel
+          in: query
+          schema:
+            $ref: "#/components/schemas/DesktopChannel"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 已登记的版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopReleaseList"
+              example: {items: []}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createDesktopRelease
+      tags: [desktop-releases]
+      summary: 登记桌面端版本（超级管理员）
+      description: |
+        只登记元数据，不上传文件或生成更新清单。先将 electron-builder 产物发布到 Gateway 下载目录。
+        版本使用严格 SemVer（不带 v 前缀）。staging_percentage 只记录发布比例；实际分批由 YAML 中 stagingPercentage 控制。
+        错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（通道、平台、架构、版本重复）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDesktopReleaseRequest"
+            example:
+              version: 1.2.0
+              channel: stable
+              platform: mac
+              arch: arm64
+              files: [{name: OpenGent-1.2.0-arm64.dmg, size: 123456, sha512: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}]
+              sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              staging_percentage: 25
+      responses:
+        "201":
+          description: 已登记
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopRelease"
+              example:
+                id: drl_01j9z3k6x8q2w5e7r9t1y3u5i7
+                version: 1.2.0
+                channel: stable
+                platform: mac
+                arch: arm64
+                files: [{name: OpenGent-1.2.0-arm64.dmg, size: 123456, sha512: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}]
+                sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                staging_percentage: 25
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-15T08:00:00Z"
+                updated_at: "2026-10-15T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /desktop-releases/policy:
+    get:
+      operationId: getDesktopReleasePolicy
+      tags: [desktop-releases]
+      summary: 桌面端更新策略（公开）
+      description: 返回 stable 和 beta 的策略；未设置版本时为空字符串。更新地址来自 http.public_url，未配置时为相对路径。错误码：无。
+      security: []
+      responses:
+        "200":
+          description: 各通道策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopChannelPolicyList"
+              example:
+                items:
+                  - {channel: stable, recommended_version: 1.2.0, minimum_version: 1.0.0, update_url: "https://opengent.example.com/downloads/desktop/stable/"}
+                  - {channel: beta, recommended_version: "", minimum_version: "", update_url: "https://opengent.example.com/downloads/desktop/beta/"}
+
+  /desktop-releases/policy/{channel}:
+    parameters:
+      - name: channel
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/DesktopChannel"
+    put:
+      operationId: updateDesktopReleasePolicy
+      tags: [desktop-releases]
+      summary: 设置桌面端通道策略（超级管理员）
+      description: 整体替换；版本为严格 SemVer 或空字符串（清除）。两者均设置时最低版本不得高于推荐版本。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DesktopChannelPolicyUpdate"
+            example: {recommended_version: 1.2.0, minimum_version: 1.0.0}
+      responses:
+        "200":
+          description: 更新后的通道策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopChannelPolicy"
+              example: {channel: stable, recommended_version: 1.2.0, minimum_version: 1.0.0, update_url: "https://opengent.example.com/downloads/desktop/stable/"}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
   /settings:
     get:
       operationId: getSystemSettings
@@ -6994,6 +7126,123 @@ components:
               created_at: "2026-10-11T09:00:00Z"
 
   schemas:
+    DesktopChannel:
+      type: string
+      enum: [stable, beta]
+      example: stable
+    DesktopReleaseFile:
+      type: object
+      required: [name, size, sha512]
+      properties:
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+          example: OpenGent-1.2.0-arm64.dmg
+        size:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 123456
+        sha512:
+          type: string
+          description: electron-builder 使用的 Base64 编码 SHA-512（64 字节）。
+          example: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
+    CreateDesktopReleaseRequest:
+      type: object
+      required: [version, channel, platform, arch, files, sha256]
+      properties:
+        version:
+          type: string
+          description: 严格 SemVer，不带 v 前缀。
+          example: 1.2.0
+        channel:
+          $ref: "#/components/schemas/DesktopChannel"
+        platform:
+          type: string
+          enum: [mac, win, linux]
+          example: mac
+        arch:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+          example: arm64
+        files:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/DesktopReleaseFile"
+        sha256:
+          type: string
+          pattern: '^[A-Fa-f0-9]{64}$'
+          description: 主安装包的 SHA-256 十六进制值。
+          example: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        staging_percentage:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 100
+          example: 25
+    DesktopRelease:
+      allOf:
+        - $ref: "#/components/schemas/CreateDesktopReleaseRequest"
+        - type: object
+          required: [id, staging_percentage, created_by, created_at, updated_at]
+          properties:
+            id:
+              type: string
+              example: drl_01j9z3k6x8q2w5e7r9t1y3u5i7
+            staging_percentage:
+              type: integer
+              minimum: 0
+              maximum: 100
+            created_by:
+              type: string
+              example: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+    DesktopReleaseList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DesktopRelease"
+        next_page_token:
+          type: string
+    DesktopChannelPolicyUpdate:
+      type: object
+      required: [recommended_version, minimum_version]
+      properties:
+        recommended_version:
+          type: string
+          example: 1.2.0
+        minimum_version:
+          type: string
+          example: 1.0.0
+    DesktopChannelPolicy:
+      allOf:
+        - $ref: "#/components/schemas/DesktopChannelPolicyUpdate"
+        - type: object
+          required: [channel, update_url]
+          properties:
+            channel:
+              $ref: "#/components/schemas/DesktopChannel"
+            update_url:
+              type: string
+              example: /downloads/desktop/stable/
+    DesktopChannelPolicyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DesktopChannelPolicy"
+
     ErrorCode:
       type: string
       description: |

@@ -2847,6 +2847,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/desktop-releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 桌面端版本列表（超级管理员）
+         * @description 按创建时间倒序，游标分页。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+         */
+        get: operations["listDesktopReleases"];
+        put?: never;
+        /**
+         * 登记桌面端版本（超级管理员）
+         * @description 只登记元数据，不上传文件或生成更新清单。先将 electron-builder 产物发布到 Gateway 下载目录。
+         *     版本使用严格 SemVer（不带 v 前缀）。staging_percentage 只记录发布比例；实际分批由 YAML 中 stagingPercentage 控制。
+         *     错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（通道、平台、架构、版本重复）。
+         */
+        post: operations["createDesktopRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desktop-releases/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 桌面端更新策略（公开）
+         * @description 返回 stable 和 beta 的策略；未设置版本时为空字符串。更新地址来自 http.public_url，未配置时为相对路径。错误码：无。
+         */
+        get: operations["getDesktopReleasePolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/desktop-releases/policy/{channel}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel: components["schemas"]["DesktopChannel"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设置桌面端通道策略（超级管理员）
+         * @description 整体替换；版本为严格 SemVer 或空字符串（清除）。两者均设置时最低版本不得高于推荐版本。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+         */
+        put: operations["updateDesktopReleasePolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings": {
         parameters: {
             query?: never;
@@ -3193,6 +3261,80 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @example stable
+         * @enum {string}
+         */
+        DesktopChannel: "stable" | "beta";
+        DesktopReleaseFile: {
+            /** @example OpenGent-1.2.0-arm64.dmg */
+            name: string;
+            /**
+             * Format: int64
+             * @example 123456
+             */
+            size: number;
+            /**
+             * @description electron-builder 使用的 Base64 编码 SHA-512（64 字节）。
+             * @example AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
+             */
+            sha512: string;
+        };
+        CreateDesktopReleaseRequest: {
+            /**
+             * @description 严格 SemVer，不带 v 前缀。
+             * @example 1.2.0
+             */
+            version: string;
+            channel: components["schemas"]["DesktopChannel"];
+            /**
+             * @example mac
+             * @enum {string}
+             */
+            platform: "mac" | "win" | "linux";
+            /** @example arm64 */
+            arch: string;
+            files: components["schemas"]["DesktopReleaseFile"][];
+            /**
+             * @description 主安装包的 SHA-256 十六进制值。
+             * @example aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+             */
+            sha256: string;
+            /**
+             * @default 100
+             * @example 25
+             */
+            staging_percentage: number;
+        };
+        DesktopRelease: components["schemas"]["CreateDesktopReleaseRequest"] & {
+            /** @example drl_01j9z3k6x8q2w5e7r9t1y3u5i7 */
+            id: string;
+            staging_percentage: number;
+            /** @example usr_01j9z3k6x8q2w5e7r9t1y3u5i7 */
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        DesktopReleaseList: {
+            items: components["schemas"]["DesktopRelease"][];
+            next_page_token?: string;
+        };
+        DesktopChannelPolicyUpdate: {
+            /** @example 1.2.0 */
+            recommended_version: string;
+            /** @example 1.0.0 */
+            minimum_version: string;
+        };
+        DesktopChannelPolicy: components["schemas"]["DesktopChannelPolicyUpdate"] & {
+            channel: components["schemas"]["DesktopChannel"];
+            /** @example /downloads/desktop/stable/ */
+            update_url: string;
+        };
+        DesktopChannelPolicyList: {
+            items: components["schemas"]["DesktopChannelPolicy"][];
+        };
         /**
          * @description 错误码（大写下划线常量，永不翻译，AGENTS.md §3.3）。前端与 SDK 以此判断错误类型；含义见 docs/runtime/spec-api-errors.md。
          *     `ErrorBody.error.code` 不限定为该枚举，以便旧客户端兼容新增的错误码。
@@ -11906,6 +12048,186 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             413: components["responses"]["Error"];
+        };
+    };
+    listDesktopReleases: {
+        parameters: {
+            query?: {
+                channel?: components["schemas"]["DesktopChannel"];
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 上一页响应中的 `next_page_token` */
+                page_token?: components["parameters"]["PageToken"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已登记的版本 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": []
+                     *     }
+                     */
+                    "application/json": components["schemas"]["DesktopReleaseList"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    createDesktopRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "version": "1.2.0",
+                 *       "channel": "stable",
+                 *       "platform": "mac",
+                 *       "arch": "arm64",
+                 *       "files": [
+                 *         {
+                 *           "name": "OpenGent-1.2.0-arm64.dmg",
+                 *           "size": 123456,
+                 *           "sha512": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                 *         }
+                 *       ],
+                 *       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                 *       "staging_percentage": 25
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateDesktopReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description 已登记 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "drl_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "version": "1.2.0",
+                     *       "channel": "stable",
+                     *       "platform": "mac",
+                     *       "arch": "arm64",
+                     *       "files": [
+                     *         {
+                     *           "name": "OpenGent-1.2.0-arm64.dmg",
+                     *           "size": 123456,
+                     *           "sha512": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                     *         }
+                     *       ],
+                     *       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                     *       "staging_percentage": 25,
+                     *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "created_at": "2026-10-15T08:00:00Z",
+                     *       "updated_at": "2026-10-15T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["DesktopRelease"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getDesktopReleasePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 各通道策略 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "channel": "stable",
+                     *           "recommended_version": "1.2.0",
+                     *           "minimum_version": "1.0.0",
+                     *           "update_url": "https://opengent.example.com/downloads/desktop/stable/"
+                     *         },
+                     *         {
+                     *           "channel": "beta",
+                     *           "recommended_version": "",
+                     *           "minimum_version": "",
+                     *           "update_url": "https://opengent.example.com/downloads/desktop/beta/"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["DesktopChannelPolicyList"];
+                };
+            };
+        };
+    };
+    updateDesktopReleasePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel: components["schemas"]["DesktopChannel"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "recommended_version": "1.2.0",
+                 *       "minimum_version": "1.0.0"
+                 *     }
+                 */
+                "application/json": components["schemas"]["DesktopChannelPolicyUpdate"];
+            };
+        };
+        responses: {
+            /** @description 更新后的通道策略 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "channel": "stable",
+                     *       "recommended_version": "1.2.0",
+                     *       "minimum_version": "1.0.0",
+                     *       "update_url": "https://opengent.example.com/downloads/desktop/stable/"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["DesktopChannelPolicy"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     getSystemSettings: {

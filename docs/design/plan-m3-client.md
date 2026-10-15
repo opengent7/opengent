@@ -1,7 +1,7 @@
 # M3 执行计划：用户前端（T3 Code 改造版 Web 与桌面端）
 
 > 状态：进行中
-> 最后核对：2026-10-14（基线提交 5e668a8；T3 基线 5d6e4192bf）
+> 最后核对：2026-10-15（基线提交 d663dae；M3 P4）
 > 关联代码：t3code/、server/api/openapi.yaml、server/internal/gateway/、server/internal/auth/、server/internal/oginit/、server/internal/runtimeagent/、runtime/Dockerfile、admin-web/
 
 本文把需求文档（`prd-opengent.md` v1.23）§17.1 中的 M3 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§11 用户前端、§7.3 / §7.4 平台身份与唤醒、§6.2 / §6.5 凭据），工程约定以 `AGENTS.md` 为准；T3 Code 子模块内的修改同时遵循 `t3code/AGENTS.md` 与上游工具链（Effect 4、`vp`、pnpm）。M0 的源码调研与实测结论见 `research-t3code-poc.md`（第 3、4.7、4.8 节），M1a / M1b 的平台现状见 `docs/runtime/`。
@@ -14,6 +14,7 @@
 | --- | --- | --- | --- |
 | P1 | 已完成 | 见 git log | 桌面端登录：`/admin/native-login` 页面 + `POST /auth/native/authorizations` / `POST /auth/native/token`（授权码 + PKCE，授权码只存哈希、2 分钟、一次性，绑定 S256 挑战值与 `auth.native_redirect_uris`；不匹配即作废，重放吊销已开始的会话） |
 | P3 | 已完成 | 见 git log | 实例响应增加 `hibernate_at`（运行中实例的预计休眠时间，与 `:effective` 一致）；成员读取自己的配额沿用 `GET /tenants/{tenant}/members/{user}/quota` |
+| P4 | 已实现（待集成验收） | — | Gateway 本地目录下载（GET / HEAD、YAML 不缓存、安装包长期缓存）；桌面版本登记与公开通道策略 API；超级管理员在系统设置编辑推荐 / 最低版本。客户端消费与强制更新随 D3，真实安装包自动升级待验收；单元 / 组件测试通过；Docker 与浏览器集成验收受当前沙箱权限限制 |
 | R0 + R12 | 已完成 | 镜像 `m3/step-1` | T3：`T3CODE_OPENGENT_PLATFORM=1` 时启动不签发、不打印配对凭据；og-init 启动 T3 时固定设置该变量（不可被覆盖），按行过滤保留为兜底。2026-10-14 测试主机上 `TestRealRuntimeImage`（镜像安装 R-B 的归档）通过，直接检查 T3 自身输出 |
 | R-B | 已完成 | 见 git log | 制品经私有镜像仓库分发：`make t3-publish` 发布 `registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交>`，CI 用 `make t3-fetch` 按 gitlink 拉取，不需要私有源码仓库权限（2026-10-14 决定）。`make t3-runtime`（`scripts/build-t3-runtime.sh`）在构建容器中从 t3code 子模块构建 Linux CLI 归档：版本对齐（`<上游标签>.og-<提交>`）→ JS bundle → 单可执行文件（Node 26）→ resource-monitor → 归档 + 冒烟测试；需要代理时 `T3_BUILD_PROXY` 只用于许可证数据与 crates.io 下载。linux-arm64（本机）与 linux-x64（测试主机，`DOCKER_HOST=ssh://…`）均已构建；Runtime 镜像按架构安装归档，没有归档时退回 npm 上游包（`/opt/t3/SOURCE` 记录来源） |
 | C0 | 已完成 | 镜像 `m3/step-1` | `OPENGENT_REMOTE=1` → `import.meta.env.VITE_OPENGENT_REMOTE`（`apps/web/src/opengent/mode.ts`）；`@opengent/sdk`（主仓库 SDK 的构建产物，`make t3code-sdk` 同步、`CHECK=1` 校验）、`@opengent/auth`（PKCE、桌面登录地址与回调解析）、`@opengent/instances`（实例状态 → 连接阶段） |

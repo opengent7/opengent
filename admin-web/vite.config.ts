@@ -78,6 +78,8 @@ export default defineConfig({
     },
   },
   test: {
+    // ICU 的 ESM 入口需经 Vite 转换，避免 Node 将 intl-messageformat 的 CJS 默认导出读成对象。
+    server: { deps: { inline: ["i18next-icu"] } },
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["./src/test/setup.ts"],

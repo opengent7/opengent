@@ -62,6 +62,10 @@ type PlatformService interface {
 	ListProjects(ctx context.Context, tenantID, query string, pageSize int, pageToken string) (*service.PlatformProjectPage, error)
 	ListUsers(ctx context.Context, query string, pageSize int, pageToken string) (*service.PlatformUserPage, error)
 	EnterTenantView(ctx context.Context) error
+	ListDesktopReleases(ctx context.Context, channel string, pageSize int, pageToken string) (*service.DesktopReleasePage, error)
+	CreateDesktopRelease(ctx context.Context, in domain.DesktopRelease) (sqlc.DesktopRelease, error)
+	DesktopReleasePolicy(ctx context.Context) ([]service.DesktopPolicyView, error)
+	UpdateDesktopReleasePolicy(ctx context.Context, channel string, in domain.DesktopChannelPolicy) (service.DesktopPolicyView, error)
 }
 
 // BrandAssetService 是公开读取品牌素材的用例。

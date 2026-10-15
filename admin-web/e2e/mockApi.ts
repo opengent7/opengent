@@ -189,6 +189,13 @@ export type MockState = {
   tenants: Record<string, unknown>[];
   plans: Record<string, unknown>[];
   runtimes: Record<string, unknown>[];
+  desktopReleases: Record<string, unknown>[];
+  desktopPolicies: {
+    channel: "stable" | "beta";
+    recommended_version: string;
+    minimum_version: string;
+    update_url: string;
+  }[];
   agentVersions: Record<string, unknown>[];
 };
 
@@ -241,6 +248,13 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     tenants: [],
     plans: [],
     runtimes: [],
+    desktopReleases: [],
+    desktopPolicies: ["stable", "beta"].map((channel) => ({
+      channel: channel as "stable" | "beta",
+      recommended_version: "",
+      minimum_version: "",
+      update_url: `/downloads/desktop/${channel}/`,
+    })),
     agentVersions: [],
     notifications: opts.notifications ?? [],
   };
@@ -1607,6 +1621,17 @@ function platformRoute(
       },
     ].filter((x) => !tenantID || x.tenant_id === tenantID);
     return ok({ items });
+  }
+  if (key === "GET /desktop-releases") {
+    const channel = url.searchParams.get("channel");
+    return ok({ items: state.desktopReleases.filter((r) => !channel || r.channel === channel) });
+  }
+  if (key === "GET /desktop-releases/policy") return ok({ items: state.desktopPolicies });
+  const desktopPolicy = /^PUT \/desktop-releases\/policy\/(stable|beta)$/.exec(key);
+  if (desktopPolicy) {
+    const policy = state.desktopPolicies.find((p) => p.channel === desktopPolicy[1])!;
+    Object.assign(policy, body());
+    return ok(policy);
   }
   if (key === "GET /settings") {
     return ok({

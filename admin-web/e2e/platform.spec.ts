@@ -137,12 +137,50 @@ test.describe("platform area", () => {
     await expect(page.getByRole("button", { name: "login" })).toHaveCount(0);
   });
 
+  test("desktop releases list and per-channel policy editing", async ({ page }) => {
+    const state = await mockApi(page, { persona: "superAdmin" });
+    state.desktopReleases = [
+      {
+        id: "drl_1",
+        version: "1.2.0",
+        channel: "stable",
+        platform: "mac",
+        arch: "arm64",
+        staging_percentage: 25,
+        created_at: "2026-10-15T08:00:00Z",
+      },
+    ];
+    await page.goto("./platform/settings");
+    await expect(
+      page.getByRole("row", { name: /1.2.0.*稳定通道.*macOS.*arm64.*25%/ }),
+    ).toBeVisible();
+    const stable = page.getByRole("form", { name: "稳定通道更新策略" });
+    await stable.getByLabel("推荐版本").fill("1.2.0");
+    await stable.getByLabel("最低版本").fill("1.0.0");
+    await stable.getByRole("button", { name: "保存" }).click();
+    await expect
+      .poll(() => state.writes.find((w) => w.key === "PUT /desktop-releases/policy/stable")?.body)
+      .toEqual({ recommended_version: "1.2.0", minimum_version: "1.0.0" });
+    await expect(stable.getByRole("button", { name: "保存" })).toBeDisabled();
+    await stable.getByLabel("最低版本").fill("");
+    await stable.getByRole("button", { name: "保存" }).click();
+    await expect
+      .poll(() => state.desktopPolicies.find((p) => p.channel === "stable")?.minimum_version)
+      .toBe("");
+    const beta = page.getByRole("form", { name: "Beta 通道更新策略" });
+    await beta.getByLabel("推荐版本").fill("1.3.0-beta.1");
+    await beta.getByRole("button", { name: "保存" }).click();
+    await expect
+      .poll(() => state.desktopPolicies.find((p) => p.channel === "beta")?.recommended_version)
+      .toBe("1.3.0-beta.1");
+  });
+
   test("system settings warn about a same-site instance domain", async ({ page }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
     await page.goto("./platform/settings");
     await expect(page.getByText("实例域名与控制台域名重叠")).toBeVisible();
     await page.getByLabel("显示名").fill("Initech Cloud");
-    await page.getByRole("button", { name: "保存" }).click();
+    await page.getByRole("button", { name: "保存", disabled: false }).click();
     await expect
       .poll(() => state.writes.find((w) => w.key === "PUT /settings")?.body)
       .toMatchObject({

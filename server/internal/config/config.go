@@ -288,6 +288,8 @@ type GatewayHTTP struct {
 	EnvDomain string `koanf:"env_domain"`
 	// InstallDir 存放节点安装脚本与二进制，经 /install/ 下载；为空表示不提供。
 	InstallDir string `koanf:"install_dir"`
+	// DownloadsDir 存放桌面端版本产物；为空表示禁用下载。
+	DownloadsDir string `koanf:"downloads_dir"`
 	// WebRoot 是用户 Web 静态资源目录；为空时返回占位页。
 	WebRoot string `koanf:"web_root"`
 	// AdminRoot 是 Admin Web 构建产物目录，在 /admin/ 下提供；为空表示不提供（M3 前 `/` 跳转到 `/admin/`）。

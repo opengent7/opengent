@@ -390,3 +390,79 @@ func TestInstanceSources(t *testing.T) {
 		t.Error("no env domain, no instance sources")
 	}
 }
+
+func TestDesktopDownloads(t *testing.T) {
+	dir := t.TempDir()
+	for _, channel := range []string{"stable", "beta"} {
+		base := filepath.Join(dir, "desktop", channel)
+		if err := os.MkdirAll(base, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"latest-mac.yml", "latest-linux.yml", "latest.yml", "OpenGent-1.2.3-arm64.dmg", "OpenGent-1.2.3.exe.blockmap"} {
+			if err := os.WriteFile(filepath.Join(base, name), []byte(channel+":"+name), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "desktop", "stable", "escape.dmg")); err != nil {
+		t.Fatal(err)
+	}
+	cp, _ := url.Parse("http://control-plane.test")
+	h, err := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ControlPlane: cp, DownloadsDir: dir, EnvDomain: "env.opengent.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, channel := range []string{"stable", "beta"} {
+		for _, name := range []string{"latest-mac.yml", "latest-linux.yml", "latest.yml", "OpenGent-1.2.3-arm64.dmg", "OpenGent-1.2.3.exe.blockmap"} {
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				t.Run(channel+"/"+name+"/"+method, func(t *testing.T) {
+					r := serve(h, method, "https://opengent.test/downloads/desktop/"+channel+"/"+name, nil)
+					cache := "public, max-age=31536000, immutable"
+					if strings.HasSuffix(name, ".yml") {
+						cache = "no-cache"
+					}
+					if r.Code != http.StatusOK || r.Header().Get("Cache-Control") != cache || r.Header().Get("Content-Length") == "" {
+						t.Fatalf("response: %d %v", r.Code, r.Header())
+					}
+					if r.Header().Get("Content-Security-Policy") == "" || r.Header().Get("X-Content-Type-Options") != "nosniff" || r.Header().Get("X-Frame-Options") != "DENY" || r.Header().Get("Strict-Transport-Security") == "" {
+						t.Fatalf("security headers: %v", r.Header())
+					}
+					if method == http.MethodHead && r.Body.Len() != 0 || method == http.MethodGet && r.Body.String() != channel+":"+name {
+						t.Fatalf("body: %q", r.Body.String())
+					}
+				})
+			}
+		}
+	}
+	for _, path := range []string{
+		"nightly/latest.yml", "stable/missing.dmg", "stable/.env", "stable/%2e%2e", "stable/a%2fb", "stable/a%5cb", "stable/a%00b", "stable/a%20b", "stable/sub/file.dmg", "stable/../latest.yml", "stable/./latest.yml", "stable//latest.yml", "stable/escape.dmg", "stable/", "stable",
+	} {
+		r := serve(h, http.MethodGet, "https://opengent.test/downloads/desktop/"+path, nil)
+		if r.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d", path, r.Code)
+		}
+	}
+	r := serve(h, http.MethodPost, "https://opengent.test/downloads/desktop/stable/latest.yml", nil)
+	if r.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST: %d", r.Code)
+	}
+	r = serve(h, http.MethodGet, "https://ins_1.env.opengent.test/downloads/desktop/stable/latest.yml", nil)
+	if r.Code != http.StatusNotFound {
+		t.Fatalf("instance host: %d", r.Code)
+	}
+	r = serve(h, http.MethodGet, "https://opengent.test/downloads/desktop/stable/OpenGent-1.2.3-arm64.dmg", func(r *http.Request) { r.Header.Set("Range", "bytes=0-5") })
+	if r.Code != http.StatusPartialContent || r.Body.String() != "stable" {
+		t.Fatalf("range: %d %q", r.Code, r.Body.String())
+	}
+	disabled, err := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ControlPlane: cp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := serve(disabled, http.MethodGet, "/downloads/desktop/stable/latest.yml", nil); r.Code != http.StatusNotFound {
+		t.Fatalf("disabled: %d", r.Code)
+	}
+}

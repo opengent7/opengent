@@ -46,6 +46,12 @@ export const operations = {
     setAssignment: { method: "put", path: "/capability-assignments", operationId: "setCapabilityAssignment" },
     setInstance: { method: "patch", path: "/instances/{instance}/capabilities", operationId: "setInstanceCapabilities" },
   },
+  desktopReleases: {
+    create: { method: "post", path: "/desktop-releases", operationId: "createDesktopRelease" },
+    getPolicy: { method: "get", path: "/desktop-releases/policy", operationId: "getDesktopReleasePolicy" },
+    list: { method: "get", path: "/desktop-releases", operationId: "listDesktopReleases" },
+    updatePolicy: { method: "put", path: "/desktop-releases/policy/{channel}", operationId: "updateDesktopReleasePolicy" },
+  },
   egress: {
     approveRuleRequest: { method: "post", path: "/egress-rule-requests/{egress_request}:approve", operationId: "approveEgressRuleRequest" },
     createRule: { method: "post", path: "/egress-rules", operationId: "createEgressRule" },

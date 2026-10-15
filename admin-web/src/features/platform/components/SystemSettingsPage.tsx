@@ -23,6 +23,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { publicBrandingQuery } from "~/features/auth/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
 import { platformKeys, systemSettingsQuery } from "~/features/platform/api";
 import { sharesSite } from "~/features/platform/sameSite";
 import { BrandingFields, brandingValid } from "~/features/settings/components/BrandingFields";
@@ -50,7 +51,10 @@ export function SystemSettingsPage() {
       ) : query.isError ? (
         <ErrorAlert error={query.error} />
       ) : (
-        <SettingsForm key={query.data.updated_at} settings={query.data} />
+        <>
+          <SettingsForm key={query.data.updated_at} settings={query.data} />
+          <DesktopReleasesSection />
+        </>
       )}
     </div>
   );
