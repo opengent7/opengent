@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-14（M1b 收尾，含节点安装文件随 Gateway 镜像提供）
+> 最后核对：2026-10-15（M3 P5：成员经用户 Web 进入实例）
 > 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -69,11 +69,9 @@ make runtime-image-push       # 输出 localhost:5000/opengent/runtime@sha256:�
 
 ## 使用实例
 
-成员 `POST /instances` 创建实例，`GET /instances/{id}` 等待 `running`，然后：
+成员打开 `http://localhost:8080/`（用户 Web）登录后，在"我的实例"中创建并进入实例：客户端按需唤醒或启动实例，经 `:connect` 取得 `environment_url` 与配对链接，之后对实例的 HTTP 请求带 `X-OpenGent-Authorization`，WebSocket 升级带一次性 `og_ticket`（`arch-gateway-auth.md`）。
 
-1. `POST /instances/{id}:connect` 取得 `environment_url`（`http://{实例 ID}.env.localhost:8080`）与 `pairing_url`；
-2. `POST /instances/{id}/gateway-tickets` 取得 60 秒一次性票据；
-3. 浏览器打开 `{environment_url}/_og/session?og_ticket=<票据>&return_to=<pairing_url 的路径与片段，URL 编码>`：Gateway 建立 `og_gw` Cookie 并跳转到 T3 的配对页，T3 Web 完成配对后即可对话。
+脚本访问实例时同样使用这两种凭据。`GET {environment_url}/_og/session?og_ticket=…` 建立的 `og_gw` Cookie 只能读取资源（GET / HEAD）；只有 Cookie 的写请求与 WebSocket 升级会被拒绝（D-038），因此不能再直接打开 `{environment_url}` 使用实例自带的 T3 Web。
 
 浏览器把 `*.localhost` 解析到本机，不需要配置 DNS。
 

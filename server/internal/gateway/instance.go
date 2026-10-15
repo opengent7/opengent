@@ -279,8 +279,8 @@ func (p *instanceProxy) revokeRuntimeSessions(route Route) {
 // authorize 按优先级校验平台层凭据（需求文档 §7.3、§7.7）：
 //  1. X-OpenGent-Authorization：任何请求；
 //  2. og_ticket：只用于 WebSocket 升级，兑换后失效；
-//  3. og_gw Cookie：必须绑定本实例；只有 Cookie 时，状态变更请求（非 GET / HEAD）只接受来自实例自身来源的请求
-//     （Origin 与实例地址完全一致，D-023），其他来源（包括其他实例）一律拒绝。剩余有效期不足一半时续期。
+//  3. og_gw Cookie：必须绑定本实例，只允许读取资源（GET / HEAD，不含 WebSocket 升级）；状态变更请求与 WebSocket
+//     升级必须带平台请求头或票据（需求文档 §7.7，D-038）。剩余有效期不足一半时续期。
 func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id string, c Credentials) (Route, error) {
 	switch {
 	case c.AccessToken != "":
@@ -292,9 +292,9 @@ func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id str
 		if err != nil || claims.InstanceID != id {
 			return Route{}, errs.New(errs.CodeUnauthenticated, "invalid or expired gateway session")
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && !p.sameOrigin(r) {
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || isUpgrade(r) {
 			return Route{}, errs.New(errs.CodePermissionDenied,
-				"state-changing requests need X-OpenGent-Authorization or must come from the instance itself")
+				"state-changing requests and WebSocket upgrades need X-OpenGent-Authorization or og_ticket")
 		}
 		route, err := p.o.Authorizer.AuthorizeSession(r.Context(), claims.UserID, claims.SessionID, id)
 		if err != nil {
@@ -306,18 +306,6 @@ func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id str
 		return route, nil
 	}
 	return Route{}, errs.New(errs.CodeUnauthenticated, "platform credentials are required")
-}
-
-// sameOrigin 报告请求是否来自实例自身的来源：Origin 与 {public_scheme}://{Host} 完全一致。
-func (p *instanceProxy) sameOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" || origin == "null" {
-		return false
-	}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
-		return false
-	}
-	return strings.EqualFold(origin, p.o.PublicScheme+"://"+r.Host)
 }
 
 // session 处理 /_og/session：以 Access Token 或一次性票据建立 og_gw Cookie（host-only，绑定实例与登录会话），

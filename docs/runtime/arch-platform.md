@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-14（M3 P1）
+> 最后核对：2026-10-15（M3 P5）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
 本文描述已实现的平台结构（截至 M1b，2026-10-13）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -119,7 +119,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | 能力 | 当前实现 | 计划 |
 | --- | --- | --- |
 | 管理界面 | Admin Web（`/admin/`）覆盖 PRD §10.2 的 P0 页面；K8s 接入向导、快照、对象存储与镜像仓库设置未提供 | 随 M2 能力补充 |
-| 成员客户端 | 未改造的 T3 Web，由实例自身提供；`:connect` + 一次性票据建立 `og_gw` 后打开 T3 配对链接；只有 Cookie 的写请求接受实例自身来源（D-023） | T3 平台模式登录（M3），之后收紧为 PRD 的严格规则 |
+| 成员客户端 | M3 改造版用户 Web（Gateway 提供）与桌面端，经 OpenGent 线路访问实例（请求头 + 票据）；只有 Cookie 时只允许读取（D-038） | 其余 M3 客户端能力见 `design/plan-m3-client.md` |
 | 模型 Key | 租户级模型供应商（每种类型一条，可限定项目）引用租户级密钥；成员可绑定自己的 `env` 密钥覆盖同名变量 | 真实 Key 不进入实例的 LLM 代理（P2） |
 | Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M2，依赖对象存储） |
 | 实例出站 | Docker：每实例内部网络 + 节点出站代理 + 宿主机 nftables（`arch-egress.md`）；开放模式只用于本地开发 | K8s（M2） |

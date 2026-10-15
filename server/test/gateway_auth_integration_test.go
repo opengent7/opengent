@@ -114,9 +114,9 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 	if resp, body := gwRequest(t, gw, http.MethodGet, host, "/asset.png", withCookie(nil)); resp.StatusCode != http.StatusOK || len(body["cookies"].([]any)) != 0 {
 		t.Fatalf("cookie read must pass and the cookie must not reach the runtime: %d %v", resp.StatusCode, body)
 	}
-	// 状态变更：只有 Cookie 时只接受实例自身来源；其他实例、平台域名、缺少 Origin 一律拒绝。
+	// 状态变更：只有 Cookie 时一律拒绝，包括实例自身来源（D-038）。
 	for origin, want := range map[string]int{
-		"https://" + host:                    http.StatusOK,
+		"https://" + host:                    http.StatusForbidden,
 		"https://" + other + "." + envDomain: http.StatusForbidden,
 		"https://opengent.test":              http.StatusForbidden,
 		"":                                   http.StatusForbidden,
@@ -128,6 +128,12 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 		if resp, body := gwRequest(t, gw, http.MethodPost, host, "/api/rpc", hdr); resp.StatusCode != want {
 			t.Fatalf("cookie-only POST from %q: got %d %v, want %d", origin, resp.StatusCode, body, want)
 		}
+	}
+	// WebSocket 升级：只有 Cookie 时拒绝，必须用票据。
+	if resp, body := gwRequest(t, gw, http.MethodGet, host, "/ws", withCookie(map[string]string{
+		"Connection": "Upgrade", "Upgrade": "websocket", "Origin": "https://" + host,
+	})); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cookie-only websocket upgrade: got %d %v, want 403", resp.StatusCode, body)
 	}
 	// Cookie 绑定实例：在其他实例上无效。
 	if resp, _ := gwRequest(t, gw, http.MethodGet, other+"."+envDomain, "/", withCookie(nil)); resp.StatusCode != http.StatusUnauthorized {
