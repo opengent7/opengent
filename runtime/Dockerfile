@@ -36,6 +36,8 @@ RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-a
       npm install -g "t3@${T3_VERSION}" && npm cache clean --force \
       && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
     fi; rm -rf /tmp/t3-archive; t3 --version
+# Agent 包装脚本（R8）：拒绝订阅登录子命令；og-init 让 agent 的 PATH 以 /opt/opengent/bin 开头。
+COPY --chmod=0755 bin/ /opt/opengent/bin/
 COPY .build/og-init .build/runtime-agent /opt/opengent/runtime/
 ENV OPENGENT_T3_BIN=/usr/local/bin/t3
 ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]

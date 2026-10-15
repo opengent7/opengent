@@ -1,8 +1,8 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-10-14（M3 D1 / D2 开发阶段）
-> 关联代码：scripts/desktop-dev-signing.sh、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts
+> 最后核对：2026-10-15（基线提交 d663dae；M3 P4）
+> 关联代码：server/internal/gateway/downloads.go、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/desktop-dev-signing.sh、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，决策见 D-037。
 
@@ -77,3 +77,15 @@ Windows 打包验证与签名一起暂缓（2026-10-14 决定）。开发阶段�
 | macOS | Developer ID Application + Hardened Runtime + notarytool | 走上游的 `--signed` 流程；凭据在 CI 密钥库 |
 | Windows | Azure Trusted Signing 或 EV 证书 | 上游已有 Azure Trusted Signing 配置 |
 | Linux | 正式 GPG 发布密钥 | `SHA256SUMS.asc`，公钥公布在下载页 |
+
+## 桌面端版本与更新源
+
+M3 的更新源由 Gateway 从本地目录提供，M2 再接入对象存储。配置 `http.downloads_dir`（环境变量 `OPENGENT_HTTP__DOWNLOADS_DIR`）；默认空字符串，禁用下载。Compose 已配置 `/var/lib/opengent/downloads`，对应 `downloads` 命名卷，在 Gateway 中只读挂载。发布时将该命名卷以可写方式挂载到发布工具容器，Gateway 保持只读。
+
+1. 将 electron-builder 的安装包、更新所需的 zip、blockmap 与 `latest*.yml`（例如 `latest-mac.yml`、`latest-linux.yml`、`latest.yml`；若构建器输出 `beta*.yml`，也一并保留）复制到 `<downloads_dir>/desktop/<channel>/`。通道只有 `stable` / `beta`；文件名必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`，不能有空格或子目录，构建时应按此设置 artifactName。先发布安装包和 blockmap，最后原子替换 YAML，避免客户端下载尚不存在的文件。macOS 自动更新还需要 zip，只发布 dmg 不够。
+2. 分批发布在 YAML 中设置 `stagingPercentage: 25`（0–100），由 electron-updater 执行分批选择；完整发布设为 100。保留 electron-builder 生成的版本、文件大小与 SHA-512 字段；安装包内容变更后必须重新生成清单，不手改摘要。
+3. 超级管理员调用 `POST /api/v1/desktop-releases` 登记元数据。`version` 是不带 `v` 的严格 SemVer，`platform` 是 `mac` / `win` / `linux`，`arch` 例如 `arm64` / `x64`。`files` 填写文件的 `name`、字节数 `size`、Base64 SHA-512 `sha512`；`sha256` 为主安装包的 64 位十六进制 SHA-256。`staging_percentage` 记录与 YAML 相同的比例（省略默认 100）；API 不生成或改写 YAML，也不上传文件。通道、平台、架构和版本重复时返回 `CONFLICT`。
+4. 在 Admin Web → 平台 → 系统设置 → 桌面端版本，查看登记列表并分别设置 stable / beta 的推荐版本与最低版本。两者都设置时最低版本不能高于推荐版本；留空可清除。公开的 `GET /api/v1/desktop-releases/policy` 返回两个通道及更新地址，使用控制面的 `http.public_url`，未配置地址时返回相对路径。
+5. 验证 `GET` / `HEAD /downloads/desktop/stable/latest-mac.yml` 及清单引用的文件。YAML 响应 `Cache-Control: no-cache`，安装包与 blockmap 长期缓存（immutable），所以发布新版本必须使用新的文件名；不要覆盖已经发布的同名安装包。下载支持 Range，缺失或非法文件返回 404。
+
+桌面端 generic provider 使用策略中的 `update_url` 作为 base URL，再请求相应的通道 YAML；目录和构建器的清单文件名必须与 electron-updater 的 channel 设置一致。推荐 / 最低版本是平台策略元数据，客户端读取并执行强制更新属于 D3；P4 不改变客户端，也不代表已完成签名安装包的实际升级验收。

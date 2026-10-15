@@ -1,7 +1,7 @@
 # M3 执行计划：用户前端（T3 Code 改造版 Web 与桌面端）
 
 > 状态：进行中
-> 最后核对：2026-10-14（基线提交 5e668a8；T3 基线 5d6e4192bf）
+> 最后核对：2026-10-15（基线提交 d663dae；M3 P4）
 > 关联代码：t3code/、server/api/openapi.yaml、server/internal/gateway/、server/internal/auth/、server/internal/oginit/、server/internal/runtimeagent/、runtime/Dockerfile、admin-web/
 
 本文把需求文档（`prd-opengent.md` v1.23）§17.1 中的 M3 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§11 用户前端、§7.3 / §7.4 平台身份与唤醒、§6.2 / §6.5 凭据），工程约定以 `AGENTS.md` 为准；T3 Code 子模块内的修改同时遵循 `t3code/AGENTS.md` 与上游工具链（Effect 4、`vp`、pnpm）。M0 的源码调研与实测结论见 `research-t3code-poc.md`（第 3、4.7、4.8 节），M1a / M1b 的平台现状见 `docs/runtime/`。
@@ -14,6 +14,7 @@
 | --- | --- | --- | --- |
 | P1 | 已完成 | 见 git log | 桌面端登录：`/admin/native-login` 页面 + `POST /auth/native/authorizations` / `POST /auth/native/token`（授权码 + PKCE，授权码只存哈希、2 分钟、一次性，绑定 S256 挑战值与 `auth.native_redirect_uris`；不匹配即作废，重放吊销已开始的会话） |
 | P3 | 已完成 | 见 git log | 实例响应增加 `hibernate_at`（运行中实例的预计休眠时间，与 `:effective` 一致）；成员读取自己的配额沿用 `GET /tenants/{tenant}/members/{user}/quota` |
+| P4 | 已实现（待集成验收） | — | Gateway 本地目录下载（GET / HEAD、YAML 不缓存、安装包长期缓存）；桌面版本登记与公开通道策略 API；超级管理员在系统设置编辑推荐 / 最低版本。客户端消费与强制更新随 D3，真实安装包自动升级待验收；单元 / 组件测试通过；Docker 与浏览器集成验收受当前沙箱权限限制 |
 | R0 + R12 | 已完成 | 镜像 `m3/step-1` | T3：`T3CODE_OPENGENT_PLATFORM=1` 时启动不签发、不打印配对凭据；og-init 启动 T3 时固定设置该变量（不可被覆盖），按行过滤保留为兜底。2026-10-14 测试主机上 `TestRealRuntimeImage`（镜像安装 R-B 的归档）通过，直接检查 T3 自身输出 |
 | R-B | 已完成 | 见 git log | 制品经私有镜像仓库分发：`make t3-publish` 发布 `registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交>`，CI 用 `make t3-fetch` 按 gitlink 拉取，不需要私有源码仓库权限（2026-10-14 决定）。`make t3-runtime`（`scripts/build-t3-runtime.sh`）在构建容器中从 t3code 子模块构建 Linux CLI 归档：版本对齐（`<上游标签>.og-<提交>`）→ JS bundle → 单可执行文件（Node 26）→ resource-monitor → 归档 + 冒烟测试；需要代理时 `T3_BUILD_PROXY` 只用于许可证数据与 crates.io 下载。linux-arm64（本机）与 linux-x64（测试主机，`DOCKER_HOST=ssh://…`）均已构建；Runtime 镜像按架构安装归档，没有归档时退回 npm 上游包（`/opt/t3/SOURCE` 记录来源） |
 | C0 | 已完成 | 镜像 `m3/step-1` | `OPENGENT_REMOTE=1` → `import.meta.env.VITE_OPENGENT_REMOTE`（`apps/web/src/opengent/mode.ts`）；`@opengent/sdk`（主仓库 SDK 的构建产物，`make t3code-sdk` 同步、`CHECK=1` 校验）、`@opengent/auth`（PKCE、桌面登录地址与回调解析）、`@opengent/instances`（实例状态 → 连接阶段） |
@@ -23,6 +24,8 @@
 | C2 / C1 | 评审中 | 镜像 PR #5；主仓库 `m3/step-2` | OpenGent 线路：实例请求附加 `X-OpenGent-Authorization`（被 Gateway 拒绝时刷新一次），WebSocket 在 T3 申请自身票据时同步取 `og_ticket`；只对 `:connect` 返回的 `{实例}.` 来源附加平台令牌。进入实例：按需唤醒 / 启动 → `:connect` → T3 自身配对 → 打开环境；登出移除该账号的实例环境。侧边栏"我的实例"（按项目分组）。本地平台 + 真实 Runtime 镜像验证：进入、刷新重连、休眠唤醒、停止后启动、登出清理。联调发现并修复 Gateway CORS（预检放行 T3 的 traceparent / b3 / 编排协议头；转发响应不再重复 `Access-Control-Allow-Origin`） |
 | C5 | 评审中 | 镜像 PR #6 | "我的实例"每行的操作菜单（按状态：唤醒、休眠、重启、停止、启动、重试、保持唤醒 1/4/8/24 小时或取消、删除（二次确认，可撤销）、撤销删除；升级 / 快照 / 重建 M2 前隐藏）；创建实例（名称、项目、项目可用的规格与机器，配额与冲突显示平台的本地化消息）；详情与设置（状态、规格、预计休眠时间、保持唤醒截止、最近活跃，存活时间在策略允许范围内可调）；平台模式落地页与空列表引导创建。本地平台 + 真实 Runtime 镜像以 Playwright 验证。实例重命名缺平台接口（P3 待补）；状态横幅、密钥与能力面板随 C9 / C18 / C19 |
 | D2 | 进行中（开发签名） | 主仓库 `m3/step-2`；镜像 `m3/d2-dev-signing` | 2026-10-14 决定：正式证书到位前，开发测试包使用自签名材料（D-037）。`scripts/desktop-dev-signing.sh` 生成自签代码签名证书（独立钥匙串）与 GPG 密钥；macOS afterPack 钩子按 `OPENGENT_MAC_SIGN_IDENTITY` 签名（否则 ad-hoc），Linux 生成并签名 `SHA256SUMS`；手册 `docs/runtime/ops-desktop-release.md`。正式 Developer ID / Authenticode 签名与公证待证书 |
+| P2 | 进行中 | 主仓库 `m3/step-2` | Gateway 以 `http.web_root` 提供用户 Web（`OPENGENT_REMOTE=1` 构建）：制品构建增加 `t3-web-opengent-<版本>.tar.gz`，Gateway 镜像经 `T3_ARTIFACT` 从制品镜像取出；用户 Web 的 CSP（内联脚本按哈希、`connect-src` / `frame-src` 只放行实例地址），Admin Web 与 API 保持严格 CSP；没有构建产物时首页仍跳转 `/admin/`。本地以 Playwright 验证：登录、进入实例，0 个 CSP 违规。待子模块指针更新后发布含用户 Web 的制品 |
+| R8（镜像与 og-init） | 已完成 | 主仓库 `m3/step-2` | Runtime 镜像的 `/opt/opengent/bin/{claude,codex}` 包装脚本拒绝 `login` / `setup-token` / `auth login`（中英文提示），其他命令交给原始命令行；og-init 让 agent 的 PATH 以 `/opt/opengent/bin` 开头，并以 agent 身份每分钟删除订阅凭据（`~/.claude/.credentials.json`、含 ChatGPT tokens 的 `~/.codex/auth.json`，只含 API Key 的保留），日志只记文件名。T3 侧隐藏订阅登录入口在镜像分支 `m3/runtime-platform-mode`（R4 / R7 / R8 / R11） |
 
 ## 一、目标与完成标准
 

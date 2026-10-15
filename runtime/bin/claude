@@ -1,0 +1,19 @@
+#!/bin/sh
+# OpenGent 平台模式的 Claude Code 包装（R8）：模型凭据由平台下发，实例内不允许登录个人订阅。
+# 拒绝 login / setup-token / auth login，其他命令交给原始命令行。
+real=/usr/local/bin/claude
+first=""
+for arg in "$@"; do
+  case "$arg" in -*) continue ;; esac
+  if [ -z "$first" ]; then first=$arg; continue; fi
+  if [ "$first" = auth ] && [ "$arg" = login ]; then first="auth login"; fi
+  break
+done
+case "$first" in
+  login | setup-token | "auth login")
+    echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
+    echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
+    exit 1
+    ;;
+esac
+exec "$real" "$@"

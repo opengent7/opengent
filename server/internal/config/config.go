@@ -288,6 +288,8 @@ type GatewayHTTP struct {
 	EnvDomain string `koanf:"env_domain"`
 	// InstallDir 存放节点安装脚本与二进制，经 /install/ 下载；为空表示不提供。
 	InstallDir string `koanf:"install_dir"`
+	// DownloadsDir 存放桌面端版本产物；为空表示禁用下载。
+	DownloadsDir string `koanf:"downloads_dir"`
 	// WebRoot 是用户 Web 静态资源目录；为空时返回占位页。
 	WebRoot string `koanf:"web_root"`
 	// AdminRoot 是 Admin Web 构建产物目录，在 /admin/ 下提供；为空表示不提供（M3 前 `/` 跳转到 `/admin/`）。
@@ -295,7 +297,9 @@ type GatewayHTTP struct {
 	// AllowedOrigins 是允许跨域访问实例的来源（用户 Web 的平台地址、桌面端自定义协议源，逗号分隔）。
 	AllowedOrigins []string `koanf:"allowed_origins"`
 	// PublicScheme 是用户访问 Gateway 的协议，写入转发到实例的 X-Forwarded-Proto，默认 https。
-	PublicScheme    string        `koanf:"public_scheme"`
+	PublicScheme string `koanf:"public_scheme"`
+	// EnvPort 是实例地址中的端口（与控制面的 http.env_port 一致）；0 表示协议默认端口。用于用户 Web 的 CSP。
+	EnvPort         int           `koanf:"env_port"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
 }
 

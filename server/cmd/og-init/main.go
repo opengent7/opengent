@@ -73,6 +73,14 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "scrub-subscriptions" {
+		// 以 agent 身份运行（由 og-init 启动），删除订阅凭据文件（R8）。
+		if err := oginit.ScrubSubscriptionsCommand(agentHome); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "write-files" {
 		if err := oginit.WriteFilesFromStdin(agentHome, t3Home); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
@@ -130,6 +138,7 @@ func run(logger *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	go scrubSubscriptions(ctx, agent, logger)
 	<-ctx.Done()
 	logger.Info("stopping")
 	// 先停 T3（让在途事件落库），再停 Runtime Agent。
@@ -154,4 +163,24 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// scrubSubscriptions 定期删除实例内出现的个人订阅凭据（R8）：平台模式的模型凭据由平台下发。只记录文件名。
+func scrubSubscriptions(ctx context.Context, agent *oginit.AgentExec, logger *slog.Logger) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		removed, err := agent.ScrubSubscriptions(ctx)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			logger.Warn("subscription credential check failed", "error", err)
+		case len(removed) > 0:
+			logger.Warn("removed personal subscription credentials", "files", removed)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

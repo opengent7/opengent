@@ -151,3 +151,19 @@ func TestValidateNativeRedirectURI(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayDownloadsDirFromEnv(t *testing.T) {
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	t.Setenv("OPENGENT_HTTP__DOWNLOADS_DIR", "")
+	cfg, err := LoadGateway("")
+	if err != nil || cfg.HTTP.DownloadsDir != "" {
+		t.Fatalf("disabled default: %v, %v", cfg, err)
+	}
+	t.Setenv("OPENGENT_HTTP__DOWNLOADS_DIR", "/var/lib/opengent/downloads")
+	cfg, err = LoadGateway("")
+	if err != nil || cfg.HTTP.DownloadsDir != "/var/lib/opengent/downloads" {
+		t.Fatalf("downloads_dir: %v, %v", cfg, err)
+	}
+}

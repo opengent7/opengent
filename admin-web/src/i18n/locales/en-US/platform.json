@@ -166,5 +166,34 @@
     "sameSite": "The instance environment domain equals or is a parent or subdomain of the console host, so pages inside instances can read or set some console cookies. Use a separate domain for instances (PRD §7.7)",
     "branding": "Platform branding",
     "brandingDescription": "Tenants without their own branding use this name, logo and primary color"
+  },
+  "desktop": {
+    "title": "Desktop releases",
+    "description": "View registered desktop releases and manage recommended and minimum versions for each channel.",
+    "version": "Version",
+    "channel": "Channel",
+    "platformArch": "Platform / architecture",
+    "platformArchValue": "{platform} / {arch}",
+    "staging": "Staged rollout",
+    "percentage": "{value, number}%",
+    "created": "Registered",
+    "empty": "No desktop releases",
+    "emptyDescription": "Publish installers and update manifests, then register the release through the API.",
+    "channels": {
+      "stable": "Stable",
+      "beta": "Beta"
+    },
+    "platforms": {
+      "mac": "macOS",
+      "win": "Windows",
+      "linux": "Linux"
+    },
+    "policyTitle": "{channel} update policy",
+    "policyDescription": "Use SemVer, or leave blank to clear. The minimum version cannot exceed the recommended version.",
+    "recommended": "Recommended version",
+    "minimum": "Minimum version",
+    "updateUrl": "Update source URL",
+    "updateUrlDescription": "Automatic updates read the electron-builder manifest from this URL.",
+    "saved": "Update policy saved"
   }
 }

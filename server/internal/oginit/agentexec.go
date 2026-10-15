@@ -40,7 +40,8 @@ func (e *CapabilityApplyError) Error() string {
 func (a *AgentExec) baseEnv() []string {
 	return []string{
 		"HOME=" + a.Home, "USER=agent", "LOGNAME=agent", "T3CODE_HOME=" + a.T3Home, "LANG=C.UTF-8",
-		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		// /opt/opengent/bin 在前：平台的 Agent 包装脚本（拒绝订阅登录，R8）优先于原始命令行。
+		"PATH=/opt/opengent/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 	}
 }
 

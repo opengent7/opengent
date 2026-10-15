@@ -1,0 +1,13 @@
+#!/bin/sh
+# OpenGent 平台模式的 Codex 包装（R8）：模型凭据由平台下发，实例内不允许登录（包括 ChatGPT 订阅登录）。
+real=/usr/local/bin/codex
+for arg in "$@"; do
+  case "$arg" in -*) continue ;; esac
+  if [ "$arg" = login ]; then
+    echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
+    echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
+    exit 1
+  fi
+  break
+done
+exec "$real" "$@"

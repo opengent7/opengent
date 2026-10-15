@@ -15,6 +15,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,7 +30,9 @@ type Options struct {
 	// InstallDir 存放节点安装脚本与二进制（install-node.sh、uninstall-node.sh、opengent-node-linux-{amd64,arm64}）；
 	// 为空表示不提供下载。
 	InstallDir string
-	// WebRoot 是用户 Web 静态资源目录；为空时返回占位页（用户 Web 在 M3 接入）。
+	// DownloadsDir 存放 desktop/{stable,beta} 下的更新清单与安装包；为空表示禁用。
+	DownloadsDir string
+	// WebRoot 是用户 Web（T3 改造版客户端，OPENGENT_REMOTE=1 构建）的静态资源目录；为空或没有 index.html 时返回占位页。
 	WebRoot string
 	// AdminRoot 是 Admin Web 构建产物目录，在 /admin/ 下提供；为空表示不提供。
 	AdminRoot string
@@ -37,6 +40,9 @@ type Options struct {
 	EnvDomain string
 	// Instances 处理实例域名上的请求（C2）；为 nil 时实例域名返回 404。
 	Instances http.Handler
+	// EnvScheme 与 EnvPort 组成实例地址（用于用户 Web 的 CSP）；EnvPort 为 0 表示协议默认端口。
+	EnvScheme string
+	EnvPort   int
 	// AllowedOrigins 是允许跨域调用平台 API 的来源（http.allowed_origins，例如桌面端渲染进程的 t3code://app）。
 	AllowedOrigins []string
 }
@@ -60,17 +66,22 @@ func NewHandler(o Options) (http.Handler, error) {
 	platform := http.NewServeMux()
 	platform.Handle("/api/v1/", apiCORS(o.AllowedOrigins, apiProxy(o.ControlPlane, o.Logger)))
 	platform.HandleFunc("GET /install/{file}", o.install)
+	platform.HandleFunc("GET /downloads/desktop/{channel}/{file}", o.desktopDownload)
+	platform.Handle("/downloads/", readOnly(http.NotFoundHandler()))
 	platform.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
 	})
-	static := o.static()
+	static, hasWeb, err := o.static()
+	if err != nil {
+		return nil, err
+	}
 	if o.AdminRoot != "" {
 		admin := http.StripPrefix("/admin", spa(http.Dir(o.AdminRoot)))
 		platform.Handle("/admin/", readOnly(admin))
 		platform.Handle("GET /admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
-		if o.WebRoot == "" {
-			// M3 的用户 Web 上线前，平台首页跳转到 Admin Web（M1b 已确认事项 6）。
+		if !hasWeb {
+			// 没有用户 Web 时，平台首页跳转到 Admin Web（M1b 已确认事项 6）。
 			static = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/" {
 					http.NotFound(w, r)
@@ -92,6 +103,11 @@ func NewHandler(o Options) (http.Handler, error) {
 			return
 		}
 		securityHeaders(w.Header())
+		// 下载路径不做 ServeMux 的目录规范化重定向，非法路径直接拒绝。
+		if strings.HasPrefix(r.URL.Path, "/downloads/") && path.Clean(r.URL.Path) != r.URL.Path {
+			http.NotFound(w, r)
+			return
+		}
 		platform.ServeHTTP(w, r)
 	})
 	return accessLog(o.Logger, h), nil
@@ -204,19 +220,28 @@ func readOnly(h http.Handler) http.Handler {
 	})
 }
 
-// static 返回用户 Web 的处理器：配置了 WebRoot 时提供该目录（单页应用回退到 index.html），否则返回占位页。
-func (o Options) static() http.Handler {
-	if o.WebRoot == "" {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/" && r.URL.Path != "/admin/" {
-				http.NotFound(w, r)
-				return
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(placeholder))
-		})
+// static 返回平台首页与静态资源的处理器，以及是否提供用户 Web：WebRoot 中有构建产物时按单页应用提供（用户 Web 的 CSP），
+// 否则返回占位页。
+func (o Options) static() (http.Handler, bool, error) {
+	if o.WebRoot != "" {
+		web, err := o.userWeb()
+		if err != nil {
+			return nil, false, err
+		}
+		if web != nil {
+			return web, true, nil
+		}
+		// web root 中没有构建产物：按未配置处理（有 Admin Web 时首页跳转到 /admin/）。
+		o.Logger.Warn("http.web_root has no index.html; serving without the user web", "web_root", o.WebRoot)
 	}
-	return spa(http.Dir(o.WebRoot))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" && r.URL.Path != "/admin/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(placeholder))
+	}), false, nil
 }
 
 // spa 提供单页应用的构建产物：存在的文件直接返回，其余路径（前端路由）回退到 index.html。

@@ -23,7 +23,7 @@ make admin-password    # 超级管理员 admin@opengent.local 的初始密码（
 
 首次启动时控制面执行数据库迁移，生成平台内部 CA（`tunnel.ca_generate`，保存在 `platform` 数据卷中，Gateway 只读共用），并把超级管理员的初始密码写入数据卷中的 0600 文件。首次登录后必须修改密码，之后才能调用其他接口。
 
-打开 `http://localhost:8080/`（跳转到 Admin Web `/admin/`），用 `admin@opengent.local` 与初始密码登录并按提示改密。Admin Web 由 Gateway 镜像提供（构建时编译 `admin-web/`，镜像中不含 source map）。使用方法见 `guide-admin-platform.md` 与 `guide-admin-tenant.md`。
+打开 `http://localhost:8080/admin/`，用 `admin@opengent.local` 与初始密码登录并按提示改密。`http://localhost:8080/` 是成员使用的用户 Web（T3 改造版客户端），取自按子模块提交发布的 t3code 制品镜像（`make dev` 设置 `T3_ARTIFACT`；`T3_ARTIFACT=no-t3-artifact make dev` 不带用户 Web，此时首页跳转到 `/admin/`）。Admin Web 由 Gateway 镜像提供（构建时编译 `admin-web/`，镜像中不含 source map）。使用方法见 `guide-admin-platform.md` 与 `guide-admin-tenant.md`。
 
 也可以用平台 API 或 `ogctl` 管理：
 

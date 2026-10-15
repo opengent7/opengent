@@ -166,5 +166,34 @@
     "sameSite": "实例环境域名与控制台主机相同或互为子域名，实例内的页面可以读写控制台的部分 Cookie。建议为实例使用独立的域名（需求文档 §7.7）",
     "branding": "平台品牌",
     "brandingDescription": "未设置品牌的租户使用这里的名称、Logo 与主色"
+  },
+  "desktop": {
+    "title": "桌面端版本",
+    "description": "查看已登记的桌面端版本，管理各通道的推荐版本与最低版本。",
+    "version": "版本",
+    "channel": "通道",
+    "platformArch": "平台 / 架构",
+    "platformArchValue": "{platform} / {arch}",
+    "staging": "分批比例",
+    "percentage": "{value, number}%",
+    "created": "登记日期",
+    "empty": "暂无桌面端版本",
+    "emptyDescription": "发布安装包与更新清单后，通过 API 登记版本。",
+    "channels": {
+      "stable": "稳定通道",
+      "beta": "Beta 通道"
+    },
+    "platforms": {
+      "mac": "macOS",
+      "win": "Windows",
+      "linux": "Linux"
+    },
+    "policyTitle": "{channel}更新策略",
+    "policyDescription": "版本使用 SemVer；留空可清除。最低版本不能高于推荐版本。",
+    "recommended": "推荐版本",
+    "minimum": "最低版本",
+    "updateUrl": "更新源地址",
+    "updateUrlDescription": "自动更新从此地址读取 electron-builder 生成的清单。",
+    "saved": "更新策略已保存"
   }
 }

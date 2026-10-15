@@ -9,9 +9,12 @@ LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VE
 
 .PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b sdk t3-runtime t3-publish t3-fetch t3code-sdk lint fmt runtime-image runtime-image-push
 
+# 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
+T3_ARTIFACT ?= registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(shell git ls-tree HEAD t3code | awk '{print substr($$3, 1, 10)}')
+
 dev: ## 构建并启动单机部署：PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway（http://localhost:8080）
 	@test -f deploy/compose/.env || { echo "请先复制 deploy/compose/.env.example 为 deploy/compose/.env 并填写密钥"; exit 1; }
-	$(COMPOSE) up -d --build --wait postgres mailpit registry server gateway
+	T3_ARTIFACT=$(T3_ARTIFACT) $(COMPOSE) up -d --build --wait postgres mailpit registry server gateway
 
 deps: ## 只启动 PostgreSQL 与 Mailpit（本地 go run 控制面时使用）
 	@test -f deploy/compose/.env || { echo "请先复制 deploy/compose/.env.example 为 deploy/compose/.env"; exit 1; }

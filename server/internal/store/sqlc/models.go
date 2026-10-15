@@ -207,6 +207,29 @@ type CapabilityAssignment struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type DesktopChannelPolicy struct {
+	Channel            string
+	RecommendedVersion string
+	MinimumVersion     string
+	UpdatedBy          string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type DesktopRelease struct {
+	ID                string
+	Version           string
+	Channel           string
+	Platform          string
+	Arch              string
+	Files             []byte
+	Sha256            string
+	StagingPercentage int32
+	CreatedBy         string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type EgressBlock struct {
 	ID          string
 	TenantID    string

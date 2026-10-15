@@ -2,6 +2,9 @@
 #   docker build -f deploy/docker/Dockerfile --target server -t opengent/server .
 # Compose 部署见 deploy/compose。
 
+# 用户 Web 的来源（见下方 user-web 阶段）；FROM 中使用的参数必须在第一个 FROM 之前声明。
+ARG T3_ARTIFACT=no-t3-artifact
+
 # Admin Web 构建产物，由 Gateway 在 /admin/ 下提供。NPM_CONFIG_REGISTRY 可按网络环境覆盖。
 FROM node:24-bookworm-slim AS web
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
@@ -17,6 +20,17 @@ COPY sdk/typescript/ sdk/typescript/
 COPY admin-web/ admin-web/
 # Source map 只用于本地排障，不随镜像对外提供。
 RUN pnpm -C admin-web build && find admin-web/dist -name "*.map" -delete
+
+# 用户 Web（T3 改造版客户端，OPENGENT_REMOTE=1 构建，M3 P2）来自 t3code 制品镜像：
+#   --build-arg T3_ARTIFACT=registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<子模块提交前 10 位>
+# 默认是空制品，Gateway 按未配置用户 Web 处理（首页跳转到 /admin/）。
+FROM scratch AS no-t3-artifact
+COPY deploy/docker/.keep /t3-archive/.keep
+FROM ${T3_ARTIFACT} AS t3-artifact
+FROM busybox:1.37 AS user-web
+COPY --from=t3-artifact /t3-archive/ /tmp/t3-archive/
+RUN mkdir -p /opt/opengent/web \
+ && for f in /tmp/t3-archive/t3-web-opengent-*.tar.gz; do if [ -f "$f" ]; then tar -xzf "$f" -C /opt/opengent/web; fi; done
 
 FROM golang:1.27-bookworm AS build
 # GOPROXY 可按网络环境覆盖（例如 --build-arg GOPROXY=https://goproxy.cn,direct）。
@@ -39,6 +53,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 # 数据目录：命名卷首次挂载时继承这里的属主，非 root 进程可以写入 CA 与初始密码文件。
 RUN mkdir -p /out/data && chown 65532:65532 /out/data && chmod 0700 /out/data
+# 下载目录：预建挂载点以支持只读文件系统，命名卷首次挂载时继承非 root 属主。
+RUN mkdir -p /out/downloads && chown 65532:65532 /out/downloads
 
 # 仅 Gateway 需要两种架构的 Node Agent 下载物，不增加其他镜像目标的交叉编译开销。
 FROM build AS node-install
@@ -57,8 +73,11 @@ ENTRYPOINT ["/usr/local/bin/opengent-server"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS gateway
 COPY --from=build /out/gateway /usr/local/bin/opengent-gateway
+COPY --from=build --chown=65532:65532 /out/downloads /var/lib/opengent/downloads
 COPY --from=web /src/admin-web/dist /opt/opengent/admin
 ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
+COPY --from=user-web /opt/opengent/web /opt/opengent/web
+ENV OPENGENT_HTTP__WEB_ROOT=/opt/opengent/web
 COPY --from=node-install /out/install/ /opt/opengent/install/
 COPY --chmod=0644 deploy/scripts/install-node.sh /opt/opengent/install/install-node.sh
 COPY --chmod=0644 deploy/scripts/uninstall-node.sh /opt/opengent/install/uninstall-node.sh
