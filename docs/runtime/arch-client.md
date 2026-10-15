@@ -1,7 +1,7 @@
 # 成员客户端原理（双模式、OpenGent 线路、登录与更新）
 
-> 状态：进行中（随 t3code 镜像 PR #16–#21 合入与子模块指针更新生效）
-> 最后核对：2026-10-15（M3 E3）
+> 状态：有效
+> 最后核对：2026-10-15（t3code a255ee691c）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/apps/desktop/src/opengent/、t3code/apps/server/src/opengent/、t3code/packages/opengent-auth/、t3code/packages/opengent-sdk/、server/internal/gateway/
 
 需求来源为 PRD §11；实施计划见 `design/plan-m3-client.md`；Gateway 侧的鉴权见 `arch-gateway-auth.md`。客户端是 T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建的版本；关闭该开关时行为等同上游。OpenGent 代码集中在各包的 `opengent/` 目录，上游文件只有薄接入点。

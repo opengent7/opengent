@@ -1,7 +1,7 @@
 # 成员客户端使用指南（用户 Web 与桌面端）
 
-> 状态：进行中（随 t3code 镜像 PR #16–#21 合入与子模块指针更新生效）
-> 最后核对：2026-10-15（M3 E3）
+> 状态：有效
+> 最后核对：2026-10-15（t3code a255ee691c）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/apps/desktop/src/opengent/、t3code/apps/server/src/opengent/、server/internal/gateway/
 
 成员使用 OpenGent 改造版的 T3 Code 客户端使用自己的实例：浏览器打开平台地址即为**用户 Web**（只有平台模式），也可以安装**桌面端**（平台模式 + 本地模式）。管理员的操作见 `guide-admin-tenant.md`；原理见 `arch-client.md`。
