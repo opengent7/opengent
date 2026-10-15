@@ -48,7 +48,8 @@ func instanceSources(scheme, envDomain string, port int) []string {
 }
 
 // userWebCSP 是用户 Web（T3 改造版客户端，M3 P2）的 CSP。与平台其他响应的 `default-src 'self'` 相比只放宽必须的部分：
-// 首屏内联脚本按哈希放行；样式允许内联（运行时注入的样式）；图片、字体与 Worker 允许 data: / blob:；
+// 首屏内联脚本按哈希放行；终端以 WebAssembly 运行，需要 'wasm-unsafe-eval'（只允许编译 Wasm，不允许 eval 脚本）；
+// 样式允许内联（运行时注入的样式）；图片、字体与 Worker 允许 data: / blob:；
 // 连接与内嵌页面只允许实例地址（经 Gateway 访问实例，PRD §7.3）。
 func userWebCSP(scriptHashes, instances []string) string {
 	join := func(parts ...string) string { return strings.Join(strings.Fields(strings.Join(parts, " ")), " ") }
@@ -61,7 +62,7 @@ func userWebCSP(scriptHashes, instances []string) string {
 	}
 	return strings.Join([]string{
 		"default-src 'self'",
-		join("script-src 'self'", strings.Join(scriptHashes, " ")),
+		join("script-src 'self'", strings.Join(scriptHashes, " "), "'wasm-unsafe-eval'"),
 		"style-src 'self' 'unsafe-inline'",
 		join("img-src 'self' data: blob:", strings.Join(instHTTP, " ")),
 		"font-src 'self' data:",
