@@ -26,6 +26,13 @@
 | D2 | 进行中（开发签名） | 主仓库 `m3/step-2`；镜像 `m3/d2-dev-signing` | 2026-10-14 决定：正式证书到位前，开发测试包使用自签名材料（D-037）。`scripts/desktop-dev-signing.sh` 生成自签代码签名证书（独立钥匙串）与 GPG 密钥；macOS afterPack 钩子按 `OPENGENT_MAC_SIGN_IDENTITY` 签名（否则 ad-hoc），Linux 生成并签名 `SHA256SUMS`；手册 `docs/runtime/ops-desktop-release.md`。正式 Developer ID / Authenticode 签名与公证待证书 |
 | P2 | 进行中 | 主仓库 `m3/step-2` | Gateway 以 `http.web_root` 提供用户 Web（`OPENGENT_REMOTE=1` 构建）：制品构建增加 `t3-web-opengent-<版本>.tar.gz`，Gateway 镜像经 `T3_ARTIFACT` 从制品镜像取出；用户 Web 的 CSP（内联脚本按哈希、`connect-src` / `frame-src` 只放行实例地址），Admin Web 与 API 保持严格 CSP；没有构建产物时首页仍跳转 `/admin/`。本地以 Playwright 验证：登录、进入实例，0 个 CSP 违规。待子模块指针更新后发布含用户 Web 的制品 |
 | P5 | 已完成 | 见 git log | 只有 `og_gw` Cookie 时只允许 GET / HEAD，写请求与 WebSocket 升级一律 403（D-038，取消 D-023 的同源例外）；Gateway 单元测试与 `TestConnectAndGatewayAuth` 集成测试覆盖实例自身来源、其他来源、缺少 Origin 与 WebSocket 升级 |
+| C7 | 已合并 | 镜像 PR #17 | 平台实例的智能体设置只读（智能体、版本、模型），隐藏安装 / 升级、路径、启动参数、环境变量、自定义模型与订阅登录；Runtime 拒绝修改 `providerInstances`。2026-10-15 本地平台真实实例（Runtime `og-9b2a683993`）验证 |
+| C6 / C8 | 评审中 | 镜像 PR #21 | 文件夹浏览从 `/workspace` 开始，只提供 `/workspace` 与家目录，根目录外不能添加；新建工作区（空目录 / Git 克隆）；分块上传文件 / 文件夹（只在平台模式、限两个根目录、拒绝 `..` 与符号链接、单文件 100 MB、不覆盖、空闲 5 分钟回收）。2026-10-15 真实实例验证：浏览根目录、上传、重复上传被拒、新建工作区并打开 |
+| C18 / C19 | 评审中 | 镜像 PR #19 | 实例能力面板（来源、方式、版本、按实例开关）；个人设置（资料、语言、时区、外观；成员密钥只写；登录设备与撤销）。平台接口缺口：无强制下发方式与插件审查摘要、无 Git 专用密钥类型、`UserPreferences` 无通知偏好与实例默认设置。2026-10-15 本地平台验证 |
+| C20 / C10 | 评审中 | 镜像 PR #18 | 桌面端侧边栏与设置中切换模式，不重载、不退出、不断开另一模式；实例环境按 `[平台地址, 用户]` 登记，界面按模式过滤；跨模式通知标注来源并点击切换。桌面端实机验收待做 |
+| D3 | 评审中 | 镜像 PR #20 | generic 更新源，按平台策略 `setFeedURL`；空版本不限制、策略失败不阻止；低于最低版本只阻止平台模式。签名安装包经平台更新源的实际升级待验收 |
+| P5 | 评审中 | 主仓库 PR #32 | 见 D-038 |
+| E3 | 进行中 | 主仓库 PR #33 | `guide-member-client.md`、`arch-client.md` |
 | R8（镜像与 og-init） | 已完成 | 主仓库 `m3/step-2` | Runtime 镜像的 `/opt/opengent/bin/{claude,codex}` 包装脚本拒绝 `login` / `setup-token` / `auth login`（中英文提示），其他命令交给原始命令行；og-init 让 agent 的 PATH 以 `/opt/opengent/bin` 开头，并以 agent 身份每分钟删除订阅凭据（`~/.claude/.credentials.json`、含 ChatGPT tokens 的 `~/.codex/auth.json`，只含 API Key 的保留），日志只记文件名。T3 侧隐藏订阅登录入口在镜像分支 `m3/runtime-platform-mode`（R4 / R7 / R8 / R11） |
 
 ## 一、目标与完成标准
