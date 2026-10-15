@@ -53,6 +53,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 # 数据目录：命名卷首次挂载时继承这里的属主，非 root 进程可以写入 CA 与初始密码文件。
 RUN mkdir -p /out/data && chown 65532:65532 /out/data && chmod 0700 /out/data
+# 下载目录：预建挂载点以支持只读文件系统，命名卷首次挂载时继承非 root 属主。
+RUN mkdir -p /out/downloads && chown 65532:65532 /out/downloads
 
 # 仅 Gateway 需要两种架构的 Node Agent 下载物，不增加其他镜像目标的交叉编译开销。
 FROM build AS node-install
@@ -71,6 +73,7 @@ ENTRYPOINT ["/usr/local/bin/opengent-server"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS gateway
 COPY --from=build /out/gateway /usr/local/bin/opengent-gateway
+COPY --from=build --chown=65532:65532 /out/downloads /var/lib/opengent/downloads
 COPY --from=web /src/admin-web/dist /opt/opengent/admin
 ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
 COPY --from=user-web /opt/opengent/web /opt/opengent/web
