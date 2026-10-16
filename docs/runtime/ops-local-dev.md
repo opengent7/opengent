@@ -1,7 +1,7 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-10-16（基线提交 e61cd0a；M1a/M1b 缺口修复）
+> 最后核对：2026-10-16（桌面端开发模式的来源）
 > 关联代码：Makefile、server/go.mod、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链
@@ -39,6 +39,10 @@ make e2e
 - 加组件用 shadcn CLI（`pnpm dlx shadcn@latest add <组件>`，在 `admin-web/` 下执行；devDependencies 中的 `shadcn` 只用于引入 `shadcn/tailwind.css` 提供的 Base UI 状态变体，本地执行它的 CLI 会报 `ERR_PACKAGE_PATH_NOT_EXPORTED`），生成到 `src/components/ui/`；参考 `.agents/skills/shadcn`。注册表的依赖声明里有一个错误的 `cn` 包，加完组件后把 `from "cn"` 改回 `from "~/lib/utils"` 并从 `package.json` 删除 `cn`。
 - 路由树 `src/routeTree.gen.ts` 由构建（或 dev）生成并入库，CI 检查构建后无 diff。
 - Playwright 用例用 `e2e/mockApi.ts` 模拟平台 API，不需要后端；对真实控制面调试时 `OPENGENT_API_URL=http://127.0.0.1:8081 pnpm -C admin-web dev`（开发模式控制面的初始超级管理员密码输出在日志中，首次登录强制修改）。
+
+## 桌面端（从源码运行）
+
+在 `t3code/` 中以开发模式运行桌面端（`OPENGENT_REMOTE=1 pnpm dev:desktop`，见 `t3code/AGENTS.md`），不需要打包安装：它使用独立的用户数据目录 `opengent-dev`，不影响已安装的 OpenGent。开发模式的渲染进程来源是 `t3code-dev://app`（打包后是 `t3code://app`），本地平台需要在 `deploy/compose/.env` 中把它加入 `OPENGENT_ALLOWED_ORIGINS`（例如 `http://localhost:8080,t3code://app,t3code-dev://app`）后重建 Gateway，否则平台 API 与实例请求会被 CORS 拒绝。生产环境不要加入开发来源。
 
 ## 用 go run 调试控制面与 Gateway
 
