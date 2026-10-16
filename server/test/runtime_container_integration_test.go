@@ -277,21 +277,31 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	}
 
 	// 热同步 Skill / MCP / 插件后，og-init 以 agent 身份写入重载信号，T3（平台模式）据此在空闲时重建 Provider 会话（M3 R13）。
-	capsBody, _ := json.Marshal(runtimeagent.Capabilities{Revision: 3})
-	req, _ = http.NewRequest(http.MethodPut, "https://instance/v1/capabilities", bytes.NewReader(capsBody))
-	resp, err = api.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	// 启动时的计划为空，这里推送一个 MCP Server 使内容变化；内容相同（只有版本号不同）的补偿同步不通知。
+	putCaps := func(caps runtimeagent.Capabilities) {
+		t.Helper()
+		body, _ := json.Marshal(caps)
+		req, _ := http.NewRequest(http.MethodPut, "https://instance/v1/capabilities", bytes.NewReader(body))
+		resp, err := api.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var synced runtimeagent.SyncResult
+		_ = json.NewDecoder(resp.Body).Decode(&synced)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || len(synced.Warnings) != 0 {
+			t.Fatalf("put capabilities: %d %+v", resp.StatusCode, synced)
+		}
 	}
-	var synced runtimeagent.SyncResult
-	_ = json.NewDecoder(resp.Body).Decode(&synced)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || len(synced.Warnings) != 0 {
-		t.Fatalf("put capabilities: %d %+v", resp.StatusCode, synced)
-	}
+	docsMCP := []runtimeagent.MCPPayload{{ID: "mcp_e2e", Name: "docs", Kind: "stdio", Command: "docs-mcp"}}
+	putCaps(runtimeagent.Capabilities{Revision: 3, MCP: docsMCP})
 	reloadPath := "/home/agent/.t3/opengent/provider-config-reload"
 	if got := dockerExec(t, "agent", name, "cat", reloadPath); !strings.Contains(got, `"revision":3`) {
 		t.Fatalf("capability sync must signal a provider session reload: %q", got)
+	}
+	putCaps(runtimeagent.Capabilities{Revision: 4, MCP: docsMCP})
+	if got := dockerExec(t, "agent", name, "cat", reloadPath); !strings.Contains(got, `"revision":3`) {
+		t.Fatalf("an unchanged plan must not signal another reload: %q", got)
 	}
 	if got := strings.TrimSpace(dockerExec(t, "agent", name, "stat", "-c", "%u:%g:%a", reloadPath)); got != "10001:10001:600" {
 		t.Fatalf("reload signal must be private and owned by agent: %q", got)
