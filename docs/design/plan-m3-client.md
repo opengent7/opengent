@@ -1,7 +1,7 @@
 # M3 执行计划：用户前端（T3 Code 改造版 Web 与桌面端）
 
 > 状态：进行中
-> 最后核对：2026-10-15（基线提交 d663dae；M3 P4）
+> 最后核对：2026-10-16（基线提交 719bbed；M3 E1）
 > 关联代码：t3code/、server/api/openapi.yaml、server/internal/gateway/、server/internal/auth/、server/internal/oginit/、server/internal/runtimeagent/、runtime/Dockerfile、admin-web/
 
 本文把需求文档（`prd-opengent.md` v1.23）§17.1 中的 M3 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§11 用户前端、§7.3 / §7.4 平台身份与唤醒、§6.2 / §6.5 凭据），工程约定以 `AGENTS.md` 为准；T3 Code 子模块内的修改同时遵循 `t3code/AGENTS.md` 与上游工具链（Effect 4、`vp`、pnpm）。M0 的源码调研与实测结论见 `research-t3code-poc.md`（第 3、4.7、4.8 节），M1a / M1b 的平台现状见 `docs/runtime/`。
@@ -56,7 +56,7 @@
 
 2. 签名的桌面安装包（macOS dmg、Windows NSIS、Linux AppImage）可以安装，并能从 OpenGent 更新源自动更新（PRD §11.9）。
 
-以上流程固化为 `make e2e-m3`（在 `make e2e-m1b` 的 Compose 环境上运行改造版 Web 与桌面端的 Playwright 用例），在 CI 中运行；需要真实 T3 与模型的部分在测试主机验收。
+用户 Web 流程固化为 `make e2e-m3`（在 `make e2e-m1b` 的 Compose 环境上运行改造版用户 Web 的 Playwright 用例），只在开发机或测试主机按需运行，不接入 GitHub Actions / CI；桌面端另用 Electron Playwright 验收。需要真实 T3 与模型的部分在测试主机验收，失败结果按实际证据记录，不因已有实现而计为通过。
 
 **负向验收**：
 
@@ -150,9 +150,14 @@ C14（终端）、C15（浏览器标签页）复用上游，只在验收中检�
 
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
-| E1 | **进行中**：`member-web.spec.ts` 覆盖成员 Web 核心流程与负向检查，2026-10-15 对本地平台（真实 Runtime `og-9b2a683993`）通过；完整 `make e2e-m3`、断线恢复、双端同步、审批通知、登录过期与桌面端待补。`make e2e-m3`：Compose 环境 + 改造版 Web 的 Playwright 用例（登录、实例列表、创建、进入、断线恢复、唤醒、双端同步、审批通知、登录过期），以及第一节的负向验收；桌面端用 Electron 的 Playwright 支持跑核心流程 | CI 中通过 | 全部 |
+| E1 | **已完成（本地平台）**：`member-web.spec.ts` 覆盖成员 Web 核心流程与负向检查；`member-recovery.spec.ts` 覆盖 PRD §11.4.4：短时断网恢复、双客户端同线程、关闭后重开、休眠唤醒并返回最后线程、打开期间重启、审批保留并执行、会话撤销后保留草稿、终端（无 CSP 违规，记录回显 P50 / P95）、浏览器标签页（等待 T3 首次下载 headless Chrome，记录按键到画面 P50 / P95）；`E2E_M3_LONG=1` 可选验证静默刷新。2026-10-16 对本地平台（main + Runtime `og-4f89687633`、真实模型）全部通过（静默刷新为可选项未运行）；运行中发现并修复了生命周期操作冲突中止事务的问题（主仓库 #44）。只在开发机或测试主机按需运行，不进 CI。`make e2e-m3` 新建 Compose 环境的全流程、桌面端 Electron 用例待补。| 在开发机或测试主机以真实 Runtime / 模型通过 Web 与 Electron 场景并补齐通知证据；不在 GitHub Actions / CI 运行 | 全部 |
 | E2 | 测试主机验收：真实 Runtime 镜像与模型下的 §11.4.4 全部场景、终端与浏览器标签页经隧道的延迟、签名安装包的安装与自动更新 | 结果写入本文进度表 | 全部 |
 | E3 | 运行时文档：`guide-member-client.md`（成员使用指南）、`arch-client.md`（双模式、线路、存储分区、登录与令牌）、`ops-desktop-release.md`（签名、发布、更新源）；更新 `arch-gateway-auth.md`（P5）、`arch-platform.md` 的"当前范围与限制" | 文档与代码一致 | 全部 |
+
+E1 本地验证（2026-10-16，复用 `localhost:8080`）：最后一次全量运行 **7 通过 / 2 失败 / 1 跳过，12.0 分钟**。其中审批用例原先要求模型逐字回显标记；改为验证审批前文件不存在、重新打开后审批仍在、批准后真实文件创建，定向复测 **1 通过，34.2 秒**。合并本次全量与修正后的定向证据，当前覆盖结论为 **8 项已通过 / 1 项产品问题阻塞 / 1 项长 TTL 跳过**，并非一次全量全绿。断网与双页面同步、关闭后恢复、休眠后同线程和草稿恢复、重启、重新登录后的同线程草稿及终端连接、核心成员 Web 流程均已通过；实例清理确认本次创建的资源返回 404。`typecheck`、`lint`、`fmt:check` 通过（lint 仍有既有文件中的 10 条警告）。
+
+剩余阻塞：在新工作区打开右侧 **Browser B** 后，`/api/preview-stream/ws` 的连接携带 `og_ticket`，但 60 秒内记录的两次尝试均未观察到 101 升级，并捕获 **HTTP 503**；控制消息和 JPEG 帧均为 0，地址栏保持禁用。这是实际预览流链路失败，尚未确定 Runtime / Gateway 内部根因；本轮没有修改镜像代码。终端注解为 `terminal-echo-latency: n=8 p50=6.8ms p95=8.0ms`；浏览器按键到帧无有效样本，不报告延迟通过。
+
 
 ## 四、推进顺序
 

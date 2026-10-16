@@ -1,0 +1,459 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+import { expect, type BrowserContext, type Page } from "@playwright/test";
+
+/* eslint-disable no-await-in-loop -- Pagination, provider mutations, and quota cleanup depend on the preceding response. */
+
+type Role = "member" | "admin";
+export type RecoveryState = {
+  member_email: string;
+  member_password: string;
+  admin_email: string;
+  admin_password: string;
+  tenant: string;
+  project: string;
+};
+export type ModelProvider = {
+  type: "openai" | "anthropic";
+  name: string;
+  base_url: string;
+  api_key: string;
+  models: string[];
+};
+type Instance = { id: string; name: string; project_id: string; state: string };
+type Token = { access_token: string; refresh_token: string; expires_in: number; expiresAt: number };
+type Operation = { id: string; status: string; error_code?: string };
+type InstanceOperation = { instance: Instance; operation: Operation };
+type Session = { id: string; current: boolean };
+
+class PlatformError extends Error {
+  constructor(
+    readonly status: number,
+    method: string,
+    path: string,
+  ) {
+    super(`Platform ${method} ${path.split("?")[0]} returned HTTP ${status}`);
+  }
+}
+
+// Parse errors can quote the input: replace them before Playwright builds a report.
+export function readPrivateJSON(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as unknown;
+  } catch {
+    throw new Error("Cannot read private E2E JSON file (contents intentionally omitted)");
+  }
+}
+
+export function readProviders(): ModelProvider[] {
+  if (!process.env.E2E_MODEL_PROVIDERS) return [];
+  const value = readPrivateJSON(process.env.E2E_MODEL_PROVIDERS);
+  const valid =
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((item: unknown) => {
+      if (!item || typeof item !== "object") return false;
+      const p = item as Record<string, unknown>;
+      if (p.type !== "openai" && p.type !== "anthropic") return false;
+      if (![p.name, p.base_url, p.api_key].every((v) => typeof v === "string" && v.length > 0))
+        return false;
+      try {
+        const url = new URL(p.base_url as string);
+        if (
+          !/^https?:$/.test(url.protocol) ||
+          url.username ||
+          url.password ||
+          url.search ||
+          url.hash
+        )
+          return false;
+      } catch {
+        return false;
+      }
+      return (
+        Array.isArray(p.models) &&
+        p.models.length > 0 &&
+        p.models.every((m: unknown) => typeof m === "string" && /^[\w./:-]+$/.test(m))
+      );
+    });
+  if (
+    !valid ||
+    new Set((value as ModelProvider[]).map((p) => p.type)).size !==
+      (value as ModelProvider[]).length
+  )
+    throw new Error(
+      "Invalid E2E_MODEL_PROVIDERS: expected a nonempty array of type, name, base_url, api_key, and model slugs (values omitted)",
+    );
+  return value as ModelProvider[];
+}
+
+// Native fetch deliberately keeps credential bodies/headers out of Playwright API steps.
+// Each API role logs in once and refreshes that session; auth failures fail fast.
+export class RecoveryAPI {
+  private readonly tokens = new Map<Role, Token>();
+  private readonly authenticating = new Map<Role, Promise<Token>>();
+  private readonly ownedInstances = new Set<string>();
+  constructor(
+    private readonly origin: string,
+    private readonly state: RecoveryState,
+  ) {}
+
+  private async request(path: string, method: string, body?: unknown, token?: string) {
+    let response: Response;
+    try {
+      response = await fetch(`${this.origin}/api/v1${path}`, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          "X-OpenGent-Tenant": this.state.tenant,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch {
+      throw new Error(`Platform ${method} request failed (request details omitted)`);
+    }
+    return response;
+  }
+
+  private async authenticate(role: Role): Promise<Token> {
+    const previous = this.tokens.get(role);
+    let response = previous
+      ? await this.request("/auth/refresh", "POST", { refresh_token: previous.refresh_token })
+      : undefined;
+    if (response && !response.ok) {
+      throw new PlatformError(response.status, "POST", "/auth/refresh");
+    }
+    if (!response) {
+      response = await this.request("/auth/login", "POST", {
+        email: role === "member" ? this.state.member_email : this.state.admin_email,
+        password: role === "member" ? this.state.member_password : this.state.admin_password,
+        refresh_token_delivery: "body",
+      });
+      if (!response.ok) throw new PlatformError(response.status, "POST", "/auth/login");
+    }
+    const token = await this.json<Token>(response);
+    if (typeof token.access_token !== "string" || typeof token.refresh_token !== "string")
+      throw new Error("Platform authentication response is incomplete (values omitted)");
+    token.expiresAt = Date.now() + (token.expires_in ?? 900) * 1000;
+    this.tokens.set(role, token);
+    return token;
+  }
+
+  private async token(role: Role, refresh = false): Promise<string> {
+    const cached = this.tokens.get(role);
+    if (!refresh && cached && cached.expiresAt >= Date.now() + 30_000) return cached.access_token;
+    let pending = this.authenticating.get(role);
+    if (!pending) {
+      pending = this.authenticate(role).finally(() => this.authenticating.delete(role));
+      this.authenticating.set(role, pending);
+    }
+    return (await pending).access_token;
+  }
+
+  private async authorized(path: string, method: string, body: unknown, role: Role) {
+    let response = await this.request(path, method, body, await this.token(role));
+    if (response.status === 401) {
+      response = await this.request(path, method, body, await this.token(role, true));
+    }
+    // Auth/provider bodies and headers must never enter an assertion or report.
+    if (!response.ok && response.status !== 404)
+      throw new PlatformError(response.status, method, path);
+    return response;
+  }
+
+  async call<T>(path: string, method = "GET", body?: unknown, role: Role = "member"): Promise<T> {
+    const response = await this.authorized(path, method, body, role);
+    if (response.status === 404)
+      throw new Error(`Platform resource not found: ${path.split("?")[0]}`);
+    if (response.status === 204) return undefined as T;
+    return this.json<T>(response);
+  }
+
+  private async json<T>(response: Response): Promise<T> {
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new Error("Invalid platform JSON response (contents omitted)");
+    }
+  }
+
+  get accessTokenLifetimeSeconds(): number {
+    return this.tokens.get("member")?.expires_in ?? 900;
+  }
+
+  async instances(): Promise<Instance[]> {
+    const items: Instance[] = [];
+    let cursor = "";
+    do {
+      const result = await this.call<{ items: Instance[]; next_page_token?: string }>(
+        `/instances?page_size=100${cursor ? `&page_token=${encodeURIComponent(cursor)}` : ""}`,
+      );
+      items.push(...result.items);
+      cursor = result.next_page_token ?? "";
+    } while (cursor);
+    return items;
+  }
+
+  async waitState(id: string, state: string) {
+    await expect
+      .poll(async () => (await this.call<Instance>(`/instances/${id}`)).state, {
+        timeout: 240_000,
+        intervals: [1000, 2000],
+      })
+      .toBe(state);
+  }
+
+  async waitOperation(operation: Operation, role: Role = "member") {
+    let current = operation;
+    await expect
+      .poll(
+        async () => {
+          current = await this.call<Operation>(
+            `/operations/${operation.id}`,
+            "GET",
+            undefined,
+            role,
+          );
+          return current.status;
+        },
+        { timeout: 180_000, intervals: [500, 1000, 2000] },
+      )
+      .toMatch(/^(succeeded|failed|cancelled)$/);
+    expect(
+      current.status,
+      `Operation ${operation.id} (${current.error_code ?? "no error code"})`,
+    ).toBe("succeeded");
+  }
+
+  async action(id: string, action: "hibernate" | "restart") {
+    const result = await this.call<InstanceOperation>(`/instances/${id}:${action}`, "POST");
+    await this.waitOperation(result.operation);
+  }
+
+  async sessions(): Promise<Session[]> {
+    return (await this.call<{ items: Session[] }>("/me/sessions")).items;
+  }
+
+  registerInstance(id: string) {
+    this.ownedInstances.add(id);
+  }
+
+  async purgeOwnedInstances() {
+    // The core UI scenario needs the recovery fixture's quota slot. This list
+    // contains only IDs returned by creates in this worker, never discovered IDs.
+    for (const id of this.ownedInstances) await this.purge(id);
+  }
+
+  async purge(id: string) {
+    if (!this.ownedInstances.has(id))
+      throw new Error("Refusing to purge an instance not created by this test run");
+    const existing = await this.authorized(`/instances/${id}`, "GET", undefined, "admin");
+    if (existing.status === 404) return;
+    const instance = await this.json<Instance>(existing);
+    if (
+      instance.project_id !== this.state.project ||
+      !/^e2e-m3-(?:recovery-)?\d+$/.test(instance.name)
+    )
+      throw new Error("Refusing to purge an instance not created by the M3 suite");
+    // A lifecycle action can still be finishing after a failed UI assertion.
+    let result: InstanceOperation | undefined;
+    await expect
+      .poll(
+        async () => {
+          try {
+            const response = await this.authorized(
+              `/instances/${id}?force=true`,
+              "DELETE",
+              undefined,
+              "admin",
+            );
+            if (response.status === 404) return true;
+            result = await this.json<InstanceOperation>(response);
+            return true;
+          } catch (error) {
+            if (error instanceof PlatformError && error.status === 409) return false;
+            throw error;
+          }
+        },
+        { timeout: 240_000, intervals: [1000, 2000] },
+      )
+      .toBe(true);
+    if (result) await this.waitOperation(result.operation, "admin");
+    await expect
+      .poll(
+        async () => {
+          const response = await this.authorized(`/instances/${id}`, "GET", undefined, "admin");
+          return response.status === 404
+            ? "not_found"
+            : (await this.json<Instance>(response)).state;
+        },
+        { timeout: 240_000, intervals: [1000, 2000] },
+      )
+      .toBe("not_found");
+  }
+
+  async configureProviders(providers: ModelProvider[]) {
+    if (!providers.length) return;
+    const { items } = await this.call<{
+      items: { id: string; name: string; type: string; base_url: string }[];
+    }>("/model-providers", "GET", undefined, "admin");
+    for (const provider of providers) {
+      const existing = items.find((p) => p.type === provider.type);
+      const payload = {
+        ...(existing ? {} : { type: provider.type }),
+        name: provider.name,
+        base_url: provider.base_url,
+        api_key: provider.api_key,
+        allowed_project_ids: [],
+        models: provider.models.map((slug) => ({ slug, name: slug })),
+      };
+      await this.call(
+        existing ? `/model-providers/${existing.id}` : "/model-providers",
+        existing ? "PATCH" : "POST",
+        payload,
+        "admin",
+      );
+    }
+    // A type is unique per tenant: update it in place (including a fake of that type).
+    // Remove the unused prepare fixture after all requested providers exist.
+    for (const fake of items.filter(
+      (p) =>
+        p.base_url === "https://llm.e2e.invalid" &&
+        p.name === "E2E" &&
+        !providers.some((provider) => provider.type === p.type),
+    )) {
+      await this.call(`/model-providers/${fake.id}`, "DELETE", undefined, "admin");
+    }
+  }
+
+  async makeRoom() {
+    // Names are not proof of ownership. Existing instances are never reclaimed.
+    const countsAsRunning = new Set([
+      "pending",
+      "provisioning",
+      "starting",
+      "running",
+      "waking",
+      "restarting",
+      "hibernating",
+      "stopping",
+      "snapshotting",
+      "rebuilding",
+    ]);
+    const hasRoom = (items: Instance[]) =>
+      items.filter((i) => i.state !== "deleting" && i.state !== "purged").length < 3 &&
+      items.filter((i) => countsAsRunning.has(i.state)).length < 2;
+    const remaining = await this.instances();
+    if (!hasRoom(remaining)) {
+      throw new Error(
+        "Member quota has no room for the recovery instance; hibernate or purge unrelated instances before running E2E",
+      );
+    }
+  }
+}
+
+export const composer = (page: Page) => page.locator('[contenteditable="true"]').first();
+export const instanceRow = (page: Page, id: string) => page.locator(`[data-instance-id="${id}"]`);
+export const signInHeading = (page: Page) => page.getByRole("heading", { name: "登录 OpenGent" });
+export const busy = (page: Page) => page.getByText(/Working for|Thinking/).first();
+export const disconnected = (page: Page) =>
+  page.getByText(/is (?:offline|reconnecting)|正在重连|连接已断开/i).first();
+
+export async function closeClientPage(page: Page) {
+  if (page.isClosed()) return;
+  const closed = page.waitForEvent("close", { timeout: 30_000 });
+  await page.close({ runBeforeUnload: true });
+  // runBeforeUnload returns before the tab actually closes. No old transport
+  // should remain alive when the test next hibernates or reopens the instance.
+  await closed;
+}
+
+export async function submitSignIn(page: Page, state: RecoveryState) {
+  await expect(signInHeading(page)).toBeVisible({ timeout: 60_000 });
+  try {
+    await page.getByLabel("邮箱").fill(state.member_email);
+    await page.getByLabel("密码").fill(state.member_password);
+  } catch {
+    throw new Error("Could not fill member sign-in form (credentials omitted)");
+  }
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.getByText("我的实例", { exact: true })).toBeVisible({ timeout: 60_000 });
+}
+
+export async function signIn(context: BrowserContext, state: RecoveryState) {
+  const page = await context.newPage();
+  await page.goto("/");
+  await submitSignIn(page, state);
+  return page;
+}
+
+export async function enter(page: Page, id: string) {
+  await instanceRow(page, id).click();
+  await expect(
+    composer(page)
+      .or(page.getByRole("button", { name: "Start without a project" }))
+      .first(),
+  ).toBeVisible({ timeout: 180_000 });
+}
+
+export async function newWorkspace(page: Page) {
+  const name = `recovery-${randomUUID().slice(0, 8)}`;
+  await page
+    .getByRole("button", { name: /Add project|添加项目/ })
+    .first()
+    .click();
+  await page.getByText("新建工作区", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Command palette" });
+  await dialog.getByPlaceholder("Project name").fill(name);
+  const create = dialog.getByRole("button", { name: "Create (Enter)", exact: true });
+  await expect(create).toBeEnabled({ timeout: 30_000 });
+  await create.click();
+  await expect(dialog).toBeHidden({ timeout: 60_000 });
+  // New workspace opens a draft; explicitly open its composer if it is collapsed.
+  if (!(await composer(page).isVisible()))
+    await page.getByRole("button", { name: `New thread in ${name}` }).click();
+  await expect(composer(page)).toBeVisible({ timeout: 30_000 });
+  return name;
+}
+
+export async function pickModel(page: Page, provider: ModelProvider) {
+  const slug = provider.models[0]!;
+  // Match the configured slug, never an upstream default such as GPT-6-Astra.
+  const slugLabel = new RegExp(slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  const configured = page.getByRole("button", { name: slugLabel }).first();
+  if (await configured.isVisible()) return;
+  await page
+    .getByRole("button", { name: /GPT|Claude|model|模型|glm/i })
+    .first()
+    .click();
+  await page.getByText(slugLabel).last().click();
+  await expect(configured).toBeVisible();
+}
+
+export async function send(page: Page, text: string) {
+  await composer(page).fill(text);
+  await composer(page).press("Enter");
+}
+
+export async function waitReply(page: Page, marker: string, timeout = 240_000) {
+  // The expected marker is assembled from two separate words in the prompt, so
+  // finding it cannot accidentally match the user's request or shell command.
+  // Report only booleans on failure, never the whole conversation or page state.
+  await expect
+    .poll(
+      async () => ({
+        replyObserved: (await page.locator("main").innerText()).includes(marker),
+        turnFinished: !(await busy(page).isVisible()),
+      }),
+      { timeout, message: "The real model must finish and return the expected reply" },
+    )
+    .toEqual({ replyObserved: true, turnFinished: true });
+}
+
+export function replyPrompt(marker: string) {
+  const half = Math.floor(marker.length / 2);
+  return `Reply only with the concatenation of these two strings, with no spaces or punctuation: "${marker.slice(0, half)}" and "${marker.slice(half)}".`;
+}
