@@ -26,6 +26,8 @@ type MCPValue struct {
 // MCPPayload 是一个 MCP Server。
 type MCPPayload struct {
 	ID        string     `json:"id"`
+	TenantID  string     `json:"tenant_id,omitempty"`
+	ProjectID string     `json:"project_id,omitempty"`
 	Name      string     `json:"name"`
 	Agents    []string   `json:"agents,omitempty"`
 	Kind      string     `json:"kind"`
@@ -67,8 +69,9 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 	}
 	for _, m := range c.MCP {
 		s := capsync.MCP{
-			ID: m.ID, Name: m.Name, Agents: m.Agents, Kind: m.Kind, Command: m.Command, Args: m.Args,
-			URL: m.URL, Transport: m.Transport,
+			ID: m.ID, TenantID: m.TenantID, ProjectID: m.ProjectID,
+			Name: m.Name, Agents: m.Agents, Kind: m.Kind, Command: m.Command, Args: m.Args,
+			URL: m.URL, Transport: m.Transport, Version: m.Version,
 		}
 		if len(m.Env) > 0 {
 			s.Env = map[string]capsync.Value{}

@@ -10,6 +10,14 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { agentsQuery, allTenantsQuery, runtimesQuery } from "~/features/platform/api";
 import { formatNumber } from "~/lib/format";
 
+type MetricProps = {
+  label: string;
+  value: string;
+  hint: string;
+  loading: boolean;
+  to?: "/platform/tenants" | "/platform/runtimes" | "/platform/agents";
+};
+
 /**
  * 平台概览（需求文档 §10.2.14）：租户数与状态、默认 Runtime、Agent 目录；异常：停用中的租户、没有默认 Runtime、被拉黑的版本。
  * 全平台的项目、实例与资源汇总随平台统计接口提供（跨租户的项目 / 用户列表每次查询都写审计，概览不调用）。
@@ -25,13 +33,14 @@ export function PlatformOverviewPage() {
   const rts = runtimes.data?.items ?? [];
   const def = rts.find((r) => r.is_default);
   const blocked = rts.filter((r) => r.status === "blocked").length;
+  const error = tenants.error ?? runtimes.error ?? agents.error ?? null;
   const alerts: string[] = [];
   if (runtimes.data && !def) alerts.push(t("platform:overview.noDefaultRuntime"));
   for (const x of suspended) alerts.push(t("platform:overview.suspended", { name: x.name }));
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.overview")} description={t("nav:descriptions.overview")} />
-      {tenants.isError ? <ErrorAlert error={tenants.error} /> : null}
+      {error ? <ErrorAlert error={error} /> : null}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
           label={t("platform:overview.tenants")}
@@ -92,19 +101,7 @@ export function PlatformOverviewPage() {
   );
 }
 
-function Metric({
-  label,
-  value,
-  hint,
-  loading,
-  to,
-}: {
-  label: string;
-  value: string;
-  hint: string;
-  loading: boolean;
-  to?: "/platform/tenants" | "/platform/runtimes" | "/platform/agents";
-}) {
+function Metric({ label, value, hint, loading, to }: MetricProps) {
   const body = (
     <Card className="h-full transition-colors hover:bg-muted/40">
       <CardHeader>

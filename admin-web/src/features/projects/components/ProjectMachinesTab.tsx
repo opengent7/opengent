@@ -25,12 +25,19 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Project = components["schemas"]["Project"];
 type Target = components["schemas"]["Target"];
+type ProjectMachinesTabProps = { tenant: string; project: Project };
+type AssignDialogProps = {
+  tenant: string;
+  project: Project;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+};
 
 /**
  * 项目可用的机器（需求文档 §10.2.15、§6.8.7）：租户共享的机器 + 指定给本项目的机器；租户管理员可以在此调整
  * 指定关系。
  */
-export function ProjectMachinesTab({ tenant, project }: { tenant: string; project: Project }) {
+export function ProjectMachinesTab({ tenant, project }: ProjectMachinesTabProps) {
   const { t } = useTranslation(["projects", "machines"]);
   const admin = useCan("machines.view");
   const query = useQuery(targetsQuery(tenant, project.id));
@@ -67,17 +74,7 @@ export function ProjectMachinesTab({ tenant, project }: { tenant: string; projec
   );
 }
 
-function AssignDialog({
-  tenant,
-  project,
-  open,
-  onOpenChange,
-}: {
-  tenant: string;
-  project: Project;
-  open: boolean;
-  onOpenChange: (o: boolean) => void;
-}) {
+function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps) {
   const { t } = useTranslation(["projects", "common"]);
   const all = useQuery({ ...targetsQuery(tenant), enabled: open });
   const assignable = (all.data?.items ?? []).filter((x) => x.visibility === "projects");

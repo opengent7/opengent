@@ -16,9 +16,9 @@ LIMIT sqlc.arg('page_limit');
 SELECT count(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL;
 
 -- name: MarkNotificationRead :execrows
-UPDATE notifications SET read_at = coalesce(read_at, sqlc.arg('now')::timestamptz)
+UPDATE notifications SET read_at = coalesce(read_at, sqlc.arg('now')::timestamptz), updated_at = now()
 WHERE user_id = sqlc.arg('user_id') AND id = sqlc.arg('id');
 
 -- name: MarkAllNotificationsRead :execrows
-UPDATE notifications SET read_at = sqlc.arg('now')::timestamptz
+UPDATE notifications SET read_at = sqlc.arg('now')::timestamptz, updated_at = now()
 WHERE user_id = sqlc.arg('user_id') AND read_at IS NULL;

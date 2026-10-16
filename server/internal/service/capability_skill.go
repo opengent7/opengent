@@ -56,9 +56,13 @@ func (s *CapabilityService) ListSkills(ctx context.Context, projectID string) ([
 		if err != nil {
 			return err
 		}
+		projectModes, err := loadMemberProjectModes(ctx, q, a, projectID)
+		if err != nil {
+			return err
+		}
 		var keep []sqlc.Skill
 		for _, r := range rows {
-			if a.visible(r.Scope, r.ProjectID, r.Status) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID) {
+			if a.capabilityVisible(skillEntry(r), r.ID, projectID, projectModes) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID) {
 				keep = append(keep, r)
 			}
 		}
@@ -143,14 +147,24 @@ func loadSkill(ctx context.Context, q *sqlc.Queries, a capAccess, id string, man
 	} else {
 		r, err = q.GetSkill(ctx, sqlc.GetSkillParams{TenantID: a.tenantID, ID: id})
 	}
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(r.Scope, r.ProjectID, r.Status)) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errs.NotFound("skill")
 	}
 	if err != nil {
 		return r, err
 	}
+	if !a.visible(r.Scope, r.ProjectID, r.Status) {
+		return r, errs.NotFound("skill")
+	}
 	if manage {
 		return r, a.canManage(r.Scope, r.ProjectID)
+	}
+	projectModes, err := loadMemberProjectModes(ctx, q, a, "")
+	if err != nil {
+		return r, err
+	}
+	if !a.capabilityVisible(skillEntry(r), r.ID, "", projectModes) {
+		return r, errs.NotFound("skill")
 	}
 	return r, nil
 }

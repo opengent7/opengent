@@ -173,7 +173,7 @@ func TestEgressRequests(t *testing.T) {
 	}
 
 	// 提交：memberA 是 p2 的项目管理员。理由必填；元数据地址不受理；已被租户白名单覆盖的不需要申请。
-	r := submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "api.partner.test", "ports": []int{443}, "reason": "partner API"})
+	r := submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "*.partner.test", "ports": []int{443}, "reason": "partner API"})
 	expect(t, r, http.StatusCreated, "")
 	reqID := r.str("id")
 	if r.body["status"] != "pending" || r.body["private"] != false {
@@ -222,6 +222,13 @@ func TestEgressRequests(t *testing.T) {
 	if !slices.Contains(notificationTypes(t, c, w.memberA), "egress.request.decided") {
 		t.Fatal("the requester must be notified")
 	}
+	// 批准时可以收窄，但不能把精确域名扩大成通配规则。
+	r = submit(w.memberA, map[string]any{"project_id": w.p2, "domain": "only.partner.test", "ports": []int{443}, "reason": "one API"})
+	expandID := r.str("id")
+	expect(t, c.do(http.MethodPost, "/egress-rule-requests/"+expandID+":approve", map[string]any{
+		"domain": "*.partner.test", "ports": []int{443},
+	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/egress-rule-requests/"+expandID+":reject", map[string]any{"reason": "scope is too broad"}, bearer(w.adminA), h), http.StatusOK, "")
 
 	// 拒绝必须写原因；升级为租户级规则。
 	r = submit(w.memberA, map[string]any{"project_id": w.p2, "cidr": "10.30.0.0/16", "ports": []int{5432}, "reason": "db"})

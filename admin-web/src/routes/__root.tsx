@@ -35,7 +35,9 @@ function NotFound() {
   );
 }
 
-function RootError({ error, reset }: { error: unknown; reset: () => void }) {
+type RootErrorProps = { error: unknown; reset: () => void };
+
+function RootError({ error, reset }: RootErrorProps) {
   const { t } = useTranslation();
   return (
     <Empty className="min-h-svh">

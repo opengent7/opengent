@@ -179,7 +179,11 @@ func bearer(token string) opt {
 }
 
 func cookie(value string) opt {
-	return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "__Host-og_refresh", Value: value}) }
+	return func(r *http.Request) {
+		r.AddCookie(&http.Cookie{
+			Name: "__Host-og_refresh", Value: value, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		})
+	}
 }
 
 func tenantHeader(ref string) opt {
@@ -278,6 +282,35 @@ func auditCount(t *testing.T, action, resourceID, result string) int {
 	return n
 }
 
+type auditRecord struct {
+	actorID      string
+	resourceType string
+	params       string
+}
+
+func latestAudit(t *testing.T, action, resourceID, result string) auditRecord {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	var got auditRecord
+	if err := tx.QueryRowContext(ctx, `
+		SELECT actor_id, resource_type, params_digest::text
+		FROM audit_logs
+		WHERE action = $1 AND resource_id = $2 AND result = $3
+		ORDER BY created_at DESC, id DESC LIMIT 1`, action, resourceID, result,
+	).Scan(&got.actorID, &got.resourceType, &got.params); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
 func initialPassword(t *testing.T) string {
 	t.Helper()
 	info, err := os.Stat(initialPasswordFile)
@@ -287,7 +320,7 @@ func initialPassword(t *testing.T) string {
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Fatalf("initial password file mode = %o, want 600", perm)
 	}
-	raw, err := os.ReadFile(initialPasswordFile)
+	raw, err := os.ReadFile(initialPasswordFile) //nolint:gosec // path is created and owned by this test process
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,13 +395,68 @@ func TestRefreshRotationAndReuseDetection(t *testing.T) {
 	}
 	access := r.str("access_token")
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(access)), http.StatusOK, "")
+	familyID := sessionIDOf(t, access, uid)
+	if n := auditCount(t, "refreshToken", familyID, "success"); n != 1 {
+		t.Fatalf("successful refresh audits = %d, want 1", n)
+	}
+	a := latestAudit(t, "refreshToken", familyID, "success")
+	if a.actorID != uid || a.resourceType != "session" || strings.Contains(a.params, first) ||
+		strings.Contains(a.params, second) || strings.Contains(a.params, auth.HashRefreshToken(first)) {
+		t.Fatalf("refresh audit leaked token or has wrong attribution: %+v", a)
+	}
 
 	// 宽限期为 0：旧令牌再次出现即视为泄露，整次登录被吊销，新令牌与 Access Token 一并失效。
 	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(first)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(second)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(access)), http.StatusUnauthorized, "UNAUTHENTICATED")
-	if n := auditCount(t, "refreshTokenReuse", sessionIDOf(t, access, uid), "failure"); n != 1 {
+	if n := auditCount(t, "refreshTokenReuse", familyID, "failure"); n != 1 {
 		t.Fatalf("expected one reuse audit record, got %d", n)
+	}
+	// 第二次请求看到已整体吊销的会话，只记普通拒绝，不能重复制造 reuse 事件。
+	if n := auditCount(t, "refreshToken", familyID, "failure"); n != 1 {
+		t.Fatalf("rejected refresh audits = %d, want 1", n)
+	}
+}
+
+func TestRejectedRefreshesAreAuditedWithoutTokens(t *testing.T) {
+	c := newClient(t, nil)
+	beforeAnonymous := auditCount(t, "refreshToken", "", "failure")
+	expect(t, c.do(http.MethodPost, "/auth/refresh", nil), http.StatusUnauthorized, "UNAUTHENTICATED")
+	expect(t, c.do(http.MethodPost, "/auth/refresh", map[string]any{"refresh_token": ""}),
+		http.StatusUnauthorized, "UNAUTHENTICATED")
+	if n := auditCount(t, "refreshToken", "", "failure"); n != beforeAnonymous {
+		t.Fatalf("missing/empty-token refresh audits = %d, want %d", n, beforeAnonymous)
+	}
+	expect(t, c.do(http.MethodPost, "/auth/refresh", map[string]any{"refresh_token": "malformed"}),
+		http.StatusUnauthorized, "UNAUTHENTICATED")
+	unknown, _, err := auth.NewRefreshToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, c.do(http.MethodPost, "/auth/refresh", map[string]any{"refresh_token": unknown}),
+		http.StatusUnauthorized, "UNAUTHENTICATED")
+	if n := auditCount(t, "refreshToken", "", "failure"); n != beforeAnonymous+2 {
+		t.Fatalf("anonymous rejected refresh audits = %d, want %d", n, beforeAnonymous+2)
+	}
+	a := latestAudit(t, "refreshToken", "", "failure")
+	if a.actorID != "anonymous" || a.resourceType != "session" || strings.Contains(a.params, unknown) ||
+		strings.Contains(a.params, auth.HashRefreshToken(unknown)) {
+		t.Fatalf("anonymous refresh audit leaked token or has wrong attribution: %+v", a)
+	}
+
+	uid := createUser(t, "expired-refresh@example.com", "expired-refresh-password")
+	login := c.login("expired-refresh@example.com", "expired-refresh-password")
+	expect(t, login, http.StatusOK, "")
+	familyID := sessionIDOf(t, login.str("access_token"), uid)
+	if _, err := db.DB().ExecContext(context.Background(),
+		`UPDATE auth_sessions SET expires_at = now() - interval '1 minute' WHERE family_id = $1`, familyID); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(login.refreshCookie())),
+		http.StatusUnauthorized, "UNAUTHENTICATED")
+	a = latestAudit(t, "refreshToken", familyID, "failure")
+	if a.actorID != uid || a.resourceType != "session" || !strings.Contains(a.params, "expired") {
+		t.Fatalf("expired refresh audit = %+v", a)
 	}
 }
 
@@ -454,11 +542,16 @@ func TestDisabledAccount(t *testing.T) {
 	uid := createUser(t, "disabled@example.com", "disabled-password")
 	login := c.login("disabled@example.com", "disabled-password")
 	expect(t, login, http.StatusOK, "")
+	familyID := sessionIDOf(t, login.str("access_token"), uid)
 	if _, err := db.DB().ExecContext(context.Background(), `UPDATE users SET status = 'disabled' WHERE id = $1`, uid); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(login.str("access_token"))), http.StatusForbidden, "ACCOUNT_DISABLED")
 	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(login.refreshCookie())), http.StatusForbidden, "ACCOUNT_DISABLED")
+	if a := latestAudit(t, "refreshToken", familyID, "failure"); a.actorID != uid || a.resourceType != "session" ||
+		!strings.Contains(a.params, "account_disabled") {
+		t.Fatalf("disabled refresh audit = %+v", a)
+	}
 	expect(t, c.login("disabled@example.com", "disabled-password"), http.StatusForbidden, "ACCOUNT_DISABLED")
 	// 密码错误时不暴露账号已停用。
 	expect(t, c.login("disabled@example.com", "wrong-password"), http.StatusUnauthorized, "INVALID_CREDENTIALS")
@@ -475,6 +568,37 @@ func TestLoginRateLimitPerIP(t *testing.T) {
 		t.Fatal("rate limited response must carry Retry-After")
 	}
 	expect(t, c.login("nobody@example.com", "x", fromIP("198.51.100.2")), http.StatusUnauthorized, "INVALID_CREDENTIALS")
+}
+
+func TestAnonymousRefreshFailuresAreRateLimitedPerIP(t *testing.T) {
+	c := newClient(t, func(cfg *config.Server) { cfg.Auth.LoginRateLimit = 3 })
+	unknown, _, err := auth.NewRefreshToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := auditCount(t, "refreshToken", "", "failure")
+	for _, token := range []string{"malformed", unknown, "malformed"} {
+		expect(t, c.do(http.MethodPost, "/auth/refresh", map[string]any{"refresh_token": token}, fromIP("198.51.100.7")),
+			http.StatusUnauthorized, "UNAUTHENTICATED")
+	}
+	for _, token := range []string{"malformed", unknown} {
+		r := c.do(http.MethodPost, "/auth/refresh", map[string]any{"refresh_token": token}, fromIP("198.51.100.7"))
+		expect(t, r, http.StatusTooManyRequests, "RATE_LIMITED")
+		if r.header.Get("Retry-After") == "" {
+			t.Fatal("rate limited refresh must carry Retry-After")
+		}
+	}
+	if n := auditCount(t, "refreshToken", "", "failure"); n != before+3 {
+		t.Fatalf("anonymous refresh audits = %d, want %d", n, before+3)
+	}
+	// 有效令牌不受同一 IP 的失败额度影响。
+	createUser(t, "refresh-limit@example.com", "refresh-limit-password")
+	login := c.login("refresh-limit@example.com", "refresh-limit-password", fromIP("198.51.100.8"))
+	expect(t, login, http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(login.refreshCookie()), fromIP("198.51.100.7")),
+		http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/auth/refresh", map[string]any{"refresh_token": "malformed"}, fromIP("198.51.100.9")),
+		http.StatusUnauthorized, "UNAUTHENTICATED")
 }
 
 func TestSessionManagement(t *testing.T) {

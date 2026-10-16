@@ -48,7 +48,17 @@
   "userMenu": {
     "open": "User menu",
     "appearance": "Appearance",
+    "timeZone": "Time zone",
     "changePassword": "Change password"
+  },
+  "timeZone": {
+    "title": "Personal time zone",
+    "description": "Dates, activity times and daily usage are shown in this time zone.",
+    "field": "Time zone",
+    "followTenant": "Follow tenant default ({timeZone})",
+    "followBrowser": "Follow browser ({timeZone})",
+    "help": "Your personal setting takes priority over the tenant default on every device.",
+    "saved": "Time zone updated"
   },
   "sidebar": {
     "toggle": "Toggle sidebar",

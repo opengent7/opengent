@@ -41,6 +41,13 @@ type Sender interface {
 // operationTimeout 是单个实例操作的上限（含拉取镜像）。
 const operationTimeout = 15 * time.Minute
 
+// reconcileTimeout 防止 Docker 枚举挂起时长期阻塞实例控制操作。
+const reconcileTimeout = 30 * time.Second
+
+// ErrHostFirewallUnhealthy 表示路由实例启动前无法验证或恢复宿主机防火墙。
+// 控制面收到对应错误码时保持操作可重试，不能把实例永久标记为失败。
+var ErrHostFirewallUnhealthy = errors.New("host firewall is unhealthy")
+
 // Agent 处理控制消息。同一实例的操作串行执行，不同实例并行。
 type Agent struct {
 	prov    Provider
@@ -51,15 +58,72 @@ type Agent struct {
 	sender Sender
 	locks  map[string]*sync.Mutex
 	wg     sync.WaitGroup
+	// reconcileMu 保证旧快照不会排在更新的操作结果/状态之后：tunnel 在持写锁时取得并发送快照，
+	// 操作只在读取并发送结果/状态时持读锁。Provider 调用本身不持锁——RWMutex 在写者等待时
+	// 会阻塞新的读者，若操作全程持读锁，一个耗时的镜像拉取会让对账和节点上所有其他实例操作一起排队。
+	// 操作进行中取得的快照总是先于该操作的结果送达，而控制面在操作结束前不会据快照恢复实例。
+	reconcileMu sync.RWMutex
 
 	// egress 为空时不写出站策略（开放模式）。egressPolicy 是最近收到的策略，实例创建后据此重新生成文件。
-	egress       *EgressWriter
-	egressMu     sync.Mutex
-	egressPolicy *tunnelv1.EgressPolicy
+	egress         *EgressWriter
+	egressMu       sync.Mutex
+	egressPolicy   *tunnelv1.EgressPolicy
+	ensureGate     *EnsureGate
+	firewallHealth func() FirewallHealth
 }
+
+// EnsureGate 把防火墙检查、容器启动与故障隔离串行化。镜像拉取和容器创建不持有安全门，
+// 防止故障隔离被慢操作阻塞；Provider 必须只在 Run 回调内调用 ContainerStart。
+type EnsureGate struct {
+	mu    sync.Mutex
+	check func(context.Context) error
+}
+
+// NewEnsureGate 创建实例启动安全门。
+func NewEnsureGate(check func(context.Context) error) *EnsureGate { return &EnsureGate{check: check} }
 
 // SetEgress 启用出站策略文件的写入（出站代理模式）。
 func (a *Agent) SetEgress(w *EgressWriter) { a.egress = w }
+
+// SetEnsureGuard 设置实例创建或启动前的安全检查。路由网络模式用它验证并恢复宿主机防火墙；
+// 检查失败时不会调用 Provider.Ensure。
+func (a *Agent) SetEnsureGuard(guard func(context.Context) error) {
+	a.ensureGate = NewEnsureGate(guard)
+}
+
+// SetEnsureGate 设置可与故障隔离共享的实例启动安全门。
+func (a *Agent) SetEnsureGate(gate *EnsureGate) { a.ensureGate = gate }
+
+// Exclusive 与实例启动互斥地执行故障隔离操作。
+func (g *EnsureGate) Exclusive(run func() error) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return run()
+}
+
+// Check 在耗时调和开始前快速拒绝已知不健康的防火墙；Provider 在实际启动前仍须调用 Run 二次检查。
+func (g *EnsureGate) Check(ctx context.Context) error {
+	if g.check == nil {
+		return nil
+	}
+	if err := g.check(ctx); err != nil {
+		return fmt.Errorf("%w: verify before starting instance: %v", ErrHostFirewallUnhealthy, err)
+	}
+	return nil
+}
+
+// Run 在与故障隔离互斥的区间内重新检查防火墙并启动容器。
+func (g *EnsureGate) Run(ctx context.Context, run func() error) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err := g.Check(ctx); err != nil {
+		return err
+	}
+	return run()
+}
+
+// SetFirewallHealth 把运行时防火墙健康状态加入心跳。未启用宿主防火墙时不设置。
+func (a *Agent) SetFirewallHealth(snapshot func() FirewallHealth) { a.firewallHealth = snapshot }
 
 // applyEgress 用最近收到的出站策略重新生成策略文件。
 func (a *Agent) applyEgress(ctx context.Context, p *tunnelv1.EgressPolicy) {
@@ -97,6 +161,9 @@ func (a *Agent) SetSender(s Sender) {
 // Wait 等待进行中的操作结束（退出前调用）。
 func (a *Agent) Wait() { a.wg.Wait() }
 
+// ReconcileGuard 返回全量对账发送与实例操作共用的顺序锁。
+func (a *Agent) ReconcileGuard() sync.Locker { return &a.reconcileMu }
+
 func (a *Agent) lock(instanceID string) *sync.Mutex {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -125,7 +192,14 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(),
 			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(),
 		}
-		run = func(ctx context.Context) error { return a.prov.Ensure(ctx, spec) }
+		run = func(ctx context.Context) error {
+			if a.ensureGate != nil {
+				if err := a.ensureGate.Check(ctx); err != nil {
+					return err
+				}
+			}
+			return a.prov.Ensure(ctx, spec)
+		}
 	case *tunnelv1.ControlMessage_Stop:
 		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
@@ -160,11 +234,23 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			res.ErrorCode, res.Message = errorCode(err), err.Error()
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
 		}
-		a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}})
-		if st, err := a.prov.Status(ctx, instanceID); err == nil {
-			a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusMsg(st)}})
-		}
+		a.reportOperation(ctx, instanceID, res)
 	}()
+}
+
+// statusTimeout 限制操作结束后读取实例状态的时间；此时持有 reconcileMu 读锁，不能让它拖住对账。
+const statusTimeout = 10 * time.Second
+
+// reportOperation 在 reconcileMu 读锁内读取最新状态并按顺序发送结果与状态。
+func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tunnelv1.OperationResult) {
+	a.reconcileMu.RLock()
+	defer a.reconcileMu.RUnlock()
+	a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}})
+	statusCtx, cancel := context.WithTimeout(ctx, statusTimeout)
+	defer cancel()
+	if st, err := a.prov.Status(statusCtx, instanceID); err == nil {
+		a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: statusMsg(st)}})
+	}
 }
 
 // send 尽力发送；未连接时丢弃，重连后的全量对账会补齐实例状态。
@@ -184,7 +270,9 @@ func (a *Agent) send(msg *tunnelv1.AgentMessage) {
 
 // Reconcile 返回本节点全部实例的实际状态（以容器标签为准，需求文档 §8.4.3）。
 func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
-	list, err := a.prov.List(ctx)
+	listCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
+	list, err := a.prov.List(listCtx)
 	if err != nil {
 		a.logger.WarnContext(ctx, "reconcile", "error", err)
 		return nil
@@ -198,16 +286,40 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 
 // Heartbeat 返回心跳内容：运行中实例的已分配资源与数量。
 func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
+	hb := &tunnelv1.Heartbeat{}
+	if a.firewallHealth != nil {
+		health := a.firewallHealth()
+		hb.HostFirewall = &tunnelv1.HostFirewallStatus{
+			Healthy: health.Healthy, IncidentId: health.IncidentID, TransitionSequence: health.TransitionSequence,
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cpu, mem, running, err := a.prov.RunningUsage(ctx)
 	if err != nil {
 		a.logger.Warn("collect usage", "error", err)
-		return &tunnelv1.Heartbeat{}
+		return hb
 	}
-	return &tunnelv1.Heartbeat{
-		Used: &tunnelv1.Resources{CpuMillis: cpu, MemoryBytes: mem}, RunningInstances: int32(min(running, 1<<30)), //nolint:gosec // 已限制范围
+	hb.Used = &tunnelv1.Resources{CpuMillis: cpu, MemoryBytes: mem}
+	hb.RunningInstances = int32(min(running, 1<<30)) //nolint:gosec // 已限制范围
+	return hb
+}
+
+// ReportFirewallHealth 立即发送指定的防火墙状态。调用方负责在失败时保留并重试该状态。
+func (a *Agent) ReportFirewallHealth(ctx context.Context, health FirewallHealth) error {
+	hb := a.Heartbeat()
+	hb.HostFirewall = &tunnelv1.HostFirewallStatus{
+		Healthy: health.Healthy, IncidentId: health.IncidentID, TransitionSequence: health.TransitionSequence,
 	}
+	a.mu.Lock()
+	s := a.sender
+	a.mu.Unlock()
+	if s == nil {
+		return errors.New("node sender is not configured")
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return s.Send(sendCtx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: hb}})
 }
 
 // NodeInfo 返回 Hello 中上报的节点信息与能力（需求文档 §8.7）。
@@ -261,6 +373,8 @@ func statusMsg(s docker.Status) *tunnelv1.InstanceStatus {
 
 func errorCode(err error) string {
 	switch {
+	case errors.Is(err, ErrHostFirewallUnhealthy):
+		return "HOST_FIREWALL_UNHEALTHY"
 	case errors.Is(err, docker.ErrNotFound):
 		return "INSTANCE_NOT_FOUND"
 	case errors.Is(err, context.DeadlineExceeded):

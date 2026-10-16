@@ -47,6 +47,21 @@ export async function signIn(
   return { mustChangePassword: t.must_change_password };
 }
 
+/** 使用邮件中的一次性令牌确认首次 OIDC 身份绑定；只由用户点击验证页按钮触发。 */
+export async function verifyOIDCEmail(
+  token: string,
+): Promise<{ mustChangePassword: boolean; returnTo: string }> {
+  const t = await api.auth.verifyOIDCEmail({ body: { token } });
+  accept(t);
+  return { mustChangePassword: t.must_change_password, returnTo: t.return_to };
+}
+
+/** 读取首次 OIDC 绑定的可信租户信息；此操作不会消费邮箱验证令牌。 */
+export async function getOIDCVerificationInfo(token: string): Promise<{ tenantName: string }> {
+  const info = await api.auth.getOIDCVerificationInfo({ body: { token } });
+  return { tenantName: info.tenant_name };
+}
+
 /** 登出：吊销登录会话并清除内存中的令牌（失败也清除本地状态）。 */
 export async function signOut(): Promise<void> {
   try {

@@ -26,7 +26,7 @@ import { machineKeys, nodesQuery } from "~/features/machines/api";
 import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
 import { parseLabels } from "~/features/machines/labels";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDateTime } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { cn } from "~/lib/utils";
 
 type Target = components["schemas"]["Target"];
@@ -57,6 +57,7 @@ export function ConnectTargetWizard({
   onOpenChange,
   existing,
 }: ConnectTargetWizardProps) {
+  const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["machines", "common"]);
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>(existing ? "install" : "type");
@@ -334,7 +335,9 @@ export function ConnectTargetWizard({
   );
 }
 
-function Progress({ done, active, label }: { done: boolean; active: boolean; label: string }) {
+type ProgressProps = { done: boolean; active: boolean; label: string };
+
+function Progress({ done, active, label }: ProgressProps) {
   return (
     <li className={cn("flex items-center gap-2", !active && !done && "text-muted-foreground")}>
       {done ? (

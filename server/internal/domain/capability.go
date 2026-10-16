@@ -99,6 +99,16 @@ func EffectiveMode(e CapabilityEntry, projectID string, m CapabilityModes) strin
 	return DefaultMode(e.Type)
 }
 
+// MemberVisibleInProject 判定成员是否能在项目中看到条目元数据。项目管理员需要在管理视图中看到已停用的
+// 租户公用条目，以便恢复下发；普通成员只能看到在该项目中实际可用的条目。条目状态与发布状态由调用方按
+// 对应列表的既有规则另行判断。
+func MemberVisibleInProject(e CapabilityEntry, projectID string, m CapabilityModes, projectManager bool) bool {
+	if e.Scope == "project" && e.ProjectID != projectID {
+		return false
+	}
+	return projectManager || EffectiveMode(e, projectID, m) != ModeDisabled
+}
+
 // InstanceVisible 判定条目能否出现在项目中的实例上：状态为启用、有可下发的版本、且项目中的下发方式不是停用。
 func InstanceVisible(e CapabilityEntry, projectID string, m CapabilityModes) bool {
 	return e.Status == CapabilityActive && e.Published && EffectiveMode(e, projectID, m) != ModeDisabled

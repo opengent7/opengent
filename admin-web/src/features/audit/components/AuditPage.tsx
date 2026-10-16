@@ -1,11 +1,10 @@
 import type { components } from "@opengent/sdk";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ScrollTextIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
@@ -19,25 +18,16 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { RANGES, type AuditRange, sinceOf } from "~/features/audit/range";
+import { type AuditSearch, auditQuery } from "~/features/audit/api";
+import { RANGES, type AuditRange } from "~/features/audit/range";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { allTenantsQuery, platformKeys } from "~/features/platform/api";
+import { allTenantsQuery } from "~/features/platform/api";
 import { allTenantMembersQuery } from "~/features/projects/api";
-import { tenantKeys } from "~/features/tenants/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { formatDateTime } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Entry = components["schemas"]["AuditLog"];
-export type AuditSearch = {
-  range: AuditRange;
-  /** 平台审计：按租户筛选。 */
-  tenant?: string;
-  actor?: string;
-  action?: string;
-  resource_type?: string;
-  result?: "success" | "failure";
-  cursor?: string;
-};
+export type { AuditSearch } from "~/features/audit/api";
 const ALL = "__all__";
 
 type AuditPageProps = {
@@ -52,35 +42,13 @@ type AuditPageProps = {
  * 跨租户审计可以按租户筛选，操作者按 ID 输入（每次查询本身也写审计，不为了显示名称去拉全部用户）。
  */
 export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
+  const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["audit", "nav", "common", "platform"]);
   const platform = tenant === undefined;
   const set = (patch: Partial<AuditSearch>) => onSearch({ ...search, cursor: undefined, ...patch });
   const members = useQuery({ ...allTenantMembersQuery(tenant ?? ""), enabled: !platform });
   const tenants = useQuery({ ...allTenantsQuery(), enabled: platform });
-  // since 按分钟取整放进 query key，避免每次渲染都产生新的 key。
-  const sinceKey = sinceOf(search.range)?.slice(0, 16);
-  const query = useQuery({
-    queryKey: [
-      ...(platform ? platformKeys.all : tenantKeys.all(tenant)),
-      "audit",
-      { ...search, since: sinceKey },
-    ],
-    queryFn: () => {
-      const filter = {
-        page_size: 50,
-        page_token: search.cursor,
-        since: sinceOf(search.range),
-        actor_id: search.actor,
-        action: search.action || undefined,
-        resource_type: search.resource_type || undefined,
-        result: search.result,
-      };
-      return platform
-        ? api.auditLogs.listPlatform({ query: { ...filter, tenant_id: search.tenant } })
-        : api.auditLogs.list({ query: filter });
-    },
-    placeholderData: keepPreviousData,
-  });
+  const query = useQuery(auditQuery(tenant, search));
   const pagination = useCursorPage(
     search.cursor,
     (cursor) => set({ cursor }),

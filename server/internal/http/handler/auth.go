@@ -82,7 +82,7 @@ func (a *API) tokenResponse(t *service.Tokens, useCookie bool) (gen.TokenRespons
 	now := a.Clock.Now()
 	body := gen.TokenResponse{
 		AccessToken:        t.AccessToken,
-		TokenType:          gen.Bearer,
+		TokenType:          gen.TokenResponseTokenTypeBearer,
 		ExpiresIn:          int(t.AccessExpiresAt.Sub(now).Seconds()),
 		MustChangePassword: t.MustChangePassword,
 	}

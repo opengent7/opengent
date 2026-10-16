@@ -81,9 +81,13 @@ func (s *CapabilityService) ListAgentPlugins(ctx context.Context, projectID stri
 		if err != nil {
 			return err
 		}
+		projectModes, err := loadMemberProjectModes(ctx, q, a, projectID)
+		if err != nil {
+			return err
+		}
 		var keep []sqlc.AgentPlugin
 		for _, r := range rows {
-			if pluginVisible(a, r) {
+			if pluginVisible(a, r) && a.capabilityVisible(pluginEntry(r), r.ID, projectID, projectModes) {
 				keep = append(keep, r)
 			}
 		}
@@ -160,14 +164,24 @@ func loadPlugin(ctx context.Context, q *sqlc.Queries, a capAccess, id string, ma
 	} else {
 		r, err = q.GetAgentPlugin(ctx, sqlc.GetAgentPluginParams{TenantID: a.tenantID, ID: id})
 	}
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !pluginVisible(a, r)) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errs.NotFound("agent plugin")
 	}
 	if err != nil {
 		return r, err
 	}
+	if !pluginVisible(a, r) {
+		return r, errs.NotFound("agent plugin")
+	}
 	if manage {
 		return r, authz.CanTenant(a.p, authz.CapabilityManage)
+	}
+	projectModes, err := loadMemberProjectModes(ctx, q, a, "")
+	if err != nil {
+		return r, err
+	}
+	if !a.capabilityVisible(pluginEntry(r), r.ID, "", projectModes) {
+		return r, errs.NotFound("agent plugin")
 	}
 	return r, nil
 }
@@ -422,6 +436,11 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 // ApproveAgentPluginVersion 确认审查摘要并发布版本（租户管理员）：摘要中需要的环境变量必须都选择了密钥；
 // 被拉黑的插件不能发布。
 func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, pluginID, versionID string, allowDomains []string) (PluginView, error) {
+	if len(allowDomains) > 0 {
+		if err := s.egressReady(); err != nil {
+			return PluginView{}, err
+		}
+	}
 	var out PluginView
 	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadPlugin(ctx, q, a, pluginID, true)
@@ -442,7 +461,8 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 		if err != nil {
 			return err
 		}
-		if _, err := selectTargets(manifestTargets(v.Manifest), allowDomains); err != nil {
+		targets, err := selectTargets(manifestTargets(v.Manifest), allowDomains)
+		if err != nil {
 			return err // 在发布前校验要一并放行的域名
 		}
 		var refs []PluginSecretRef
@@ -467,6 +487,14 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 			return err
 		}
 		out = views[0]
+		if len(allowDomains) > 0 {
+			if err := s.egress.AllowCapabilityEgressTx(ctx, q, a.tx, a.tenantID, a.p.UserID, AllowEgressInput{
+				Targets: targets, Description: "Agent plugin " + cur.Name,
+				Action: "allowAgentPluginEgress", ResourceType: "agent_plugin", ResourceID: cur.ID,
+			}); err != nil {
+				return err
+			}
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "approveAgentPluginVersion", ResourceType: "agent_plugin", ResourceID: pluginID,
 			Params: map[string]any{
@@ -477,12 +505,6 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 	})
 	if err != nil {
 		return PluginView{}, fmt.Errorf("approve agent plugin version: %w", err)
-	}
-	if len(allowDomains) > 0 {
-		// 管理员在发布时一并确认的域名加入租户级白名单（S3）。
-		if _, err := s.AllowPluginEgress(ctx, pluginID, versionID, allowDomains); err != nil {
-			return PluginView{}, err
-		}
 	}
 	return out, nil
 }

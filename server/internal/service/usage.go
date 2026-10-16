@@ -26,7 +26,7 @@ const (
 )
 
 // UsageService 把原始用量事件按小时汇总到 usage_records（M1b G7）。运行区间与唤醒由数据库触发器记录，
-// 卷用量由 Node Agent 上报；报表接口为 P1。
+// 卷用量由 Node Agent 上报；每日汇总供管理端查询。
 type UsageService struct {
 	store  Store
 	logger *slog.Logger
@@ -135,6 +135,8 @@ type DailyUsage struct {
 	MemoryGiBSeconds       float64
 	StorageGiBHours        float64
 	WakeCount              float64
+	WakeDurationMS         float64
+	WakeDurationCount      int64
 }
 
 // MaxUsageDays 是每日用量一次最多返回的天数。
@@ -200,6 +202,16 @@ func (s *UsageService) Daily(ctx context.Context, days int, tz, projectID string
 				out[i].StorageGiBHours = r.Total
 			case "wake_count":
 				out[i].WakeCount = r.Total
+			}
+		}
+		durations, err := q.DailyWakeDuration(ctx, sqlc.DailyWakeDurationParams{Tz: loc.String(), TenantID: sc.TenantID, Since: ts(first.UTC()), ProjectID: optText(projectID)})
+		if err != nil {
+			return err
+		}
+		for _, d := range durations {
+			if i, ok := index[d.Day.Time.Format(time.DateOnly)]; ok {
+				out[i].WakeDurationMS = d.DurationMs
+				out[i].WakeDurationCount = d.SampleCount
 			}
 		}
 		return nil

@@ -19,26 +19,24 @@ import { Textarea } from "~/components/ui/textarea";
 import { configKeys } from "~/features/config/api";
 import { classifyTarget, parsePorts } from "~/features/config/egress";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+
+type EgressRequestDialogProps = { tenant: string; projectId: string; onClose: () => void };
 
 /** 项目管理员申请租户白名单之外的放行（需求文档 §8.6.7）：理由必填，可以是临时规则。审批前不生效。 */
-export function EgressRequestDialog({
-  tenant,
-  projectId,
-  onClose,
-}: {
-  tenant: string;
-  projectId: string;
-  onClose: () => void;
-}) {
+export function EgressRequestDialog({ tenant, projectId, onClose }: EgressRequestDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const [target, setTarget] = useState("");
   const [portsText, setPortsText] = useState("");
   const [expires, setExpires] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<unknown>(null);
+  const { timeZone, localDateTimeToRFC3339 } = useTimeZoneFormats();
   const kind = classifyTarget(target);
   const ports = parsePorts(portsText);
-  const valid = kind !== null && ports !== null && reason.trim() !== "";
+  const expiresAt = localDateTimeToRFC3339(expires);
+  const invalidExpires = expires !== "" && expiresAt === undefined;
+  const valid = kind !== null && ports !== null && reason.trim() !== "" && !invalidExpires;
   const submit = useApiMutation({
     mutationFn: () =>
       api.egress.createRuleRequest({
@@ -47,7 +45,7 @@ export function EgressRequestDialog({
           domain: kind === "domain" ? target.trim() : undefined,
           cidr: kind === "cidr" ? target.trim() : undefined,
           ports: ports && ports.length > 0 ? ports : undefined,
-          expires_at: expires ? new Date(expires).toISOString() : undefined,
+          expires_at: expiresAt,
           reason: reason.trim(),
         },
       }),
@@ -87,7 +85,7 @@ export function EgressRequestDialog({
                 onChange={(e) => setPortsText(e.target.value)}
               />
             </Field>
-            <Field>
+            <Field data-invalid={invalidExpires}>
               <FieldLabel htmlFor="request-expires">{t("config:egress.fields.expires")}</FieldLabel>
               <Input
                 id="request-expires"
@@ -95,6 +93,12 @@ export function EgressRequestDialog({
                 value={expires}
                 onChange={(e) => setExpires(e.target.value)}
               />
+              <FieldDescription>
+                {t("config:egress.expiresTimeZoneHelp", { timeZone })}
+              </FieldDescription>
+              {invalidExpires ? (
+                <FieldError>{t("config:egress.invalidDateTime")}</FieldError>
+              ) : null}
             </Field>
           </div>
           <Field>

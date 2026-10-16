@@ -1,6 +1,11 @@
 package http
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/opengent7/opengent/server/internal/http/gen"
+)
 
 func TestBodyLimits(t *testing.T) {
 	limits, err := bodyLimits()
@@ -17,5 +22,35 @@ func TestBodyLimits(t *testing.T) {
 	}
 	if got := ginPath("/a/{x}/b/{y_z}/_actions/c"); got != "/a/:x/b/:y_z/_actions/c" {
 		t.Fatalf("gin path: %s", got)
+	}
+}
+
+func TestAuthenticatedWritesDeclareIdempotency(t *testing.T) {
+	spec, err := gen.GetSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, item := range spec.Paths.Map() {
+		for method, op := range item.Operations() {
+			if method == "GET" || method == "HEAD" || (op.Security != nil && len(*op.Security) == 0) {
+				continue
+			}
+			found := false
+			for _, p := range append(item.Parameters, op.Parameters...) {
+				if p.Value.Name == "Idempotency-Key" && p.Value.In == "header" {
+					found = true
+				}
+			}
+			name := strings.ToUpper(op.OperationID[:1]) + op.OperationID[1:]
+			if credentialResponseOperations[name] {
+				if found {
+					t.Errorf("%s %s returns a credential and must not declare Idempotency-Key", method, path)
+				}
+				continue
+			}
+			if !found {
+				t.Errorf("%s %s missing Idempotency-Key", method, path)
+			}
+		}
 	}
 }

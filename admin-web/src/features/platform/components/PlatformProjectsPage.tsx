@@ -15,14 +15,17 @@ import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { allTenantsQuery, platformKeys } from "~/features/platform/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
-import { formatDate, formatNumber } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatNumber } from "~/lib/format";
 
 type Project = components["schemas"]["PlatformProject"];
 export type PlatformProjectsSearch = { q?: string; tenant?: string; cursor?: string };
+type PlatformProjectsPageProps = { search: PlatformProjectsSearch };
 const ALL = "__all__";
 
 /** 全部项目（需求文档 §10.2.14）：跨租户搜索，可以跳转到对应租户视图中处理。每次查询都写审计。 */
-export function PlatformProjectsPage({ search }: { search: PlatformProjectsSearch }) {
+export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
+  const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav"]);
   const navigate = useNavigate({ from: "/platform/projects" });
   const tenants = useQuery(allTenantsQuery());

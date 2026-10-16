@@ -35,8 +35,8 @@ var expectedMatrix = map[InstanceAction]string{
 	ActionForceDelete: "b  b  b  A  b  A  b  b  b  A  b  A  x  A  A  b  b  A  b",
 	ActionUndelete:    "b  b  b  x  b  x  b  b  b  x  b  x  x  x  x  b  b  .  b",
 	ActionRestore:     "b  b  b  x  b  x  b  b  b  x  b  .  x  x  x  b  b  x  b",
-	ActionPin:         ".  .  .  .  .  .  .  .  .  .  .  .  x  .  .  .  .  x  .",
-	ActionUnpin:       ".  .  .  .  .  .  .  .  .  .  .  .  x  .  .  .  .  x  .",
+	ActionPin:         ".  .  .  .  .  .  .  .  .  .  .  .  x  .  .  .  .  .  .",
+	ActionUnpin:       ".  .  .  .  .  .  .  .  .  .  .  .  x  .  .  .  .  .  .",
 }
 
 func TestCheckActionMatrix(t *testing.T) {
@@ -158,6 +158,26 @@ func TestValidateInstanceClass(t *testing.T) {
 	}
 	if StrongerSandbox("standard", "gvisor") != "gvisor" || StrongerSandbox("kata", "gvisor") != "kata" || StrongerSandbox("", "") != "standard" {
 		t.Fatal("StrongerSandbox")
+	}
+}
+
+func TestTargetTypeAllowed(t *testing.T) {
+	tests := []struct {
+		name    string
+		allowed []string
+		target  string
+		want    bool
+	}{
+		{name: "allowed", allowed: []string{"docker", "ssh"}, target: "docker", want: true},
+		{name: "different type", allowed: []string{"ssh"}, target: "docker"},
+		{name: "empty list", target: "docker"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := TargetTypeAllowed(tt.allowed, tt.target); got != tt.want {
+				t.Fatalf("TargetTypeAllowed(%v, %q) = %v, want %v", tt.allowed, tt.target, got, tt.want)
+			}
+		})
 	}
 }
 

@@ -1,7 +1,7 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-14（M1b 收尾，含审计身份修复）
+> 最后核对：2026-10-14（基线提交 fd20c2f；M1b 收尾，含审计身份修复）
 > 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。

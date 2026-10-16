@@ -48,6 +48,7 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 		Sections: map[string]map[string]any{"mcp_servers": {}, "model_providers": {}},
 		Top:      map[string]any{},
 		Owned:    map[string][]string{"model_providers": {ProviderName}},
+		Origins:  map[string]map[string]capsync.Origin{"mcp_servers": {}},
 	}
 	if cp := p.CodexProvider; cp != nil {
 		if cp.Model != "" {
@@ -61,6 +62,7 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 	for _, s := range capsync.For(p.MCP, Agent) {
 		if v, ok := mcpServer(e, s); ok {
 			m.Sections["mcp_servers"][s.Name] = v
+			m.Origins["mcp_servers"][s.Name] = s.Origin()
 		}
 	}
 	if err := capsync.MergeConfig(e, ConfigPath, "toml", "codex-config.json", m); err != nil {

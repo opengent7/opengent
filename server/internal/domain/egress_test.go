@@ -18,6 +18,13 @@ func TestEgressRuleNormalize(t *testing.T) {
 		{"cidr masked", EgressRule{CIDR: "10.1.2.3/16", Action: "allow", Ports: []int32{5432}}, EgressRule{CIDR: "10.1.0.0/16", Action: "allow", Ports: []int32{5432}}, nil},
 		{"single ip", EgressRule{CIDR: "203.0.113.9", Action: "deny"}, EgressRule{CIDR: "203.0.113.9/32", Action: "deny"}, nil},
 		{"metadata allow", EgressRule{CIDR: "169.254.169.254/32", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
+		{"Oracle metadata allow", EgressRule{CIDR: "192.0.0.192", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
+		{"mapped Oracle metadata allow", EgressRule{CIDR: "::ffff:192.0.0.192/128", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
+		{"Tencent metadata normalized", EgressRule{Domain: " Metadata.TencentYun.Com. ", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
+		{"Tencent wildcard normalized", EgressRule{Domain: " *.TencentYun.Com. ", Action: "allow"}, EgressRule{Domain: "*.tencentyun.com", Action: "allow"}, nil},
+		{"TLD wildcard", EgressRule{Domain: "*.COM", Action: "allow"}, EgressRule{Domain: "*.com", Action: "allow"}, nil},
+		{"metadata subdomain wildcard", EgressRule{Domain: "*.Metadata.TencentYun.Com.", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
+		{"GCP short metadata normalized", EgressRule{Domain: " METADATA. ", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
 		{"everything allow", EgressRule{CIDR: "0.0.0.0/0", Action: "allow"}, EgressRule{}, ErrEgressMetadata},
 		{"metadata deny ok", EgressRule{CIDR: "169.254.169.254/32", Action: "deny"}, EgressRule{CIDR: "169.254.169.254/32", Action: "deny"}, nil},
 		{"both", EgressRule{Domain: "a.com", CIDR: "10.0.0.0/8", Action: "allow"}, EgressRule{}, ErrEgressRuleInvalid},
@@ -42,11 +49,14 @@ func TestEgressRuleNormalize(t *testing.T) {
 func TestEgressRuleCoveredBy(t *testing.T) {
 	now := time.Date(2026, 10, 12, 8, 0, 0, 0, time.UTC)
 	past := now.Add(-time.Hour)
+	soon := now.Add(time.Hour)
+	later := now.Add(2 * time.Hour)
 	tenant := []EgressRule{
 		{Domain: "*.example.com", Action: "allow"},
 		{Domain: "git.corp.test", Action: "allow", Ports: []int32{22, 443}},
 		{CIDR: "10.20.0.0/16", Action: "allow", Ports: []int32{5432}},
 		{Domain: "old.test", Action: "allow", ExpiresAt: &past},
+		{Domain: "temporary.test", Action: "allow", ExpiresAt: &soon},
 		{Domain: "evil.example.com", Action: "deny"},
 	}
 	for _, tc := range []struct {
@@ -62,6 +72,9 @@ func TestEgressRuleCoveredBy(t *testing.T) {
 		{"cidr inside", EgressRule{CIDR: "10.20.3.0/24", Action: "allow", Ports: []int32{5432}}, true},
 		{"cidr wider", EgressRule{CIDR: "10.0.0.0/8", Action: "allow", Ports: []int32{5432}}, false},
 		{"expired tenant rule", EgressRule{Domain: "old.test", Action: "allow"}, false},
+		{"shorter expiry", EgressRule{Domain: "temporary.test", Action: "allow", ExpiresAt: &soon}, true},
+		{"later expiry", EgressRule{Domain: "temporary.test", Action: "allow", ExpiresAt: &later}, false},
+		{"permanent over temporary", EgressRule{Domain: "temporary.test", Action: "allow"}, false},
 		{"deny never needs approval", EgressRule{Domain: "anything.test", Action: "deny"}, true},
 		{"uncovered", EgressRule{Domain: "pypi.org", Action: "allow"}, false},
 	} {

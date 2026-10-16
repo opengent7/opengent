@@ -167,7 +167,10 @@ func (d *delivery) mcpServers(ctx context.Context, enabled map[string]bool, out 
 		if err := json.Unmarshal(r.Config, &cfg); err != nil {
 			return fmt.Errorf("decode mcp %s: %w", r.ID, err)
 		}
-		m := runtimeagent.MCPPayload{ID: r.ID, Name: r.Name, Agents: r.ApplicableAgents, Kind: r.Kind, Version: r.ConfigVersion}
+		m := runtimeagent.MCPPayload{
+			ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID,
+			Name: r.Name, Agents: r.ApplicableAgents, Kind: r.Kind, Version: r.ConfigVersion,
+		}
 		if st := cfg.Stdio; st != nil {
 			m.Command, m.Args = st.Command, st.Args
 			if m.Env, err = d.values(ctx, st.Env); err != nil {

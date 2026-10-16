@@ -107,6 +107,9 @@ func (r EgressRule) CoveredBy(allows []EgressRule, now time.Time) bool {
 		if a.Action != egress.ActionAllow || !ruleActive(a, now) {
 			continue
 		}
+		if a.ExpiresAt != nil && (r.ExpiresAt == nil || r.ExpiresAt.After(*a.ExpiresAt)) {
+			continue
+		}
 		have := effectivePorts(a.Ports)
 		if !subset(want, have) {
 			continue

@@ -40,7 +40,7 @@ func (a *API) InviteTenantMember(ctx context.Context, req gen.InviteTenantMember
 	}
 	inv := invitationDTO(*res.Invitation)
 	return gen.InviteTenantMember201JSONResponse{
-		Status: gen.Invited, Invitation: &inv, InvitationToken: &res.Token, EmailSent: res.EmailSent,
+		Status: gen.Invited, Invitation: &inv, EmailSent: res.EmailSent,
 	}, nil
 }
 
@@ -127,7 +127,7 @@ func (a *API) AcceptInvitation(ctx context.Context, req gen.AcceptInvitationRequ
 func tenantMemberDTO(m service.TenantMember) gen.TenantMember {
 	return gen.TenantMember{
 		UserId: m.UserID, Email: m.Email, Name: m.Name, Role: gen.TenantMemberRole(m.Role),
-		Status: gen.TenantMemberStatus(m.Status), JoinedAt: m.JoinedAt,
+		Status: gen.TenantMemberStatus(m.Status), JoinedAt: m.JoinedAt, LastLoginAt: m.LastLoginAt,
 	}
 }
 

@@ -134,6 +134,9 @@ func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if err := service.PruneRequestState(ctx, db, clock.Real{}.Now()); err != nil {
+				logger.WarnContext(ctx, "prune request state", "error", err)
+			}
 			if n, err := service.PruneEvents(ctx, db, clock.Real{}.Now()); err != nil {
 				logger.WarnContext(ctx, "prune instance events", "error", err)
 			} else if n > 0 {
@@ -238,13 +241,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return nil, err
 	}
 	install := service.InstallInfo{
-		PublicURL: cfg.HTTP.PublicURL, EnrollAddr: cfg.Tunnel.EnrollPublicAddr, HubAddr: cfg.Tunnel.HubPublicAddr,
+		Development: cfg.IsDevelopment(),
+		PublicURL:   cfg.HTTP.PublicURL, EnrollAddr: cfg.Tunnel.EnrollPublicAddr, HubAddr: cfg.Tunnel.HubPublicAddr,
 		ServerName: cfg.Tunnel.ServerName, RegistrationTTL: cfg.Tunnel.RegistrationTokenTTL,
 	}
 	if ca != nil {
 		install.CAFingerprint = tunnel.CertificateFingerprint(ca.Certificate())
 	}
-	nodes := service.NewNodeService(db, rec, clk, logger)
 	providers := service.NewModelProviderService(db, rec, box)
 	// G4 之前供应商自己保存的 API Key 迁移为租户级密钥（幂等；之后的版本删除旧列）。
 	if n, err := providers.MigrateLegacyKeys(ctx); err != nil {
@@ -266,6 +269,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, err
 	}
+	nodes := service.NewNodeService(db, rec, clk, lc.Queue, tr, logger)
 	tenants := service.NewTenantService(db, rec, hasher, lc.Queue)
 	bus := pubsub.NewPostgres(db.Pool(), logger)
 	policies := service.NewLifecyclePolicyService(db, rec, clk)
@@ -276,9 +280,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Catalog:       service.NewCatalogService(db, rec, clk),
 		Notifications: service.NewNotificationService(db, rec, clk),
 		SSO: service.NewSSOService(db, rec, box, authSvc,
-			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger),
+			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment),
 		PublicURL: cfg.HTTP.PublicURL,
-		Targets:   service.NewTargetService(db, rec, clk, install),
+		Targets:   service.NewTargetService(db, rec, clk, install, lc.Queue),
 		Instances: service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
 			Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
 		}),
@@ -298,6 +302,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
 		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec), Translator: tr,
+		Idempotency:    service.NewHTTPIdempotencyService(db, box, clk, rec),
 		TrustedProxies: cfg.HTTP.TrustedProxies,
 		MaxBodyBytes:   cfg.HTTP.MaxBodyBytes,
 	})

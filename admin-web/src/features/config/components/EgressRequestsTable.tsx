@@ -30,9 +30,17 @@ import { classifyTarget, parsePorts } from "~/features/config/egress";
 import { allTenantMembersQuery } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDateTime, formatRelative } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatRelative } from "~/lib/format";
 
 type Request = components["schemas"]["EgressRuleRequest"];
+type DecisionDialogProps = {
+  tenant: string;
+  req: Request;
+  kind: "approve" | "reject";
+  projectName: string;
+  onClose: () => void;
+};
 export type RequestStatus = "pending" | "approved" | "rejected";
 
 type EgressRequestsTableProps = {
@@ -52,6 +60,7 @@ export function EgressRequestsTable({
   projectId,
   canDecide,
 }: EgressRequestsTableProps) {
+  const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["config", "common"]);
   const query = useQuery(egressRequestsQuery(tenant, { status, project_id: projectId }));
   const projects = useQuery(tenantProjectsQuery(tenant));
@@ -191,19 +200,7 @@ export function EgressRequestsTable({
   );
 }
 
-function DecisionDialog({
-  tenant,
-  req,
-  kind,
-  projectName,
-  onClose,
-}: {
-  tenant: string;
-  req: Request;
-  kind: "approve" | "reject";
-  projectName: string;
-  onClose: () => void;
-}) {
+function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const original = req.domain || req.cidr;
   const [target, setTarget] = useState(original);

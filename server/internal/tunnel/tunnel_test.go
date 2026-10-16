@@ -244,13 +244,40 @@ func TestControlChannel(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// 连接后先上报对账，然后按 HelloAck 下发的间隔发送心跳。
-	var sawReconcile, sawHeartbeat bool
-	for !sawReconcile || !sawHeartbeat {
-		m := waitFor(t, p.rec.messages, "reconcile and heartbeat")
-		sawReconcile = sawReconcile || m.GetReconcile().GetInstances()[0].GetInstanceId() == "ins_1"
-		sawHeartbeat = sawHeartbeat || m.GetHeartbeat() != nil
+	// 连接及每个周期都先发送包含防火墙健康状态的心跳，再发送全量对账。
+	if m := waitFor(t, p.rec.messages, "initial heartbeat"); m.GetHeartbeat() == nil {
+		t.Fatalf("first node message must be a heartbeat, got %T", m.GetPayload())
 	}
+	for {
+		m := waitFor(t, p.rec.messages, "reconcile and heartbeat")
+		if r := m.GetReconcile(); r != nil && len(r.GetInstances()) > 0 {
+			if r.GetInstances()[0].GetInstanceId() != "ins_1" {
+				t.Fatalf("initial reconcile: %v", r)
+			}
+			break
+		}
+	}
+	periodicDeadline := time.After(3 * time.Second)
+	sawPeriodicHeartbeat := false
+	for {
+		select {
+		case m := <-p.rec.messages:
+			sawPeriodicHeartbeat = sawPeriodicHeartbeat || m.GetHeartbeat() != nil
+			if m.GetReconcile() != nil {
+				if !sawPeriodicHeartbeat {
+					t.Fatal("periodic reconcile arrived before its heartbeat")
+				}
+				if p.rec.count(e.NodeID) != 1 {
+					t.Fatal("periodic reconcile must not reconnect the tunnel")
+				}
+				goto periodicReconcileReceived
+			}
+		case <-periodicDeadline:
+			t.Fatal("timed out waiting for periodic reconcile")
+		}
+	}
+
+periodicReconcileReceived:
 
 	// 平台 → 节点。
 	ctx := context.Background()
@@ -275,6 +302,32 @@ func TestControlChannel(t *testing.T) {
 	}
 	if err := p.hub.Send(ctx, ids.New(ids.Node), &tunnelv1.ControlMessage{}); !errors.Is(err, ErrNodeOffline) {
 		t.Fatalf("unknown node: %v", err)
+	}
+}
+
+func TestReconcileFailureReleasesOrderingGuard(t *testing.T) {
+	var guard sync.Mutex
+	a := NewAgent(AgentConfig{
+		ReconcileGuard: &guard,
+		Reconcile: func(ctx context.Context) *tunnelv1.ReconcileReport {
+			<-ctx.Done()
+			return nil
+		},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	a.sendReconcile(ctx)
+	locked := make(chan struct{})
+	go func() {
+		guard.Lock()
+		close(locked)
+		guard.Unlock()
+	}()
+	select {
+	case <-locked:
+	case <-time.After(time.Second):
+		t.Fatal("reconcile guard remained locked after snapshot failure")
 	}
 }
 

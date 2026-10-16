@@ -31,7 +31,8 @@ import { InviteMemberDialog } from "~/features/users/components/InviteMemberDial
 import { invitationsQuery, membersPageQuery, userKeys } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { formatDate, formatRelative } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatRelative } from "~/lib/format";
 
 type Member = components["schemas"]["TenantMember"];
 type Invitation = components["schemas"]["Invitation"];
@@ -43,6 +44,13 @@ type UsersPageProps = {
   tab: "members" | "invitations";
   cursor?: string;
 };
+type MembersTableProps = {
+  tenant: string;
+  cursor?: string;
+  setCursor: (cursor: string | undefined) => void;
+  onInvite: () => void;
+};
+type InvitationsTableProps = { tenant: string };
 
 /** 租户用户（需求文档 §10.2.10）：成员列表、邀请、修改租户角色、停用 / 恢复；待接受的邀请。 */
 export function UsersPage({ tenant, tab, cursor }: UsersPageProps) {
@@ -89,17 +97,8 @@ export function UsersPage({ tenant, tab, cursor }: UsersPageProps) {
   );
 }
 
-function MembersTable({
-  tenant,
-  cursor,
-  setCursor,
-  onInvite,
-}: {
-  tenant: string;
-  cursor?: string;
-  setCursor: (c: string | undefined) => void;
-  onInvite: () => void;
-}) {
+function MembersTable({ tenant, cursor, setCursor, onInvite }: MembersTableProps) {
+  const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["users", "common"]);
   const me = useMe();
   const query = useQuery(membersPageQuery(tenant, cursor));
@@ -150,6 +149,18 @@ function MembersTable({
       cell: ({ row }) => (
         <span className="text-muted-foreground tabular-nums">
           {formatDate(row.original.joined_at)}
+        </span>
+      ),
+    },
+    {
+      id: "lastLogin",
+      header: t("users:fields.lastLogin"),
+      meta: { label: t("users:fields.lastLogin") },
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          {row.original.last_login_at
+            ? formatRelative(row.original.last_login_at)
+            : t("users:neverLoggedIn")}
         </span>
       ),
     },
@@ -240,7 +251,7 @@ function MembersTable({
   );
 }
 
-function InvitationsTable({ tenant }: { tenant: string }) {
+function InvitationsTable({ tenant }: InvitationsTableProps) {
   const { t } = useTranslation(["users", "common"]);
   const query = useQuery(invitationsQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));

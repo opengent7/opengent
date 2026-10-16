@@ -51,6 +51,8 @@ type Value struct {
 // MCP 是一个 MCP Server。
 type MCP struct {
 	ID        string           `json:"id"`
+	TenantID  string           `json:"tenant_id,omitempty"`
+	ProjectID string           `json:"project_id,omitempty"`
 	Name      string           `json:"name"`
 	Agents    []string         `json:"agents,omitempty"`
 	Kind      string           `json:"kind"`
@@ -60,6 +62,7 @@ type MCP struct {
 	URL       string           `json:"url,omitempty"`
 	Transport string           `json:"transport,omitempty"`
 	Headers   map[string]Value `json:"headers,omitempty"`
+	Version   int32            `json:"version,omitempty"`
 }
 
 // Plugin 是一个 Agent 插件包（只适用于 Agent 指定的那个 Agent）。
@@ -305,18 +308,40 @@ func installDir(dst string, files archive.Files, m marker) error {
 
 // managedState 记录某个配置文件中由平台管理的键（下次同步时据此替换或删除，不动成员的条目）。
 type managedState struct {
-	Sections map[string][]string `json:"sections"`
-	Top      []string            `json:"top"`
+	Sections map[string][]string          `json:"sections"`
+	Top      []string                     `json:"top"`
+	Sources  map[string]map[string]Origin `json:"sources,omitempty"`
+}
+
+// Origin 是状态文件中可供成员查看的平台条目来源；只记录控制面已下发的非敏感字段。
+type Origin struct {
+	Source    string `json:"source"`
+	TenantID  string `json:"tenant_id,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Version   int32  `json:"version,omitempty"`
+}
+
+// Origin 返回 MCP 条目的平台来源。
+func (m MCP) Origin() Origin {
+	return Origin{
+		Source: "opengent", TenantID: m.TenantID, ProjectID: m.ProjectID,
+		ID: m.ID, Name: m.Name, Version: m.Version,
+	}
 }
 
 func loadState(e Env, name string) managedState {
-	st := managedState{Sections: map[string][]string{}}
+	st := managedState{Sections: map[string][]string{}, Sources: map[string]map[string]Origin{}}
 	b, err := os.ReadFile(e.Path(StateDir + "/" + name)) //nolint:gosec // 家目录内的固定文件名
 	if err == nil {
 		_ = json.Unmarshal(b, &st)
 	}
 	if st.Sections == nil {
 		st.Sections = map[string][]string{}
+	}
+	if st.Sources == nil {
+		st.Sources = map[string]map[string]Origin{}
 	}
 	return st
 }
@@ -338,6 +363,7 @@ type Managed struct {
 	Sections map[string]map[string]any
 	Top      map[string]any
 	Owned    map[string][]string
+	Origins  map[string]map[string]Origin
 }
 
 // MergeConfig 把托管内容合并进配置文件（format 为 json 或 toml）：先删除上次托管而这次没有的键，再写入这次的；
@@ -357,7 +383,7 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 		return err
 	}
 	prev := loadState(e, stateName)
-	next := managedState{Sections: map[string][]string{}}
+	next := managedState{Sections: map[string][]string{}, Sources: map[string]map[string]Origin{}}
 	for _, k := range prev.Top {
 		if _, keep := m.Top[k]; !keep {
 			delete(doc, k)
@@ -390,6 +416,12 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 			}
 			table[name] = m.Sections[section][name]
 			next.Sections[section] = append(next.Sections[section], name)
+			if origin, ok := m.Origins[section][name]; ok {
+				if next.Sources[section] == nil {
+					next.Sources[section] = map[string]Origin{}
+				}
+				next.Sources[section][name] = origin
+			}
 		}
 		if len(table) == 0 {
 			delete(doc, section)

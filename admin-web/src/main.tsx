@@ -1,3 +1,5 @@
+import "~/lib/zodCsp";
+
 import "./index.css";
 
 import { StrictMode } from "react";

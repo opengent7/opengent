@@ -22,7 +22,7 @@ function usePrefersDark(): boolean {
 
 type ThemeProviderProps = { children: ReactNode };
 
-/** 把主题偏好与租户品牌主色同步到 <html>。首屏由 index.html 的内联脚本设置，这里负责之后的变化。 */
+/** 把主题偏好与租户品牌主色同步到 <html>。首屏由 public/boot.js 设置，这里负责之后的变化。 */
 export function ThemeProvider({ children }: ThemeProviderProps) {
   const mode = useThemeStore((s) => s.mode);
   const color = useThemeStore((s) => s.color);

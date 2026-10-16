@@ -26,9 +26,10 @@ import {
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Tenant = components["schemas"]["Tenant"];
+type TenantPlanDialogProps = { tenant: Tenant; onClose: () => void };
 
 /** 更换套餐与配额覆盖（需求文档 §10.2.14）：覆盖整体替换，留空的项沿用套餐默认值。 */
-export function TenantPlanDialog({ tenant, onClose }: { tenant: Tenant; onClose: () => void }) {
+export function TenantPlanDialog({ tenant, onClose }: TenantPlanDialogProps) {
   const { t } = useTranslation(["platform", "common"]);
   const plans = useQuery(plansQuery());
   const [plan, setPlan] = useState(tenant.plan_id);

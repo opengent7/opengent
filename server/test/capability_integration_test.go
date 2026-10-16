@@ -63,6 +63,10 @@ func TestCapabilities(t *testing.T) {
 		t.Helper()
 		return c.do(http.MethodPost, path, body, bearer(token), h)
 	}
+	// auditorA 以普通项目成员身份加入 p1、p3，用于验证无项目筛选时按多个项目合并可见性。
+	auditorID := mustUserID(t, c, w.auditorA)
+	expect(t, post(w.adminA, "/projects/"+w.p1+"/members", map[string]any{"user_id": auditorID, "role": "project_member"}), http.StatusCreated, "")
+	expect(t, post(w.adminA, "/projects/"+w.p3+"/members", map[string]any{"user_id": auditorID, "role": "project_member"}), http.StatusCreated, "")
 
 	// --- Skill：租户公用由租户管理员维护，项目自用由项目管理员维护（memberA 是 p2 的项目管理员、p1 的成员）。
 	skillBody := map[string]any{"scope": "tenant", "name": "code-review", "applicable_agents": []string{"claude-code"}}
@@ -234,6 +238,104 @@ func TestCapabilities(t *testing.T) {
 	expect(t, assign(w.adminA, "", "skill", tenantSkill, "disabled"), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, assign(w.adminA, w.p1, "skill", p2Skill, "default"), http.StatusNotFound, "NOT_FOUND")
 	expect(t, assign(w.adminA, "", "mcp", tenantMcp, "optional"), http.StatusOK, "")
+
+	// 项目停用：普通成员的项目筛选、跨项目汇总、详情与 Skill 版本入口都隐藏；项目管理员仍能在管理视图
+	// 中看到并恢复条目。memberA 是 p2 管理员，auditorA 在 p1、p3 都只是普通成员。
+	for _, item := range []struct {
+		typ, id string
+	}{
+		{"mcp", tenantMcp},
+		{"plugin", plugin},
+	} {
+		expect(t, assign(w.memberA, w.p2, item.typ, item.id, "disabled"), http.StatusOK, "")
+	}
+	for _, item := range []struct {
+		typ, id string
+	}{
+		{"skill", tenantSkill},
+		{"mcp", tenantMcp},
+		{"plugin", plugin},
+	} {
+		expect(t, assign(w.adminA, w.p1, item.typ, item.id, "disabled"), http.StatusOK, "")
+	}
+	listHas := func(token, path, id string) bool {
+		t.Helper()
+		r := c.do(http.MethodGet, path, nil, bearer(token), h)
+		expect(t, r, http.StatusOK, "")
+		for _, raw := range r.body["items"].([]any) {
+			if raw.(map[string]any)["id"] == id || raw.(map[string]any)["capability_id"] == id {
+				return true
+			}
+		}
+		return false
+	}
+	for _, item := range []struct {
+		path, id string
+	}{
+		{"/skills", tenantSkill},
+		{"/mcp-servers", tenantMcp},
+		{"/agent-plugins", plugin},
+	} {
+		if listHas(w.auditorA, item.path+"?project_id="+w.p1, item.id) {
+			t.Fatalf("disabled capability %s leaked to ordinary member from %s", item.id, item.path)
+		}
+		if !listHas(w.auditorA, item.path+"?project_id="+w.p3, item.id) || !listHas(w.auditorA, item.path, item.id) {
+			t.Fatalf("capability %s enabled in another member project disappeared from %s", item.id, item.path)
+		}
+		if !listHas(w.memberA, item.path+"?project_id="+w.p2, item.id) {
+			t.Fatalf("disabled capability %s missing from project administrator view %s", item.id, item.path)
+		}
+		if !listHas(w.adminA, item.path+"?project_id="+w.p1, item.id) {
+			t.Fatalf("disabled capability %s missing from tenant administrator view %s", item.id, item.path)
+		}
+	}
+	for _, item := range []struct {
+		typ, id string
+	}{
+		{"skill", tenantSkill},
+		{"mcp", tenantMcp},
+		{"plugin", plugin},
+	} {
+		expect(t, assign(w.adminA, w.p3, item.typ, item.id, "disabled"), http.StatusOK, "")
+	}
+	for _, item := range []struct {
+		path, id string
+	}{
+		{"/skills", tenantSkill},
+		{"/mcp-servers", tenantMcp},
+		{"/agent-plugins", plugin},
+	} {
+		if listHas(w.auditorA, item.path, item.id) {
+			t.Fatalf("capability %s disabled in every member project leaked from %s", item.id, item.path)
+		}
+	}
+	for _, path := range []string{"/skills/" + tenantSkill, "/mcp-servers/" + tenantMcp, "/agent-plugins/" + plugin} {
+		expect(t, c.do(http.MethodGet, path, nil, bearer(w.auditorA), h), http.StatusNotFound, "NOT_FOUND")
+		expect(t, c.do(http.MethodGet, path, nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+		expect(t, c.do(http.MethodGet, path, nil, bearer(w.memberA), h), http.StatusOK, "")
+	}
+	expect(t, c.do(http.MethodGet, "/skills/"+tenantSkill+"/versions", nil, bearer(w.auditorA), h), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodGet, "/skills/"+tenantSkill+"/versions", nil, bearer(w.memberA), h), http.StatusOK, "")
+	for _, id := range []string{tenantSkill, tenantMcp, plugin} {
+		if !listHas(w.memberA, "/capability-assignments?project_id="+w.p2, id) {
+			t.Fatalf("disabled capability %s missing from assignment management view", id)
+		}
+		r := c.do(http.MethodGet, "/audit-logs?action=setCapabilityAssignment&resource_type=capability_assignment&resource_id="+id, nil, bearer(w.adminA), h)
+		expect(t, r, http.StatusOK, "")
+		if len(r.body["items"].([]any)) == 0 {
+			t.Fatalf("assignment audit for %s did not use capability_assignment resource type", id)
+		}
+	}
+	// p1 后续实例开关断言依赖条目恢复为租户层方式；p2 保持停用以覆盖多项目汇总与管理视图。
+	for _, item := range []struct {
+		typ, id string
+	}{
+		{"skill", tenantSkill},
+		{"mcp", tenantMcp},
+		{"plugin", plugin},
+	} {
+		expect(t, assign(w.adminA, w.p1, item.typ, item.id, "inherit"), http.StatusOK, "")
+	}
 
 	// --- 实例开关：p1 的实例看到租户公用条目（不含 p2 的项目条目）；成员可以打开可选、关闭默认；管理员 403。
 	r = post(w.memberA, "/instances", map[string]any{"name": "caps", "project_id": w.p1})
@@ -521,6 +623,19 @@ func TestCapabilityEgress(t *testing.T) {
 		http.StatusOK, "")
 	if st := egress(w.adminA, "/agent-plugins/"+plugin+"/egress")["scanner.example.com"]; st["status"] != "allowed" {
 		t.Fatalf("plugin domain allowed on approval: %v", st)
+	}
+	// 自动放行失败必须回滚版本发布；元数据主机名永远不能加入白名单。
+	r = c.upload("/agent-plugins/"+plugin+"/versions", zipOf(t, map[string]string{
+		".claude-plugin/plugin.json": `{"name":"sec","version":"2.0.0"}`,
+		".mcp.json":                  `{"mcpServers":{"metadata":{"type":"http","url":"http://metadata.google.internal/"}}}`,
+	}), bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	badVersion := r.str("id")
+	expect(t, c.do(http.MethodPost, "/agent-plugins/"+plugin+"/versions/"+badVersion+":approve", map[string]any{
+		"allow_domains": []string{"metadata.google.internal"},
+	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+	if r = c.do(http.MethodGet, "/agent-plugins/"+plugin, nil, bearer(w.adminA), h); r.body["current_version"] != float64(1) {
+		t.Fatalf("failed egress allow must roll back plugin publication: %v", r.body)
 	}
 	for _, a := range []string{"allowMcpServerEgress"} {
 		if auditCount(t, a, jira, "success") < 1 {

@@ -43,8 +43,16 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		return err
 	}
 	clk := clock.Real{}
+	queue, err := lifecycle.NewInsertOnlyQueue(db.Pool(), logger.With("component", "river"))
+	if err != nil {
+		return err
+	}
+	tr, err := i18n.New()
+	if err != nil {
+		return err
+	}
 	hub := tunnel.NewHub(tunnel.HubConfig{
-		Logger: logger, Handler: service.NewNodeService(db, audit.NewRecorder(clk), clk, logger),
+		Logger: logger, Handler: service.NewNodeService(db, audit.NewRecorder(clk), clk, queue, tr, logger),
 		CA: ca, CertTTL: cfg.Tunnel.NodeCertTTL,
 	})
 	stop, errc, err := ServeHub(hub, ca, cfg.Tunnel.ServerName, cfg.Tunnel.HubListenAddr, logger)

@@ -1,6 +1,6 @@
 // Command node：Node Agent（Docker 模式，需求文档 §8.4；M1a 任务 B3）。
 //
-//	opengent-node register --enroll HOST:PORT --hub HOST:PORT --server-name NAME --ca-fingerprint HEX --token TOKEN
+//	opengent-node register --enroll HOST:PORT --hub HOST:PORT --server-name NAME --ca-fingerprint HEX --token-stdin
 //	opengent-node run
 //	opengent-node version
 package main
@@ -9,24 +9,26 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/version"
 )
-
-const defaultStateDir = "/var/lib/opengent-node"
 
 func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
-	logger := logx.New(os.Stdout, "json", envOr("OPENGENT_NODE_LOG_LEVEL", "info"))
+	cfg := config.LoadNodeEnv(version.Image("egress"))
+	logger := logx.New(os.Stdout, "json", cfg.LogLevel)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -38,11 +40,19 @@ func main() {
 		fs.StringVar(&r.HubAddr, "hub", "", "tunnel hub host:port")
 		fs.StringVar(&r.ServerName, "server-name", "", "TLS server name of the platform")
 		fs.StringVar(&r.CAFingerprint, "ca-fingerprint", "", "SHA-256 fingerprint of the platform CA")
-		fs.StringVar(&r.Token, "token", "", "one-time registration token")
-		fs.StringVar(&r.StateDir, "state-dir", defaultStateDir, "directory for the node identity and certificates")
+		legacyToken := fs.String("token", "", "one-time registration token (deprecated: use --token-file or --token-stdin)")
+		tokenFile := fs.String("token-file", "", "0600 file containing the one-time registration token")
+		tokenStdin := fs.Bool("token-stdin", false, "read the one-time registration token from stdin")
+		fs.StringVar(&r.StateDir, "state-dir", cfg.StateDir, "directory for the node identity and certificates")
 		_ = fs.Parse(os.Args[2:])
+		token, err := registrationToken(*legacyToken, *tokenFile, *tokenStdin, os.Stdin)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "register:", err)
+			os.Exit(2)
+		}
+		r.Token = token
 		if r.EnrollAddr == "" || r.HubAddr == "" || r.ServerName == "" || r.CAFingerprint == "" || r.Token == "" {
-			fmt.Fprintln(os.Stderr, "register: --enroll, --hub, --server-name, --ca-fingerprint and --token are required")
+			fmt.Fprintln(os.Stderr, "register: --enroll, --hub, --server-name, --ca-fingerprint and a registration token source are required")
 			os.Exit(2)
 		}
 		rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -55,18 +65,18 @@ func main() {
 		logger.Info("node registered", "node_id", nodeID, "state_dir", r.StateDir)
 	case "run":
 		fs := flag.NewFlagSet("run", flag.ExitOnError)
-		stateDir := fs.String("state-dir", defaultStateDir, "directory for the node identity and certificates")
-		pool := fs.String("subnet-pool", "", "address pool for tenant networks, e.g. 10.213.0.0/16 (default: Docker's pools; 10.213.0.0/16 with the egress proxy)")
-		egress := fs.String("egress", envOr("OPENGENT_NODE_EGRESS", "proxy"), "egress mode: proxy (default) or open (local development only)")
-		egressImage := fs.String("egress-image", envOr("OPENGENT_NODE_EGRESS_IMAGE", version.Image("egress")), "egress proxy image")
-		egressDir := fs.String("egress-dir", envOr("OPENGENT_NODE_EGRESS_DIR", "/var/lib/opengent-egress"), "directory for the egress policy file")
-		hostFirewall := fs.String("host-firewall", envOr("OPENGENT_NODE_HOST_FIREWALL", "nftables"), "host-side default deny for instance networks in egress proxy mode: nftables or off")
-		egressVolume := fs.String("egress-volume", envOr("OPENGENT_NODE_EGRESS_VOLUME", ""), "Docker volume mounted at --egress-dir and shared with the egress proxy (when the node agent runs in a container)")
+		stateDir := fs.String("state-dir", cfg.StateDir, "directory for the node identity and certificates")
+		pool := fs.String("subnet-pool", cfg.SubnetPool, "address pool for tenant networks, e.g. 10.213.0.0/16 (default: Docker's pools; 10.213.0.0/16 with the egress proxy)")
+		egress := fs.String("egress", cfg.Egress, "egress mode: proxy (default) or open (local development only)")
+		egressImage := fs.String("egress-image", cfg.EgressImage, "egress proxy image")
+		egressDir := fs.String("egress-dir", cfg.EgressDir, "directory for the egress policy file")
+		hostFirewall := fs.String("host-firewall", cfg.HostFirewall, "host-side default deny for instance networks in egress proxy mode: nftables or off")
+		egressVolume := fs.String("egress-volume", cfg.EgressVolume, "Docker volume mounted at --egress-dir and shared with the egress proxy (when the node agent runs in a container)")
 		_ = fs.Parse(os.Args[2:])
 		opts := app.NodeOptions{
 			StateDir: *stateDir, Egress: *egress, EgressImage: *egressImage, EgressDir: *egressDir, EgressVolume: *egressVolume,
 			HostFirewall: *hostFirewall,
-			Development:  os.Getenv("OPENGENT_NODE_DEV") == "1",
+			Development:  cfg.Development,
 		}
 		if *pool != "" {
 			p, err := netip.ParsePrefix(*pool)
@@ -87,14 +97,47 @@ func main() {
 	}
 }
 
+func registrationToken(direct, path string, stdin bool, in io.Reader) (string, error) {
+	sources := 0
+	for _, set := range []bool{direct != "", path != "", stdin} {
+		if set {
+			sources++
+		}
+	}
+	if sources != 1 {
+		return "", fmt.Errorf("exactly one of --token, --token-file or --token-stdin is required")
+	}
+	if direct != "" {
+		return direct, nil
+	}
+	var raw []byte
+	var err error
+	if stdin {
+		raw, err = io.ReadAll(io.LimitReader(in, 4097))
+	} else {
+		info, statErr := os.Lstat(path)
+		if statErr != nil {
+			return "", fmt.Errorf("read token file: %w", statErr)
+		}
+		if !info.Mode().IsRegular() || info.Mode()&0o077 != 0 {
+			return "", fmt.Errorf("--token-file must be a regular file readable only by its owner")
+		}
+		raw, err = os.ReadFile(path) //nolint:gosec // path is an explicit CLI argument with permissions checked above
+	}
+	if err != nil {
+		return "", fmt.Errorf("read registration token: %w", err)
+	}
+	if len(raw) > 4096 {
+		return "", fmt.Errorf("registration token is too long")
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return "", fmt.Errorf("registration token is empty")
+	}
+	return token, nil
+}
+
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: opengent-node register|run|version [flags]")
 	os.Exit(2)
-}
-
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }

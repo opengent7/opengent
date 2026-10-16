@@ -15,30 +15,35 @@ import (
 	"errors"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/version"
 )
 
 func main() {
-	logger := logx.New(os.Stdout, "json", envOr("OPENGENT_LOG_LEVEL", "info")).With("component", "runtime-agent")
-	ca, err := parseCA(os.Getenv("OPENGENT_PLATFORM_CA"))
+	cfg, err := config.LoadRuntimeAgentEnv()
+	logger := logx.New(os.Stdout, "json", cfg.LogLevel).With("component", "runtime-agent")
+	if err != nil {
+		logger.Error("invalid runtime agent configuration", "error", err)
+		os.Exit(2)
+	}
+	ca, err := parseCA(cfg.PlatformCA)
 	if err != nil {
 		logger.Error("invalid OPENGENT_PLATFORM_CA", "error", err)
 		os.Exit(2)
 	}
 	agent, err := runtimeagent.New(runtimeagent.Config{
-		ForwardAddr: envOr("OPENGENT_FORWARD_ADDR", ":7443"),
-		ControlAddr: envOr("OPENGENT_CONTROL_ADDR", ":7444"),
-		RuntimeAddr: envOr("OPENGENT_RUNTIME_ADDR", "127.0.0.1:3773"),
+		ForwardAddr: cfg.ForwardAddr,
+		ControlAddr: cfg.ControlAddr,
+		RuntimeAddr: cfg.RuntimeAddr,
 		CA:          ca,
-		Init:        &runtimeagent.SocketInit{Path: envOr("OPENGENT_INIT_SOCKET", "/run/opengent/init.sock")},
+		Init:        &runtimeagent.SocketInit{Path: cfg.InitSocket},
 		Version:     version.Version,
 		Logger:      logger,
-		AgentUID:    agentUID(),
+		AgentUID:    cfg.AgentUID,
 	})
 	if err == nil {
 		err = agent.Listen()
@@ -61,19 +66,4 @@ func parseCA(s string) (*x509.Certificate, error) {
 		return nil, errors.New("no PEM certificate")
 	}
 	return x509.ParseCertificate(b.Bytes)
-}
-
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
-// agentUID 是实例中 agent 用户的 uid（与 og-init 的固定值一致，可用 OPENGENT_AGENT_UID 覆盖）。
-func agentUID() int {
-	if v, err := strconv.Atoi(os.Getenv("OPENGENT_AGENT_UID")); err == nil {
-		return v
-	}
-	return 10001
 }

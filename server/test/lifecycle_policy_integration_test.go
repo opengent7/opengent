@@ -50,6 +50,9 @@ func TestLifecyclePolicies(t *testing.T) {
 	if r.body["bounded"] != true || r.body["settings"].(map[string]any)["idle_timeout_minutes"] != float64(60) {
 		t.Fatalf("project policy: %v", r.body)
 	}
+	// 项目管理员不能整体覆盖租户管理员在项目层设置的策略。
+	expect(t, put(w.adminA, "project", w.p2, map[string]any{"idle_timeout_minutes": 120, "member_pin_allowed": true}), http.StatusOK, "")
+	expect(t, put(w.memberA, "project", w.p2, map[string]any{"idle_timeout_minutes": 60}), http.StatusForbidden, "PERMISSION_DENIED")
 	// 租户管理员可以把项目设得比租户更长（压测项目）。
 	expect(t, put(w.adminA, "project", w.p1, map[string]any{"idle_timeout_minutes": 1440}), http.StatusOK, "")
 	r = effective(w.memberA, "project_id="+w.p1)
@@ -88,6 +91,7 @@ func TestLifecyclePolicies(t *testing.T) {
 	r = c.do(http.MethodDelete, "/instances/"+id, nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	lp.waitState(t, id, "delete_pending")
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":pin", nil, bearer(w.memberA), h), http.StatusOK, "")
 	after, err := time.Parse(time.RFC3339Nano, lp.instance(w.memberA, id).str("delete_after"))
 	if err != nil || after.Before(time.Now().Add(time.Hour)) || after.After(time.Now().Add(3*time.Hour)) {
 		t.Fatalf("deletion grace from the class policy: %v %v", after, err)
@@ -100,10 +104,11 @@ func TestLifecyclePolicies(t *testing.T) {
 		t.Fatalf("policies: %d %v", n, r.body)
 	}
 	expect(t, c.do(http.MethodDelete, "/lifecycle-policies/project/"+w.p1, nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
-	expect(t, c.do(http.MethodDelete, "/lifecycle-policies/project/"+w.p2, nil, bearer(w.memberA), h), http.StatusNoContent, "")
+	expect(t, c.do(http.MethodDelete, "/lifecycle-policies/project/"+w.p2, nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodDelete, "/lifecycle-policies/project/"+w.p2, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	expect(t, c.do(http.MethodDelete, "/lifecycle-policies/project/"+w.p2, nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
 	r = c.do(http.MethodGet, "/audit-logs?action=setLifecyclePolicy&result=success", nil, bearer(w.adminA), h)
-	if n := len(r.body["items"].([]any)); n != 6 {
+	if n := len(r.body["items"].([]any)); n != 7 {
 		t.Fatalf("setLifecyclePolicy must be audited: %d", n)
 	}
 	r = c.do(http.MethodGet, "/audit-logs?action=deleteLifecyclePolicy&result=success", nil, bearer(w.adminA), h)

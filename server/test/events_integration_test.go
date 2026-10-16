@@ -6,6 +6,7 @@ package test
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -43,7 +44,7 @@ func openStream(t *testing.T, srv *httptest.Server, token, tenant, query, lastID
 	}
 	out := make(chan sseEvent, 256)
 	go func() {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		defer close(out)
 		sc := bufio.NewScanner(resp.Body)
 		var cur sseEvent
@@ -196,4 +197,92 @@ func TestEventStream(t *testing.T) {
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.memberA), h), http.StatusNoContent, "")
 	nextEvent(t, owner, 2*time.Second, func(e sseEvent) bool { return e.typ == "resync" })
 	noEvent(t, owner, 3*time.Second, func(e sseEvent) bool { return e.data["id"] == ownedID || e.data["instance_id"] == ownedID })
+}
+
+// A later transaction cannot publish an event ahead of an already allocated cursor.
+func TestEventCursorCommitOrder(t *testing.T) {
+	c := newClient(t, nil)
+	w := setupWorld(t, c)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	first, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Rollback() }()
+	second, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = second.Rollback() }()
+	for _, tx := range []*sql.Tx{first, second} {
+		if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope','on',true)`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var secondPID int
+	if err := second.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&secondPID); err != nil {
+		t.Fatal(err)
+	}
+	emit := `SELECT og_emit_event($1, $2, 'ins_cursor', 'usr_cursor', 'instance.updated', jsonb_build_object('id',$3::text))`
+	if _, err := first.ExecContext(ctx, emit, w.tenantA, w.p1, "first"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		if _, err := second.ExecContext(ctx, emit, w.tenantA, w.p1, "second"); err != nil {
+			done <- err
+			return
+		}
+		done <- second.Commit()
+	}()
+	for {
+		var waiting bool
+		if err := db.DB().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND NOT granted)`, secondPID).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("later event committed before first: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := first.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	read, err := db.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = read.Rollback() }()
+	if _, err := read.ExecContext(ctx, `SELECT set_config('app.platform_scope','on',true)`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := read.QueryContext(ctx, `SELECT data->>'id' FROM instance_events WHERE tenant_id=$1 AND instance_id='ins_cursor' ORDER BY seq`, w.tenantA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "first,second" {
+		t.Fatalf("cursor order: %v", got)
+	}
 }

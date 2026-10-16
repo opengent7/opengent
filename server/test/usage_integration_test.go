@@ -106,13 +106,15 @@ func TestUsageMetering(t *testing.T) {
 	daily := c.do(http.MethodGet, "/usage/daily?days=2&tz=Asia/Shanghai", nil, bearer(w.adminA), h)
 	expect(t, daily, http.StatusOK, "")
 	items := daily.body["items"].([]any)
-	var wakes, running float64
+	var wakes, running, duration, samples float64
 	for _, it := range items {
 		m := it.(map[string]any)
 		wakes += m["wake_count"].(float64)
+		duration += m["wake_duration_ms"].(float64)
+		samples += m["wake_duration_count"].(float64)
 		running += m["instance_running_seconds"].(float64)
 	}
-	if len(items) != 2 || wakes != 1 || math.Abs(running-got["instance_running_seconds"]) > 1 {
+	if len(items) != 2 || samples != 1 || duration <= 0 || wakes != 1 || math.Abs(running-got["instance_running_seconds"]) > 1 {
 		t.Fatalf("daily usage: %v (records %v)", items, got)
 	}
 	expect(t, c.do(http.MethodGet, "/usage/daily", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")

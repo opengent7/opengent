@@ -35,9 +35,10 @@ import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Usage = components["schemas"]["QuotaUsage"];
+type TenantScopedProps = { tenant: string };
 
 /** 配额（需求文档 §10.2.8、§6.6）：租户上限与用量、成员默认配额、项目配额、成员单独配额。 */
-export function QuotasPage({ tenant }: { tenant: string }) {
+export function QuotasPage({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "nav"]);
   return (
     <div className="flex flex-col gap-6">
@@ -49,7 +50,7 @@ export function QuotasPage({ tenant }: { tenant: string }) {
   );
 }
 
-function TenantCard({ tenant }: { tenant: string }) {
+function TenantCard({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const query = useQuery(tenantQuotaQuery(tenant));
   const [draft, setDraft] = useState<QuotaLimits | null>(null);
@@ -132,7 +133,7 @@ function usageColumns(labels: Record<string, string>): ColumnDef<Row>[] {
   }));
 }
 
-function ProjectQuotas({ tenant }: { tenant: string }) {
+function ProjectQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const projects = useQuery(tenantProjectsQuery(tenant));
   const active = (projects.data ?? []).filter((p) => p.status === "active");
@@ -183,7 +184,7 @@ function ProjectQuotas({ tenant }: { tenant: string }) {
   );
 }
 
-function MemberQuotas({ tenant }: { tenant: string }) {
+function MemberQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const members = useQuery(allTenantMembersQuery(tenant));
   const active = (members.data ?? []).filter((m) => m.status === "active");

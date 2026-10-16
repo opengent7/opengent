@@ -72,6 +72,16 @@ func TestMergeLifecycleRules(t *testing.T) {
 			},
 		},
 		{
+			"project admin cannot reopen member adjustments",
+			[]PolicyLayer{{Level: PolicyTenant, Settings: LifecycleSettings{MemberAdjustable: bp(false)}}, {Level: PolicyProject, Bounded: true, Settings: LifecycleSettings{MemberAdjustable: bp(true)}}},
+			func(l Lifecycle) error {
+				if l.MemberAdjustable {
+					return errors.New("member adjustments reopened")
+				}
+				return nil
+			},
+		},
+		{
 			"tenant admin may lengthen a project",
 			[]PolicyLayer{{Level: PolicyTenant, Settings: LifecycleSettings{IdleTimeoutMinutes: i64(60)}}, {Level: PolicyProject, Settings: LifecycleSettings{IdleTimeoutMinutes: i64(24 * 60)}}},
 			func(l Lifecycle) error { return expectIdle(l, 24*60, PolicyProject) },
@@ -130,6 +140,7 @@ func TestCheckPolicyWrite(t *testing.T) {
 		{"project admin above tenant", WriterProjectAdmin, PolicyProject, LifecycleSettings{IdleTimeoutMinutes: i64(600)}, upper, ErrPolicyAboveUpper},
 		{"project admin never above finite", WriterProjectAdmin, PolicyProject, LifecycleSettings{IdleTimeoutMinutes: i64(0)}, upper, ErrPolicyAboveUpper},
 		{"project admin keep awake above", WriterProjectAdmin, PolicyProject, LifecycleSettings{KeepAwakeMaxHours: i64(24)}, upper, ErrPolicyAboveUpper},
+		{"project admin reopens member adjustable", WriterProjectAdmin, PolicyProject, LifecycleSettings{MemberAdjustable: bp(true)}, fixed, ErrPolicyAboveUpper},
 		{"project admin tenant-only field", WriterProjectAdmin, PolicyProject, LifecycleSettings{DeletionGraceHours: i64(1)}, upper, ErrPolicyFieldNotHere},
 		{"project admin other level", WriterProjectAdmin, PolicyTarget, LifecycleSettings{IdleTimeoutMinutes: i64(60)}, upper, ErrPolicyFieldNotHere},
 		{"member own instance", WriterMember, PolicyInstance, LifecycleSettings{IdleTimeoutMinutes: i64(30)}, upper, nil},

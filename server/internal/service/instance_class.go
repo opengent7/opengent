@@ -199,6 +199,9 @@ func (s *InstanceClassService) Create(ctx context.Context, in InstanceClassInput
 		if err := validateClass(ctx, q, tenantID, in); err != nil {
 			return err
 		}
+		if in.Default && len(in.AllowedProjectIDs) > 0 {
+			return invalidArgument("allowed_project_ids", errors.New("the default instance class must be available to all projects"))
+		}
 		if in.Default {
 			if err := q.ClearDefaultInstanceClass(ctx, tenantID); err != nil {
 				return err

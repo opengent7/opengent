@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -26,6 +28,7 @@ const NodeTokenPrefix = "ogn_"
 
 // InstallInfo 是生成节点安装命令所需的平台信息；CAFingerprint 为空表示节点接入未启用。
 type InstallInfo struct {
+	Development     bool
 	PublicURL       string
 	EnrollAddr      string
 	HubAddr         string
@@ -40,14 +43,15 @@ type TargetService struct {
 	audit   *audit.Recorder
 	clock   clock.Clock
 	install InstallInfo
+	queue   *lifecycle.Queue
 }
 
 // NewTargetService 创建 TargetService。
-func NewTargetService(s Store, rec *audit.Recorder, c clock.Clock, install InstallInfo) *TargetService {
+func NewTargetService(s Store, rec *audit.Recorder, c clock.Clock, install InstallInfo, queue *lifecycle.Queue) *TargetService {
 	if install.RegistrationTTL <= 0 {
 		install.RegistrationTTL = 24 * time.Hour
 	}
-	return &TargetService{store: s, audit: rec, clock: c, install: install}
+	return &TargetService{store: s, audit: rec, clock: c, install: install, queue: queue}
 }
 
 // NodeInfo 是节点及其按心跳计算的状态。
@@ -109,11 +113,15 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 			if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
 				return err
 			}
-			targets, err = q.ListTargetsForProjects(ctx, sqlc.ListTargetsForProjectsParams{TenantID: sc.TenantID, ProjectIds: []string{projectID}})
+			targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+				TenantID: sc.TenantID, ProjectIds: []string{projectID},
+			})
 		case authz.CanTenant(p, authz.TargetListAll) == nil:
 			targets, err = q.ListTargets(ctx, sc.TenantID)
 		default:
-			targets, err = q.ListTargetsForMember(ctx, sqlc.ListTargetsForMemberParams{TenantID: sc.TenantID, UserID: p.UserID})
+			targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+				TenantID: sc.TenantID, UserID: text(p.UserID),
+			})
 		}
 		if err != nil {
 			return err
@@ -163,7 +171,15 @@ func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, 
 		if authz.CanTenant(p, authz.TargetListAll) == nil {
 			t, err = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.TenantID, ID: targetID})
 		} else {
-			t, err = q.GetTargetForMember(ctx, sqlc.GetTargetForMemberParams{TenantID: sc.TenantID, ID: targetID, UserID: p.UserID})
+			var targets []sqlc.ExecutionTarget
+			targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+				TenantID: sc.TenantID, TargetID: text(targetID), UserID: text(p.UserID),
+			})
+			if err == nil && len(targets) == 0 {
+				err = pgx.ErrNoRows
+			} else if err == nil {
+				t = targets[0]
+			}
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("target")
@@ -405,8 +421,16 @@ func (s *TargetService) CreateRegistrationToken(ctx context.Context, targetID st
 // installCommand 生成节点安装命令（需求文档 §8.4.1）。安装脚本随 Node Agent 发布（M1a 任务 B3）。
 func (s *TargetService) installCommand(targetType, token string) string {
 	i := s.install
-	return fmt.Sprintf("curl -fsSL %s/install/node.sh | sudo bash -s -- --url %s --mode %s --enroll %s --hub %s --server-name %s --ca-fingerprint %s --token %s",
-		i.PublicURL, i.PublicURL, targetType, i.EnrollAddr, i.HubAddr, i.ServerName, i.CAFingerprint, token)
+	// Quote even deployment configuration: this command is pasted into a shell.
+	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\"'\"'") + "'" }
+	protocols, dev := "=https", ""
+	u, _ := url.Parse(i.PublicURL)
+	if i.Development && u != nil && u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1") {
+		protocols, dev = "=https,http", " --development"
+	}
+	// printf is a shell builtin; the one-time token never becomes a subprocess argument.
+	return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%%s' %s > "$og_token_file"; curl -fsSL --proto %s --proto-redir '=https' %s | sudo bash -s -- --url %s --mode %s --enroll %s --hub %s --server-name %s --ca-fingerprint %s --token-file "$og_token_file"%s)`,
+		quote(token), quote(protocols), quote(strings.TrimRight(i.PublicURL, "/")+"/install/node.sh"), quote(i.PublicURL), quote(targetType), quote(i.EnrollAddr), quote(i.HubAddr), quote(i.ServerName), quote(i.CAFingerprint), dev)
 }
 
 // ListNodes 返回机器的节点。
@@ -432,7 +456,7 @@ func (s *TargetService) SetNodeScheduling(ctx context.Context, targetID, nodeID,
 		return nil, invalidArgument("op", errors.New("unknown node operation"))
 	}
 	var out *NodeInfo
-	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+	err := s.manageTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error {
 		n, err := q.SetNodeScheduling(ctx, sqlc.SetNodeSchedulingParams{
 			TenantID: sc.tenantID, TargetID: targetID, ID: nodeID, Cordoned: cordoned, Draining: draining,
 		})
@@ -442,9 +466,33 @@ func (s *TargetService) SetNodeScheduling(ctx context.Context, targetID, nodeID,
 		if err != nil {
 			return err
 		}
+		drained := 0
+		if op == "drain" {
+			instances, err := q.ListInstancesToDrain(ctx, sqlc.ListInstancesToDrainParams{TenantID: sc.tenantID, NodeID: text(nodeID)})
+			if err != nil {
+				return err
+			}
+			for _, inst := range instances {
+				if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{
+					TenantID: inst.TenantID, ID: inst.ID, DesiredState: string(domain.StateHibernated),
+				}); err != nil {
+					return err
+				}
+				if inst.State != string(domain.StateRunning) {
+					continue
+				}
+				if _, _, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpHibernate, domain.StateHibernating, lifecycle.Actor{System: true}, ""); err != nil {
+					if errors.Is(err, domain.ErrOperationInProgress) {
+						continue
+					}
+					return err
+				}
+				drained++
+			}
+		}
 		out = &NodeInfo{TargetNode: n, Status: domain.NodeStatus(timePtr(n.LastHeartbeatAt), s.clock.Now())}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: op + "Node", ResourceType: "node", ResourceID: nodeID, Params: map[string]any{"target_id": targetID},
+			Action: op + "Node", ResourceType: "node", ResourceID: nodeID, Params: map[string]any{"target_id": targetID, "instances_started": drained},
 		})
 	})
 	return out, err
@@ -465,7 +513,7 @@ func (s *TargetService) DeleteNode(ctx context.Context, targetID, nodeID string)
 		if n == 0 {
 			return errs.New(errs.CodeInvalidState, "delete or purge instances on this node first").WithDetails(map[string]any{"instances": true})
 		}
-		return s.audit.Record(ctx, q, audit.Entry{Action: "deleteNode", ResourceType: "node", ResourceID: nodeID, Params: map[string]any{"target_id": targetID}})
+		return s.audit.Record(ctx, q, audit.Entry{Action: "deleteTargetNode", ResourceType: "node", ResourceID: nodeID, Params: map[string]any{"target_id": targetID}})
 	})
 }
 
@@ -476,6 +524,10 @@ type tenantScope struct {
 
 // manage 校验 TargetManage 后在租户作用域的事务中执行 fn。
 func (s *TargetService) manage(ctx context.Context, fn func(q *sqlc.Queries, sc tenantScope) error) error {
+	return s.manageTx(ctx, func(q *sqlc.Queries, _ pgx.Tx, sc tenantScope) error { return fn(q, sc) })
+}
+
+func (s *TargetService) manageTx(ctx context.Context, fn func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return err
@@ -483,8 +535,8 @@ func (s *TargetService) manage(ctx context.Context, fn func(q *sqlc.Queries, sc 
 	if err := authz.CanTenant(p, authz.TargetManage); err != nil {
 		return err
 	}
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		return fn(q, tenantScope{tenantID: sc.TenantID, userID: p.UserID})
+	if err := s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		return fn(q, tx, tenantScope{tenantID: sc.TenantID, userID: p.UserID})
 	}); err != nil {
 		return fmt.Errorf("target: %w", err)
 	}

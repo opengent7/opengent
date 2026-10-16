@@ -18,7 +18,7 @@ type UsageService interface {
 // GetDailyUsage 返回当前租户的每日用量。
 func (a *API) GetDailyUsage(ctx context.Context, req gen.GetDailyUsageRequestObject) (gen.GetDailyUsageResponseObject, error) {
 	p := req.Params
-	days, err := a.Usage.Daily(ctx, deref(p.Days), deref(p.Tz), deref(p.ProjectId), time.Now())
+	days, err := a.Usage.Daily(ctx, deref(p.Days), deref(p.Tz), deref(p.ProjectId), a.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +30,7 @@ func (a *API) GetDailyUsage(ctx context.Context, req gen.GetDailyUsageRequestObj
 			VcpuSeconds:            d.VCPUSeconds,
 			MemoryGibSeconds:       d.MemoryGiBSeconds,
 			StorageGibHours:        d.StorageGiBHours,
-			WakeCount:              d.WakeCount,
+			WakeCount:              d.WakeCount, WakeDurationMs: d.WakeDurationMS, WakeDurationCount: d.WakeDurationCount,
 		})
 	}
 	return resp, nil

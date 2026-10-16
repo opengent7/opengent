@@ -88,7 +88,12 @@
     "sandbox": "Sandbox runtimes",
     "agent": "Node Agent version",
     "heartbeat": "Last heartbeat",
-    "actionsFor": "Actions for {name}"
+    "actionsFor": "Actions for {name}",
+    "firewall": "Egress protection",
+    "firewallHelp": {
+      "unknown": "Not reported; scheduling paused. Check or upgrade Node Agent.",
+      "unhealthy": "Protection failed; scheduling paused. Check node logs and restore the firewall."
+    }
   },
   "formFactor": {
     "bare-metal": "Bare metal",

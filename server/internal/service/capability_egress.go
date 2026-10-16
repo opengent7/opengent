@@ -19,6 +19,7 @@ import (
 type EgressAllower interface {
 	CapabilityEgress(ctx context.Context, projectID string, targets []domain.EgressTarget) ([]CapabilityEgress, error)
 	AllowCapabilityEgress(ctx context.Context, in AllowEgressInput) ([]CapabilityEgress, error)
+	AllowCapabilityEgressTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID, userID string, in AllowEgressInput) error
 }
 
 // SetEgress 设置出站白名单的查询与放行（应用组装时注入；为 nil 时不计算未放行的域名）。

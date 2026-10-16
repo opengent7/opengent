@@ -16,6 +16,7 @@ import { Route as NativeLoginRouteImport } from './routes/native-login'
 import { Route as NoAccessRouteImport } from './routes/no-access'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppPlatformRouteImport } from './routes/_app/platform'
+import { Route as SsoVerifyRouteImport } from './routes/sso/verify'
 import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/index'
 import { Route as AppPlatformAgentsRouteImport } from './routes/_app/platform/agents'
 import { Route as AppPlatformAuditRouteImport } from './routes/_app/platform/audit'
@@ -42,6 +43,7 @@ import { Route as AppTTenantSlugConfigModelProvidersRouteImport } from './routes
 import { Route as AppTTenantSlugConfigQuotasRouteImport } from './routes/_app/t/$tenantSlug/config/quotas'
 import { Route as AppTTenantSlugInstancesIndexRouteImport } from './routes/_app/t/$tenantSlug/instances/index'
 import { Route as AppTTenantSlugInstancesInstanceIdRouteImport } from './routes/_app/t/$tenantSlug/instances/$instanceId'
+import { Route as AppTTenantSlugOperationsOperationIdRouteImport } from './routes/_app/t/$tenantSlug/operations/$operationId'
 import { Route as AppTTenantSlugProjectsIndexRouteImport } from './routes/_app/t/$tenantSlug/projects/index'
 import { Route as AppTTenantSlugProjectsProjectIdRouteImport } from './routes/_app/t/$tenantSlug/projects/$projectId'
 import { Route as AppTTenantSlugTargetsIndexRouteImport } from './routes/_app/t/$tenantSlug/targets/index'
@@ -80,6 +82,11 @@ const AppPlatformRoute = AppPlatformRouteImport.update({
   id: '/platform',
   path: '/platform',
   getParentRoute: () => AppRoute,
+} as any)
+const SsoVerifyRoute = SsoVerifyRouteImport.update({
+  id: '/sso/verify',
+  path: '/sso/verify',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AppPlatformIndexRoute = AppPlatformIndexRouteImport.update({
   id: '/',
@@ -219,6 +226,12 @@ const AppTTenantSlugInstancesInstanceIdRoute =
     path: '/$instanceId',
     getParentRoute: () => AppTTenantSlugInstancesRoute,
   } as any)
+const AppTTenantSlugOperationsOperationIdRoute =
+  AppTTenantSlugOperationsOperationIdRouteImport.update({
+    id: '/operations/$operationId',
+    path: '/operations/$operationId',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
 const AppTTenantSlugProjectsIndexRoute =
   AppTTenantSlugProjectsIndexRouteImport.update({
     id: '/projects/',
@@ -251,6 +264,7 @@ export interface FileRoutesByFullPath {
   '/native-login': typeof NativeLoginRoute
   '/no-access': typeof NoAccessRoute
   '/platform': typeof AppPlatformRouteWithChildren
+  '/sso/verify': typeof SsoVerifyRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/plans': typeof AppPlatformPlansRoute
@@ -276,6 +290,7 @@ export interface FileRoutesByFullPath {
   '/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
   '/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
   '/t/$tenantSlug/instances/$instanceId': typeof AppTTenantSlugInstancesInstanceIdRoute
+  '/t/$tenantSlug/operations/$operationId': typeof AppTTenantSlugOperationsOperationIdRoute
   '/t/$tenantSlug/projects/$projectId': typeof AppTTenantSlugProjectsProjectIdRoute
   '/t/$tenantSlug/targets/$targetId': typeof AppTTenantSlugTargetsTargetIdRoute
   '/t/$tenantSlug/instances/': typeof AppTTenantSlugInstancesIndexRoute
@@ -287,6 +302,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/native-login': typeof NativeLoginRoute
   '/no-access': typeof NoAccessRoute
+  '/sso/verify': typeof SsoVerifyRoute
   '/': typeof AppIndexRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
@@ -310,6 +326,7 @@ export interface FileRoutesByTo {
   '/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
   '/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
   '/t/$tenantSlug/instances/$instanceId': typeof AppTTenantSlugInstancesInstanceIdRoute
+  '/t/$tenantSlug/operations/$operationId': typeof AppTTenantSlugOperationsOperationIdRoute
   '/t/$tenantSlug/projects/$projectId': typeof AppTTenantSlugProjectsProjectIdRoute
   '/t/$tenantSlug/targets/$targetId': typeof AppTTenantSlugTargetsTargetIdRoute
   '/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesIndexRoute
@@ -324,6 +341,7 @@ export interface FileRoutesById {
   '/native-login': typeof NativeLoginRoute
   '/no-access': typeof NoAccessRoute
   '/_app/platform': typeof AppPlatformRouteWithChildren
+  '/sso/verify': typeof SsoVerifyRoute
   '/_app/': typeof AppIndexRoute
   '/_app/platform/agents': typeof AppPlatformAgentsRoute
   '/_app/platform/audit': typeof AppPlatformAuditRoute
@@ -350,6 +368,7 @@ export interface FileRoutesById {
   '/_app/t/$tenantSlug/config/model-providers': typeof AppTTenantSlugConfigModelProvidersRoute
   '/_app/t/$tenantSlug/config/quotas': typeof AppTTenantSlugConfigQuotasRoute
   '/_app/t/$tenantSlug/instances/$instanceId': typeof AppTTenantSlugInstancesInstanceIdRoute
+  '/_app/t/$tenantSlug/operations/$operationId': typeof AppTTenantSlugOperationsOperationIdRoute
   '/_app/t/$tenantSlug/projects/$projectId': typeof AppTTenantSlugProjectsProjectIdRoute
   '/_app/t/$tenantSlug/targets/$targetId': typeof AppTTenantSlugTargetsTargetIdRoute
   '/_app/t/$tenantSlug/instances/': typeof AppTTenantSlugInstancesIndexRoute
@@ -365,6 +384,7 @@ export interface FileRouteTypes {
     | '/native-login'
     | '/no-access'
     | '/platform'
+    | '/sso/verify'
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/plans'
@@ -390,6 +410,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/config/model-providers'
     | '/t/$tenantSlug/config/quotas'
     | '/t/$tenantSlug/instances/$instanceId'
+    | '/t/$tenantSlug/operations/$operationId'
     | '/t/$tenantSlug/projects/$projectId'
     | '/t/$tenantSlug/targets/$targetId'
     | '/t/$tenantSlug/instances/'
@@ -401,6 +422,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/native-login'
     | '/no-access'
+    | '/sso/verify'
     | '/'
     | '/platform/agents'
     | '/platform/audit'
@@ -424,6 +446,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/config/model-providers'
     | '/t/$tenantSlug/config/quotas'
     | '/t/$tenantSlug/instances/$instanceId'
+    | '/t/$tenantSlug/operations/$operationId'
     | '/t/$tenantSlug/projects/$projectId'
     | '/t/$tenantSlug/targets/$targetId'
     | '/t/$tenantSlug/instances'
@@ -437,6 +460,7 @@ export interface FileRouteTypes {
     | '/native-login'
     | '/no-access'
     | '/_app/platform'
+    | '/sso/verify'
     | '/_app/'
     | '/_app/platform/agents'
     | '/_app/platform/audit'
@@ -463,6 +487,7 @@ export interface FileRouteTypes {
     | '/_app/t/$tenantSlug/config/model-providers'
     | '/_app/t/$tenantSlug/config/quotas'
     | '/_app/t/$tenantSlug/instances/$instanceId'
+    | '/_app/t/$tenantSlug/operations/$operationId'
     | '/_app/t/$tenantSlug/projects/$projectId'
     | '/_app/t/$tenantSlug/targets/$targetId'
     | '/_app/t/$tenantSlug/instances/'
@@ -476,6 +501,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   NativeLoginRoute: typeof NativeLoginRoute
   NoAccessRoute: typeof NoAccessRoute
+  SsoVerifyRoute: typeof SsoVerifyRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -528,6 +554,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/platform'
       preLoaderRoute: typeof AppPlatformRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/sso/verify': {
+      id: '/sso/verify'
+      path: '/sso/verify'
+      fullPath: '/sso/verify'
+      preLoaderRoute: typeof SsoVerifyRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_app/platform/': {
       id: '/_app/platform/'
@@ -711,6 +744,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTTenantSlugInstancesInstanceIdRouteImport
       parentRoute: typeof AppTTenantSlugInstancesRoute
     }
+    '/_app/t/$tenantSlug/operations/$operationId': {
+      id: '/_app/t/$tenantSlug/operations/$operationId'
+      path: '/operations/$operationId'
+      fullPath: '/t/$tenantSlug/operations/$operationId'
+      preLoaderRoute: typeof AppTTenantSlugOperationsOperationIdRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
     '/_app/t/$tenantSlug/projects/': {
       id: '/_app/t/$tenantSlug/projects/'
       path: '/projects'
@@ -817,6 +857,7 @@ interface AppTTenantSlugRouteChildren {
   AppTTenantSlugConfigLifecycleRoute: typeof AppTTenantSlugConfigLifecycleRoute
   AppTTenantSlugConfigModelProvidersRoute: typeof AppTTenantSlugConfigModelProvidersRoute
   AppTTenantSlugConfigQuotasRoute: typeof AppTTenantSlugConfigQuotasRoute
+  AppTTenantSlugOperationsOperationIdRoute: typeof AppTTenantSlugOperationsOperationIdRoute
   AppTTenantSlugProjectsProjectIdRoute: typeof AppTTenantSlugProjectsProjectIdRoute
   AppTTenantSlugProjectsIndexRoute: typeof AppTTenantSlugProjectsIndexRoute
 }
@@ -838,6 +879,8 @@ const AppTTenantSlugRouteChildren: AppTTenantSlugRouteChildren = {
   AppTTenantSlugConfigModelProvidersRoute:
     AppTTenantSlugConfigModelProvidersRoute,
   AppTTenantSlugConfigQuotasRoute: AppTTenantSlugConfigQuotasRoute,
+  AppTTenantSlugOperationsOperationIdRoute:
+    AppTTenantSlugOperationsOperationIdRoute,
   AppTTenantSlugProjectsProjectIdRoute: AppTTenantSlugProjectsProjectIdRoute,
   AppTTenantSlugProjectsIndexRoute: AppTTenantSlugProjectsIndexRoute,
 }
@@ -866,6 +909,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   NativeLoginRoute: NativeLoginRoute,
   NoAccessRoute: NoAccessRoute,
+  SsoVerifyRoute: SsoVerifyRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

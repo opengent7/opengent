@@ -12,12 +12,17 @@ import (
 )
 
 const consumeOIDCLoginState = `-- name: ConsumeOIDCLoginState :one
-DELETE FROM oidc_login_states WHERE state_hash = $1 RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at
+DELETE FROM oidc_login_states WHERE tenant_id = $1 AND state_hash = $2 RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at
 `
 
+type ConsumeOIDCLoginStateParams struct {
+	TenantID  string
+	StateHash string
+}
+
 // 一次性：取出即删除。
-func (q *Queries) ConsumeOIDCLoginState(ctx context.Context, stateHash string) (OidcLoginState, error) {
-	row := q.db.QueryRow(ctx, consumeOIDCLoginState, stateHash)
+func (q *Queries) ConsumeOIDCLoginState(ctx context.Context, arg ConsumeOIDCLoginStateParams) (OidcLoginState, error) {
+	row := q.db.QueryRow(ctx, consumeOIDCLoginState, arg.TenantID, arg.StateHash)
 	var i OidcLoginState
 	err := row.Scan(
 		&i.StateHash,
@@ -29,6 +34,55 @@ func (q *Queries) ConsumeOIDCLoginState(ctx context.Context, stateHash string) (
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const consumeOIDCVerification = `-- name: ConsumeOIDCVerification :one
+DELETE FROM oidc_email_verifications WHERE tenant_id = $1 AND token_hash = $2 RETURNING token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to
+`
+
+type ConsumeOIDCVerificationParams struct {
+	TenantID  string
+	TokenHash string
+}
+
+func (q *Queries) ConsumeOIDCVerification(ctx context.Context, arg ConsumeOIDCVerificationParams) (OidcEmailVerification, error) {
+	row := q.db.QueryRow(ctx, consumeOIDCVerification, arg.TenantID, arg.TokenHash)
+	var i OidcEmailVerification
+	err := row.Scan(
+		&i.TokenHash,
+		&i.TenantID,
+		&i.Issuer,
+		&i.Subject,
+		&i.Email,
+		&i.Name,
+		&i.Groups,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ReturnTo,
+	)
+	return i, err
+}
+
+const createOIDCIdentity = `-- name: CreateOIDCIdentity :exec
+INSERT INTO oidc_identities (tenant_id, issuer, subject, user_id) VALUES ($1, $2, $3, $4)
+`
+
+type CreateOIDCIdentityParams struct {
+	TenantID string
+	Issuer   string
+	Subject  string
+	UserID   string
+}
+
+func (q *Queries) CreateOIDCIdentity(ctx context.Context, arg CreateOIDCIdentityParams) error {
+	_, err := q.db.Exec(ctx, createOIDCIdentity,
+		arg.TenantID,
+		arg.Issuer,
+		arg.Subject,
+		arg.UserID,
+	)
+	return err
 }
 
 const createOIDCLoginState = `-- name: CreateOIDCLoginState :exec
@@ -57,13 +111,115 @@ func (q *Queries) CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginS
 	return err
 }
 
-const deleteExpiredOIDCLoginStates = `-- name: DeleteExpiredOIDCLoginStates :exec
-DELETE FROM oidc_login_states WHERE expires_at < $1
+const createOIDCVerification = `-- name: CreateOIDCVerification :exec
+INSERT INTO oidc_email_verifications (token_hash, tenant_id, issuer, subject, email, name, groups, return_to, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
-func (q *Queries) DeleteExpiredOIDCLoginStates(ctx context.Context, expiresAt pgtype.Timestamptz) error {
-	_, err := q.db.Exec(ctx, deleteExpiredOIDCLoginStates, expiresAt)
+type CreateOIDCVerificationParams struct {
+	TokenHash string
+	TenantID  string
+	Issuer    string
+	Subject   string
+	Email     string
+	Name      string
+	Groups    []byte
+	ReturnTo  string
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) CreateOIDCVerification(ctx context.Context, arg CreateOIDCVerificationParams) error {
+	_, err := q.db.Exec(ctx, createOIDCVerification,
+		arg.TokenHash,
+		arg.TenantID,
+		arg.Issuer,
+		arg.Subject,
+		arg.Email,
+		arg.Name,
+		arg.Groups,
+		arg.ReturnTo,
+		arg.ExpiresAt,
+	)
 	return err
+}
+
+const deleteExpiredOIDCLoginStates = `-- name: DeleteExpiredOIDCLoginStates :exec
+DELETE FROM oidc_login_states WHERE tenant_id = $1 AND expires_at < $2
+`
+
+type DeleteExpiredOIDCLoginStatesParams struct {
+	TenantID string
+	Now      pgtype.Timestamptz
+}
+
+func (q *Queries) DeleteExpiredOIDCLoginStates(ctx context.Context, arg DeleteExpiredOIDCLoginStatesParams) error {
+	_, err := q.db.Exec(ctx, deleteExpiredOIDCLoginStates, arg.TenantID, arg.Now)
+	return err
+}
+
+const deleteOIDCVerificationsForSubject = `-- name: DeleteOIDCVerificationsForSubject :exec
+DELETE FROM oidc_email_verifications
+WHERE tenant_id = $1 AND issuer = $2 AND subject = $3
+`
+
+type DeleteOIDCVerificationsForSubjectParams struct {
+	TenantID string
+	Issuer   string
+	Subject  string
+}
+
+func (q *Queries) DeleteOIDCVerificationsForSubject(ctx context.Context, arg DeleteOIDCVerificationsForSubjectParams) error {
+	_, err := q.db.Exec(ctx, deleteOIDCVerificationsForSubject, arg.TenantID, arg.Issuer, arg.Subject)
+	return err
+}
+
+const getOIDCIdentity = `-- name: GetOIDCIdentity :one
+SELECT tenant_id, issuer, subject, user_id, created_at, updated_at FROM oidc_identities
+WHERE tenant_id = $1 AND issuer = $2 AND subject = $3
+`
+
+type GetOIDCIdentityParams struct {
+	TenantID string
+	Issuer   string
+	Subject  string
+}
+
+func (q *Queries) GetOIDCIdentity(ctx context.Context, arg GetOIDCIdentityParams) (OidcIdentity, error) {
+	row := q.db.QueryRow(ctx, getOIDCIdentity, arg.TenantID, arg.Issuer, arg.Subject)
+	var i OidcIdentity
+	err := row.Scan(
+		&i.TenantID,
+		&i.Issuer,
+		&i.Subject,
+		&i.UserID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getOIDCVerification = `-- name: GetOIDCVerification :one
+SELECT token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to FROM oidc_email_verifications WHERE token_hash = $1
+`
+
+// 匿名验证入口先由不透明令牌解析租户；仅在显式平台作用域调用，随后按租户消费。
+func (q *Queries) GetOIDCVerification(ctx context.Context, tokenHash string) (OidcEmailVerification, error) {
+	row := q.db.QueryRow(ctx, getOIDCVerification, tokenHash)
+	var i OidcEmailVerification
+	err := row.Scan(
+		&i.TokenHash,
+		&i.TenantID,
+		&i.Issuer,
+		&i.Subject,
+		&i.Email,
+		&i.Name,
+		&i.Groups,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ReturnTo,
+	)
+	return i, err
 }
 
 const getTenantSSOProvider = `-- name: GetTenantSSOProvider :one
@@ -88,6 +244,43 @@ func (q *Queries) GetTenantSSOProvider(ctx context.Context, tenantID string) (Te
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const lockOIDCEmail = `-- name: LockOIDCEmail :exec
+SELECT pg_advisory_xact_lock(hashtext('opengent.oidc_email:' || $1::text))
+`
+
+func (q *Queries) LockOIDCEmail(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, lockOIDCEmail, email)
+	return err
+}
+
+const lockOIDCSubject = `-- name: LockOIDCSubject :exec
+SELECT pg_advisory_xact_lock(hashtextextended(
+    'opengent.oidc_subject:' || $1::text || ':' || $2::text || ':' || $3::text,
+    0
+))
+`
+
+type LockOIDCSubjectParams struct {
+	TenantID string
+	Issuer   string
+	Subject  string
+}
+
+func (q *Queries) LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error {
+	_, err := q.db.Exec(ctx, lockOIDCSubject, arg.TenantID, arg.Issuer, arg.Subject)
+	return err
+}
+
+const pruneOIDCVerifications = `-- name: PruneOIDCVerifications :exec
+DELETE FROM oidc_email_verifications WHERE expires_at < $1
+`
+
+// 全平台过期清理，仅由平台作用域维护事务调用。
+func (q *Queries) PruneOIDCVerifications(ctx context.Context, expiresAt pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, pruneOIDCVerifications, expiresAt)
+	return err
 }
 
 const upsertTenantSSOProvider = `-- name: UpsertTenantSSOProvider :one

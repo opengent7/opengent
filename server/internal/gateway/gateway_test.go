@@ -136,6 +136,7 @@ func TestInstallFiles(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "install-node.sh"), []byte("#!/bin/sh\necho install\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "opengent-node-linux-amd64"), []byte("ELF"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "opengent-node-linux-amd64.sha256"), []byte("hash"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("nope"), 0o600)
 	h, _ := newGateway(t, func(o *Options) { o.InstallDir = dir })
 
@@ -145,6 +146,9 @@ func TestInstallFiles(t *testing.T) {
 	}
 	if rec := serve(h, http.MethodGet, "/install/opengent-node-linux-amd64", nil); rec.Code != http.StatusOK || rec.Body.String() != "ELF" {
 		t.Fatalf("binary: %d", rec.Code)
+	}
+	if rec := serve(h, http.MethodGet, "/install/opengent-node-linux-amd64.sha256", nil); rec.Code != http.StatusOK || rec.Body.String() != "hash" {
+		t.Fatalf("checksum: %d", rec.Code)
 	}
 	for _, p := range []string{"/install/secret.txt", "/install/install-node.sh", "/install/opengent-node-linux-arm64", "/install/..%2fsecret.txt"} {
 		if rec := serve(h, http.MethodGet, p, nil); rec.Code != http.StatusNotFound {

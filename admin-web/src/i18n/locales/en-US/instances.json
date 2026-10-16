@@ -86,6 +86,30 @@
     }
   },
   "actionsFor": "Actions for {name}",
+  "operation": {
+    "title": "Operation details",
+    "description": "Execution status for operation {id}.",
+    "view": "View details",
+    "type": "Operation",
+    "instance": "Instance",
+    "created": "Created",
+    "started": "Started",
+    "finished": "Finished",
+    "error": "Error",
+    "types": {
+      "create": "Create",
+      "start": "Start",
+      "stop": "Stop",
+      "delete": "Delete",
+      "purge": "Purge",
+      "undelete": "Undo delete",
+      "retry": "Retry",
+      "hibernate": "Hibernate",
+      "wake": "Wake",
+      "restart": "Restart",
+      "keep_awake": "Keep awake"
+    }
+  },
   "noActions": "No actions available in this state",
   "lifecycle": "Lifecycle actions",
   "fields": {
@@ -105,6 +129,7 @@
     "desired": "Desired state"
   },
   "desired": {
+    "hibernated": "Hibernated",
     "running": "Running",
     "stopped": "Stopped"
   },

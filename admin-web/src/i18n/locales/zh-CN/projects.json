@@ -4,6 +4,8 @@
     "slug": "标识",
     "status": "状态",
     "myRole": "我的角色",
+    "members": "成员数",
+    "instances": "实例数",
     "created": "创建时间",
     "description": "描述"
   },

@@ -48,5 +48,16 @@
   "invitation": {
     "pending": "Pending",
     "expired": "Expired"
+  },
+  "operation": {
+    "pending": "Pending",
+    "running": "Running",
+    "succeeded": "Succeeded",
+    "failed": "Failed"
+  },
+  "firewall": {
+    "unknown": "Not reported",
+    "healthy": "Healthy",
+    "unhealthy": "Unhealthy"
   }
 }

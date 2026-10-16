@@ -88,7 +88,12 @@
     "sandbox": "沙箱运行时",
     "agent": "Node Agent 版本",
     "heartbeat": "最后心跳",
-    "actionsFor": "{name} 的操作"
+    "actionsFor": "{name} 的操作",
+    "firewall": "出站防护",
+    "firewallHelp": {
+      "unknown": "尚未上报，暂停调度。请检查或升级 Node Agent。",
+      "unhealthy": "防护故障，暂停调度。请检查节点日志并恢复防火墙。"
+    }
   },
   "formFactor": {
     "bare-metal": "裸金属",

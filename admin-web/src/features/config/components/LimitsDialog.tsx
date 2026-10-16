@@ -15,6 +15,15 @@ import { QuotaLimitsForm, quotaValid } from "~/features/config/components/QuotaL
 import type { QuotaLimits } from "~/features/config/quota";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
+type LimitsDialogProps = {
+  title: string;
+  description: string;
+  initial: QuotaLimits;
+  save: (value: QuotaLimits) => Promise<unknown>;
+  invalidate: readonly unknown[];
+  onClose: () => void;
+};
+
 /** 编辑一组配额上限（项目配额、成员单独配额）。 */
 export function LimitsDialog({
   title,
@@ -23,14 +32,7 @@ export function LimitsDialog({
   save,
   invalidate,
   onClose,
-}: {
-  title: string;
-  description: string;
-  initial: QuotaLimits;
-  save: (v: QuotaLimits) => Promise<unknown>;
-  invalidate: readonly unknown[];
-  onClose: () => void;
-}) {
+}: LimitsDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const [value, setValue] = useState<QuotaLimits>(initial);
   const m = useApiMutation({

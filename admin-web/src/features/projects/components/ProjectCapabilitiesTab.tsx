@@ -11,18 +11,16 @@ import { McpTable, SkillsTable } from "~/features/capabilities/components/Capabi
 import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
 
 type Assignment = components["schemas"]["CapabilityAssignment"];
+type ProjectCapabilitiesTabProps = {
+  tenant: string;
+  project: components["schemas"]["Project"];
+};
 
 /**
  * 项目的 Skill、MCP 与插件（需求文档 §10.2.15）：调整租户公用条目在本项目的下发方式（继承 / 默认启用 / 可选 / 本项目停用），
  * 维护项目自用的 Skill 与 MCP。
  */
-export function ProjectCapabilitiesTab({
-  tenant,
-  project,
-}: {
-  tenant: string;
-  project: components["schemas"]["Project"];
-}) {
+export function ProjectCapabilitiesTab({ tenant, project }: ProjectCapabilitiesTabProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery(assignmentsQuery(tenant, project.id));
   const rows = query.data?.items.filter((a) => a.scope === "tenant");

@@ -213,6 +213,26 @@ test.describe("shell", () => {
       });
   });
 
+  test("personal time zone is saved to the account", async ({ page }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    state.userTimezone = "Mars/Olympus";
+    await page.goto("./t/acme/projects");
+    const projectRow = page.getByRole("row", { name: /Web/ });
+    await expect(projectRow).toContainText("2026年10月10日");
+    await page.getByRole("button", { name: "用户菜单" }).click();
+    await page.getByRole("menuitem", { name: "时区" }).click();
+    const dialog = page.getByRole("dialog", { name: "个人时区" });
+    await dialog.getByLabel("时区").click();
+    await page.getByRole("option", { name: "Pacific/Honolulu", exact: true }).click();
+    await dialog.getByRole("button", { name: "保存" }).click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText("时区已更新")).toBeVisible();
+    await expect(projectRow).toContainText("2026年10月9日");
+    await expect.poll(() => state.userTimezone).toBe("Pacific/Honolulu");
+    await expect(state.preferenceUpdates).toContainEqual({ timezone: "Pacific/Honolulu" });
+  });
+
   test("signing out returns to the login page", async ({ page }) => {
     await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme");

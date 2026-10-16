@@ -8,11 +8,14 @@
 # 进程：tini → og-init（root，只保留 CAP_SETUID / CAP_SETGID）→ runtime-agent（og-runtime，10002）与 T3 Runtime（agent，10001）。
 # T3 只监听 127.0.0.1:3773；入站一律经 Runtime Agent 的 mTLS 转发端口 7443（D-011）。
 # M1a 中 Codex 与 Claude Code 预装在镜像里（计划第二节），Agent Package 分发在 M1b / M2。
+#
+# 基础镜像按多架构 index digest 固定，保证同一份 Dockerfile 重建出相同的基础层。升级时标签与 digest 一起改：
+#   docker buildx imagetools inspect node:24-trixie-slim   # 取顶部 Digest（index，不是单架构 manifest）
 
-FROM node:24-trixie-slim
+FROM node:24-trixie-slim@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
 ARG T3_VERSION=0.0.46-nightly.20261013.3042
-ARG CODEX_VERSION=latest
-ARG CLAUDE_CODE_VERSION=latest
+ARG CODEX_VERSION=0.162.1
+ARG CLAUDE_CODE_VERSION=2.1.300
 # libatomic1：npm 发布的 t3 是原生二进制，依赖它（M0 发现 1）；bubblewrap：Codex 在 Linux 上的自带沙箱。
 # apt 使用 Debian 默认的 HTTP 源（索引有签名校验）；基础镜像不含 ca-certificates，不能直接改用 HTTPS 源。
 RUN apt-get update \

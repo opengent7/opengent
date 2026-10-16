@@ -33,6 +33,33 @@ func TestEffectiveModeCases(t *testing.T) {
 	}
 }
 
+func TestMemberVisibleInProject(t *testing.T) {
+	tenant := CapabilityEntry{Type: CapabilitySkill, Scope: "tenant"}
+	project := CapabilityEntry{Type: CapabilitySkill, Scope: "project", ProjectID: "p1"}
+	tests := []struct {
+		name           string
+		entry          CapabilityEntry
+		projectID      string
+		modes          CapabilityModes
+		projectManager bool
+		want           bool
+	}{
+		{name: "tenant capability enabled for member", entry: tenant, projectID: "p1", want: true},
+		{name: "tenant capability disabled for member", entry: tenant, projectID: "p1", modes: CapabilityModes{Project: ModeDisabled}},
+		{name: "tenant capability disabled remains manageable", entry: tenant, projectID: "p1", modes: CapabilityModes{Project: ModeDisabled}, projectManager: true, want: true},
+		{name: "project capability in same project", entry: project, projectID: "p1", want: true},
+		{name: "project capability in another project", entry: project, projectID: "p2"},
+		{name: "manager cannot expose another project capability", entry: project, projectID: "p2", projectManager: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := MemberVisibleInProject(tt.entry, tt.projectID, tt.modes, tt.projectManager); got != tt.want {
+				t.Fatalf("MemberVisibleInProject() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestInstanceEnabledAllCombinations 覆盖作用域 × 租户层 × 项目层 × 状态 × 是否发布 × 成员设置的全部组合（需求文档 §9.8）。
 func TestInstanceEnabledAllCombinations(t *testing.T) {
 	yes, no := true, false

@@ -50,12 +50,13 @@ func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Cl
 
 // TenantMember 是租户成员。
 type TenantMember struct {
-	UserID   string
-	Email    string
-	Name     string
-	Role     string
-	Status   string
-	JoinedAt time.Time
+	UserID      string
+	Email       string
+	Name        string
+	Role        string
+	Status      string
+	JoinedAt    time.Time
+	LastLoginAt *time.Time
 }
 
 // MemberPage 是一页租户成员。
@@ -100,7 +101,7 @@ func (s *MemberService) List(ctx context.Context, pageSize int, pageToken string
 		page.Items = make([]TenantMember, 0, len(rows))
 		for _, r := range rows {
 			page.Items = append(page.Items, TenantMember{
-				UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, Status: r.Status, JoinedAt: r.CreatedAt.Time,
+				UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, Status: r.Status, JoinedAt: r.CreatedAt.Time, LastLoginAt: timePtr(r.LastLoginAt),
 			})
 		}
 		return nil
@@ -124,7 +125,7 @@ type InviteResult struct {
 	Joined     bool
 	UserID     string
 	Invitation *sqlc.TenantInvitation
-	Token      string
+	token      string
 	EmailSent  bool
 }
 
@@ -203,7 +204,7 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 		if err != nil {
 			return err
 		}
-		res.Invitation, res.Token = &inv, token
+		res.Invitation, res.token = &inv, token
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "inviteTenantMember", ResourceType: "invitation", ResourceID: inv.ID,
 			Params: map[string]any{"email": email, "role": in.Role, "project_ids": projectIDs, "result": "invited"},
@@ -222,7 +223,7 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 	} else {
 		mailErr = s.notifier.SendInvitation(ctx, notify.Invitation{
 			To: email, Locale: i18n.Resolve(ic.tenant.DefaultLocale), TenantName: ic.tenant.Name,
-			InviterName: ic.inviterName, Role: in.Role, Token: res.Token,
+			InviterName: ic.inviterName, Role: in.Role, Token: res.token,
 			ExpiresAt: res.Invitation.ExpiresAt.Time, Timezone: ic.tenant.DefaultTimezone,
 		})
 	}
@@ -492,7 +493,7 @@ func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResu
 		if err := addMemberships(ctx, q, inv.TenantID, user.ID, inv.Role, inv.ProjectIds, inv.InvitedBy.String); err != nil {
 			return err
 		}
-		if err := q.MarkInvitationAccepted(ctx, sqlc.MarkInvitationAcceptedParams{ID: inv.ID, AcceptedAt: ts(s.clock.Now())}); err != nil {
+		if err := q.MarkInvitationAccepted(ctx, sqlc.MarkInvitationAcceptedParams{TenantID: inv.TenantID, ID: inv.ID, AcceptedAt: ts(s.clock.Now())}); err != nil {
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{

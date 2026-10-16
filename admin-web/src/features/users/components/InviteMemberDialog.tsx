@@ -1,6 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
-import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -39,7 +38,6 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { userKeys } from "~/features/users/api";
-import { inviteLink } from "~/features/users/inviteLink";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 const ROLES = ["member", "tenant_admin", "auditor"] as const;
@@ -50,12 +48,11 @@ type InviteMemberDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-/** 邀请成员：已注册的邮箱直接加入；未注册时生成邀请，未发出邮件时显示可复制的邀请链接（只显示一次）。 */
+/** 邀请成员：已注册的邮箱直接加入；未注册时由服务端发送一次性邀请。 */
 export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberDialogProps) {
   const { t } = useTranslation(["users", "common"]);
   const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: open });
-  const [link, setLink] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [deliveryFailed, setDeliveryFailed] = useState(false);
   const schema = z.object({
     email: z.email(t("users:invite.invalidEmail")),
     role: z.enum(ROLES),
@@ -69,10 +66,13 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
   const invite = useApiMutation({
     mutationFn: (v: Values) => api.members.inviteTenant({ path: { tenant }, body: v }),
     invalidate: [userKeys.members(tenant), userKeys.invitations(tenant)],
-    success: (r) => (r.status === "joined" ? t("users:invite.joined") : t("users:invite.invited")),
+    success: (r) => {
+      if (r.status === "invited" && !r.email_sent) return undefined;
+      return r.status === "joined" ? t("users:invite.joined") : t("users:invite.invited");
+    },
     onSuccess: (r) => {
-      if (r.status === "invited" && r.invitation_token && !r.email_sent) {
-        setLink(inviteLink(r.invitation_token));
+      if (r.status === "invited" && !r.email_sent) {
+        setDeliveryFailed(true);
       } else {
         close(false);
       }
@@ -82,8 +82,7 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
   function close(next: boolean) {
     if (!next) {
       form.reset();
-      setLink(null);
-      setCopied(false);
+      setDeliveryFailed(false);
     }
     onOpenChange(next);
   }
@@ -98,33 +97,12 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
           <DialogTitle>{t("users:invite.title")}</DialogTitle>
           <DialogDescription>{t("users:invite.description")}</DialogDescription>
         </DialogHeader>
-        {link ? (
+        {deliveryFailed ? (
           <div className="flex flex-col gap-3">
-            <Alert>
-              <AlertTitle>{t("users:invite.linkTitle")}</AlertTitle>
-              <AlertDescription>{t("users:invite.linkDescription")}</AlertDescription>
+            <Alert variant="destructive">
+              <AlertTitle>{t("users:invite.deliveryFailedTitle")}</AlertTitle>
+              <AlertDescription>{t("users:invite.deliveryFailedDescription")}</AlertDescription>
             </Alert>
-            <div className="flex gap-2">
-              <Input
-                readOnly
-                value={link}
-                aria-label={t("users:invite.linkTitle")}
-                className="font-mono"
-              />
-              <Button
-                variant="outline"
-                onClick={() => {
-                  void navigator.clipboard.writeText(link).then(() => setCopied(true));
-                }}
-              >
-                {copied ? (
-                  <CheckIcon data-icon="inline-start" />
-                ) : (
-                  <CopyIcon data-icon="inline-start" />
-                )}
-                {copied ? t("common:actions.copied") : t("common:actions.copy")}
-              </Button>
-            </div>
             <DialogFooter>
               <Button onClick={() => close(false)}>{t("common:actions.done")}</Button>
             </DialogFooter>

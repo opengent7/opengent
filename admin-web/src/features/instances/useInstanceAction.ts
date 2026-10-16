@@ -1,15 +1,28 @@
 import { OpenGentOperationError, waitForOperation } from "@opengent/sdk";
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { errorMessage, errorRequestId } from "~/api/errors";
 import { toast } from "~/components/ui/toast";
+import { dashboardKeys } from "~/features/dashboard/api";
 import type { InstanceAction } from "~/features/instances/actions";
 import { instanceKeys } from "~/features/instances/api";
 
 type Target = { id: string; name: string };
 type RunOptions = { hours?: number };
+
+/** 实例状态同时出现在实例页与概览卡片；操作后精确失效这两组缓存。 */
+export async function invalidateInstanceViews(
+  queryClient: QueryClient,
+  tenant: string,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: instanceKeys.all(tenant) }),
+    queryClient.invalidateQueries({ queryKey: dashboardKeys.instances(tenant) }),
+  ]);
+}
 
 /**
  * 执行实例操作：202 操作以 toast 展示进度并等待完成（AGENTS.md §4.3）；同步完成的操作（钉住等）直接提示。
@@ -18,7 +31,8 @@ type RunOptions = { hours?: number };
 export function useInstanceAction(tenant: string) {
   const { t } = useTranslation("instances");
   const queryClient = useQueryClient();
-  const refresh = () => queryClient.invalidateQueries({ queryKey: instanceKeys.all(tenant) });
+  const router = useRouter();
+  const refresh = () => invalidateInstanceViews(queryClient, tenant);
 
   async function call(action: InstanceAction, inst: Target, opts: RunOptions) {
     const path = { instance: inst.id };
@@ -73,6 +87,14 @@ export function useInstanceAction(tenant: string) {
       type: "loading",
       title: t(`actions.${action}.running`, { name: inst.name }),
       timeout: 0,
+      actionProps: {
+        children: t("operation.view"),
+        onClick: () =>
+          void router.navigate({
+            to: "/t/$tenantSlug/operations/$operationId",
+            params: { tenantSlug: tenant, operationId: op.id },
+          }),
+      },
     });
     try {
       await waitForOperation(api, op.id, { intervalMs: 1500 });

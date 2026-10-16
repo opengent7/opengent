@@ -54,7 +54,7 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 }
 
 const listNotificationsPage = `-- name: ListNotificationsPage :many
-SELECT id, user_id, tenant_id, type, title, body, data, read_at, created_at FROM notifications
+SELECT id, user_id, tenant_id, type, title, body, data, read_at, created_at, updated_at FROM notifications
 WHERE user_id = $1
   AND (NOT $2::boolean OR read_at IS NULL)
   AND ($3::timestamptz IS NULL
@@ -96,6 +96,7 @@ func (q *Queries) ListNotificationsPage(ctx context.Context, arg ListNotificatio
 			&i.Data,
 			&i.ReadAt,
 			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -108,7 +109,7 @@ func (q *Queries) ListNotificationsPage(ctx context.Context, arg ListNotificatio
 }
 
 const markAllNotificationsRead = `-- name: MarkAllNotificationsRead :execrows
-UPDATE notifications SET read_at = $1::timestamptz
+UPDATE notifications SET read_at = $1::timestamptz, updated_at = now()
 WHERE user_id = $2 AND read_at IS NULL
 `
 
@@ -126,7 +127,7 @@ func (q *Queries) MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotif
 }
 
 const markNotificationRead = `-- name: MarkNotificationRead :execrows
-UPDATE notifications SET read_at = coalesce(read_at, $1::timestamptz)
+UPDATE notifications SET read_at = coalesce(read_at, $1::timestamptz), updated_at = now()
 WHERE user_id = $2 AND id = $3
 `
 

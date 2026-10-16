@@ -124,8 +124,6 @@ var (
 type rule struct {
 	allowed   []InstanceState
 	adminOnly []InstanceState
-	// inTransition 为 true 表示过渡状态下也允许（不是变更类操作，如 :pin）。
-	inTransition bool
 }
 
 var actionRules = map[InstanceAction]rule{
@@ -152,14 +150,6 @@ var actionRules = map[InstanceAction]rule{
 	}},
 	ActionUndelete: {allowed: []InstanceState{StateDeletePending}},
 	ActionRestore:  {allowed: []InstanceState{StateArchived}},
-	ActionPin: {
-		allowed:      []InstanceState{StateRunning, StateHibernated, StateStopped, StateFailed, StateArchived, StateUnavailable},
-		inTransition: true,
-	},
-	ActionUnpin: {
-		allowed:      []InstanceState{StateRunning, StateHibernated, StateStopped, StateFailed, StateArchived, StateUnavailable},
-		inTransition: true,
-	},
 }
 
 // CheckAction 按需求文档 §5.2.1 的状态 × 操作矩阵判定操作能否执行。admin 表示调用者是该实例所在项目的
@@ -179,14 +169,14 @@ func CheckAction(s InstanceState, a InstanceAction, admin bool) error {
 		}
 		return ErrInvalidState
 	}
+	if a == ActionPin || a == ActionUnpin {
+		return nil
+	}
 	r, ok := actionRules[a]
 	if !ok {
 		return ErrInvalidState
 	}
 	if s.IsTransitional() {
-		if r.inTransition {
-			return nil
-		}
 		return ErrOperationInProgress
 	}
 	if slices.Contains(r.allowed, s) {
@@ -277,9 +267,16 @@ var (
 	ErrInvalidClassKey       = errors.New("key must be 1-63 characters of lowercase letters, digits and hyphens, starting with a letter or digit")
 	ErrInvalidClassResources = errors.New("cpu, memory or disk is out of range")
 	ErrInvalidTargetTypes    = errors.New("allowed target types must be a non-empty subset of the supported types")
+	ErrTargetTypeNotAllowed  = errors.New("target type is not allowed by the instance class")
 	ErrSandboxNotSupported   = errors.New("docker targets only support the standard sandbox level in this release")
 	ErrSandboxBelowMinimum   = errors.New("sandbox level is below the tenant's minimum sandbox level")
 )
+
+// TargetTypeAllowed reports whether a target type is allowed by the instance
+// class selected for an instance.
+func TargetTypeAllowed(allowed []string, targetType string) bool {
+	return slices.Contains(allowed, targetType)
+}
 
 // ValidateInstanceClass 校验规格（需求文档 §10.2.6）。tenantMinLevel 为租户安全策略中的最低沙箱等级（空表示 standard）。
 // M1b 只有 Docker 目标，Docker 上的 gVisor 为 P1（M5），因此允许 Docker 的规格只能是 standard。

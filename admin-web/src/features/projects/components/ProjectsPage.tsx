@@ -24,7 +24,8 @@ import { CreateProjectDialog } from "~/features/projects/components/CreateProjec
 import { useProjectActions } from "~/features/projects/useProjectActions";
 import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
-import { formatDate } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatNumber } from "~/lib/format";
 
 type Project = components["schemas"]["Project"];
 export type ProjectStatusFilter = "all" | "active" | "archived";
@@ -36,6 +37,7 @@ type ProjectsPageProps = { q: string; status: ProjectStatusFilter };
  * 搜索与状态筛选同步到 URL。
  */
 export function ProjectsPage({ q, status }: ProjectsPageProps) {
+  const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["projects", "nav", "common", "shell"]);
   const access = useCurrentAccess()!;
   const tenant = access.tenant.slug;
@@ -97,6 +99,18 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
           {row.original.my_role ? t(`shell:roles.${row.original.my_role}`) : "—"}
         </span>
       ),
+    },
+    {
+      id: "members",
+      header: t("projects:fields.members"),
+      meta: { className: "tabular-nums" },
+      cell: ({ row }) => formatNumber(row.original.member_count),
+    },
+    {
+      id: "instances",
+      header: t("projects:fields.instances"),
+      meta: { className: "tabular-nums" },
+      cell: ({ row }) => formatNumber(row.original.instance_count),
     },
     {
       id: "created",

@@ -5,17 +5,14 @@ import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "~/co
 
 export const AGENT_KINDS = ["claude-code", "codex", "opencode", "cursor"] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
+type AgentPickerProps = {
+  value: AgentKind[];
+  onChange: (value: AgentKind[]) => void;
+  idPrefix: string;
+};
 
 /** 适用的 Agent；不选表示全部。 */
-export function AgentPicker({
-  value,
-  onChange,
-  idPrefix,
-}: {
-  value: AgentKind[];
-  onChange: (v: AgentKind[]) => void;
-  idPrefix: string;
-}) {
+export function AgentPicker({ value, onChange, idPrefix }: AgentPickerProps) {
   const { t } = useTranslation("capabilities");
   return (
     <FieldSet>

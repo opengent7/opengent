@@ -66,6 +66,11 @@ func TestSafeReturnTo(t *testing.T) {
 		"https://evil.example":   "/",
 		"//evil.example/path":    "/",
 		"/\\evil.example":        "/",
+		"/safe\\still-unsafe":    "/",
+		"/\t/evil.example":       "/",
+		"/ok\x00still-control":   "/",
+		"/ok\x1fstill-control":   "/",
+		"/ok\x7fstill-control":   "/",
 		"/ok\r\nSet-Cookie: x=y": "/",
 		"relative":               "/",
 	} {

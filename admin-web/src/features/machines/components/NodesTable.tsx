@@ -106,6 +106,23 @@ export function NodesTable({
       ),
     },
     {
+      id: "firewall",
+      header: t("machines:node.firewall"),
+      cell: ({ row }) => {
+        const status = row.original.firewall_status ?? "unknown";
+        return (
+          <div className="flex max-w-56 flex-col gap-1">
+            <StatusBadge kind="firewall" status={status} />
+            {status !== "healthy" ? (
+              <span className="text-xs text-muted-foreground">
+                {t(`machines:node.firewallHelp.${status}`)}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
+    },
+    {
       id: "resources",
       header: t("machines:node.resources"),
       meta: { label: t("machines:node.resources") },

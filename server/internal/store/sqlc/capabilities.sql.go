@@ -848,6 +848,46 @@ func (q *Queries) ListCapabilityAssignments(ctx context.Context, arg ListCapabil
 	return items, nil
 }
 
+const listCapabilityAssignmentsForProjects = `-- name: ListCapabilityAssignmentsForProjects :many
+SELECT tenant_id, project_id, capability_type, capability_id, mode, created_at, updated_at FROM capability_assignments
+WHERE tenant_id = $1
+  AND (project_id = '' OR project_id = ANY($2::text[]))
+`
+
+type ListCapabilityAssignmentsForProjectsParams struct {
+	TenantID   string
+	ProjectIds []string
+}
+
+// 租户层与调用者所属多个项目的下发方式；服务层用一次查询计算无项目筛选的可见性。
+func (q *Queries) ListCapabilityAssignmentsForProjects(ctx context.Context, arg ListCapabilityAssignmentsForProjectsParams) ([]CapabilityAssignment, error) {
+	rows, err := q.db.Query(ctx, listCapabilityAssignmentsForProjects, arg.TenantID, arg.ProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CapabilityAssignment{}
+	for rows.Next() {
+		var i CapabilityAssignment
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ProjectID,
+			&i.CapabilityType,
+			&i.CapabilityID,
+			&i.Mode,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCapabilitySyncInstances = `-- name: ListCapabilitySyncInstances :many
 SELECT tenant_id, id FROM agent_instances
 WHERE state = 'running' AND node_id IS NOT NULL
@@ -959,7 +999,7 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 }
 
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before FROM agent_instances
 WHERE tenant_id = $1 AND state = 'running' AND node_id IS NOT NULL
   AND ($2::text IS NULL OR id = $2)
 `
@@ -1009,6 +1049,9 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 			&i.SandboxLevel,
 			&i.KeepAwakeUntil,
 			&i.SessionRevokeVersion,
+			&i.ActualStateChangedAt,
+			&i.NodeRecoveryAttempts,
+			&i.NodeRecoveryNotBefore,
 		); err != nil {
 			return nil, err
 		}

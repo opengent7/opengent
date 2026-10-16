@@ -36,10 +36,12 @@ import { Switch } from "~/components/ui/switch";
 import { agentsQuery, agentVersionsQuery, catalogKeys } from "~/features/platform/api";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDate } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Agent = components["schemas"]["AgentDefinition"];
 type Version = components["schemas"]["AgentVersion"];
+type AgentCardProps = { agent: Agent };
+type AddVersionDialogProps = { agent: Agent; onClose: () => void };
 /** 与后端 domain.NextAgentVersionStatus 一致，只决定菜单中显示的操作，以服务端结果为准。 */
 const CAN = {
   verify: ["discovered", "testing"],
@@ -68,7 +70,8 @@ export function AgentCatalogPage() {
   );
 }
 
-function AgentCard({ agent }: { agent: Agent }) {
+function AgentCard({ agent }: AgentCardProps) {
+  const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "agents", "common"]);
   const versions = useQuery(agentVersionsQuery(agent.key));
   const [adding, setAdding] = useState(false);
@@ -263,7 +266,7 @@ function AgentCard({ agent }: { agent: Agent }) {
   );
 }
 
-function AddVersionDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) {
+function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
   const { t } = useTranslation(["platform", "agents", "common"]);
   const [version, setVersion] = useState("");
   const [runtime, setRuntime] = useState("");

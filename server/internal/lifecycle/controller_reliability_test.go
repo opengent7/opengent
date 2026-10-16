@@ -175,6 +175,7 @@ func reliabilityInstanceValues(i sqlc.AgentInstance) []any {
 		i.InstanceClass, i.CpuMillis, i.MemoryBytes, i.DiskBytes, i.RuntimeVersionID, i.Image, i.SandboxRuntime,
 		i.ActualState, i.ActualDetail, i.StatusReason, i.StatusMessage, i.DeleteAfter, i.Pinned, i.LastActiveAt,
 		i.StateChangedAt, i.CreatedAt, i.UpdatedAt, i.SandboxLevel, i.KeepAwakeUntil, i.SessionRevokeVersion,
+		i.ActualStateChangedAt, i.NodeRecoveryAttempts, i.NodeRecoveryNotBefore,
 	}
 }
 
@@ -223,4 +224,24 @@ func TestConfigureRebuildsSnapshotAfterStaleResponse(t *testing.T) {
 		t.Fatalf("configuration was not rebuilt: calls=%d err=%v", calls, err)
 	}
 	c.clearConfig(op.ID)
+}
+
+func TestFirewallPauseLogsWarnOncePerOperation(t *testing.T) {
+	var logs strings.Builder
+	c := &Controller{o: Options{Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))}}
+	inst := sqlc.AgentInstance{ID: "ins_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}}
+	op := sqlc.Operation{ID: "op_test"}
+	for range 3 {
+		c.logStartupPaused(context.Background(), op, inst, "instance startup paused for unhealthy host firewall")
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 1 {
+		t.Fatalf("pause warnings = %d, want 1:\n%s", n, logs.String())
+	}
+	if !c.forgetStartupPause(op.ID) || c.forgetStartupPause(op.ID) {
+		t.Fatal("forgetStartupPause must report the pause exactly once")
+	}
+	c.logStartupPaused(context.Background(), op, inst, "instance startup paused for unhealthy host firewall")
+	if n := strings.Count(logs.String(), "level=WARN"); n != 2 {
+		t.Fatalf("a new pause after recovery must warn again; warnings = %d", n)
+	}
 }

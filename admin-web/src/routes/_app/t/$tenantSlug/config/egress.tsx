@@ -8,7 +8,10 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/egress")({
   validateSearch: z.object({
     tab: z.enum(EGRESS_TABS).catch("rules").default("rules"),
     status: z.enum(["pending", "approved", "rejected"]).catch("pending").default("pending"),
+    instance: z.string().optional(),
     host: z.string().optional(),
+    since: z.string().optional(),
+    until: z.string().optional(),
     cursor: z.string().optional(),
   }),
   search: {

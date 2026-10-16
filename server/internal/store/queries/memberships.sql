@@ -13,7 +13,7 @@ WHERE m.user_id = $1
 ORDER BY t.name;
 
 -- name: ListMembersPage :many
-SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name
+SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
@@ -22,7 +22,7 @@ ORDER BY m.created_at, m.user_id
 LIMIT sqlc.arg('page_limit');
 
 -- name: GetMember :one
-SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name
+SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.user_id = $2;
 

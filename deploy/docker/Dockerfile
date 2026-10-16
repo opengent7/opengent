@@ -63,7 +63,10 @@ RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.
     mkdir -p /out/install \
     && for arch in amd64 arm64; do \
       GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X github.com/opengent7/opengent/server/internal/version.Version=${VERSION} -X github.com/opengent7/opengent/server/internal/version.Commit=${COMMIT}" \
-        -o /out/install/opengent-node-linux-$arch ./cmd/node || exit 1; \
+        -o /out/install/opengent-node-linux-$arch ./cmd/node \
+        && cd /out/install \
+        && sha256sum opengent-node-linux-$arch > opengent-node-linux-$arch.sha256 \
+        && cd /src/server || exit 1; \
     done
 
 FROM gcr.io/distroless/static-debian12:nonroot AS server
@@ -84,7 +87,7 @@ COPY --chmod=0644 deploy/scripts/install-node.sh /opt/opengent/install/install-n
 COPY --chmod=0644 deploy/scripts/uninstall-node.sh /opt/opengent/install/uninstall-node.sh
 ENTRYPOINT ["/usr/local/bin/opengent-gateway"]
 
-# Node Agent 需要访问宿主机的 Docker 套接字，以 root 运行（与 systemd 安装方式一致）；带 nft 用于宿主机侧的补充防线。
+# Node Agent 需要访问宿主机的 Docker 套接字，以 root 运行（与 systemd 安装方式一致）；带 nft 用于路由实例的主隔离边界。
 FROM alpine:3.22 AS node
 RUN apk add --no-cache nftables
 COPY --from=build /out/node /usr/local/bin/opengent-node

@@ -40,7 +40,7 @@ func buildRuntimeTestImage(t *testing.T, cli *dockerclient.Client, goarch string
 	t.Helper()
 	dir := t.TempDir()
 	for name, pkg := range map[string]string{"og-init": "./cmd/og-init", "runtime-agent": "./cmd/runtime-agent", "t3": "./test/testdata/faket3"} {
-		cmd := exec.Command("go", "build", "-o", filepath.Join(dir, name), pkg)
+		cmd := exec.Command("go", "build", "-o", filepath.Join(dir, name), pkg) //nolint:gosec // name and package come from the fixed map above
 		cmd.Dir = ".."
 		cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+goarch, "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -63,7 +63,7 @@ ENTRYPOINT ["/opt/opengent/runtime/og-init"]
 	}
 	add("Dockerfile", []byte(dockerfile), 0o644)
 	for _, name := range []string{"og-init", "runtime-agent", "t3"} {
-		b, err := os.ReadFile(filepath.Join(dir, name))
+		b, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // name is fixed and dir is test-owned
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +129,7 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	name := "og-" + spec.InstanceID
 	t.Cleanup(func() {
 		if t.Failed() {
-			out, _ := exec.Command("docker", "logs", name).CombinedOutput()
+			out, _ := exec.Command("docker", "logs", name).CombinedOutput() //nolint:gosec // name is derived from the generated instance ID
 			t.Logf("container logs:\n%s", out)
 		}
 		_ = prov.Delete(ctx, spec.InstanceID, false)
@@ -277,7 +277,7 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	}
 
 	// 日志：T3 启动时打印的凭据被过滤，密钥不进入容器日志。
-	logs, _ := exec.Command("docker", "logs", name).CombinedOutput()
+	logs, _ := exec.Command("docker", "logs", name).CombinedOutput() //nolint:gosec // name is derived from the generated instance ID
 	if bytes.Contains(logs, []byte("fake-startup-secret-token")) || bytes.Contains(logs, []byte("sk-test-secret-value")) ||
 		bytes.Contains(logs, []byte("fake-pairing-credential")) {
 		t.Fatalf("secrets leaked into container logs:\n%s", logs)

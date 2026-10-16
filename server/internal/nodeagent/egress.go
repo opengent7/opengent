@@ -87,7 +87,9 @@ func (w *EgressWriter) Render(ctx context.Context, p *tunnelv1.EgressPolicy) (in
 	if w.Firewall != nil {
 		pairs := make([]Pair, 0, len(file.Instances))
 		for _, c := range file.Instances {
-			pairs = append(pairs, Pair{Instance: c.IP, Proxy: docker.ProxyAddr(c.IP)})
+			pairs = append(pairs, Pair{
+				Instance: c.IP, Proxy: docker.ProxyAddr(c.IP), InstanceID: c.InstanceID, TenantID: c.TenantID,
+			})
 		}
 		if err := w.Firewall.Apply(ctx, pairs); err != nil {
 			return 0, err

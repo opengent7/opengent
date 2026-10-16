@@ -3,14 +3,459 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
+
+func testProvider(t *testing.T, h http.Handler, opts Options) *Provider {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	cli, err := client.New(
+		client.WithHTTPClient(srv.Client()),
+		client.WithHost("tcp://"+srv.Listener.Addr().String()),
+		client.WithAPIVersion("1.52"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+	return &Provider{cli: cli, opts: opts}
+}
+
+func TestRoutedEgressRequiresGatewayPriorityAPI(t *testing.T) {
+	var created bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.47")
+		switch {
+		case r.Method == http.MethodGet && path == "/networks/og-ins_a-net":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"not found"}`))
+		case r.Method == http.MethodPost && path == "/networks/create":
+			created = true
+			w.WriteHeader(http.StatusCreated)
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	cli, err := client.New(
+		client.WithHTTPClient(srv.Client()),
+		client.WithHost("tcp://"+srv.Listener.Addr().String()),
+		client.WithAPIVersion("1.47"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cli.Close() }()
+	p := &Provider{
+		cli: cli,
+		opts: Options{
+			SubnetPool: netip.MustParsePrefix("10.213.0.0/16"),
+			Egress:     &EgressOptions{Routed: true},
+		},
+	}
+	_, err = p.ensureNetwork(context.Background(), "ins_a", "tnt_a")
+	if err == nil || !strings.Contains(err.Error(), "Docker API 1.48") {
+		t.Fatalf("old Docker API error = %v", err)
+	}
+	if created {
+		t.Fatal("routed network was created before rejecting old Docker API")
+	}
+	boundaryClient, err := client.New(client.WithAPIVersion("1.48"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = boundaryClient.Close() }()
+	boundary := &Provider{cli: boundaryClient, opts: Options{Egress: &EgressOptions{Routed: true}}}
+	if err := boundary.requireRoutedGatewayPriority(); err != nil {
+		t.Fatalf("Docker API 1.48 rejected: %v", err)
+	}
+}
+
+func TestEgressNetworkingConfigPinsRoutedDefaultGateway(t *testing.T) {
+	routed := egressNetworkingConfig(&EgressOptions{Routed: true})
+	if endpoint := routed.EndpointsConfig[egressOutNetwork]; endpoint == nil || endpoint.GwPriority != 1 {
+		t.Fatalf("routed egress endpoint = %+v", endpoint)
+	}
+	internal := egressNetworkingConfig(&EgressOptions{})
+	if endpoint := internal.EndpointsConfig[egressOutNetwork]; endpoint == nil || endpoint.GwPriority != 0 {
+		t.Fatalf("internal egress endpoint = %+v", endpoint)
+	}
+	tests := []struct {
+		name     string
+		networks map[string]*network.EndpointSettings
+		want     bool
+	}{
+		{name: "pinned", networks: map[string]*network.EndpointSettings{
+			egressOutNetwork: {GwPriority: 1}, "og-ins_a-net": {GwPriority: 0},
+		}, want: true},
+		{name: "legacy proxy", networks: map[string]*network.EndpointSettings{
+			egressOutNetwork: {GwPriority: 0}, "og-ins_a-net": {GwPriority: 0},
+		}},
+		{name: "competing endpoint", networks: map[string]*network.EndpointSettings{
+			egressOutNetwork: {GwPriority: 1}, "unexpected": {GwPriority: 2},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := egressGatewayPriorityReady(tt.networks); got != tt.want {
+				t.Fatalf("egressGatewayPriorityReady() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRoutedInstanceUsesNoRestartPolicy(t *testing.T) {
+	for _, tt := range []struct {
+		name              string
+		kernelWithoutIPv6 bool
+		wantSysctls       map[string]string
+	}{
+		{name: "kernel with IPv6", wantSysctls: routedIPv6Sysctls()},
+		{name: "kernel without IPv6", kernelWithoutIPv6: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var restart string
+			var sysctls map[string]string
+			p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+				if r.Method != http.MethodPost || path != "/containers/create" {
+					t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				var req struct {
+					HostConfig struct {
+						RestartPolicy struct {
+							Name string `json:"Name"`
+						} `json:"RestartPolicy"`
+						Sysctls map[string]string `json:"Sysctls"`
+					} `json:"HostConfig"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+				}
+				restart = req.HostConfig.RestartPolicy.Name
+				sysctls = req.HostConfig.Sysctls
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"Id":"new","Warnings":[]}`))
+			}), Options{Egress: &EgressOptions{Routed: true}})
+			p.kernelWithoutIPv6 = tt.kernelWithoutIPv6
+			if err := p.create(context.Background(), Spec{InstanceID: "ins_a", TenantID: "tnt_a", Image: "runtime:test"}, "hash"); err != nil {
+				t.Fatal(err)
+			}
+			if restart != "no" {
+				t.Fatalf("restart policy = %q, want no", restart)
+			}
+			if !maps.Equal(sysctls, tt.wantSysctls) {
+				t.Fatalf("routed container sysctls = %v, want %v", sysctls, tt.wantSysctls)
+			}
+		})
+	}
+}
+
+func TestKernelWithoutIPv6(t *testing.T) {
+	dir := t.TempDir()
+	if kernelWithoutIPv6(dir) {
+		t.Fatal("existing IPv6 proc directory reported as missing")
+	}
+	missing := filepath.Join(dir, "missing")
+	if got, want := kernelWithoutIPv6(missing), runtime.GOOS == "linux"; got != want {
+		t.Fatalf("kernelWithoutIPv6(missing) = %v, want %v on %s", got, want, runtime.GOOS)
+	}
+}
+
+func TestStartBarrierWrapsOnlyContainerStart(t *testing.T) {
+	var events []string
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		if r.Method != http.MethodPost || path != "/containers/og-ins_a/start" {
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		events = append(events, "docker-start")
+		w.WriteHeader(http.StatusNoContent)
+	}), Options{})
+	p.SetStartBarrier(func(_ context.Context, start func() error) error {
+		events = append(events, "barrier-before")
+		err := start()
+		events = append(events, "barrier-after")
+		return err
+	})
+	if err := p.Start(context.Background(), "ins_a"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprint(events), "[barrier-before docker-start barrier-after]"; got != want {
+		t.Fatalf("events = %s, want %s", got, want)
+	}
+}
+
+func TestManagedBridgeNetworkOptionsDisableIPv6(t *testing.T) {
+	opts := managedBridgeNetworkOptions(map[string]string{LabelManaged: "true"})
+	if opts.EnableIPv4 == nil || !*opts.EnableIPv4 || opts.EnableIPv6 == nil || *opts.EnableIPv6 {
+		t.Fatalf("IP family options = ipv4:%v ipv6:%v", opts.EnableIPv4, opts.EnableIPv6)
+	}
+	disableBridgeMasquerade(&opts)
+	if !bridgeMasqueradeDisabled(opts.Options) {
+		t.Fatalf("routed bridge masquerade options = %v", opts.Options)
+	}
+}
+
+func TestInstanceIPv4Subnet(t *testing.T) {
+	tests := []struct {
+		name    string
+		configs []network.IPAMConfig
+		want    netip.Prefix
+		ipv6    bool
+		wantErr bool
+	}{
+		{name: "IPv4 only", configs: []network.IPAMConfig{{Subnet: netip.MustParsePrefix("10.213.0.0/28")}}, want: netip.MustParsePrefix("10.213.0.0/28")},
+		{name: "automatic IPv6", configs: []network.IPAMConfig{
+			{Subnet: netip.MustParsePrefix("fd07:b51a:cc66:d002::/64")}, {Subnet: netip.MustParsePrefix("10.213.0.0/28")},
+		}, want: netip.MustParsePrefix("10.213.0.0/28"), ipv6: true},
+		{name: "two IPv4", configs: []network.IPAMConfig{
+			{Subnet: netip.MustParsePrefix("10.213.0.0/28")}, {Subnet: netip.MustParsePrefix("10.214.0.0/28")},
+		}, wantErr: true},
+		{name: "IPv6 only", configs: []network.IPAMConfig{{Subnet: netip.MustParsePrefix("fd07:b51a:cc66:d002::/64")}}, wantErr: true},
+		{name: "two IPv6", configs: []network.IPAMConfig{
+			{Subnet: netip.MustParsePrefix("10.213.0.0/28")},
+			{Subnet: netip.MustParsePrefix("fd07:b51a:cc66:d002::/64")},
+			{Subnet: netip.MustParsePrefix("fd07:b51a:cc66:d003::/64")},
+		}, wantErr: true},
+		{name: "wrong IPv6 size", configs: []network.IPAMConfig{
+			{Subnet: netip.MustParsePrefix("10.213.0.0/28")}, {Subnet: netip.MustParsePrefix("fd07:b51a:cc66:d002::/56")},
+		}, wantErr: true},
+		{name: "wrong IPv4 size", configs: []network.IPAMConfig{{Subnet: netip.MustParsePrefix("10.213.0.0/24")}}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ipv6, err := instanceIPv4Subnet(tt.configs)
+			if (err != nil) != tt.wantErr || got != tt.want || ipv6 != tt.ipv6 {
+				t.Fatalf("instanceIPv4Subnet() = %s, ipv6=%v, err=%v", got, ipv6, err)
+			}
+		})
+	}
+}
+
+func TestEnsureEgressOnRejectsRoutedIPv6(t *testing.T) {
+	p := &Provider{opts: Options{Egress: &EgressOptions{Routed: true}}}
+	_, err := p.ensureEgressOn(context.Background(), "og-ins_a-net", []network.IPAMConfig{
+		{Subnet: netip.MustParsePrefix("10.213.0.0/28")},
+		{Subnet: netip.MustParsePrefix("fd07:b51a:cc66:d002::/64")},
+	})
+	if !errors.Is(err, errRoutedIPv6) {
+		t.Fatalf("routed dual-stack ensure error = %v", err)
+	}
+}
+
+func TestRoutedNetworkMigrationRequiresStoppedInstance(t *testing.T) {
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		if r.Method == http.MethodGet && path == "/containers/og-ins_a/json" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Config":{"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a","opengent.tenant_id":"tnt_a"}},"State":{"Running":true}}`))
+			return
+		}
+		t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+		w.WriteHeader(http.StatusNotFound)
+	}), Options{Egress: &EgressOptions{Routed: true}})
+	labels := map[string]string{LabelManaged: "true", LabelInstance: "ins_a", LabelTenant: "tnt_a"}
+	if _, err := p.ensureNetworkMode(context.Background(), "ins_a", "tnt_a", true, labels, nil); err == nil ||
+		!strings.Contains(err.Error(), "must be stopped") {
+		t.Fatalf("migration error = %v", err)
+	}
+	if _, err := p.ensureNetworkMode(context.Background(), "ins_a", "tnt_a", false, labels, nil); err == nil ||
+		!strings.Contains(err.Error(), "must be stopped") {
+		t.Fatalf("masquerading routed-network migration error = %v", err)
+	}
+	if migrated, err := p.ensureNetworkMode(context.Background(), "ins_a", "tnt_a", false, labels,
+		map[string]string{bridgeMasqueradeOption: "false"}); err != nil || migrated {
+		t.Fatalf("safe routed network migration = %v, %v", migrated, err)
+	}
+}
+
+func TestStopRoutedInstancesOnlyStopsStrictManagedMatches(t *testing.T) {
+	var stopped []string
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		switch {
+		case r.Method == http.MethodGet && path == "/networks":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[
+				{"Name":"og-ins_route-net","Id":"net-route","Internal":false,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_route","opengent.tenant_id":"tnt_a"}},
+				{"Name":"og-ins_internal-net","Id":"net-internal","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_internal","opengent.tenant_id":"tnt_a"}}
+			]`))
+		case r.Method == http.MethodGet && (path == "/networks/net-route" || path == "/networks/net-internal"):
+			internal := strings.HasSuffix(path, "net-internal")
+			body := `{"Name":"og-ins_route-net","Internal":false,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_route","opengent.tenant_id":"tnt_a"},"IPAM":{"Config":[{"Subnet":"10.214.0.0/28"}]}}`
+			if internal {
+				body = `{"Name":"og-ins_internal-net","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_internal","opengent.tenant_id":"tnt_a"},"IPAM":{"Config":[{"Subnet":"10.214.0.0/28"}]}}`
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodGet && path == "/containers/og-ins_route/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Config":{"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_route","opengent.tenant_id":"tnt_a"}},"State":{"Running":true}}`))
+		case r.Method == http.MethodPost && path == "/containers/og-ins_route/stop":
+			stopped = append(stopped, "ins_route")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{StopGrace: time.Second, Egress: &EgressOptions{Routed: true}})
+	count, err := p.StopRoutedInstances(context.Background())
+	if err != nil || count != 1 || fmt.Sprint(stopped) != "[ins_route]" {
+		t.Fatalf("StopRoutedInstances = %d, %v, stopped=%v", count, err, stopped)
+	}
+}
+
+func TestStoppedInternalNetworkMigratesWithoutVolumes(t *testing.T) {
+	var events []string
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		switch {
+		case r.Method == http.MethodGet && path == "/containers/og-ins_a/json":
+			events = append(events, "inspect-container")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Config":{"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a","opengent.tenant_id":"tnt_a"}},"State":{"Running":false}}`))
+		case r.Method == http.MethodDelete && path == "/containers/og-ins_a":
+			events = append(events, "remove-container")
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && path == "/networks/og-ins_a-net/disconnect":
+			events = append(events, "disconnect-proxy")
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodDelete && path == "/networks/og-ins_a-net":
+			events = append(events, "remove-network")
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{Egress: &EgressOptions{Routed: true}})
+	labels := map[string]string{LabelManaged: "true", LabelInstance: "ins_a", LabelTenant: "tnt_a"}
+	migrated, err := p.ensureNetworkMode(context.Background(), "ins_a", "tnt_a", true, labels, nil)
+	if err != nil || !migrated {
+		t.Fatalf("migration = %v, %v", migrated, err)
+	}
+	if got, want := fmt.Sprint(events), "[inspect-container remove-container disconnect-proxy remove-network]"; got != want {
+		t.Fatalf("events = %s, want %s", got, want)
+	}
+}
+
+func TestFirewallOffRejectsExistingRoutedNetwork(t *testing.T) {
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		switch {
+		case r.Method == http.MethodGet && path == "/networks":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"Name":"og-ins_a-net","Id":"net-a","Internal":false,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a","opengent.tenant_id":"tnt_a"}}]`))
+		case r.Method == http.MethodGet && path == "/networks/net-a":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Name":"og-ins_a-net","Id":"net-a","Internal":false,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a","opengent.tenant_id":"tnt_a"},"IPAM":{"Config":[{"Subnet":"10.214.0.0/28"}]}}`))
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{SubnetPool: netip.MustParsePrefix("10.213.0.0/16"), Egress: &EgressOptions{}})
+	subnets, err := p.RoutedEgressSubnets(context.Background())
+	if err != nil || len(subnets) != 1 || subnets[0] != netip.MustParsePrefix("10.214.0.0/28") {
+		t.Fatalf("routed subnets = %v, %v", subnets, err)
+	}
+	if err := p.ValidateEgressNetworkMode(context.Background()); err == nil {
+		t.Fatal("host firewall off accepted a routed instance network")
+	}
+}
+
+func TestExistingInternalNetworkAllowsAutomaticIPv6IPAM(t *testing.T) {
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		switch {
+		case r.Method == http.MethodGet && path == "/networks":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"Name":"og-ins_a-net","Id":"net-a","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a","opengent.tenant_id":"tnt_a"}}]`))
+		case r.Method == http.MethodGet && path == "/networks/net-a":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Name":"og-ins_a-net","Id":"net-a","Internal":true,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a","opengent.tenant_id":"tnt_a"},"IPAM":{"Config":[{"Subnet":"10.213.0.0/28"},{"Subnet":"fd07:b51a:cc66:d002::/64"}]}}`))
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{Egress: &EgressOptions{}})
+	subnets, err := p.RoutedEgressSubnets(context.Background())
+	if err != nil || len(subnets) != 0 {
+		t.Fatalf("routed subnets = %v, %v", subnets, err)
+	}
+	if err := p.ValidateEgressNetworkMode(context.Background()); err != nil {
+		t.Fatalf("valid dual-stack internal network rejected: %v", err)
+	}
+}
+
+func TestExistingRoutedNetworkRejectsIPv6IPAM(t *testing.T) {
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		switch {
+		case r.Method == http.MethodGet && path == "/networks":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"Name":"og-ins_a-net","Id":"net-a","Internal":false,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a","opengent.tenant_id":"tnt_a"}}]`))
+		case r.Method == http.MethodGet && path == "/networks/net-a":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Name":"og-ins_a-net","Id":"net-a","Internal":false,"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a","opengent.tenant_id":"tnt_a"},"IPAM":{"Config":[{"Subnet":"10.214.0.0/28"},{"Subnet":"fd07:b51a:cc66:d002::/64"}]}}`))
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{Egress: &EgressOptions{Routed: true}})
+	if _, err := p.RoutedEgressSubnets(context.Background()); err == nil || !strings.Contains(err.Error(), "IPv6 enabled") {
+		t.Fatalf("dual-stack routed network error = %v", err)
+	}
+}
+
+func TestRunningUsageSkipsManagedNonInstanceContainers(t *testing.T) {
+	var inspected []string
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		switch {
+		case r.Method == http.MethodGet && path == "/containers/json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[
+				{"Id":"egress","Labels":{"opengent.managed":"true","opengent.egress":"true"}},
+				{"Id":"instance","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a"}}
+			]`))
+		case r.Method == http.MethodGet && path == "/containers/instance/json":
+			inspected = append(inspected, "instance")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"HostConfig":{"NanoCpus":500000000,"Memory":1048576}}`))
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{})
+	cpu, memory, running, err := p.RunningUsage(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cpu != 500 || memory != 1048576 || running != 1 || fmt.Sprint(inspected) != "[instance]" {
+		t.Fatalf("usage = cpu:%d memory:%d running:%d inspected:%v", cpu, memory, running, inspected)
+	}
+}
 
 func TestEgressImageUpgradePullsBeforeRemoveAndReconnectsAllNetworks(t *testing.T) {
 	var events []string

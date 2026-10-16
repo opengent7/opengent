@@ -22,8 +22,8 @@ func (a *API) ListProjects(ctx context.Context, req gen.ListProjectsRequestObjec
 		return nil, err
 	}
 	resp := gen.ListProjects200JSONResponse{Items: make([]gen.Project, 0, len(page.Items))}
-	for _, p := range page.Items {
-		resp.Items = append(resp.Items, projectDTO(p, page.Roles[p.ID]))
+	for _, item := range page.Items {
+		resp.Items = append(resp.Items, projectDTO(item.Project, page.Roles[item.Project.ID], item.MemberCount, item.InstanceCount))
 	}
 	if page.NextPageToken != "" {
 		resp.NextPageToken = &page.NextPageToken
@@ -37,7 +37,11 @@ func (a *API) GetProject(ctx context.Context, req gen.GetProjectRequestObject) (
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetProject200JSONResponse(projectDTO(p, role)), nil
+	members, instances, err := a.Projects.Stats(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetProject200JSONResponse(projectDTO(p, role, members, instances)), nil
 }
 
 // UpdateProject 修改项目。
@@ -49,14 +53,19 @@ func (a *API) UpdateProject(ctx context.Context, req gen.UpdateProjectRequestObj
 	if err != nil {
 		return nil, err
 	}
-	return gen.UpdateProject200JSONResponse(projectDTO(p, "")), nil
+	members, instances, err := a.Projects.Stats(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateProject200JSONResponse(projectDTO(p, "", members, instances)), nil
 }
 
 // projectDTO 转换项目；role 是调用者在项目中的角色（空表示不是成员）。
-func projectDTO(p sqlc.Project, role string) gen.Project {
+func projectDTO(p sqlc.Project, role string, memberCount, instanceCount int64) gen.Project {
 	out := gen.Project{
 		Id: p.ID, Slug: p.Slug, Name: p.Name, Description: p.Description,
 		Status: gen.ProjectStatus(p.Status), CreatedAt: p.CreatedAt.Time,
+		MemberCount: memberCount, InstanceCount: instanceCount,
 	}
 	if role != "" {
 		r := gen.ProjectMyRole(role)
@@ -76,7 +85,7 @@ func (a *API) CreateProject(ctx context.Context, req gen.CreateProjectRequestObj
 	if err != nil {
 		return nil, err
 	}
-	return gen.CreateProject201JSONResponse(projectDTO(p, "")), nil
+	return gen.CreateProject201JSONResponse(projectDTO(p, "", 0, 0)), nil
 }
 
 // DeleteProject 删除项目。
@@ -93,7 +102,11 @@ func (a *API) ArchiveProject(ctx context.Context, req gen.ArchiveProjectRequestO
 	if err != nil {
 		return nil, err
 	}
-	return gen.ArchiveProject200JSONResponse(projectDTO(p, "")), nil
+	members, instances, err := a.Projects.Stats(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ArchiveProject200JSONResponse(projectDTO(p, "", members, instances)), nil
 }
 
 // UnarchiveProject 恢复项目。
@@ -102,7 +115,11 @@ func (a *API) UnarchiveProject(ctx context.Context, req gen.UnarchiveProjectRequ
 	if err != nil {
 		return nil, err
 	}
-	return gen.UnarchiveProject200JSONResponse(projectDTO(p, "")), nil
+	members, instances, err := a.Projects.Stats(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UnarchiveProject200JSONResponse(projectDTO(p, "", members, instances)), nil
 }
 
 // ListProjectMembers 返回项目成员。

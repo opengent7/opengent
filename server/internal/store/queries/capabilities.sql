@@ -128,6 +128,12 @@ SELECT p.id, v.version FROM agent_plugins p JOIN agent_plugin_versions v ON v.id
 -- 租户层（project_id 为空）与指定项目的下发方式。
 SELECT * FROM capability_assignments WHERE tenant_id = $1 AND (project_id = '' OR project_id = sqlc.arg('project_id'));
 
+-- name: ListCapabilityAssignmentsForProjects :many
+-- 租户层与调用者所属多个项目的下发方式；服务层用一次查询计算无项目筛选的可见性。
+SELECT * FROM capability_assignments
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (project_id = '' OR project_id = ANY(sqlc.arg('project_ids')::text[]));
+
 -- name: UpsertCapabilityAssignment :exec
 INSERT INTO capability_assignments (tenant_id, project_id, capability_type, capability_id, mode)
 VALUES ($1, $2, $3, $4, $5)

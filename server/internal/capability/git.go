@@ -10,20 +10,25 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/go-git/go-billy/v5"
+	"github.com/go-git/go-billy/v5/osfs"
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/client"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
-	"github.com/go-git/go-git/v5/storage/memory"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 
 	"github.com/opengent7/opengent/server/internal/egress"
 )
@@ -48,6 +53,78 @@ type Fetcher struct {
 }
 
 var installClient sync.Once
+
+const maxGitCloneBytes = 4 * MaxUncompressedBytes
+
+type quotaFilesystem struct {
+	billy.Filesystem
+	quota *filesystemQuota
+}
+
+type filesystemQuota struct {
+	mu        sync.Mutex
+	limit     int64
+	remaining int64
+}
+
+func newQuotaFilesystem(fs billy.Filesystem, limit int64) *quotaFilesystem {
+	return &quotaFilesystem{Filesystem: fs, quota: &filesystemQuota{limit: limit, remaining: limit}}
+}
+
+func (f *quotaFilesystem) Create(name string) (billy.File, error) {
+	file, err := f.Filesystem.Create(name)
+	return f.wrap(file, err)
+}
+
+func (f *quotaFilesystem) OpenFile(name string, flag int, perm os.FileMode) (billy.File, error) {
+	file, err := f.Filesystem.OpenFile(name, flag, perm)
+	return f.wrap(file, err)
+}
+
+func (f *quotaFilesystem) TempFile(dir, prefix string) (billy.File, error) {
+	file, err := f.Filesystem.TempFile(dir, prefix)
+	return f.wrap(file, err)
+}
+
+func (f *quotaFilesystem) Chroot(path string) (billy.Filesystem, error) {
+	fs, err := f.Filesystem.Chroot(path)
+	if err != nil {
+		return nil, err
+	}
+	if fs == nil {
+		return nil, fmt.Errorf("%w: filesystem returned a nil chroot", ErrFetch)
+	}
+	return &quotaFilesystem{Filesystem: fs, quota: f.quota}, nil
+}
+
+func (f *quotaFilesystem) wrap(file billy.File, err error) (billy.File, error) {
+	if err != nil {
+		if file != nil {
+			_ = file.Close()
+		}
+		return nil, err
+	}
+	if file == nil {
+		return nil, fmt.Errorf("%w: filesystem returned a nil file", ErrFetch)
+	}
+	return &quotaFile{File: file, quota: f.quota}, nil
+}
+
+type quotaFile struct {
+	billy.File
+	quota *filesystemQuota
+}
+
+func (f *quotaFile) Write(p []byte) (int, error) {
+	f.quota.mu.Lock()
+	defer f.quota.mu.Unlock()
+	if int64(len(p)) > f.quota.remaining {
+		return 0, fmt.Errorf("%w: repository exceeds %d bytes", ErrFetch, f.quota.limit)
+	}
+	n, err := f.File.Write(p)
+	f.quota.remaining -= int64(n)
+	return n, err
+}
 
 // publicDialer 只连接公网地址（在建立连接时检查，覆盖 DNS 重绑定）。
 func publicDialer() func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -116,10 +193,11 @@ func (f *Fetcher) fetch(ctx context.Context, src GitSource, agent string, hops i
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	tree, commit, err := f.clone(ctx, src)
+	tree, commit, cleanup, err := f.clone(ctx, src)
 	if err != nil {
 		return nil, "", err
 	}
+	defer cleanup()
 	dir := strings.Trim(strings.TrimPrefix(src.Path, "./"), "/")
 	if src.Plugin != "" {
 		if src.Path != "" {
@@ -142,33 +220,44 @@ func (f *Fetcher) fetch(ctx context.Context, src GitSource, agent string, hops i
 	return files, commit, err
 }
 
-func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, string, error) {
+func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, string, func(), error) {
+	tmp, err := os.MkdirTemp("", "opengent-git-*")
+	if err != nil {
+		return nil, "", nil, fetchErr(err)
+	}
+	cleanup := func() { _ = os.RemoveAll(tmp) }
+	newStorage := func() *filesystem.Storage {
+		repoDir := filepath.Join(tmp, "repo")
+		_ = os.RemoveAll(repoDir)
+		fs := newQuotaFilesystem(osfs.New(repoDir), maxGitCloneBytes)
+		return filesystem.NewStorage(fs, cache.NewObjectLRUDefault())
+	}
 	opts := &git.CloneOptions{URL: src.URL, NoCheckout: true, Tags: git.NoTags}
 	if src.Token != "" {
 		opts.Auth = &githttp.BasicAuth{Username: "git", Password: src.Token}
 	}
 	var repo *git.Repository
-	var err error
 	switch {
 	case src.Commit != "":
 		// 固定提交：拉取全部分支后读取该提交（远端不一定允许按 SHA 拉取）。
 		opts.Tags = git.AllTags
-		repo, err = git.CloneContext(ctx, memory.NewStorage(), nil, opts)
+		repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
 	case src.Ref != "":
 		opts.Depth, opts.SingleBranch = 1, true
 		for _, ref := range []plumbing.ReferenceName{plumbing.NewBranchReferenceName(src.Ref), plumbing.NewTagReferenceName(src.Ref)} {
 			opts.ReferenceName = ref
-			repo, err = git.CloneContext(ctx, memory.NewStorage(), nil, opts)
+			repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
 			if !errors.Is(err, plumbing.ErrReferenceNotFound) && !isNoMatchingRef(err) {
 				break
 			}
 		}
 	default:
 		opts.Depth, opts.SingleBranch = 1, true
-		repo, err = git.CloneContext(ctx, memory.NewStorage(), nil, opts)
+		repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
 	}
 	if err != nil {
-		return nil, "", fetchErr(err)
+		cleanup()
+		return nil, "", nil, fetchErr(err)
 	}
 	var hash plumbing.Hash
 	if src.Commit != "" {
@@ -176,7 +265,8 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 	} else {
 		head, err := repo.Head()
 		if err != nil {
-			return nil, "", fetchErr(err)
+			cleanup()
+			return nil, "", nil, fetchErr(err)
 		}
 		hash = head.Hash()
 		if obj, err := repo.TagObject(hash); err == nil { // 带注释的标签
@@ -187,13 +277,15 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 	}
 	c, err := repo.CommitObject(hash)
 	if err != nil {
-		return nil, "", invalid("commit %s was not found in the repository", hash)
+		cleanup()
+		return nil, "", nil, invalid("commit %s was not found in the repository", hash)
 	}
 	tree, err := c.Tree()
 	if err != nil {
-		return nil, "", fetchErr(err)
+		cleanup()
+		return nil, "", nil, fetchErr(err)
 	}
-	return tree, hash.String(), nil
+	return tree, hash.String(), cleanup, nil
 }
 
 func isNoMatchingRef(err error) bool {

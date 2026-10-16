@@ -26,4 +26,5 @@ WHERE i.token_hash = $1
 FOR UPDATE OF i;
 
 -- name: MarkInvitationAccepted :exec
-UPDATE tenant_invitations SET accepted_at = $2, updated_at = now() WHERE id = $1;
+UPDATE tenant_invitations SET accepted_at = sqlc.arg('accepted_at'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');

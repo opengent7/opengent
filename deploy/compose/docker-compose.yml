@@ -2,7 +2,7 @@
 # 用法见 docs/runtime/ops-deploy-compose.md：
 #   cp deploy/compose/.env.example deploy/compose/.env   # 填写密钥
 #   make dev                                              # 启动平台
-#   make node-up TOKEN=…                                  # 把本机注册为 Docker 机器（可选）
+#   make node-up TOKEN_FILE=/安全路径/node.token ARGS='…'  # 把本机注册为 Docker 机器（可选）
 name: opengent
 
 x-platform-env: &platform-env
@@ -35,6 +35,7 @@ services:
     image: axllent/mailpit:v1.27
     ports:
       - "127.0.0.1:${OPENGENT_MAILPIT_PORT:-8025}:8025"
+      - "127.0.0.1:${OPENGENT_SMTP_PORT:-1025}:1025"
 
   # 本地镜像仓库：Runtime 版本必须固定 digest，本机构建的 Runtime 镜像推送到这里后登记（make runtime-image-push）。
   registry:
@@ -118,7 +119,7 @@ services:
         ipv4_address: 172.30.42.11
 
   # 同机 Docker 机器（可选，profile node）：Node Agent 使用宿主机网络（需要直接访问实例网络中的实例）与 Docker 套接字；
-  # NET_ADMIN 用于在宿主机上维护 nftables 表 inet opengent（出站隔离的补充防线）。
+  # NET_ADMIN 用于在宿主机上维护 nftables 表 inet opengent（路由实例出站隔离的主边界）。
   # 注册见 make node-up。
   node:
     build:
@@ -132,13 +133,15 @@ services:
     cap_add: [NET_ADMIN]
     command: ["run", "--state-dir", "/var/lib/opengent-node", "--subnet-pool", "${OPENGENT_SUBNET_POOL:-10.213.0.0/16}"]
     environment:
-      # 出站代理（需求文档 §8.6.7）：租户网络为内部网络，实例只能经本机的 opengent-egress 容器出站。
+      # 出站代理（需求文档 §8.6.7）：默认每实例仅IPv4路由 bridge 由宿主机 nftables 默认拒绝保护，
+      # 实例只经本机的 opengent-egress 容器出站；host-firewall=off 时改用 Docker internal 网络。
       # 策略目录是与代理容器共用的命名卷（卷名见下方 volumes.egress）。
       OPENGENT_NODE_EGRESS: ${OPENGENT_NODE_EGRESS:-proxy}
       OPENGENT_NODE_EGRESS_IMAGE: opengent/egress:local
       OPENGENT_NODE_EGRESS_DIR: /var/lib/opengent-egress
       OPENGENT_NODE_EGRESS_VOLUME: ${OPENGENT_EGRESS_VOLUME:-opengent-egress}
       OPENGENT_NODE_HOST_FIREWALL: ${OPENGENT_NODE_HOST_FIREWALL:-nftables}
+      OPENGENT_NODE_DEV: ${OPENGENT_NODE_DEV:-0}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - node:/var/lib/opengent-node

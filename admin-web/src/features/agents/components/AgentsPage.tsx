@@ -4,17 +4,23 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { BotIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
-import { formatDate } from "~/lib/format";
+import { agentVersionsQuery, agentsQuery } from "~/features/agents/api";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Version = components["schemas"]["AgentVersion"];
 type Agent = components["schemas"]["AgentDefinition"];
+type AgentCardProps = {
+  agent: Agent;
+  versions?: Version[];
+  pending: boolean;
+  error: unknown;
+};
 
 /**
  * Agent 版本（需求文档 §10.2.4 租户管理员视图）：只读查看平台目录中各 Agent 的版本、状态与通道。租户内的默认通道、
@@ -22,13 +28,10 @@ type Agent = components["schemas"]["AgentDefinition"];
  */
 export function AgentsPage() {
   const { t } = useTranslation(["agents", "nav"]);
-  const agents = useQuery({ queryKey: ["catalog", "agents"], queryFn: () => api.agents.list() });
+  const agents = useQuery(agentsQuery());
   const list = (agents.data?.items ?? []) as Agent[];
   const versions = useQueries({
-    queries: list.map((a) => ({
-      queryKey: ["catalog", "agents", a.key, "versions"],
-      queryFn: () => api.agents.listVersions({ path: { agent: a.key } }),
-    })),
+    queries: list.map((a) => agentVersionsQuery(a.key)),
   });
   return (
     <div className="flex flex-col gap-6">
@@ -54,17 +57,8 @@ export function AgentsPage() {
   );
 }
 
-function AgentCard({
-  agent,
-  versions,
-  pending,
-  error,
-}: {
-  agent: Agent;
-  versions?: Version[];
-  pending: boolean;
-  error: unknown;
-}) {
+function AgentCard({ agent, versions, pending, error }: AgentCardProps) {
+  const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation("agents");
   const recommended = (ch: "stable" | "beta") =>
     versions?.find((v) => v.status === "published" && v.channel === ch)?.version;

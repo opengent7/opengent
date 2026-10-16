@@ -81,11 +81,16 @@ test.describe("project tabs", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("目标").fill("pypi.internal.example.com");
     await expect(dialog.getByRole("button", { name: "提交申请" })).toBeDisabled();
+    await dialog.getByLabel("到期时间").fill("2026-10-20T09:30");
     await dialog.getByLabel("理由").fill("内部 Python 镜像");
     await dialog.getByRole("button", { name: "提交申请" }).click();
     await expect
       .poll(() => state.requests.at(-1))
-      .toMatchObject({ project_id: "prj_web", domain: "pypi.internal.example.com" });
+      .toMatchObject({
+        project_id: "prj_web",
+        domain: "pypi.internal.example.com",
+        expires_at: "2026-10-20T01:30:00.000Z",
+      });
   });
 
   test("project secrets and quota tabs", async ({ page }) => {

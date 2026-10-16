@@ -59,6 +59,55 @@ func (q *Queries) DailyUsage(ctx context.Context, arg DailyUsageParams) ([]Daily
 	return items, nil
 }
 
+const dailyWakeDuration = `-- name: DailyWakeDuration :many
+SELECT (finished_at AT TIME ZONE $1::text)::date AS day,
+       sum(greatest(0, extract(epoch FROM (finished_at - created_at))) * 1000)::float8 AS duration_ms,
+       count(*)::bigint AS sample_count
+FROM operations
+WHERE tenant_id = $2 AND type = 'wake' AND status = 'succeeded'
+  AND finished_at >= $3::timestamptz
+  AND ($4::text IS NULL OR project_id = $4)
+GROUP BY day ORDER BY day
+`
+
+type DailyWakeDurationParams struct {
+	Tz        string
+	TenantID  string
+	Since     pgtype.Timestamptz
+	ProjectID pgtype.Text
+}
+
+type DailyWakeDurationRow struct {
+	Day         pgtype.Date
+	DurationMs  float64
+	SampleCount int64
+}
+
+func (q *Queries) DailyWakeDuration(ctx context.Context, arg DailyWakeDurationParams) ([]DailyWakeDurationRow, error) {
+	rows, err := q.db.Query(ctx, dailyWakeDuration,
+		arg.Tz,
+		arg.TenantID,
+		arg.Since,
+		arg.ProjectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DailyWakeDurationRow{}
+	for rows.Next() {
+		var i DailyWakeDurationRow
+		if err := rows.Scan(&i.Day, &i.DurationMs, &i.SampleCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const earliestUsageEvent = `-- name: EarliestUsageEvent :one
 SELECT coalesce(min(started_at), $1::timestamptz)::timestamptz FROM usage_events
 `

@@ -82,5 +82,9 @@
   },
   "confirm": {
     "typeToConfirm": "Type {name} to confirm"
+  },
+  "timeZone": {
+    "label": "{zone} ({name}, {offset})",
+    "labelShort": "{zone} ({detail})"
   }
 }

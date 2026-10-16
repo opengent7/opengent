@@ -1,17 +1,21 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-14（M1b 收尾，含官方模型端点修复）
+> 最后核对：2026-10-16（基线提交 e61cd0a；含工作区修复）
 > 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）
 
-需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）。
+需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）、D-041 / D-042（路由隔离与故障保护）。
 
-## Docker 节点上的接入（D-031）
+## Docker 节点上的接入（D-031、D-041、D-042）
 
-- 每个实例一个内部网络 `og-{实例}-net`（没有外网路由，/28，网关 `.1`），网络里只有实例与出站代理（固定为 `.14`），实例之间互不可达；删除实例时删除其网络。实例的 DNS 指向代理（经 Docker 内置 DNS 转发，来源地址仍是实例），并有环境变量 `OPENGENT_EGRESS_PROXY=http://<代理>:3128`。
+默认路由模式要求 Docker Engine 28+（协商 API ≥ 1.48）。代理的 `opengent-egress-out` endpoint 设置 `GwPriority=1`，实例网络 endpoint 为 0，防止连接多个路由网络后默认网关变为实例网桥。低版本在创建网络前被拒绝；显式 `--host-firewall=off` 的 internal 模式不依赖此能力，但不能生成宿主机直接 IP 拦截记录，已有路由网络也不能直接切换为该模式。
+
+- 每个实例一个隔离网络 `og-{实例}-net`（IPv4 /28，网关 `.1`），网络里只有实例与出站代理（固定为 `.14`），实例之间互不可达；删除实例时删除其网络。默认的 `nftables` 模式使用带宿主机默认路由的 bridge，使绕过代理的公网直连真实到达宿主机默认拒绝规则并留下目标 IP / 端口记录；新路由网络显式关闭地址伪装（`enable_ip_masquerade=false`），网络创建参数与实例 sysctl 都显式禁用 IPv6，防止绕过 IPv4 防火墙；宿主机内核未加载 IPv6（`/proc/sys/net/ipv6` 不存在，如 `ipv6.disable=1`）时不存在 IPv6 路径，也无法设置这些 sysctl，Node Agent 启动时检测到后不再设置。关闭宿主机防火墙时改用没有外网路由的 Docker internal 网络；兼容 Docker 自动为旧 internal 网络附加的 IPv6 ULA，但代理仍只使用其中唯一的 IPv4 /28。实例的 DNS 指向代理（经 Docker 内置 DNS 转发，来源地址仍是实例），并有环境变量 `OPENGENT_EGRESS_PROXY=http://<代理>:3128`。
 - 每个节点一个代理容器 `opengent-egress`（Node Agent 按需创建，镜像 `--egress-image`），同时接入外网网络 `opengent-egress-out` 与各实例网络；以 `--proxy-ip auto` 运行。
-- 平台隧道与 Node Agent 访问实例都不经过代理（宿主机可以直接访问内部网络中的容器）。
-- 宿主机侧补充防线（`--host-firewall=nftables`，默认）：Node Agent 维护 nftables 表 `inet opengent`。实例只能与自己网络中的代理通信（集合 `instance_proxy`，随策略文件更新），其余进出实例地址池的转发流量丢弃；实例不能主动连接宿主机上的任何端口，宿主机发起的连接（Node Agent 访问实例）不受影响。Node Agent 需要 `nft` 与 `CAP_NET_ADMIN`（Compose 中为 `cap_add: NET_ADMIN`），无法安装规则时拒绝启动；排查用 `nft list table inet opengent`（`counter` 显示丢弃数）。e2e 验证实例连不上宿主机上的临时监听。
+- 平台隧道与 Node Agent 访问实例都不经过代理（宿主机可以直接访问实例隔离网络中的容器）。
+- 路由模式的主隔离边界（`--host-firewall=nftables`，默认）：Node Agent 先只读枚举已有托管路由网络，再原子安装 nftables 表 `inet opengent` 的默认拒绝，之后才允许创建或启动网络与实例。规则同时覆盖当前 `--subnet-pool` 和所有旧路由子网；修改地址池配置不会在策略重发前暴露旧实例，旧范围会保留到相应 Docker 网络删除。实例只能与自己网络中的代理通信（集合 `instance_proxy`，随策略文件更新），其余进出实例地址池的转发流量丢弃；实例不能主动连接宿主机上的任何端口，宿主机发起的连接（Node Agent 访问实例）不受影响。每个实例的动态集合记录被丢弃的目标 IPv4、端口与计数，Node Agent 将增量写入 `egress_blocks`。Collector 每 10 秒检查所需集合、链和规则；检测到系统 nftables reload / flush 清除规则后，会重放最近一次成功策略。Node Agent 需要 `nft` 与 `CAP_NET_ADMIN`（Compose 中为 `cap_add: NET_ADMIN`），枚举网络失败时记录错误并拒绝启动，不猜测操作其他资源。安装或恢复规则失败时记录 Error、阻止启动并尝试停止严格识别的托管路由实例；保留网络与持久卷，停止失败持续重试。失败的 nft 事务不会替换原有成功规则。排查用 `nft list table inet opengent`。
+- 路由网络中的实例容器使用 Docker `restart=no`，避免宿主重启时先于 nftables 自动启动。Node Agent 在连接建立及每个心跳周期（默认 15 秒）先上报防火墙健康、再全量对账，覆盖隧道未断开时容器退出、OOM 和 Docker 重启。恢复默认拒绝后，控制面只为 `state=running`、`desired_state=running` 且实际为 stopped 的实例创建系统恢复操作；用户已停止、已休眠、待删除和缺失实例不会恢复。节点故障期间暂停新调度、自动恢复和已排队的启动操作；每次 Ensure 都先验证防火墙。节点 API 与列表区分 `healthy`、`unhealthy`、`unknown`，后二者都禁止调度和自动恢复。重连先置为 `unknown`；缺少健康字段的旧 Agent 必须升级，不能仅凭心跳恢复调度。新版 Agent 的 `host-firewall=off` 内部网络模式在确认没有遗留路由网络并通过网络模式校验后显式报告健康，不以字段缺失代替健康。显式启用的本地开发开放模式也会上报该配置的启动检查已通过；这不表示已启用出站过滤，生产环境仍拒绝开放模式。明确的旧版零序号健康报告可以恢复；带序号的报告仍按递增序号处理，旧报告只能补齐历史事件，不能覆盖当前健康状态。控制面对同一故障只向本租户管理员发送一次站内通知并写审计，当前故障恢复时另发通知。
+- 从旧版 internal 网络或仍启用地址伪装的路由网络升级时，不自动重建仍在运行的实例；先停止实例，再启动即可迁移网络，home / workspace 卷会保留。迁移完成前旧实例仍由 internal 网络隔离。检测到启用 IPv6 的旧路由网络时拒绝启动，需先停止实例并删除该空闲网络，再启动以重建为仅 IPv4。已有路由网络时把 `--host-firewall` 改成 `off` 会先恢复覆盖这些网络的默认拒绝，再拒绝启动；恢复失败时记录错误并尝试停止这些路由实例，保留网络与卷。
 - 开放模式（`--egress=open`）只用于本地开发，需要 `OPENGENT_NODE_DEV=1`。
 
 ## 规则与下发（N3）
@@ -21,7 +25,7 @@
 
 ## 工作方式
 
-实例只接入没有外网路由的内部网络，DNS 指向代理。代理提供三类监听：
+实例的 DNS 指向代理；默认模式下即使实例尝试走 bridge 默认路由，宿主机 nftables 也会先于 Docker 放行规则丢弃该流量。代理提供三类监听：
 
 | 监听 | 默认端口 | 行为 |
 | --- | --- | --- |
@@ -44,7 +48,8 @@
 ## 判定规则
 
 - 规则：域名（精确或 `*.` 通配，通配不匹配根域名本身）或 CIDR，端口默认 80 / 443，动作允许 / 拒绝（**拒绝优先**），可设到期时间。
-- 域名放行之后，代理解析得到的地址还要再判定一次：云元数据地址（`169.254.169.254`、`169.254.170.2`、`100.100.100.200`、`fd00:ec2::254`）**永不放行**；私有与特殊地址段（RFC 1918、回环、链路本地、CGNAT、组播等）只有被 CIDR 允许规则显式覆盖（含端口）时才放行，防止域名解析到内网（DNS 重绑定）；命中 CIDR 拒绝规则的地址拒绝。
+- 元数据域名（`instance-data.ec2.internal`、`metadata`、`metadata.google.internal`、`metadata.goog`、`metadata.tencentyun.com`）及其子域**永不放行**：指向这些名称的精确规则和落在其名下的通配规则（如 `*.metadata.google.internal`）在规则校验阶段拒绝；更宽的通配规则（如 `*.com`、`*.google.internal`）允许保存，代理在 DNS 与 SNI / Host 匹配时排除元数据域名。匹配统一处理大小写与尾点。
+- 域名放行之后，代理解析得到的地址还要再判定一次：云元数据地址（`169.254.0.23`、`169.254.169.254`、`169.254.170.2`、`192.0.0.192`、`100.100.100.200`、`fd00:ec2::254`、`fd20:ce::254`）**永不放行**，IPv4-mapped IPv6 形式同样拒绝；私有与特殊地址段（RFC 1918、回环、链路本地、CGNAT、组播等）只有被 CIDR 允许规则显式覆盖（含端口）时才放行，防止域名解析到内网（DNS 重绑定）；命中 CIDR 拒绝规则的地址拒绝。
 - 直连 IP（CONNECT）必须有覆盖该地址与端口的 CIDR 允许规则。
 - 覆盖元数据地址的 CIDR 允许规则在加载时被拒绝（整份策略文件不生效，保留上一份）。
 - 伪造 SNI 无效：代理连接的是 SNI / Host 中域名的真实解析结果，而不是实例想去的地址。
@@ -62,9 +67,11 @@
 
 ## 拦截记录（N5）
 
-被拦截的访问记录实例、目标域名或地址、端口与原因（`dns_not_allowed`、`no_target_host`、`domain_not_allowed`、`address_not_allowed`、`resolve_failed`），不记录内容。代理写入结构化日志（`egress blocked`）；Node Agent 跟随 `opengent-egress` 的日志，合并相同的记录（实例、目标、端口、原因）后每 10 秒经隧道上报；控制面只接受该节点上的实例的记录，保存 7 天。`GET /egress-blocks` 查询：租户管理员看本租户全部，其他成员看自己的实例，项目管理员另看所管理项目中的实例；可按实例、目标、时间筛选。来源未知（不属于任何实例）的访问只留在代理日志中。
+被拦截的访问记录实例、目标域名或地址、端口与原因（`dns_not_allowed`、`no_target_host`、`domain_not_allowed`、`address_not_allowed`、`resolve_failed`），不记录内容。代理写入结构化日志（`egress blocked`）；绕过代理的直连由宿主机 nftables 动态集合记录地址、端口与计数。Node Agent 合并两种来源的相同记录（实例、目标、端口、原因）后每 10 秒经隧道上报。两次上报之间，每个节点最多保留 2000 条不同记录（`maxBlockKeys`），已有记录继续累加计数，新记录在下次上报前被丢弃；这只影响可观测性，不影响拦截本身，但一个频繁被拦截的实例可能在该时段内挤掉同节点其他实例的记录。控制面只接受该节点上的实例的记录，保存 7 天。`GET /egress-blocks` 查询：租户管理员看本租户全部，其他成员看自己的实例，项目管理员另看所管理项目中的实例；可按实例、目标、时间筛选。来源未知（不属于任何实例）的访问只留在代理日志中。
 
 ## 已知限制
+
+- nftables 是路由模式的主隔离边界。规则丢失到检测之间仍有检测窗口（默认检查周期 10 秒，另加检查与执行耗时）；关闭地址伪装不保证隔离有回程路由的内网或单向数据包。停止保护依赖 Docker API 可用，失败会持续记录 Error 并重试；站内告警依赖隧道可用。宿主维护前先排空节点，不要直接 flush OpenGent 规则。
 
 - 基于 SNI / Host 的判定无法识别"域前置"（同一 CDN 上的其他站点通过允许的 SNI 访问）；需要更强隔离时应收窄规则或使用专用出口。
 - 只转发 IPv4；目标只有 IPv6 地址时连接失败。
@@ -81,4 +88,4 @@
 opengent-egress run --proxy-ip 172.30.0.2 --policy-file /etc/opengent-egress/policy.json
 ```
 
-参数也可用环境变量提供（`OPENGENT_EGRESS_PROXY_IP`、`OPENGENT_EGRESS_POLICY_FILE`、`OPENGENT_EGRESS_PORTS`、`OPENGENT_EGRESS_CONNECT_PORT`、`OPENGENT_EGRESS_DNS_PORT`、`OPENGENT_EGRESS_UPSTREAM_DNS`、`OPENGENT_EGRESS_LISTEN_IP`）。镜像 `--target egress` 以非 root（UID 65532）运行，可执行文件带 `cap_net_bind_service`，在不允许非特权进程绑定低端口的运行时（`ip_unprivileged_port_start=1024`）也能监听 53 / 80 / 443。停止时关闭全部活动连接。
+参数也可用环境变量提供（`OPENGENT_EGRESS_PROXY_IP`、`OPENGENT_EGRESS_POLICY_FILE`、`OPENGENT_EGRESS_PORTS`、`OPENGENT_EGRESS_CONNECT_PORT`、`OPENGENT_EGRESS_DNS_PORT`、`OPENGENT_EGRESS_UPSTREAM_DNS`、`OPENGENT_EGRESS_LISTEN_IP`）；端口变量不是 0–65535 的整数时代理拒绝启动。镜像 `--target egress` 以非 root（UID 65532）运行，可执行文件带 `cap_net_bind_service`，在不允许非特权进程绑定低端口的运行时（`ip_unprivileged_port_start=1024`）也能监听 53 / 80 / 443。停止时关闭全部活动连接。

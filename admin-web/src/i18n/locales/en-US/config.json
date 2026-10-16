@@ -244,6 +244,8 @@
     "targetHelp": "Domain (*. wildcards allowed) or IP / CIDR.",
     "invalidTarget": "Enter a domain, IP or CIDR",
     "invalidPorts": "Comma-separated ports (1–65535)",
+    "invalidDateTime": "Enter a time that exists in your selected time zone",
+    "expiresTimeZoneHelp": "Interpreted in {timeZone}. Repeated daylight-saving times use the earlier instant.",
     "noRules": "No rules yet",
     "noRulesDescription": "Built-in presets already allow model providers, Git hosting and package managers.",
     "actions": {
@@ -310,7 +312,10 @@
     "narrowHelp": "You can narrow the scope, for example replace a wildcard with a specific domain.",
     "toTenant": "Promote to a tenant-wide rule (applies to all projects)",
     "rejectReason": "Reason (sent to the requester)",
+    "searchInstance": "Search instance ID",
     "searchHost": "Search target",
+    "since": "Start time",
+    "until": "End time",
     "noBlocks": "Nothing blocked in the last 7 days",
     "noBlocksDescription": "Attempts by instances to reach addresses outside the allowlist show up here.",
     "blockReasons": {

@@ -20,7 +20,7 @@ import {
 import { AddProjectMemberDialog } from "~/features/projects/components/AddProjectMemberDialog";
 import { projectKeys, projectMembersQuery } from "~/features/projects/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDate } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Project = components["schemas"]["Project"];
 type Member = components["schemas"]["ProjectMember"];
@@ -31,6 +31,7 @@ type ProjectMembersTabProps = { tenant: string; project: Project };
 
 /** 项目成员：从租户成员中添加、设置项目内角色、移出（被移出成员在本项目的实例会被停止）。 */
 export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
+  const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["projects", "common", "shell"]);
   const query = useQuery(projectMembersQuery(tenant, project.id));
   const [adding, setAdding] = useState(false);

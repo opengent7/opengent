@@ -25,12 +25,14 @@ import { CreateTenantDialog } from "~/features/platform/components/CreateTenantD
 import { TenantPlanDialog } from "~/features/platform/components/TenantPlanDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { formatDate } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Tenant = components["schemas"]["Tenant"];
+type TenantsPageProps = { cursor?: string };
 
 /** 租户管理（需求文档 §10.2.14）：创建、进入租户视图、更换套餐与配额覆盖、停用 / 恢复。 */
-export function TenantsPage({ cursor }: { cursor?: string }) {
+export function TenantsPage({ cursor }: TenantsPageProps) {
+  const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "common"]);
   const navigate = useNavigate({ from: "/platform/tenants" });
   const query = useQuery(tenantPageQuery(cursor));

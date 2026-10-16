@@ -35,10 +35,17 @@ func NewProjectService(s Store, rec *audit.Recorder, stops InstanceStopper) *Pro
 
 // ProjectPage 是一页项目。
 type ProjectPage struct {
-	Items []sqlc.Project
+	Items []ProjectListItem
 	// Roles 是调用者在各项目中的角色（项目 ID → project_admin / project_member），不是成员的项目没有条目。
 	Roles         map[string]string
 	NextPageToken string
+}
+
+// ProjectListItem 是项目列表项及其当前成员、实例计数。
+type ProjectListItem struct {
+	Project       sqlc.Project
+	MemberCount   int64
+	InstanceCount int64
 }
 
 // List 返回当前租户中调用者可见的项目：租户管理员看到全部，其他成员只看到自己所属的项目。
@@ -60,7 +67,7 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 	}
 	size := pagination.PageSize(pageSize)
 	listAll := authz.CanTenant(p, authz.ProjectListAll) == nil
-	var rows []sqlc.Project
+	var rows []ProjectListItem
 	roles := map[string]string{}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		mine, err := q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: sc.TenantID, UserID: p.UserID})
@@ -72,13 +79,29 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 		}
 		limit := int32(size + 1) //nolint:gosec // size <= pagination.MaxPageSize
 		if listAll {
-			rows, err = q.ListProjectsPage(ctx, sqlc.ListProjectsPageParams{
+			listed, listErr := q.ListProjectsPage(ctx, sqlc.ListProjectsPageParams{
 				TenantID: sc.TenantID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: limit,
 			})
+			err = listErr
+			for _, r := range listed {
+				rows = append(rows, ProjectListItem{Project: sqlc.Project{
+					ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
+					Status: r.Status, QuotaOverrides: r.QuotaOverrides, AllowedInstanceClasses: r.AllowedInstanceClasses,
+					CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+				}, MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
+			}
 		} else {
-			rows, err = q.ListProjectsForMemberPage(ctx, sqlc.ListProjectsForMemberPageParams{
+			listed, listErr := q.ListProjectsForMemberPage(ctx, sqlc.ListProjectsForMemberPageParams{
 				TenantID: sc.TenantID, UserID: p.UserID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: limit,
 			})
+			err = listErr
+			for _, r := range listed {
+				rows = append(rows, ProjectListItem{Project: sqlc.Project{
+					ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
+					Status: r.Status, QuotaOverrides: r.QuotaOverrides, AllowedInstanceClasses: r.AllowedInstanceClasses,
+					CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+				}, MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
+			}
 		}
 		return err
 	})
@@ -88,12 +111,25 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 	page := &ProjectPage{Items: rows, Roles: roles}
 	if len(rows) > size {
 		page.Items = rows[:size]
-		last := page.Items[size-1]
+		last := page.Items[size-1].Project
 		page.NextPageToken = pagination.Encode(pagination.Cursor{
 			CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID,
 		})
 	}
 	return page, nil
+}
+
+// Stats 返回调用者可见项目的当前成员数与未清除实例数。
+func (s *ProjectService) Stats(ctx context.Context, projectID string) (int64, int64, error) {
+	var counts sqlc.GetProjectCountsRow
+	err := s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
+		var err error
+		counts, err = q.GetProjectCounts(ctx, sqlc.GetProjectCountsParams{
+			MemberTenantID: p.TenantID, MemberProjectID: p.ID, InstanceTenantID: p.TenantID, InstanceProjectID: p.ID,
+		})
+		return err
+	})
+	return counts.MemberCount, counts.InstanceCount, err
 }
 
 // Get 返回项目；看不到该项目时返回 NOT_FOUND。
@@ -226,6 +262,9 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (sql
 	}
 	var out sqlc.Project
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if err := q.LockTenantProjects(ctx, sc.TenantID); err != nil {
+			return err
+		}
 		v, err := loadView(ctx, q, sc.TenantID)
 		if err != nil {
 			return err
@@ -266,7 +305,7 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (sql
 }
 
 // ChangeStatus 归档（op = "archive"）或恢复（op = "unarchive"）项目（租户管理员）。
-// TODO(B5): 归档时项目内实例转为 Stopped，并禁止新建实例（需求文档 §6.8.6）。
+// 归档时在同一事务中请求停止项目实例；归档项目不能新建实例。
 func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string) (sqlc.Project, error) {
 	var out sqlc.Project
 	err := s.withProjectTx(ctx, projectID, authz.ProjectArchive, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
@@ -393,7 +432,7 @@ func (s *ProjectService) UpdateMemberRole(ctx context.Context, projectID, userID
 }
 
 // RemoveMember 把成员移出项目。
-// TODO(B5): 按需求文档 §5.3.5 处理被移出成员在该项目中的实例。
+// 在同一事务中请求停止该成员在项目内的实例（需求文档 §5.3.5）。
 func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID string) error {
 	return s.withProjectTx(ctx, projectID, authz.ProjectManageMembers, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
 		n, err := q.RemoveProjectMember(ctx, sqlc.RemoveProjectMemberParams{TenantID: p.TenantID, ProjectID: p.ID, UserID: userID})

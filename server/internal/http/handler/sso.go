@@ -87,7 +87,7 @@ func (a *API) ssoErrorURL(err error) string {
 	if errors.As(err, &se) {
 		reason = se.Reason
 	}
-	return a.PublicURL + "/login?" + url.Values{"sso_error": {reason}}.Encode()
+	return a.PublicURL + "/admin/login?" + url.Values{"sso_error": {reason}}.Encode()
 }
 
 func ssoDTO(c *service.SSOConfig) gen.SSOConfig {
@@ -100,4 +100,39 @@ func ssoDTO(c *service.SSOConfig) gen.SSOConfig {
 		out.RoleMappings = append(out.RoleMappings, gen.RoleMapping{Group: m.Group, Role: gen.RoleMappingRole(m.Role)})
 	}
 	return out
+}
+
+// GetOIDCVerificationInfo 返回确认页面所需的租户信息，不消费令牌。
+func (a *API) GetOIDCVerificationInfo(
+	ctx context.Context,
+	req gen.GetOIDCVerificationInfoRequestObject,
+) (gen.GetOIDCVerificationInfoResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	info, err := a.SSO.OIDCVerificationInfo(ctx, req.Body.Token)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetOIDCVerificationInfo200JSONResponse{TenantName: info.TenantName}, nil
+}
+
+// VerifyOIDCEmail 确认独立邮件中的令牌后签发登录会话。
+func (a *API) VerifyOIDCEmail(ctx context.Context, req gen.VerifyOIDCEmailRequestObject) (gen.VerifyOIDCEmailResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	result, err := a.SSO.VerifyEmail(ctx, req.Body.Token)
+	if err != nil {
+		return nil, err
+	}
+	tokenBody, cookie := a.tokenResponse(result.Tokens, true)
+	body := gen.OIDCVerificationResponse{
+		AccessToken: tokenBody.AccessToken, ExpiresIn: tokenBody.ExpiresIn,
+		MustChangePassword: tokenBody.MustChangePassword, RefreshToken: tokenBody.RefreshToken,
+		TokenType: gen.OIDCVerificationResponseTokenType(tokenBody.TokenType), ReturnTo: result.ReturnTo,
+	}
+	return gen.VerifyOIDCEmail200JSONResponse{
+		Body: body, Headers: gen.VerifyOIDCEmail200ResponseHeaders{SetCookie: cookie},
+	}, nil
 }

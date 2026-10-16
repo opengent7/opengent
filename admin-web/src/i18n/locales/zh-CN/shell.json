@@ -48,7 +48,17 @@
   "userMenu": {
     "open": "用户菜单",
     "appearance": "外观设置",
+    "timeZone": "时区",
     "changePassword": "修改密码"
+  },
+  "timeZone": {
+    "title": "个人时区",
+    "description": "日期、活动时间和每日用量按此时区显示。",
+    "field": "时区",
+    "followTenant": "跟随租户默认值（{timeZone}）",
+    "followBrowser": "跟随浏览器（{timeZone}）",
+    "help": "个人设置在所有设备上优先于租户默认值。",
+    "saved": "时区已更新"
   },
   "sidebar": {
     "toggle": "折叠侧边栏",

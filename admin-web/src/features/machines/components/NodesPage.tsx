@@ -5,8 +5,10 @@ import { PageHeader } from "~/components/PageHeader";
 import { targetsQuery, useAllNodes } from "~/features/machines/api";
 import { NodesTable } from "~/features/machines/components/NodesTable";
 
+type NodesPageProps = { tenant: string };
+
 /** 全部机器的节点。 */
-export function NodesPage({ tenant }: { tenant: string }) {
+export function NodesPage({ tenant }: NodesPageProps) {
   const { t } = useTranslation(["machines", "nav"]);
   const targets = useQuery(targetsQuery(tenant));
   const all = useAllNodes(tenant, targets.data?.items);

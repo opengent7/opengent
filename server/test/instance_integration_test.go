@@ -111,7 +111,9 @@ type fakeNode struct {
 	forward      string
 	closeForward func()
 	failEnsure   atomic.Bool
-	stopGrace    atomic.Int32
+	// ensureErrorCode overrides the fake provider failure code. Access under mu.
+	ensureErrorCode string
+	stopGrace       atomic.Int32
 	// egress 是最近收到的出站策略。
 	egress     atomic.Pointer[tunnelv1.EgressPolicy]
 	mu         sync.Mutex
@@ -160,7 +162,13 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 	go func() {
 		res := &tunnelv1.OperationResult{OperationId: opID, Ok: ok}
 		if !ok {
-			res.ErrorCode, res.Message = "IMAGE_PULL_FAILED", "pull failed"
+			f.mu.Lock()
+			res.ErrorCode = f.ensureErrorCode
+			f.mu.Unlock()
+			if res.ErrorCode == "" {
+				res.ErrorCode = "IMAGE_PULL_FAILED"
+			}
+			res.Message = "ensure failed"
 		}
 		_ = f.agent.Send(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}})
 		_ = f.agent.Send(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: &tunnelv1.InstanceStatus{
@@ -298,9 +306,11 @@ func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
 	f.state, f.ensures, f.deletes = map[string]string{}, map[string]int{}, map[string]int{}
 	f.agent = tunnel.NewAgent(tunnel.AgentConfig{
 		Address: np.hubAddr, ServerName: "localhost", CA: e.CA, Certs: tunnel.NewMemoryCertStore(e.Cert),
-		Node:      func() *tunnelv1.NodeInfo { return info },
-		Heartbeat: func() *tunnelv1.Heartbeat { return &tunnelv1.Heartbeat{} },
-		Handler:   f,
+		Node: func() *tunnelv1.NodeInfo { return info },
+		Heartbeat: func() *tunnelv1.Heartbeat {
+			return &tunnelv1.Heartbeat{HostFirewall: &tunnelv1.HostFirewallStatus{Healthy: true, TransitionSequence: 1}}
+		},
+		Handler: f,
 		Dial: func(ctx context.Context, _ string, port uint32) (net.Conn, error) {
 			addr := f.runtime
 			if port == 7443 && f.forward != "" {
@@ -558,13 +568,17 @@ func TestInstanceCreateRules(t *testing.T) {
 
 	// Idempotency-Key：重复请求返回同一操作，不重复创建。
 	key := func(k string) opt { return func(r *http.Request) { r.Header.Set("Idempotency-Key", k) } }
-	first := create(w.memberA, w.p1, "one", key("create-one"))
+	responses := make(chan response, 2)
+	for range 2 {
+		go func() { responses <- create(w.memberA, w.p1, "one", key("create-one")) }()
+	}
+	first, again := <-responses, <-responses
 	expect(t, first, http.StatusAccepted, "")
-	again := create(w.memberA, w.p1, "one", key("create-one"))
 	expect(t, again, http.StatusAccepted, "")
 	if opOf(first)["id"] != opOf(again)["id"] || instOf(first)["id"] != instOf(again)["id"] {
 		t.Fatalf("idempotent create must return the same operation: %v vs %v", first.body, again.body)
 	}
+	expect(t, create(w.memberA, w.p1, "different", key("create-one")), http.StatusConflict, "CONFLICT")
 	// 同名实例冲突。
 	expect(t, create(w.memberA, w.p1, "one"), http.StatusConflict, "CONFLICT")
 
@@ -670,6 +684,108 @@ func TestInstanceFailureAndRetry(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instances/"+unplacedID+":retry", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	if got := lp.waitState(t, unplacedID, "running"); got.str("node_id") != lateNodeID {
 		t.Fatalf("unplaced retry: %v", got.body)
+	}
+}
+
+func TestInstanceClassAllowedTargetTypesConstrainSchedulingAndRetry(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	_, targetID, _ := lp.setupFakeNode(t)
+
+	// Seed the built-in classes, then emulate a future class that only permits
+	// SSH targets. The current release cannot create SSH targets through the API,
+	// but scheduling must still enforce the persisted class contract.
+	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
+	setAllowedTargetType := func(targetType string) {
+		t.Helper()
+		ctx := context.Background()
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			result, err := tx.Exec(ctx, `
+				UPDATE instance_classes
+				SET allowed_target_types = ARRAY[$2::text], updated_at = now()
+				WHERE tenant_id = $1 AND key = 'standard-2c4g'`, w.tenantA, targetType)
+			if err != nil {
+				return err
+			}
+			if result.RowsAffected() != 1 {
+				return fmt.Errorf("updated %d instance classes, want 1", result.RowsAffected())
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setAllowedTargetType("ssh")
+
+	// A caller-selected target is rejected synchronously, before an instance or
+	// lifecycle operation is created.
+	expect(t, c.do(http.MethodPost, "/instances", map[string]any{
+		"name": "explicit-wrong-type", "project_id": w.p1, "target_id": targetID,
+	}, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+
+	// Automatic placement and retries use the same rule. Restoring compatibility
+	// lets the same unplaced instance retry successfully.
+	r := c.do(http.MethodPost, "/instances", map[string]any{
+		"name": "scheduled-by-type", "project_id": w.p1,
+	}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	if got := lp.waitState(t, id, "failed"); got.str("status_reason") != "NO_CAPACITY" || got.str("target_id") != "" {
+		t.Fatalf("incompatible target was scheduled: %v", got.body)
+	}
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":retry", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	if got := lp.waitState(t, id, "failed"); got.str("status_reason") != "NO_CAPACITY" || got.str("target_id") != "" {
+		t.Fatalf("retry ignored allowed_target_types: %v", got.body)
+	}
+
+	setAllowedTargetType("docker")
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":retry", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	if got := lp.waitState(t, id, "running"); got.str("target_id") != targetID {
+		t.Fatalf("compatible target was not scheduled after retry: %v", got.body)
+	}
+
+	// After a class is deleted, an unplaced instance fails with an explicit
+	// reason, while a placed instance can still retry on its original node.
+	ctx := context.Background()
+	scoped := func(sql string, args ...any) {
+		t.Helper()
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, sql, args...)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scoped(`
+		INSERT INTO instance_classes (id, tenant_id, key, name, cpu_millis, memory_bytes, disk_bytes, allowed_target_types)
+		VALUES ('icl_doomed_ssh', $1, 'doomed-ssh', 'Doomed SSH', 1000, 1073741824, 1073741824, '{ssh}'),
+		       ('icl_doomed_docker', $1, 'doomed-docker', 'Doomed Docker', 1000, 1073741824, 1073741824, '{docker}')`, w.tenantA)
+	r = c.do(http.MethodPost, "/instances", map[string]any{
+		"name": "unplaced-deleted-class", "project_id": w.p1, "instance_class": "doomed-ssh",
+	}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	unplaced := instOf(r)["id"].(string)
+	if got := lp.waitState(t, unplaced, "failed"); got.str("status_reason") != "NO_CAPACITY" {
+		t.Fatalf("ssh-only class was scheduled: %v", got.body)
+	}
+	r = c.do(http.MethodPost, "/instances", map[string]any{
+		"name": "placed-deleted-class", "project_id": w.p1, "instance_class": "doomed-docker",
+	}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	placed := instOf(r)["id"].(string)
+	placedNode := lp.waitState(t, placed, "running").str("node_id")
+	scoped(`UPDATE agent_instances SET state = 'failed' WHERE tenant_id = $1 AND id = $2`, w.tenantA, placed)
+	scoped(`DELETE FROM instance_classes WHERE tenant_id = $1 AND key LIKE 'doomed-%'`, w.tenantA)
+
+	expect(t, c.do(http.MethodPost, "/instances/"+unplaced+":retry", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	if got := lp.waitState(t, unplaced, "failed"); got.str("status_reason") != "INSTANCE_CLASS_DELETED" {
+		t.Fatalf("unplaced instance with deleted class: %v", got.body)
+	}
+	expect(t, c.do(http.MethodPost, "/instances/"+placed+":retry", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	if got := lp.waitState(t, placed, "running"); got.str("node_id") != placedNode {
+		t.Fatalf("placed instance with deleted class did not return to its node: %v", got.body)
 	}
 }
 

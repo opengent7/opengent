@@ -42,7 +42,7 @@ Web / Desktop Client
 
 ### 前置条件
 
-- Docker 24+，含 Compose v2
+- Docker 28+（Engine API 1.48+），含 Compose v2；默认路由出站模式需要固定代理的默认网关。
 - Go 版本以 [`server/go.mod`](server/go.mod) 的 `toolchain` 为准；`GOTOOLCHAIN=auto` 可自动下载
 - macOS 可使用 OrbStack 或 Docker Desktop；完整集成测试和端到端流程需要 Docker
 
@@ -60,7 +60,10 @@ make admin-password
 将本机注册为 Docker 执行目标：
 
 ```bash
-make node-up ARGS='--enroll 127.0.0.1:8443 --hub 127.0.0.1:8444 --server-name localhost --ca-fingerprint <HEX> --token <TOKEN>'
+install -m 600 /dev/null /安全路径/node.token
+printf '%s' '<TOKEN>' > /安全路径/node.token
+make node-up TOKEN_FILE=/安全路径/node.token ARGS='--enroll 127.0.0.1:8443 --hub 127.0.0.1:8444 --server-name localhost --ca-fingerprint <HEX>'
+rm /安全路径/node.token
 ```
 
 完整的首次启动、Runtime 镜像、实例访问和端到端流程见 [`docs/runtime/ops-deploy-compose.md`](docs/runtime/ops-deploy-compose.md)。

@@ -86,6 +86,30 @@
     }
   },
   "actionsFor": "{name} 的操作",
+  "operation": {
+    "title": "操作详情",
+    "description": "操作 {id} 的执行状态。",
+    "view": "查看详情",
+    "type": "操作类型",
+    "instance": "实例",
+    "created": "创建时间",
+    "started": "开始时间",
+    "finished": "完成时间",
+    "error": "错误",
+    "types": {
+      "create": "创建",
+      "start": "启动",
+      "stop": "停止",
+      "delete": "删除",
+      "purge": "彻底删除",
+      "undelete": "撤销删除",
+      "retry": "重试",
+      "hibernate": "休眠",
+      "wake": "唤醒",
+      "restart": "重启",
+      "keep_awake": "保持唤醒"
+    }
+  },
   "noActions": "当前状态没有可执行的操作",
   "lifecycle": "生命周期操作",
   "fields": {
@@ -105,6 +129,7 @@
     "desired": "期望状态"
   },
   "desired": {
+    "hibernated": "休眠",
     "running": "运行",
     "stopped": "停止"
   },

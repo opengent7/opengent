@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatBytes, formatRelative, initials } from "~/lib/format";
+import {
+  formatBytes,
+  formatDateTime,
+  formatRelative,
+  getCurrentTimeZone,
+  initials,
+  localDateTimeToRFC3339,
+  setCurrentTimeZone,
+} from "~/lib/format";
 
 describe("formatRelative", () => {
   const now = new Date("2026-10-13T12:00:00Z");
@@ -12,6 +20,44 @@ describe("formatRelative", () => {
     ["2026-10-13T11:57:00Z", "zh-CN", "3分钟前"],
   ])("%s in %s", (date, locale, want) => {
     expect(formatRelative(date, now, locale)).toBe(want);
+  });
+});
+
+describe("configured time zone", () => {
+  it("uses the user time zone before the tenant time zone", () => {
+    setCurrentTimeZone("America/New_York", "Asia/Shanghai");
+    expect(formatDateTime("2026-01-01T02:00:00Z", "en-US")).toContain("Dec 31, 2025");
+  });
+
+  it("falls back to the tenant time zone", () => {
+    setCurrentTimeZone(undefined, "Asia/Shanghai");
+    expect(formatDateTime("2026-01-01T02:00:00Z", "en-US")).toContain("Jan 1, 2026");
+  });
+
+  it("skips invalid user and tenant zones instead of throwing RangeError", () => {
+    setCurrentTimeZone("Mars/Olympus", "Asia/Shanghai");
+    expect(getCurrentTimeZone()).toBe("Asia/Shanghai");
+    expect(() => formatDateTime("2026-01-01T02:00:00Z", "en-US")).not.toThrow();
+
+    setCurrentTimeZone("Mars/Olympus", "Moon/SeaOfTranquility");
+    expect(() => formatDateTime("2026-01-01T02:00:00Z", "en-US")).not.toThrow();
+  });
+
+  it("falls back to the active zone when an explicit conversion zone is invalid", () => {
+    setCurrentTimeZone(undefined, "Asia/Shanghai");
+    expect(localDateTimeToRFC3339("2026-10-20T09:30", "Mars/Olympus")).toBe(
+      "2026-10-20T01:30:00.000Z",
+    );
+    expect(formatDateTime("2026-01-01T02:00:00Z", "en-US", "Mars/Olympus")).toContain(
+      "Jan 1, 2026",
+    );
+  });
+
+  it("rejects skipped DST wall times and chooses the earlier repeated instant", () => {
+    expect(localDateTimeToRFC3339("2026-03-08T02:30", "America/New_York")).toBeUndefined();
+    expect(localDateTimeToRFC3339("2026-11-01T01:30", "America/New_York")).toBe(
+      "2026-11-01T05:30:00.000Z",
+    );
   });
 });
 

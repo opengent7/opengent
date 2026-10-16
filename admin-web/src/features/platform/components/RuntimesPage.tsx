@@ -32,7 +32,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { platformKeys, runtimesQuery } from "~/features/platform/api";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDate } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
 /** 与后端 domain.ValidateImageRef 一致：镜像必须固定 digest（需求文档 §9.6）。 */
@@ -40,6 +40,7 @@ const IMAGE = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
 
 /** Runtime 版本（需求文档 §10.2.5）：登记、发布、设为默认、弃用、拉黑；默认版本不能弃用或拉黑。 */
 export function RuntimesPage() {
+  const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "common"]);
   const query = useQuery(runtimesQuery());
   const [adding, setAdding] = useState(false);
@@ -229,7 +230,9 @@ export function RuntimesPage() {
   );
 }
 
-function AddRuntimeDialog({ onClose }: { onClose: () => void }) {
+type AddRuntimeDialogProps = { onClose: () => void };
+
+function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
   const { t } = useTranslation(["platform", "common"]);
   const [v, setV] = useState({
     version: "",
