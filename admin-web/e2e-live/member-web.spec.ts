@@ -28,12 +28,19 @@ function responseCookie(response: Response, name: string) {
   return cookie?.trimStart().slice(prefix.length).split(";", 1)[0];
 }
 
+// C12: platform mode must not reach T3's own services (PostHog, Clerk, T3 Connect / relay).
+const upstreamServiceHost = /(^|\.)(posthog\.com|clerk\.accounts\.dev|t3\.codes|t3\.chat)$/i;
+
 // Credentials stay in the 0600 ogctl state file; never attach it to test reports.
 const statePath = process.env.E2E_STATE_FILE ?? process.env.OPENGENT_E2E_STATE;
 const state = statePath ? (readPrivateJSON(statePath) as RecoveryState) : undefined;
 test.skip(!state, "E2E_STATE_FILE is not set");
 
-test("member Web on a real Runtime, including P5 and CSP", async ({ page, baseURL, platform }) => {
+test("member Web on a real Runtime, including P5, CSP and no upstream T3 services", async ({
+  page,
+  baseURL,
+  platform,
+}) => {
   test.setTimeout(360_000);
   const platformOrigin = new URL(baseURL!).origin;
   const cleanupAPI = platform.api;
@@ -43,10 +50,21 @@ test("member Web on a real Runtime, including P5 and CSP", async ({ page, baseUR
   let cspViolations = 0;
   const instanceRequests: { origin: string; authorized: boolean }[] = [];
   const sockets: { origin: string; ticket: boolean }[] = [];
+  const upstreamRequests = new Set<string>();
+  const externalHosts = new Set<string>();
+  const recordHost = (raw: string) => {
+    const url = new URL(raw);
+    if (!url.protocol.startsWith("http") && !url.protocol.startsWith("ws")) return;
+    if (upstreamServiceHost.test(url.hostname)) upstreamRequests.add(url.hostname);
+    if (url.origin !== platformOrigin && !url.hostname.startsWith("ins_")) {
+      externalHosts.add(url.hostname);
+    }
+  };
   page.on("console", (message) => {
     if (/Content Security Policy|Refused/i.test(message.text())) cspViolations++;
   });
   page.on("request", (request) => {
+    recordHost(request.url());
     const url = new URL(request.url());
     if (url.origin === platformOrigin && url.pathname.startsWith("/api/v1/")) {
       const authorization = request.headers().authorization;
@@ -64,6 +82,7 @@ test("member Web on a real Runtime, including P5 and CSP", async ({ page, baseUR
     }
   });
   page.on("websocket", (socket) => {
+    recordHost(socket.url());
     const url = new URL(socket.url());
     if (url.hostname.startsWith("ins_")) {
       sockets.push({ origin: url.origin, ticket: Boolean(url.searchParams.get("og_ticket")) });
@@ -222,6 +241,11 @@ test("member Web on a real Runtime, including P5 and CSP", async ({ page, baseUR
     expect(instanceRequests.every((request) => request.authorized)).toBe(true);
     expect(sockets.every((socket) => socket.ticket)).toBe(true);
     expect(cspViolations).toBe(0);
+    test.info().annotations.push({
+      type: "external hosts",
+      description: [...externalHosts].sort().join(", ") || "none",
+    });
+    expect([...upstreamRequests]).toEqual([]);
   } finally {
     if (instanceID) await cleanupAPI.purge(instanceID);
   }
