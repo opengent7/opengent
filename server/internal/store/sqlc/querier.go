@@ -64,6 +64,8 @@ type Querier interface {
 	CreateOIDCIdentity(ctx context.Context, arg CreateOIDCIdentityParams) error
 	CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginStateParams) error
 	CreateOIDCVerification(ctx context.Context, arg CreateOIDCVerificationParams) error
+	// 同一实例已有进行中的操作时不插入、不返回行（调用方得到 ErrNoRows）：用 ON CONFLICT 而不是让唯一约束报错，
+	// 否则 PostgreSQL 会中止整个事务，调用方即使跳过这个实例，事务也无法提交。
 	CreateOperation(ctx context.Context, arg CreateOperationParams) (Operation, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateRegistrationToken(ctx context.Context, arg CreateRegistrationTokenParams) (RegistrationToken, error)

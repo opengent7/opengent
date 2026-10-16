@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -126,16 +125,12 @@ func insertOperation(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstan
 		now := pgtype.Timestamptz{Time: timeNow(), Valid: true}
 		arg.StartedAt, arg.FinishedAt = now, now
 	}
+	// CreateOperation 在已有进行中的操作时不插入（ON CONFLICT DO NOTHING），事务保持可用。
 	op, err := q.CreateOperation(ctx, arg)
-	if isActiveOperationConflict(err) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return op, domain.ErrOperationInProgress
 	}
 	return op, err
-}
-
-func isActiveOperationConflict(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "operations_one_active"
 }
 
 // StopFilter 选择需要停止的实例；空字段表示不按该条件过滤。

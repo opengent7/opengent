@@ -130,6 +130,7 @@ const createOperation = `-- name: CreateOperation :one
 INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type, requested_by, idempotency_key,
                         started_at, finished_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+ON CONFLICT (instance_id) WHERE status IN ('pending', 'running') DO NOTHING
 RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint
 `
 
@@ -148,6 +149,8 @@ type CreateOperationParams struct {
 	FinishedAt     pgtype.Timestamptz
 }
 
+// 同一实例已有进行中的操作时不插入、不返回行（调用方得到 ErrNoRows）：用 ON CONFLICT 而不是让唯一约束报错，
+// 否则 PostgreSQL 会中止整个事务，调用方即使跳过这个实例，事务也无法提交。
 func (q *Queries) CreateOperation(ctx context.Context, arg CreateOperationParams) (Operation, error) {
 	row := q.db.QueryRow(ctx, createOperation,
 		arg.ID,

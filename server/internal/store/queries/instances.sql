@@ -204,9 +204,12 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND actual_state <> 'missing';
 
 -- name: CreateOperation :one
+-- 同一实例已有进行中的操作时不插入、不返回行（调用方得到 ErrNoRows）：用 ON CONFLICT 而不是让唯一约束报错，
+-- 否则 PostgreSQL 会中止整个事务，调用方即使跳过这个实例，事务也无法提交。
 INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type, requested_by, idempotency_key,
                         started_at, finished_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+ON CONFLICT (instance_id) WHERE status IN ('pending', 'running') DO NOTHING
 RETURNING *;
 
 -- name: GetOperation :one
