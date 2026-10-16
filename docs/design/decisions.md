@@ -1,10 +1,20 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-16（M2 加固并入 main）
+> 最后核对：2026-10-16（M3 E2：实例内不再嵌套 Agent 沙箱）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-043 平台实例内不再嵌套 Agent 自带的沙箱，容器是隔离边界（2026-10-16，有效）
+
+- 背景：M3 E2 在真实实例中发现，实例容器不能创建用户命名空间，Codex 自带的 bubblewrap 沙箱（以及 Cursor 的命名空间沙箱、Chrome 的沙箱）都无法启动；T3 的 Supervised / Auto 模式要求 Codex 在沙箱中执行命令，于是所有命令失败，只有 Full access 可用。
+- 决策（产品负责人 2026-10-16 确认：优先方案 b，兜底方案 a）：
+  1. 平台模式下 T3 Runtime 不再请求 Agent 自带的沙箱：Codex 一律使用 `danger-full-access`（线程启动、恢复、分叉、回合与后台文本生成），Cursor 跳过命名空间沙箱；各运行模式的审批策略不变（镜像 PR #25）。
+  2. T3 浏览器标签页的 Chrome 同样不套沙箱（`T3CODE_SERVER_BROWSER_SANDBOX=0`，主仓库 PR #37）。
+  3. 隔离由实例容器提供（非 root、只保留必要能力、出站代理与网络隔离，见 `arch-platform.md`、`arch-egress.md`）。
+- 影响：Supervised 仍在命令与文件修改前询问；Auto-accept edits 与 Auto 没有了以沙箱边界触发的询问，命令直接执行，与 Full access 相近（界面中的模式说明已改写）。依赖强制只读工具的 Codex review-guide 调查在平台模式返回"不支持"。
+- 放弃 / 兜底：方案 a（为实例容器放开用户命名空间，例如 seccomp / AppArmor 配置或运行时参数）保留为兜底：如果需要恢复 Auto 模式的沙箱边界询问，或某个 Agent 必须依赖自带沙箱才能工作，再评估它对容器隔离的影响。
 
 ## D-042 路由网络故障保护与持续对账（2026-10-15，有效）
 
