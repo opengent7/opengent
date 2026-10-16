@@ -810,6 +810,12 @@ const drainCallTimeout = runtimeagent.DrainTimeout + 15*time.Second
 // 尽力而为：Runtime Agent 不可达、排空失败或超时只记录 Warn，随后照常停止，停止不能因此卡住。重复执行是安全的
 // （T3 的排空是幂等的），所以阶段推进前进程退出时重新排空即可。
 func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	// 节点已报告容器停止或不存在（例如对意外退出的实例做恢复重启）时没有可排空的 T3，不等待隧道超时。
+	if inst.ActualState == "stopped" || inst.ActualState == "missing" {
+		c.o.Logger.InfoContext(ctx, "skip drain: the runtime is not running", "instance_id", inst.ID, "operation_id", op.ID,
+			"actual_state", inst.ActualState)
+		return c.setPhase(ctx, op, phaseStop, 0)
+	}
 	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)
 	res, err := c.agent(inst).Drain(dctx)
 	cancel()

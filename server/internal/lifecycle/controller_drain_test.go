@@ -133,3 +133,31 @@ func TestDrainBeforeStop(t *testing.T) {
 		})
 	}
 }
+
+func TestDrainSkippedWhenTheRuntimeIsNotRunning(t *testing.T) {
+	for _, actual := range []string{"stopped", "missing"} {
+		t.Run(actual, func(t *testing.T) {
+			called := false
+			c, st, logs := drainController(t, func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: true, RuntimeRunning: true})
+			})
+			inst := sqlc.AgentInstance{
+				ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}, ActualState: actual,
+			}
+			op := sqlc.Operation{ID: "op_test", TenantID: "tnt_test", Type: OpRestart, Phase: phaseDrainBeforeStop}
+			if _, err := c.drainBeforeStop(context.Background(), op, inst); err != nil {
+				t.Fatal(err)
+			}
+			if called {
+				t.Fatal("must not call the Runtime Agent when the node reports the container is not running")
+			}
+			if len(st.phases) != 1 || st.phases[0] != phaseStop {
+				t.Fatalf("phases = %v, want [%s]", st.phases, phaseStop)
+			}
+			if !strings.Contains(logs.String(), "skip drain") {
+				t.Fatalf("logs do not mention the skipped drain:\n%s", logs.String())
+			}
+		})
+	}
+}
