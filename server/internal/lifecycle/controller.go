@@ -36,6 +36,7 @@ const (
 	phaseAwaitEnsure            = "await_ensure"
 	phaseConfigure              = "configure"
 	phaseAwaitReady             = "await_ready"
+	phaseDrainBeforeStop        = "drain_before_stop"
 	phaseRevokeBeforeStop       = "revoke_sessions_before_stop"
 	phaseRevokeBeforeConfigure  = "revoke_sessions_before_configure"
 	phaseStop                   = "stop"
@@ -350,6 +351,8 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 		return c.configure(ctx, op, inst)
 	case phaseAwaitReady:
 		return c.awaitReady(ctx, op, inst)
+	case phaseDrainBeforeStop:
+		return c.drainBeforeStop(ctx, op, inst)
 	case phaseRevokeBeforeStop:
 		return c.revokePendingSessions(ctx, op, inst, phaseStop)
 	case phaseRevokeBeforeConfigure:
@@ -493,18 +496,13 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 		if !hasNode {
 			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
 		}
-		if inst.SessionRevokeVersion > 0 {
-			return c.setPhase(ctx, op, phaseRevokeBeforeStop, 0)
-		}
-		return c.setPhase(ctx, op, phaseStop, 0)
+		// 先排空，停止阶段再检查待吊销的会话（sendStop）。
+		return c.setPhase(ctx, op, phaseDrainBeforeStop, 0)
 	case OpStop, OpDelete, OpHibernate:
 		if !hasNode {
 			return c.stopped(ctx, op, inst)
 		}
-		if inst.SessionRevokeVersion > 0 {
-			return c.setPhase(ctx, op, phaseRevokeBeforeStop, 0)
-		}
-		return c.setPhase(ctx, op, phaseStop, 0)
+		return c.setPhase(ctx, op, phaseDrainBeforeStop, 0)
 	case OpPurge:
 		if !hasNode {
 			return c.purged(ctx, op, inst)
@@ -803,6 +801,35 @@ func (c *Controller) agent(inst sqlc.AgentInstance) *runtimeagent.Client {
 	return &runtimeagent.Client{Cert: c.o.PlatformCert, Dial: func(ctx context.Context) (net.Conn, error) {
 		return c.o.Nodes.OpenStream(ctx, inst.NodeID.String, inst.ID, runtimeagent.ControlPort)
 	}}
+}
+
+// drainCallTimeout 覆盖 Runtime Agent 等待 T3 排空的上限，并为隧道往返留出余量。
+const drainCallTimeout = runtimeagent.DrainTimeout + 15*time.Second
+
+// drainBeforeStop 在停止容器前让 T3 排空（需求文档 §5.3.2 第 2 步，M3 R6）：拒绝新的 run，等待在途副作用提交。
+// 尽力而为：Runtime Agent 不可达、排空失败或超时只记录 Warn，随后照常停止，停止不能因此卡住。重复执行是安全的
+// （T3 的排空是幂等的），所以阶段推进前进程退出时重新排空即可。
+func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	// 节点已报告容器停止或不存在（例如对意外退出的实例做恢复重启）时没有可排空的 T3，不等待隧道超时。
+	if inst.ActualState == "stopped" || inst.ActualState == "missing" {
+		c.o.Logger.InfoContext(ctx, "skip drain: the runtime is not running", "instance_id", inst.ID, "operation_id", op.ID,
+			"actual_state", inst.ActualState)
+		return c.setPhase(ctx, op, phaseStop, 0)
+	}
+	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)
+	res, err := c.agent(inst).Drain(dctx)
+	cancel()
+	switch {
+	case err != nil:
+		c.o.Logger.WarnContext(ctx, "drain runtime before stop", "instance_id", inst.ID, "operation_id", op.ID, "error", err)
+	case !res.Settled:
+		c.o.Logger.WarnContext(ctx, "runtime did not settle before stop", "instance_id", inst.ID, "operation_id", op.ID,
+			"running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
+	default:
+		c.o.Logger.InfoContext(ctx, "runtime drained", "instance_id", inst.ID, "operation_id", op.ID,
+			"runtime_running", res.RuntimeRunning)
+	}
+	return c.setPhase(ctx, op, phaseStop, 0)
 }
 
 // revokePendingSessions 消费授权撤销留下的实例级标记。停止前暂时不可达时保留标记并继续停止；

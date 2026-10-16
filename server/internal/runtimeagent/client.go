@@ -132,3 +132,11 @@ func (c *Client) Activity(ctx context.Context) (Activity, error) {
 	err := c.do(ctx, http.MethodGet, "/v1/activity", nil, &out, http.StatusOK)
 	return out, err
 }
+
+// Drain 让实例内的 T3 进入排空（拒绝新的 run）并等待在途副作用提交（M3 R6）。返回 settled=false 表示等待超时，
+// T3 仍保持排空；调用方照常停止实例。
+func (c *Client) Drain(ctx context.Context) (DrainResult, error) {
+	var out DrainResult
+	err := c.do(ctx, http.MethodPost, "/v1/drain", nil, &out, http.StatusOK)
+	return out, err
+}

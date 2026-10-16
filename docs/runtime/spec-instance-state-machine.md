@@ -1,7 +1,7 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-16（基线提交 e61cd0a；含工作区修复）
+> 最后核对：2026-10-16（M3 R6 排空）
 > 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
@@ -41,11 +41,12 @@
 | --- | --- |
 | 创建 / 重试 | 调度 → 下发 EnsureInstance → 下发配置（`PUT /v1/config`，含模型供应商）→ 等待 Runtime 就绪 |
 | 启动 / 唤醒 | 下发 EnsureInstance → 下发配置 → 等待就绪 |
-| 停止 / 休眠 / 删除 | 下发 StopInstance（优雅停止 `lifecycle.stop_grace`，默认 60 秒） |
-| 重启 | 下发 StopInstance → 下发 EnsureInstance → 下发配置 → 等待就绪（全程 `restarting`） |
+| 停止 / 休眠 / 删除 | 排空 Runtime（`POST /v1/drain`）→ 下发 StopInstance（优雅停止 `lifecycle.stop_grace`，默认 60 秒） |
+| 重启 | 排空 Runtime → 下发 StopInstance → 下发 EnsureInstance → 下发配置 → 等待就绪（全程 `restarting`） |
 | 清除 | 下发 DeleteInstance（删除容器与两个持久卷） |
 
 - 每次向节点发送的指令带 `operation_id = <操作 ID>.<发送次数>`，NodeService 只接受当前这一次的结果；同一阶段最多发送 3 次（指数退避），超过后实例转 `failed` 并记录原因（见 `spec-api-errors.md`）。防火墙安全拒绝 `HOST_FIREWALL_UNHEALTHY` 不消耗这 3 次普通重试，启动阶段保留操作等待恢复；期间收到停止或休眠意图时先执行停止，不在恢复后重新启动。清除不会失败，节点恢复后继续。
+- 排空（M3 R6，D-044）：停止类操作的第一个阶段 `drain_before_stop` 经 Runtime Agent 让 T3 拒绝新的 run（发送消息与委派任务返回"实例正在停止"，带首条消息的新建线程在创建前被拒绝；排队的回合保留在 outbox 中，恢复后启动），并等待 outbox 中正在执行与已到期的副作用完成（T3 侧最多 20 秒，控制器调用上限 35 秒）。进行中的回合不等待，SIGTERM 后由 T3 的重启恢复处理。节点已报告容器停止或不存在（`actual_state` 为 `stopped` / `missing`，例如意外退出后的恢复重启）时跳过排空。排空是尽力而为：Runtime Agent 不可达、排空失败或超时只记 Warn，随后照常停止；待吊销的会话在其后的停止阶段处理。T3 的排空只在内存中，重启后清除；停止没有发生时 15 分钟后自动解除。
 - 时限：等待节点创建并启动容器 `lifecycle.ensure_timeout`（默认 15 分钟，含拉取镜像），等待就绪 `lifecycle.ready_timeout`（默认 5 分钟）。
 
 ## 事件流（D-026）

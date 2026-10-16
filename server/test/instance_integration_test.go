@@ -198,6 +198,8 @@ type fakeRuntime struct {
 	revokeCalls      atomic.Int32
 	revokeFailures   atomic.Int32
 	events           []string
+	// drainFails 让 POST /v1/drain 返回 502（排空失败时停止仍要继续）。
+	drainFails atomic.Bool
 }
 
 func (r *fakeRuntime) recordEvent(event string) {
@@ -273,6 +275,14 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 	})
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0})
+	})
+	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
+		rt.recordEvent("drain")
+		if rt.drainFails.Load() {
+			http.Error(w, "drain failed", http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: true, RuntimeRunning: true})
 	})
 	mux.HandleFunc("POST /v1/sessions:revoke", func(w http.ResponseWriter, _ *http.Request) {
 		rt.recordEvent("revoke")
@@ -1032,4 +1042,38 @@ func TestInstanceRename(t *testing.T) {
 	expect(t, rename(w.auditorA, one, "x"), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPatch, "/instances/"+one, map[string]any{"name": "x"}, bearer(w.memberB), tenantHeader(w.slugB)),
 		http.StatusNotFound, "NOT_FOUND")
+}
+
+// TestStopAndHibernateDrainRuntimeFirst 验证休眠 / 停止前先让 Runtime 排空，再让节点停止容器；排空失败时照常停止（M3 R6）。
+func TestStopAndHibernateDrainRuntimeFirst(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "drain-first", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	lp.waitState(t, id, "running")
+
+	drainedThenStopped := func(events []string) bool {
+		drainAt, stopAt := slices.Index(events, "drain"), slices.Index(events, "node_stop")
+		return drainAt >= 0 && stopAt > drainAt
+	}
+	baseline := len(f.rt.eventSnapshot())
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "hibernated")
+	if events := f.rt.eventSnapshot()[baseline:]; !drainedThenStopped(events) {
+		t.Fatalf("hibernate must drain the runtime before the node stops it: %v", events)
+	}
+
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":wake", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "running")
+	f.rt.drainFails.Store(true)
+	baseline = len(f.rt.eventSnapshot())
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	lp.waitState(t, id, "stopped")
+	if events := f.rt.eventSnapshot()[baseline:]; !drainedThenStopped(events) {
+		t.Fatalf("a failed drain must not block the stop: %v", events)
+	}
 }

@@ -185,6 +185,28 @@ func (a *AgentExec) WriteFiles(ctx context.Context, files []File) error {
 	return err
 }
 
+// SignalProviderReload 以 agent 身份写入 T3 home 下的 ProviderReloadFile（经 write-files 子命令，先写临时文件再改名）。
+func (a *AgentExec) SignalProviderReload(ctx context.Context, revision int64) error {
+	f, err := providerReloadFile(a.Home, a.T3Home, revision, time.Now())
+	if err != nil {
+		return err
+	}
+	return a.WriteFiles(ctx, []File{f})
+}
+
+// providerReloadFile 构造重载信号文件：路径相对 agent 家目录，内容带版本与时间，保证每次都不同。
+func providerReloadFile(home, t3Home string, revision int64, now time.Time) (File, error) {
+	rel, err := filepath.Rel(home, t3Home)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		return File{}, fmt.Errorf("t3 home %s is not inside the agent home", t3Home)
+	}
+	b, err := json.Marshal(map[string]any{"revision": revision, "at": now.UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		return File{}, err
+	}
+	return File{Path: filepath.ToSlash(filepath.Join(rel, ProviderReloadFile)), Content: string(b), Mode: 0o600}, nil
+}
+
 // IssuePairing 签发一次性配对凭据。
 func (a *AgentExec) IssuePairing(ctx context.Context, scopes []string) (*Pairing, error) {
 	args := []string{"auth", "pairing", "create", "--json", "--label", "opengent"}
