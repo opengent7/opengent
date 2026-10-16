@@ -15,6 +15,9 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -32,12 +35,14 @@ type NodeService struct {
 	store  Store
 	audit  *audit.Recorder
 	clock  clock.Clock
+	queue  *lifecycle.Queue
+	tr     *i18n.Translator
 	logger *slog.Logger
 }
 
 // NewNodeService 创建 NodeService。
-func NewNodeService(s Store, rec *audit.Recorder, c clock.Clock, logger *slog.Logger) *NodeService {
-	return &NodeService{store: s, audit: rec, clock: c, logger: logger}
+func NewNodeService(s Store, rec *audit.Recorder, c clock.Clock, queue *lifecycle.Queue, tr *i18n.Translator, logger *slog.Logger) *NodeService {
+	return &NodeService{store: s, audit: rec, clock: c, queue: queue, tr: tr, logger: logger}
 }
 
 var (
@@ -129,7 +134,14 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 		return s.result(ctx, nodeID, m.Result)
 	case *tunnelv1.AgentMessage_Status:
 		return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			return recordActual(ctx, q, nodeID, m.Status)
+			node, err := q.GetNodeByID(ctx, nodeID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return tunnel.ErrNodeRemoved
+			}
+			if err != nil {
+				return err
+			}
+			return recordActual(ctx, q, node.TenantID, nodeID, m.Status, s.clock.Now())
 		})
 	case *tunnelv1.AgentMessage_Reconcile:
 		return s.reconcile(ctx, nodeID, m.Reconcile)
@@ -221,7 +233,18 @@ func (s *NodeService) heartbeat(ctx context.Context, nodeID string, hb *tunnelv1
 		rows, err = q.UpdateNodeHeartbeat(ctx, sqlc.UpdateNodeHeartbeatParams{
 			ID: nodeID, Used: used, RunningInstances: hb.GetRunningInstances(), LastHeartbeatAt: ts(s.clock.Now()),
 		})
-		return err
+		if err != nil || rows == 0 {
+			return err
+		}
+		node, err := q.GetNodeByID(ctx, nodeID)
+		if err != nil {
+			return err
+		}
+		if hb.GetHostFirewall() == nil {
+			_, err = q.MarkNodeFirewallUnknown(ctx, sqlc.MarkNodeFirewallUnknownParams{TenantID: node.TenantID, ID: node.ID})
+			return err
+		}
+		return s.recordNodeFirewall(ctx, q, node, hb.GetHostFirewall())
 	})
 	if err != nil {
 		return fmt.Errorf("record heartbeat of %s: %w", nodeID, err)
@@ -255,13 +278,21 @@ func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.Ope
 	return nil
 }
 
-func recordActual(ctx context.Context, q *sqlc.Queries, nodeID string, st *tunnelv1.InstanceStatus) error {
+const (
+	nodeRecoveryBaseDelay    = 15 * time.Second
+	nodeRecoveryMaxDelay     = 15 * time.Minute
+	nodeRecoveryStableWindow = 5 * time.Minute
+)
+
+func recordActual(ctx context.Context, q *sqlc.Queries, tenantID, nodeID string, st *tunnelv1.InstanceStatus, observedAt time.Time) error {
 	if !ids.Valid(ids.Instance, st.GetInstanceId()) {
 		return nil
 	}
 	_, err := q.RecordInstanceActualState(ctx, sqlc.RecordInstanceActualStateParams{
-		ID: st.GetInstanceId(), NodeID: text(nodeID),
+		TenantID: tenantID, ID: st.GetInstanceId(), NodeID: text(nodeID),
 		ActualState: truncate(st.GetState(), 32), ActualDetail: truncate(st.GetDetail(), 255),
+		ObservedAt: ts(observedAt), StableBefore: ts(observedAt.Add(-nodeRecoveryStableWindow)),
+		RecoveryBaseSeconds: nodeRecoveryBaseDelay.Seconds(), RecoveryMaxSeconds: nodeRecoveryMaxDelay.Seconds(),
 	})
 	return err
 }
@@ -269,19 +300,92 @@ func recordActual(ctx context.Context, q *sqlc.Queries, nodeID string, st *tunne
 // reconcile 处理全量对账：更新报告中实例的实际状态，节点上没有的实例标记为 missing。
 func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.ReconcileReport) error {
 	reported := make([]string, 0, len(r.GetInstances()))
+	var tenantID string
+	observedAt := s.clock.Now()
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		node, err := q.GetNodeByID(ctx, nodeID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tunnel.ErrNodeRemoved
+		}
+		if err != nil {
+			return err
+		}
+		tenantID = node.TenantID
 		for _, st := range r.GetInstances() {
-			if err := recordActual(ctx, q, nodeID, st); err != nil {
+			if err := recordActual(ctx, q, tenantID, nodeID, st, observedAt); err != nil {
 				return err
 			}
-			reported = append(reported, st.GetInstanceId())
+			if ids.Valid(ids.Instance, st.GetInstanceId()) {
+				reported = append(reported, st.GetInstanceId())
+			}
 		}
-		return q.MarkUnreportedInstancesMissing(ctx, sqlc.MarkUnreportedInstancesMissingParams{NodeID: text(nodeID), ReportedIds: reported})
+		return q.MarkUnreportedInstancesMissing(ctx, sqlc.MarkUnreportedInstancesMissingParams{
+			TenantID: tenantID, NodeID: text(nodeID), ReportedIds: reported, ObservedAt: ts(observedAt),
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("reconcile %s: %w", nodeID, err)
 	}
+	if err := s.recoverStoppedInstances(ctx, tenantID, nodeID); err != nil {
+		return fmt.Errorf("recover instances on %s: %w", nodeID, err)
+	}
 	return nil
+}
+
+func (s *NodeService) recoverStoppedInstances(ctx context.Context, tenantID, nodeID string) error {
+	now := s.clock.Now()
+	return s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		instances, err := q.ListNodeRecoveryInstances(ctx, sqlc.ListNodeRecoveryInstancesParams{
+			TenantID: tenantID,
+			NodeID:   text(nodeID),
+			AsOf:     ts(now),
+		})
+		if err != nil {
+			return err
+		}
+		for _, inst := range instances {
+			op, _, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestart, domain.StateRestarting,
+				lifecycle.Actor{System: true}, "")
+			if errors.Is(err, domain.ErrOperationInProgress) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			attempts := inst.NodeRecoveryAttempts + 1
+			next := now.Add(nodeRecoveryDelay(attempts))
+			if err := q.AdvanceNodeRecoveryBackoff(ctx, sqlc.AdvanceNodeRecoveryBackoffParams{
+				TenantID: tenantID, ID: inst.ID, NodeID: text(nodeID), Attempts: attempts,
+				NotBefore: ts(next), UpdatedAt: ts(now),
+			}); err != nil {
+				return err
+			}
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "node-recovery",
+				Action: "restartInstance", ResourceType: "instance", ResourceID: inst.ID,
+				Params: map[string]any{
+					"reason": "node_reconcile", "node_id": nodeID, "operation_id": op.ID,
+					"recovery_attempt": attempts, "retry_not_before": next,
+				},
+			}); err != nil {
+				return err
+			}
+			s.logger.InfoContext(ctx, "recovering instance after node restart",
+				"tenant_id", tenantID, "node_id", nodeID, "instance_id", inst.ID, "operation_id", op.ID)
+		}
+		return nil
+	})
+}
+
+func nodeRecoveryDelay(attempts int32) time.Duration {
+	delay := nodeRecoveryBaseDelay
+	for range max(attempts, 0) {
+		if delay >= nodeRecoveryMaxDelay/2 {
+			return nodeRecoveryMaxDelay
+		}
+		delay *= 2
+	}
+	return min(delay, nodeRecoveryMaxDelay)
 }
 
 // NodeDisconnected 记录断开；节点状态按心跳时间计算，宽限期内仍为 Ready（需求文档 §7.5）。

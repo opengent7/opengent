@@ -25,13 +25,14 @@ const (
 // operation 是从 openapi.yaml 中读出的接口元数据，使认证、租户解析与审计规则只在契约中定义一次。
 type operation struct {
 	// id 是 operationId（camelCase），也是审计动作名。
-	id string
+	id    string
+	route string
 	// public 表示声明了 `security: []`。
 	public bool
 	tenant tenantSource
 	// write 表示会修改状态（非 GET / HEAD）。
 	write bool
-	// resourceType 取第一个 tag 的单数形式（projects → project），与 service 记录的成功审计一致。
+	// resourceType 按操作语义确定，普通资源默认取 tag 单数，与 service 成功审计一致。
 	resourceType string
 	// resourceParam 是路径中最后一个参数名，其值作为审计的资源 ID。
 	resourceParam string
@@ -44,17 +45,18 @@ func loadOperations() (map[string]operation, error) {
 		return nil, fmt.Errorf("load embedded spec: %w", err)
 	}
 	ops := map[string]operation{}
-	for _, item := range spec.Paths.Map() {
+	for path, item := range spec.Paths.Map() {
 		for method, op := range item.Operations() {
 			// 内嵌文档中的 operationId 已被生成器改为首字母大写，这里还原为契约中的 camelCase。
 			name := strings.ToUpper(op.OperationID[:1]) + op.OperationID[1:]
 			o := operation{
 				id:     strings.ToLower(op.OperationID[:1]) + op.OperationID[1:],
+				route:  method + " " + BaseURL + ginPath(path),
 				public: op.Security != nil && len(*op.Security) == 0,
 				write:  method != http.MethodGet && method != http.MethodHead,
 			}
 			if len(op.Tags) > 0 {
-				o.resourceType = strings.TrimSuffix(op.Tags[0], "s")
+				o.resourceType = auditResourceType(op.Tags[0], name)
 			}
 			for _, p := range append(append(openapi3.Parameters{}, item.Parameters...), op.Parameters...) {
 				switch {
@@ -114,4 +116,36 @@ func ginPath(p string) string {
 		b.WriteString(p[:i] + ":" + p[i+1:i+j])
 		p = p[i+j+1:]
 	}
+}
+
+func auditResourceType(tag, operationID string) string {
+	switch operationID {
+	case "RefreshToken", "Logout", "ListMySessions", "RevokeMySession":
+		return "session"
+	case "ListTargetNodes", "DeleteTargetNode", "CordonNode", "UncordonNode", "DrainNode":
+		return "node"
+	case "ListCapabilityAssignments", "SetCapabilityAssignment":
+		return "capability_assignment"
+	case "ListInstanceCapabilities", "SetInstanceCapabilities":
+		return "instance"
+	case "ListMyNotifications":
+		return "notification"
+	}
+	switch tag {
+	case "egress":
+		if strings.Contains(operationID, "Request") {
+			return "egress_rule_request"
+		}
+		if strings.Contains(operationID, "Preset") {
+			return "egress_preset"
+		}
+		return "egress_rule"
+	case "me":
+		return "user"
+	case "capabilities":
+		return "capability"
+	case "lifecycle-policies":
+		return "lifecycle_policy"
+	}
+	return strings.ReplaceAll(strings.TrimSuffix(tag, "s"), "-", "_")
 }

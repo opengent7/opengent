@@ -126,3 +126,21 @@ other = "该放行规则超出租户白名单，需要提交申请由租户管�
 other = "实例唤醒失败"
 [error.INSTANCE_UNAVAILABLE]
 other = "实例当前不可访问"
+
+[mail.sso_verification.subject]
+other = "验证 OpenGent 单点登录身份"
+[mail.sso_verification.body]
+other = """本次登录将把您的账号与租户 {{.TenantName}} 的身份提供方绑定。仅当您信任该租户且主动发起本次登录时确认。链接 10 分钟内有效。
+
+{{.VerifyURL}}
+
+如非本人操作，请忽略此邮件。"""
+
+[notification.node_firewall_failed.title]
+other = "节点出站防火墙故障"
+[notification.node_firewall_failed.body]
+other = "节点 {{.Node}} 无法恢复出站防火墙。平台已暂停该节点的新实例调度和自动恢复；节点正在尝试停止受影响的路由实例，请立即检查节点日志和网络隔离状态。"
+[notification.node_firewall_recovered.title]
+other = "节点出站防火墙已恢复"
+[notification.node_firewall_recovered.body]
+other = "节点 {{.Node}} 的出站防火墙已恢复。平台将按实例的原有运行意图恢复意外停止的实例。"

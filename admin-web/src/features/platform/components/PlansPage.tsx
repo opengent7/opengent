@@ -1,5 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
+import { PackageOpenIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -16,6 +17,13 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -37,6 +45,16 @@ export function PlansPage() {
         <Skeleton className="h-64" />
       ) : query.isError ? (
         <ErrorAlert error={query.error} />
+      ) : query.data.items.length === 0 ? (
+        <Empty className="min-h-64 border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <PackageOpenIcon />
+            </EmptyMedia>
+            <EmptyTitle>{t("platform:plans.empty")}</EmptyTitle>
+            <EmptyDescription>{t("platform:plans.emptyDescription")}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : (
         query.data.items.map((p) => <PlanCard key={`${p.id}:${JSON.stringify(p)}`} plan={p} />)
       )}
@@ -44,7 +62,9 @@ export function PlansPage() {
   );
 }
 
-function PlanCard({ plan }: { plan: Plan }) {
+type PlanCardProps = { plan: Plan };
+
+function PlanCard({ plan }: PlanCardProps) {
   const { t } = useTranslation(["platform", "common"]);
   const [name, setName] = useState(plan.name);
   const [maxProjects, setMaxProjects] = useState(plan.max_projects ?? 0);

@@ -13,7 +13,7 @@
   "trend": {
     "title": "近 7 天运行时长",
     "description": "每天全部实例的运行小时数。",
-    "today": "今天已唤醒 {wakes} 次",
+    "today": "今天已唤醒 {wakes} 次 · 近 7 天平均唤醒 {average} 秒",
     "hours": "运行小时"
   },
   "capacity": {

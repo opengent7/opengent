@@ -152,16 +152,18 @@ func (q *Queries) ListPendingInvitations(ctx context.Context, arg ListPendingInv
 }
 
 const markInvitationAccepted = `-- name: MarkInvitationAccepted :exec
-UPDATE tenant_invitations SET accepted_at = $2, updated_at = now() WHERE id = $1
+UPDATE tenant_invitations SET accepted_at = $1, updated_at = now()
+WHERE tenant_id = $2 AND id = $3
 `
 
 type MarkInvitationAcceptedParams struct {
-	ID         string
 	AcceptedAt pgtype.Timestamptz
+	TenantID   string
+	ID         string
 }
 
 func (q *Queries) MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error {
-	_, err := q.db.Exec(ctx, markInvitationAccepted, arg.ID, arg.AcceptedAt)
+	_, err := q.db.Exec(ctx, markInvitationAccepted, arg.AcceptedAt, arg.TenantID, arg.ID)
 	return err
 }
 

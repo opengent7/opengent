@@ -29,10 +29,10 @@ type benchSample struct {
 }
 
 // benchWake 在已运行的实例上反复"休眠 → 唤醒"，统计 P50 / P95（需求文档 G5；M1b L5）。
-func benchWake(c *client, args []string) error {
+func benchWake(c *client, defaultTenant string, args []string) error {
 	fs := flag.NewFlagSet("bench-wake", flag.ExitOnError)
 	email := fs.String("email", "", "instance owner email (password from stdin)")
-	tenant := fs.String("tenant", envOr("OPENGENT_TENANT", ""), "tenant ID")
+	tenant := fs.String("tenant", defaultTenant, "tenant ID")
 	instance := fs.String("instance", "", "running instance owned by --email")
 	samples := fs.Int("samples", 20, "samples per trigger")
 	trigger := fs.String("trigger", "both", "wake trigger: access (gateway request), api (:wake) or both")

@@ -13,7 +13,7 @@
   "trend": {
     "title": "Running time, last 7 days",
     "description": "Hours run by all instances per day.",
-    "today": "{wakes} wake-ups today",
+    "today": "{wakes} wake-ups today · {average}s average wake over 7 days",
     "hours": "Hours"
   },
   "capacity": {

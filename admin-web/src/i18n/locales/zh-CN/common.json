@@ -82,5 +82,9 @@
   },
   "confirm": {
     "typeToConfirm": "输入 {name} 以确认"
+  },
+  "timeZone": {
+    "label": "{zone}（{name}，{offset}）",
+    "labelShort": "{zone}（{detail}）"
   }
 }

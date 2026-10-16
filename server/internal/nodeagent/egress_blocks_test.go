@@ -1,11 +1,13 @@
 package nodeagent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -253,5 +255,79 @@ func TestBlockCollectorFailedFlushRemainsBounded(t *testing.T) {
 		if block == nil || block.GetCount() != 2 {
 			t.Fatalf("pending %s = %v, want merged count 2", key.host, block)
 		}
+	}
+}
+
+func TestBlockCollectorContainsFirewallFailureAndReportsRecovery(t *testing.T) {
+	pair := Pair{
+		Instance: netip.MustParseAddr("10.213.1.2"), Proxy: netip.MustParseAddr("10.213.1.14"),
+		InstanceID: "ins_1", TenantID: "tnt_1",
+	}
+	var (
+		raw         []byte
+		failRestore bool
+		containRuns int
+		recoverRuns int
+		reportRuns  int
+		reported    []FirewallHealth
+		logs        bytes.Buffer
+	)
+	firewall := &HostFirewall{
+		Pool: netip.MustParsePrefix("10.213.0.0/16"),
+		Run: func(context.Context, string) error {
+			if failRestore {
+				return errors.New("nft permission denied")
+			}
+			raw = healthyNftJSON(counterName(pair.Instance), nil)
+			return nil
+		},
+		ReadCounters: func(context.Context) ([]byte, error) { return raw, nil },
+	}
+	if err := firewall.Apply(context.Background(), []Pair{pair}); err != nil {
+		t.Fatal(err)
+	}
+	collector := &BlockCollector{
+		Firewall: firewall,
+		Logger:   slog.New(slog.NewTextHandler(&logs, nil)),
+		OnFirewallFailure: func(context.Context, error) error {
+			containRuns++
+			if containRuns == 1 {
+				return errors.New("docker temporarily unavailable")
+			}
+			return nil
+		},
+		OnFirewallRecovered: func(context.Context) { recoverRuns++ },
+		OnFirewallHealth: func(_ context.Context, health FirewallHealth) error {
+			reportRuns++
+			if reportRuns == 1 {
+				return errors.New("tunnel disconnected")
+			}
+			reported = append(reported, health)
+			return nil
+		},
+	}
+	if initial := collector.FirewallHealth(); !initial.Healthy || initial.TransitionSequence != 1 {
+		t.Fatalf("initial health = %+v", initial)
+	}
+	raw = []byte(`{"nftables":[]}`)
+	failRestore = true
+	collector.collectFirewall(context.Background())
+	first := collector.FirewallHealth()
+	if first.Healthy || first.IncidentID == "" || first.TransitionSequence != 2 || containRuns != 1 ||
+		!strings.Contains(logs.String(), "level=ERROR") {
+		t.Fatalf("first failure: health=%+v contain=%d logs=%s", first, containRuns, logs.String())
+	}
+	collector.collectFirewall(context.Background())
+	collector.collectFirewall(context.Background())
+	if got := collector.FirewallHealth(); got.Healthy || got.IncidentID != first.IncidentID || containRuns != 2 ||
+		len(reported) != 1 || reported[0] != first {
+		t.Fatalf("continued failure: health=%+v contain=%d reported=%+v", got, containRuns, reported)
+	}
+	failRestore = false
+	collector.collectFirewall(context.Background())
+	if got := collector.FirewallHealth(); !got.Healthy || got.IncidentID != first.IncidentID || recoverRuns != 1 ||
+		got.TransitionSequence != 3 || len(reported) != 2 || !reported[1].Healthy ||
+		reported[1].IncidentID != first.IncidentID || reported[1].TransitionSequence != 3 {
+		t.Fatalf("recovery: health=%+v callbacks=%d reported=%+v", got, recoverRuns, reported)
 	}
 }

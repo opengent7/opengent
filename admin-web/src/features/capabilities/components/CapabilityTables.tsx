@@ -24,6 +24,8 @@ type Skill = components["schemas"]["Skill"];
 type Mcp = components["schemas"]["McpServer"];
 type Plugin = components["schemas"]["AgentPlugin"];
 type PluginVersion = components["schemas"]["AgentPluginVersion"];
+type CapabilityTableProps = { tenant: string; projectId?: string };
+type PluginsTableProps = { tenant: string };
 
 const STATUS_VARIANT = {
   active: "secondary",
@@ -64,7 +66,7 @@ function nameCell(name: string, description: string) {
 }
 
 /** Skill 列表：租户公用（不传 projectId）或项目自用。 */
-export function SkillsTable({ tenant, projectId }: { tenant: string; projectId?: string }) {
+export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const admin = useCan("capabilities.view");
   const query = useQuery(skillsQuery(tenant, projectId));
@@ -201,7 +203,7 @@ export function SkillsTable({ tenant, projectId }: { tenant: string; projectId?:
 }
 
 /** MCP Server 列表：租户公用或项目自用；远程域名未放行时提示确认。 */
-export function McpTable({ tenant, projectId }: { tenant: string; projectId?: string }) {
+export function McpTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const admin = useCan("capabilities.view");
   const query = useQuery(mcpQuery(tenant, projectId));
@@ -341,7 +343,7 @@ export function McpTable({ tenant, projectId }: { tenant: string; projectId?: st
 }
 
 /** Agent 插件（只有租户公用）：上传版本后审查确认才下发。 */
-export function PluginsTable({ tenant }: { tenant: string }) {
+export function PluginsTable({ tenant }: PluginsTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery(pluginsQuery(tenant));
   const [creating, setCreating] = useState(false);

@@ -6,13 +6,17 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -176,6 +180,274 @@ func TestInfo(t *testing.T) {
 	if c.CPUMillis <= 0 || c.MemoryBytes <= 0 || len(c.SandboxRuntimes) == 0 {
 		t.Fatalf("capacity: %+v", c)
 	}
+}
+
+func TestManagedBridgeDisablesIPv6(t *testing.T) {
+	ctx := context.Background()
+	p := newProvider(t)
+	name := "og-ipv4-only-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	opts := managedBridgeNetworkOptions(map[string]string{LabelManaged: "true"})
+	if _, err := p.cli.NetworkCreate(ctx, name, opts); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = p.cli.NetworkRemove(context.Background(), name, client.NetworkRemoveOptions{}) })
+	insp, err := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if insp.Network.EnableIPv6 {
+		t.Fatal("managed bridge unexpectedly enabled IPv6")
+	}
+	for _, cfg := range insp.Network.IPAM.Config {
+		if cfg.Subnet.IsValid() && cfg.Subnet.Addr().Is6() {
+			t.Fatalf("managed bridge has IPv6 subnet %s", cfg.Subnet)
+		}
+	}
+	if err := p.ensureImage(ctx, "busybox:1.36"); err != nil {
+		t.Fatal(err)
+	}
+	probeName := name + "-probe"
+	created, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Name: probeName,
+		Config: &container.Config{
+			Image: "busybox:1.36",
+			Cmd: []string{"sh", "-c", `
+				test "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6)" = 1 || exit 10
+				if ip -6 route | grep -q '^default'; then exit 11; fi
+				if nc -w 1 2606:4700:4700::1111 443 </dev/null; then exit 12; fi
+				sleep 30
+			`},
+		},
+		HostConfig: &container.HostConfig{
+			NetworkMode: container.NetworkMode(name),
+			Sysctls:     routedIPv6Sysctls(),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = p.cli.ContainerRemove(context.Background(), created.ID, client.ContainerRemoveOptions{Force: true})
+	})
+	if _, err := p.cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	probe, err := p.cli.ContainerInspect(ctx, created.ID, client.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probe.Container.State == nil || !probe.Container.State.Running {
+		t.Fatalf("IPv6 isolation probe state = %+v", probe.Container.State)
+	}
+	ep := probe.Container.NetworkSettings.Networks[name]
+	if ep == nil || ep.GlobalIPv6Address.IsValid() || ep.IPv6Gateway.IsValid() {
+		t.Fatalf("probe IPv6 endpoint = %+v", ep)
+	}
+}
+
+func TestRoutedBridgeWithoutMasqueradePreservesLocalConnectivity(t *testing.T) {
+	ctx := context.Background()
+	p := newProvider(t)
+	if err := p.ensureImage(ctx, "busybox:1.36"); err != nil {
+		t.Fatal(err)
+	}
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	name := "og-no-masq-" + suffix
+	var subnet netip.Prefix
+	for octet := 220; octet < 240; octet++ {
+		subnet = netip.MustParsePrefix(fmt.Sprintf("10.252.%d.0/28", octet))
+		opts := managedBridgeNetworkOptions(map[string]string{LabelManaged: "true"})
+		disableBridgeMasquerade(&opts)
+		opts.IPAM = &network.IPAM{Config: []network.IPAMConfig{{Subnet: subnet, Gateway: hostAddr(subnet, 1)}}}
+		if _, err := p.cli.NetworkCreate(ctx, name, opts); err == nil {
+			break
+		} else if octet == 239 {
+			t.Fatalf("create no-masquerade test network: %v", err)
+		}
+	}
+	t.Cleanup(func() { _, _ = p.cli.NetworkRemove(context.Background(), name, client.NetworkRemoveOptions{}) })
+	insp, err := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bridgeMasqueradeDisabled(insp.Network.Options) {
+		t.Fatalf("bridge masquerade was not disabled: %v", insp.Network.Options)
+	}
+
+	proxyName, instanceName := name+"-proxy", name+"-instance"
+	createProbe := func(containerName string, addr netip.Addr, cmd []string) string {
+		created, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+			Name:       containerName,
+			Config:     &container.Config{Image: "busybox:1.36", Cmd: cmd},
+			HostConfig: &container.HostConfig{NetworkMode: container.NetworkMode(name)},
+			NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
+				name: {IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: addr}},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = p.cli.ContainerRemove(context.Background(), created.ID, client.ContainerRemoveOptions{Force: true})
+		})
+		if _, err := p.cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		return created.ID
+	}
+	proxyAddr, instanceAddr := hostAddr(subnet, 14), hostAddr(subnet, 2)
+	createProbe(proxyName, proxyAddr, []string{"sh", "-c", "while true; do nc -l -p 3128 -e cat; done"})
+	createProbe(instanceName, instanceAddr, echoCmd)
+	assertContainerCanConnect(t, p, instanceName, proxyAddr, 3128)
+	if code := execExitCode(t, p, instanceName, []string{"sh", "-c", "nslookup example.com >/dev/null"}); code != 0 {
+		t.Fatalf("Docker embedded DNS failed with exit %d", code)
+	}
+	if code := execExitCode(t, p, instanceName, []string{"sh", "-c", "nc -w 2 1.1.1.1 443 </dev/null"}); code == 0 {
+		t.Fatal("direct public connection succeeded without bridge masquerade")
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	var dialErr error
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("tcp", netip.AddrPortFrom(instanceAddr, 7443).String(), 2*time.Second)
+		if err == nil {
+			_ = conn.Close()
+			return
+		}
+		dialErr = err
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("node-to-instance connection failed: %v", dialErr)
+}
+
+func TestEgressGatewayPriorityPreservesProxyInternetAccess(t *testing.T) {
+	ctx := context.Background()
+	// 固定为首次提供 GwPriority 的 API 1.48，验证最低受支持边界，而不依赖测试宿主机协商出的较新 API。
+	cli, err := client.New(client.FromEnv, client.WithAPIVersion(gatewayPriorityAPIVersion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Provider{cli: cli}
+	t.Cleanup(func() { _ = p.Close() })
+	if err := p.ensureImage(ctx, "busybox:1.36"); err != nil {
+		t.Fatal(err)
+	}
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	outName := "og-gw-out-" + suffix
+	instanceNames := []string{"og-gw-a-" + suffix, "og-gw-b-" + suffix}
+	proxyName := "og-gw-proxy-" + suffix
+
+	if _, err := p.cli.NetworkCreate(ctx, outName, managedBridgeNetworkOptions(nil)); err != nil {
+		t.Fatalf("create test egress-out network: %v", err)
+	}
+	t.Cleanup(func() { _, _ = p.cli.NetworkRemove(context.Background(), outName, client.NetworkRemoveOptions{}) })
+
+	var subnets [2]netip.Prefix
+	for octet := 200; octet < 220; octet += 2 {
+		first := netip.MustParsePrefix(fmt.Sprintf("10.252.%d.0/28", octet))
+		second := netip.MustParsePrefix(fmt.Sprintf("10.252.%d.0/28", octet+1))
+		created := make([]string, 0, 2)
+		ok := true
+		for i, subnet := range []netip.Prefix{first, second} {
+			opts := managedBridgeNetworkOptions(nil)
+			disableBridgeMasquerade(&opts)
+			opts.IPAM = &network.IPAM{Config: []network.IPAMConfig{{Subnet: subnet, Gateway: hostAddr(subnet, 1)}}}
+			if _, err := p.cli.NetworkCreate(ctx, instanceNames[i], opts); err != nil {
+				ok = false
+				break
+			}
+			created = append(created, instanceNames[i])
+		}
+		if ok {
+			subnets = [2]netip.Prefix{first, second}
+			break
+		}
+		for _, name := range created {
+			_, _ = p.cli.NetworkRemove(context.Background(), name, client.NetworkRemoveOptions{})
+		}
+	}
+	if !subnets[0].IsValid() {
+		t.Fatal("create two independent no-masquerade instance networks")
+	}
+	for _, name := range instanceNames {
+		name := name
+		t.Cleanup(func() { _, _ = p.cli.NetworkRemove(context.Background(), name, client.NetworkRemoveOptions{}) })
+	}
+
+	created, err := p.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Name:       proxyName,
+		Config:     &container.Config{Image: "busybox:1.36", Cmd: []string{"sleep", "300"}},
+		HostConfig: &container.HostConfig{NetworkMode: container.NetworkMode(outName)},
+		NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
+			outName: {GwPriority: 1},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = p.cli.ContainerRemove(context.Background(), created.ID, client.ContainerRemoveOptions{Force: true})
+	})
+	for i, name := range instanceNames {
+		if _, err := p.cli.NetworkConnect(ctx, name, client.NetworkConnectOptions{
+			Container: created.ID,
+			EndpointConfig: &network.EndpointSettings{
+				IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: hostAddr(subnets[i], egressHost)},
+				GwPriority: 0,
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := p.cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	insp, err := p.cli.ContainerInspect(ctx, created.ID, client.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := insp.Container.NetworkSettings.Networks[outName]
+	if out == nil || !out.Gateway.IsValid() || out.GwPriority != 1 {
+		t.Fatalf("egress-out endpoint = %+v", out)
+	}
+	for _, name := range instanceNames {
+		endpoint := insp.Container.NetworkSettings.Networks[name]
+		if endpoint == nil || endpoint.GwPriority != 0 {
+			t.Fatalf("instance endpoint %s = %+v", name, endpoint)
+		}
+	}
+	check := fmt.Sprintf(
+		"ip route show default | grep -q 'default via %s ' && nslookup example.com >/dev/null && nc -w 5 1.1.1.1 443 </dev/null",
+		out.Gateway,
+	)
+	if code := execExitCode(t, p, created.ID, []string{"sh", "-c", check}); code != 0 {
+		t.Fatalf("multi-homed proxy did not retain egress-out default route or public access (exit %d)", code)
+	}
+}
+
+func execExitCode(t *testing.T, p *Provider, containerName string, cmd []string) int {
+	t.Helper()
+	exec, err := p.cli.ExecCreate(context.Background(), containerName, client.ExecCreateOptions{Cmd: cmd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.cli.ExecStart(context.Background(), exec.ID, client.ExecStartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		result, err := p.cli.ExecInspect(context.Background(), exec.ID, client.ExecInspectOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.Running {
+			return result.ExitCode
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for exec")
+	return -1
 }
 
 func TestEgressImageUpgradeReconnectsAllInstanceNetworks(t *testing.T) {

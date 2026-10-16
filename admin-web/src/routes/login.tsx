@@ -21,7 +21,5 @@ export const Route = createFileRoute("/login")({
 
 function LoginRoute() {
   const search = Route.useSearch();
-  return (
-    <LoginPage redirectTo={safeRedirect(search.redirect)} ssoFailed={Boolean(search.sso_error)} />
-  );
+  return <LoginPage redirectTo={safeRedirect(search.redirect)} ssoError={search.sso_error} />;
 }

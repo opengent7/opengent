@@ -126,3 +126,21 @@ other = "This allow rule goes beyond the tenant allowlist and needs approval fro
 other = "The instance could not be woken up"
 [error.INSTANCE_UNAVAILABLE]
 other = "The instance is not available in its current state"
+
+[mail.sso_verification.subject]
+other = "Verify your OpenGent single sign-on identity"
+[mail.sso_verification.body]
+other = """A sign-in request would link your account to the identity provider of {{.TenantName}}. Confirm only if you trust this tenant and started this sign-in. This link expires in 10 minutes.
+
+{{.VerifyURL}}
+
+If you did not request this, ignore this email."""
+
+[notification.node_firewall_failed.title]
+other = "Node egress firewall failed"
+[notification.node_firewall_failed.body]
+other = "Node {{.Node}} cannot restore its egress firewall. New instance placement and automatic recovery on this node are suspended. The node is attempting to stop affected routed instances. Check its logs and network isolation immediately."
+[notification.node_firewall_recovered.title]
+other = "Node egress firewall restored"
+[notification.node_firewall_recovered.body]
+other = "The egress firewall on node {{.Node}} is healthy again. Unexpectedly stopped instances will be recovered according to their existing desired state."

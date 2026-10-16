@@ -107,21 +107,32 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 	// 运行：与 systemd 单元执行的 `opengent-node run` 相同。
 	var runMu sync.Mutex
 	var stopRun func()
+	var runErr <-chan error
 	startRun := func() {
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
+		errs := make(chan error, 1)
 		go func() {
-			_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
+			errs <- app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
 			close(done)
 		}()
 		runMu.Lock()
 		stopRun = func() { cancel(); <-done }
+		runErr = errs
 		runMu.Unlock()
 	}
 	startRun()
 	t.Cleanup(func() { runMu.Lock(); s := stopRun; runMu.Unlock(); s() })
 
 	eventually(t, "node ready", func() bool {
+		runMu.Lock()
+		errs := runErr
+		runMu.Unlock()
+		select {
+		case err := <-errs:
+			t.Fatalf("run node: %v", err)
+		default:
+		}
 		items := c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.adminA), h).body["items"].([]any)
 		return len(items) == 1 && items[0].(map[string]any)["status"] == "ready"
 	})

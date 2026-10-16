@@ -12,8 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-git/go-billy/v5/osfs"
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 )
 
 type entry struct {
@@ -246,5 +249,49 @@ func TestGitURLAndAddressChecks(t *testing.T) {
 		if _, err := dial(ctx, "tcp", addr); err == nil || !errors.Is(err, ErrFetch) {
 			t.Errorf("%s must be refused before connecting: %v", addr, err)
 		}
+	}
+}
+
+func TestGitCloneFilesystemQuota(t *testing.T) {
+	fs := newQuotaFilesystem(osfs.New(t.TempDir()), 3)
+	storage := filesystem.NewStorage(fs, cache.NewObjectLRUDefault())
+	writer, err := storage.PackfileWriter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte("PACK")); !errors.Is(err, ErrFetch) {
+		t.Fatalf("packfile write beyond clone quota: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close rejected packfile: %v", err)
+	}
+}
+
+func TestGitCloneFilesystemQuotaIsSharedWithChroot(t *testing.T) {
+	fs := newQuotaFilesystem(osfs.New(t.TempDir()), 3)
+	if err := fs.MkdirAll("nested", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rootFile, err := fs.Create("root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rootFile.Write([]byte("12")); err != nil {
+		t.Fatal(err)
+	}
+	if err := rootFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	child, err := fs.Chroot("nested")
+	if err != nil {
+		t.Fatal(err)
+	}
+	childFile, err := child.TempFile("", "pack-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = childFile.Close() }()
+	if _, err := childFile.Write([]byte("34")); !errors.Is(err, ErrFetch) {
+		t.Fatalf("chroot write bypassed shared clone quota: %v", err)
 	}
 }

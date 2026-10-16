@@ -21,18 +21,15 @@ export function planQuotasValid(v: PlanQuotas): boolean {
   );
 }
 
-/** 套餐配额（租户级上限与成员默认）；留空表示不设置。 */
-export function PlanQuotasForm({
-  idPrefix,
-  value,
-  onChange,
-  placeholders,
-}: {
+type PlanQuotasFormProps = {
   idPrefix: string;
   value: PlanQuotas;
-  onChange: (v: PlanQuotas) => void;
+  onChange: (value: PlanQuotas) => void;
   placeholders?: PlanQuotas;
-}) {
+};
+
+/** 套餐配额（租户级上限与成员默认）；留空表示不设置。 */
+export function PlanQuotasForm({ idPrefix, value, onChange, placeholders }: PlanQuotasFormProps) {
   const { t } = useTranslation("platform");
   return (
     <div className="grid gap-3 sm:grid-cols-4">

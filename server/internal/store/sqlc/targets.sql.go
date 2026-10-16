@@ -204,7 +204,7 @@ func (q *Queries) DeleteTargetNode(ctx context.Context, arg DeleteTargetNodePara
 }
 
 const getNodeByID = `-- name: GetNodeByID :one
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash FROM target_nodes WHERE id = $1
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status FROM target_nodes WHERE id = $1
 `
 
 // 平台作用域内调用（隧道连接只知道节点 ID）。
@@ -234,6 +234,10 @@ func (q *Queries) GetNodeByID(ctx context.Context, id string) (TargetNode, error
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EgressPolicyHash,
+		&i.FirewallHealthy,
+		&i.FirewallIncidentID,
+		&i.FirewallSequence,
+		&i.FirewallStatus,
 	)
 	return i, err
 }
@@ -288,49 +292,8 @@ func (q *Queries) GetTarget(ctx context.Context, arg GetTargetParams) (Execution
 	return i, err
 }
 
-const getTargetForMember = `-- name: GetTargetForMember :one
-SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at FROM execution_targets t
-WHERE t.tenant_id = $1
-  AND t.id = $2
-  AND (t.visibility = 'tenant'
-       OR EXISTS (
-           SELECT 1
-           FROM target_project_assignments a
-           JOIN project_members pm ON pm.tenant_id = a.tenant_id AND pm.project_id = a.project_id
-           WHERE a.tenant_id = t.tenant_id
-             AND a.target_id = t.id
-             AND pm.user_id = $3
-       ))
-`
-
-type GetTargetForMemberParams struct {
-	TenantID string
-	ID       string
-	UserID   string
-}
-
-// 普通成员读取单个机器时在数据库内完成可见性判断，避免先全量列举目标。
-func (q *Queries) GetTargetForMember(ctx context.Context, arg GetTargetForMemberParams) (ExecutionTarget, error) {
-	row := q.db.QueryRow(ctx, getTargetForMember, arg.TenantID, arg.ID, arg.UserID)
-	var i ExecutionTarget
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.Name,
-		&i.Type,
-		&i.Visibility,
-		&i.MinSandboxLevel,
-		&i.Labels,
-		&i.Config,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getTargetNode = `-- name: GetTargetNode :one
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3 FOR UPDATE
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3 FOR UPDATE
 `
 
 type GetTargetNodeParams struct {
@@ -365,12 +328,34 @@ func (q *Queries) GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (T
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EgressPolicyHash,
+		&i.FirewallHealthy,
+		&i.FirewallIncidentID,
+		&i.FirewallSequence,
+		&i.FirewallStatus,
 	)
 	return i, err
 }
 
+const isNodeDraining = `-- name: IsNodeDraining :one
+SELECT draining FROM target_nodes WHERE tenant_id = $1 AND id = $2 FOR SHARE
+`
+
+type IsNodeDrainingParams struct {
+	TenantID string
+	ID       string
+}
+
+// 启动、唤醒、重试已放置实例前读取。FOR SHARE 与排空事务的 UPDATE 串行化，
+// 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。
+func (q *Queries) IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isNodeDraining, arg.TenantID, arg.ID)
+	var draining bool
+	err := row.Scan(&draining)
+	return draining, err
+}
+
 const listNodesForTargets = `-- name: ListNodesForTargets :many
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash FROM target_nodes WHERE tenant_id = $1 AND target_id = ANY($2::text[])
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status FROM target_nodes WHERE tenant_id = $1 AND target_id = ANY($2::text[])
 `
 
 type ListNodesForTargetsParams struct {
@@ -410,6 +395,10 @@ func (q *Queries) ListNodesForTargets(ctx context.Context, arg ListNodesForTarge
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.EgressPolicyHash,
+			&i.FirewallHealthy,
+			&i.FirewallIncidentID,
+			&i.FirewallSequence,
+			&i.FirewallStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -451,7 +440,7 @@ func (q *Queries) ListTargetAssignments(ctx context.Context, arg ListTargetAssig
 }
 
 const listTargetNodes = `-- name: ListTargetNodes :many
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id
 `
 
 type ListTargetNodesParams struct {
@@ -491,6 +480,10 @@ func (q *Queries) ListTargetNodes(ctx context.Context, arg ListTargetNodesParams
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.EgressPolicyHash,
+			&i.FirewallHealthy,
+			&i.FirewallIncidentID,
+			&i.FirewallSequence,
+			&i.FirewallStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -538,77 +531,43 @@ func (q *Queries) ListTargets(ctx context.Context, tenantID string) ([]Execution
 	return items, nil
 }
 
-const listTargetsForMember = `-- name: ListTargetsForMember :many
+const listVisibleTargets = `-- name: ListVisibleTargets :many
 SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at FROM execution_targets t
 WHERE t.tenant_id = $1
+  AND ($2::text IS NULL OR t.id = $2)
   AND (t.visibility = 'tenant'
        OR EXISTS (
            SELECT 1
            FROM target_project_assignments a
-           JOIN project_members pm ON pm.tenant_id = a.tenant_id AND pm.project_id = a.project_id
            WHERE a.tenant_id = t.tenant_id
              AND a.target_id = t.id
-             AND pm.user_id = $2
+             AND (a.project_id = ANY($3::text[])
+                  OR ($4::text IS NOT NULL AND EXISTS (
+                      SELECT 1 FROM project_members pm
+                      WHERE pm.tenant_id = a.tenant_id
+                        AND pm.project_id = a.project_id
+                        AND pm.user_id = $4
+                  )))
        ))
 ORDER BY t.created_at, t.id
 `
 
-type ListTargetsForMemberParams struct {
-	TenantID string
-	UserID   string
-}
-
-// 普通成员可见的机器：租户共享机器，或分配给成员所属项目的机器。
-func (q *Queries) ListTargetsForMember(ctx context.Context, arg ListTargetsForMemberParams) ([]ExecutionTarget, error) {
-	rows, err := q.db.Query(ctx, listTargetsForMember, arg.TenantID, arg.UserID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ExecutionTarget{}
-	for rows.Next() {
-		var i ExecutionTarget
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.Name,
-			&i.Type,
-			&i.Visibility,
-			&i.MinSandboxLevel,
-			&i.Labels,
-			&i.Config,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listTargetsForProjects = `-- name: ListTargetsForProjects :many
-SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at FROM execution_targets t
-WHERE t.tenant_id = $1
-  AND (t.visibility = 'tenant'
-       OR EXISTS (SELECT 1 FROM target_project_assignments a
-                  WHERE a.target_id = t.id AND a.tenant_id = t.tenant_id AND a.project_id = ANY($2::text[])))
-ORDER BY t.created_at, t.id
-`
-
-type ListTargetsForProjectsParams struct {
+type ListVisibleTargetsParams struct {
 	TenantID   string
+	TargetID   pgtype.Text
 	ProjectIds []string
+	UserID     pgtype.Text
 }
 
-// 项目可用的机器 = 本租户 visibility=tenant 的机器 + 通过 target_project_assignments 指定给这些项目的机器
-// （需求文档 §6.8.7）。机器列表与调度器（M1a 任务 B5）都使用本查询。
-func (q *Queries) ListTargetsForProjects(ctx context.Context, arg ListTargetsForProjectsParams) ([]ExecutionTarget, error) {
-	rows, err := q.db.Query(ctx, listTargetsForProjects, arg.TenantID, arg.ProjectIds)
+// 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
+// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目。
+func (q *Queries) ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error) {
+	rows, err := q.db.Query(ctx, listVisibleTargets,
+		arg.TenantID,
+		arg.TargetID,
+		arg.ProjectIds,
+		arg.UserID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -695,7 +654,7 @@ func (q *Queries) MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistr
 const setNodeScheduling = `-- name: SetNodeScheduling :one
 UPDATE target_nodes SET cordoned = $4, draining = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2 AND id = $3
-RETURNING id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash
+RETURNING id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status
 `
 
 type SetNodeSchedulingParams struct {
@@ -738,6 +697,10 @@ func (q *Queries) SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.EgressPolicyHash,
+		&i.FirewallHealthy,
+		&i.FirewallIncidentID,
+		&i.FirewallSequence,
+		&i.FirewallStatus,
 	)
 	return i, err
 }
@@ -785,7 +748,8 @@ const updateNodeOnConnect = `-- name: UpdateNodeOnConnect :execrows
 UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12,
-    egress_policy_hash = '', updated_at = now()
+    egress_policy_hash = '', firewall_healthy = false, firewall_status = 'unknown', firewall_sequence = 0,
+    updated_at = now()
 WHERE id = $1
 `
 

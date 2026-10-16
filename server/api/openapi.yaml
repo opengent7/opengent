@@ -134,6 +134,86 @@ paths:
         "429":
           $ref: "#/components/responses/Error"
 
+  /auth/oidc:verification-info:
+    post:
+      operationId: getOIDCVerificationInfo
+      tags: [auth]
+      summary: 查看单点登录邮箱验证信息
+      description: |
+        验证邮件中的令牌后返回待绑定的租户名称，供用户确认；不消耗令牌，也不创建登录会话。
+        无效、过期或当前不可用的验证请求不返回租户信息。令牌只放在请求体中。
+        错误码：`UNAUTHENTICATED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OIDCVerificationTokenRequest"
+            example:
+              token: ogv_one_time_email_token
+      responses:
+        "200":
+          description: 待绑定的租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OIDCVerificationInfo"
+              example:
+                tenant_name: Acme
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+
+  /auth/oidc:verify:
+    post:
+      operationId: verifyOIDCEmail
+      tags: [auth]
+      summary: 验证邮箱并绑定单点登录身份
+      description: |
+        首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+        验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
+        成功后按服务端保存并校验的 `return_to` 返回原站内页面。
+        错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OIDCVerificationTokenRequest"
+            example:
+              token: ogv_one_time_email_token
+      responses:
+        "200":
+          description: 登录成功。`refresh_token_delivery` 为 `cookie` 时通过 Set-Cookie 下发 Refresh Token。
+          headers:
+            Set-Cookie:
+              description: "`__Host-og_refresh`（仅 cookie 方式）"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OIDCVerificationResponse"
+              example:
+                access_token: eyJhbGciOiJFZERTQSJ9.e30.sig
+                token_type: Bearer
+                expires_in: 900
+                must_change_password: false
+                return_to: /admin/t/acme/instances
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+
   /auth/refresh:
     post:
       operationId: refreshToken
@@ -143,7 +223,8 @@ paths:
         用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
         令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
         已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
-        错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`。
+        格式错误或不存在的令牌按来源 IP 限流（与登录共用速率配置），超过后返回 `RATE_LIMITED` 且不再写审计。
+        错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。
       security: []
       parameters:
         - $ref: "#/components/parameters/RefreshCookie"
@@ -175,6 +256,8 @@ paths:
         "401":
           $ref: "#/components/responses/Error"
         "403":
+          $ref: "#/components/responses/Error"
+        "429":
           $ref: "#/components/responses/Error"
 
   /auth/logout:
@@ -242,6 +325,8 @@ paths:
         修改姓名、语言、时区与界面偏好（需求文档 §10.4）。未提供的字段保持不变；`locale` / `timezone` 为空字符串表示清除
         （跟随租户默认）；`preferences` 中未提供的项保持不变。修改偏好后 `preferences_updated_at` 更新为服务器时间，
         桌面端据此与本机偏好按"最后一次修改"同步。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -253,6 +338,8 @@ paths:
               timezone: Europe/Berlin
               preferences: {theme: dark, color_theme: violet}
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 修改后的当前用户
           content:
@@ -289,6 +376,8 @@ paths:
       description: |
         修改成功后清除"需要修改初始密码"标记，并吊销当前会话以外的全部登录会话。
         当前密码错误计入登录失败次数。错误码：`INVALID_CURRENT_PASSWORD`、`ACCOUNT_LOCKED`、`WEAK_PASSWORD`、`UNAUTHENTICATED`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -299,6 +388,8 @@ paths:
               current_password: initial-password
               new_password: a-much-better-passphrase
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已修改
         "400":
@@ -345,6 +436,7 @@ paths:
       summary: 注销登录设备
       description: 吊销指定登录会话；不属于当前用户的会话返回 404。错误码：`NOT_FOUND`、`UNAUTHENTICATED`。
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - name: session
           in: path
           required: true
@@ -352,6 +444,8 @@ paths:
             type: string
             example: ses_01j9z3k6x8q2w5e7r9t1y3u5i7
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已注销
         "401":
@@ -369,6 +463,7 @@ paths:
         表示不限。修改对使用该套餐的全部租户立即生效（已有资源不受影响，只影响之后的配额检查）。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - name: plan
           in: path
           required: true
@@ -386,6 +481,8 @@ paths:
               default_quotas: {instances: 50, member_instances: 5, member_running_instances: 2}
               max_projects: 20
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 修改后的套餐
           content:
@@ -482,6 +579,7 @@ paths:
       tags: [tenants]
       summary: 创建租户
       description: |
+        本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
         超级管理员。同时指定首个租户管理员并自动创建 `default` 项目（需求文档 §6.8.2、§6.8.6）。
         首个管理员的邮箱尚未注册时创建本地账号，响应中一次性返回初始密码（首次登录后必须修改）；已注册时直接加入租户。
         错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（slug 已被占用）、`NOT_FOUND`（套餐）。
@@ -546,6 +644,8 @@ paths:
         超级管理员。停用后成员无法进入该租户（`TENANT_SUSPENDED`）。停用本身同步完成，返回 200；
         租户内实例转为 `stopped` 由各实例的停止操作异步执行；恢复后实例保持 `stopped`。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是 active）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: false
         content:
@@ -591,6 +691,8 @@ paths:
       tags: [tenants]
       summary: 恢复租户
       description: 超级管理员。实例保持 `Stopped`，由成员手动启动（需求文档 §6.8.2）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不是 suspended）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: false
         content:
@@ -638,6 +740,8 @@ paths:
       description: |
         超级管理员。`quota_overrides` 整体替换：未出现的键不覆盖，沿用套餐默认值。
         响应中返回保存后的覆盖值，未识别的键会被忽略。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户或套餐）、`INVALID_ARGUMENT`（负数）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -650,6 +754,8 @@ paths:
                 instances: 200
                 member_instances: 5
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 修改后的租户
           content:
@@ -713,6 +819,8 @@ paths:
       tags: [tenants]
       summary: 修改租户
       description: 租户管理员或超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`TENANT_SUSPENDED`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -723,6 +831,8 @@ paths:
               name: Acme Inc.
               default_locale: en-US
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 修改后的租户
           content:
@@ -791,6 +901,7 @@ paths:
         租户管理员或超级管理员。项目数受套餐 `max_projects` 限制。
         错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（slug 已被占用）、`QUOTA_EXCEEDED`（项目数上限）。
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/TenantHeader"
       requestBody:
         required: true
@@ -868,6 +979,8 @@ paths:
       tags: [projects]
       summary: 修改项目
       description: 项目管理员、租户管理员或超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -877,6 +990,8 @@ paths:
             example:
               description: 前端团队
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 修改后的项目
           content:
@@ -906,7 +1021,11 @@ paths:
       description: |
         租户管理员或超级管理员。要求项目内没有实例（已清除的除外）。项目成员关系一并删除。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（项目内仍有实例）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已删除
         "401":
@@ -926,6 +1045,8 @@ paths:
       description: |
         租户管理员。归档后不能新建或启动实例，已有实例异步转为 `stopped`。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（已归档）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: 已归档
@@ -958,6 +1079,8 @@ paths:
       tags: [projects]
       summary: 恢复项目
       description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（未归档）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: 已恢复
@@ -1023,6 +1146,8 @@ paths:
       description: |
         项目管理员、租户管理员或超级管理员。被添加的用户必须是本租户的有效成员，否则返回 `NOT_FOUND`。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`（已是项目成员）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1066,6 +1191,8 @@ paths:
       tags: [projects]
       summary: 修改项目内角色
       description: 项目管理员、租户管理员或超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1075,6 +1202,8 @@ paths:
             example:
               role: project_admin
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已修改
         "400":
@@ -1093,7 +1222,11 @@ paths:
         项目管理员、租户管理员或超级管理员。被移出成员在该项目中的实例异步转为 `stopped`，由管理员决定后续处理
         （需求文档 §5.3.5）。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已移出
         "401":
@@ -1143,9 +1276,11 @@ paths:
       summary: 邀请成员
       description: |
         租户管理员。邮箱已注册时直接加入租户与指定项目（`status: joined`）；未注册时创建 7 天有效、只能使用一次的邀请
-        （`status: invited`），邀请令牌只在本响应中返回一次（邮件发送在 M1a 任务 A8 接入）。同一邮箱的旧邀请会被吊销。
+        （`status: invited`），邀请令牌仅通过邮件交给受邀邮箱，不返回给邀请人。同一邮箱的旧邀请会被吊销。
         指定的项目以项目成员身份加入。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`CONFLICT`（已是成员）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1172,7 +1307,6 @@ paths:
                   project_ids: [prj_01j9z3k6x8q2w5e7r9t1y3u5i7]
                   expires_at: "2026-10-18T08:00:00Z"
                   created_at: "2026-10-11T08:00:00Z"
-                invitation_token: ogi_k3mP9qR2sT7vW4yZ8bC6dF5
                 email_sent: true
         "400":
           $ref: "#/components/responses/Error"
@@ -1196,6 +1330,8 @@ paths:
       description: |
         租户管理员。租户必须始终保留至少一个有效的租户管理员。停用的成员无法进入该租户，不影响其在其他租户中的身份。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（最后一个租户管理员）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1233,6 +1369,8 @@ paths:
       tags: [members]
       summary: 停用成员
       description: 租户管理员。等同于把 `status` 改为 `disabled`；该成员在本租户的实例异步转为 `stopped`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（最后一个租户管理员）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "204":
           description: 已停用
@@ -1295,7 +1433,11 @@ paths:
       tags: [members]
       summary: 吊销邀请
       description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或已不可用）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已吊销
         "401":
@@ -1443,6 +1585,8 @@ paths:
       tags: [agents]
       summary: 修改 Agent 定义
       description: 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1452,6 +1596,8 @@ paths:
             example:
               enabled_by_default: false
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 修改后的 Agent 定义
           content:
@@ -1524,6 +1670,8 @@ paths:
       description: |
         超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
         制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1579,6 +1727,8 @@ paths:
       tags: [agents]
       summary: 标记为已验证
       description: 超级管理员手动标记（需求文档 §9.4，P0）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: 修改后的版本
@@ -1625,6 +1775,8 @@ paths:
       tags: [agents]
       summary: 发布到通道
       description: 超级管理员。已发布的版本可切换通道。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1680,6 +1832,8 @@ paths:
       tags: [agents]
       summary: 弃用版本
       description: 超级管理员。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: 修改后的版本
@@ -1726,6 +1880,8 @@ paths:
       tags: [agents]
       summary: 拉黑版本
       description: 超级管理员，必须填写原因；拉黑对所有租户强制生效（需求文档 §9.5）。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1801,6 +1957,8 @@ paths:
       description: |
         超级管理员，新版本状态为 `testing`。镜像必须固定 digest（需求文档 §9.6）。
         错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（版本号已存在）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1857,6 +2015,8 @@ paths:
       tags: [runtimes]
       summary: 发布 Runtime 版本
       description: 超级管理员。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: 修改后的 Runtime 版本
@@ -1902,6 +2062,8 @@ paths:
       tags: [runtimes]
       summary: 设为默认版本
       description: 超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: 修改后的 Runtime 版本
@@ -1947,6 +2109,8 @@ paths:
       tags: [runtimes]
       summary: 弃用 Runtime 版本
       description: 超级管理员。默认版本不能弃用，需先把其他版本设为默认。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: 修改后的 Runtime 版本
@@ -1992,6 +2156,8 @@ paths:
       tags: [runtimes]
       summary: 拉黑 Runtime 版本
       description: 超级管理员，必须填写原因；默认版本不能拉黑。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2075,7 +2241,11 @@ paths:
       tags: [me]
       summary: 全部标记为已读
       description: 错误码：`UNAUTHENTICATED`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已标记
         "401":
@@ -2094,7 +2264,11 @@ paths:
       tags: [me]
       summary: 标记为已读
       description: 不属于当前用户的通知返回 404。错误码：`NOT_FOUND`、`UNAUTHENTICATED`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已标记
         "401":
@@ -2112,6 +2286,7 @@ paths:
         Logo 引用本租户上传的品牌素材；主色为 `#rrggbb`，对比度检查与回退由前端完成（§10.4）。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/TenantPath"
       requestBody:
         required: true
@@ -2124,6 +2299,8 @@ paths:
               primary_color: "#4f46e5"
               logo_light_asset_id: ast_01j9z3k6x8q2w5e7r9t1y3u5i7
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 修改后的租户
           content:
@@ -2168,6 +2345,7 @@ paths:
         出站网络策略与 Break-glass 审批方式随对应功能提供。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/TenantPath"
       requestBody:
         required: true
@@ -2222,6 +2400,7 @@ paths:
         租户管理员上传 Logo 等品牌图片（PNG、JPEG、WebP，不超过 256 KiB；不接受 SVG）。素材公开可读
         （`GET /brand-assets/{asset}`），不要上传敏感内容。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/TenantPath"
       requestBody:
         required: true
@@ -2233,6 +2412,8 @@ paths:
               content_type: image/png
               data: iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "201":
           description: 素材
           content:
@@ -2333,6 +2514,8 @@ paths:
         租户管理员。`client_secret` 只写不读，首次配置必填，之后省略表示不修改；信封加密存储。
         组声明按 `role_mappings` 顺序取第一条匹配的角色，都不匹配时使用 `default_role`，为空则拒绝登录。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`（未配置密钥主密钥）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2349,6 +2532,8 @@ paths:
               default_role: member
               enabled: true
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 保存后的配置
           content:
@@ -2388,7 +2573,11 @@ paths:
       tags: [tenants]
       summary: 测试租户 OIDC
       description: 租户管理员。检查已保存的 Issuer 能否完成 OIDC 发现；失败原因放在响应中，不作为接口错误。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 测试结果
           content:
@@ -2624,6 +2813,8 @@ paths:
       description: |
         租户管理员。M1a 只支持 `docker` 类型；新机器默认租户共享。创建后生成注册令牌并在主机上执行安装命令。
         错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2711,6 +2902,8 @@ paths:
       tags: [targets]
       summary: 修改机器
       description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2754,6 +2947,8 @@ paths:
       tags: [targets]
       summary: 删除机器
       description: 租户管理员。仍有节点时返回 `INVALID_STATE`，需先移除节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "204":
           description: 已删除
@@ -2783,6 +2978,8 @@ paths:
         租户管理员。`tenant` 为租户共享；`projects` 只允许指定项目使用。收回某项目的使用权后，
         该项目在这台机器上已有的实例继续运行，但不能再新建（需求文档 §6.8.7）。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`（机器或项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -2793,6 +2990,8 @@ paths:
               mode: projects
               project_ids: [prj_01j9z3k6x8q2w5e7r9t1y3u5i7]
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 修改后的机器
           content:
@@ -2835,9 +3034,12 @@ paths:
       tags: [targets]
       summary: 生成注册令牌与安装命令
       description: |
+        本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
         租户管理员。令牌只能使用一次，默认 24 小时有效，只在本响应中返回。安装命令中包含平台 CA 指纹，
         节点据此在注册前校验平台身份。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`（平台未启用节点接入）。
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "201":
           description: 已生成
           content:
@@ -2847,7 +3049,13 @@ paths:
               example:
                 token: ogn_k3mP9qR2sT7vW4yZ8bC6dF5
                 expires_at: "2026-10-12T08:00:00Z"
-                install_command: curl -fsSL https://opengent.example.com/install/node.sh | sudo bash -s -- --mode docker --enroll opengent.example.com:8443 --hub opengent.example.com:8444 --server-name opengent.example.com --ca-fingerprint 3f… --token ogn_k3mP9qR2sT7vW4yZ8bC6dF5
+                install_command: >-
+                  (set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp);
+                  trap 'rm -f "$og_token_file"' EXIT; printf '%s' 'ogn_k3mP9qR2sT7vW4yZ8bC6dF5' > "$og_token_file";
+                  curl -fsSL --proto '=https' --proto-redir '=https' https://opengent.example.com/install/node.sh |
+                  sudo bash -s -- --url https://opengent.example.com --mode docker --enroll opengent.example.com:8443
+                  --hub opengent.example.com:8444 --server-name opengent.example.com --ca-fingerprint 3f…
+                  --token-file "$og_token_file")
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -2913,6 +3121,8 @@ paths:
       tags: [targets]
       summary: 移除节点
       description: 租户管理员。节点上仍有未清除实例时拒绝；移除后该节点的证书不能再连上隧道。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "204":
           description: 已移除
@@ -2945,7 +3155,11 @@ paths:
       tags: [targets]
       summary: 封锁节点
       description: 租户管理员。封锁后不再调度新实例。 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 节点
           content:
@@ -2967,6 +3181,8 @@ paths:
                 capacity: {cpu_millis: 8000, memory_bytes: 17179869184, disk_bytes: 214748364800}
                 used: {cpu_millis: 1200, memory_bytes: 4294967296, disk_bytes: 21474836480}
                 running_instances: 2
+                firewall_healthy: true
+                firewall_status: healthy
                 cordoned: false
                 draining: false
                 last_heartbeat_at: "2026-10-11T08:00:00Z"
@@ -2998,7 +3214,11 @@ paths:
       tags: [targets]
       summary: 解除封锁
       description: 租户管理员。 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 节点
           content:
@@ -3020,6 +3240,8 @@ paths:
                 capacity: {cpu_millis: 8000, memory_bytes: 17179869184, disk_bytes: 214748364800}
                 used: {cpu_millis: 1200, memory_bytes: 4294967296, disk_bytes: 21474836480}
                 running_instances: 2
+                firewall_healthy: true
+                firewall_status: healthy
                 cordoned: false
                 draining: false
                 last_heartbeat_at: "2026-10-11T08:00:00Z"
@@ -3051,7 +3273,11 @@ paths:
       tags: [targets]
       summary: 排空节点
       description: 租户管理员。同时封锁，不再调度新实例；把运行中实例休眠在 M1b 随休眠功能提供，不迁移（需求文档 §8.7）。 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 节点
           content:
@@ -3073,6 +3299,8 @@ paths:
                 capacity: {cpu_millis: 8000, memory_bytes: 17179869184, disk_bytes: 214748364800}
                 used: {cpu_millis: 1200, memory_bytes: 4294967296, disk_bytes: 21474836480}
                 running_instances: 2
+                firewall_healthy: true
+                firewall_status: healthy
                 cordoned: false
                 draining: false
                 last_heartbeat_at: "2026-10-11T08:00:00Z"
@@ -3135,6 +3363,8 @@ paths:
         租户管理员。沙箱等级不得低于租户最低沙箱等级；允许 Docker 目标的规格在本版本中只能是 `standard`
         （Docker 上的 gVisor 为 P1）。`default: true` 时成为租户默认规格（默认规格必须对全部项目可用）。
         错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（key 已存在）、`NOT_FOUND`（项目）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -3193,6 +3423,8 @@ paths:
       description: |
         租户管理员。整体替换规格内容（`key` 不可修改，请求中的 `key` 被忽略）；已有实例保留创建时的资源。
         `default: true` 时设为租户默认规格。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -3207,6 +3439,8 @@ paths:
               disk_bytes: 32212254720
               default: true
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 规格
           content:
@@ -3237,6 +3471,8 @@ paths:
       tags: [instance-classes]
       summary: 删除实例规格
       description: 租户管理员。默认规格不能删除（`INVALID_STATE`）；已有实例保留创建时的资源。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "204":
           description: 已删除
@@ -3444,6 +3680,8 @@ paths:
         修改实例名称（需求文档 §11.4.2"实例管理"）。所有者、所在项目的项目管理员与租户管理员可以修改，其他人 `NOT_FOUND`。
         名称在同一项目内同一所有者的实例中唯一；删除中与已清除的实例不能修改。
         错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`（重名）、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -3506,7 +3744,7 @@ paths:
       summary: 启动实例
       description: |
         启动 `stopped` 的实例（休眠的实例用 `:wake`）。受同时运行实例数配额限制。
-        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含项目已归档、所在节点正在排空）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
       responses:
         "202":
           $ref: "#/components/responses/InstanceOperation"
@@ -3578,7 +3816,7 @@ paths:
       summary: 唤醒实例
       description: |
         唤醒 `hibernated` 的实例（需求文档 §5.3.3），受同时运行实例数配额限制。
-        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含项目已归档、所在节点正在排空）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
       responses:
         "202":
           $ref: "#/components/responses/InstanceOperation"
@@ -3629,7 +3867,7 @@ paths:
       description: |
         在接下来 `hours` 小时内不因空闲而休眠（需求文档 §5.3.1 条件 6），最多 49 小时；`hours` 为 0 取消。
         对 `running` 的实例同步完成（操作状态为 succeeded）；对 `hibernated` 的实例同时唤醒，返回唤醒操作（受运行配额限制）。
-        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（含唤醒时所在节点正在排空）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
       requestBody:
         required: true
         content:
@@ -3664,6 +3902,8 @@ paths:
       description: |
         钉住的实例豁免长期未用回收（需求文档 §5.3.4）。项目管理员、租户管理员可操作（成员自行钉住随生命周期策略提供）；
         任何状态（已清除除外）都可以操作。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: 修改后的实例
@@ -3705,6 +3945,8 @@ paths:
       summary: 取消钉住
       description: |
         取消钉住。权限同 `:pin`。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: 修改后的实例
@@ -3767,7 +4009,7 @@ paths:
       operationId: retryInstance
       tags: [instances]
       summary: 重试
-      description: 重新调度并启动 `failed` 的实例（优先使用原节点）。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
+      description: 重新调度并启动 `failed` 的实例（优先使用原节点）。错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含原节点正在排空）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`。
       responses:
         "202":
           $ref: "#/components/responses/InstanceOperation"
@@ -3791,6 +4033,7 @@ paths:
       tags: [instances]
       summary: 连接实例
       description: |
+        本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
         只有实例所有者可以调用（管理员调用他人实例返回 `PERMISSION_DENIED`，需求文档 §3.2）。经实例内 Runtime Agent
         签发一次性配对凭据（12 项成员权限），返回实例地址与 T3 的配对链接；客户端经 Gateway 向 T3 兑换会话。
         配对凭据只出现在响应中，不写日志与审计。
@@ -3828,10 +4071,13 @@ paths:
       tags: [instances]
       summary: 签发 Gateway 一次性票据
       description: |
+        本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
         只有实例所有者可以调用。票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
         （查询参数 `og_ticket`）或建立 `og_gw` Cookie（`GET https://{instance}.{env_domain}/_og/session?og_ticket=…`）。
         错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "201":
           description: 票据
           content:
@@ -3926,6 +4172,8 @@ paths:
         `allowed_project_ids` 为空表示对全部项目可用。API Key 保存为租户级 `api_key` 密钥（信封加密，只写不读），供应商引用它；
         也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
         错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4012,6 +4260,8 @@ paths:
       tags: [model-providers]
       summary: 修改模型供应商
       description: 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4021,6 +4271,8 @@ paths:
             example:
               api_key: sk-rotated
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 供应商
           content:
@@ -4053,7 +4305,11 @@ paths:
       tags: [model-providers]
       summary: 删除模型供应商
       description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已删除
         "401":
@@ -4126,6 +4382,8 @@ paths:
         `file` 只写入实例内 tmpfs 的 `/run/opengent/secrets/{file_name}`；`api_key` 是模型供应商引用的租户级密钥，不能绑定到实例。
         值信封加密保存，只写不读，最大 64 KiB。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）、
         `UNAVAILABLE`（未配置密钥主密钥）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4222,6 +4480,8 @@ paths:
         权限同新建。省略的字段不修改；提供 `value` 即轮换（只能替换，不能读取）。作用域与类型不能修改。运行中的实例在重启后
         使用新值（需求文档 §6.5：P0 要求重启生效）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
         仍被 Agent 插件引用的密钥必须对全部项目开放，不能收窄 `allowed_project_ids`；违反时返回 `CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4270,6 +4530,8 @@ paths:
       description: |
         权限同新建。实例上的绑定随之解除（下次启动时不再注入）。被模型供应商引用的密钥不能删除（`CONFLICT`）。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "204":
           description: 已撤销
@@ -4326,6 +4588,8 @@ paths:
         实例所有者，整体替换。只能绑定对该实例可用的 `env` / `file` 密钥：本项目可用的租户级密钥、本项目的项目级密钥、
         所有者本人的成员级密钥；同一环境变量名或文件名不能重复。重启实例后生效。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4335,6 +4599,8 @@ paths:
             example:
               secret_ids: [sec_01j9z3k6x8q2w5e7r9t1y3u5i7]
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 绑定
           content:
@@ -4410,6 +4676,8 @@ paths:
         `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
         （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4498,6 +4766,8 @@ paths:
       description: |
         权限同新建。`status`：`active` / `disabled`（停用，不再下发）/ `blocked`（拉黑，只有租户管理员可以设置或解除；
         各实例在下次同步时移除并通知受影响的成员）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4540,7 +4810,11 @@ paths:
       tags: [skills]
       summary: 删除Skill
       description: 权限同新建。实例在下次同步时移除该条目。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已删除
         "401":
@@ -4598,6 +4872,8 @@ paths:
         （只支持 HTTPS；`ref` 为分支或标签，或用 `commit` 固定提交；`path` 为仓库内子目录；私有仓库用 `secret_id` 引用平台密钥作为
         访问令牌）。平台在登记时拉取并保存内容、计算 SHA-256，实例同步时只从平台取包。Git 地址不能指向内网、回环或云元数据地址。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`（拉取 Git 失败）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4702,6 +4978,8 @@ paths:
         `kind=remote`：`remote.url`（HTTPS）、传输方式与请求头。环境变量与请求头的值可以引用平台密钥（`secret_id`，租户级或本项目的项目级），
         配置中只出现环境变量引用。远程 MCP 的域名需要在出站白名单中（S3 起由界面提示确认）。修改配置会递增 `config_version`。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4798,6 +5076,8 @@ paths:
       description: |
         权限同新建。修改 `stdio` / `remote` 时整体替换并递增 `config_version`；`status` 规则同 Skill。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4843,7 +5123,11 @@ paths:
       tags: [mcp-servers]
       summary: 删除MCP Server
       description: 权限同新建。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已删除
         "401":
@@ -4906,6 +5190,8 @@ paths:
         租户管理员（Agent 插件只有租户公用一级，需求文档 §9.8、18.2 第 22 项）。`agent` 为插件格式所属的 Agent
         （`claude-code` 或 `codex`）。`mode` 缺省为 `optional`（成员主动选择后才启用）。创建后上传版本并由租户管理员确认后才会下发。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -4993,6 +5279,8 @@ paths:
         租户管理员。`secret_refs` 为插件需要的环境变量选择租户级密钥（整体替换）；`status` 规则同 Skill。
         已发布插件的引用必须继续满足当前版本所需的全部环境变量，否则返回 `INVALID_STATE`，`details.missing_env` 列出缺失项。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -5035,7 +5323,11 @@ paths:
       tags: [agent-plugins]
       summary: 删除Agent 插件
       description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已删除
         "401":
@@ -5108,6 +5400,8 @@ paths:
         （只支持 HTTPS；`ref` 为分支或标签，或用 `commit` 固定提交；`path` 为仓库内子目录；私有仓库用 `secret_id` 引用平台密钥作为
         访问令牌）。平台在登记时拉取并保存内容、计算 SHA-256，实例同步时只从平台取包。Git 地址不能指向内网、回环或云元数据地址。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（不是该 Agent 的插件）、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -5192,6 +5486,8 @@ paths:
         插件的 `secret_refs` 中选择了密钥。可以在同一步确认插件需要的远程域名（`allow_domains`，加入租户级出站白名单，见
         `allowAgentPluginEgress`）；未确认的域名不会放行。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、
         `INVALID_STATE`（缺少密钥选择或插件已拉黑）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: false
         content:
@@ -5283,6 +5579,8 @@ paths:
         直接加入项目级规则，由项目管理员确认时为每个域名提交放行申请（需求文档 §8.6.7 N4，租户管理员审批后生效）。
         规则来源记为 `capability`。`domains` 缺省时确认全部未放行的域名；只能确认该条目需要的域名，`denied` 的域名不处理。
         规则在 60 秒内下发到节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -5292,6 +5590,8 @@ paths:
             example:
               domains: [scanner.example.com]
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 确认后的状态
           content:
@@ -5375,6 +5675,8 @@ paths:
         直接加入项目级规则，由项目管理员确认时为每个域名提交放行申请（需求文档 §8.6.7 N4，租户管理员审批后生效）。
         规则来源记为 `capability`。`domains` 缺省时确认全部未放行的域名；只能确认该条目需要的域名，`denied` 的域名不处理。
         规则在 60 秒内下发到节点。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -5384,6 +5686,8 @@ paths:
             example:
               domains: [scanner.example.com]
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 确认后的状态
           content:
@@ -5451,6 +5755,8 @@ paths:
         不指定 `project_id` 时设置租户公用条目的租户层下发方式（租户管理员，`default` / `optional`）；指定时设置该项目的覆盖
         （租户管理员或项目管理员）：租户公用条目可以设为 `default` / `optional` / `disabled`（本项目不显示），`inherit` 取消覆盖；
         项目自用条目只能设为 `default` / `optional`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -5463,6 +5769,8 @@ paths:
               capability_id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
               mode: disabled
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 设置后的下发方式
           content:
@@ -5532,6 +5840,8 @@ paths:
       description: |
         实例所有者按条目开关（不受"默认启用"约束，管理员不能强制）；只能设置实例可见的条目；`enabled` 为空表示恢复为下发方式的默认值。
         运行中的实例在下次同步时生效（S2）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -5544,6 +5854,8 @@ paths:
                   capability_id: plg_01j9z3k6x8q2w5e7r9t1y3u5i7
                   enabled: true
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 条目
           content:
@@ -5607,6 +5919,8 @@ paths:
       tags: [quotas]
       summary: 设置成员默认配额
       description: 租户管理员。整体替换租户管理员设置的成员默认配额；未设置的项沿用套餐默认值。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -5615,6 +5929,8 @@ paths:
               $ref: "#/components/schemas/QuotaLimits"
             example: {instances: 5, running_instances: 3}
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 配额
           content:
@@ -5664,6 +5980,8 @@ paths:
       tags: [quotas]
       summary: 设置项目配额
       description: 租户管理员。整体替换；空值表示该项不在项目级限制。项目配额之和可以超过租户上限，实际以租户上限为准。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -5672,6 +5990,8 @@ paths:
               $ref: "#/components/schemas/QuotaLimits"
             example: {instances: 10, running_instances: 5, cpu_cores: 16}
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 配额与用量
           content:
@@ -5721,6 +6041,8 @@ paths:
       tags: [quotas]
       summary: 设置成员配额
       description: 租户管理员。整体替换该成员单独设置的配额；未设置的项使用成员默认配额。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -5729,6 +6051,8 @@ paths:
               $ref: "#/components/schemas/QuotaLimits"
             example: {running_instances: 4}
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 配额与用量
           content:
@@ -5796,6 +6120,8 @@ paths:
                     memory_gib_seconds: 345600
                     storage_gib_hours: 480
                     wake_count: 3
+                    wake_duration_ms: 18900
+                    wake_duration_count: 3
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -5920,7 +6246,11 @@ paths:
         超级管理员以租户视图管理某个租户前调用（Admin Web 切换到该租户时），写一条审计作为"进入租户视图"的标记
         （需求文档 §10.2.14）；之后的写操作审计中角色为 `super_admin`。只允许超级管理员。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已记录
         "401":
@@ -6017,6 +6347,8 @@ paths:
       tags: [platform]
       summary: 上传平台品牌素材
       description: 超级管理员上传平台 Logo（规则同租户素材）。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -6027,6 +6359,8 @@ paths:
               content_type: image/png
               data: iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "201":
           description: 素材
           content:
@@ -6084,6 +6418,8 @@ paths:
         只登记元数据，不上传文件或生成更新清单。先将 electron-builder 产物发布到 Gateway 下载目录。
         版本使用严格 SemVer（不带 v 前缀）。staging_percentage 只记录发布比例；实际分批由 YAML 中 stagingPercentage 控制。
         错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（通道、平台、架构、版本重复）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -6157,6 +6493,8 @@ paths:
       tags: [desktop-releases]
       summary: 设置桌面端通道策略（超级管理员）
       description: 整体替换；版本为严格 SemVer 或空字符串（清除）。两者均设置时最低版本不得高于推荐版本。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -6210,6 +6548,8 @@ paths:
       tags: [platform]
       summary: 修改系统设置
       description: 超级管理员，整体替换可修改的部分。Logo 必须是平台素材。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -6221,6 +6561,8 @@ paths:
               default_locale: zh-CN
               default_timezone: Asia/Shanghai
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 修改后的系统设置
           content:
@@ -6408,6 +6750,8 @@ paths:
         只能设置存活时间，不超过上级生效值，且需要上级允许成员调整（需求文档 §5.3.1、§5.3.6，D-029）。
         存活时间 `idle_timeout_minutes` 为 0 表示不自动休眠，否则为 10 分钟 – 30 天。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -6416,6 +6760,8 @@ paths:
               $ref: "#/components/schemas/LifecycleSettings"
             example: {idle_timeout_minutes: 60, keep_awake_max_hours: 12}
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 保存后的策略
           content:
@@ -6443,7 +6789,11 @@ paths:
       tags: [lifecycle-policies]
       summary: 删除某一层的策略
       description: 删除后该层继承上一层。权限同设置。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已删除
         "401":
@@ -6567,6 +6917,7 @@ paths:
         规则才放行（`private` 为真时界面应提示风险）。规则在 60 秒内下发到节点。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`EGRESS_APPROVAL_REQUIRED`。
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/TenantHeader"
       requestBody:
         required: true
@@ -6581,6 +6932,8 @@ paths:
               action: allow
               description: 内部 API
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "201":
           description: 新增的规则
           content:
@@ -6615,6 +6968,7 @@ paths:
       summary: 删除出站规则
       description: 权限同新增（项目管理员可以删除本项目的规则）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/TenantHeader"
         - name: rule
           in: path
@@ -6622,6 +6976,8 @@ paths:
           schema:
             type: string
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "204":
           description: 已删除
         "401":
@@ -6665,6 +7021,7 @@ paths:
       summary: 启用或停用内置预设
       description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/TenantHeader"
         - name: preset
           in: path
@@ -6684,6 +7041,8 @@ paths:
                   type: boolean
             example: {enabled: false}
       responses:
+        "409":
+          $ref: "#/components/responses/Error"
         "200":
           description: 全部预设
           content:
@@ -6746,6 +7105,7 @@ paths:
         提交后通知本租户的租户管理员（站内信与邮件）；审批前不生效。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/TenantHeader"
       requestBody:
         required: true
@@ -6802,6 +7162,8 @@ paths:
       summary: 批准出站放行申请
       description: |
         租户管理员。按申请的范围创建规则，也可以在批准时修改范围（例如收窄）或升级为租户级规则（`to_tenant`）；规则 60 秒内生效，通知申请人。申请私有地址段时 `private` 为真，界面应提示风险。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（已处理）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: false
         content:
@@ -6852,6 +7214,8 @@ paths:
       summary: 拒绝出站放行申请
       description: |
         租户管理员，必须填写原因；通知申请人。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（已处理）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -7067,7 +7431,7 @@ components:
       name: Idempotency-Key
       in: header
       required: false
-      description: 幂等键（AGENTS.md §3.3）：24 小时内同一用户用相同的键重复请求，返回第一次创建的操作。
+      description: 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
       schema:
         type: string
         maxLength: 128
@@ -7387,6 +7751,23 @@ components:
           type: string
           maxLength: 128
           description: 显示在登录设备列表中的名称
+    OIDCVerificationInfo:
+      type: object
+      required: [tenant_name]
+      properties:
+        tenant_name:
+          type: string
+          description: 验证令牌所绑定的租户名称
+
+    OIDCVerificationResponse:
+      allOf:
+        - $ref: "#/components/schemas/TokenResponse"
+        - type: object
+          required: [return_to]
+          properties:
+            return_to:
+              type: string
+              description: 发起登录时保存并校验的站内路径，不含外部站点地址
 
     ChangePasswordRequest:
       type: object
@@ -7998,7 +8379,7 @@ components:
 
     Project:
       type: object
-      required: [id, slug, name, description, status, created_at]
+      required: [id, slug, name, description, status, created_at, member_count, instance_count]
       properties:
         id:
           type: string
@@ -8014,6 +8395,16 @@ components:
         created_at:
           type: string
           format: date-time
+        member_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 项目成员数
+        instance_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 项目实例数，不含已清除的实例
         my_role:
           type: string
           enum: [project_admin, project_member]
@@ -8398,6 +8789,11 @@ components:
           type: string
           format: date-time
 
+        last_login_at:
+          type: string
+          format: date-time
+          description: 最近成功登录时间；从未登录时省略
+
     TenantMemberList:
       type: object
       required: [items]
@@ -8459,12 +8855,9 @@ components:
           description: "`joined` 时为已加入的用户"
         invitation:
           $ref: "#/components/schemas/Invitation"
-        invitation_token:
-          type: string
-          description: "`invited` 时返回一次，用于构造接受链接"
         email_sent:
           type: boolean
-          description: 通知邮件是否已发出；未配置 SMTP 或发送失败时为 false（邀请仍然有效，可把令牌另行转达或重新邀请）
+          description: 通知邮件是否已发出；未配置 SMTP 或发送失败时为 false（邀请仍然有效，修复邮件配置后重新邀请）
 
     UpdateMemberRequest:
       type: object
@@ -8478,6 +8871,15 @@ components:
 
     InvitationTokenRequest:
       type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          maxLength: 256
+
+    OIDCVerificationTokenRequest:
+      type: object
+      description: 单点登录邮箱验证邮件中的一次性令牌（`ogv_` 前缀）。
       required: [token]
       properties:
         token:
@@ -8909,7 +9311,7 @@ components:
 
     Node:
       type: object
-      required: [id, hostname, status, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, created_at]
+      required: [id, hostname, status, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, firewall_healthy, firewall_status, created_at]
       properties:
         id:
           type: string
@@ -8947,6 +9349,13 @@ components:
           type: boolean
         draining:
           type: boolean
+        firewall_healthy:
+          type: boolean
+          description: 当前连接已确认出站防护健康；未知或故障均为 false，节点禁止新调度及自动恢复。
+        firewall_status:
+          type: string
+          enum: [unknown, healthy, unhealthy]
+          description: unknown 表示当前连接尚未收到明确健康报告（包括旧 Agent 未上报），需检查或升级 Node Agent；healthy 表示防护已确认，unhealthy 表示防护故障。
         last_heartbeat_at:
           type: string
           format: date-time
@@ -9067,7 +9476,7 @@ components:
                  stopped, reclaiming, archived, purged, failed, unavailable, snapshotting, rebuilding, delete_pending, deleting]
         desired_state:
           type: string
-          enum: [running, stopped]
+          enum: [running, hibernated, stopped]
         instance_class:
           type: string
         resources:
@@ -9156,7 +9565,7 @@ components:
           format: date-time
     DailyUsage:
       type: object
-      required: [date, instance_running_seconds, vcpu_seconds, memory_gib_seconds, storage_gib_hours, wake_count]
+      required: [date, instance_running_seconds, vcpu_seconds, memory_gib_seconds, storage_gib_hours, wake_count, wake_duration_ms, wake_duration_count]
       properties:
         date:
           type: string
@@ -9176,6 +9585,16 @@ components:
         wake_count:
           type: number
           format: double
+        wake_duration_ms:
+          type: number
+          format: double
+          minimum: 0
+          description: 当日成功唤醒操作的耗时总和（毫秒）
+        wake_duration_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 当日有耗时数据的成功唤醒次数；为零时平均耗时未知
     DailyUsageList:
       type: object
       required: [items]

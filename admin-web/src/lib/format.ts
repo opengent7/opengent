@@ -1,4 +1,119 @@
 import { i18n } from "~/i18n";
+import { getCurrentTimeZone, resolveTimeZone } from "~/lib/timezones";
+
+export { getCurrentTimeZone, setCurrentTimeZone } from "~/lib/timezones";
+
+type DateTimeParts = {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+};
+
+const LOCAL_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
+
+function partsInTimeZone(epoch: number, timeZone: string): DateTimeParts {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(epoch);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((item) => item.type === type)?.value);
+  return {
+    year: part("year"),
+    month: part("month"),
+    day: part("day"),
+    hour: part("hour"),
+    minute: part("minute"),
+    second: part("second"),
+  };
+}
+
+function sameDateTime(a: DateTimeParts, b: DateTimeParts): boolean {
+  return (
+    a.year === b.year &&
+    a.month === b.month &&
+    a.day === b.day &&
+    a.hour === b.hour &&
+    a.minute === b.minute &&
+    a.second === b.second
+  );
+}
+
+function offsetAt(epoch: number, timeZone: string): number {
+  const seconds = Math.trunc(epoch / 1000) * 1000;
+  const zoned = partsInTimeZone(seconds, timeZone);
+  return (
+    Date.UTC(zoned.year, zoned.month - 1, zoned.day, zoned.hour, zoned.minute, zoned.second) -
+    seconds
+  );
+}
+
+/**
+ * 把 datetime-local 的墙上时间按当前界面时区转换为 API 使用的 UTC 时间。
+ * DST 跳过的不存在时间返回 undefined；DST 回拨产生的重复时间固定选择较早的瞬间。
+ */
+export function localDateTimeToRFC3339(
+  value?: string,
+  timeZone = getCurrentTimeZone(),
+): string | undefined {
+  const match = value?.match(LOCAL_DATE_TIME);
+  if (!match) return undefined;
+  const requested: DateTimeParts = {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+    hour: Number(match[4]),
+    minute: Number(match[5]),
+    second: Number(match[6] ?? 0),
+  };
+  const wallTime = Date.UTC(
+    requested.year,
+    requested.month - 1,
+    requested.day,
+    requested.hour,
+    requested.minute,
+    requested.second,
+  );
+  const normalized = new Date(wallTime);
+  if (
+    normalized.getUTCFullYear() !== requested.year ||
+    normalized.getUTCMonth() + 1 !== requested.month ||
+    normalized.getUTCDate() !== requested.day ||
+    normalized.getUTCHours() !== requested.hour ||
+    normalized.getUTCMinutes() !== requested.minute ||
+    normalized.getUTCSeconds() !== requested.second
+  ) {
+    return undefined;
+  }
+
+  try {
+    const resolvedTimeZone = resolveTimeZone(timeZone, getCurrentTimeZone());
+    const candidates = new Set<number>();
+    // 采样转换日前后两天的时区偏移，覆盖切换前后两种偏移，也兼容半小时 DST。
+    for (let delta = -48; delta <= 48; delta += 6) {
+      const offset = offsetAt(wallTime + delta * 60 * 60 * 1000, resolvedTimeZone);
+      const instant = wallTime - offset;
+      if (sameDateTime(partsInTimeZone(instant, resolvedTimeZone), requested)) {
+        candidates.add(instant);
+      }
+    }
+    if (candidates.size === 0) return undefined;
+    const instant = Math.min(...candidates);
+    const milliseconds = Number((match[7] ?? "").padEnd(3, "0"));
+    return new Date(instant + milliseconds).toISOString();
+  } catch {
+    return undefined;
+  }
+}
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", 365 * 24 * 3600],
@@ -26,11 +141,17 @@ export function formatRelative(
   return rtf.format(0, "second");
 }
 
-/** 日期时间，跟随当前语言与浏览器时区。 */
-export function formatDateTime(date: string | Date, locale = i18n.language): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(
-    new Date(date),
-  );
+/** 日期时间，跟随当前语言与界面时区。 */
+export function formatDateTime(
+  date: string | Date,
+  locale = i18n.language,
+  timeZone = getCurrentTimeZone(),
+): string {
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: resolveTimeZone(timeZone, getCurrentTimeZone()),
+  }).format(new Date(date));
 }
 
 /** 头像中的缩写：姓名的前两个词首字母，没有姓名时取邮箱前两个字符。 */
@@ -62,6 +183,13 @@ export function formatNumber(n: number, locale = i18n.language): string {
 }
 
 /** 日期（不含时间）。 */
-export function formatDate(date: string | Date, locale = i18n.language): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(date));
+export function formatDate(
+  date: string | Date,
+  locale = i18n.language,
+  timeZone = getCurrentTimeZone(),
+): string {
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeZone: resolveTimeZone(timeZone, getCurrentTimeZone()),
+  }).format(new Date(date));
 }

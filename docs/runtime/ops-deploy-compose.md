@@ -1,16 +1,16 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-15（基线 fc89ce6；M3 E1）
+> 最后核对：2026-10-16（M2 加固并入 main）
 > 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
 
 ## 前置条件
 
-- Docker ≥ 24（含 Compose v2）。Linux 主机，或 macOS 上的 OrbStack / Docker Desktop。
+- Docker ≥ 28（Engine API ≥ 1.48，含 Compose v2）。默认路由出站模式需要固定代理的默认网关，低版本会在节点启动检查时被拒绝。Linux 主机，或 macOS 上的 OrbStack / Docker Desktop。
 - 同机 Docker 机器需要 cgroup v2；Node Agent 容器使用宿主机网络与 Docker 套接字，直接访问租户网络中的实例。
-- 端口：`8080`（Gateway）默认只在回环上发布（`OPENGENT_HTTP_BIND`）；`8443`（节点注册）与 `8444`（Tunnel Hub）默认由 `OPENGENT_TUNNEL_BIND=127.0.0.1` 限制在回环；`5000`（镜像仓库）、`8025`（Mailpit）、`5432`（PostgreSQL）固定只在回环上发布。
+- 端口：`8080`（Gateway）默认只在回环上发布（`OPENGENT_HTTP_BIND`）；`8443`（节点注册）与 `8444`（Tunnel Hub）默认由 `OPENGENT_TUNNEL_BIND=127.0.0.1` 限制在回环；`5000`（镜像仓库）、`8025`（Mailpit 网页）、`1025`（Mailpit SMTP，`OPENGENT_SMTP_PORT`）、`5432`（PostgreSQL）固定只在回环上发布。控制面在 Compose 网络内经 `mailpit:1025` 发信，宿主机上的 `1025` 供 `go run` 调试的控制面使用（`ops-local-dev.md`）。
 
 ## 首次启动
 
@@ -37,13 +37,17 @@ OPENGENT_API_KEY=<token> bin/ogctl api PUT /me/password '{"current_password":"�
 ## 接入同机 Docker 机器
 
 1. 租户管理员 `POST /targets` 新建 `docker` 类型的机器，`POST /targets/{id}/registration-tokens` 取得安装命令。
-2. 把安装命令中 `opengent-node register` 需要的参数传给 `make node-up`：
+2. 注册令牌通过文件传给标准输入；安装脚本使用 HTTPS 下载并校验 SHA-256，仅显式 `--development` 的回环地址允许 HTTP。把安装命令中 `opengent-node register` 需要的参数传给 `make node-up`：
 
 ```bash
-make node-up ARGS='--enroll 127.0.0.1:8443 --hub 127.0.0.1:8444 --server-name localhost --ca-fingerprint <HEX> --token <TOKEN>'
+# 将一次性注册令牌写入仅当前用户可读的 0600 文件，不把令牌放进 ARGS。
+make node-up TOKEN_FILE=/安全路径/node.token ARGS='--enroll 127.0.0.1:8443 --hub 127.0.0.1:8444 --server-name localhost --ca-fingerprint <HEX>'
+rm /安全路径/node.token
 ```
 
 Node Agent 默认以出站代理模式运行（`.env` 中 `OPENGENT_NODE_EGRESS=proxy`）：`make node-up` 同时构建出站代理镜像 `opengent/egress:local`，Node Agent 在本机创建 `opengent-egress` 容器，实例只能访问内置预设与出站规则中的地址（`/egress-presets`、`/egress-rules`）。本地开发需要实例直接出站时设置 `OPENGENT_NODE_EGRESS=open` 与 `OPENGENT_NODE_DEV=1`。其他主机上的 Node Agent 默认拉取与自身同版本的 `registry.cn-hangzhou.aliyuncs.com/opengent/egress:{版本}`（CI 工作流 `images` 在 main 与 `v*` 标签上发布 `registry.cn-hangzhou.aliyuncs.com/opengent/{server,gateway,node,egress}` 四个镜像，需要仓库 Secrets `ALIYUN_REGISTRY_USERNAME` / `ALIYUN_REGISTRY_PASSWORD`）；内网环境用 `--egress-image` 指定可拉取的镜像。
+
+默认的 `OPENGENT_NODE_HOST_FIREWALL=nftables` 会先只读枚举已有托管路由网络，一次性安装覆盖当前地址池与全部旧子网的默认拒绝，再创建或启动网络与实例；这样修改 `OPENGENT_SUBNET_POOL` 后，旧实例也不会在策略重发前裸露。直连公网 IP 会被 nftables 拦截并以目标地址、端口写入 `/egress-blocks`。新路由网络关闭地址伪装与 IPv6；代理外网网络的网关优先级固定为 1，实例网络保持 0，防止接入实例后改变代理出口。这些实例容器使用 `restart=no`，Node Agent 在启动、重连及每个心跳周期对账，覆盖异常退出、OOM 和 Docker 重启；恢复前先验证防火墙，控制面只恢复期望状态仍为 running 的实例。把旧版 internal 网络或仍启用地址伪装的路由网络升级为该模式时，运行中实例不会自动重建：在平台中先停止再启动即可完成迁移，持久卷不受影响。不要在已有路由实例网络时把防火墙改成 `off`；Node Agent 会先维持默认拒绝再拒绝启动。网络枚举失败时拒绝启动，不猜测操作其他资源。nftables 恢复失败时记录 Error，并立即尝试停止已识别的托管路由实例，保留容器、网络和卷；此保护会中断实例中的进程。心跳把故障通知租户管理员，控制面暂停新调度与恢复任务，健康恢复后继续。规则丢失后仍有检测窗口（默认检查周期 10 秒，另加检查与执行耗时），且停止依赖 Docker API；维护前须先排空节点，不要直接 flush OpenGent 规则。完整故障边界见 `arch-egress.md`。
 
 节点身份与证书保存在 `node` 数据卷中，之后 `make dev` / `docker compose --profile node up -d node` 直接复用。Gateway 镜像内置安装脚本以及 Linux amd64 / arm64 的 Node Agent 二进制，其他 Linux 主机可直接执行 API 返回的 `curl https://<平台>/install/node.sh | sudo bash -s -- …` 安装命令。
 
@@ -95,8 +99,10 @@ make e2e-m1b      # 在 e2e-m1a 之上增加 M1b 检查（CI 运行这一项）
 
 - 在 Gateway 前放置 TLS 终止，`OPENGENT_PUBLIC_SCHEME=https`，`OPENGENT_ENV_PORT=0`；实例域名使用与平台不同的可注册域名并配置泛域名 DNS 与证书（PRD §7.7），`http` 只用于本机。
 - `OPENGENT_SECRETS__MASTER_KEY` 丢失后已保存的模型供应商 Key 与 SSO Client Secret 无法解密；与 `platform` 卷（CA 私钥）一起备份。
+- 控制面的邮件固定发往 Mailpit（`OPENGENT_MAIL__SMTP_ADDR=mailpit:1025`，不要求 TLS），邮件只能在 `8025` 的 Mailpit 网页中查看，不会送达真实邮箱。对外部署时在 `docker-compose.yml` 中把 `OPENGENT_MAIL__*` 改为真实 SMTP 服务；SSO 用户首次登录需要邮件验证，邮件未配置或发送失败时登录页提示无法发送验证邮件。
 - 数据卷：`pgdata`（数据库）、`platform`（CA、初始密码文件）、`registry`、`node`。`make down` 保留数据卷；`docker compose -p opengent … down -v` 删除全部数据。
-- 实例出站默认使用内部网络 + 出站代理（`OPENGENT_NODE_EGRESS=proxy`，`arch-egress.md`）；开放模式只用于本地开发，不能用于对外部署。
+- 实例出站默认使用隔离网络 + 出站代理 + 宿主机 nftables 默认拒绝（`OPENGENT_NODE_EGRESS=proxy`，`arch-egress.md`）；开放模式只用于本地开发，不能用于对外部署。
+- 升级顺序：控制面迁移后，心跳不带防火墙健康字段的旧版 Node Agent 所在节点会显示防火墙状态 `unknown`，暂停新调度与自动恢复，直到 Agent 升级。先升级 Node Agent 再升级控制面，或在维护窗口内一并升级。回滚该迁移会把 `unknown` 节点恢复为旧版的健康默认值，带序号的 Agent 在下一次心跳重新上报真实状态。
 
 ## 排障
 
@@ -105,9 +111,10 @@ make e2e-m1b      # 在 e2e-m1a 之上增加 M1b 检查（CI 运行这一项）
 | `make dev` 构建失败，`proxy.golang.org` 不可达 | `.env` 中设置 `GOPROXY` |
 | `make dev` 构建 Gateway 时 npm 源不可达 | `.env` 中设置 `NPM_CONFIG_REGISTRY` |
 | Gateway 反复重启 | 首次启动时 CA 尚未生成，等待控制面就绪；`docker compose logs gateway` |
-| 实例 `failed`，`NO_CAPACITY` | 节点未 Ready、已封锁，或剩余 CPU / 内存不足；`GET /targets/{id}/nodes` |
+| 实例 `failed`，`NO_CAPACITY` | 节点未 Ready、已封锁、防火墙状态不是 `healthy`，或剩余 CPU / 内存不足；`GET /targets/{id}/nodes` |
 | 实例 `failed`，`NODE_OPERATION_FAILED` | `status_message` 中是节点的错误（常见：镜像拉取失败，检查 Runtime 版本的镜像地址是否为 `127.0.0.1:5000/…`） |
 | 实例 `failed`，`RUNTIME_NOT_READY` | `docker logs og-<实例 ID>` 查看 og-init / Runtime Agent 日志 |
-| Node Agent 启动失败：`apply nftables rules` | 宿主机侧补充防线需要 `nft` 与 `CAP_NET_ADMIN`（Compose 已配置 `cap_add: NET_ADMIN`）；内核不支持 nftables 时设置 `OPENGENT_NODE_HOST_FIREWALL=off`（只剩 Docker 内部网络隔离） |
+| Node Agent 启动失败：`apply nftables rules` | 路由实例的主隔离边界需要 `nft` 与 `CAP_NET_ADMIN`（Compose 已配置 `cap_add: NET_ADMIN`）。只有节点上不存在路由实例网络时才能设置 `OPENGENT_NODE_HOST_FIREWALL=off`，此模式使用 Docker internal 网络隔离 |
+| 实例启动提示必须先停止才能迁移网络 | 这是从旧版 internal 网络迁移的保护；在平台中停止该实例，等待状态稳定后再启动，持久卷会保留 |
 | 实例内访问某个域名失败（DNS 解析不到） | 出站默认拒绝：在 `/egress-rules` 放行或启用对应预设；`docker logs opengent-egress` 中的 `egress blocked` 记录给出实例与目标 |
 | 浏览器访问实例返回 `UNAUTHENTICATED` | 票据 60 秒有效、只能用一次；重新签发 |

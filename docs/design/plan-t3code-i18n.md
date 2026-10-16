@@ -1,7 +1,7 @@
 # T3 Code 客户端国际化改造实施计划
 
 > 状态：草稿（评审中）
-> 最后核对：2026-10-13（主仓库 HEAD e450fac；T3 基线 5d6e4192bf）
+> 最后核对：2026-10-13（基线提交 e450fac；T3 基线 5d6e4192bf）
 > 关联代码：t3code/apps/web/src/AppRoot.tsx、t3code/apps/web/src/hooks/useSettings.ts、t3code/apps/web/src/timestampFormat.ts、t3code/apps/desktop/src/electron/ElectronApp.ts、t3code/packages/contracts/src/settings.ts、t3code/packages/client-runtime/src/state/sharedSettings.ts、t3code/apps/mobile/src/App.tsx
 
 本文把 `docs/design/prd-opengent.md` §10.4、§11.4.5、§11.4.6、§11.6、§11.7、§11.8 的客户端国际化要求拆成可执行任务。M0 的 T3 Code 验证结论见 `docs/design/research-t3code-poc.md`；需求规则以 PRD 和 `AGENTS.md` 为准；T3 Code 的上游同步流程见 `docs/runtime/ops-t3code-sync.md`。

@@ -57,6 +57,7 @@ egress_diagnostics() {
 
 cleanup() {
   status=$?
+  rm -f "${STATE}.node-token"
   if [ $status -ne 0 ]; then
     echo "e2e failed; recent logs:" >&2
     compose --profile node logs --tail 80 server gateway node >&2 || true
@@ -127,7 +128,8 @@ ARGS=$(compose cp server:/var/lib/opengent/initial-admin-password - 2>/dev/null 
 echo "==> registering this host as a Docker machine"
 compose --profile node build -q node egress
 # shellcheck disable=SC2086 # ARGS 是多个参数
-compose --profile node run --rm --no-deps node register --state-dir /var/lib/opengent-node $ARGS
+cat "${STATE}.node-token" | compose --profile node run -T --rm --no-deps node register --state-dir /var/lib/opengent-node $ARGS
+rm -f "${STATE}.node-token"
 compose --profile node up -d node
 
 # verify 依赖 T3 替身的响应与 busybox 工具；使用真实 Runtime 镜像时只做性能测量。

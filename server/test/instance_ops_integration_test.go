@@ -85,7 +85,7 @@ func TestInstanceKeepAwakeAndPin(t *testing.T) {
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	lp.setupFakeNode(t)
+	f, _, _ := lp.setupFakeNode(t)
 
 	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "awake", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -112,16 +112,25 @@ func TestInstanceKeepAwakeAndPin(t *testing.T) {
 		t.Fatalf("hours 0 must clear keep-awake: %v", r.body)
 	}
 
-	// 休眠中：同时唤醒，返回唤醒操作。
+	// 休眠中 hours=0 只清除设置，不唤醒；正时长才同时唤醒。
 	expect(t, act(w.memberA, "hibernate", nil), http.StatusAccepted, "")
 	lp.waitState(t, id, "hibernated")
+	ensures := f.count(f.ensures, id)
+	r = act(w.memberA, "keep-awake", map[string]any{"hours": 0})
+	expect(t, r, http.StatusAccepted, "")
+	if instOf(r)["state"] != "hibernated" || opOf(r)["type"] != "keep_awake" || opOf(r)["status"] != "succeeded" {
+		t.Fatalf("clear keep-awake on hibernated instance: %v", r.body)
+	}
+	if got := f.count(f.ensures, id); got != ensures {
+		t.Fatalf("hours 0 woke a hibernated instance: Ensure calls %d, want %d", got, ensures)
+	}
 	r = act(w.memberA, "keep-awake", map[string]any{"hours": 2})
 	expect(t, r, http.StatusAccepted, "")
 	if instOf(r)["state"] != "waking" || opOf(r)["type"] != "wake" || instOf(r)["keep_awake_until"] == nil {
 		t.Fatalf("keep-awake on hibernated: %v", r.body)
 	}
 	lp.waitState(t, id, "running")
-	if auditCount(t, "keepInstanceAwake", id, "success") != 3 {
+	if auditCount(t, "keepInstanceAwake", id, "success") != 4 {
 		t.Fatal("keepInstanceAwake must be audited")
 	}
 

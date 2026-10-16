@@ -122,6 +122,15 @@ WHERE tenant_id = sqlc.arg('tenant_id')
 ORDER BY created_at, id
 FOR UPDATE;
 
+-- name: ListInstancesToDrain :many
+-- 排空节点时锁定仍可能占用该节点计算资源的实例；过渡中的实例先记录期望状态，当前操作完成后再休眠。
+SELECT * FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id') AND node_id = sqlc.arg('node_id')
+  AND desired_state = 'running'
+  AND state NOT IN ('hibernated', 'stopped', 'failed', 'archived', 'purged', 'delete_pending', 'deleting')
+ORDER BY created_at, id
+FOR UPDATE;
+
 -- name: CountProjectInstances :one
 -- 删除项目要求项目内没有实例（已清除的除外，需求文档 §6.8.5）。
 SELECT count(*) FROM agent_instances WHERE tenant_id = $1 AND project_id = $2 AND state <> 'purged';
@@ -135,19 +144,64 @@ SELECT n.*,
                  WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS allocated_memory_bytes
 FROM target_nodes n
 WHERE n.tenant_id = sqlc.arg('tenant_id') AND n.target_id = ANY(sqlc.arg('target_ids')::text[])
+  AND n.firewall_healthy
 ORDER BY n.created_at, n.id;
 
 -- name: RecordInstanceActualState :execrows
 -- 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
 UPDATE agent_instances
-SET actual_state = sqlc.arg('actual_state'), actual_detail = sqlc.arg('actual_detail'), updated_at = now()
-WHERE id = sqlc.arg('id') AND node_id = sqlc.arg('node_id');
+SET actual_state = sqlc.arg('actual_state'),
+    actual_detail = sqlc.arg('actual_detail'),
+    actual_state_changed_at = CASE
+        WHEN actual_state IS DISTINCT FROM sqlc.arg('actual_state') THEN sqlc.arg('observed_at')
+        ELSE actual_state_changed_at
+    END,
+    node_recovery_attempts = CASE
+        WHEN actual_state = 'running'
+         AND sqlc.arg('actual_state') = 'running'
+         AND node_recovery_attempts > 0
+         AND actual_state_changed_at <= sqlc.arg('stable_before')
+        THEN 0
+        ELSE node_recovery_attempts
+    END,
+    node_recovery_not_before = CASE
+        WHEN actual_state IS DISTINCT FROM sqlc.arg('actual_state')
+         AND sqlc.arg('actual_state') = 'stopped'
+        THEN sqlc.arg('observed_at') + make_interval(secs => LEAST(
+            sqlc.arg('recovery_max_seconds')::double precision,
+            sqlc.arg('recovery_base_seconds')::double precision *
+                power(2::double precision, LEAST(node_recovery_attempts, 30))
+        ))
+        WHEN actual_state IS DISTINCT FROM sqlc.arg('actual_state') THEN NULL
+        WHEN actual_state = 'running'
+         AND sqlc.arg('actual_state') = 'running'
+         AND node_recovery_attempts > 0
+         AND actual_state_changed_at <= sqlc.arg('stable_before')
+        THEN NULL
+        ELSE node_recovery_not_before
+    END,
+    updated_at = sqlc.arg('observed_at')
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = sqlc.arg('id')
+  AND node_id = sqlc.arg('node_id')
+  AND (
+      actual_state IS DISTINCT FROM sqlc.arg('actual_state')
+      OR actual_detail IS DISTINCT FROM sqlc.arg('actual_detail')
+      OR (actual_state = 'running'
+          AND sqlc.arg('actual_state') = 'running'
+          AND node_recovery_attempts > 0
+          AND actual_state_changed_at <= sqlc.arg('stable_before'))
+  );
 
 -- name: MarkUnreportedInstancesMissing :exec
 -- 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
 UPDATE agent_instances
-SET actual_state = 'missing', actual_detail = '', updated_at = now()
-WHERE node_id = sqlc.arg('node_id') AND NOT (id = ANY(sqlc.arg('reported_ids')::text[])) AND actual_state <> 'missing';
+SET actual_state = 'missing', actual_detail = '', actual_state_changed_at = sqlc.arg('observed_at'),
+    node_recovery_not_before = NULL, updated_at = sqlc.arg('observed_at')
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND node_id = sqlc.arg('node_id')
+  AND NOT (id = ANY(sqlc.arg('reported_ids')::text[]))
+  AND actual_state <> 'missing';
 
 -- name: CreateOperation :one
 INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type, requested_by, idempotency_key,
@@ -168,6 +222,17 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND requested_by = sqlc.arg('requested_b
   AND created_at > sqlc.arg('since')
 ORDER BY created_at DESC
 LIMIT 1;
+
+-- name: LockInstanceIdempotencyKey :exec
+-- 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
+SELECT pg_advisory_xact_lock(hashtextextended(
+  'opengent.idempotency:' || sqlc.arg('tenant_id')::text || ':' || sqlc.arg('user_id')::text || ':' || sqlc.arg('idempotency_key')::text,
+  0
+));
+
+-- name: SetOperationIdempotencyFingerprint :exec
+UPDATE operations SET idempotency_fingerprint = sqlc.arg('fingerprint'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: GetActiveOperation :one
 SELECT * FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running');

@@ -258,10 +258,14 @@ func (s *EgressService) decide(ctx context.Context, requestID, status, reason st
 		}
 		params := map[string]any{"project_id": r.ProjectID}
 		if status == "approved" {
+			requestedRule := rule
 			if d.Rule != nil {
 				d.Rule.Action = "allow"
 				if rule, err = d.Rule.Normalize(); err != nil {
 					return egressRuleErr(err)
+				}
+				if !rule.CoveredBy([]domain.EgressRule{requestedRule}, s.clock.Now()) {
+					return invalidArgument("rule", errors.New("approved rule must not expand the requested scope"))
 				}
 			}
 			projectID := r.ProjectID

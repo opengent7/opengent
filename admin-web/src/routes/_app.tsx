@@ -12,6 +12,8 @@ export const Route = createFileRoute("/_app")({
     }
     const me = await context.queryClient.ensureQueryData(meQuery());
     if (me.user.must_change_password) throw redirect({ to: "/change-password" });
+    // 时区由子路由在知道租户默认值后设置；这里先按用户设置回退到浏览器，会在租户页每次导航时
+    // 把已显示的时间切到浏览器时区再切回租户时区，造成闪烁。
     return { me };
   },
   component: AppShell,

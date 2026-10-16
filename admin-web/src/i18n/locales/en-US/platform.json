@@ -83,6 +83,8 @@
     "empty": "No matching users"
   },
   "plans": {
+    "empty": "No plans yet",
+    "emptyDescription": "Create a plan in the platform configuration before adding tenants.",
     "name": "Name",
     "description": "Description",
     "default": "Default",

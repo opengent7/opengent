@@ -231,24 +231,58 @@ func prepare(c *client, stateFile, image, mailpit, superEmail, initial string) e
 	if err := os.WriteFile(stateFile, b, 0o600); err != nil {
 		return err
 	}
+	args, err := registerArgs(r.str("install_command"))
+	if err != nil {
+		return err
+	}
+	// E2E 注册通过 stdin 把一次性令牌交给 Node Agent，避免令牌进入 docker/opengent-node 的进程参数。
+	tokenFile := stateFile + ".node-token"
+	if err := writeNodeToken(tokenFile, r.str("token")); err != nil {
+		return err
+	}
 	// 标准输出只有 opengent-node register 的参数，供脚本执行注册。
-	fmt.Println(registerArgs(r.str("install_command")))
+	fmt.Println(args)
 	return nil
 }
 
+func writeNodeToken(path, token string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // 固定为仅所有者可读写
+	if err != nil {
+		return err
+	}
+	if _, err = f.WriteString(token); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err = f.Close(); err != nil {
+		_ = os.Remove(path)
+	}
+	return err
+}
+
 // registerArgs 从安装命令中取出 opengent-node register 接受的参数。
-func registerArgs(install string) string {
-	keep := map[string]bool{"--enroll": true, "--hub": true, "--server-name": true, "--ca-fingerprint": true, "--token": true}
+func registerArgs(install string) (string, error) {
+	keep := map[string]bool{"--enroll": true, "--hub": true, "--server-name": true, "--ca-fingerprint": true}
 	_, rest, _ := strings.Cut(install, "bash -s -- ")
 	f := strings.Fields(rest)
 	var out []string
 	for i := 0; i+1 < len(f); i++ {
 		if keep[f[i]] {
-			out = append(out, f[i], f[i+1])
+			value := strings.TrimSuffix(strings.TrimPrefix(f[i+1], "'"), "'")
+			value = strings.ReplaceAll(value, `'"'"'`, `'`)
+			out = append(out, f[i], value)
+			delete(keep, f[i])
 			i++
 		}
 	}
-	return strings.Join(out, " ")
+	if len(keep) != 0 {
+		return "", fmt.Errorf("install command is missing node registration arguments: %v", keep)
+	}
+	return strings.Join(append(out, "--token-stdin"), " "), nil
 }
 
 // invitationToken 从 Mailpit 中读取发给 email 的邀请邮件，取出链接中的令牌。
@@ -650,10 +684,31 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 		}
 		step("  ok: %s is unreachable", target)
 	}
+	// 公网直连必须到达宿主机默认拒绝规则并被记录，不能只依赖容器没有默认路由造成的失败。
+	probeAt := time.Now().UTC().Add(-time.Second)
+	if _, err := exec("wget", "-q", "-T", "2", "-O", "/dev/null", "https://1.1.1.1"); err == nil {
+		return errors.New("direct access to 1.1.1.1:443 must be blocked")
+	}
+	if err := wait("direct-address block record", 90*time.Second, func() (bool, string) {
+		path := "/egress-blocks?instance_id=" + instanceID + "&host=1.1.1.1" +
+			"&since=" + url.QueryEscape(probeAt.Format(time.RFC3339))
+		r := c.call(http.MethodGet, path, nil, as(member, tenant))
+		items, _ := r.body["items"].([]any)
+		for _, item := range items {
+			m, _ := item.(map[string]any)
+			if m["reason"] == "address_not_allowed" && m["addr"] == "1.1.1.1" && m["port"] == float64(443) {
+				return true, ""
+			}
+		}
+		return false, fmt.Sprintf("HTTP %d, %d records", r.status, len(items))
+	}); err != nil {
+		return err
+	}
+	step("  ok: direct-address block for 1.1.1.1:443 is listed in /egress-blocks")
 	return verifyHostUnreachable(exec, proxy)
 }
 
-// verifyHostUnreachable 检查宿主机侧的补充防线（nftables）：实例不能经网关地址主动连接宿主机上的端口。
+// verifyHostUnreachable 检查宿主机 nftables 默认拒绝（路由模式的主隔离边界）：实例不能经网关地址主动连接宿主机上的端口。
 // 在宿主机网络中起一个临时监听，先确认宿主机自身能连上，再确认实例连不上。
 func verifyHostUnreachable(exec func(args ...string) (string, error), proxy string) error {
 	addr, err := netip.ParseAddr(proxy)

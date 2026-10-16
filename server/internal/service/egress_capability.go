@@ -125,7 +125,6 @@ func (s *EgressService) AllowCapabilityEgress(ctx context.Context, in AllowEgres
 		return nil, authz.CanTenant(p, authz.EgressManage)
 	}
 	var missing []domain.EgressTarget
-	var added []string
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if in.ProjectID != "" && !tenantAdmin {
 			role, err := projectRole(ctx, q, sc.TenantID, in.ProjectID, p.UserID)
@@ -148,26 +147,7 @@ func (s *EgressService) AllowCapabilityEgress(ctx context.Context, in AllowEgres
 		if !tenantAdmin {
 			return nil // 项目管理员：在事务之外逐个提交申请
 		}
-		for _, t := range missing {
-			rule, err := t.Rule().Normalize()
-			if err != nil {
-				return egressRuleErr(err)
-			}
-			r, err := insertEgressRule(ctx, q, sc.TenantID, in.ProjectID, rule, in.Description, "capability", p.UserID)
-			if err != nil {
-				return err
-			}
-			added = append(added, r.ID)
-		}
-		if len(added) > 0 {
-			if err := s.changed(ctx, tx); err != nil {
-				return err
-			}
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: in.Action, ResourceType: in.ResourceType, ResourceID: in.ResourceID,
-			Params: map[string]any{"project_id": in.ProjectID, "targets": targetNames(missing), "egress_rule_ids": added},
-		})
+		return s.allowCapabilityEgressTx(ctx, q, tx, sc.TenantID, p.UserID, in, missing)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("allow capability egress: %w", err)
@@ -191,6 +171,49 @@ func (s *EgressService) AllowCapabilityEgress(ctx context.Context, in AllowEgres
 		}
 	}
 	return s.CapabilityEgress(ctx, in.ProjectID, in.Targets)
+}
+
+// AllowCapabilityEgressTx 在调用方事务中放行租户管理员已确认的目标。
+func (s *EgressService) AllowCapabilityEgressTx(
+	ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID, userID string, in AllowEgressInput,
+) error {
+	statuses, err := s.targetStatuses(ctx, q, tenantID, in.ProjectID, in.Targets)
+	if err != nil {
+		return err
+	}
+	var missing []domain.EgressTarget
+	for _, st := range statuses {
+		if st.Status == domain.EgressMissing {
+			missing = append(missing, st.EgressTarget)
+		}
+	}
+	return s.allowCapabilityEgressTx(ctx, q, tx, tenantID, userID, in, missing)
+}
+
+func (s *EgressService) allowCapabilityEgressTx(
+	ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID, userID string, in AllowEgressInput, missing []domain.EgressTarget,
+) error {
+	added := make([]string, 0, len(missing))
+	for _, t := range missing {
+		rule, err := t.Rule().Normalize()
+		if err != nil {
+			return egressRuleErr(err)
+		}
+		r, err := insertEgressRule(ctx, q, tenantID, in.ProjectID, rule, in.Description, "capability", userID)
+		if err != nil {
+			return err
+		}
+		added = append(added, r.ID)
+	}
+	if len(added) > 0 {
+		if err := s.changed(ctx, tx); err != nil {
+			return err
+		}
+	}
+	return s.audit.Record(ctx, q, audit.Entry{
+		Action: in.Action, ResourceType: in.ResourceType, ResourceID: in.ResourceID,
+		Params: map[string]any{"project_id": in.ProjectID, "targets": targetNames(missing), "egress_rule_ids": added},
+	})
 }
 
 func targetNames(ts []domain.EgressTarget) []string {

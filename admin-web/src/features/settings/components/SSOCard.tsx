@@ -39,11 +39,17 @@ type Mapping = components["schemas"]["RoleMapping"];
 type Role = Mapping["role"];
 const ROLES: Role[] = ["member", "tenant_admin", "auditor"];
 const NONE = "__none__";
+type SSOCardProps = { tenant: Tenant };
+type SSOFormProps = {
+  tenant: Tenant;
+  config: components["schemas"]["SSOConfig"] | null;
+  queryKey: readonly unknown[];
+};
 
 /**
  * 单点登录（租户 OIDC，需求文档 §10.2.13）：Issuer、Client ID / Secret（只写不读）、组声明到角色的映射、默认角色、测试发现。
  */
-export function SSOCard({ tenant }: { tenant: Tenant }) {
+export function SSOCard({ tenant }: SSOCardProps) {
   const key = [...tenantKeys.all(tenant.slug), "sso"];
   const query = useQuery({
     queryKey: key,
@@ -63,15 +69,7 @@ export function SSOCard({ tenant }: { tenant: Tenant }) {
   );
 }
 
-function SSOForm({
-  tenant,
-  config,
-  queryKey,
-}: {
-  tenant: Tenant;
-  config: components["schemas"]["SSOConfig"] | null;
-  queryKey: readonly unknown[];
-}) {
+function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
   const { t } = useTranslation(["settings", "common", "users"]);
   const [v, setV] = useState<Input_>({
     issuer: config?.issuer ?? "",

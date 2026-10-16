@@ -76,6 +76,7 @@ type BrandAssetService interface {
 // ProjectService 是项目接口依赖的用例。
 type ProjectService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.ProjectPage, error)
+	Stats(ctx context.Context, projectID string) (memberCount, instanceCount int64, err error)
 	Get(ctx context.Context, projectID string) (sqlc.Project, string, error)
 	Update(ctx context.Context, projectID string, in service.ProjectUpdate) (sqlc.Project, error)
 	Create(ctx context.Context, in service.CreateProjectInput) (sqlc.Project, error)
@@ -120,6 +121,8 @@ type NotificationService interface {
 
 // SSOService 是租户 OIDC 接口依赖的用例。
 type SSOService interface {
+	OIDCVerificationInfo(ctx context.Context, token string) (*service.OIDCVerificationInfo, error)
+	VerifyEmail(ctx context.Context, token string) (*service.OIDCVerificationResult, error)
 	Get(ctx context.Context) (*service.SSOConfig, error)
 	Put(ctx context.Context, in service.SSOConfigInput) (*service.SSOConfig, error)
 	Test(ctx context.Context) (*service.SSOTestResult, error)

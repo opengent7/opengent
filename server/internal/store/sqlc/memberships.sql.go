@@ -51,7 +51,7 @@ func (q *Queries) CreateMembership(ctx context.Context, arg CreateMembershipPara
 }
 
 const getMember = `-- name: GetMember :one
-SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name
+SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.user_id = $2
 `
@@ -62,12 +62,13 @@ type GetMemberParams struct {
 }
 
 type GetMemberRow struct {
-	UserID    string
-	Role      string
-	Status    string
-	CreatedAt pgtype.Timestamptz
-	Email     string
-	Name      string
+	UserID      string
+	Role        string
+	Status      string
+	CreatedAt   pgtype.Timestamptz
+	Email       string
+	Name        string
+	LastLoginAt pgtype.Timestamptz
 }
 
 func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error) {
@@ -80,6 +81,7 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (GetMember
 		&i.CreatedAt,
 		&i.Email,
 		&i.Name,
+		&i.LastLoginAt,
 	)
 	return i, err
 }
@@ -110,7 +112,7 @@ func (q *Queries) GetMembership(ctx context.Context, arg GetMembershipParams) (M
 }
 
 const listMembersPage = `-- name: ListMembersPage :many
-SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name
+SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1
   AND ($2::timestamptz IS NULL
@@ -127,12 +129,13 @@ type ListMembersPageParams struct {
 }
 
 type ListMembersPageRow struct {
-	UserID    string
-	Role      string
-	Status    string
-	CreatedAt pgtype.Timestamptz
-	Email     string
-	Name      string
+	UserID      string
+	Role        string
+	Status      string
+	CreatedAt   pgtype.Timestamptz
+	Email       string
+	Name        string
+	LastLoginAt pgtype.Timestamptz
 }
 
 func (q *Queries) ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error) {
@@ -156,6 +159,7 @@ func (q *Queries) ListMembersPage(ctx context.Context, arg ListMembersPageParams
 			&i.CreatedAt,
 			&i.Email,
 			&i.Name,
+			&i.LastLoginAt,
 		); err != nil {
 			return nil, err
 		}

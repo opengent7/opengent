@@ -55,6 +55,8 @@ func TestInstanceClasses(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/instance-classes", bad, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	bad = map[string]any{"key": "elsewhere", "name": "X", "cpu_millis": 1000, "memory_bytes": 2 << 30, "disk_bytes": 10 << 30, "allowed_project_ids": []string{w.pB}}
 	expect(t, c.do(http.MethodPost, "/instance-classes", bad, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
+	bad = map[string]any{"key": "limited-default", "name": "Limited", "cpu_millis": 1000, "memory_bytes": 2 << 30, "disk_bytes": 10 << 30, "allowed_project_ids": []string{w.p1}, "default": true}
+	expect(t, c.do(http.MethodPost, "/instance-classes", bad, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
 	// 按项目限定：p1 看不到 build-8c16g，p2 可以。
 	if _, ok := classKeys(c.do(http.MethodGet, "/instance-classes?project_id="+w.p1, nil, bearer(w.memberA), h))["build-8c16g"]; ok {

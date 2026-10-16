@@ -209,8 +209,14 @@ func MergeLifecycle(layers []PolicyLayer) Lifecycle {
 			continue // 实例层只有存活时间
 		}
 		if s.MemberAdjustable != nil {
-			l.MemberAdjustable = *s.MemberAdjustable
-			set("member_adjustable", lv)
+			v := *s.MemberAdjustable
+			if bounded && !l.MemberAdjustable {
+				v = false
+			}
+			if v != l.MemberAdjustable || !bounded {
+				l.MemberAdjustable = v
+				set("member_adjustable", lv)
+			}
 		}
 		if s.KeepAwakeMaxHours != nil {
 			v := *s.KeepAwakeMaxHours
@@ -308,6 +314,9 @@ func CheckPolicyWrite(w PolicyWriter, level PolicyLevel, s LifecycleSettings, up
 	}
 	if s.KeepAwakeMaxHours != nil && *s.KeepAwakeMaxHours > upper.KeepAwakeMaxHours {
 		return fmt.Errorf("keep_awake_max_hours: %w", ErrPolicyAboveUpper)
+	}
+	if s.MemberAdjustable != nil && *s.MemberAdjustable && !upper.MemberAdjustable {
+		return fmt.Errorf("member_adjustable: %w", ErrPolicyAboveUpper)
 	}
 	return nil
 }

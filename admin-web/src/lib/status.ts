@@ -64,9 +64,20 @@ export const STATUS_STYLES = {
     cordoned: { tone: "warning", icon: CirclePauseIcon },
     draining: { tone: "warning", icon: LoaderCircleIcon },
   },
+  firewall: {
+    unknown: { tone: "warning", icon: CircleDashedIcon },
+    healthy: { tone: "success", icon: CircleCheckIcon },
+    unhealthy: { tone: "error", icon: CircleAlertIcon },
+  },
   invitation: {
     pending: { tone: "info", icon: CircleDashedIcon },
     expired: { tone: "neutral", icon: CircleMinusIcon },
+  },
+  operation: {
+    pending: { tone: "progress", icon: LoaderCircleIcon },
+    running: { tone: "progress", icon: LoaderCircleIcon },
+    succeeded: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
   },
 } as const satisfies Record<string, Record<string, StatusStyle>>;
 

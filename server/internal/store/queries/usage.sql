@@ -104,3 +104,13 @@ DELETE FROM usage_events WHERE coalesce(ended_at, started_at) < $1 AND NOT (kind
 -- name: PruneUsageRecords :execrows
 -- 删除超过保留期（13 个月）的小时汇总。
 DELETE FROM usage_records WHERE period_start < $1;
+
+-- name: DailyWakeDuration :many
+SELECT (finished_at AT TIME ZONE sqlc.arg('tz')::text)::date AS day,
+       sum(greatest(0, extract(epoch FROM (finished_at - created_at))) * 1000)::float8 AS duration_ms,
+       count(*)::bigint AS sample_count
+FROM operations
+WHERE tenant_id = sqlc.arg('tenant_id') AND type = 'wake' AND status = 'succeeded'
+  AND finished_at >= sqlc.arg('since')::timestamptz
+  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+GROUP BY day ORDER BY day;

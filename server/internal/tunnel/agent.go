@@ -28,6 +28,8 @@ var (
 	serverKeepalive = keepalive.EnforcementPolicy{MinTime: 20 * time.Second, PermitWithoutStream: true}
 )
 
+const reconcileSendTimeout = 10 * time.Second
+
 // ServerOptions 返回 Tunnel Hub gRPC 服务器的选项（mTLS 与 keepalive 策略）。
 func ServerOptions(tlsCfg *tls.Config) []grpc.ServerOption {
 	return []grpc.ServerOption{
@@ -87,8 +89,11 @@ type AgentConfig struct {
 	Certs CertStore
 	// Node 返回 Hello 中上报的节点信息，每次连接时调用。
 	Node func() *tunnelv1.NodeInfo
-	// Reconcile 返回连接建立后上报的全量实例状态；为 nil 时不上报。
+	// Reconcile 返回启动、重连及每个心跳周期上报的全量实例状态；为 nil 时不上报。
 	Reconcile func(ctx context.Context) *tunnelv1.ReconcileReport
+	// ReconcileGuard 在取得快照到写入控制流期间持有。Node Agent 用它与操作结果/状态的发送互斥，
+	// 防止操作后的新状态先发送、随后又被更早取得的快照覆盖。
+	ReconcileGuard sync.Locker
 	// Heartbeat 返回心跳内容；为 nil 时发送空心跳。
 	Heartbeat func() *tunnelv1.Heartbeat
 	Handler   ControlHandler
@@ -239,12 +244,21 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	if a.cfg.OnConnected != nil {
 		a.cfg.OnConnected()
 	}
+	sendHeartbeat := func() error {
+		hb := &tunnelv1.Heartbeat{}
+		if a.cfg.Heartbeat != nil {
+			hb = a.cfg.Heartbeat()
+		}
+		return stream.Send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: hb}})
+	}
+	// 防火墙健康状态必须先于全量实例状态到达控制面，避免重连时按旧健康状态排队恢复。
+	if err := sendHeartbeat(); err != nil {
+		return true, err
+	}
+	var reconcileNow chan struct{}
 	if a.cfg.Reconcile != nil {
-		go func() {
-			if r := a.cfg.Reconcile(ctx); r != nil {
-				_ = a.Send(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{Reconcile: r}})
-			}
-		}()
+		reconcileNow = make(chan struct{}, 1)
+		go a.reconcileLoop(ctx, reconcileNow)
 	}
 	go a.renewIfNeeded(ctx, client)
 
@@ -292,17 +306,47 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 				return true, err
 			}
 		case <-ticker.C:
-			hb := &tunnelv1.Heartbeat{}
-			if a.cfg.Heartbeat != nil {
-				hb = a.cfg.Heartbeat()
-			}
-			if err := stream.Send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: hb}}); err != nil {
+			if err := sendHeartbeat(); err != nil {
 				return true, err
+			}
+			if reconcileNow != nil {
+				select {
+				case reconcileNow <- struct{}{}:
+				default: // 上一次枚举未完成时合并周期，避免积压。
+				}
 			}
 		case err := <-recvErr:
 			return true, err
 		case <-ctx.Done():
 			return true, ctx.Err()
+		}
+	}
+}
+
+// reconcileLoop 在连接建立时及每个心跳周期上报全量实例状态。容器在隧道保持连接期间异常退出时，
+// 控制面也能沿用重连时的同一对账与恢复路径，而不必等待 Node Agent 重启。
+func (a *Agent) reconcileLoop(ctx context.Context, reconcileNow <-chan struct{}) {
+	for {
+		a.sendReconcile(ctx)
+		select {
+		case <-reconcileNow:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (a *Agent) sendReconcile(ctx context.Context) {
+	if a.cfg.ReconcileGuard != nil {
+		a.cfg.ReconcileGuard.Lock()
+		defer a.cfg.ReconcileGuard.Unlock()
+	}
+	if r := a.cfg.Reconcile(ctx); r != nil {
+		sendCtx, cancel := context.WithTimeout(ctx, reconcileSendTimeout)
+		err := a.Send(sendCtx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{Reconcile: r}})
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			a.cfg.Logger.DebugContext(ctx, "send reconcile report", "error", err)
 		}
 	}
 }

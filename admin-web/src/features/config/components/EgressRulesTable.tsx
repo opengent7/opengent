@@ -14,12 +14,14 @@ import { configKeys, egressRulesQuery } from "~/features/config/api";
 import { EgressRuleDialog } from "~/features/config/components/EgressRuleDialog";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDateTime } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Rule = components["schemas"]["EgressRule"];
+type EgressRulesTableProps = { tenant: string; projectId?: string };
 
 /** 出站规则：不指定项目时为租户级与全部项目级规则；指定项目时为该项目适用的规则。 */
-export function EgressRulesTable({ tenant, projectId }: { tenant: string; projectId?: string }) {
+export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
+  const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["config", "common"]);
   const query = useQuery(egressRulesQuery(tenant, projectId));
   const projects = useQuery(tenantProjectsQuery(tenant));

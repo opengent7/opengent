@@ -11,6 +11,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Input } from "~/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
@@ -28,6 +29,7 @@ import {
 import { EgressRulesTable } from "~/features/config/components/EgressRulesTable";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
 
 export const EGRESS_TABS = ["rules", "presets", "requests", "blocks"] as const;
@@ -35,15 +37,25 @@ export type EgressTab = (typeof EGRESS_TABS)[number];
 export type EgressSearch = {
   tab: EgressTab;
   status: RequestStatus;
+  instance?: string;
   host?: string;
+  since?: string;
+  until?: string;
   cursor?: string;
 };
 
 type Block = components["schemas"]["EgressBlock"];
 type Preset = { key: string; enabled: boolean; domains: string[] };
+type EgressPageProps = { tenant: string; search: EgressSearch };
+type PresetsProps = { tenant: string };
+type BlocksProps = {
+  tenant: string;
+  search: EgressSearch;
+  set: (patch: Partial<EgressSearch>) => void;
+};
 
 /** 网络出站策略（需求文档 §8.6.7）：白名单规则、内置预设、项目申请审批队列、拦截记录。 */
-export function EgressPage({ tenant, search }: { tenant: string; search: EgressSearch }) {
+export function EgressPage({ tenant, search }: EgressPageProps) {
   const { t } = useTranslation(["config", "nav"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/config/egress" });
   const set = (patch: Partial<EgressSearch>) =>
@@ -82,14 +94,14 @@ export function EgressPage({ tenant, search }: { tenant: string; search: EgressS
           />
         </TabsContent>
         <TabsContent value="blocks" className="pt-4">
-          <Blocks tenant={tenant} host={search.host} cursor={search.cursor} set={set} />
+          <Blocks tenant={tenant} search={search} set={set} />
         </TabsContent>
       </Tabs>
     </div>
   );
 }
 
-function Presets({ tenant }: { tenant: string }) {
+function Presets({ tenant }: PresetsProps) {
   const { t } = useTranslation("config");
   const query = useQuery(egressPresetsQuery(tenant));
   const toggle = useApiMutation({
@@ -137,20 +149,23 @@ function Presets({ tenant }: { tenant: string }) {
   );
 }
 
-function Blocks({
-  tenant,
-  host,
-  cursor,
-  set,
-}: {
-  tenant: string;
-  host?: string;
-  cursor?: string;
-  set: (p: Partial<EgressSearch>) => void;
-}) {
+function Blocks({ tenant, search, set }: BlocksProps) {
   const { t } = useTranslation(["config", "common"]);
-  const query = useQuery(egressBlocksQuery(tenant, { host, cursor }));
-  const pagination = useCursorPage(cursor, (c) => set({ cursor: c }), query.data?.next_page_token);
+  const { localDateTimeToRFC3339 } = useTimeZoneFormats();
+  const query = useQuery(
+    egressBlocksQuery(tenant, {
+      instance_id: search.instance,
+      host: search.host,
+      since: localDateTimeToRFC3339(search.since),
+      until: localDateTimeToRFC3339(search.until),
+      cursor: search.cursor,
+    }),
+  );
+  const pagination = useCursorPage(
+    search.cursor,
+    (cursor) => set({ cursor }),
+    query.data?.next_page_token,
+  );
   const columns: ColumnDef<Block>[] = [
     {
       id: "host",
@@ -201,17 +216,40 @@ function Blocks({
       getRowId={(b) => b.id}
       pagination={pagination}
       toolbar={
-        <InputGroup className="w-64">
-          <InputGroupInput
-            placeholder={t("config:egress.searchHost")}
-            aria-label={t("config:egress.searchHost")}
-            value={host ?? ""}
-            onChange={(e) => set({ host: e.target.value || undefined, cursor: undefined })}
+        <div className="flex flex-wrap gap-2">
+          <Input
+            className="w-56 font-mono"
+            placeholder={t("config:egress.searchInstance")}
+            aria-label={t("config:egress.searchInstance")}
+            value={search.instance ?? ""}
+            onChange={(e) => set({ instance: e.target.value || undefined, cursor: undefined })}
           />
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-        </InputGroup>
+          <InputGroup className="w-56">
+            <InputGroupInput
+              placeholder={t("config:egress.searchHost")}
+              aria-label={t("config:egress.searchHost")}
+              value={search.host ?? ""}
+              onChange={(e) => set({ host: e.target.value || undefined, cursor: undefined })}
+            />
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+          </InputGroup>
+          <Input
+            className="w-52"
+            type="datetime-local"
+            aria-label={t("config:egress.since")}
+            value={search.since ?? ""}
+            onChange={(e) => set({ since: e.target.value || undefined, cursor: undefined })}
+          />
+          <Input
+            className="w-52"
+            type="datetime-local"
+            aria-label={t("config:egress.until")}
+            value={search.until ?? ""}
+            onChange={(e) => set({ until: e.target.value || undefined, cursor: undefined })}
+          />
+        </div>
       }
       empty={{
         icon: ShieldCheckIcon,

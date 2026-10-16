@@ -3,16 +3,16 @@
 #
 #   curl -fsSL https://{domain}/install/node.sh | sudo bash -s -- \
 #     --url https://{domain} --mode docker --enroll HOST:PORT --hub HOST:PORT \
-#     --server-name NAME --ca-fingerprint HEX --token ogn_...
+#     --server-name NAME --ca-fingerprint HEX --token-file /root/opengent-node.token
 #
 # 步骤：环境检查 → 下载 opengent-node → 用一次性令牌注册（换取 mTLS 证书）→ 安装并启动 systemd 服务。
 # 重复执行是安全的：已注册的节点不会重复注册（除非 --force），服务会被更新并重启。
 set -euo pipefail
 
-URL="" MODE="docker" ENROLL="" HUB="" SERVER_NAME="" CA_FP="" TOKEN=""
+URL="" MODE="docker" ENROLL="" HUB="" SERVER_NAME="" CA_FP="" TOKEN="" TOKEN_FILE="" DEVELOPMENT=0
 BINARY="" FORCE=0 STATE_DIR="/var/lib/opengent-node" SUBNET_POOL="" EGRESS_IMAGE=""
 BIN_PATH="/usr/local/bin/opengent-node" UNIT="/etc/systemd/system/opengent-node.service"
-MIN_DOCKER_MAJOR=24 MIN_FREE_GB=20
+MIN_DOCKER_MAJOR=28 MIN_DOCKER_API_MINOR=48 MIN_FREE_GB=20
 
 log()  { printf '\033[1;34m[opengent]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[opengent] error:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -25,7 +25,9 @@ while [ $# -gt 0 ]; do
     --hub) HUB="$2"; shift 2 ;;
     --server-name) SERVER_NAME="$2"; shift 2 ;;
     --ca-fingerprint) CA_FP="$2"; shift 2 ;;
-    --token) TOKEN="$2"; shift 2 ;;
+    --token) TOKEN="$2"; shift 2 ;; # 向后兼容；新安装命令使用 --token-file，避免令牌出现在进程参数中。
+    --token-file) TOKEN_FILE="$2"; shift 2 ;;
+    --development) DEVELOPMENT=1; shift ;;
     --binary) BINARY="$2"; shift 2 ;;          # 使用本地已有的 opengent-node（离线安装）
     --subnet-pool) SUBNET_POOL="$2"; shift 2 ;; # 租户网络地址池，避免与宿主机所在网段冲突（例如 10.213.0.0/16）
     --state-dir) STATE_DIR="$2"; shift 2 ;;
@@ -41,7 +43,7 @@ done
 [ "$(uname -s)" = "Linux" ] || fail "only Linux hosts are supported"
 [ "$MODE" = "docker" ] || fail "unsupported mode '$MODE' (this release supports --mode docker)"
 command -v systemctl >/dev/null || fail "systemd is required"
-# 宿主机侧补充防线（nftables 表 inet opengent）需要 nft；缺少时尝试用系统包管理器安装。
+# 路由实例的主隔离边界（nftables 表 inet opengent）需要 nft；缺少时尝试用系统包管理器安装。
 if ! command -v nft >/dev/null; then
   if command -v apt-get >/dev/null; then apt-get install -y -q nftables >/dev/null
   elif command -v dnf >/dev/null; then dnf install -y -q nftables >/dev/null
@@ -61,6 +63,14 @@ esac
 docker_version="$(docker version --format '{{.Server.Version}}' 2>/dev/null)" || fail "cannot reach the Docker daemon; is it running?"
 docker_major="${docker_version%%.*}"
 [ "${docker_major:-0}" -ge "$MIN_DOCKER_MAJOR" ] 2>/dev/null || fail "Docker ${docker_version} is too old; >= ${MIN_DOCKER_MAJOR} is required"
+
+# 默认路由模式需要 GwPriority；确认服务端 API 能力，Node Agent 还会检查实际协商版本。
+docker_api_version="$(docker version --format '{{.Server.APIVersion}}' 2>/dev/null)" || fail "cannot read the Docker Engine API version"
+IFS=. read -r docker_api_major docker_api_minor <<< "$docker_api_version"
+[[ "$docker_api_major" =~ ^[0-9]+$ && "$docker_api_minor" =~ ^[0-9]+$ ]] || fail "invalid Docker Engine API version '${docker_api_version}'"
+if [ "$docker_api_major" -lt 1 ] || { [ "$docker_api_major" -eq 1 ] && [ "$docker_api_minor" -lt "$MIN_DOCKER_API_MINOR" ]; }; then
+  fail "Docker Engine API ${docker_api_version} is too old; >= 1.${MIN_DOCKER_API_MINOR} is required for routed instance networks"
+fi
 
 cgroup="$(docker info --format '{{.CgroupVersion}}' 2>/dev/null || true)"
 [ "$cgroup" = "2" ] || fail "cgroup v2 is required (Docker reports cgroup version '${cgroup:-unknown}')"
@@ -84,10 +94,26 @@ if [ -n "$BINARY" ]; then
   install -m 0755 "$BINARY" "$BIN_PATH"
 else
   [ -n "$URL" ] || fail "--url is required to download opengent-node"
+  command -v sha256sum >/dev/null || fail "sha256sum is required to verify the downloaded binary"
+  case "$URL" in
+    https://*) ;;
+    http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*)
+      [ "$DEVELOPMENT" -eq 1 ] || fail "HTTP localhost requires the explicit --development flag"
+      ;;
+    *) fail "--url must use HTTPS (HTTP is allowed only for explicit localhost development)" ;;
+  esac
   tmp="$(mktemp)"
-  trap 'rm -f "$tmp"' EXIT
+  checksum="${tmp}.sha256"
+  trap 'rm -f "$tmp" "$checksum"' EXIT
   log "downloading opengent-node (${arch})"
-  curl -fsSL --proto '=https,http' "${URL%/}/install/opengent-node-linux-${arch}" -o "$tmp" || fail "download failed"
+  binary_url="${URL%/}/install/opengent-node-linux-${arch}"
+  curl -fsSL --proto '=https,http' --proto-redir '=https' "$binary_url" -o "$tmp" || fail "download failed"
+  curl -fsSL --proto '=https,http' --proto-redir '=https' "${binary_url}.sha256" -o "$checksum" || fail "download checksum failed"
+  expected="$(awk 'NR == 1 { print $1 }' "$checksum")"
+  case "$expected" in *[!0-9a-f]*|'') fail "download checksum is invalid" ;; esac
+  [ "${#expected}" -eq 64 ] || fail "download checksum is invalid"
+  actual="$(sha256sum "$tmp" | awk '{ print $1 }')"
+  [ "$actual" = "$expected" ] || fail "download checksum mismatch"
   install -m 0755 "$tmp" "$BIN_PATH"
 fi
 log "installed $("$BIN_PATH" version)"
@@ -96,12 +122,22 @@ log "installed $("$BIN_PATH" version)"
 if [ -f "${STATE_DIR}/node.json" ] && [ "$FORCE" -ne 1 ]; then
   log "node is already registered (${STATE_DIR}/node.json); use --force to register again"
 else
-  for v in ENROLL HUB SERVER_NAME CA_FP TOKEN; do
+  for v in ENROLL HUB SERVER_NAME CA_FP; do
     [ -n "${!v}" ] || fail "--$(echo "$v" | tr '[:upper:]_' '[:lower:]-' | sed 's/ca-fp/ca-fingerprint/') is required"
   done
+  if [ -n "$TOKEN_FILE" ]; then
+    [ -z "$TOKEN" ] || fail "use only one of --token or --token-file"
+    [ -f "$TOKEN_FILE" ] && [ ! -L "$TOKEN_FILE" ] || fail "--token-file must be a regular file, not a symlink"
+    token_mode="$(stat -c '%a' "$TOKEN_FILE")"
+    [ "$token_mode" = "600" ] || [ "$token_mode" = "400" ] || fail "--token-file must have mode 0600 or 0400"
+    token_args=(--token-file "$TOKEN_FILE")
+  else
+    [ -n "$TOKEN" ] || fail "--token-file is required"
+    token_args=(--token "$TOKEN")
+  fi
   [ "$FORCE" -eq 1 ] && rm -rf "${STATE_DIR}"
   "$BIN_PATH" register --enroll "$ENROLL" --hub "$HUB" --server-name "$SERVER_NAME" \
-    --ca-fingerprint "$CA_FP" --token "$TOKEN" --state-dir "$STATE_DIR"
+    --ca-fingerprint "$CA_FP" "${token_args[@]}" --state-dir "$STATE_DIR"
 fi
 chmod 0700 "$STATE_DIR"
 
@@ -118,7 +154,7 @@ Requires=docker.service
 ExecStart=${BIN_PATH} run --state-dir ${STATE_DIR}${SUBNET_POOL:+ --subnet-pool ${SUBNET_POOL}}${EGRESS_IMAGE:+ --egress-image ${EGRESS_IMAGE}}
 Restart=always
 RestartSec=5
-# 停止 Node Agent 不影响实例：实例容器由 Docker 管理（RestartPolicy unless-stopped）。
+# 只终止 Node Agent 进程；实例容器由 Docker 独立管理，路由实例由控制面对账恢复。
 KillMode=process
 LimitNOFILE=65536
 

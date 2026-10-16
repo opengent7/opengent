@@ -144,7 +144,8 @@ func TestExpandCapabilities(t *testing.T) {
 			Skills:   []capsync.Skill{{Name: "review", Tag: "t"}},
 			MCP: []MCPPayload{
 				{
-					Name: "jira", Kind: "remote", URL: "https://mcp.example.com", Transport: "streamable_http",
+					ID: "mcp_1", TenantID: "tnt_1", ProjectID: "prj_1", Name: "jira", Version: 3,
+					Kind: "remote", URL: "https://mcp.example.com", Transport: "streamable_http",
 					Headers: []MCPValue{{Name: "Authorization", Value: "Bearer s3cr3t", Secret: true}, {Name: "X-Team", Value: "core"}},
 				},
 				{Name: "acme", Kind: "stdio", Command: "npx", Env: []MCPValue{{Name: "ACME_KEY", Value: "different", Secret: true}, {Name: "MODE", Value: "ro"}}},
@@ -164,6 +165,9 @@ func TestExpandCapabilities(t *testing.T) {
 		t.Fatalf("the plan must not contain secret values: %s", plan)
 	}
 	jira := ex.Plan.MCP[0]
+	if jira.ID != "mcp_1" || jira.TenantID != "tnt_1" || jira.ProjectID != "prj_1" || jira.Version != 3 {
+		t.Fatalf("jira source metadata: %+v", jira)
+	}
 	if jira.Headers["Authorization"].Var != "OG_MCP_JIRA_AUTHORIZATION" || jira.Headers["X-Team"].Literal != "core" {
 		t.Fatalf("jira: %+v", jira)
 	}

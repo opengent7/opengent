@@ -20,7 +20,7 @@ import (
 
 // Activity 是实例内的活跃度（需求文档 §5.3.1 条件 2、3、4），由控制面在判定空闲前查询。
 type Activity struct {
-	// Known 为 false 表示无法读取 T3 的编排状态；控制面按"活跃"处理，避免误休眠。
+	// Known 为 false 表示无法读取 T3 编排状态或 /proc 活跃进程；控制面按"活跃"处理，避免误休眠。
 	Known bool `json:"known"`
 	// ActiveRuns 是进行中的 Agent 回合数（含准备、等待中的回合）。
 	ActiveRuns int `json:"active_runs"`
@@ -69,7 +69,11 @@ func (r *activityReader) read(ctx context.Context) Activity {
 	if err == nil {
 		out.Known, out.ActiveRuns, out.PendingApprovalSince = true, runs, pending
 	}
-	out.TerminalProcesses = r.terminalProcesses()
+	terminalProcesses, procErr := r.terminalProcesses()
+	out.TerminalProcesses = terminalProcesses
+	if procErr != nil {
+		out.Known = false
+	}
 	return out
 }
 
@@ -135,28 +139,47 @@ func (r *activityReader) readerToken(ctx context.Context, renew bool) (string, e
 }
 
 // terminalProcesses 统计 agent 用户在伪终端上的前台进程（不含交互式 shell）：终端中正在运行的命令
-// （编译、测试、服务进程）使实例保持活跃（需求文档 §5.3.1 条件 4）。读取 /proc 失败时返回 0。
-func (r *activityReader) terminalProcesses() int {
+// （编译、测试、服务进程）使实例保持活跃（需求文档 §5.3.1 条件 4）。
+func (r *activityReader) terminalProcesses() (int, error) {
 	entries, err := os.ReadDir(r.procRoot)
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("read proc: %w", err)
 	}
-	n := 0
+	n, numeric, uidReadable, statAttempts, statReadable := 0, 0, 0, 0, 0
 	for _, e := range entries {
 		if _, err := strconv.Atoi(e.Name()); err != nil || !e.IsDir() {
 			continue
 		}
+		numeric++
 		dir := filepath.Join(r.procRoot, e.Name())
-		if r.agentUID > 0 && procUID(dir) != r.agentUID {
+		if r.agentUID > 0 {
+			uid := procUID(dir)
+			if uid < 0 {
+				continue
+			}
+			uidReadable++
+			if uid != r.agentUID {
+				continue
+			}
+		}
+		statAttempts++
+		comm, ttyNr, pgrp, tpgid, ok := procStat(dir)
+		if !ok {
 			continue
 		}
-		comm, ttyNr, pgrp, tpgid, ok := procStat(dir)
-		if !ok || ttyNr == 0 || tpgid <= 0 || pgrp != tpgid || interactiveShells[comm] {
+		statReadable++
+		if ttyNr == 0 || tpgid <= 0 || pgrp != tpgid || interactiveShells[comm] {
 			continue
 		}
 		n++
 	}
-	return n
+	if numeric > 0 && r.agentUID > 0 && uidReadable == 0 {
+		return 0, errors.New("read proc: no process status was readable")
+	}
+	if statAttempts > 0 && statReadable == 0 {
+		return 0, errors.New("read proc: no matching process stat was readable")
+	}
+	return n, nil
 }
 
 // procStat 解析 /proc/<pid>/stat：comm、tty_nr、pgrp 与 tpgid（前台进程组）。

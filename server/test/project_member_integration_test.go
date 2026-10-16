@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
@@ -42,8 +44,16 @@ func TestProjectLifecycle(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/plan", map[string]any{"plan_id": planID, "quota_overrides": map[string]any{}}, bearer(w.super)),
 		http.StatusOK, "")
-	expect(t, create(w.adminA, map[string]any{"name": "Fifth", "slug": "fifth"}), http.StatusCreated, "")
-	over := create(w.adminA, map[string]any{"name": "Sixth", "slug": "sixth"})
+	created := make(chan response, 2)
+	go func() { created <- create(w.adminA, map[string]any{"name": "Fifth", "slug": "fifth"}) }()
+	go func() { created <- create(w.adminA, map[string]any{"name": "Sixth", "slug": "sixth"}) }()
+	a, b := <-created, <-created
+	over := a
+	if a.status == http.StatusCreated {
+		over = b
+	} else if b.status != http.StatusCreated {
+		t.Fatalf("one concurrent project create must succeed: %v / %v", a.body, b.body)
+	}
 	expect(t, over, http.StatusUnprocessableEntity, "QUOTA_EXCEEDED")
 	if d := over.body["error"].(map[string]any)["details"].(map[string]any); d["limit"] != float64(5) {
 		t.Fatalf("quota details: %v", d)
@@ -83,6 +93,14 @@ func TestProjectMembers(t *testing.T) {
 	h := tenantHeader(w.slugA)
 
 	// memberA 是 p2 的项目管理员。
+	projects := c.do(http.MethodGet, "/projects", nil, bearer(w.memberA), h)
+	expect(t, projects, http.StatusOK, "")
+	for _, item := range projects.body["items"].([]any) {
+		p := item.(map[string]any)
+		if p["id"] == w.p2 && (p["member_count"] != float64(1) || p["instance_count"] != float64(0)) {
+			t.Fatalf("p2 counts: %v", p)
+		}
+	}
 	list := c.do(http.MethodGet, path(w.p2), nil, bearer(w.memberA), h)
 	expect(t, list, http.StatusOK, "")
 	if items := list.body["items"].([]any); len(items) != 1 || items[0].(map[string]any)["role"] != "project_admin" {
@@ -125,7 +143,11 @@ func TestProjectMembers(t *testing.T) {
 }
 
 func TestTenantMembersAndInvitations(t *testing.T) {
-	c := newClient(t, nil)
+	mp := startMailpit(t)
+	c := newClient(t, func(cfg *config.Server) {
+		cfg.Mail = config.Mail{SMTPAddr: mp.smtpAddr, From: "OpenGent <noreply@opengent.test>", Timeout: 10 * time.Second}
+		cfg.HTTP.PublicURL = "https://opengent.test"
+	})
 	w := setupWorld(t, c)
 	members := "/tenants/" + w.slugA + "/members"
 	invite := func(token string, body map[string]any) response {
@@ -160,14 +182,14 @@ func TestTenantMembersAndInvitations(t *testing.T) {
 	expect(t, invite(w.adminA, map[string]any{"email": newEmail, "role": "member", "project_ids": []string{w.pB}}), http.StatusNotFound, "NOT_FOUND")
 	expect(t, invite(w.adminA, map[string]any{"email": "nope", "role": "member"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 未注册邮箱：创建邀请，令牌只返回一次。
+	// 未注册邮箱：创建邀请，令牌只通过收件箱送达，API 不返回令牌。
 	r = invite(w.adminA, map[string]any{"email": newEmail, "role": "member", "project_ids": []string{w.p1}})
 	expect(t, r, http.StatusCreated, "")
-	token := r.str("invitation_token")
 	inv := r.body["invitation"].(map[string]any)
-	if r.str("status") != "invited" || token == "" || inv["email"] != newEmail {
+	if r.str("status") != "invited" || r.body["email_sent"] != true || r.body["invitation_token"] != nil || inv["email"] != newEmail {
 		t.Fatalf("invitation: %v", r.body)
 	}
+	token := mp.invitationToken(t, newEmail)
 	pending := c.do(http.MethodGet, "/tenants/"+w.slugA+"/invitations", nil, bearer(w.adminA))
 	if items := pending.body["items"].([]any); len(items) != 1 {
 		t.Fatalf("pending invitations: %v", items)
@@ -202,21 +224,35 @@ func TestTenantMembersAndInvitations(t *testing.T) {
 
 	// 重新邀请会吊销旧邀请；吊销后不可再用。
 	dave := "dave-" + w.slugA + "@example.com"
-	first := invite(w.adminA, map[string]any{"email": dave, "role": "auditor"}).str("invitation_token")
+	firstResponse := invite(w.adminA, map[string]any{"email": dave, "role": "auditor"})
+	expect(t, firstResponse, http.StatusCreated, "")
+	if firstResponse.body["invitation_token"] != nil {
+		t.Fatalf("first invitation exposed its token: %v", firstResponse.body)
+	}
+	first := mp.invitationToken(t, dave)
 	second := invite(w.adminA, map[string]any{"email": dave, "role": "member"})
+	expect(t, second, http.StatusCreated, "")
+	if second.body["invitation_token"] != nil {
+		t.Fatalf("resent invitation exposed its token: %v", second.body)
+	}
+	secondToken := mp.invitationToken(t, dave, first)
 	expect(t, c.do(http.MethodPost, "/invitations:preview", map[string]any{"token": first}), http.StatusGone, "INVITATION_INVALID")
-	expect(t, c.do(http.MethodPost, "/invitations:preview", map[string]any{"token": second.str("invitation_token")}), http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/invitations:preview", map[string]any{"token": secondToken}), http.StatusOK, "")
 	invID := second.body["invitation"].(map[string]any)["id"].(string)
 	expect(t, c.do(http.MethodDelete, "/tenants/"+w.slugA+"/invitations/"+invID, nil, bearer(w.adminA)), http.StatusNoContent, "")
-	expect(t, c.do(http.MethodPost, "/invitations:preview", map[string]any{"token": second.str("invitation_token")}), http.StatusGone, "INVITATION_INVALID")
+	expect(t, c.do(http.MethodPost, "/invitations:preview", map[string]any{"token": secondToken}), http.StatusGone, "INVITATION_INVALID")
 	expect(t, c.do(http.MethodDelete, "/tenants/"+w.slugA+"/invitations/"+invID, nil, bearer(w.adminA)), http.StatusNotFound, "NOT_FOUND")
 
 	// 过期。
 	eve := "eve-" + w.slugA + "@example.com"
 	er := invite(w.adminA, map[string]any{"email": eve, "role": "member"})
+	if er.body["invitation_token"] != nil {
+		t.Fatalf("expiring invitation exposed its token: %v", er.body)
+	}
+	eveToken := mp.invitationToken(t, eve)
 	execPlatform(t, `UPDATE tenant_invitations SET expires_at = now() - interval '1 minute' WHERE id = $1`,
 		er.body["invitation"].(map[string]any)["id"])
-	exp := c.do(http.MethodPost, "/invitations:accept", map[string]any{"token": er.str("invitation_token"), "name": "Eve", "password": "eve-password-1234"})
+	exp := c.do(http.MethodPost, "/invitations:accept", map[string]any{"token": eveToken, "name": "Eve", "password": "eve-password-1234"})
 	expect(t, exp, http.StatusGone, "INVITATION_INVALID")
 	if exp.body["error"].(map[string]any)["details"].(map[string]any)["reason"] != "expired" {
 		t.Fatalf("reason: %v", exp.body)

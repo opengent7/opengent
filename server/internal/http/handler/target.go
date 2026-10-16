@@ -208,6 +208,7 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 		Os: n.Os, Arch: n.Arch, Kernel: n.Kernel, FormFactor: n.FormFactor, Kvm: n.Kvm, SandboxRuntimes: n.SandboxRuntimes,
 		CgroupVersion: n.CgroupVersion, Capacity: capacity, Used: used, RunningInstances: int(n.RunningInstances),
 		Cordoned: n.Cordoned, Draining: n.Draining, CreatedAt: n.CreatedAt.Time,
+		FirewallHealthy: n.FirewallHealthy, FirewallStatus: gen.NodeFirewallStatus(n.FirewallStatus),
 	}
 	if n.LastHeartbeatAt.Valid {
 		out.LastHeartbeatAt = &n.LastHeartbeatAt.Time

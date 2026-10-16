@@ -31,6 +31,20 @@ export function brandingValid(b: Branding): boolean {
 }
 
 export type BrandAssetUpload = { content_type: (typeof TYPES)[number]; data: string };
+type BrandingFieldsProps = {
+  value: Branding;
+  onChange: (branding: Branding) => void;
+  fallbackName: string;
+  upload: (body: BrandAssetUpload) => Promise<{ id: string }>;
+};
+type PreviewProps = { color: string };
+type LogoFieldProps = {
+  label: string;
+  value?: string;
+  onChange: (id: string | undefined) => void;
+  dark: boolean;
+  upload: (body: BrandAssetUpload) => Promise<{ id: string }>;
+};
 
 /** 品牌字段（租户品牌与平台品牌共用）：upload 把图片保存为品牌素材并返回素材 ID。 */
 export function BrandingFields({
@@ -38,12 +52,7 @@ export function BrandingFields({
   onChange: setB,
   fallbackName,
   upload,
-}: {
-  value: Branding;
-  onChange: (b: Branding) => void;
-  fallbackName: string;
-  upload: (body: BrandAssetUpload) => Promise<{ id: string }>;
-}) {
+}: BrandingFieldsProps) {
   const { t } = useTranslation(["settings", "common"]);
   const color = b.primary_color ?? "";
   const colorValid = color === "" || parseHex(color) !== null;
@@ -123,7 +132,7 @@ export function BrandingFields({
 }
 
 /** 在浅色与深色两种背景上预览主色按钮（回退时显示默认色）。 */
-function Preview({ color }: { color: string }) {
+function Preview({ color }: PreviewProps) {
   const { t } = useTranslation("settings");
   return (
     <div className="grid grid-cols-2 gap-2" aria-label={t("branding.preview")}>
@@ -151,19 +160,7 @@ function Preview({ color }: { color: string }) {
   );
 }
 
-function LogoField({
-  label,
-  value,
-  onChange,
-  dark,
-  upload: save,
-}: {
-  label: string;
-  value?: string;
-  onChange: (id: string | undefined) => void;
-  dark: boolean;
-  upload: (body: BrandAssetUpload) => Promise<{ id: string }>;
-}) {
+function LogoField({ label, value, onChange, dark, upload: save }: LogoFieldProps) {
   const { t } = useTranslation("settings");
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);

@@ -29,13 +29,17 @@ type Rule struct {
 	ExpiresAt time.Time    `json:"expires_at,omitzero"`
 }
 
-// Validate 校验规则。云元数据地址不能被任何允许规则覆盖。
+// Validate 校验规则。云元数据地址不能被任何允许规则覆盖；元数据域名不能被精确规则或落在其名下的通配规则放行，
+// 更宽的通配（如 `*.com`）可以放行，元数据域名由 DomainAllowed 在匹配时排除。
 func (r Rule) Validate() error {
 	hasDomain, hasCIDR := r.Domain != "", r.CIDR.IsValid()
 	if hasDomain == hasCIDR {
 		return errors.New("a rule must have exactly one of domain or cidr")
 	}
 	if hasDomain {
+		if r.Action == ActionAllow && coversMetadataHost(r.Domain) {
+			return fmt.Errorf("domain %s covers a cloud metadata hostname and cannot be allowed", r.Domain)
+		}
 		if err := validDomainPattern(r.Domain); err != nil {
 			return err
 		}
@@ -93,7 +97,7 @@ func (p Policy) Validate() error {
 // port 为 0 时只看域名（DNS 应答时尚不知道端口）。
 func (p Policy) DomainAllowed(host string, port uint16, now time.Time) bool {
 	host = NormalizeHost(host)
-	if host == "" {
+	if host == "" || IsMetadataHost(host) {
 		return false
 	}
 	allowed := false
@@ -167,10 +171,58 @@ func validDomainPattern(p string) error {
 
 // 云元数据地址：任何规则都不能放行（需求文档 §8.6.7）。
 var metadataPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("169.254.0.23/32"),    // 腾讯云
 	netip.MustParsePrefix("169.254.169.254/32"), // AWS / GCP / Azure / OpenStack
 	netip.MustParsePrefix("169.254.170.2/32"),   // AWS ECS 任务元数据
+	netip.MustParsePrefix("192.0.0.192/32"),     // Oracle Compute Cloud Classic
 	netip.MustParsePrefix("100.100.100.200/32"), // 阿里云
 	netip.MustParsePrefix("fd00:ec2::254/128"),  // AWS IPv6
+	netip.MustParsePrefix("fd20:ce::254/128"),   // GCP IPv6
+}
+
+var metadataHosts = []string{
+	"instance-data.ec2.internal",
+	"metadata",
+	"metadata.google.internal",
+	"metadata.goog",
+	"metadata.tencentyun.com",
+}
+
+func coversMetadataHost(pattern string) bool {
+	pattern = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(pattern)), ".")
+	suffix, wildcard := strings.CutPrefix(pattern, "*.")
+	for _, host := range metadataHosts {
+		if !wildcard && isMetadataHostNormalized(pattern, host) {
+			return true
+		}
+		// Only wildcards that live entirely inside a metadata namespace are
+		// rejected. Broader wildcards such as *.com or *.google.internal are
+		// accepted because DomainAllowed excludes metadata hostnames at match
+		// time, so they can never reach a metadata name.
+		if wildcard && isMetadataHostNormalized(suffix, host) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsMetadataHost reports whether host is a cloud metadata hostname or one of
+// its subdomains. It accepts the same case and trailing-dot forms as DNS.
+func IsMetadataHost(host string) bool {
+	host = NormalizeHost(host)
+	if host == "" {
+		return false
+	}
+	for _, metadataHost := range metadataHosts {
+		if isMetadataHostNormalized(host, metadataHost) {
+			return true
+		}
+	}
+	return false
+}
+
+func isMetadataHostNormalized(host, metadataHost string) bool {
+	return host == metadataHost || strings.HasSuffix(host, "."+metadataHost)
 }
 
 // 私有与特殊地址段：默认拒绝，只能被 CIDR 允许规则显式放行。
@@ -214,6 +266,10 @@ func IsPrivate(a netip.Addr) bool {
 }
 
 func overlapsMetadata(p netip.Prefix) bool {
+	p = p.Masked()
+	if p.Addr().Is4In6() && p.Bits() >= 96 {
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()
+	}
 	for _, m := range metadataPrefixes {
 		if p.Overlaps(m) {
 			return true

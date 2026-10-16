@@ -98,6 +98,19 @@ func (a capAccess) canManage(scope, projectID string) error {
 // capModes 是条目在租户层与某个项目层的下发方式。
 type capModes map[string]domain.CapabilityModes
 
+// capProjectModes 是调用者各项目中的条目下发方式。租户层只保存一份，避免项目数与租户条目数相乘的复制。
+type capProjectModes struct {
+	tenant   capModes
+	projects map[string]capModes
+}
+
+func (m capProjectModes) get(projectID, key string) domain.CapabilityModes {
+	out := m.tenant[key]
+	project := m.projects[projectID][key]
+	out.Project = project.Project
+	return out
+}
+
 func capKey(typ, id string) string { return typ + ":" + id }
 
 // loadModes 读取租户层与 projectID 项目层的下发方式。
@@ -118,6 +131,72 @@ func loadModes(ctx context.Context, q *sqlc.Queries, tenantID, projectID string)
 		out[capKey(r.CapabilityType, r.CapabilityID)] = m
 	}
 	return out, nil
+}
+
+// loadMemberProjectModes 读取普通调用者有权访问项目中的下发方式。租户管理员不需要这些数据，因为其管理
+// 视图始终能看到全部条目。
+func loadMemberProjectModes(ctx context.Context, q *sqlc.Queries, a capAccess, projectID string) (capProjectModes, error) {
+	out := capProjectModes{tenant: capModes{}, projects: map[string]capModes{}}
+	if a.tenantAdmin {
+		return out, nil
+	}
+	projectIDs := make([]string, 0, len(a.roles))
+	if projectID != "" {
+		projectIDs = append(projectIDs, projectID)
+	} else {
+		for id := range a.roles {
+			projectIDs = append(projectIDs, id)
+		}
+		slices.Sort(projectIDs)
+	}
+	if len(projectIDs) == 0 {
+		return out, nil
+	}
+	rows, err := q.ListCapabilityAssignmentsForProjects(ctx, sqlc.ListCapabilityAssignmentsForProjectsParams{
+		TenantID: a.tenantID, ProjectIds: projectIDs,
+	})
+	if err != nil {
+		return capProjectModes{}, err
+	}
+	for _, id := range projectIDs {
+		out.projects[id] = capModes{}
+	}
+	for _, r := range rows {
+		key := capKey(r.CapabilityType, r.CapabilityID)
+		if r.ProjectID == "" {
+			m := out.tenant[key]
+			m.Tenant = r.Mode
+			out.tenant[key] = m
+			continue
+		}
+		m := out.projects[r.ProjectID][key]
+		m.Project = r.Mode
+		out.projects[r.ProjectID][key] = m
+	}
+	return out, nil
+}
+
+// capabilityVisible 将条目本身的可见规则与项目下发方式合并。没有项目筛选时，只要条目在调用者任一项目中
+// 可用即可见；项目管理员仍可在其管理范围看到已停用条目。租户管理员始终使用完整管理视图。
+func (a capAccess) capabilityVisible(e domain.CapabilityEntry, id, projectID string, byProject capProjectModes) bool {
+	if !a.visible(e.Scope, e.ProjectID, e.Status) {
+		return false
+	}
+	if a.tenantAdmin || e.Scope == "project" {
+		return true
+	}
+	visibleIn := func(pid string) bool {
+		return domain.MemberVisibleInProject(e, pid, byProject.get(pid, capKey(e.Type, id)), a.roles[pid] == authz.ProjectAdmin)
+	}
+	if projectID != "" {
+		return visibleIn(projectID)
+	}
+	for pid := range byProject.projects {
+		if visibleIn(pid) {
+			return true
+		}
+	}
+	return false
 }
 
 // ownMode 返回条目在列表中显示的下发方式：指定项目时为该项目生效的方式；否则为条目所在层级的方式。
@@ -470,8 +549,8 @@ func (s *CapabilityService) SetAssignment(ctx context.Context, in AssignmentInpu
 		}
 		out = assignmentView(it, in.ProjectID, modes[capKey(in.Type, in.ID)])
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "setCapabilityAssignment", ResourceType: in.Type, ResourceID: in.ID,
-			Params: map[string]any{"project_id": in.ProjectID, "mode": in.Mode},
+			Action: "setCapabilityAssignment", ResourceType: "capability_assignment", ResourceID: in.ID,
+			Params: map[string]any{"capability_type": in.Type, "capability_id": in.ID, "project_id": in.ProjectID, "mode": in.Mode},
 		})
 	})
 	if err != nil {

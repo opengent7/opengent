@@ -16,7 +16,7 @@ import (
 )
 
 // WakeForAccess 在所有者访问休眠的实例时唤醒它（需求文档 §5.3.3、§7.4；M1b L4）。调用方已完成访问授权。
-// 在行锁内判断状态，因此并发的访问只发起一次唤醒；已在唤醒或启动中时什么也不做。唤醒被拒绝（配额不足、项目已归档）
+// 在行锁内判断状态，因此并发的访问只发起一次唤醒；已在唤醒或启动中时什么也不做。唤醒被拒绝（配额不足、项目已归档、节点正在排空）
 // 时返回 INSTANCE_WAKE_FAILED。成功或已在唤醒中时返回 INSTANCE_WAKING，调用方原样返回给客户端。
 func (s *InstanceService) WakeForAccess(ctx context.Context, tenantID, instanceID, userID string) error {
 	var state string

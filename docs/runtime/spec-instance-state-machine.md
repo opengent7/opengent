@@ -1,8 +1,8 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-13（基线提交：6775a1e）
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
+> 最后核对：2026-10-16（基线提交 e61cd0a；含工作区修复）
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -12,6 +12,7 @@
 
 - **过渡状态**：`pending`、`provisioning`、`starting`、`waking`、`restarting`、`hibernating`、`stopping`、`snapshotting`、`rebuilding`、`reclaiming`、`deleting`。期间的变更类操作返回 `OPERATION_IN_PROGRESS`。
 - **已实现的流转**：创建（`pending → provisioning → starting → running`）、启动（`stopped → starting → running`）、停止（`running → stopping → stopped`；休眠的实例直接 `hibernated → stopped`，同步完成）、休眠（`running → hibernating → hibernated`）、唤醒（`hibernated → waking → running`）、重启（`running → restarting → running`）、删除（→ `delete_pending`，宽限期后 `deleting → purged`）、撤销删除（`delete_pending → stopped`）、重试（`failed → pending`）。升级、快照、重建、回收与 `unavailable` 在后续阶段沿用同一控制器。
+- **期望状态**：`desired_state` 取 `running`、`hibernated` 或 `stopped`。启动与唤醒写入 `running`，停止及策略停止写入 `stopped`；节点排空仅将原本期望 `running` 的实例改为 `hibernated`，使正在执行其他操作的实例在当前操作完成后继续休眠；已有 `stopped` 意图保持不变，防止覆盖停用租户等停止要求。排空期间，该节点上已放置实例的启动、唤醒（含访问唤醒与保持唤醒）和重试返回 `409 INVALID_STATE`（`details.node_status=draining`），解除封锁后恢复；仅封锁不影响已放置实例。
 - 状态图以 PRD §5.2 为准，另加失败边：`provisioning → failed`（拉镜像、建卷失败）、`stopping → failed`（节点失联导致停止失败）（D-021）；`hibernating → failed`、`waking → failed`、`restarting → failed`（D-025）。全部边见 `domain.instanceTransitions`，测试逐条核对。
 
 ## 状态 × 操作矩阵
@@ -30,9 +31,10 @@
 
 ## 异步操作
 
-- `POST /instances`、`:start`、`:stop`、`:hibernate`、`:wake`、`:restart`、`:keep-awake`、`:retry`、`DELETE /instances/{id}` 返回 `202` 与 `{instance, operation}`；`:undelete`、对休眠实例的 `:stop`、对运行中实例的 `:keep-awake` 同步完成，操作状态直接为 `succeeded`。进度用 `GET /operations/{id}` 查询或订阅事件流（`pending → running → succeeded | failed`）。
+- `POST /instances`、`:start`、`:stop`、`:hibernate`、`:wake`、`:restart`、`:keep-awake`、`:retry`、`DELETE /instances/{id}` 返回 `202` 与 `{instance, operation}`；`:undelete`、对休眠实例的 `:stop`、对运行中实例或 `hours=0` 的 `:keep-awake` 同步完成，操作状态直接为 `succeeded`。进度用 `GET /operations/{id}` 查询或订阅事件流（`pending → running → succeeded | failed`）。
 - 同一实例同时只有一个进行中的操作（`operations` 的部分唯一索引）；冲突返回 `OPERATION_IN_PROGRESS`。
-- 写操作支持 `Idempotency-Key`：同一用户 24 小时内用相同的键重复请求，返回第一次创建的操作（重放也写审计）。
+- 除返回一次性凭据的创建租户、节点注册令牌、实例 `:connect` 与 Gateway 票据接口外，认证写操作支持 24 小时 `Idempotency-Key`，键绑定调用者、租户、方法、路径与请求体。完全相同的请求返回已保存的响应；实例生命周期操作返回第一次创建的 Operation，并对重放写审计。不同请求复用同一键返回 `409`；通用写请求重放时若调用者角色快照已变化，也返回 `409`（`authorization_changed`），不重放旧权限下的响应。通用写请求在处理崩溃或响应保存失败后保留 pending 预约，后续重试返回 `409`，调用方应查询资源的实际结果；预约在 24 小时后过期。实例生命周期的 Operation 与请求指纹在同一业务事务中保存。
+- 一次性凭据接口不缓存响应；即使带相同 `Idempotency-Key` 也重新执行，仍按业务规则检查冲突，不能靠重试找回初始密码或已签发令牌。
 - API 在同一事务中校验矩阵与配额、改变状态、写入 `operations` 并放入 River 队列；控制器按阶段推进：
 
 | 操作 | 阶段 |
@@ -43,7 +45,7 @@
 | 重启 | 下发 StopInstance → 下发 EnsureInstance → 下发配置 → 等待就绪（全程 `restarting`） |
 | 清除 | 下发 DeleteInstance（删除容器与两个持久卷） |
 
-- 每次向节点发送的指令带 `operation_id = <操作 ID>.<发送次数>`，NodeService 只接受当前这一次的结果；同一阶段最多发送 3 次（指数退避），超过后实例转 `failed` 并记录原因（见 `spec-api-errors.md`）。清除不会失败，节点恢复后继续。
+- 每次向节点发送的指令带 `operation_id = <操作 ID>.<发送次数>`，NodeService 只接受当前这一次的结果；同一阶段最多发送 3 次（指数退避），超过后实例转 `failed` 并记录原因（见 `spec-api-errors.md`）。防火墙安全拒绝 `HOST_FIREWALL_UNHEALTHY` 不消耗这 3 次普通重试，启动阶段保留操作等待恢复；期间收到停止或休眠意图时先执行停止，不在恢复后重新启动。清除不会失败，节点恢复后继续。
 - 时限：等待节点创建并启动容器 `lifecycle.ensure_timeout`（默认 15 分钟，含拉取镜像），等待就绪 `lifecycle.ready_timeout`（默认 5 分钟）。
 
 ## 事件流（D-026）
@@ -76,17 +78,17 @@
 ## 访问唤醒
 
 - 所有者经 Gateway 访问（HTTP 或 WebSocket 升级）或调用 `:connect` 时，休眠的实例被唤醒（审计 `wakeInstance`，`reason=access`），响应 `503 INSTANCE_WAKING`；未通过平台层鉴权的请求不会触发唤醒。唤醒在行锁内发起，并发访问只产生一个唤醒操作。
-- 唤醒与 `:wake` 一样检查项目状态与运行配额，被拒绝时返回 `409 INSTANCE_WAKE_FAILED`（实例保持休眠）；唤醒操作失败后实例为 `failed`，之后的访问与 `:connect` 返回 `INSTANCE_WAKE_FAILED` 与失败原因，可用 `:retry` 恢复。
+- 唤醒与 `:wake` 一样检查项目状态、实例所在节点是否正在排空与运行配额，被拒绝时返回 `409 INSTANCE_WAKE_FAILED`（实例保持休眠）；唤醒操作失败后实例为 `failed`，之后的访问与 `:connect` 返回 `INSTANCE_WAKE_FAILED` 与失败原因，可用 `:retry` 恢复。
 - Gateway 不运行控制器，只在事务中放入唤醒操作，由控制面执行；客户端可订阅事件流获取进度。
 
 ## 保持唤醒与钉住
 
-- `:keep-awake`（`hours` 0 至生效策略的上限，最多 49，0 取消）：记录 `keep_awake_until`，截止前不因空闲而休眠。对休眠的实例同时唤醒，返回唤醒操作，受运行配额限制。所有者与管理员可以操作。
+- `:keep-awake`（`hours` 0 至生效策略的上限，最多 49，0 取消）：记录 `keep_awake_until`，截止前不因空闲而休眠。仅 `hours>0` 时对休眠实例同时唤醒，返回唤醒操作并检查运行配额；`hours=0` 只清除时间，不触发唤醒。所有者与管理员可以操作。
 - `:pin` / `:unpin`：同步修改 `pinned`（豁免长期未用回收，P1），任何状态（已清除除外）都可以操作；项目管理员、租户管理员可以操作，生效策略 `member_pin_allowed` 为真时所有者也可以。
 
 ## 调度
 
-候选机器 = 项目可用的机器（租户共享 + 指定给该项目，与机器列表接口同一查询）；候选节点必须 Ready（2 分钟内有心跳）、未封锁、未排空，支持实例规格与机器最低沙箱等级中较强者对应的运行时，且剩余 CPU 与内存满足规格（已分配 = 该节点上占用计算资源的实例之和）。在满足条件的节点中选剩余内存最多的；已放置实例重试时固定回到原节点，原节点不可用则失败，不自动迁移本地持久卷。完全未放置且因无容量失败的实例仍可在节点就绪后重试调度。节点上仍有未清除实例时不能移除节点。同一租户的调度串行进行。
+候选机器 = 项目可用的机器（租户共享 + 指定给该项目，与成员列表、详情、创建时指定机器共用同一查询），并按实例规格的 `allowed_target_types` 筛选；显式指定机器和重试调度同样遵守类型限制。候选节点必须 Ready（2 分钟内有心跳）、防火墙健康、未封锁、未排空，支持实例规格与机器最低沙箱等级中较强者对应的运行时，且剩余 CPU 与内存满足规格（已分配 = 该节点上占用计算资源的实例之和）。在满足条件的节点中选剩余内存最多的；已放置实例重试时固定回到原节点，原节点不可用则失败，不自动迁移本地持久卷。完全未放置且因无容量失败的实例仍可在节点就绪后重试调度。节点上仍有未清除实例时不能移除节点。同一租户的调度串行进行。
 
 ## 删除与清除
 

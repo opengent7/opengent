@@ -170,11 +170,18 @@ func TestRLSTenantIsolation(t *testing.T) {
 func TestRLSUserScopeSeesOwnMemberships(t *testing.T) {
 	s, _ := startPostgres(t)
 	ctx := context.Background()
-	_, _, user := seed(t, s)
+	tenantA, tenantB, user := seed(t, s)
 	var n int
 	if err := s.WithScope(ctx, Scope{UserID: user}, func(q *sqlc.Queries) error {
 		ms, err := q.ListMembershipsForUser(ctx, user)
 		n = len(ms)
+		if err != nil {
+			return err
+		}
+		if _, err := q.GetTenant(ctx, tenantA); err != nil {
+			return err
+		}
+		_, err = q.GetTenant(ctx, tenantB)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -191,6 +198,106 @@ func TestRLSUserScopeSeesOwnMemberships(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("another user's scope must not see memberships, got %d", n)
+	}
+}
+
+func TestRLSUserScopeCannotWriteTenantsOrMemberships(t *testing.T) {
+	s, _ := startPostgres(t)
+	ctx := context.Background()
+	tenantA, tenantB, user := seed(t, s)
+
+	// /me needs a user-only scope to read all of the caller's memberships, but that
+	// broad read scope must not allow the caller to promote themselves or rename a tenant.
+	err := s.WithScope(ctx, Scope{UserID: user}, func(q *sqlc.Queries) error {
+		if err := q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{
+			TenantID: tenantA, UserID: user, Role: "tenant_admin", Status: "active",
+		}); err != nil && !errors.Is(err, pgx.ErrNoRows) && !strings.Contains(err.Error(), "row-level security") {
+			return err
+		}
+		_, err := q.UpdateTenant(ctx, sqlc.UpdateTenantParams{ID: tenantB, Name: pgtype.Text{String: "renamed-by-member", Valid: true}})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) && !strings.Contains(err.Error(), "row-level security") {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("attempt user-scoped updates: %v", err)
+	}
+
+	insertedTenant := ids.New(ids.Tenant)
+	err = s.WithScope(ctx, Scope{UserID: user}, func(q *sqlc.Queries) error {
+		_, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
+			ID: insertedTenant, Name: "user-created", Slug: "user-created", PlanID: "pln_default",
+			DefaultLocale: "zh-CN", DefaultTimezone: "Asia/Shanghai",
+		})
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "row-level security") {
+		t.Fatalf("user-only scope must not insert a tenant, got %v", err)
+	}
+
+	if err := s.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		membership, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantA, UserID: user})
+		if err != nil {
+			return err
+		}
+		if membership.Role != "member" {
+			t.Fatalf("user-only scope changed membership role to %q", membership.Role)
+		}
+		tenant, err := q.GetTenant(ctx, tenantB)
+		if err != nil {
+			return err
+		}
+		if tenant.Name != "tenant-b" {
+			t.Fatalf("user-only scope changed tenant name to %q", tenant.Name)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify rejected user writes: %v", err)
+	}
+
+	// Legitimate tenant-scoped writes remain available.
+	if err := s.WithScope(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries) error {
+		if _, err := q.UpdateTenant(ctx, sqlc.UpdateTenantParams{
+			ID: tenantA, Name: pgtype.Text{String: "tenant-a-updated", Valid: true},
+		}); err != nil {
+			return err
+		}
+		return q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{
+			TenantID: tenantA, UserID: user, Role: "tenant_admin", Status: "active",
+		})
+	}); err != nil {
+		t.Fatalf("tenant-scoped writes: %v", err)
+	}
+	if err := s.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		tenant, err := q.GetTenant(ctx, tenantA)
+		if err != nil {
+			return err
+		}
+		if tenant.Name != "tenant-a-updated" {
+			t.Fatalf("tenant-scoped update did not change tenant name, got %q", tenant.Name)
+		}
+		membership, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantA, UserID: user})
+		if err != nil {
+			return err
+		}
+		if membership.Role != "tenant_admin" {
+			t.Fatalf("tenant-scoped update did not change membership role, got %q", membership.Role)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify tenant-scoped writes: %v", err)
+	}
+
+	// Platform scope can still create tenants.
+	if err := s.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		_, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
+			ID: insertedTenant, Name: "platform-created", Slug: "platform-created", PlanID: "pln_default",
+			DefaultLocale: "zh-CN", DefaultTimezone: "Asia/Shanghai",
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("platform-scoped tenant insert: %v", err)
 	}
 }
 

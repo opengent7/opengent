@@ -13,45 +13,27 @@ SELECT * FROM execution_targets WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 -- name: ListTargets :many
 SELECT * FROM execution_targets WHERE tenant_id = $1 ORDER BY created_at, id;
 
--- name: ListTargetsForProjects :many
--- 项目可用的机器 = 本租户 visibility=tenant 的机器 + 通过 target_project_assignments 指定给这些项目的机器
--- （需求文档 §6.8.7）。机器列表与调度器（M1a 任务 B5）都使用本查询。
+-- name: ListVisibleTargets :many
+-- 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
+-- 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目。
 SELECT t.* FROM execution_targets t
 WHERE t.tenant_id = sqlc.arg('tenant_id')
-  AND (t.visibility = 'tenant'
-       OR EXISTS (SELECT 1 FROM target_project_assignments a
-                  WHERE a.target_id = t.id AND a.tenant_id = t.tenant_id AND a.project_id = ANY(sqlc.arg('project_ids')::text[])))
-ORDER BY t.created_at, t.id;
-
--- name: ListTargetsForMember :many
--- 普通成员可见的机器：租户共享机器，或分配给成员所属项目的机器。
-SELECT t.* FROM execution_targets t
-WHERE t.tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.narg('target_id')::text IS NULL OR t.id = sqlc.narg('target_id'))
   AND (t.visibility = 'tenant'
        OR EXISTS (
            SELECT 1
            FROM target_project_assignments a
-           JOIN project_members pm ON pm.tenant_id = a.tenant_id AND pm.project_id = a.project_id
            WHERE a.tenant_id = t.tenant_id
              AND a.target_id = t.id
-             AND pm.user_id = sqlc.arg('user_id')
+             AND (a.project_id = ANY(sqlc.arg('project_ids')::text[])
+                  OR (sqlc.narg('user_id')::text IS NOT NULL AND EXISTS (
+                      SELECT 1 FROM project_members pm
+                      WHERE pm.tenant_id = a.tenant_id
+                        AND pm.project_id = a.project_id
+                        AND pm.user_id = sqlc.narg('user_id')
+                  )))
        ))
 ORDER BY t.created_at, t.id;
-
--- name: GetTargetForMember :one
--- 普通成员读取单个机器时在数据库内完成可见性判断，避免先全量列举目标。
-SELECT t.* FROM execution_targets t
-WHERE t.tenant_id = sqlc.arg('tenant_id')
-  AND t.id = sqlc.arg('id')
-  AND (t.visibility = 'tenant'
-       OR EXISTS (
-           SELECT 1
-           FROM target_project_assignments a
-           JOIN project_members pm ON pm.tenant_id = a.tenant_id AND pm.project_id = a.project_id
-           WHERE a.tenant_id = t.tenant_id
-             AND a.target_id = t.id
-             AND pm.user_id = sqlc.arg('user_id')
-       ));
 
 -- name: UpdateTarget :one
 UPDATE execution_targets
@@ -89,6 +71,11 @@ SELECT * FROM target_nodes WHERE tenant_id = sqlc.arg('tenant_id') AND target_id
 -- name: GetTargetNode :one
 SELECT * FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3 FOR UPDATE;
 
+-- name: IsNodeDraining :one
+-- 启动、唤醒、重试已放置实例前读取。FOR SHARE 与排空事务的 UPDATE 串行化，
+-- 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。
+SELECT draining FROM target_nodes WHERE tenant_id = $1 AND id = $2 FOR SHARE;
+
 -- name: SetNodeScheduling :one
 UPDATE target_nodes SET cordoned = $4, draining = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2 AND id = $3
@@ -125,7 +112,8 @@ SELECT * FROM target_nodes WHERE id = $1;
 UPDATE target_nodes
 SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_factor = $7, kvm = $8,
     sandbox_runtimes = $9, cgroup_version = $10, capacity = $11, connected_at = $12, last_heartbeat_at = $12,
-    egress_policy_hash = '', updated_at = now()
+    egress_policy_hash = '', firewall_healthy = false, firewall_status = 'unknown', firewall_sequence = 0,
+    updated_at = now()
 WHERE id = $1;
 
 -- name: UpdateNodeHeartbeat :execrows

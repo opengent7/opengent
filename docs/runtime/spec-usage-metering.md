@@ -1,10 +1,10 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-10-12（M1b G7）
+> 最后核对：2026-10-15（基线提交 e61cd0a；M1a/M1b 缺口修复）
 > 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/nodeagent/usage.go
 
-需求见 PRD §6.9。本期只采集与按小时汇总，不提供报表接口（P1），也不计费。表结构以迁移为准，这里说明口径。
+需求见 PRD §6.9。本期采集与按小时汇总，并提供 `GET /usage/daily` 供管理概览使用；完整报表与导出仍为 P1，不计费。表结构以迁移为准，这里说明口径。
 
 ## 原始事件 `usage_events`（保留 30 天）
 
@@ -33,3 +33,7 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 对账：运行时长直接来自状态变化的时间戳，与实例的实际运行时长一致（集成测试要求误差小于 1 分钟，实测为同一组时间戳）。
 
 两张表都开启 RLS：租户作用域只能读本租户的记录。汇总与清理在平台作用域中执行。
+
+## 每日概览
+
+`GET /usage/daily?days=7&tz=Asia/Shanghai` 按请求时区返回连续自然日；仅租户管理员或超级管理员可查询，可用 `project_id` 缩小范围。`wake_duration_ms` 为该日成功 `wake` 操作从创建到完成的总毫秒数（包含排队），`wake_duration_count` 为样本数。平均值用总耗时除以总样本数，分母为零时显示暂无数据；失败或未完成操作不计入。跨日区间按完成日归属，与运行时长的小时汇总分开计算。

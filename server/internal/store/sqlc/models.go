@@ -75,35 +75,38 @@ type AgentDefinition struct {
 }
 
 type AgentInstance struct {
-	ID                   string
-	TenantID             string
-	ProjectID            string
-	OwnerID              string
-	Name                 string
-	State                string
-	DesiredState         string
-	TargetID             pgtype.Text
-	NodeID               pgtype.Text
-	InstanceClass        string
-	CpuMillis            int64
-	MemoryBytes          int64
-	DiskBytes            int64
-	RuntimeVersionID     string
-	Image                string
-	SandboxRuntime       string
-	ActualState          string
-	ActualDetail         string
-	StatusReason         string
-	StatusMessage        string
-	DeleteAfter          pgtype.Timestamptz
-	Pinned               bool
-	LastActiveAt         pgtype.Timestamptz
-	StateChangedAt       pgtype.Timestamptz
-	CreatedAt            pgtype.Timestamptz
-	UpdatedAt            pgtype.Timestamptz
-	SandboxLevel         string
-	KeepAwakeUntil       pgtype.Timestamptz
-	SessionRevokeVersion int64
+	ID                    string
+	TenantID              string
+	ProjectID             string
+	OwnerID               string
+	Name                  string
+	State                 string
+	DesiredState          string
+	TargetID              pgtype.Text
+	NodeID                pgtype.Text
+	InstanceClass         string
+	CpuMillis             int64
+	MemoryBytes           int64
+	DiskBytes             int64
+	RuntimeVersionID      string
+	Image                 string
+	SandboxRuntime        string
+	ActualState           string
+	ActualDetail          string
+	StatusReason          string
+	StatusMessage         string
+	DeleteAfter           pgtype.Timestamptz
+	Pinned                bool
+	LastActiveAt          pgtype.Timestamptz
+	StateChangedAt        pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	SandboxLevel          string
+	KeepAwakeUntil        pgtype.Timestamptz
+	SessionRevokeVersion  int64
+	ActualStateChangedAt  pgtype.Timestamptz
+	NodeRecoveryAttempts  int32
+	NodeRecoveryNotBefore pgtype.Timestamptz
 }
 
 type AgentPlugin struct {
@@ -317,6 +320,19 @@ type GatewayTicket struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type HttpIdempotencyRecord struct {
+	TenantID                 string
+	UserID                   string
+	IdempotencyKey           string
+	RequestFingerprint       string
+	AuthorizationFingerprint string
+	Status                   string
+	ResponseCiphertext       []byte
+	ExpiresAt                pgtype.Timestamptz
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+}
+
 type InstanceCapability struct {
 	TenantID       string
 	InstanceID     string
@@ -363,15 +379,19 @@ type InstanceSecretBinding struct {
 }
 
 type LifecyclePolicy struct {
-	ID        string
-	TenantID  string
-	Level     string
-	ScopeID   string
-	Settings  []byte
-	Bounded   bool
-	UpdatedBy string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID              string
+	TenantID        string
+	Level           string
+	ScopeID         string
+	Settings        []byte
+	Bounded         bool
+	UpdatedBy       string
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	ProjectID       pgtype.Text
+	TargetID        pgtype.Text
+	InstanceClassID pgtype.Text
+	InstanceID      pgtype.Text
 }
 
 type McpServer struct {
@@ -441,6 +461,30 @@ type Notification struct {
 	Data      []byte
 	ReadAt    pgtype.Timestamptz
 	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type OidcEmailVerification struct {
+	TokenHash string
+	TenantID  string
+	Issuer    string
+	Subject   string
+	Email     string
+	Name      string
+	Groups    []byte
+	ExpiresAt pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+	ReturnTo  string
+}
+
+type OidcIdentity struct {
+	TenantID  string
+	Issuer    string
+	Subject   string
+	UserID    string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
 }
 
 type OidcLoginState struct {
@@ -454,27 +498,28 @@ type OidcLoginState struct {
 }
 
 type Operation struct {
-	ID               string
-	TenantID         string
-	ProjectID        string
-	InstanceID       string
-	Type             string
-	Status           string
-	Phase            string
-	PhaseStartedAt   pgtype.Timestamptz
-	ActorType        string
-	RequestedBy      pgtype.Text
-	IdempotencyKey   pgtype.Text
-	Attempts         int32
-	NodeResult       string
-	NodeError        string
-	ErrorCode        string
-	ErrorMessage     string
-	CreatedAt        pgtype.Timestamptz
-	StartedAt        pgtype.Timestamptz
-	FinishedAt       pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	StopGraceSeconds pgtype.Int4
+	ID                     string
+	TenantID               string
+	ProjectID              string
+	InstanceID             string
+	Type                   string
+	Status                 string
+	Phase                  string
+	PhaseStartedAt         pgtype.Timestamptz
+	ActorType              string
+	RequestedBy            pgtype.Text
+	IdempotencyKey         pgtype.Text
+	Attempts               int32
+	NodeResult             string
+	NodeError              string
+	ErrorCode              string
+	ErrorMessage           string
+	CreatedAt              pgtype.Timestamptz
+	StartedAt              pgtype.Timestamptz
+	FinishedAt             pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	StopGraceSeconds       pgtype.Int4
+	IdempotencyFingerprint string
 }
 
 type Plan struct {
@@ -648,28 +693,32 @@ type SkillVersion struct {
 }
 
 type TargetNode struct {
-	ID               string
-	TenantID         string
-	TargetID         string
-	Hostname         string
-	AgentVersion     string
-	Os               string
-	Arch             string
-	Kernel           string
-	FormFactor       string
-	Kvm              bool
-	SandboxRuntimes  []string
-	CgroupVersion    string
-	Capacity         []byte
-	Used             []byte
-	RunningInstances int32
-	Cordoned         bool
-	Draining         bool
-	LastHeartbeatAt  pgtype.Timestamptz
-	ConnectedAt      pgtype.Timestamptz
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	EgressPolicyHash string
+	ID                 string
+	TenantID           string
+	TargetID           string
+	Hostname           string
+	AgentVersion       string
+	Os                 string
+	Arch               string
+	Kernel             string
+	FormFactor         string
+	Kvm                bool
+	SandboxRuntimes    []string
+	CgroupVersion      string
+	Capacity           []byte
+	Used               []byte
+	RunningInstances   int32
+	Cordoned           bool
+	Draining           bool
+	LastHeartbeatAt    pgtype.Timestamptz
+	ConnectedAt        pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	EgressPolicyHash   string
+	FirewallHealthy    bool
+	FirewallIncidentID string
+	FirewallSequence   int64
+	FirewallStatus     string
 }
 
 type TargetProjectAssignment struct {
@@ -768,6 +817,7 @@ type UsageRollupState struct {
 	ID         int32
 	LastPeriod pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
 }
 
 type User struct {

@@ -6,7 +6,7 @@ import { toast } from "~/components/ui/toast";
 type Options<TVars, TResult> = {
   mutationFn: (vars: TVars) => Promise<TResult>;
   /** 成功提示；不传时不提示。 */
-  success?: string | ((result: TResult, vars: TVars) => string);
+  success?: string | ((result: TResult, vars: TVars) => string | undefined);
   /** 成功后精确失效的 query key（AGENTS.md §4.6）。 */
   invalidate?: QueryKey[];
   onSuccess?: (result: TResult, vars: TVars) => unknown;
@@ -21,10 +21,12 @@ export function useApiMutation<TVars = void, TResult = unknown>(opts: Options<TV
       await Promise.all(
         (opts.invalidate ?? []).map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       );
-      if (opts.success) {
+      const success =
+        typeof opts.success === "function" ? opts.success(result, vars) : opts.success;
+      if (success) {
         toast.add({
           type: "success",
-          title: typeof opts.success === "function" ? opts.success(result, vars) : opts.success,
+          title: success,
         });
       }
       await opts.onSuccess?.(result, vars);

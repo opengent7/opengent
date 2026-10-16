@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capapply"
@@ -88,22 +89,23 @@ func main() {
 		}
 		return
 	}
-	logger := logx.New(os.Stdout, "json", envOr("OPENGENT_LOG_LEVEL", "info")).With("component", "og-init")
+	cfg := config.LoadOGInitEnv()
+	logger := logx.New(os.Stdout, "json", cfg.LogLevel).With("component", "og-init")
 	logger.Info("starting", "version", version.Version)
-	if err := run(logger); err != nil {
+	if err := run(logger, cfg); err != nil {
 		logger.Error("og-init exited", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(logger *slog.Logger) error {
+func run(logger *slog.Logger, cfg config.OGInitEntrypoint) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	agent := &oginit.AgentExec{
 		UID: agentUID, GID: agentGID, Home: agentHome, T3Home: t3Home,
-		T3Bin: envOr("OPENGENT_T3_BIN", "/usr/local/bin/t3"), Self: self,
+		T3Bin: cfg.T3Bin, Self: self,
 	}
 	t3 := oginit.NewProc("t3", oginit.Stdout, logger)
 	t3.Signal = oginit.SignalAs(self)
@@ -132,7 +134,7 @@ func run(logger *slog.Logger) error {
 	ra := oginit.NewProc("runtime-agent", oginit.Stdout, logger)
 	ra.Signal = oginit.SignalAs(self)
 	ra.Run(oginit.ProcSpec{
-		Path: envOr("OPENGENT_RUNTIME_AGENT_BIN", "/opt/opengent/runtime/runtime-agent"),
+		Path: cfg.RuntimeAgentBin,
 		Env:  runtimeAgentEnv(), UID: runtimeUID, GID: runtimeGID, Dir: "/",
 	}, 0)
 
@@ -147,7 +149,8 @@ func run(logger *slog.Logger) error {
 	return nil
 }
 
-// runtimeAgentEnv 只把平台引导变量（OPENGENT_*）与基础变量传给 Runtime Agent。
+// runtimeAgentEnv 只把平台引导变量（OPENGENT_*）与基础变量传给 Runtime Agent。这里读取完整环境是为了给
+// 子进程透传白名单变量，不负责解释业务配置；配置解析集中在 internal/config。
 func runtimeAgentEnv() []string {
 	env := []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/nonexistent", "LANG=C.UTF-8"}
 	for _, kv := range os.Environ() {
@@ -156,13 +159,6 @@ func runtimeAgentEnv() []string {
 		}
 	}
 	return env
-}
-
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }
 
 // scrubSubscriptions 定期删除实例内出现的个人订阅凭据（R8）：平台模式的模型凭据由平台下发。只记录文件名。

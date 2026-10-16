@@ -81,6 +81,65 @@ func (m *mailpit) waitForMail(t *testing.T, to string) mailpitMessage {
 	return mailpitMessage{}
 }
 
+// token waits for a token delivered to the mailbox. previous tokens are ignored so a resend
+// must prove that the newly issued token, rather than a stale message, was delivered.
+func (m *mailpit) token(t *testing.T, to, path string, previous ...string) string {
+	t.Helper()
+	skip := make(map[string]bool, len(previous))
+	for _, token := range previous {
+		skip[token] = true
+	}
+	pattern := regexp.MustCompile(regexp.QuoteMeta(path) + `#token=([^\s<]+)`)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var list struct {
+			Messages []struct {
+				ID string
+				To []struct{ Address string }
+			}
+		}
+		if getJSON(t, m.apiURL+"/api/v1/messages", &list) {
+			for _, msg := range list.Messages {
+				addressed := false
+				for _, recipient := range msg.To {
+					addressed = addressed || strings.EqualFold(recipient.Address, to)
+				}
+				if !addressed {
+					continue
+				}
+				var full mailpitMessage
+				if !getJSON(t, m.apiURL+"/api/v1/message/"+msg.ID, &full) {
+					continue
+				}
+				match := pattern.FindStringSubmatch(full.Text)
+				if match == nil {
+					continue
+				}
+				token, err := url.QueryUnescape(match[1])
+				if err != nil {
+					t.Fatalf("decode token from mail: %v", err)
+				}
+				if !skip[token] {
+					return token
+				}
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("no new %s token delivered to %s", path, to)
+	return ""
+}
+
+func (m *mailpit) invitationToken(t *testing.T, to string, previous ...string) string {
+	t.Helper()
+	return m.token(t, to, "/admin/invite", previous...)
+}
+
+func (m *mailpit) ssoToken(t *testing.T, to string, previous ...string) string {
+	t.Helper()
+	return m.token(t, to, "/admin/sso/verify", previous...)
+}
+
 func getJSON(t *testing.T, u string, v any) bool {
 	t.Helper()
 	resp, err := http.Get(u) //nolint:gosec,noctx // 测试中访问本地容器
@@ -106,21 +165,14 @@ func TestInvitationEmailEndToEnd(t *testing.T) {
 	r := c.do(http.MethodPost, "/tenants/"+w.slugA+"/members",
 		map[string]any{"email": email, "role": "member", "project_ids": []string{w.p1}}, bearer(w.adminA))
 	expect(t, r, http.StatusCreated, "")
-	if r.body["email_sent"] != true {
-		t.Fatalf("email must be sent: %v", r.body)
+	if r.body["email_sent"] != true || r.body["invitation_token"] != nil {
+		t.Fatalf("email must be sent without exposing its token: %v", r.body)
 	}
 	mail := mp.waitForMail(t, email)
 	if mail.Subject != "Acme Labs invited you to OpenGent" {
 		t.Fatalf("subject: %q", mail.Subject)
 	}
-	m := regexp.MustCompile(`https://opengent\.test/invite#token=(\S+)`).FindStringSubmatch(mail.Text)
-	if m == nil {
-		t.Fatalf("accept link missing:\n%s", mail.Text)
-	}
-	token, err := url.QueryUnescape(m[1])
-	if err != nil || token != r.str("invitation_token") {
-		t.Fatalf("token in mail %q does not match the API response", token)
-	}
+	token := mp.invitationToken(t, email)
 	if !strings.Contains(mail.Text, "as member") {
 		t.Fatalf("role must be rendered in English:\n%s", mail.Text)
 	}
@@ -178,7 +230,7 @@ func TestInviteWithoutMailConfigured(t *testing.T) {
 	w := setupWorld(t, c)
 	r := c.do(http.MethodPost, "/tenants/"+w.slugA+"/members", map[string]any{"email": "nomail-" + w.slugA + "@example.com", "role": "member"}, bearer(w.adminA))
 	expect(t, r, http.StatusCreated, "")
-	if r.body["email_sent"] != false || r.str("invitation_token") == "" {
-		t.Fatalf("without SMTP the invitation is still created and the token returned: %v", r.body)
+	if r.body["email_sent"] != false || r.body["invitation_token"] != nil {
+		t.Fatalf("without SMTP the invitation is created but its token stays private: %v", r.body)
 	}
 }

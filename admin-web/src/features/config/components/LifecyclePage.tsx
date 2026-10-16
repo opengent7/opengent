@@ -52,14 +52,15 @@ import { targetsQuery } from "~/features/machines/api";
 import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDateTime } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Policy = components["schemas"]["LifecyclePolicy"];
 type Level = "project" | "target" | "instance_class";
 const LEVELS: Level[] = ["project", "target", "instance_class"];
+type TenantScopedProps = { tenant: string };
 
 /** 生命周期策略（需求文档 §10.2.7、§5.3.6）：租户层、项目 / 机器 / 规格层覆盖、生效策略预览。 */
-export function LifecyclePage({ tenant }: { tenant: string }) {
+export function LifecyclePage({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "nav"]);
   return (
     <div className="flex flex-col gap-6">
@@ -82,7 +83,8 @@ function useScopeNames(tenant: string) {
   };
 }
 
-function TenantPolicyCard({ tenant }: { tenant: string }) {
+function TenantPolicyCard({ tenant }: TenantScopedProps) {
+  const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["config", "common"]);
   const access = useCurrentAccess()!;
   const query = useQuery(lifecyclePoliciesQuery(tenant));
@@ -148,7 +150,7 @@ function TenantPolicyCard({ tenant }: { tenant: string }) {
   );
 }
 
-function OverridesCard({ tenant }: { tenant: string }) {
+function OverridesCard({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const query = useQuery(lifecyclePoliciesQuery(tenant));
   const names = useScopeNames(tenant);
@@ -257,18 +259,14 @@ function OverridesCard({ tenant }: { tenant: string }) {
 }
 
 type Names = ReturnType<typeof useScopeNames>;
-
-function OverrideDialog({
-  tenant,
-  initial,
-  names,
-  onClose,
-}: {
+type OverrideDialogProps = {
   tenant: string;
   initial: Policy | null;
   names: Names;
   onClose: () => void;
-}) {
+};
+
+function OverrideDialog({ tenant, initial, names, onClose }: OverrideDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const [level, setLevel] = useState<Level>((initial?.level as Level) ?? "project");
   const [scope, setScope] = useState<string | undefined>(initial?.scope_id);
@@ -350,7 +348,7 @@ function OverrideDialog({
   );
 }
 
-function EffectiveCard({ tenant }: { tenant: string }) {
+function EffectiveCard({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const names = useScopeNames(tenant);
   const [project, setProject] = useState<string | undefined>();

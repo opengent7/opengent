@@ -71,10 +71,14 @@ func TestAddressAllowed(t *testing.T) {
 		{"10.30.1.5", 443, true, false},      // 域名解析到私有地址（DNS 重绑定）
 		{"127.0.0.1", 443, true, false},      // 回环
 		{"169.254.169.254", 80, true, false}, // 元数据永不放行
+		{"169.254.0.23", 80, true, false},    // 腾讯云元数据永不放行
+		{"192.0.0.192", 80, true, false},     // Oracle Classic 元数据不是私网地址，但仍永久拒绝
 		{"100.100.100.200", 80, true, false},
+		{"fd20:ce::254", 80, true, false},
 		{"203.0.113.9", 5432, false, true},
 		{"198.51.100.7", 443, true, false}, // 拒绝规则优先于域名放行
 		{"::ffff:169.254.169.254", 80, true, false},
+		{"::ffff:192.0.0.192", 80, true, false},
 	} {
 		if got := p.AddressAllowed(netip.MustParseAddr(tc.addr), tc.port, tc.viaDomain, now); got != tc.want {
 			t.Errorf("AddressAllowed(%s, %d, %v) = %v, want %v", tc.addr, tc.port, tc.viaDomain, got, tc.want)
@@ -98,6 +102,22 @@ func TestRuleValidate(t *testing.T) {
 		{"cidr", Rule{CIDR: netip.MustParsePrefix("10.0.0.0/8"), Action: ActionAllow}, true},
 		{"deny metadata", Rule{CIDR: netip.MustParsePrefix("169.254.169.254/32"), Action: ActionDeny}, true},
 		{"allow metadata", Rule{CIDR: netip.MustParsePrefix("169.254.0.0/16"), Action: ActionAllow}, false},
+		{"allow Oracle metadata", Rule{CIDR: netip.MustParsePrefix("192.0.0.192/32"), Action: ActionAllow}, false},
+		{"allow mapped Oracle metadata", Rule{CIDR: netip.MustParsePrefix("::ffff:192.0.0.192/128"), Action: ActionAllow}, false},
+		{"allow GCP IPv6 metadata", Rule{CIDR: netip.MustParsePrefix("fd20:ce::254/128"), Action: ActionAllow}, false},
+		{"allow metadata host", Rule{Domain: "metadata.google.internal", Action: ActionAllow}, false},
+		{"allow metadata subdomain", Rule{Domain: "token.metadata.google.internal", Action: ActionAllow}, false},
+		{"allow wildcard under metadata host", Rule{Domain: "*.metadata.google.internal", Action: ActionAllow}, false},
+		{"allow wildcard deep under metadata host", Rule{Domain: "*.v1.metadata.tencentyun.com", Action: ActionAllow}, false},
+		{"allow wildcard under short metadata host", Rule{Domain: "*.metadata", Action: ActionAllow}, false},
+		{"allow broader metadata wildcard", Rule{Domain: "*.google.internal", Action: ActionAllow}, true},
+		{"allow TLD wildcard", Rule{Domain: "*.com", Action: ActionAllow}, true},
+		{"allow EC2 metadata host", Rule{Domain: "instance-data.ec2.internal", Action: ActionAllow}, false},
+		{"allow Tencent metadata host", Rule{Domain: "metadata.tencentyun.com", Action: ActionAllow}, false},
+		{"allow Tencent wildcard", Rule{Domain: "*.tencentyun.com", Action: ActionAllow}, true},
+		{"deny metadata host", Rule{Domain: "metadata.tencentyun.com", Action: ActionDeny}, true},
+		{"allow GCP short metadata host", Rule{Domain: "metadata", Action: ActionAllow}, false},
+		{"allow GCP metadata goog host", Rule{Domain: "metadata.goog", Action: ActionAllow}, false},
 		{"allow everything", Rule{CIDR: netip.MustParsePrefix("0.0.0.0/0"), Action: ActionAllow}, false},
 		{"both", Rule{Domain: "a.com", CIDR: netip.MustParsePrefix("10.0.0.0/8"), Action: ActionAllow}, false},
 		{"neither", Rule{Action: ActionAllow}, false},
@@ -107,6 +127,59 @@ func TestRuleValidate(t *testing.T) {
 	} {
 		if err := tc.r.Validate(); (err == nil) != tc.ok {
 			t.Errorf("%s: Validate() = %v", tc.name, err)
+		}
+	}
+}
+
+func TestMetadataHostsAreAlwaysDenied(t *testing.T) {
+	unsafe := Policy{Rules: []Rule{
+		{Domain: "metadata", Action: ActionAllow},
+		{Domain: "metadata.tencentyun.com", Action: ActionAllow},
+		{Domain: "*.metadata.tencentyun.com", Action: ActionAllow},
+	}}
+	for _, host := range []string{
+		"metadata", "METADATA.", "metadata.tencentyun.com", "Metadata.TencentYun.Com.",
+		"token.metadata.tencentyun.com", "metadata.google.internal", "metadata.goog",
+	} {
+		if unsafe.DomainAllowed(host, 80, now) {
+			t.Errorf("metadata host %q was allowed by an unvalidated policy", host)
+		}
+		if !IsMetadataHost(host) {
+			t.Errorf("IsMetadataHost(%q) = false", host)
+		}
+	}
+	if IsMetadataHost("api.tencentyun.com") || IsMetadataHost("example-metadata.com") {
+		t.Fatal("ordinary domains must not be classified as metadata")
+	}
+}
+
+func TestBroadWildcardsExcludeMetadataHosts(t *testing.T) {
+	p := Policy{Rules: []Rule{
+		{Domain: "*.com", Action: ActionAllow},
+		{Domain: "*.internal", Action: ActionAllow},
+		{Domain: "*.goog", Action: ActionAllow},
+	}}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("broad wildcards must validate: %v", err)
+	}
+	for _, tc := range []struct {
+		host string
+		want bool
+	}{
+		{"api.tencentyun.com", true},
+		{"registry.npmjs.com", true},
+		{"metadata.tencentyun.com", false},
+		{"Token.Metadata.TencentYun.Com.", false},
+		{"svc.google.internal", true},
+		{"metadata.google.internal", false},
+		{"instance-data.ec2.internal", false},
+		{"storage.goog", true},
+		{"metadata.goog", false},
+	} {
+		for _, port := range []uint16{0, 443} {
+			if got := p.DomainAllowed(tc.host, port, now); got != tc.want {
+				t.Errorf("DomainAllowed(%q, %d) = %v, want %v", tc.host, port, got, tc.want)
+			}
 		}
 	}
 }

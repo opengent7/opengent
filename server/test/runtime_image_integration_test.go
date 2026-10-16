@@ -159,8 +159,8 @@ func TestRealRuntimeImage(t *testing.T) {
 
 	// R12：平台模式下 T3 启动时不签发、不打印配对凭据。直接读取 T3 自身的输出（不经 og-init 的按行过滤）；
 	// 镜像中的 t3 来自 npm 上游包时（没有执行 make t3-runtime）不包含该改动，跳过。
-	if source, _ := execOutput("docker", "exec", name, "cat", "/opt/t3/SOURCE"); bytes.HasPrefix(source, []byte("archive")) {
-		out, _ := execOutput("docker", "exec", "-u", "10001", name, "sh", "-c",
+	if source, _ := dockerOutput("exec", name, "cat", "/opt/t3/SOURCE"); bytes.HasPrefix(source, []byte("archive")) {
+		out, _ := dockerOutput("exec", "-u", "10001", name, "sh", "-c",
 			`d=$(mktemp -d); T3CODE_OPENGENT_PLATFORM=1 T3CODE_HOME="$d" timeout 25 t3 serve --host 127.0.0.1 --port 3999 --no-browser 2>&1; true`)
 		lower := strings.ToLower(string(out))
 		if !strings.Contains(string(out), "OpenGent platform mode") || strings.Contains(lower, "pairing url") || strings.Contains(lower, "token:") {
@@ -183,9 +183,9 @@ func TestRealRuntimeImage(t *testing.T) {
 }
 
 func dockerLogs(name string) ([]byte, error) {
-	return execOutput("docker", "logs", name)
+	return exec.Command("docker", "logs", name).CombinedOutput() //nolint:gosec // name is derived from the generated instance ID
 }
 
-func execOutput(name string, args ...string) ([]byte, error) {
-	return exec.Command(name, args...).CombinedOutput()
+func dockerOutput(args ...string) ([]byte, error) {
+	return exec.Command("docker", args...).CombinedOutput() //nolint:gosec // arguments are fixed verbs plus the generated instance ID
 }

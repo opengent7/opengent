@@ -14,7 +14,8 @@ import {
 } from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
 import { capKeys } from "~/features/capabilities/api";
-import { formatBytes, formatDateTime } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatBytes } from "~/lib/format";
 
 type Source = components["schemas"]["PackageSource"];
 type Version = {
@@ -27,6 +28,15 @@ type Version = {
   created_at: string;
   approved?: boolean;
 };
+type VersionsSheetProps = {
+  tenant: string;
+  kind: "skill" | "plugin";
+  id: string;
+  name: string;
+  current: number;
+  onClose: () => void;
+  onReview?: (version: components["schemas"]["AgentPluginVersion"]) => void;
+};
 
 /** 版本历史与 SHA-256（需求文档 §10.2.17）。插件版本另外显示是否已审查发布，未发布的可以打开审查。 */
 export function VersionsSheet({
@@ -37,15 +47,8 @@ export function VersionsSheet({
   current,
   onClose,
   onReview,
-}: {
-  tenant: string;
-  kind: "skill" | "plugin";
-  id: string;
-  name: string;
-  current: number;
-  onClose: () => void;
-  onReview?: (v: components["schemas"]["AgentPluginVersion"]) => void;
-}) {
+}: VersionsSheetProps) {
+  const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation("capabilities");
   const query = useQuery({
     queryKey: capKeys.versions(tenant, kind, id),

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/version"
 )
@@ -27,18 +28,23 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
-	logger := logx.New(os.Stdout, "json", envOr("OPENGENT_EGRESS_LOG_LEVEL", "info"))
+	env, err := config.LoadEgressEnv()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "config:", err)
+		os.Exit(2)
+	}
+	logger := logx.New(os.Stdout, "json", env.LogLevel)
 	switch os.Args[1] {
 	case "run":
 		fs := flag.NewFlagSet("run", flag.ExitOnError)
-		policy := fs.String("policy-file", envOr("OPENGENT_EGRESS_POLICY_FILE", "/etc/opengent-egress/policy.json"), "policy file written by the node agent")
-		listen := fs.String("listen-ip", envOr("OPENGENT_EGRESS_LISTEN_IP", "0.0.0.0"), "address to listen on")
-		proxyIP := fs.String("proxy-ip", envOr("OPENGENT_EGRESS_PROXY_IP", ""), "IPv4 address returned in DNS answers, or auto (the local address on the client's network)")
-		ports := fs.String("ports", envOr("OPENGENT_EGRESS_PORTS", "80,443"), "comma-separated ports forwarded by SNI / Host")
-		connect := fs.Uint("connect-port", envUint("OPENGENT_EGRESS_CONNECT_PORT", 3128), "HTTP CONNECT port (0 disables)")
-		dnsPort := fs.Uint("dns-port", envUint("OPENGENT_EGRESS_DNS_PORT", 53), "DNS port")
-		upstream := fs.String("upstream-dns", envOr("OPENGENT_EGRESS_UPSTREAM_DNS", ""), "upstream DNS host:port (default: system resolver)")
-		reload := fs.Duration("reload-interval", 5*time.Second, "policy file check interval")
+		policy := fs.String("policy-file", env.PolicyFile, "policy file written by the node agent")
+		listen := fs.String("listen-ip", env.ListenIP, "address to listen on")
+		proxyIP := fs.String("proxy-ip", env.ProxyIP, "IPv4 address returned in DNS answers, or auto (the local address on the client's network)")
+		ports := fs.String("ports", env.Ports, "comma-separated ports forwarded by SNI / Host")
+		connect := fs.Uint("connect-port", env.ConnectPort, "HTTP CONNECT port (0 disables)")
+		dnsPort := fs.Uint("dns-port", env.DNSPort, "DNS port")
+		upstream := fs.String("upstream-dns", env.UpstreamDNS, "upstream DNS host:port (default: system resolver)")
+		reload := fs.Duration("reload-interval", env.ReloadInterval, "policy file check interval")
 		_ = fs.Parse(os.Args[2:])
 		cfg, err := buildConfig(*policy, *listen, *proxyIP, *ports, *connect, *dnsPort, *upstream, *reload)
 		if err != nil {
@@ -82,20 +88,6 @@ func buildConfig(policy, listen, proxyIP, ports string, connect, dnsPort uint, u
 	}
 	cfg.ConnectPort, cfg.DNSPort = uint16(connect), uint16(dnsPort)
 	return cfg, cfg.Validate()
-}
-
-func envOr(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
-	}
-	return def
-}
-
-func envUint(k string, def uint) uint {
-	if v, err := strconv.ParseUint(os.Getenv(k), 10, 16); err == nil {
-		return uint(v)
-	}
-	return def
 }
 
 func usage() {

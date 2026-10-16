@@ -36,6 +36,8 @@ export const TARGET_TABS = ["nodes", "access", "settings"] as const;
 export type TargetTab = (typeof TARGET_TABS)[number];
 
 type TargetDetailPageProps = { tenant: string; targetId: string; tab: TargetTab };
+type AccessCardProps = { tenant: string; target: Target };
+type SettingsCardProps = { tenant: string; target: Target; hasNodes: boolean };
 
 /** 机器详情（需求文档 §10.2.2）：节点、可见范围、设置与删除。 */
 export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProps) {
@@ -126,7 +128,7 @@ export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProp
   );
 }
 
-function AccessCard({ tenant, target }: { tenant: string; target: Target }) {
+function AccessCard({ tenant, target }: AccessCardProps) {
   const { t } = useTranslation(["machines", "common"]);
   const [value, setValue] = useState<Visibility>({
     mode: target.visibility,
@@ -159,15 +161,7 @@ function AccessCard({ tenant, target }: { tenant: string; target: Target }) {
   );
 }
 
-function SettingsCard({
-  tenant,
-  target,
-  hasNodes,
-}: {
-  tenant: string;
-  target: Target;
-  hasNodes: boolean;
-}) {
+function SettingsCard({ tenant, target, hasNodes }: SettingsCardProps) {
   const { t } = useTranslation(["machines", "common"]);
   const navigate = useNavigate();
   const [name, setName] = useState(target.name);

@@ -1,7 +1,7 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b E3）
+> 最后核对：2026-10-13（基线提交 b9b910c；M1b E3）
 > 关联代码：admin-web/src/features/platform/、admin-web/src/routes/_app/platform/
 
 平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。部署与首次登录见 `ops-deploy-compose.md`；租户内的日常管理见 `guide-admin-tenant.md`。

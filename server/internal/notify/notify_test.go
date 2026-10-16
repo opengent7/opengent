@@ -46,7 +46,7 @@ func TestInvitationMail(t *testing.T) {
 		if m.Subject != wantSubject || m.To != "carol@acme.com" {
 			t.Fatalf("%s: %+v", locale, m)
 		}
-		if !strings.Contains(m.Body, "https://opengent.example.com/invite#token=ogi_abc%2B%2F") {
+		if !strings.Contains(m.Body, "https://opengent.example.com/admin/invite#token=ogi_abc%2B%2F") {
 			t.Fatalf("%s: link missing or not escaped:\n%s", locale, m.Body)
 		}
 		if !strings.Contains(m.Body, "2026-10-18 16:00 CST") {
@@ -69,6 +69,29 @@ func TestMailDisabled(t *testing.T) {
 	}
 	if title != "你已加入 Acme" || !strings.Contains(body, "租户管理员") {
 		t.Fatalf("joined text: %q %q", title, body)
+	}
+}
+
+func TestJoinedMailLink(t *testing.T) {
+	mc := &capture{}
+	n := New(mc, i18n.MustNew(), "https://opengent.example.com", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := n.SendJoined(context.Background(), Joined{To: "alice@acme.com", Locale: "en-US", TenantName: "Acme", Role: "member"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(mc.msgs) != 1 || !strings.Contains(mc.msgs[0].Body, "https://opengent.example.com/admin/login") {
+		t.Fatalf("joined mail: %+v", mc.msgs)
+	}
+}
+
+func TestSSOVerificationMail(t *testing.T) {
+	mc := &capture{}
+	n := New(mc, i18n.MustNew(), "https://opengent.example.com", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := n.SendSSOVerification(context.Background(), "alice@acme.com", "en-US", "Acme", "ogv_abc+/"); err != nil {
+		t.Fatal(err)
+	}
+	if len(mc.msgs) != 1 || mc.msgs[0].To != "alice@acme.com" ||
+		!strings.Contains(mc.msgs[0].Body, "https://opengent.example.com/admin/sso/verify#token=ogv_abc%2B%2F") {
+		t.Fatalf("verification mail: %+v", mc.msgs)
 	}
 }
 

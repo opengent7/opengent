@@ -19,7 +19,8 @@ import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
 import { allTenantMembersQuery } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
-import { formatDateTime, formatRelative } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatRelative } from "~/lib/format";
 
 type InstanceDetailPageProps = { tenant: string; instanceId: string };
 
@@ -28,6 +29,7 @@ type InstanceDetailPageProps = { tenant: string; instanceId: string };
  * "进入实例"（§10.2.2.3）。事件时间线、快照与运行日志随对应后端提供。
  */
 export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPageProps) {
+  const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["instances", "nav"]);
   const query = useQuery(instanceQuery(tenant, instanceId));
   const projects = useQuery(tenantProjectsQuery(tenant));
@@ -196,7 +198,9 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+type RowProps = { label: string; children: ReactNode };
+
+function Row({ label, children }: RowProps) {
   return (
     <>
       <dt className="text-muted-foreground">{label}</dt>

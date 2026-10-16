@@ -244,6 +244,8 @@
     "targetHelp": "域名（支持 *. 通配）或 IP / CIDR。",
     "invalidTarget": "请输入域名、IP 或 CIDR",
     "invalidPorts": "用逗号分隔的端口（1–65535）",
+    "invalidDateTime": "请输入在所选时区中存在的时间",
+    "expiresTimeZoneHelp": "按 {timeZone} 时区解释；夏令时重复时间采用较早时刻。",
     "noRules": "还没有规则",
     "noRulesDescription": "内置预设已放行模型供应商、Git 托管与包管理器等常用地址。",
     "actions": {
@@ -310,7 +312,10 @@
     "narrowHelp": "可以收窄范围（例如把通配域名改为具体域名）。",
     "toTenant": "升级为租户级规则（对全部项目生效）",
     "rejectReason": "拒绝原因（会通知申请人）",
+    "searchInstance": "按实例 ID 搜索",
     "searchHost": "按目标搜索",
+    "since": "开始时间",
+    "until": "结束时间",
     "noBlocks": "最近 7 天没有拦截",
     "noBlocksDescription": "实例访问白名单之外的地址时会记录在这里。",
     "blockReasons": {

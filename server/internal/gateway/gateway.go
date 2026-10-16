@@ -27,7 +27,7 @@ type Options struct {
 	Logger *slog.Logger
 	// ControlPlane 是控制面的地址（例如 http://127.0.0.1:8081）。
 	ControlPlane *url.URL
-	// InstallDir 存放节点安装脚本与二进制（install-node.sh、uninstall-node.sh、opengent-node-linux-{amd64,arm64}）；
+	// InstallDir 存放节点安装脚本、二进制及其 .sha256（install-node.sh、uninstall-node.sh、opengent-node-linux-{amd64,arm64}）；
 	// 为空表示不提供下载。
 	InstallDir string
 	// DownloadsDir 存放 desktop/{stable,beta} 下的更新清单与安装包；为空表示禁用。
@@ -49,10 +49,12 @@ type Options struct {
 
 // installFiles 是 /install/ 下允许下载的文件：URL 名 → 目录中的文件名。
 var installFiles = map[string]string{
-	"node.sh":                   "install-node.sh",
-	"uninstall-node.sh":         "uninstall-node.sh",
-	"opengent-node-linux-amd64": "opengent-node-linux-amd64",
-	"opengent-node-linux-arm64": "opengent-node-linux-arm64",
+	"node.sh":                          "install-node.sh",
+	"uninstall-node.sh":                "uninstall-node.sh",
+	"opengent-node-linux-amd64":        "opengent-node-linux-amd64",
+	"opengent-node-linux-arm64":        "opengent-node-linux-arm64",
+	"opengent-node-linux-amd64.sha256": "opengent-node-linux-amd64.sha256",
+	"opengent-node-linux-arm64.sha256": "opengent-node-linux-arm64.sha256",
 }
 
 // NewHandler 返回 Gateway 的 HTTP 处理链。

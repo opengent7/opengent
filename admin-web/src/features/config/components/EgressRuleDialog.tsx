@@ -24,6 +24,7 @@ import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { classifyTarget, looksPrivate, parsePorts } from "~/features/config/egress";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 const TENANT = "__tenant__";
 
@@ -45,9 +46,12 @@ export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialo
   const [expires, setExpires] = useState("");
   const [description, setDescription] = useState("");
   const [error, setError] = useState<unknown>(null);
+  const { timeZone, localDateTimeToRFC3339 } = useTimeZoneFormats();
   const kind = classifyTarget(target);
   const ports = parsePorts(portsText);
-  const valid = kind !== null && ports !== null;
+  const expiresAt = localDateTimeToRFC3339(expires);
+  const invalidExpires = expires !== "" && expiresAt === undefined;
+  const valid = kind !== null && ports !== null && !invalidExpires;
   const save = useApiMutation({
     mutationFn: () =>
       api.egress.createRule({
@@ -57,7 +61,7 @@ export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialo
           cidr: kind === "cidr" ? target.trim() : undefined,
           ports: ports && ports.length > 0 ? ports : undefined,
           action,
-          expires_at: expires ? new Date(expires).toISOString() : undefined,
+          expires_at: expiresAt,
           description,
         },
       }),
@@ -133,7 +137,7 @@ export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialo
               />
               {ports === null ? <FieldError>{t("config:egress.invalidPorts")}</FieldError> : null}
             </Field>
-            <Field>
+            <Field data-invalid={invalidExpires}>
               <FieldLabel htmlFor="egress-expires">{t("config:egress.fields.expires")}</FieldLabel>
               <Input
                 id="egress-expires"
@@ -141,6 +145,12 @@ export function EgressRuleDialog({ tenant, projectId, onClose }: EgressRuleDialo
                 value={expires}
                 onChange={(e) => setExpires(e.target.value)}
               />
+              <FieldDescription>
+                {t("config:egress.expiresTimeZoneHelp", { timeZone })}
+              </FieldDescription>
+              {invalidExpires ? (
+                <FieldError>{t("config:egress.invalidDateTime")}</FieldError>
+              ) : null}
             </Field>
           </div>
           <Field>

@@ -1,8 +1,9 @@
 // Package docker 是 Docker 执行目标的 Provider（需求文档 §8.4；资源映射见 docs/design/plan-execution-runtime.md 第 4 节）。
 //
-// 每个实例对应：容器 og-{实例 ID}、持久卷 og-{实例 ID}-home（/home/agent）与 og-{实例 ID}-workspace（/workspace），
-// 接入租户网络 og-{租户 ID}。所有资源带 opengent.* 标签，Node Agent 重启后按标签对账。
-// 不发布端口，Node Agent 经租户网络访问容器内 Runtime Agent 的转发端口；不对运行中的实例使用 docker cp。
+// 每个实例对应：容器 og-{实例 ID}、持久卷 og-{实例 ID}-home（/home/agent）与 og-{实例 ID}-workspace（/workspace）。
+// 开放模式接入租户网络 og-{租户 ID}；出站代理模式接入每实例网络 og-{实例 ID}-net，默认使用由宿主机 nftables
+// 保护的路由 bridge，关闭宿主机防火墙时使用 Docker internal 网络。所有资源带 opengent.* 标签，Node Agent 重启后按标签对账。
+// 不发布端口，Node Agent 经相应实例网络访问 Runtime Agent 的转发端口；不对运行中的实例使用 docker cp。
 package docker
 
 import (
@@ -15,8 +16,12 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"io/fs"
 	"net"
 	"net/netip"
+	"os"
+	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +34,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	"github.com/moby/moby/client/pkg/versions"
 )
 
 // 标签（对账依据）。
@@ -49,6 +55,14 @@ const (
 
 // ErrNotFound 表示实例不存在。
 var ErrNotFound = errors.New("instance not found")
+
+var errRoutedIPv6 = errors.New("routed instance network has IPv6 enabled")
+
+const bridgeMasqueradeOption = "com.docker.network.bridge.enable_ip_masquerade"
+
+// gatewayPriorityAPIVersion 是 Docker Engine 首次支持 EndpointSettings.GwPriority 的 API 版本。
+// 路由实例网络会给代理增加多个具有网关的 endpoint；低于此版本时 Docker 可能改选实例网络为默认路由。
+const gatewayPriorityAPIVersion = "1.48"
 
 // Spec 是实例在本节点上的期望规格。
 type Spec struct {
@@ -96,7 +110,7 @@ type Options struct {
 	// 每个实例网络分配一个 /28。为空时（仅开放模式）由 Docker 默认地址池分配；Docker 默认池可能与宿主机所在局域网冲突，
 	// 导致 Node Agent 访问不到实例。
 	SubnetPool netip.Prefix
-	// Egress 非空时启用出站代理（需求文档 §8.6.7；M1b N2）：每个实例一个内部网络，实例只能经本节点的出站代理访问外网。
+	// Egress 非空时启用出站代理（需求文档 §8.6.7；M1b N2）：每个实例一个隔离网络，实例只能经本节点的出站代理访问外网。
 	// 为空时为本地开发的开放模式（租户网络可以直接出站），生产模式下 Node Agent 拒绝以开放模式启动。
 	Egress *EgressOptions
 }
@@ -109,6 +123,9 @@ type EgressOptions struct {
 	PolicyDir string
 	// PolicyVolume 非空时改为把该 Docker 卷只读挂载进代理容器（Node Agent 本身运行在容器中、与代理共用该卷时使用）。
 	PolicyVolume string
+	// Routed 让实例网络具有宿主机默认路由。它只允许与先于 Docker Provider 安装的宿主机默认拒绝防火墙一起使用，
+	// 使绕过代理的直连请求到达宿主机并被记录；实例容器不会由 Docker 自动重启。
+	Routed bool
 }
 
 // 出站代理的资源命名。
@@ -134,6 +151,10 @@ type Provider struct {
 	opts             Options
 	egressMu         sync.Mutex
 	egressReconciled bool
+	startBarrier     func(context.Context, func() error) error
+	// kernelWithoutIPv6 表示宿主机内核没有 IPv6 协议栈（例如 ipv6.disable=1）。此时容器里不存在
+	// net.ipv6.* sysctl，Docker 设置它们会让容器创建失败；内核没有 IPv6 也就不存在 IPv6 绕行。
+	kernelWithoutIPv6 bool
 }
 
 // New 用本机 Docker（DOCKER_HOST 等环境变量）创建 Provider。
@@ -156,24 +177,68 @@ func New(opts Options) (*Provider, error) {
 			opts.SubnetPool = DefaultEgressSubnetPool
 		}
 	}
-	return &Provider{cli: cli, opts: opts}, nil
+	return &Provider{cli: cli, opts: opts, kernelWithoutIPv6: kernelWithoutIPv6(ipv6ProcDir)}, nil
+}
+
+// ipv6ProcDir 只在内核加载了 IPv6 协议栈时存在；用 sysctl 关闭 IPv6 时目录仍在。
+const ipv6ProcDir = "/proc/sys/net/ipv6"
+
+// kernelWithoutIPv6 假定 Docker 与 Node Agent 共用同一个 Linux 内核（Node Agent 管理本机 Docker）。
+// 非 Linux（如开发机上的 Docker Desktop）无法从本机判断，保持设置 sysctl。
+func kernelWithoutIPv6(procDir string) bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	_, err := os.Stat(procDir)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // Close 释放 Docker 客户端。
 func (p *Provider) Close() error { return p.cli.Close() }
+
+// SetStartBarrier 设置 ContainerStart 前的安全门。Node Agent 用它把最终防火墙检查和容器启动
+// 与故障隔离串行化；镜像拉取、卷和停止态容器创建不在安全门内。
+func (p *Provider) SetStartBarrier(barrier func(context.Context, func() error) error) {
+	p.startBarrier = barrier
+}
 
 func containerName(id string) string { return "og-" + id }
 func homeVolume(id string) string    { return "og-" + id + "-home" }
 func workVolume(id string) string    { return "og-" + id + "-workspace" }
 
 // instanceNetwork 返回实例所在的网络名。开放模式下同一租户的实例共用租户网络 og-{租户}（icc=false，实例之间不能互访）。
-// 出站代理模式下每个实例一个内部网络 og-{实例}-net（D-031）：Docker 的 icc=false 会同时挡住实例到代理的流量，
+// 出站代理模式下每个实例一个隔离网络 og-{实例}-net（D-031）：Docker 的 icc=false 会同时挡住实例到代理的流量，
 // 无法只放行代理，因此用"一个实例一个网络"隔离实例，代理接入每个实例网络。
 func (p *Provider) instanceNetwork(instanceID, tenantID string) string {
 	if p.opts.Egress != nil {
 		return "og-" + instanceID + "-net"
 	}
 	return "og-" + tenantID
+}
+
+func managedBridgeNetworkOptions(labels map[string]string) client.NetworkCreateOptions {
+	enableIPv4, enableIPv6 := true, false
+	return client.NetworkCreateOptions{
+		Driver: "bridge", Labels: labels, EnableIPv4: &enableIPv4, EnableIPv6: &enableIPv6,
+	}
+}
+
+func disableBridgeMasquerade(opts *client.NetworkCreateOptions) {
+	if opts.Options == nil {
+		opts.Options = map[string]string{}
+	}
+	opts.Options[bridgeMasqueradeOption] = "false"
+}
+
+func bridgeMasqueradeDisabled(options map[string]string) bool {
+	return strings.EqualFold(strings.TrimSpace(options[bridgeMasqueradeOption]), "false")
+}
+
+func routedIPv6Sysctls() map[string]string {
+	return map[string]string{
+		"net.ipv6.conf.all.disable_ipv6":     "1",
+		"net.ipv6.conf.default.disable_ipv6": "1",
+	}
 }
 
 // Ensure 幂等地把实例调和到"已创建并运行"：确保网络、卷、镜像与容器存在；规格变化时重建容器（卷保留）。
@@ -217,7 +282,7 @@ func (p *Provider) Ensure(ctx context.Context, spec Spec) error {
 	case insp.Container.State != nil && insp.Container.State.Running:
 		return nil
 	}
-	if _, err := p.cli.ContainerStart(ctx, name, client.ContainerStartOptions{}); err != nil {
+	if err := p.startContainer(ctx, name); err != nil {
 		return fmt.Errorf("start %s: %w", name, err)
 	}
 	return nil
@@ -233,13 +298,24 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 		LabelManaged: "true", LabelInstance: spec.InstanceID, LabelTenant: spec.TenantID, LabelSpecHash: hash,
 	}
 	pids := p.opts.PidsLimit
+	restartPolicy := container.RestartPolicy{Name: container.RestartPolicyUnlessStopped}
+	var sysctls map[string]string
+	if p.opts.Egress != nil && p.opts.Egress.Routed {
+		// 宿主机重启时 nftables 规则可能尚未恢复。由 Node Agent 在默认拒绝规则就绪后按平台期望状态重新 Ensure，
+		// 不能让 Docker 抢先启动具有默认路由的实例。
+		restartPolicy = container.RestartPolicy{Name: container.RestartPolicyDisabled}
+		if !p.kernelWithoutIPv6 {
+			sysctls = routedIPv6Sysctls()
+		}
+	}
 	host := &container.HostConfig{
-		// 主机重启后，状态为 Running 的实例自动恢复运行（需求文档 §8.4.3）；被显式停止的不恢复。
-		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
+		// 内部网络可由 Docker 自动恢复；具有默认路由的网络必须等 Node Agent 先恢复宿主机防火墙。
+		RestartPolicy: restartPolicy,
 		// 去掉全部 capabilities，只保留 og-init 切换用户所需的两项（plan-execution-runtime 第 2 节）。
 		CapDrop:        []string{"ALL"},
 		CapAdd:         []string{"SETUID", "SETGID"},
 		SecurityOpt:    []string{"no-new-privileges"},
+		Sysctls:        sysctls,
 		ReadonlyRootfs: p.opts.ReadOnlyRootfs,
 		Tmpfs: map[string]string{ //nolint:gosec // 挂载点路径，不是凭据
 			"/tmp": "rw,nosuid,nodev,size=1g", "/run": "rw,nosuid,nodev,size=64m",
@@ -276,16 +352,35 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID string) (netip.Addr, error) {
 	name := p.instanceNetwork(instanceID, tenantID)
 	if insp, err := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{}); err == nil {
-		return p.ensureEgressOn(ctx, name, insp.Network.IPAM.Config)
+		if err := p.requireRoutedGatewayPriority(); err != nil {
+			return netip.Addr{}, err
+		}
+		migrated, err := p.ensureNetworkMode(ctx, instanceID, tenantID, insp.Network.Internal, insp.Network.Labels, insp.Network.Options)
+		if err != nil {
+			return netip.Addr{}, err
+		}
+		if !migrated {
+			return p.ensureEgressOn(ctx, name, insp.Network.IPAM.Config)
+		}
 	} else if !errdefs.IsNotFound(err) {
 		return netip.Addr{}, fmt.Errorf("inspect network %s: %w", name, err)
 	}
+	// NetworkInspect 是只读调用，并已让 Docker client 完成 API 协商；必须在创建路由网络前拒绝
+	// 不支持网关优先级的 daemon，避免代理随后把实例 bridge 误选为默认出口。
+	if err := p.requireRoutedGatewayPriority(); err != nil {
+		return netip.Addr{}, err
+	}
 	labels := map[string]string{LabelManaged: "true", LabelTenant: tenantID}
-	opts := client.NetworkCreateOptions{Driver: "bridge", Labels: labels}
+	opts := managedBridgeNetworkOptions(labels)
 	key, bits := tenantID, tenantSubnetBits
 	if p.opts.Egress != nil {
-		// 网络里只有实例与代理，不能关闭 icc；内部网络没有外网路由，不同网络之间由 Docker 隔离。
-		opts.Internal = true
+		// 网络里只有实例与代理，不能关闭 icc；不同实例仍由独立网络和宿主机默认拒绝规则隔离。
+		opts.Internal = !p.opts.Egress.Routed
+		if p.opts.Egress.Routed {
+			// 禁用实例 bridge 的 SNAT，作为 nftables 规则短暂丢失时的额外公网出站防线。
+			// 代理容器通过独立的 egress-out 网络访问外网，因此这里不会影响代理出站。
+			disableBridgeMasquerade(&opts)
+		}
 		labels[LabelInstance] = instanceID
 		key, bits = instanceID, instanceSubnetBits
 	} else {
@@ -308,12 +403,40 @@ func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID strin
 		}
 		opts.IPAM = &network.IPAM{Config: []network.IPAMConfig{cfg}}
 		_, err := p.cli.NetworkCreate(ctx, name, opts)
+		created := err == nil
 		if err == nil || errdefs.IsConflict(err) {
 			insp, ierr := p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
 			if ierr != nil {
 				return netip.Addr{}, fmt.Errorf("inspect network %s: %w", name, ierr)
 			}
-			return p.ensureEgressOn(ctx, name, insp.Network.IPAM.Config)
+			migrated, ierr := p.ensureNetworkMode(ctx, instanceID, tenantID, insp.Network.Internal, insp.Network.Labels, insp.Network.Options)
+			if ierr != nil {
+				return netip.Addr{}, ierr
+			}
+			if migrated {
+				// NetworkCreate 与另一个调和发生冲突时，旧 internal 网络可能刚被上面的校验安全删除；
+				// 使用同一候选地址立即补建一次，不让未校验的冲突网络进入代理。
+				if _, err := p.cli.NetworkCreate(ctx, name, opts); err != nil {
+					return netip.Addr{}, fmt.Errorf("create migrated network %s: %w", name, err)
+				}
+				created = true
+				insp, ierr = p.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+				if ierr != nil {
+					return netip.Addr{}, fmt.Errorf("inspect migrated network %s: %w", name, ierr)
+				}
+				if migratedAgain, err := p.ensureNetworkMode(ctx, instanceID, tenantID, insp.Network.Internal, insp.Network.Labels, insp.Network.Options); err != nil {
+					return netip.Addr{}, err
+				} else if migratedAgain {
+					return netip.Addr{}, fmt.Errorf("network %s changed mode while it was being created", name)
+				}
+			}
+			addr, ensureErr := p.ensureEgressOn(ctx, name, insp.Network.IPAM.Config)
+			if created && errors.Is(ensureErr, errRoutedIPv6) {
+				if _, removeErr := p.cli.NetworkRemove(ctx, name, client.NetworkRemoveOptions{}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
+					return netip.Addr{}, fmt.Errorf("%w; remove unsafe network %s: %v", ensureErr, name, removeErr)
+				}
+			}
+			return addr, ensureErr
 		}
 		// 子网与已有网络重叠时换下一个；其他错误直接返回。
 		if !strings.Contains(strings.ToLower(err.Error()), "overlap") {
@@ -322,6 +445,55 @@ func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID strin
 		lastErr = err
 	}
 	return netip.Addr{}, fmt.Errorf("create network %s: no free /%d in %s: %w", name, bits, p.opts.SubnetPool, lastErr)
+}
+
+// ensureNetworkMode 校验已有实例网络，并在安全时把旧内部网络迁移为受宿主机防火墙保护的路由网络。
+// 返回 true 表示旧网络已删除，调用方需要重新创建。运行中的实例不会被自动重建。
+func (p *Provider) ensureNetworkMode(
+	ctx context.Context,
+	instanceID, tenantID string,
+	internal bool,
+	labels, options map[string]string,
+) (bool, error) {
+	if p.opts.Egress == nil {
+		return false, nil
+	}
+	name := p.instanceNetwork(instanceID, tenantID)
+	if labels[LabelManaged] != "true" || labels[LabelInstance] != instanceID || labels[LabelTenant] != tenantID {
+		return false, fmt.Errorf("network %s exists but is not the managed network for instance %s", name, instanceID)
+	}
+	wantInternal := !p.opts.Egress.Routed
+	wantNoMasquerade := p.opts.Egress.Routed
+	if internal == wantInternal && (!wantNoMasquerade || bridgeMasqueradeDisabled(options)) {
+		return false, nil
+	}
+	if wantInternal {
+		return false, fmt.Errorf("managed instance network %s has an external route; enable the nftables host firewall before starting the node", name)
+	}
+
+	nameOfContainer := containerName(instanceID)
+	insp, err := p.cli.ContainerInspect(ctx, nameOfContainer, client.ContainerInspectOptions{})
+	if err == nil {
+		if insp.Container.Config.Labels[LabelManaged] != "true" || insp.Container.Config.Labels[LabelInstance] != instanceID ||
+			insp.Container.Config.Labels[LabelTenant] != tenantID {
+			return false, fmt.Errorf("container %s exists but is not the managed container for instance %s", nameOfContainer, instanceID)
+		}
+		if insp.Container.State != nil && insp.Container.State.Running {
+			return false, fmt.Errorf("instance %s must be stopped before its egress network can be migrated", instanceID)
+		}
+		if _, err := p.cli.ContainerRemove(ctx, nameOfContainer, client.ContainerRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
+			return false, fmt.Errorf("remove stopped %s for network migration: %w", nameOfContainer, err)
+		}
+	} else if !errdefs.IsNotFound(err) {
+		return false, fmt.Errorf("inspect %s for network migration: %w", nameOfContainer, err)
+	}
+	if err := p.removeInstanceNetwork(ctx, instanceID); err != nil {
+		return false, err
+	}
+	p.egressMu.Lock()
+	p.egressReconciled = false
+	p.egressMu.Unlock()
+	return true, nil
 }
 
 // ProxyAddr 返回出站代理模式下与实例地址同一实例网络中的代理地址。
@@ -341,10 +513,14 @@ func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []ne
 	if p.opts.Egress == nil {
 		return netip.Addr{}, nil
 	}
-	if len(ipam) == 0 || !ipam[0].Subnet.Addr().Is4() || ipam[0].Subnet.Bits() != instanceSubnetBits {
+	subnet, hasIPv6, err := instanceIPv4Subnet(ipam)
+	if err != nil {
 		return netip.Addr{}, fmt.Errorf("network %s must have a /%d subnet for the egress proxy", netName, instanceSubnetBits)
 	}
-	addr := hostAddr(ipam[0].Subnet, egressHost)
+	if p.opts.Egress.Routed && hasIPv6 {
+		return netip.Addr{}, fmt.Errorf("%w: %s", errRoutedIPv6, netName)
+	}
+	addr := hostAddr(subnet, egressHost)
 	p.egressMu.Lock()
 	defer p.egressMu.Unlock()
 	if err := p.ensureEgressContainer(ctx); err != nil {
@@ -366,14 +542,21 @@ func (p *Provider) ensureEgressOn(ctx context.Context, netName string, ipam []ne
 // ensureEgressContainer 确保本节点的出站代理容器存在并运行：接入外网网络 opengent-egress-out，只读挂载策略目录，
 // 非 root、只保留绑定低端口的能力、根文件系统只读。镜像变化时先准备新镜像，再重建并恢复全部托管实例网络。
 func (p *Provider) ensureEgressContainer(ctx context.Context) error {
+	if err := p.requireRoutedGatewayPriority(); err != nil {
+		return err
+	}
 	e := p.opts.Egress
 	insp, err := p.cli.ContainerInspect(ctx, egressContainer, client.ContainerInspectOptions{})
 	containerExists := err == nil
 	if err == nil && (insp.Container.Config.Labels[LabelManaged] != "true" || insp.Container.Config.Labels[LabelEgress] != "true") {
 		return fmt.Errorf("container %s exists but is not managed by OpenGent; remove or rename it", egressContainer)
 	}
+	gatewayPriorityReady := true
+	if err == nil && e.Routed {
+		gatewayPriorityReady = egressGatewayPriorityReady(insp.Container.NetworkSettings.Networks)
+	}
 	switch {
-	case err == nil && insp.Container.Config.Image == e.Image:
+	case err == nil && insp.Container.Config.Image == e.Image && gatewayPriorityReady:
 		if !p.egressReconciled {
 			networks, err := p.managedEgressNetworks(ctx)
 			if err != nil {
@@ -434,6 +617,7 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 			Mounts:         []mount.Mount{policyMount},
 			NetworkMode:    container.NetworkMode(egressOutNetwork),
 		},
+		NetworkingConfig: egressNetworkingConfig(e),
 	})
 	if err != nil {
 		if !errdefs.IsConflict(err) {
@@ -463,45 +647,180 @@ type egressNetwork struct {
 	addr netip.Addr
 }
 
-// managedEgressNetworks 返回由当前 Provider 创建的实例网络及代理固定地址。严格检查标签、名称与 IPAM，
-// 避免在代理重建时接入同名但不属于 OpenGent 的网络。
-func (p *Provider) managedEgressNetworks(ctx context.Context) ([]egressNetwork, error) {
+type managedInstanceNetwork struct {
+	name       string
+	instanceID string
+	tenantID   string
+	subnet     netip.Prefix
+	internal   bool
+	hasIPv6    bool
+}
+
+func instanceIPv4Subnet(configs []network.IPAMConfig) (netip.Prefix, bool, error) {
+	var ipv4 netip.Prefix
+	hasIPv6 := false
+	for _, cfg := range configs {
+		subnet := cfg.Subnet
+		if !subnet.IsValid() || subnet != subnet.Masked() {
+			return netip.Prefix{}, false, errors.New("invalid IPAM subnet")
+		}
+		if subnet.Addr().Is6() {
+			if subnet.Bits() != 64 || hasIPv6 {
+				return netip.Prefix{}, false, errors.New("expected at most one IPv6 /64 subnet")
+			}
+			hasIPv6 = true
+			continue
+		}
+		if !subnet.Addr().Is4() || subnet.Bits() != instanceSubnetBits || ipv4.IsValid() {
+			return netip.Prefix{}, false, fmt.Errorf("expected exactly one IPv4 /%d subnet", instanceSubnetBits)
+		}
+		ipv4 = subnet
+	}
+	if !ipv4.IsValid() {
+		return netip.Prefix{}, false, fmt.Errorf("expected exactly one IPv4 /%d subnet", instanceSubnetBits)
+	}
+	return ipv4, hasIPv6, nil
+}
+
+func (p *Provider) managedInstanceNetworks(ctx context.Context) ([]managedInstanceNetwork, error) {
 	res, err := p.cli.NetworkList(ctx, client.NetworkListOptions{
 		Filters: client.Filters{}.Add("label", LabelManaged+"=true"),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list managed networks: %w", err)
 	}
-	networks := make([]egressNetwork, 0, len(res.Items))
+	networks := make([]managedInstanceNetwork, 0, len(res.Items))
 	for _, item := range res.Items {
 		instanceID := item.Labels[LabelInstance]
-		if instanceID == "" || item.Labels[LabelTenant] == "" || item.Name != p.instanceNetwork(instanceID, "") {
+		if instanceID == "" {
 			continue
+		}
+		tenantID := item.Labels[LabelTenant]
+		if tenantID == "" || item.Name != "og-"+instanceID+"-net" {
+			return nil, fmt.Errorf("managed instance network %s has invalid labels or name", item.Name)
 		}
 		insp, err := p.cli.NetworkInspect(ctx, item.ID, client.NetworkInspectOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("inspect managed network %s: %w", item.Name, err)
 		}
-		if insp.Network.Labels[LabelManaged] != "true" || insp.Network.Labels[LabelInstance] != instanceID ||
-			insp.Network.Labels[LabelTenant] == "" || !insp.Network.Internal || len(insp.Network.IPAM.Config) == 0 ||
-			!insp.Network.IPAM.Config[0].Subnet.Addr().Is4() || insp.Network.IPAM.Config[0].Subnet.Bits() != instanceSubnetBits {
+		if insp.Network.Name != item.Name || insp.Network.Labels[LabelManaged] != "true" ||
+			insp.Network.Labels[LabelInstance] != instanceID || insp.Network.Labels[LabelTenant] != tenantID ||
+			len(insp.Network.IPAM.Config) == 0 {
 			return nil, fmt.Errorf("managed instance network %s has invalid labels or IPAM", item.Name)
 		}
-		networks = append(networks, egressNetwork{
-			name: item.Name,
-			addr: hostAddr(insp.Network.IPAM.Config[0].Subnet, egressHost),
+		subnet, hasIPv6, err := instanceIPv4Subnet(insp.Network.IPAM.Config)
+		if err != nil {
+			return nil, fmt.Errorf("managed instance network %s has invalid labels or IPAM", item.Name)
+		}
+		networks = append(networks, managedInstanceNetwork{
+			name: item.Name, instanceID: instanceID, tenantID: tenantID, subnet: subnet, internal: insp.Network.Internal, hasIPv6: hasIPv6,
 		})
 	}
 	sort.Slice(networks, func(i, j int) bool { return networks[i].name < networks[j].name })
 	return networks, nil
 }
 
+// RoutedEgressSubnets 返回已有托管路由实例网络的子网。Node Agent 在创建或启动任何网络、实例前，
+// 用这些子网恢复默认拒绝；因此修改地址池配置不会让旧网络出现无保护窗口。
+func (p *Provider) RoutedEgressSubnets(ctx context.Context) ([]netip.Prefix, error) {
+	networks, err := p.managedInstanceNetworks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	subnets := make([]netip.Prefix, 0, len(networks))
+	for _, network := range networks {
+		if !network.internal {
+			if network.hasIPv6 {
+				return nil, fmt.Errorf("managed routed instance network %s has IPv6 enabled; stop the instance and recreate its network", network.name)
+			}
+			subnets = append(subnets, network.subnet)
+		}
+	}
+	sort.Slice(subnets, func(i, j int) bool {
+		if cmp := subnets[i].Addr().Compare(subnets[j].Addr()); cmp != 0 {
+			return cmp < 0
+		}
+		return subnets[i].Bits() < subnets[j].Bits()
+	})
+	return slices.Compact(subnets), nil
+}
+
+// managedEgressNetworks 返回由当前 Provider 创建的实例网络及代理固定地址。严格检查标签、名称与 IPAM，
+// 避免在代理重建时接入同名但不属于 OpenGent 的网络。
+func (p *Provider) managedEgressNetworks(ctx context.Context) ([]egressNetwork, error) {
+	managed, err := p.managedInstanceNetworks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	networks := make([]egressNetwork, 0, len(managed))
+	for _, network := range managed {
+		if (p.opts.Egress == nil || !p.opts.Egress.Routed) && !network.internal {
+			return nil, fmt.Errorf("managed instance network %s has an external route; enable the nftables host firewall before starting the node", network.name)
+		}
+		if !network.internal && network.hasIPv6 {
+			return nil, fmt.Errorf("managed routed instance network %s has IPv6 enabled; stop the instance and recreate its network", network.name)
+		}
+		networks = append(networks, egressNetwork{
+			name: network.name,
+			addr: hostAddr(network.subnet, egressHost),
+		})
+	}
+	return networks, nil
+}
+
+// ValidateEgressNetworkMode 在 Node Agent 进行任何代理调和前检查已有实例网络。关闭宿主机防火墙时，
+// 只要发现一个具有外网路由的托管网络就拒绝启动，避免配置切换意外放开现有实例。
+func (p *Provider) ValidateEgressNetworkMode(ctx context.Context) error {
+	if p.opts.Egress == nil {
+		return nil
+	}
+	if _, err := p.managedEgressNetworks(ctx); err != nil {
+		return err
+	}
+	return p.requireRoutedGatewayPriority()
+}
+
+func (p *Provider) requireRoutedGatewayPriority() error {
+	if p.opts.Egress == nil || !p.opts.Egress.Routed {
+		return nil
+	}
+	if version := p.cli.ClientVersion(); versions.LessThan(version, gatewayPriorityAPIVersion) {
+		return fmt.Errorf(
+			"routed egress requires Docker API %s or newer for stable proxy gateway selection (negotiated %s); upgrade Docker or use host-firewall=off with internal instance networks",
+			gatewayPriorityAPIVersion,
+			version,
+		)
+	}
+	return nil
+}
+
+func egressNetworkingConfig(e *EgressOptions) *network.NetworkingConfig {
+	endpoint := &network.EndpointSettings{}
+	if e.Routed {
+		// 实例 endpoint 使用默认优先级 0；固定外网 endpoint 为 1，后续接入任意实例网络都不会改选默认路由。
+		endpoint.GwPriority = 1
+	}
+	return &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{egressOutNetwork: endpoint}}
+}
+
+func egressGatewayPriorityReady(networks map[string]*network.EndpointSettings) bool {
+	out := networks[egressOutNetwork]
+	if out == nil || out.GwPriority != 1 {
+		return false
+	}
+	for name, endpoint := range networks {
+		if name != egressOutNetwork && endpoint != nil && endpoint.GwPriority >= out.GwPriority {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *Provider) ensureEgressOutNetwork(ctx context.Context) error {
 	insp, err := p.cli.NetworkInspect(ctx, egressOutNetwork, client.NetworkInspectOptions{})
 	if errdefs.IsNotFound(err) {
-		if _, err := p.cli.NetworkCreate(ctx, egressOutNetwork, client.NetworkCreateOptions{
-			Driver: "bridge", Labels: map[string]string{LabelManaged: "true", LabelEgress: "true"},
-		}); err != nil && !errdefs.IsConflict(err) {
+		opts := managedBridgeNetworkOptions(map[string]string{LabelManaged: "true", LabelEgress: "true"})
+		if _, err := p.cli.NetworkCreate(ctx, egressOutNetwork, opts); err != nil && !errdefs.IsConflict(err) {
 			return fmt.Errorf("create network %s: %w", egressOutNetwork, err)
 		}
 		insp, err = p.cli.NetworkInspect(ctx, egressOutNetwork, client.NetworkInspectOptions{})
@@ -517,8 +836,12 @@ func (p *Provider) ensureEgressOutNetwork(ctx context.Context) error {
 
 func (p *Provider) connectEgressNetwork(ctx context.Context, net egressNetwork) error {
 	_, err := p.cli.NetworkConnect(ctx, net.name, client.NetworkConnectOptions{
-		Container:      egressContainer,
-		EndpointConfig: &network.EndpointSettings{IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: net.addr}},
+		Container: egressContainer,
+		EndpointConfig: &network.EndpointSettings{
+			IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: net.addr},
+			// 路由模式的外网 endpoint 优先级为 1；实例 endpoint 保持 0，不能成为代理默认出口。
+			GwPriority: 0,
+		},
 	})
 	if err != nil && !errdefs.IsConflict(err) && !strings.Contains(err.Error(), "already exists") {
 		return fmt.Errorf("connect %s to %s: %w", egressContainer, net.name, err)
@@ -616,13 +939,24 @@ func (p *Provider) ensureImage(ctx context.Context, ref string) error {
 
 // Start 启动已创建的实例。
 func (p *Provider) Start(ctx context.Context, instanceID string) error {
-	if _, err := p.cli.ContainerStart(ctx, containerName(instanceID), client.ContainerStartOptions{}); err != nil {
+	if err := p.startContainer(ctx, containerName(instanceID)); err != nil {
 		if errdefs.IsNotFound(err) {
 			return ErrNotFound
 		}
 		return fmt.Errorf("start %s: %w", instanceID, err)
 	}
 	return nil
+}
+
+func (p *Provider) startContainer(ctx context.Context, name string) error {
+	start := func() error {
+		_, err := p.cli.ContainerStart(ctx, name, client.ContainerStartOptions{})
+		return err
+	}
+	if p.startBarrier != nil {
+		return p.startBarrier(ctx, start)
+	}
+	return start()
 }
 
 // Stop 优雅停止实例（休眠与停止共用）；grace 为 0 时使用默认值。实例不存在视为已停止。
@@ -638,6 +972,48 @@ func (p *Provider) Stop(ctx context.Context, instanceID string, grace time.Durat
 		return fmt.Errorf("stop %s: %w", instanceID, err)
 	}
 	return nil
+}
+
+// StopRoutedInstances 停止本 Provider 严格识别出的路由网络实例。宿主机防火墙无法恢复时调用它，
+// 以可逆方式关闭仍可能直连宿主机或其他私网的工作负载；卷与网络均保留，防火墙恢复后由控制面对账重启。
+func (p *Provider) StopRoutedInstances(ctx context.Context) (int, error) {
+	networks, err := p.managedInstanceNetworks(ctx)
+	if err != nil {
+		return 0, err
+	}
+	stopped := 0
+	var errs []error
+	for _, network := range networks {
+		if network.internal {
+			continue
+		}
+		name := containerName(network.instanceID)
+		insp, err := p.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+		if errdefs.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("inspect %s: %w", name, err))
+			continue
+		}
+		labels := insp.Container.Config.Labels
+		if labels[LabelManaged] != "true" || labels[LabelInstance] != network.instanceID || labels[LabelTenant] != network.tenantID {
+			errs = append(errs, fmt.Errorf("container %s does not match its managed routed network", name))
+			continue
+		}
+		if insp.Container.State == nil || !insp.Container.State.Running {
+			continue
+		}
+		// 安全隔离优先：逐实例优雅等待会把暴露窗口放大到 N×grace。timeout=0 会立即终止进程，
+		// 但容器、卷和网络均保留，防火墙恢复后由控制面对账重新启动。
+		zero := 0
+		if _, err := p.cli.ContainerStop(ctx, name, client.ContainerStopOptions{Timeout: &zero}); err != nil {
+			errs = append(errs, fmt.Errorf("emergency stop %s: %w", network.instanceID, err))
+			continue
+		}
+		stopped++
+	}
+	return stopped, errors.Join(errs...)
 }
 
 // Delete 删除实例容器；keepVolume 为 false 时同时删除持久卷。幂等。
@@ -801,13 +1177,19 @@ func (p *Provider) Info(ctx context.Context) (Capacity, error) {
 
 // RunningUsage 汇总运行中实例的资源上限（调度用的已分配量，不是实时用量）。
 func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int64, running int, err error) {
+	filters := client.Filters{}.
+		Add("label", LabelManaged+"=true").
+		Add("label", LabelInstance)
 	res, err := p.cli.ContainerList(ctx, client.ContainerListOptions{
-		Filters: client.Filters{}.Add("label", LabelManaged+"=true"),
+		Filters: filters,
 	})
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("list containers: %w", err)
 	}
 	for _, c := range res.Items {
+		if c.Labels[LabelManaged] != "true" || c.Labels[LabelInstance] == "" {
+			continue
+		}
 		insp, err := p.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
 		if err != nil {
 			continue

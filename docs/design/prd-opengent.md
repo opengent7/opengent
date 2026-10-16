@@ -1,12 +1,12 @@
 # OpenGent 远程 Coding Agent 控制平台：需求设计文档
 
 > 状态：有效
-> 最后核对：2026-10-13（主仓库 HEAD e450fac；T3 基线 5d6e4192bf）
+> 最后核对：2026-10-16（基线提交 e61cd0a；MCP 边界、Docker 出站隔离与故障恢复）
 > 关联代码：server/、t3code/、deploy/
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.23（见下方变更记录） |
+| 文档版本 | v1.25（见下方变更记录） |
 | 日期 | 2026-10-10 |
 | 产品代号 | OpenGent |
 | 适用读者 | 产品、后端、前端、运维、测试、安全 |
@@ -16,6 +16,8 @@
 
 | 版本 | 日期 | 摘要 |
 | --- | --- | --- |
+| v1.25 | 2026-10-15 | 回写 Docker 每实例路由网络、nftables 主隔离边界、禁用地址伪装及 IPv6、故障告警与停止保护、持续对账恢复（D-041、D-042）；排空保留停止意图，安装令牌改用临时文件。 |
+| v1.24 | 2026-10-15 | 明确 MCP 共用配置文件保持个人配置可编辑，来源标记与同步恢复平台条目；补齐 OpenCode / Cursor 插件调研结论，首批适配范围不变（D-040）。 |
 | v1.23 | 2026-10-13 | T3 升级目标定为 `v0.0.46-nightly.20261013.3042`（`5d6e4192bf`），源码与 Runtime npm 版本同步（D-035、11.6）；M0 历史验证基线保留，版本与合入步骤统一见上游同步手册，目标选择不代表完整升级验收通过。修正配对 CLI 参数为可重复的 `--scope`。 |
 | v1.22 | 2026-10-13 | 新增 Agent 插件管理（9.8）：租户管理员维护租户公用插件，项目可调整下发方式或停用，成员按实例选择是否使用（新插件默认"可选"）；插件内的钩子、MCP、密钥与远程域名按 Skill / MCP 的规则管控；与模型网关插件区分（2 节术语）。同步角色、功能清单、安全策略、Admin Web（10.2.17）、客户端（C18）、Runtime（R13）、风险与推进计划；18.2 增加已决问题 21–23（P0 不开放项目自用插件；首批支持 Claude Code 与 Codex 插件）。 |
 | v1.21 | 2026-10-12 | 存活时间默认值改为 120 分钟，租户管理员可设 10 分钟 – 30 天的任意时长；成员可以调整自己实例的存活时间，最高不超过租户管理员（及项目）设置的生效值（5.3.1、5.3.6、10.2.7、18 节第 18 项）。"保持唤醒"上限仍为 49 小时。 |
@@ -934,12 +936,8 @@ Pod 规范要求：`runAsNonRoot`、`readOnlyRootFilesystem`（可写目录用 e
 
 #### 8.4.1 接入方式（P0）
 
-1. 管理员新建 Docker 目标，获取安装命令：
-   ```bash
-   curl -fsSL https://{domain}/install/node.sh | sudo bash -s -- \
-     --url https://{domain} --token {token} --mode docker
-   ```
-2. 脚本检查 Docker Engine ≥ 24、cgroup v2、磁盘空间；探测部署形态（裸金属 / KVM 型 VPS / 容器型 VPS），容器型 VPS（OpenVZ/LXC）拒绝安装并提示改用 SSH 模式；检测 `/dev/kvm` 与 runsc/Kata 可用性并随注册上报；以 systemd 服务（或容器）方式安装 `opengent-node`。
+1. 管理员新建 Docker 目标，运行 API 返回的完整安装命令。命令使用 HTTPS 下载脚本，包含注册、隧道地址与 CA 指纹；注册令牌由 shell 内置命令写入权限为 `0600` 的临时文件，通过 `--token-file` 传入并在退出时清理，不作为子进程命令行参数。
+2. 脚本检查 Docker Engine ≥ 28（API ≥ 1.48）、cgroup v2、磁盘空间；探测部署形态（裸金属 / KVM 型 VPS / 容器型 VPS），容器型 VPS（OpenVZ/LXC）拒绝安装并提示改用 SSH 模式；检测 `/dev/kvm` 与 runsc/Kata 可用性并随注册上报；以 systemd 服务（或容器）方式安装 `opengent-node`。
 3. Node Agent 注册、建隧道、上报 CPU/内存/磁盘/Docker 信息。
 4. 一个 Docker 目标可包含多台主机（每台主机一个 Node）。
 
@@ -1042,8 +1040,8 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 | 方向 | K8s | Docker | SSH |
 | --- | --- | --- | --- |
 | 入站 | 仅允许 Operator / 隧道组件访问实例内 Runtime Agent 的转发端口（NetworkPolicy ingress，mTLS） | 容器不发布任何端口，仅 Node Agent 经 mTLS 访问实例内 Runtime Agent 的转发端口 | T3 Runtime 只监听 127.0.0.1，主机防火墙不放行实例端口 |
-| 实例间 | NetworkPolicy 默认 deny（同命名空间也不通） | bridge 网络 `icc=false` | Linux 用户隔离 + 无端口暴露 |
-| 出站 | P0 默认拒绝 + 白名单（NetworkPolicy 只放行出站代理与 DNS，见 8.6.7） | P0 默认拒绝 + 白名单（专用 bridge + nftables 补充防线，只放行出站代理与 DNS） | P1 默认拒绝 + 白名单（nftables 补充防线 + 出站代理） |
+| 实例间 | NetworkPolicy 默认 deny（同命名空间也不通） | 每实例独立 bridge；nftables 拒绝跨实例流量 | Linux 用户隔离 + 无端口暴露 |
+| 出站 | P0 默认拒绝 + 白名单（NetworkPolicy 只放行出站代理与 DNS，见 8.6.7） | P0 默认拒绝 + 白名单（每实例 bridge + nftables 主隔离边界，只放行本网络出站代理；禁用地址伪装及 IPv6） | P1 默认拒绝 + 白名单（主机防火墙 + 出站代理） |
 | 到达平台 | 实例只允许经隧道与控制面通信，不直接暴露控制面地址给工作负载进程 | 同左 | 同左 |
 
 入站说明（M0 实测）：gVisor 在沙箱内运行用户态网络栈，宿主侧进程与共享网络命名空间的边车容器都无法访问沙箱内的 `127.0.0.1`。因此 K8s 与 Docker 目标统一采用：T3 Runtime 只监听沙箱内回环，**由同一容器内的 Runtime Agent 监听容器网卡地址的转发端口**（只接受 mTLS），再转发到 `127.0.0.1:{runtime_port}`。L1 与 L2 使用同一方式。
@@ -1074,9 +1072,10 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 **实现**
 
 - 每个节点（Docker 由 Node Agent 管理；K8s / K3s 由 Operator 以 DaemonSet 部署）运行出站代理 `opengent-egress`。
-- 实例只接入没有外网路由的内部网络（Docker：`--internal` 网络；K8s：NetworkPolicy egress 只放行出站代理），直连任何 IP 都会失败。Docker 主机侧 nftables 只作为补充的默认拒绝防线，不做透明代理重定向。
-- **DNS 引流**：实例的 DNS 直接指向出站代理（Docker 挂载 resolv.conf，K8s 设置 Pod `dnsConfig`），不经过 Docker 内置 DNS（gVisor 下不可用，M0 实测）。代理只为白名单域名应答，应答地址是代理自身；其余返回 NXDOMAIN；AAAA 返回空结果以强制 IPv4。
-- **SNI / Host 判定**：实例连到代理后，代理从 TLS SNI 或 HTTP Host 取目标域名，再核对一次白名单，通过后转发到真实地址。非 HTTP 协议（如 Git over SSH 的 22 端口）按 IP / CIDR + 端口规则转发。
+- Docker 默认使用每实例一个 IPv4 `/28` 路由 bridge，使绕过代理的直连请求到达 nftables 并生成拦截记录。宿主机 nftables 是此模式的主隔离边界，只放行实例与本网络代理的通信，拒绝其他转发及实例主动访问宿主机；必须先安装规则再创建或启动实例，不做透明代理重定向。网络关闭 IP 地址伪装，网络及容器同时禁用 IPv6。代理外网网络的网关优先级高于实例网络，保持默认出口稳定；此路由模式要求 Docker Engine 28+ / API 1.48+。显式关闭宿主防火墙时仅允许 Docker internal 网络；K8s 继续用 NetworkPolicy egress 只放行出站代理。
+- Node Agent 持续检查防火墙。发现规则丢失后重装；重装失败必须记录 Error、通过心跳触发租户管理员站内告警、阻止新调度与启动，并尝试停止受影响的路由实例。不得将关闭地址伪装视为完整隔离：它不能阻止单向数据包或具有回程路由的内网访问，规则丢失至检测之间仍有窗口；宿主运维不得清空 OpenGent 规则，维护前须先排空节点。故障恢复后只恢复仍期望运行的实例。
+- **DNS 引流**：实例的 DNS 指向出站代理（Docker 内置 DNS 转发至该实例代理地址，K8s 设置 Pod `dnsConfig`）。代理只为白名单域名应答，应答地址是代理自身；其余返回 NXDOMAIN；AAAA 返回空结果以强制 IPv4。
+- **SNI / Host 判定**：实例连到代理后，代理从 TLS SNI 或 HTTP Host 取目标域名，再核对一次白名单，通过后转发到真实地址。非 HTTP 协议（如 Git over SSH 的 22 端口）需显式使用 CONNECT 代理，按 IP / CIDR + 端口规则转发。
 - 这种方式不需要在实例网络命名空间中配置 iptables，L1 与 L2 都适用。M0 原型验证了 Codex、npm、git 正常，白名单外域名、直连 IP、云元数据地址、伪造 SNI 均被拦截。
 - 规则变更在 60 秒内下发生效，不需要重启实例。平台隧道不经过出站代理，不受规则影响。
 
@@ -1128,9 +1127,9 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 | 自更新 | 控制面下发新版本，Node Agent 下载、校验签名、原子替换并重启；Operator 通过 Helm 升级或自更新 Deployment 镜像（P1） |
 | 能力上报 | 注册与心跳中上报：部署形态（`bare-metal` / `kvm-vm` / `container-vps`，来自 `systemd-detect-virt`）、`/dev/kvm` 可用性、内核与 cgroup 版本、支持的沙箱运行时（K8s：RuntimeClass 列表；Docker：`docker info` Runtimes）、存储特性（XFS 项目配额等） |
 | 心跳 | 每 15 秒，包含资源用量与实例状态摘要 |
-| 对账 | 启动时上报全部带 OpenGent 标签的资源，控制面计算差异 |
+| 对账 | 启动、重连及每次心跳周期上报全部带 OpenGent 标签的资源，控制面计算差异；异常退出后只恢复仍期望运行且无进行中操作的实例，防火墙故障时暂停恢复 |
 | 制品缓存 | 本地缓存 Agent Package 与 Runtime 包，LRU 清理，校验 SHA-256 |
-| 封锁/排空 | 封锁后不再调度新实例；排空时将运行中实例休眠（不迁移） |
+| 封锁/排空 | 封锁后不再调度新实例；排空只把仍期望运行的实例改为休眠（不迁移），不得覆盖用户停止、停用租户等已写入的停止意图 |
 | 日志 | 自身日志可通过 Admin Web 查看最近 1000 行（P1） |
 | 卸载 | 提供卸载脚本/Helm uninstall；可选保留实例数据 |
 
@@ -1308,7 +1307,7 @@ Agent 插件只有租户公用一级（P0，18.2 第 22 项）：插件可以带
 
 - Skill、MCP 与 Agent 插件会在实例内执行代码或注入提示，属于供应链风险：新增、更新与发布确认都写审计；Skill 与插件版本固定 SHA-256，MCP 安装来源固定版本号。插件钩子在成员不直接触发的情况下执行命令，审查摘要中单独列出。
 - 条目可以拉黑，拉黑后各实例在下次同步时移除，并通知受影响的成员。
-- 成员在客户端能看到每个条目的来源（租户 / 项目 / 自行添加）与下发方式，托管条目只读。
+- 成员在客户端能看到每个条目的来源（租户 / 项目 / 自行添加）与下发方式，托管内容在平台界面只读。MCP 与个人条目共用配置文件时保持文件可编辑，平台条目在同步时恢复，个人条目保留（D-040）。
 
 ---
 
@@ -1823,7 +1822,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | 可观测 | 链路 | 创建/唤醒全链路 Trace（OpenTelemetry） |
 | 兼容 | 浏览器 | Chrome/Edge/Firefox/Safari 最近 2 个大版本 |
 | 兼容 | 桌面端 | macOS 12+、Windows 10+、Ubuntu 22.04+ |
-| 兼容 | 执行目标 | K8s / K3s 1.27+；Docker 24+；Linux 内核 5.10+、systemd、cgroup v2；裸金属与 KVM 型 VPS；容器型 VPS（OpenVZ/LXC）仅支持 SSH 模式 |
+| 兼容 | 执行目标 | K8s / K3s 1.27+；Docker 默认路由模式 28+（API 1.48+，显式 internal 模式仍兼容 24+）；Linux 内核 5.10+、systemd、cgroup v2；裸金属与 KVM 型 VPS；容器型 VPS（OpenVZ/LXC）仅支持 SSH 模式 |
 | 可维护 | 平台升级 | 无需停机（Helm）；数据库迁移向前兼容一个版本 |
 | 国际化 | 语言 | 简体中文与英文均为 P0（用户客户端范围见 11.8） |
 | 主题 | 外观 | 浅色 / 深色 / 跟随系统 × 多个色彩主题，支持租户品牌主色（P0，见 10.4） |
@@ -2000,7 +1999,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | 20 | T3 Code 私有镜像基线 | 上游 main 固定提交（M0 使用 nightly 标签 `v0.0.46-nightly.20261010.2922`），正式标签发布后切换 | 4.3.3、11.6 |
 | 21 | Agent 插件的管理方式（2026-10-13） | 与 Skill / MCP 类似：租户管理员提供租户公用插件，成员按实例选择是否使用；新插件默认"可选"；项目可调整下发方式或停用；P0 | 9.8 |
 | 22 | 项目管理员能否新增项目自用的 Agent 插件（2026-10-13） | P0 不允许：插件钩子会在 Agent 事件中自动执行命令，新增限于租户管理员；项目管理员只能调整租户公用插件在本项目的下发方式 | 9.8 |
-| 23 | 首批支持插件的 Agent（2026-10-13） | Claude Code 与 Codex；OpenCode 与 Cursor 的插件支持在 S 系列任务开发期间调研后再定，不支持的 Agent 不显示插件 | 9.8 |
+| 23 | 首批支持插件的 Agent（2026-10-13） | Claude Code 与 Codex；2026-10-15 调研确认 OpenCode 使用 JS/TS 插件，Cursor 支持 Agent Plugins / Cursor 插件格式（D-040）；两者仍需独立适配与安装验证，完成前不显示插件能力 | 9.8 |
 
 新的待决问题：暂无。
 

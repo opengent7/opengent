@@ -9,9 +9,11 @@
     "role": "Tenant role",
     "status": "Status",
     "joined": "Joined",
+    "lastLogin": "Last sign-in",
     "projects": "Projects",
     "expires": "Expires"
   },
+  "neverLoggedIn": "Never",
   "roles": {
     "tenant_admin": "Tenant admin",
     "member": "Member",
@@ -41,8 +43,8 @@
     "projectsHelp": "They join the selected projects as project members; you can change their role in the project later.",
     "joined": "Added to the tenant",
     "invited": "Invitation created",
-    "linkTitle": "Invitation link",
-    "linkDescription": "No invitation e-mail was sent (e-mail isn't configured). Share the link below; it is shown only once."
+    "deliveryFailedTitle": "Invitation e-mail wasn't sent",
+    "deliveryFailedDescription": "The invitation was created, but delivery failed. Check the e-mail service, then revoke and invite again."
   },
   "revoke": {
     "action": "Revoke",

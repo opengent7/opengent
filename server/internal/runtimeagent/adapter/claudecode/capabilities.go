@@ -41,13 +41,16 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 		return fmt.Errorf("claude skills: %w", err)
 	}
 	servers := map[string]any{}
+	origins := map[string]capsync.Origin{}
 	for _, m := range capsync.For(p.MCP, Agent) {
 		if s, ok := mcpServer(e, m); ok {
 			servers[m.Name] = s
+			origins[m.Name] = m.Origin()
 		}
 	}
 	if err := capsync.MergeConfig(e, UserConfig, "json", "claude-mcp.json", capsync.Managed{
 		Sections: map[string]map[string]any{"mcpServers": servers},
+		Origins:  map[string]map[string]capsync.Origin{"mcpServers": origins},
 	}); err != nil {
 		return fmt.Errorf("claude mcp: %w", err)
 	}

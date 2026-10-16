@@ -76,9 +76,13 @@ func (s *CapabilityService) ListMcpServers(ctx context.Context, projectID string
 		if err != nil {
 			return err
 		}
+		projectModes, err := loadMemberProjectModes(ctx, q, a, projectID)
+		if err != nil {
+			return err
+		}
 		var keep []sqlc.McpServer
 		for _, r := range rows {
-			if a.visible(r.Scope, r.ProjectID, r.Status) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID) {
+			if a.capabilityVisible(mcpEntry(r), r.ID, projectID, projectModes) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID) {
 				keep = append(keep, r)
 			}
 		}
@@ -167,14 +171,24 @@ func loadMcp(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manag
 	} else {
 		r, err = q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: a.tenantID, ID: id})
 	}
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(r.Scope, r.ProjectID, r.Status)) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errs.NotFound("mcp server")
 	}
 	if err != nil {
 		return r, err
 	}
+	if !a.visible(r.Scope, r.ProjectID, r.Status) {
+		return r, errs.NotFound("mcp server")
+	}
 	if manage {
 		return r, a.canManage(r.Scope, r.ProjectID)
+	}
+	projectModes, err := loadMemberProjectModes(ctx, q, a, "")
+	if err != nil {
+		return r, err
+	}
+	if !a.capabilityVisible(mcpEntry(r), r.ID, "", projectModes) {
+		return r, errs.NotFound("mcp server")
 	}
 	return r, nil
 }

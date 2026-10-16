@@ -1,0 +1,96 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestLoadNodeEnv(t *testing.T) {
+	t.Setenv("OPENGENT_NODE_LOG_LEVEL", "debug")
+	t.Setenv("OPENGENT_NODE_EGRESS", "open")
+	t.Setenv("OPENGENT_NODE_EGRESS_IMAGE", "registry.test/egress:v1")
+	t.Setenv("OPENGENT_NODE_EGRESS_DIR", "/tmp/egress")
+	t.Setenv("OPENGENT_NODE_EGRESS_VOLUME", "egress-data")
+	t.Setenv("OPENGENT_NODE_HOST_FIREWALL", "off")
+	t.Setenv("OPENGENT_NODE_DEV", "1")
+
+	cfg := LoadNodeEnv("registry.test/egress:default")
+	if cfg.LogLevel != "debug" || cfg.StateDir != "/var/lib/opengent-node" || cfg.Egress != "open" ||
+		cfg.EgressImage != "registry.test/egress:v1" || cfg.EgressDir != "/tmp/egress" ||
+		cfg.EgressVolume != "egress-data" || cfg.HostFirewall != "off" || !cfg.Development {
+		t.Fatalf("node config: %+v", cfg)
+	}
+}
+
+func TestLoadEgressEnv(t *testing.T) {
+	t.Setenv("OPENGENT_EGRESS_POLICY_FILE", "/tmp/policy.json")
+	t.Setenv("OPENGENT_EGRESS_LISTEN_IP", "127.0.0.1")
+	t.Setenv("OPENGENT_EGRESS_PROXY_IP", "auto")
+	t.Setenv("OPENGENT_EGRESS_PORTS", "443,8443")
+	t.Setenv("OPENGENT_EGRESS_CONNECT_PORT", "8080")
+	t.Setenv("OPENGENT_EGRESS_UPSTREAM_DNS", "1.1.1.1:53")
+
+	cfg, err := LoadEgressEnv()
+	if err != nil || cfg.PolicyFile != "/tmp/policy.json" || cfg.ListenIP != "127.0.0.1" || cfg.ProxyIP != "auto" ||
+		cfg.Ports != "443,8443" || cfg.ConnectPort != 8080 || cfg.DNSPort != 53 ||
+		cfg.UpstreamDNS != "1.1.1.1:53" || cfg.ReloadInterval != 5*time.Second {
+		t.Fatalf("egress config: %+v, err %v", cfg, err)
+	}
+}
+
+func TestLoadEntrypointEnvRejectsInvalidNumbers(t *testing.T) {
+	for _, tt := range []struct{ key, value string }{
+		{"OPENGENT_EGRESS_DNS_PORT", "invalid"},
+		{"OPENGENT_EGRESS_DNS_PORT", "70000"},
+		{"OPENGENT_EGRESS_CONNECT_PORT", "-1"},
+	} {
+		t.Run(tt.key+"="+tt.value, func(t *testing.T) {
+			t.Setenv(tt.key, tt.value)
+			if _, err := LoadEgressEnv(); err == nil || !strings.Contains(err.Error(), tt.key) {
+				t.Fatalf("LoadEgressEnv() error = %v, want error naming %s", err, tt.key)
+			}
+		})
+	}
+	for _, value := range []string{"invalid", "-1", "4294967296"} {
+		t.Run("OPENGENT_AGENT_UID="+value, func(t *testing.T) {
+			t.Setenv("OPENGENT_AGENT_UID", value)
+			if _, err := LoadRuntimeAgentEnv(); err == nil || !strings.Contains(err.Error(), "OPENGENT_AGENT_UID") {
+				t.Fatalf("LoadRuntimeAgentEnv() error = %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadRuntimeEntrypointEnv(t *testing.T) {
+	t.Setenv("OPENGENT_LOG_LEVEL", "warn")
+	t.Setenv("OPENGENT_PLATFORM_CA", "pem")
+	t.Setenv("OPENGENT_FORWARD_ADDR", ":17443")
+	t.Setenv("OPENGENT_CONTROL_ADDR", ":17444")
+	t.Setenv("OPENGENT_RUNTIME_ADDR", "127.0.0.1:13773")
+	t.Setenv("OPENGENT_INIT_SOCKET", "/tmp/init.sock")
+	t.Setenv("OPENGENT_AGENT_UID", "20002")
+	t.Setenv("OPENGENT_T3_BIN", "/opt/t3")
+	t.Setenv("OPENGENT_RUNTIME_AGENT_BIN", "/opt/runtime-agent")
+
+	runtime, err := LoadRuntimeAgentEnv()
+	if err != nil || runtime.LogLevel != "warn" || runtime.PlatformCA != "pem" || runtime.ForwardAddr != ":17443" ||
+		runtime.ControlAddr != ":17444" || runtime.RuntimeAddr != "127.0.0.1:13773" ||
+		runtime.InitSocket != "/tmp/init.sock" || runtime.AgentUID != 20002 {
+		t.Fatalf("runtime-agent config: %+v, err %v", runtime, err)
+	}
+	init := LoadOGInitEnv()
+	if init.LogLevel != "warn" || init.T3Bin != "/opt/t3" || init.RuntimeAgentBin != "/opt/runtime-agent" {
+		t.Fatalf("og-init config: %+v", init)
+	}
+}
+
+func TestLoadOGCTLEnv(t *testing.T) {
+	t.Setenv("OPENGENT_BASE_URL", "https://platform.test/")
+	t.Setenv("OPENGENT_API_KEY", "token")
+	t.Setenv("OPENGENT_TENANT", "tenant")
+	cfg := LoadOGCTLEnv()
+	if cfg.BaseURL != "https://platform.test/" || cfg.APIKey != "token" || cfg.Tenant != "tenant" {
+		t.Fatalf("ogctl config: %+v", cfg)
+	}
+}

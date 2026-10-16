@@ -148,6 +148,17 @@ message Hello {
 message Heartbeat {
   Resources used = 1;
   int32 running_instances = 2;
+  // 未启用宿主防火墙或旧版 Node Agent 不发送本字段。
+  HostFirewallStatus host_firewall = 3;
+}
+
+// HostFirewallStatus 表示节点能否保证路由实例的出站隔离。
+message HostFirewallStatus {
+  bool healthy = 1;
+  // 一次连续故障共用一个随机标识，控制面据此去重通知。
+  string incident_id = 2;
+  // Node Agent 进程内每次健康状态变化时递增；初始快照为 1。
+  int64 transition_sequence = 3;
 }
 
 // InstanceStatus 是实例在节点上的实际状态。
@@ -165,7 +176,7 @@ message OperationResult {
   string message = 4;
 }
 
-// ReconcileReport 是节点启动或重连后上报的全量实例状态（以容器标签为准）。
+// ReconcileReport 是节点启动、重连及每个心跳周期上报的全量实例状态（以容器标签为准）。
 message ReconcileReport {
   repeated InstanceStatus instances = 1;
 }

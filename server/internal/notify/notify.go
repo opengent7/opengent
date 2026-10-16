@@ -29,6 +29,9 @@ func New(mailer Mailer, tr translator, publicURL string, logger *slog.Logger) *N
 	return &Notifier{mailer: mailer, tr: tr, publicURL: publicURL, logger: logger}
 }
 
+// MailEnabled 报告是否配置了 SMTP。依赖邮件才能完成的流程据此在写入状态前拒绝。
+func (n *Notifier) MailEnabled() bool { return n != nil && n.mailer != nil }
+
 // Invitation 是邀请邮件的内容。
 type Invitation struct {
 	To          string
@@ -44,7 +47,7 @@ type Invitation struct {
 // SendInvitation 发送邀请邮件。链接指向 Web 端的接受页面，令牌放在 URL 片段（#）中：
 // 片段不会发送给服务器，也就不会出现在访问日志与 Referer 中；页面读取后经请求体调用接受接口。
 func (n *Notifier) SendInvitation(ctx context.Context, inv Invitation) error {
-	link := n.link("/invite", url.Values{}) + "#token=" + url.QueryEscape(inv.Token)
+	link := n.link("/admin/invite", url.Values{}) + "#token=" + url.QueryEscape(inv.Token)
 	data := map[string]any{
 		"TenantName": inv.TenantName, "InviterName": inv.InviterName, "AcceptURL": link,
 		"Role": n.role(inv.Role, inv.Locale), "ExpiresAt": formatTime(inv.ExpiresAt, inv.Timezone),
@@ -82,7 +85,7 @@ func (n *Notifier) SendJoined(ctx context.Context, j Joined) error {
 func (n *Notifier) joinedData(j Joined) map[string]any {
 	return map[string]any{
 		"TenantName": j.TenantName, "InviterName": j.InviterName,
-		"Role": n.role(j.Role, j.Locale), "LoginURL": n.link("/login", nil),
+		"Role": n.role(j.Role, j.Locale), "LoginURL": n.link("/admin/login", nil),
 	}
 }
 
@@ -148,3 +151,10 @@ func (n *Notifier) SendTemplate(ctx context.Context, to, locale, key string, dat
 
 // Link 返回平台内页面的地址。
 func (n *Notifier) Link(path string) string { return n.link(path, nil) }
+
+// SendSSOVerification 验证邮箱所有权，防止租户 IdP 抢占其他人的平台身份。
+func (n *Notifier) SendSSOVerification(ctx context.Context, to, locale, tenantName, token string) error {
+	return n.send(ctx, to, locale, "mail.sso_verification", map[string]any{
+		"TenantName": tenantName, "VerifyURL": n.link("/admin/sso/verify", url.Values{}) + "#token=" + url.QueryEscape(token),
+	})
+}

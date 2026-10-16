@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/nodeagent"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
@@ -47,14 +48,14 @@ type NodeOptions struct {
 	StateDir string
 	// SubnetPool 是租户网络的地址池（例如 10.213.0.0/16）；为空时使用 Docker 默认地址池。
 	SubnetPool netip.Prefix
-	// Egress 是出站模式：proxy（默认，内部网络 + 出站代理，需求文档 §8.6.7）或 open（本地开发，实例直接出站）。
+	// Egress 是出站模式：proxy（默认，隔离网络 + 出站代理，需求文档 §8.6.7）或 open（本地开发，实例直接出站）。
 	Egress string
 	// EgressImage 是出站代理镜像；EgressDir 是宿主机上存放策略文件的目录（只读挂载进代理容器）。
 	EgressImage string
 	EgressDir   string
 	// EgressVolume 非空时代理容器挂载该卷（Node Agent 运行在容器中、EgressDir 是同一个卷的挂载点）。
 	EgressVolume string
-	// HostFirewall 是宿主机侧的补充防线：nftables（出站代理模式下的默认值）或 off。
+	// HostFirewall 是路由实例网络的主隔离边界：nftables（出站代理模式下的默认值）或 off（改用 internal 网络）。
 	HostFirewall string
 	// Development 为真时才允许 open 模式。
 	Development bool
@@ -73,16 +74,30 @@ const (
 )
 
 // RunNode 运行 Node Agent：连接 Tunnel Hub 并保持连接，执行实例操作，直到 ctx 取消。
-// Node Agent 退出或重启不影响运行中的实例（容器由 Docker 管理，重连后按标签对账）。
+// 使用路由实例网络时，Node Agent 会先恢复宿主机防火墙，再由控制面对账恢复期望运行的实例。
 func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	st, ca, certs, err := nodeagent.Load(opts.StateDir)
 	if err != nil {
 		return err
 	}
 	dopts := docker.Options{ReadOnlyRootfs: true, SubnetPool: opts.SubnetPool}
+	var firewall *nodeagent.HostFirewall
 	switch opts.Egress {
 	case "", EgressProxy:
 		dopts.Egress = &docker.EgressOptions{Image: opts.EgressImage, PolicyDir: opts.EgressDir, PolicyVolume: opts.EgressVolume}
+		switch opts.HostFirewall {
+		case "", HostFirewallNftables:
+			pool := opts.SubnetPool
+			if !pool.IsValid() {
+				pool = docker.DefaultEgressSubnetPool
+			}
+			firewall = &nodeagent.HostFirewall{Pool: pool}
+			dopts.Egress.Routed = true
+		case HostFirewallOff:
+			logger.Warn("host firewall is off: only Docker's internal networks isolate instances")
+		default:
+			return fmt.Errorf("unknown host firewall mode %q", opts.HostFirewall)
+		}
 	case EgressOpen:
 		if !opts.Development {
 			return errors.New("the open egress mode is only for local development (set OPENGENT_NODE_DEV=1); production nodes must use the egress proxy")
@@ -91,40 +106,94 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	default:
 		return fmt.Errorf("unknown egress mode %q", opts.Egress)
 	}
+	// 这里只创建 Docker client 并只读枚举网络。旧版地址池中的路由网络也必须在同一次 nft 事务中
+	// 恢复默认拒绝，之后才能初始化实际 Provider 或执行任何网络/实例创建、启动操作。
+	inspector, err := docker.New(docker.Options{})
+	if err != nil {
+		return err
+	}
+	routedSubnets, err := inspector.RoutedEgressSubnets(ctx)
+	if err != nil {
+		logger.ErrorContext(ctx, "enumerate routed instance networks; refusing to guess emergency-stop targets", "error", err)
+		_ = inspector.Close()
+		return fmt.Errorf("enumerate routed instance networks: %w", err)
+	}
+	if firewall != nil {
+		firewall.Pools = routedSubnets
+		if err := firewall.Apply(ctx, nil); err != nil {
+			logger.ErrorContext(ctx, "initialize host firewall", "error", err)
+			containErr := containRoutedInstances(ctx, inspector, logger)
+			_ = inspector.Close()
+			return errors.Join(
+				fmt.Errorf("%w (the node agent needs nft and CAP_NET_ADMIN in the host network namespace)", err),
+				containErr,
+			)
+		}
+	} else if len(routedSubnets) > 0 {
+		// host-firewall=off 或开放模式不能继承仍有默认路由的旧实例。先恢复默认拒绝再拒绝启动；
+		// 原有成功规则在 Apply 失败时保持不变，不修改任何 Docker 资源。
+		emergency := &nodeagent.HostFirewall{Pools: routedSubnets}
+		if err := emergency.Apply(ctx, nil); err != nil {
+			logger.ErrorContext(ctx, "protect existing routed instance networks", "error", err)
+			containErr := containRoutedInstances(ctx, inspector, logger)
+			_ = inspector.Close()
+			return errors.Join(fmt.Errorf("protect existing routed instance networks: %w", err), containErr)
+		}
+		_ = inspector.Close()
+		return errors.New("existing routed instance networks require the nftables host firewall; stop and migrate those instances before disabling it")
+	}
+	_ = inspector.Close()
 	prov, err := docker.New(dopts)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = prov.Close() }()
+	if err := prov.ValidateEgressNetworkMode(ctx); err != nil {
+		return err
+	}
 	agent := nodeagent.New(prov, version.Version, logger.With("node_id", st.NodeID))
+	var ensureGate *nodeagent.EnsureGate
+	if firewall != nil {
+		ensureGate = nodeagent.NewEnsureGate(firewall.Ensure)
+		agent.SetEnsureGate(ensureGate)
+		prov.SetStartBarrier(ensureGate.Run)
+	}
+	var collector *nodeagent.BlockCollector
 	if dopts.Egress != nil {
-		writer := &nodeagent.EgressWriter{Dir: opts.EgressDir, Addr: prov}
-		switch opts.HostFirewall {
-		case "", HostFirewallNftables:
-			pool := opts.SubnetPool
-			if !pool.IsValid() {
-				pool = docker.DefaultEgressSubnetPool
-			}
-			writer.Firewall = &nodeagent.HostFirewall{Pool: pool}
-			// 启动时先装上默认拒绝（还没有实例与代理的放行对），失败时拒绝启动：缺少补充防线时不应静默运行。
-			if err := writer.Firewall.Apply(ctx, nil); err != nil {
-				return fmt.Errorf("%w (the node agent needs nft and CAP_NET_ADMIN in the host network namespace; use --host-firewall=off to skip)", err)
-			}
-		case HostFirewallOff:
-			logger.Warn("host firewall is off: only Docker's internal networks isolate instances")
-		default:
-			return fmt.Errorf("unknown host firewall mode %q", opts.HostFirewall)
-		}
+		writer := &nodeagent.EgressWriter{Dir: opts.EgressDir, Addr: prov, Firewall: firewall}
 		agent.SetEgress(writer)
+		collector = &nodeagent.BlockCollector{
+			Source: prov, Firewall: firewall, Logger: logger.With("component", "egress-blocks"),
+			OnFirewallHealth: agent.ReportFirewallHealth,
+			OnFirewallFailure: func(ctx context.Context, _ error) error {
+				if ensureGate != nil {
+					return ensureGate.Exclusive(func() error { return containRoutedInstances(ctx, prov, logger) })
+				}
+				return containRoutedInstances(ctx, prov, logger)
+			},
+		}
+		if firewall != nil {
+			agent.SetFirewallHealth(collector.FirewallHealth)
+		} else {
+			// Internal-only instance networks have no host route to protect. This
+			// explicit snapshot is installed only after network validation above;
+			// a missing callback from an old or misconfigured Agent remains unknown.
+			agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
+		}
+	} else if firewall == nil {
+		// EgressOpen reaches here only after the explicit Development check and
+		// the routed-network safety check above. Report that the scheduling gate
+		// is satisfied; this does not claim that nftables is installed.
+		agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
 	}
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,
-		Node: agent.NodeInfo, Reconcile: agent.Reconcile, Heartbeat: agent.Heartbeat,
+		Node: agent.NodeInfo, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
 		Handler: agent, Dial: agent.Dial, Logger: logger,
 	})
 	agent.SetSender(tun)
-	if dopts.Egress != nil {
-		collector := &nodeagent.BlockCollector{Source: prov, Send: tun.Send, Logger: logger.With("component", "egress-blocks")}
+	if collector != nil {
+		collector.Send = tun.Send
 		go collector.Run(ctx)
 	}
 	usage := &nodeagent.UsageReporter{Source: prov, Send: tun.Send, Logger: logger.With("component", "volume-usage")}
@@ -132,5 +201,23 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	logger.Info("node agent started", "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
 	err = tun.Run(ctx)
 	agent.Wait()
+	return err
+}
+
+func hostFirewallNotRequiredHealth() nodeagent.FirewallHealth {
+	return nodeagent.FirewallHealth{Healthy: true, TransitionSequence: 1}
+}
+
+type routedInstanceStopper interface {
+	StopRoutedInstances(ctx context.Context) (int, error)
+}
+
+func containRoutedInstances(ctx context.Context, stopper routedInstanceStopper, logger *slog.Logger) error {
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	stopped, err := stopper.StopRoutedInstances(stopCtx)
+	if stopped > 0 {
+		logger.ErrorContext(ctx, "stopped routed instances after host firewall failure", "instances", stopped)
+	}
 	return err
 }

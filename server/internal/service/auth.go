@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"math/big"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -134,28 +136,39 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 func (s *AuthService) StartSession(ctx context.Context, user sqlc.User, device, action string, params map[string]any) (*Tokens, error) {
 	var tokens *Tokens
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		if err := q.RecordLoginSuccess(ctx, sqlc.RecordLoginSuccessParams{ID: user.ID, Now: ts(s.clock.Now())}); err != nil {
-			return err
-		}
-		id := ids.New(ids.Session)
-		t, err := s.createSession(ctx, q, user, id, id, "", device)
-		if err != nil {
-			return err
-		}
-		tokens = t
-		p := map[string]any{"session_id": id}
-		for k, v := range params {
-			p[k] = v
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			ActorType: audit.ActorUser, ActorID: user.ID,
-			Action: action, ResourceType: "user", ResourceID: user.ID, Params: p,
-		})
+		var err error
+		tokens, err = s.startSessionWithQueries(ctx, q, user, device, action, "", params)
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start session for %s: %w", user.ID, err)
 	}
 	return tokens, nil
+}
+
+func (s *AuthService) startSessionWithQueries(
+	ctx context.Context,
+	q *sqlc.Queries,
+	user sqlc.User,
+	device, action, tenantID string,
+	params map[string]any,
+) (*Tokens, error) {
+	if err := q.RecordLoginSuccess(ctx, sqlc.RecordLoginSuccessParams{ID: user.ID, Now: ts(s.clock.Now())}); err != nil {
+		return nil, err
+	}
+	id := ids.New(ids.Session)
+	tokens, err := s.createSession(ctx, q, user, id, id, "", device)
+	if err != nil {
+		return nil, err
+	}
+	p := map[string]any{"session_id": id}
+	for k, v := range params {
+		p[k] = v
+	}
+	return tokens, s.audit.Record(ctx, q, audit.Entry{
+		TenantID: tenantID, ActorType: audit.ActorUser, ActorID: user.ID,
+		Action: action, ResourceType: "user", ResourceID: user.ID, Params: p,
+	})
 }
 
 // recordBadPassword 记录一次密码错误，达到阈值时锁定账号；刚好触发锁定时返回 ACCOUNT_LOCKED。
@@ -238,7 +251,18 @@ func (s *AuthService) createSession(ctx context.Context, q *sqlc.Queries, user s
 
 // Refresh 用 Refresh Token 换取新令牌并轮换 Refresh Token。
 func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens, error) {
+	if refreshToken == "" {
+		return nil, errInvalidSession
+	}
 	if !auth.LooksLikeRefreshToken(refreshToken) {
+		if err := s.allowAnonymousRefreshFailure(ctx); err != nil {
+			return nil, err
+		}
+		if err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+			return s.recordRefreshFailure(ctx, q, "", "", "malformed")
+		}); err != nil {
+			return nil, fmt.Errorf("audit rejected refresh: %w", err)
+		}
 		return nil, errInvalidSession
 	}
 	now := s.clock.Now()
@@ -250,8 +274,11 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
 		sess, err := q.GetAuthSessionByTokenHash(ctx, auth.HashRefreshToken(refreshToken))
 		if errors.Is(err, pgx.ErrNoRows) {
+			if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
+				return nil
+			}
 			result = errInvalidSession
-			return nil
+			return s.recordRefreshFailure(ctx, q, "", "", "unknown")
 		}
 		if err != nil {
 			return err
@@ -259,13 +286,18 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens
 		if sess.RevokedAt.Valid {
 			result = errInvalidSession
 			if !domain.RefreshReuseIsTheft(sess.RevokedAt.Time, now, s.cfg.RefreshReuseGrace) {
-				return nil
+				return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "rotated")
 			}
 			n, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{
 				FamilyID: sess.FamilyID, UserID: sess.UserID, Now: ts(now),
 			})
-			if err != nil || n == 0 {
+			if err != nil {
 				return err
+			}
+			if n == 0 {
+				// 整个会话族已经被吊销（例如登出或此前已处理过重放），本次请求只记一次普通拒绝，
+				// 不重复生成 refreshTokenReuse 事件。
+				return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "revoked")
 			}
 			return s.audit.Record(ctx, q, audit.Entry{
 				ActorType: audit.ActorUser, ActorID: sess.UserID,
@@ -275,7 +307,7 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens
 		}
 		if !sess.ExpiresAt.Time.After(now) {
 			result = errInvalidSession
-			return nil
+			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "expired")
 		}
 		user, err := q.GetUser(ctx, sess.UserID)
 		if err != nil {
@@ -283,16 +315,24 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens
 		}
 		if user.Status != "active" {
 			result = errAccountDisabled
-			_, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{
+			if _, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{
 				FamilyID: sess.FamilyID, UserID: sess.UserID, Now: ts(now),
-			})
-			return err
+			}); err != nil {
+				return err
+			}
+			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "account_disabled")
 		}
 		if err := q.RevokeAuthSession(ctx, sqlc.RevokeAuthSessionParams{ID: sess.ID, RevokedAt: ts(now)}); err != nil {
 			return err
 		}
 		tokens, err = s.createSession(ctx, q, user, ids.New(ids.Session), sess.FamilyID, sess.ID, sess.Device)
-		return err
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			ActorType: audit.ActorUser, ActorID: sess.UserID,
+			Action: "refreshToken", ResourceType: "session", ResourceID: sess.FamilyID,
+		})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("refresh session: %w", err)
@@ -301,6 +341,31 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens
 		return nil, result
 	}
 	return tokens, nil
+}
+
+// allowAnonymousRefreshFailure 按来源 IP 限制无法归属到会话的刷新失败。它们只能记为匿名审计，
+// 不限流时任何人都能用伪造令牌无限写入 audit_logs；正常客户端持有有效令牌，不会消耗该额度。
+func (s *AuthService) allowAnonymousRefreshFailure(ctx context.Context) error {
+	if ok, retry := s.limiter.Allow("refresh:invalid:ip:" + clientinfo.From(ctx).IP); !ok {
+		return rateLimited(retry)
+	}
+	return nil
+}
+
+func (s *AuthService) recordRefreshFailure(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID, familyID, reason string,
+) error {
+	actorID := userID
+	if actorID == "" {
+		actorID = "anonymous"
+	}
+	return s.audit.Record(ctx, q, audit.Entry{
+		ActorType: audit.ActorUser, ActorID: actorID,
+		Action: "refreshToken", ResourceType: "session", ResourceID: familyID,
+		Result: audit.ResultFailure, Params: map[string]any{"reason": reason},
+	})
 }
 
 // Logout 吊销 Refresh Token 所属的整次登录。令牌无效时视为已登出。
@@ -533,13 +598,19 @@ func (s *AuthService) EnsureSuperAdmin(ctx context.Context, in BootstrapInput) (
 
 // randomPassword 生成 24 位初始密码，字符集去掉了容易混淆的字符。
 func randomPassword() (string, error) {
+	return randomPasswordFrom(rand.Reader)
+}
+
+func randomPasswordFrom(reader io.Reader) (string, error) {
 	const alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	b := make([]byte, 24)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generate password: %w", err)
-	}
+	limit := big.NewInt(int64(len(alphabet)))
 	for i := range b {
-		b[i] = alphabet[int(b[i])%len(alphabet)]
+		n, err := rand.Int(reader, limit)
+		if err != nil {
+			return "", fmt.Errorf("generate password: %w", err)
+		}
+		b[i] = alphabet[n.Int64()]
 	}
 	return string(b), nil
 }

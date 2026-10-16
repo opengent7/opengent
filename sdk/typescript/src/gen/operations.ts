@@ -31,9 +31,11 @@ export const operations = {
   auth: {
     createNativeAuthorization: { method: "post", path: "/auth/native/authorizations", operationId: "createNativeAuthorization" },
     exchangeNativeAuthorization: { method: "post", path: "/auth/native/token", operationId: "exchangeNativeAuthorization" },
+    getOIDCVerificationInfo: { method: "post", path: "/auth/oidc:verification-info", operationId: "getOIDCVerificationInfo" },
     login: { method: "post", path: "/auth/login", operationId: "login" },
     logout: { method: "post", path: "/auth/logout", operationId: "logout" },
     refreshToken: { method: "post", path: "/auth/refresh", operationId: "refreshToken" },
+    verifyOIDCEmail: { method: "post", path: "/auth/oidc:verify", operationId: "verifyOIDCEmail" },
   },
   branding: {
     createTenantBrandAsset: { method: "post", path: "/tenants/{tenant}/brand-assets", operationId: "createTenantBrandAsset" },

@@ -9,9 +9,11 @@
     "role": "租户角色",
     "status": "状态",
     "joined": "加入时间",
+    "lastLogin": "最近登录",
     "projects": "项目",
     "expires": "过期时间"
   },
+  "neverLoggedIn": "从未登录",
   "roles": {
     "tenant_admin": "租户管理员",
     "member": "成员",
@@ -41,8 +43,8 @@
     "projectsHelp": "以项目成员身份加入所选项目，之后可以在项目中调整角色。",
     "joined": "已加入租户",
     "invited": "邀请已创建",
-    "linkTitle": "邀请链接",
-    "linkDescription": "邀请邮件未发出（未配置邮件服务）。请把下面的链接发给对方，链接只显示这一次。"
+    "deliveryFailedTitle": "邀请邮件未发出",
+    "deliveryFailedDescription": "邀请已创建，但邮件发送失败。请检查邮件服务后撤销并重新邀请。"
   },
   "revoke": {
     "action": "撤销",

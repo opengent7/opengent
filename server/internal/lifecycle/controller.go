@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,15 +48,19 @@ const (
 
 // 操作失败时写入实例 status_reason 与 operations.error_code 的原因码。
 const (
-	ReasonNoCapacity          = "NO_CAPACITY"
-	ReasonNodeUnavailable     = "NODE_UNAVAILABLE"
-	ReasonNodeFailed          = "NODE_OPERATION_FAILED"
-	ReasonNodeTimeout         = "NODE_TIMEOUT"
-	ReasonRuntimeNotReady     = "RUNTIME_NOT_READY"
-	ReasonSessionRevokeFailed = "SESSION_REVOKE_FAILED"
-	ReasonNodeRemoved         = "NODE_REMOVED"
-	ReasonInstanceNotFound    = "INSTANCE_NOT_FOUND"
+	ReasonNoCapacity            = "NO_CAPACITY"
+	ReasonNodeUnavailable       = "NODE_UNAVAILABLE"
+	ReasonNodeFailed            = "NODE_OPERATION_FAILED"
+	ReasonNodeTimeout           = "NODE_TIMEOUT"
+	ReasonRuntimeNotReady       = "RUNTIME_NOT_READY"
+	ReasonSessionRevokeFailed   = "SESSION_REVOKE_FAILED"
+	ReasonNodeRemoved           = "NODE_REMOVED"
+	ReasonInstanceNotFound      = "INSTANCE_NOT_FOUND"
+	ReasonHostFirewallUnhealthy = "HOST_FIREWALL_UNHEALTHY"
+	ReasonInstanceClassDeleted  = "INSTANCE_CLASS_DELETED"
 )
+
+var errInstanceClassDeleted = errors.New("instance class deleted")
 
 // timeNow 是控制器的当前时间。阶段起始时间由数据库写入，控制器与数据库在同一时钟体系下比较。
 var timeNow = func() time.Time { return time.Now().UTC() }
@@ -108,10 +113,14 @@ type IdleSweeper interface {
 
 // Controller 推进实例操作。
 type Controller struct {
-	o              Options
-	queue          *Queue
-	configMu       sync.Mutex
-	configByOp     map[string]*configEntry
+	o          Options
+	queue      *Queue
+	configMu   sync.Mutex
+	configByOp map[string]*configEntry
+	// pausedOps 记录本进程已为哪些操作记过"因防火墙暂停"的 Warn 日志：暂停期间每个轮询周期都会经过
+	// 暂停检查，只在进入和恢复时各记一次，避免刷屏又不让操作无声地卡住。
+	pauseMu        sync.Mutex
+	pausedOps      map[string]struct{}
 	idle           IdleSweeper
 	egress         EgressSyncer
 	usage          UsageRoller
@@ -215,6 +224,30 @@ func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.Agent
 	return cfg, err
 }
 
+func (c *Controller) logStartupPaused(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, msg string) {
+	c.pauseMu.Lock()
+	if c.pausedOps == nil {
+		c.pausedOps = make(map[string]struct{})
+	}
+	_, seen := c.pausedOps[op.ID]
+	c.pausedOps[op.ID] = struct{}{}
+	c.pauseMu.Unlock()
+	level := slog.LevelWarn
+	if seen {
+		level = slog.LevelDebug
+	}
+	c.o.Logger.Log(ctx, level, msg, "operation_id", op.ID, "instance_id", inst.ID, "node_id", inst.NodeID.String)
+}
+
+// forgetStartupPause 清除暂停记录，返回此前是否处于暂停。
+func (c *Controller) forgetStartupPause(opID string) bool {
+	c.pauseMu.Lock()
+	defer c.pauseMu.Unlock()
+	_, ok := c.pausedOps[opID]
+	delete(c.pausedOps, opID)
+	return ok
+}
+
 func (c *Controller) clearConfig(opID string) {
 	c.configMu.Lock()
 	if entry, ok := c.configByOp[opID]; ok {
@@ -280,6 +313,7 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		c.clearConfig(operationID)
+		c.forgetStartupPause(operationID)
 		c.o.Logger.WarnContext(ctx, "operation not found", "operation_id", operationID)
 		return finished, nil
 	}
@@ -288,10 +322,17 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 	}
 	if op.Status == OpStatusSucceeded || op.Status == OpStatusFailed {
 		c.clearConfig(op.ID)
+		c.forgetStartupPause(op.ID)
 		return finished, nil
 	}
 	if gone {
 		return c.finishOp(ctx, op, OpStatusFailed, ReasonInstanceNotFound, "the instance no longer exists")
+	}
+	if redirected, n, err := c.redirectStartupForDesiredState(ctx, op, inst); redirected || err != nil {
+		return n, err
+	}
+	if paused, n, err := c.pauseForUnhealthyFirewall(ctx, op, inst); paused || err != nil {
+		return n, err
 	}
 	if op.Phase != phaseConfigure {
 		c.clearConfig(op.ID)
@@ -327,6 +368,97 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 		return c.awaitNode(ctx, op, inst, c.o.StopTimeout, phaseDelete, c.purged)
 	}
 	return c.fail(ctx, op, inst, "INTERNAL", "unknown operation phase "+op.Phase)
+}
+
+// redirectStartupForDesiredState gives policy and tenant stop requests priority
+// over a queued startup. An Ensure already in flight is allowed to report its
+// result before reusing the operation attempt number for Stop, so a late Ensure
+// result cannot be mistaken for a successful Stop.
+func (c *Controller) redirectStartupForDesiredState(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, next, error) {
+	if inst.DesiredState != "stopped" && inst.DesiredState != "hibernated" {
+		return false, next{}, nil
+	}
+	switch op.Phase {
+	case phaseEnsure, phaseRevokeBeforeConfigure, phaseConfigure, phaseAwaitReady:
+	case phaseAwaitEnsure:
+		if op.NodeResult == "" {
+			return false, next{}, nil
+		}
+	default:
+		return false, next{}, nil
+	}
+	c.clearConfig(op.ID)
+	c.forgetStartupPause(op.ID)
+	n, err := c.setPhase(ctx, op, phaseStop, 0)
+	return true, n, err
+}
+
+// pauseForUnhealthyFirewall keeps startup operations pending while the node cannot
+// enforce the routed-instance firewall. If the container may already have been
+// stopped by the Node Agent, recovery restarts from Ensure so configuration is
+// only sent to a freshly protected container. Stop and delete phases never call
+// this helper and remain available during a firewall incident.
+func (c *Controller) pauseForUnhealthyFirewall(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, next, error) {
+	switch op.Phase {
+	case phaseEnsure, phaseAwaitEnsure, phaseRevokeBeforeConfigure, phaseConfigure, phaseAwaitReady:
+	default:
+		return false, next{}, nil
+	}
+	if !inst.TargetID.Valid || !inst.NodeID.Valid {
+		return false, next{}, nil
+	}
+
+	var healthy bool
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		node, err := q.GetTargetNode(ctx, sqlc.GetTargetNodeParams{
+			TenantID: inst.TenantID,
+			TargetID: inst.TargetID.String,
+			ID:       inst.NodeID.String,
+		})
+		if err != nil {
+			return err
+		}
+		healthy = node.FirewallHealthy
+		return nil
+	})
+	if err != nil {
+		return true, next{}, fmt.Errorf("check firewall health of node %s: %w", inst.NodeID.String, err)
+	}
+	if healthy {
+		if c.forgetStartupPause(op.ID) {
+			c.o.Logger.InfoContext(ctx, "instance startup resumed after host firewall recovered",
+				"operation_id", op.ID, "instance_id", inst.ID, "node_id", inst.NodeID.String)
+		}
+		return false, next{}, nil
+	}
+	if op.Phase == phaseAwaitEnsure && op.NodeResult == "" {
+		// The command is still in flight. Keep its attempt identity until the
+		// guard reports success or failure; resetting now could accept that late
+		// result as the response to a different command.
+		return true, waitFor(c.o.PollInterval), nil
+	}
+	if op.Phase == phaseAwaitEnsure && op.NodeResult == "error" &&
+		nodeErrorCode(op.NodeError) != ReasonHostFirewallUnhealthy {
+		// Provider failures keep their normal retry budget even if a firewall
+		// incident is reported at the same time. awaitNode records the failure;
+		// the next Ensure phase will then pause on firewall health.
+		return false, next{}, nil
+	}
+
+	if op.Phase != phaseEnsure {
+		attempts := op.Attempts
+		if op.Phase == phaseAwaitEnsure && attempts > 0 {
+			// The Node Agent may have rejected this Ensure because of the same
+			// incident. A safety rejection does not consume the provider budget.
+			attempts--
+		}
+		if _, err := c.setPhase(ctx, op, phaseEnsure, attempts); err != nil {
+			return true, next{}, err
+		}
+		c.clearConfig(op.ID)
+	}
+	c.logStartupPaused(ctx, op, inst, "instance startup paused for unhealthy host firewall")
+	return true, waitFor(c.o.PollInterval), nil
 }
 
 // begin 按操作类型选择第一个阶段。
@@ -400,14 +532,28 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		if err := q.LockTenantInstances(ctx, inst.TenantID); err != nil {
 			return err
 		}
-		targets, err := q.ListTargetsForProjects(ctx, sqlc.ListTargetsForProjectsParams{TenantID: inst.TenantID, ProjectIds: []string{inst.ProjectID}})
+		class, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{
+			TenantID: inst.TenantID, Key: inst.InstanceClass,
+		})
+		// 规格删除后已有实例保留创建时的资源。已放置的实例只会回到原节点，放置时已校验过目标类型，
+		// 可以继续重试；未放置的实例没有可依据的目标类型，只能明确失败。
+		classDeleted := errors.Is(err, pgx.ErrNoRows)
+		if classDeleted && !inst.NodeID.Valid {
+			return errInstanceClassDeleted
+		}
+		if err != nil && !classDeleted {
+			return err
+		}
+		targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+			TenantID: inst.TenantID, ProjectIds: []string{inst.ProjectID}, TargetID: inst.TargetID,
+		})
 		if err != nil {
 			return err
 		}
 		runtimes := map[string]string{}
 		var targetIDs []string
 		for _, t := range targets {
-			if inst.TargetID.Valid && t.ID != inst.TargetID.String {
+			if !classDeleted && !domain.TargetTypeAllowed(class.AllowedTargetTypes, t.Type) {
 				continue
 			}
 			runtimes[t.ID] = domain.SandboxRuntimeFor(domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel))
@@ -484,6 +630,10 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 	})
 	if errors.Is(err, domain.ErrNoCapacity) {
 		return c.fail(ctx, op, inst, ReasonNoCapacity, "no available node has enough free capacity for this instance")
+	}
+	if errors.Is(err, errInstanceClassDeleted) {
+		return c.fail(ctx, op, inst, ReasonInstanceClassDeleted,
+			"the instance class "+inst.InstanceClass+" was deleted before this instance was placed on a node")
 	}
 	if err != nil {
 		return next{}, fmt.Errorf("schedule %s: %w", inst.ID, err)
@@ -590,12 +740,28 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 	case "ok":
 		return onOK(ctx, op, inst)
 	case "error":
+		if retryPhase == phaseEnsure && nodeErrorCode(op.NodeError) == ReasonHostFirewallUnhealthy {
+			attempts := op.Attempts
+			if attempts > 0 {
+				attempts--
+			}
+			if _, err := c.setPhase(ctx, op, phaseEnsure, attempts); err != nil {
+				return next{}, err
+			}
+			c.logStartupPaused(ctx, op, inst, "node rejected instance startup because host firewall is unhealthy")
+			return waitFor(max(2*c.o.PollInterval, time.Second)), nil
+		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, op.NodeError)
 	}
 	if timeNow().Sub(op.PhaseStartedAt.Time) > timeout {
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeTimeout, "the node did not report a result in time")
 	}
 	return waitFor(c.o.PollInterval), nil
+}
+
+func nodeErrorCode(detail string) string {
+	code, _, _ := strings.Cut(detail, ":")
+	return strings.TrimSpace(code)
 }
 
 // retryOrFail 在次数未用完时退避后重新发送，否则使操作失败。清除（purge）不会失败：节点恢复后继续删除。
@@ -754,8 +920,11 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded}); err != nil {
 			return err
 		}
-		if cur.DesiredState == "stopped" {
+		switch cur.DesiredState {
+		case "stopped":
 			_, _, err = Begin(ctx, q, tx, c.queue, cur, OpStop, domain.StateStopping, Actor{System: true}, "")
+		case "hibernated":
+			_, _, err = Begin(ctx, q, tx, c.queue, cur, OpHibernate, domain.StateHibernating, Actor{System: true}, "")
 		}
 		return err
 	})
@@ -769,7 +938,7 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 // stopped 完成停止类操作：停止后为 Stopped，休眠后为 Hibernated；删除（释放计算资源）后保持 DeletePending，
 // 等待宽限期到期；重启在停止后继续启动阶段。休眠期间收到停止要求（停用租户等）时紧接着开始停止。
 func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	if op.Type == OpRestart {
+	if op.Type == OpRestart && inst.DesiredState == "running" {
 		return c.setPhase(ctx, op, phaseEnsure, 0)
 	}
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -779,6 +948,13 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 			to = domain.StateStopped
 		case OpHibernate:
 			to = domain.StateHibernated
+		case OpCreate, OpRetry, OpStart, OpWake, OpRestart:
+			switch inst.DesiredState {
+			case "stopped":
+				to = domain.StateStopped
+			case "hibernated":
+				to = domain.StateHibernated
+			}
 		}
 		var cur sqlc.AgentInstance
 		if to != "" {
@@ -827,6 +1003,7 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 // 删除时释放计算资源失败，实例保持 DeletePending，到期清除时再次删除。
 func (c *Controller) fail(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, code, msg string) (next, error) {
 	c.clearConfig(op.ID)
+	c.forgetStartupPause(op.ID)
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -854,6 +1031,7 @@ func (c *Controller) fail(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 
 func (c *Controller) finishOp(ctx context.Context, op sqlc.Operation, status, code, msg string) (next, error) {
 	c.clearConfig(op.ID)
+	c.forgetStartupPause(op.ID)
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
 			TenantID: op.TenantID, ID: op.ID, Status: status, ErrorCode: code, ErrorMessage: msg,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { classifyTarget, looksPrivate, parsePorts } from "~/features/config/egress";
+import { localDateTimeToRFC3339, setCurrentTimeZone } from "~/lib/format";
 
 describe("egress helpers", () => {
   it.each([
@@ -28,5 +29,21 @@ describe("egress helpers", () => {
     expect(parsePorts("443, 8443")).toEqual([443, 8443]);
     expect(parsePorts("0")).toBeNull();
     expect(parsePorts("http")).toBeNull();
+  });
+});
+
+describe("localDateTimeToRFC3339", () => {
+  it("interprets the same wall time in the configured user or tenant time zone", () => {
+    setCurrentTimeZone("America/New_York", "Asia/Shanghai");
+    expect(localDateTimeToRFC3339("2026-10-15T09:30")).toBe("2026-10-15T13:30:00.000Z");
+
+    setCurrentTimeZone(undefined, "Asia/Shanghai");
+    expect(localDateTimeToRFC3339("2026-10-15T09:30")).toBe("2026-10-15T01:30:00.000Z");
+  });
+
+  it("omits malformed dates and wall times skipped by daylight saving", () => {
+    expect(localDateTimeToRFC3339()).toBeUndefined();
+    expect(localDateTimeToRFC3339("2026-02-30T09:30", "UTC")).toBeUndefined();
+    expect(localDateTimeToRFC3339("2026-03-08T02:30", "America/New_York")).toBeUndefined();
   });
 });

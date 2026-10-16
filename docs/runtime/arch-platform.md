@@ -1,10 +1,10 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-15（M3 P5）
+> 最后核对：2026-10-16（M2 加固并入 main）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
 
-本文描述已实现的平台结构（截至 M1b，2026-10-13）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
+本文描述已实现的平台结构（截至 M1b 修复，2026-10-16）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
 ## 组件
 
@@ -38,7 +38,8 @@ Node Agent ──TLS（固定 CA 指纹）──► 控制面注册服务（一�
 
 - 首次接入：安装命令带注册服务地址、Hub 地址、服务名与平台 CA 指纹；`opengent-node register` 用一次性注册令牌（24 小时有效）提交 CSR，换取平台内部 CA 签发的节点证书（URI SAN `opengent://node/<节点 ID>`，30 天有效，剩余不足三分之一时经 Hub 自动续期）。私钥不离开节点。
 - 控制通道：节点先发 Hello（主机、版本、部署形态、沙箱运行时、cgroup 版本、容量），Hub 回 HelloAck（心跳间隔默认 15 秒）。之后节点发心跳、实例状态、指令结果与全量对账；Hub 发 EnsureInstance、StopInstance、DeleteInstance、OpenStream。
-- 断线重连：指数退避，1 秒起、上限 30 秒；节点状态按最后心跳计算，超过 2 分钟为 NotReady，期间实例保持原状态。连上隧道即发送全量对账，控制面把节点上没有的实例标记为 `missing`。
+- 断线重连：指数退避，1 秒起、上限 30 秒；节点状态按最后心跳计算，超过 2 分钟为 NotReady，期间实例保持原状态。连上隧道及每个心跳周期均发送全量对账。控制面只在实际状态、详情或恢复退避记录变化时更新实例；稳定的重复上报不写实例行，连续未上报的实例只在首次转为 `missing` 时写入。节点心跳时间仍持续更新。
+- 宿主机重启：Node Agent 安装默认拒绝防火墙后才连接 Hub。全量对账中，仅对控制面状态和期望状态均为 `running`、节点连续报告 `stopped`、达到恢复等待时间且无进行中操作的实例排入系统重启操作，重新下发配置。首次停止至少等 15 秒再次确认，重复故障按 15 秒起指数退避、最长 15 分钟；持续运行 5 分钟后重置退避。等待期间重新检查期望状态与节点防护健康；已停止、休眠、待删除、失败或缺失的实例不自动启动（D-041）。
 - 被移除的节点即使证书有效也被拒绝连接；已在线的会话在下一次心跳时断开。
 - 数据流：Hub 发 OpenStream，节点连到实例端口后回连一条 OpenData 流（HTTP/2 多路复用），两端适配为 `net.Conn`；关闭有界（发送 fin 后最多等待 2 秒）。
 
@@ -55,17 +56,17 @@ Runtime Agent 监听两个 mTLS 端口，只接受平台 CA 签发的客户端�
 | 7443 | 转发到回环 `127.0.0.1:3773` 上的 T3 Runtime（Gateway 经此访问 T3） |
 | 7444 | 控制 API：`PUT /v1/config`（下发配置并启动 T3）、`POST /v1/pairing`（签发配对凭据）、`POST /v1/sessions:revoke`、`GET /v1/status`（就绪：T3 已能响应 HTTP 请求）、`GET /v1/activity`（活跃度，D-030）。除 `/v1/status` 外只允许平台组件证书 |
 
-og-init 只向 Runtime Agent 开放固定操作：启动 T3（写配置与环境变量）、签发成员配对凭据、吊销 T3 会话、查询状态，以及签发只读（`orchestration:read`）会话供读取编排状态。
+og-init 只向 Runtime Agent 开放固定操作：启动 T3（写配置与环境变量）、签发成员配对凭据、吊销 T3 会话、查询状态，热同步能力（`sync_capabilities`），以及签发只读（`issue_reader_session`，`orchestration:read`）会话供读取编排状态。
 
 Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全边界是客户端证书校验与租户网络隔离。
 
 ## 实例容器（Docker）
 
-- 出站代理模式（默认）下每个实例一个内部网络 `og-{instance}-net`（/28），网络中只有实例与本节点的出站代理（arch-egress.md）；开放模式（仅开发）下每个租户一个网络 `og-{tenant}`，`icc=false`，分配 /24。地址都来自 Node Agent `--subnet-pool` 指定的固定地址池。
+- 出站代理模式（默认）下每个实例一个网络 `og-{instance}-net`（/28），网络中只有实例与本节点的出站代理。启用宿主机 nftables 时保留默认路由，由先行安装、覆盖当前地址池与既有托管路由子网的默认拒绝规则拦截并记录直接 IP 请求；显式关闭 nftables 时使用 Docker 内部网络，且拒绝复用已有路由网络（D-041、arch-egress.md）。开放模式（仅开发）下每个租户一个网络 `og-{tenant}`，`icc=false`，分配 /24。地址都来自 Node Agent `--subnet-pool` 指定的固定地址池。
 - 两个持久卷：`og-{实例}-home`（`/home/agent`）与 `og-{实例}-workspace`（`/workspace`）。
-- 加固：cap-drop ALL 只加 SETUID / SETGID、no-new-privileges、只读根文件系统 + tmpfs、pids / CPU / 内存限制、可选沙箱运行时（runsc）；不发布端口，不使用 `docker cp`；规格摘要变化时重建容器、保留卷；`unless-stopped`。
+- 加固：cap-drop ALL 只加 SETUID / SETGID、no-new-privileges、只读根文件系统 + tmpfs、pids / CPU / 内存限制、可选沙箱运行时（runsc）；不发布端口，不使用 `docker cp`；规格摘要变化时重建容器、保留卷。路由实例禁用 Docker 自动重启，由上述对账流程恢复；内部网络与开发开放模式保留 `unless-stopped`。旧内部网络只能在实例停止后迁移，保留 home / workspace 卷。
 - 进程身份：og-init（root，只有 SETUID / SETGID）→ Runtime Agent（og-runtime，uid 10002）与 T3（agent，uid 10001）。init.sock 按对端 uid 只对 og-runtime 开放；家目录写入与发信号都以目标用户身份执行。密钥只经套接字进入 og-init 内存、T3 进程环境与 `/run/opengent/secrets`（归 agent 所有的 tmpfs，0700、noexec），不进入进程参数、持久卷与日志。
-- Runtime 镜像（`runtime/Dockerfile`）：T3 nightly、Codex、Claude Code 预装；入口 tini → og-init。Runtime 版本必须以固定 digest 登记，新实例使用唯一的默认版本。
+- Runtime 镜像（`runtime/Dockerfile`）：T3 nightly、Codex、Claude Code 预装；入口 tini → og-init。基础镜像 `node:24-trixie-slim` 按多架构 index digest 固定，升级时用 `docker buildx imagetools inspect` 取新 digest，标签与 digest 一起改，再跑 Runtime 冒烟检查（`ops-t3code-sync.md` 第 3 步）。Runtime 版本必须以固定 digest 登记，新实例使用唯一的默认版本。
 
 ## 密钥与模型供应商（D-022、D-032）
 
@@ -80,6 +81,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 - 条目：Skill（租户公用 / 项目自用，版本为 zip 包）、MCP Server（同两级，stdio 或远程配置，值引用密钥）、Agent 插件（只有租户公用，`claude-code` / `codex`，版本经租户管理员确认后发布）。包存 PostgreSQL（≤ 10 MB），确定性重新打包并记录 SHA-256；Git 来源由控制面以 HTTPS 拉取（拒绝内网与元数据地址），可按插件市场名称选择插件。
 - 插件版本登记时生成审查摘要（命令、子 Agent、钩子及命令、Skill、MCP Server、环境变量、域名）；摘要中的环境变量都在插件的 `secret_refs` 中选择了对全部项目开放的租户级密钥后才能 `:approve`，批准时重新校验引用。发布后修改引用仍须满足当前版本的必需变量；仍被插件引用的密钥不能收窄项目范围。下发时若必需密钥缺失或已不可用，跳过该插件，并在 `useCapabilitySecrets` 审计中记录 `skipped_plugin_ids`。
 - 下发方式：租户层（`default` / `optional`，插件缺省 `optional`）与项目层覆盖（还可 `disabled`）；实例上可见的条目要求启用、有发布版本、项目中未停用；是否启用以成员的设置为准，否则跟随下发方式。拉黑只有租户管理员；被 MCP 或插件引用的密钥不能撤销。
+- 普通成员查询租户公用条目时，按所选项目的下发方式过滤被停用的条目；未指定项目则只要所属任一项目仍启用即可见，详情与版本入口使用相同规则。项目管理员和租户管理员保留管理所需的停用条目视图。
 - 下发到实例（D-034）：启动时随配置下发，变更后由 `capability_sync` 任务推送（`PUT /v1/capabilities`，不重启 T3；需要新的环境变量时返回 `restart_required`）。密钥只进入 T3 进程环境，配置中只引用变量名。og-init 以 agent 身份写入：
 
 | | Claude Code | Codex |
@@ -88,7 +90,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | MCP | `~/.claude.json` 的 `mcpServers`（`${VAR}`） | `~/.codex/config.toml` 的 `mcp_servers`（`env_vars`、`env_http_headers`；不支持 SSE） |
 | 插件 | 本地市场 `~/.opengent/marketplaces/claude` + `claude plugin marketplace add / install / update / uninstall` | 本地市场 `~/.opengent/marketplaces/codex` + `codex plugin marketplace add`、`codex plugin add / remove` |
 
-  远程 MCP 与插件需要的域名由管理员确认后才加入出站白名单（S3，见 arch-egress.md）。托管的 Skill 只在 `~/.opengent/skills` 存一份（带 `.opengent-managed.json`、只读），各 Agent 的 Skill 目录中是指向它的符号链接；成员自己的同名目录或链接不覆盖；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），成员的条目保留，同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
+  远程 MCP 与插件需要的域名由管理员确认后才加入出站白名单（S3，见 arch-egress.md）。托管的 Skill 只在 `~/.opengent/skills` 存一份（带 `.opengent-managed.json`、只读），各 Agent 的 Skill 目录中是指向它的符号链接；成员自己的同名目录或链接不覆盖；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），MCP 来源信息写入状态文件；共用配置文件保持可编辑，已托管条目修改后会在下一次同步恢复。成员的条目保留，首次遇到同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
 
 控制面启动时和此后每 15 分钟还会向运行中的实例安排补偿同步。周期扫描仅对尚未结束的任务去重，已完成任务不阻止下一轮；普通变更任务独立入队，每个实例的同步失败由 River 重试。
 
@@ -105,10 +107,13 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 ## 认证与数据
 
-- Access Token：Ed25519 签名的 JWT（15 分钟，D-014），控制面与 Gateway 共用签名密钥；Refresh Token 为不透明令牌，按登录会话族轮换，宽限期外重放会吊销整个会话族。Web 端 Refresh Token 放在 `__Host-og_refresh` Cookie（Secure、HttpOnly、SameSite=Strict、Path=/）。
+- Access Token：Ed25519 签名的 JWT（15 分钟，D-014），控制面与 Gateway 共用签名密钥；Refresh Token 为不透明令牌，按登录会话族轮换，宽限期外重放会吊销整个会话族。Web 端 Refresh Token 放在 `__Host-og_refresh` Cookie（Secure、HttpOnly、SameSite=Strict、Path=/）。刷新成功与轮换在同一事务中写 `refreshToken` / `session` 审计；拒绝和请求绑定失败也记录审计，令牌及其哈希不进入参数。格式错误或查不到的 Refresh Token 无法归属到会话，按来源 IP 限流：沿用 `auth.login_rate_limit` / `auth.login_rate_window`（默认每分钟 20 次），与登录分开计数；超出时返回 `429 RATE_LIMITED` 与 `Retry-After`，不写审计。能查到会话的令牌（包括有效、已轮换和已过期的令牌）不消耗该额度。
 - 桌面端登录（OAuth 2.0 原生应用授权码 + PKCE，RFC 8252 / 7636）：客户端在系统浏览器中打开 `/admin/native-login?code_challenge=…&redirect_uri=opengent://auth/callback&state=…`，用户以账号密码或租户 OIDC 登录后，页面调用 `POST /auth/native/authorizations` 取得一次性授权码并跳回客户端；客户端用 `POST /auth/native/token` 以授权码与 `code_verifier` 换取令牌（Refresh Token 只在响应体中返回，由客户端存系统钥匙串），每次兑换开始一个独立的登录会话。授权码只存哈希、2 分钟有效、只能兑换一次，绑定 S256 挑战值与跳回地址（`auth.native_redirect_uris`，只接受自定义协议或回环 http）；任何不匹配都作废授权码，已兑换的授权码被重放时吊销它开始的会话。
-- 本地账号 Argon2id；登录限流与连续失败锁定；首次启动生成超级管理员初始密码（写入 0600 文件，首次登录必须修改）。租户级 OIDC：授权码 + PKCE，组声明映射角色，Client Secret 信封加密。
+- 本地账号 Argon2id；登录限流与连续失败锁定；首次启动生成超级管理员初始密码（写入 0600 文件，首次登录必须修改）。租户级 OIDC：授权码 + PKCE，组声明映射角色，Client Secret 信封加密。首次身份绑定必须独立验证邮箱，后续按 `(tenant_id, issuer, subject)` 登录；超级管理员禁止绑定。生产 OIDC HTTP 客户端只允许 HTTPS 公网目的地，在实际拨号时检查 IP，元数据地址始终拒绝；仅 development 模式允许回环 HTTP。
+- 首次 SSO 邮件验证前，通过不消费令牌的预览接口显示可信租户名；令牌从地址栏片段移入页面内存。验证令牌消费、身份绑定、成员同步、会话创建与成功审计在同一事务中完成，临时错误回滚后可重试。原 `return_to` 随验证记录保存，成功响应再次校验站内路径。等待邮件验证属于正常绑定过程，不计作登录失败。
 - PostgreSQL 行级安全：应用以 `opengent_app` 角色查询，事务内设置作用域（`store.WithScope`）；未设置作用域时读不到租户数据。`audit_logs` 撤销了该角色的 UPDATE / DELETE 权限。
+- `tenants` / `memberships` 的 RLS 保留当前用户所属租户的读取路径，供 `/me` 与租户解析使用；写入仍要求显式租户或平台作用域。OIDC state 与邮箱验证表均启用 FORCE RLS。
+- 认证写接口支持 24 小时 `Idempotency-Key`：绑定调用者、租户、方法、路径和请求体。不同请求复用键返回 409；响应加密保存。通用写请求崩溃或响应保存失败时预约保持 pending，后续返回 409，需先查询资源实际结果；预约 24 小时后过期。实例生命周期在业务事务中保存 Operation 与请求指纹。
 - 时间一律以 UTC 存取与返回（RFC 3339）。
 - 文案：错误 `message`、邮件、站内通知按 `Accept-Language` 本地化（go-i18n，zh-CN / en-US）。
 

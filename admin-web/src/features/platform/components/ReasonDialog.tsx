@@ -14,6 +14,15 @@ import { Field, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 
+type ReasonDialogProps = {
+  title: string;
+  description: string;
+  label: string;
+  confirmLabel: string;
+  onConfirm: (reason: string) => Promise<unknown>;
+  onClose: () => void;
+};
+
 /** 需要填写原因的破坏性操作（拉黑版本等，原因会记录并展示给租户）。 */
 export function ReasonDialog({
   title,
@@ -22,14 +31,7 @@ export function ReasonDialog({
   confirmLabel,
   onConfirm,
   onClose,
-}: {
-  title: string;
-  description: string;
-  label: string;
-  confirmLabel: string;
-  onConfirm: (reason: string) => Promise<unknown>;
-  onClose: () => void;
-}) {
+}: ReasonDialogProps) {
   const { t } = useTranslation("common");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);

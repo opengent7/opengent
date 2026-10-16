@@ -18,9 +18,11 @@ import { tenantQuery } from "~/features/tenants/api";
 
 export const SETTINGS_TABS = ["general", "branding", "sso", "security", "plan"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
+type TenantSettingsPageProps = { tenant: string; tab: SettingsTab };
+type PlanCardProps = { tenant: string; planId: string };
 
 /** 租户设置（需求文档 §10.2.13）。 */
-export function TenantSettingsPage({ tenant, tab }: { tenant: string; tab: SettingsTab }) {
+export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
   const { t } = useTranslation(["settings", "nav"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/settings" });
   const query = useQuery(tenantQuery(tenant));
@@ -64,7 +66,7 @@ export function TenantSettingsPage({ tenant, tab }: { tenant: string; tab: Setti
   );
 }
 
-function PlanCard({ tenant, planId }: { tenant: string; planId: string }) {
+function PlanCard({ tenant, planId }: PlanCardProps) {
   const { t } = useTranslation(["settings", "config"]);
   const query = useQuery(tenantQuotaQuery(tenant));
   return (

@@ -1,0 +1,239 @@
+package http
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/tenant"
+)
+
+const idempotencyHeader = "Idempotency-Key"
+
+const idempotencyCompletionTimeout = 5 * time.Second
+
+var errIdempotentReplayedFailure = errors.New("replayed cached failure response")
+
+// IdempotencyStore 持久化通用写接口的预约与加密响应。
+type IdempotencyStore interface {
+	Reserve(ctx context.Context, tenantID, userID, key, fingerprint string) (*service.CachedHTTPResponse, error)
+	Complete(ctx context.Context, tenantID, userID, key, fingerprint string, response service.CachedHTTPResponse) error
+	RecordReplay(ctx context.Context, tenantID, userID string, entry audit.Entry) error
+}
+
+var instanceManagedIdempotency = map[string]bool{
+	"CreateInstance": true, "StartInstance": true, "StopInstance": true, "DeleteInstance": true,
+	"UndeleteInstance": true, "RetryInstance": true, "HibernateInstance": true, "WakeInstance": true,
+	"RestartInstance": true, "KeepInstanceAwake": true,
+}
+
+// credentialResponseOperations return secret material that is valid only for the
+// caller of this request. Even encrypted response caching would extend that
+// material's lifetime and allow an Idempotency-Key replay to disclose it again.
+var credentialResponseOperations = map[string]bool{
+	"CreateTenant":              true, // may return a generated initial password
+	"ConnectInstance":           true, // returns a one-time pairing credential
+	"CreateGatewayTicket":       true, // returns a one-time gateway ticket
+	"CreateRegistrationToken":   true, // returns a one-time node enrollment token
+	"CreateNativeAuthorization": true, // returns a one-time desktop authorization code
+}
+
+func idempotencyWrites(store IdempotencyStore, logger *slog.Logger, ops map[string]operation,
+	writeError func(*gin.Context, *slog.Logger, *errs.Error),
+) gin.HandlerFunc {
+	byRoute := map[string]struct {
+		name string
+		op   operation
+	}{}
+	for name, op := range ops {
+		byRoute[op.route] = struct {
+			name string
+			op   operation
+		}{name, op}
+	}
+	return func(c *gin.Context) {
+		meta, ok := byRoute[c.Request.Method+" "+c.FullPath()]
+		key := c.GetHeader(idempotencyHeader)
+		if !ok || !meta.op.write || meta.op.public || instanceManagedIdempotency[meta.name] ||
+			credentialResponseOperations[meta.name] || key == "" {
+			c.Next()
+			return
+		}
+		if len(key) > 128 {
+			writeError(c, logger, errs.New(errs.CodeInvalidArgument, "Idempotency-Key must be at most 128 characters").WithDetails(map[string]any{"field": idempotencyHeader}))
+			c.Abort()
+			return
+		}
+		id, ok := auth.FromContext(c.Request.Context())
+		if !ok || store == nil {
+			writeError(c, logger, errs.New(errs.CodeUnavailable, "idempotency is unavailable"))
+			c.Abort()
+			return
+		}
+		tenantID := ""
+		if sc, ok := tenant.FromContext(c.Request.Context()); ok {
+			tenantID = sc.TenantID
+		}
+		body, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				writeError(c, logger, payloadTooLarge(tooLarge.Limit))
+			} else {
+				writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err))
+			}
+			c.Abort()
+			return
+		}
+		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		fingerprint := requestFingerprint(c.Request, body)
+		cached, err := store.Reserve(c.Request.Context(), tenantID, id.UserID, key, fingerprint)
+		if err != nil {
+			writeError(c, logger, errs.From(err))
+			c.Abort()
+			return
+		}
+		if cached != nil {
+			resourceID := c.Param(meta.op.resourceParam)
+			if meta.op.resourceParam == "tenant" && tenantID != "" {
+				resourceID = tenantID
+			}
+			result := audit.ResultSuccess
+			if cached.Status >= http.StatusBadRequest {
+				result = audit.ResultFailure
+			}
+			if err := store.RecordReplay(c.Request.Context(), tenantID, id.UserID, audit.Entry{
+				Action: meta.op.id, ResourceType: meta.op.resourceType, ResourceID: resourceID, Result: result,
+			}); err != nil {
+				writeError(c, logger, errs.Wrap(errs.CodeInternal, "record idempotent replay", err))
+				c.Abort()
+				return
+			}
+			writeCached(c, *cached)
+			if cached.Status >= http.StatusBadRequest {
+				// The outer audit middleware uses the returned error to distinguish failed writes.
+				// The response is already complete, so the guard will not replace the cached body.
+				_ = c.Error(errIdempotentReplayedFailure)
+			}
+			c.Abort()
+			return
+		}
+
+		underlying := c.Writer
+		buffered := newBufferedResponseWriter(underlying)
+		c.Writer = buffered
+		defer func() { c.Writer = underlying }()
+		c.Next()
+		c.Writer = underlying
+		response := service.CachedHTTPResponse{Status: buffered.Status(), Header: responseHeaders(underlying.Header()), Body: buffered.body.Bytes()}
+		completeCtx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), idempotencyCompletionTimeout)
+		err = store.Complete(completeCtx, tenantID, id.UserID, key, fingerprint, response)
+		cancel()
+		if err != nil {
+			logger.ErrorContext(c.Request.Context(), "complete idempotent request", "operation", meta.op.id, "error", err)
+			clearResponseHeaders(underlying.Header())
+			writeError(c, logger, errs.New(errs.CodeUnavailable, "request completed but its idempotent response could not be saved").WithDetails(map[string]any{"status": "pending"}))
+			return
+		}
+		underlying.WriteHeader(response.Status)
+		_, _ = underlying.Write(response.Body)
+	}
+}
+
+func requestFingerprint(r *http.Request, body []byte) string {
+	h := sha256.New()
+	_, _ = io.WriteString(h, r.Method+"\n"+r.URL.EscapedPath()+"\n"+r.URL.RawQuery+"\n")
+	_, _ = h.Write(body)
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func responseHeaders(header http.Header) http.Header {
+	out := header.Clone()
+	out.Del(requestIDHeader)
+	return out
+}
+
+func clearResponseHeaders(header http.Header) {
+	requestID := header.Get(requestIDHeader)
+	for key := range header {
+		header.Del(key)
+	}
+	if requestID != "" {
+		header.Set(requestIDHeader, requestID)
+	}
+}
+
+func writeCached(c *gin.Context, response service.CachedHTTPResponse) {
+	requestID := c.Writer.Header().Get(requestIDHeader)
+	for k := range c.Writer.Header() {
+		c.Writer.Header().Del(k)
+	}
+	for k, values := range response.Header {
+		for _, value := range values {
+			c.Writer.Header().Add(k, value)
+		}
+	}
+	if requestID != "" {
+		c.Writer.Header().Set(requestIDHeader, requestID)
+	}
+	c.Writer.Header().Set("Idempotent-Replayed", "true")
+	c.Writer.WriteHeader(response.Status)
+	_, _ = c.Writer.Write(response.Body)
+}
+
+type bufferedResponseWriter struct {
+	gin.ResponseWriter
+	body        bytes.Buffer
+	status      int
+	size        int
+	wroteHeader bool
+}
+
+func newBufferedResponseWriter(w gin.ResponseWriter) *bufferedResponseWriter {
+	return &bufferedResponseWriter{ResponseWriter: w, status: http.StatusOK}
+}
+
+func (w *bufferedResponseWriter) WriteHeader(code int) {
+	if w.wroteHeader {
+		return
+	}
+	w.status, w.wroteHeader = code, true
+}
+
+func (w *bufferedResponseWriter) WriteHeaderNow() { w.WriteHeader(w.status) }
+
+func (w *bufferedResponseWriter) Write(p []byte) (int, error) {
+	w.WriteHeaderNow()
+	n, err := w.body.Write(p)
+	w.size += n
+	return n, err
+}
+
+func (w *bufferedResponseWriter) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
+func (w *bufferedResponseWriter) Status() int                       { return w.status }
+func (w *bufferedResponseWriter) Size() int                         { return w.size }
+func (w *bufferedResponseWriter) Written() bool                     { return w.wroteHeader }
+func (w *bufferedResponseWriter) Flush()                            { w.WriteHeaderNow() }
+func (w *bufferedResponseWriter) CloseNotify() <-chan bool          { return w.ResponseWriter.CloseNotify() }
+
+func (w *bufferedResponseWriter) Pusher() http.Pusher { return w.ResponseWriter.Pusher() }
+
+func (w *bufferedResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return nil, nil, errors.New("hijacking is unavailable for idempotent writes")
+}
+
+var _ gin.ResponseWriter = (*bufferedResponseWriter)(nil)

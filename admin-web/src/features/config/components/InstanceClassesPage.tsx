@@ -25,9 +25,10 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatBytes, formatNumber } from "~/lib/format";
 
 type InstanceClass = components["schemas"]["InstanceClass"];
+type InstanceClassesPageProps = { tenant: string };
 
 /** 实例规格（需求文档 §10.2.6）。 */
-export function InstanceClassesPage({ tenant }: { tenant: string }) {
+export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
   const { t } = useTranslation(["config", "nav", "common"]);
   const query = useQuery(instanceClassesQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));

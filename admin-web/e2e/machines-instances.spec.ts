@@ -18,7 +18,8 @@ test.describe("machines", () => {
     await dialog.getByRole("checkbox", { name: "Web" }).click();
     await dialog.getByRole("button", { name: "创建并生成安装命令" }).click();
 
-    await expect(dialog.getByLabel("安装命令")).toHaveValue(/--token ogn_test --target tgt_edge/);
+    await expect(dialog.getByLabel("安装命令")).toHaveValue(/--token-file "\$og_token_file"/);
+    await expect(dialog.getByLabel("安装命令")).not.toHaveValue(/--token(?:\s|=)/);
     await expect(dialog.getByRole("listitem").filter({ hasText: "节点上报并就绪" })).toBeVisible();
     await dialog.getByRole("button", { name: "查看机器" }).click({ timeout: 15_000 });
     await expect(page).toHaveURL(/\/t\/acme\/targets\/tgt_edge$/);
@@ -51,6 +52,39 @@ test.describe("machines", () => {
     await expect(row.getByRole("link", { name: "main" })).toBeVisible();
     await expect(row.getByText("就绪")).toBeVisible();
   });
+
+  test("explains firewall health and why a node cannot be scheduled", async ({ page }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    const node = state.nodes.tgt_main![0]!;
+    state.nodes.tgt_main = [
+      { ...node, id: "nod_healthy", hostname: "protected-host" },
+      {
+        ...node,
+        id: "nod_unknown",
+        hostname: "legacy-host",
+        firewall_healthy: false,
+        firewall_status: "unknown",
+      },
+      {
+        ...node,
+        id: "nod_unhealthy",
+        hostname: "failed-host",
+        firewall_healthy: false,
+        firewall_status: "unhealthy",
+      },
+    ];
+    await page.goto("./t/acme/nodes");
+    await expect(page.getByRole("columnheader", { name: "出站防护" })).toBeVisible();
+    await expect(
+      page.getByRole("row", { name: /protected-host/ }).getByText("健康", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("row", { name: /legacy-host/ })).toContainText(
+      "尚未上报，暂停调度。请检查或升级 Node Agent。",
+    );
+    await expect(page.getByRole("row", { name: /failed-host/ })).toContainText(
+      "防护故障，暂停调度。请检查节点日志并恢复防火墙。",
+    );
+  });
 });
 
 test.describe("instances", () => {
@@ -65,6 +99,10 @@ test.describe("instances", () => {
     await page.getByRole("menuitem", { name: "休眠" }).click();
     await expect(page.getByText("bob-dev 已休眠")).toBeVisible();
     expect(state.instances.find((i) => i.id === "ins_bob-dev")?.state).toBe("hibernated");
+    await page.getByRole("button", { name: "查看详情" }).click();
+    await expect(page.getByRole("heading", { name: "操作详情" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "ins_bob-dev" })).toBeVisible();
+    await page.goBack();
 
     await page.getByRole("button", { name: "清除筛选" }).click();
     await expect(page).toHaveURL(/\/instances$/);

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -250,9 +252,13 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 	if err := validIdempotencyKey(in.IdempotencyKey); err != nil {
 		return nil, err
 	}
+	fingerprint := idempotencyFingerprint(struct {
+		Name, ProjectID, InstanceClass, TargetID string
+		SecretIDs                                []string
+	}{name, in.ProjectID, in.InstanceClass, in.TargetID, in.SecretIDs})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, in.IdempotencyKey); out != nil || err != nil {
+		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, in.IdempotencyKey, fingerprint); out != nil || err != nil {
 			if err != nil {
 				return err
 			}
@@ -282,12 +288,17 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		class := classResources(cls)
 		var targetID pgtype.Text
 		if in.TargetID != "" {
-			targets, err := q.ListTargetsForProjects(ctx, sqlc.ListTargetsForProjectsParams{TenantID: sc.TenantID, ProjectIds: []string{project.ID}})
+			targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+				TenantID: sc.TenantID, ProjectIds: []string{project.ID}, TargetID: text(in.TargetID),
+			})
 			if err != nil {
 				return err
 			}
-			if !containsTarget(targets, in.TargetID) {
+			if len(targets) == 0 {
 				return errs.NotFound("target")
+			}
+			if !domain.TargetTypeAllowed(cls.AllowedTargetTypes, targets[0].Type) {
+				return invalidArgument("target_id", domain.ErrTargetTypeNotAllowed)
 			}
 			targetID = text(in.TargetID)
 		}
@@ -325,6 +336,9 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpCreate, domain.StatePending,
 			lifecycle.Actor{UserID: p.UserID}, in.IdempotencyKey)
 		if err != nil {
+			return err
+		}
+		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
 			return err
 		}
 		out = &InstanceOp{Instance: inst, Operation: op}
@@ -372,9 +386,13 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 		return nil, err
 	}
 	actor := lifecycle.Actor{UserID: p.UserID}
+	fingerprint := idempotencyFingerprint(struct {
+		InstanceID string
+		Action     domain.InstanceAction
+	}{instanceID, action})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, opts.IdempotencyKey); out != nil || err != nil {
+		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, opts.IdempotencyKey, fingerprint); out != nil || err != nil {
 			if err != nil {
 				return err
 			}
@@ -435,6 +453,9 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 			}
 			inst.DeleteAfter = pgtype.Timestamptz{}
 		}
+		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
+			return err
+		}
 		out = &InstanceOp{Instance: inst, Operation: op}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: auditActions[action], ResourceType: "instance", ResourceID: inst.ID,
@@ -456,6 +477,9 @@ func (s *InstanceService) beginRunning(ctx context.Context, q *sqlc.Queries, tx 
 		return sqlc.Operation{}, inst, err
 	}
 	if err := projectActive(project); err != nil {
+		return sqlc.Operation{}, inst, err
+	}
+	if err := nodeNotDraining(ctx, q, inst); err != nil {
 		return sqlc.Operation{}, inst, err
 	}
 	class := domain.InstanceClass{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
@@ -483,9 +507,13 @@ func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d ti
 		return nil, err
 	}
 	actor := lifecycle.Actor{UserID: p.UserID}
+	fingerprint := idempotencyFingerprint(struct {
+		InstanceID string
+		Duration   time.Duration
+	}{instanceID, d})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, idempotencyKey); out != nil || err != nil {
+		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, idempotencyKey, fingerprint); out != nil || err != nil {
 			if err != nil {
 				return err
 			}
@@ -518,7 +546,7 @@ func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d ti
 			until = ts(s.clock.Now().Add(d))
 		}
 		var op sqlc.Operation
-		if inst.State == string(domain.StateHibernated) {
+		if d > 0 && inst.State == string(domain.StateHibernated) {
 			if op, inst, err = s.beginRunning(ctx, q, tx, inst, lifecycle.OpWake, domain.StateWaking, actor, idempotencyKey); err != nil {
 				return err
 			}
@@ -526,6 +554,9 @@ func (s *InstanceService) KeepAwake(ctx context.Context, instanceID string, d ti
 			return err
 		}
 		if inst, err = q.SetInstanceKeepAwake(ctx, sqlc.SetInstanceKeepAwakeParams{TenantID: inst.TenantID, ID: inst.ID, KeepAwakeUntil: until}); err != nil {
+			return err
+		}
+		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
 			return err
 		}
 		out = &InstanceOp{Instance: inst, Operation: op}
@@ -670,9 +701,14 @@ func (s *InstanceService) delete(ctx context.Context, q *sqlc.Queries, tx pgx.Tx
 }
 
 // replay 处理 Idempotency-Key：同一用户 24 小时内用相同的键重复请求时返回第一次的结果。
-func (s *InstanceService) replay(ctx context.Context, q *sqlc.Queries, tenantID, userID, key string) (*InstanceOp, error) {
+func (s *InstanceService) replay(ctx context.Context, q *sqlc.Queries, tenantID, userID, key, fingerprint string) (*InstanceOp, error) {
 	if key == "" {
 		return nil, nil
+	}
+	if err := q.LockInstanceIdempotencyKey(ctx, sqlc.LockInstanceIdempotencyKeyParams{
+		TenantID: tenantID, UserID: userID, IdempotencyKey: key,
+	}); err != nil {
+		return nil, err
 	}
 	op, err := q.GetOperationByIdempotencyKey(ctx, sqlc.GetOperationByIdempotencyKeyParams{
 		TenantID: tenantID, RequestedBy: text(userID), IdempotencyKey: text(key),
@@ -684,11 +720,29 @@ func (s *InstanceService) replay(ctx context.Context, q *sqlc.Queries, tenantID,
 	if err != nil {
 		return nil, err
 	}
+	if op.IdempotencyFingerprint != fingerprint {
+		return nil, errs.New(errs.CodeConflict, "Idempotency-Key was already used for a different request").
+			WithDetails(map[string]any{"field": "Idempotency-Key"})
+	}
 	inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: op.InstanceID})
 	if err != nil {
 		return nil, err
 	}
 	return &InstanceOp{Instance: inst, Operation: op}, nil
+}
+
+func (s *InstanceService) bindIdempotency(ctx context.Context, q *sqlc.Queries, op sqlc.Operation, fingerprint string) error {
+	if !op.IdempotencyKey.Valid {
+		return nil
+	}
+	return q.SetOperationIdempotencyFingerprint(ctx, sqlc.SetOperationIdempotencyFingerprintParams{
+		Fingerprint: fingerprint, TenantID: op.TenantID, ID: op.ID,
+	})
+}
+
+func idempotencyFingerprint(v any) string {
+	raw, _ := json.Marshal(v)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
 // auditReplay 记录按 Idempotency-Key 重放的请求：没有新的变更，但请求本身仍是一次成功的写操作调用。
@@ -730,13 +784,24 @@ func projectActive(p sqlc.Project) error {
 	return nil
 }
 
-func containsTarget(targets []sqlc.ExecutionTarget, id string) bool {
-	for _, t := range targets {
-		if t.ID == id {
-			return true
-		}
+// nodeNotDraining 拒绝在排空中的节点上重新运行实例：已放置实例只能回到原节点，放行会让排空永远无法完成。
+// 节点已被移除时交给生命周期控制器按 NODE_REMOVED 处理。
+func nodeNotDraining(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
+	if !inst.NodeID.Valid {
+		return nil
 	}
-	return false
+	draining, err := q.IsNodeDraining(ctx, sqlc.IsNodeDrainingParams{TenantID: inst.TenantID, ID: inst.NodeID.String})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check node %s: %w", inst.NodeID.String, err)
+	}
+	if draining {
+		return errs.New(errs.CodeInvalidState, "the node holding this instance is draining").
+			WithDetails(map[string]any{"state": inst.State, "node_id": inst.NodeID.String, "node_status": "draining"})
+	}
+	return nil
 }
 
 func validIdempotencyKey(key string) error {

@@ -239,6 +239,9 @@ go.work.sum
 /.idea/
 /bin/
 /tmp/
+/data/
+*.pem
+*.key
 /server/ogctl
 /admin-web/test-results/
 /admin-web/playwright-report/

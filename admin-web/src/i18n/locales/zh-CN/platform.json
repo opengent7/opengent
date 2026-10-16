@@ -83,6 +83,8 @@
     "empty": "没有匹配的用户"
   },
   "plans": {
+    "empty": "还没有套餐",
+    "emptyDescription": "创建租户前需要先通过平台配置建立套餐。",
     "name": "名称",
     "description": "说明",
     "default": "默认",

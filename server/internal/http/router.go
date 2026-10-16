@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"time"
 
@@ -37,6 +38,8 @@ type Options struct {
 	Tenants TenantResolver
 	// Audit 记录写操作的失败审计。
 	Audit FailureRecorder
+	// Idempotency 为认证写请求持久化 Idempotency-Key 与加密响应。
+	Idempotency IdempotencyStore
 	// Translator 按 Accept-Language 本地化错误 message；为 nil 时使用内置文案。
 	Translator *i18n.Translator
 	// TrustedProxies 是可信反向代理的 IP 或 CIDR，只有来自它们的 X-Forwarded-For 才被采信；为空表示不信任任何代理。
@@ -55,7 +58,10 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	if tr == nil {
 		tr = i18n.MustNew()
 	}
-	writeError := func(c *gin.Context, logger *slog.Logger, e *errs.Error) { writeLocalizedError(c, logger, tr, e) }
+	writeError := func(c *gin.Context, logger *slog.Logger, e *errs.Error) {
+		_ = c.Error(e)
+		writeLocalizedError(c, logger, tr, e)
+	}
 	engine := gin.New()
 	engine.ContextWithFallback = true // 让 *gin.Context 透传 request context 中的日志字段
 	if err := engine.SetTrustedProxies(opts.TrustedProxies); err != nil {
@@ -69,19 +75,50 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	if err != nil {
 		return nil, err
 	}
-	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError), limitBody(maxBody, limits, logger, writeError))
+	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError))
 
 	ops, err := loadOperations()
 	if err != nil {
 		return nil, err
 	}
-	// 生成代码按列表顺序逐层包裹，最后一个在最外层。执行顺序：认证 → 审计 → 租户解析 → handler。
+	// 在生成代码绑定请求前认证并建立审计范围，解析失败也属于已认证写请求。
 	middlewares := []gen.StrictMiddlewareFunc{
 		resolveTenant(opts.Tenants, ops),
 		auditWrites(opts.Audit, logger, ops),
 		authenticate(opts.Authenticator, ops),
 	}
-	strict := gen.NewStrictHandlerWithOptions(api, middlewares, gen.StrictGinServerOptions{
+	guarded := map[string]gen.StrictHandlerFunc{}
+	for name, op := range ops {
+		next := gen.StrictHandlerFunc(func(c *gin.Context, _ any) (_ any, err error) {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					logger.ErrorContext(c.Request.Context(), "panic recovered", "panic", recovered, "stack", string(debug.Stack()))
+					err = errs.New(errs.CodeInternal, "internal error")
+				}
+			}()
+			c.Next()
+			if last := c.Errors.Last(); last != nil {
+				return nil, last.Err
+			}
+			return nil, nil
+		})
+		for _, middleware := range middlewares {
+			next = middleware(next, name)
+		}
+		guarded[op.route] = next
+	}
+	engine.Use(func(c *gin.Context) {
+		next, ok := guarded[c.Request.Method+" "+c.FullPath()]
+		if !ok {
+			c.Next()
+			return
+		}
+		if _, err := next(c, nil); err != nil && !c.Writer.Written() {
+			clearResponseHeaders(c.Writer.Header())
+			writeError(c, logger, errs.From(err))
+		}
+	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, logger, ops, writeError))
+	strict := gen.NewStrictHandlerWithOptions(api, nil, gen.StrictGinServerOptions{
 		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
 			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
 				writeError(c, logger, payloadTooLarge(tooLarge.Limit))

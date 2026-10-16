@@ -17,19 +17,25 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { meKeys } from "~/features/auth/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { useMe } from "~/features/shell/context";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
+import { setCurrentTimeZone } from "~/lib/format";
 import { TIME_ZONES } from "~/lib/timezones";
 
 type Tenant = components["schemas"]["Tenant"];
+type GeneralCardProps = { tenant: Tenant };
 
 /** 基本信息：名称、默认语言与时区（需求文档 §10.2.13）。slug 用于 URL，本版本不可修改。 */
-export function GeneralCard({ tenant }: { tenant: Tenant }) {
+export function GeneralCard({ tenant }: GeneralCardProps) {
   const { t } = useTranslation(["settings", "common"]);
+  const me = useMe();
   const [name, setName] = useState(tenant.name);
   const [locale, setLocale] = useState<string>(tenant.default_locale);
   const [zone, setZone] = useState(tenant.default_timezone);
+  const timeZoneOptions = useTimeZoneOptions(TIME_ZONES);
   const dirty =
     name !== tenant.name || locale !== tenant.default_locale || zone !== tenant.default_timezone;
   const save = useApiMutation({
@@ -44,6 +50,7 @@ export function GeneralCard({ tenant }: { tenant: Tenant }) {
       }),
     invalidate: [tenantKeys.detail(tenant.slug), meKeys.me()],
     success: t("settings:saved"),
+    onSuccess: () => setCurrentTimeZone(me.user.timezone, zone),
   });
   return (
     <Card className="max-w-2xl">
@@ -77,7 +84,7 @@ export function GeneralCard({ tenant }: { tenant: Tenant }) {
               <OptionSelect
                 label={t("settings:general.timezone")}
                 value={zone}
-                options={TIME_ZONES.map((z) => ({ value: z, label: z }))}
+                options={timeZoneOptions}
                 onChange={setZone}
               />
             </Field>

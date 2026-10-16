@@ -91,14 +91,20 @@ test.describe("configuration", () => {
 
   test("egress: rules with a private-range warning, approvals and blocks", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
+    state.userTimezone = "America/New_York";
     await page.goto("./t/acme/config/egress");
     await page.getByRole("button", { name: "添加规则" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("目标").fill("10.20.0.0/16");
     await expect(dialog.getByText(/私有或本地地址段/)).toBeVisible();
     await dialog.getByLabel("端口").fill("5432");
+    await dialog.getByLabel("到期时间").fill("2026-03-08T02:30");
+    await expect(dialog.getByText("请输入在所选时区中存在的时间")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "添加" })).toBeDisabled();
+    await dialog.getByLabel("到期时间").fill("2026-10-20T09:30");
     await dialog.getByRole("button", { name: "添加" }).click();
     await expect(page.getByRole("row", { name: /10\.20\.0\.0\/16/ })).toBeVisible();
+    expect(state.rules.at(-1)?.expires_at).toBe("2026-10-20T13:30:00.000Z");
 
     await page.getByRole("tab", { name: /放行申请/ }).click();
     const first = page.getByRole("row", { name: /internal\.example\.com/ });
@@ -126,6 +132,12 @@ test.describe("configuration", () => {
 
     await page.getByRole("tab", { name: "拦截记录" }).click();
     await expect(page.getByText("域名不在白名单", { exact: true })).toBeVisible();
+    await page.getByLabel("按实例 ID 搜索").fill("ins_bob-dev");
+    await page.getByLabel("开始时间").fill("2026-10-01T00:00");
+    await page.getByLabel("结束时间").fill("2026-10-31T00:00");
+    await expect(page).toHaveURL(/instance=ins_bob-dev/);
+    await expect(page).toHaveURL(/since=2026-10-01T00%3A00/);
+    await expect(page).toHaveURL(/until=2026-10-31T00%3A00/);
     await page.getByLabel("按目标搜索").fill("metadata");
     await expect(page.getByText("evil.example.net")).toHaveCount(0);
   });

@@ -17,23 +17,26 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/opengent7/opengent/server/internal/config"
 )
 
 func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
-	c := newClient(envOr("OPENGENT_BASE_URL", "http://localhost:8080"))
+	env := config.LoadOGCTLEnv()
+	c := newClient(env.BaseURL)
 	var err error
 	switch os.Args[1] {
 	case "login":
 		err = login(c, os.Args[2:])
 	case "api":
-		err = api(c, os.Args[2:])
+		err = api(c, env, os.Args[2:])
 	case "e2e-m1a":
 		err = e2e(c, os.Args[2:])
 	case "bench-wake":
-		err = benchWake(c, os.Args[2:])
+		err = benchWake(c, env.Tenant, os.Args[2:])
 	default:
 		usage()
 	}
@@ -54,13 +57,6 @@ func usage() {
   ogctl bench-wake --email EMAIL --tenant TENANT --instance ID [--samples 20] [--trigger both|access|api] [--path /] [--json FILE]
                                        (owner password from stdin; hibernate / wake P95, M1b L5)`)
 	os.Exit(2)
-}
-
-func envOr(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
-	}
-	return def
 }
 
 func readSecret() (string, error) {
@@ -87,7 +83,7 @@ func login(c *client, args []string) error {
 	return nil
 }
 
-func api(c *client, args []string) error {
+func api(c *client, env config.OGCTLEntrypoint, args []string) error {
 	if len(args) < 2 {
 		usage()
 	}
@@ -97,7 +93,7 @@ func api(c *client, args []string) error {
 			return fmt.Errorf("invalid JSON body: %w", err)
 		}
 	}
-	r := c.call(args[0], args[1], body, as(os.Getenv("OPENGENT_API_KEY"), os.Getenv("OPENGENT_TENANT")))
+	r := c.call(args[0], args[1], body, as(env.APIKey, env.Tenant))
 	if r.err != nil {
 		return r.err
 	}

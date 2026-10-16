@@ -30,10 +30,11 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Tenant = components["schemas"]["Tenant"];
 type Policy = components["schemas"]["TenantSecurityPolicy"];
+type SecurityCardProps = { tenant: Tenant };
 const LEVELS = ["standard", "gvisor", "kata"] as const;
 
 /** 安全策略（需求文档 §6.8.5）：最低沙箱等级、是否允许成员自行添加 Skill / MCP。 */
-export function SecurityCard({ tenant }: { tenant: Tenant }) {
+export function SecurityCard({ tenant }: SecurityCardProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [p, setP] = useState<Policy>(tenant.security_policy);
   const [error, setError] = useState<unknown>(null);

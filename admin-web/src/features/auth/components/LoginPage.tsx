@@ -16,9 +16,22 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { signIn, ssoLoginURL } from "~/features/auth/session";
 
-type LoginPageProps = { redirectTo: string; ssoFailed: boolean };
+type LoginPageProps = { redirectTo: string; ssoError?: string };
 
-export function LoginPage({ redirectTo, ssoFailed }: LoginPageProps) {
+/** sso_error 来自地址栏，只识别服务端定义的原因，其余显示通用文案。 */
+function ssoErrorMessageKey(reason: string) {
+  switch (reason) {
+    case "verification_required":
+      return "login.sso_verification_required";
+    case "verification_unavailable":
+      return "login.sso_verification_unavailable";
+    default:
+      return "login.sso_failed";
+  }
+}
+type LoginFormProps = { redirectTo: string };
+
+export function LoginPage({ redirectTo, ssoError }: LoginPageProps) {
   const { t } = useTranslation("auth");
   return (
     <AuthLayout>
@@ -29,9 +42,9 @@ export function LoginPage({ redirectTo, ssoFailed }: LoginPageProps) {
             <CardDescription>{t("login.description", { product })}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            {ssoFailed ? (
-              <Alert variant="destructive">
-                <AlertDescription>{t("login.sso_failed")}</AlertDescription>
+            {ssoError ? (
+              <Alert variant={ssoError === "verification_required" ? "default" : "destructive"}>
+                <AlertDescription>{t(ssoErrorMessageKey(ssoError))}</AlertDescription>
               </Alert>
             ) : null}
             <Tabs defaultValue="password">
@@ -53,7 +66,7 @@ export function LoginPage({ redirectTo, ssoFailed }: LoginPageProps) {
   );
 }
 
-function PasswordForm({ redirectTo }: { redirectTo: string }) {
+function PasswordForm({ redirectTo }: LoginFormProps) {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
   const [error, setError] = useState<unknown>(null);
@@ -113,7 +126,7 @@ function PasswordForm({ redirectTo }: { redirectTo: string }) {
   );
 }
 
-function SSOForm({ redirectTo }: { redirectTo: string }) {
+function SSOForm({ redirectTo }: LoginFormProps) {
   const { t } = useTranslation("auth");
   const schema = z.object({ tenant: z.string().trim().min(1, t("validation.slug")) });
   const form = useForm<z.infer<typeof schema>>({

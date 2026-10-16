@@ -21,9 +21,11 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Provider = components["schemas"]["ModelProvider"];
 export type ProvidersTab = "providers" | "secrets";
+type ProvidersPageProps = { tenant: string; tab: ProvidersTab };
+type ProvidersTableProps = { tenant: string };
 
 /** 模型供应商与租户级密钥（需求文档 §10.2.9）。 */
-export function ProvidersPage({ tenant, tab }: { tenant: string; tab: ProvidersTab }) {
+export function ProvidersPage({ tenant, tab }: ProvidersPageProps) {
   const { t } = useTranslation(["config", "nav"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/config/model-providers" });
   return (
@@ -51,7 +53,7 @@ export function ProvidersPage({ tenant, tab }: { tenant: string; tab: ProvidersT
   );
 }
 
-function ProvidersTable({ tenant }: { tenant: string }) {
+function ProvidersTable({ tenant }: ProvidersTableProps) {
   const { t } = useTranslation(["config", "common"]);
   const query = useQuery(providersQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));

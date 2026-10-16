@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,7 +79,8 @@ enabled = true
 		Skills:        []capsync.Skill{{ID: "skl_1", Name: "review", Tag: "1", Zip: zipOf(t, map[string]string{"SKILL.md": "v1"})}},
 		MCP: []capsync.MCP{
 			{
-				Name: "scanner", Kind: "stdio", Command: "npx", Args: []string{"-y", "@acme/mcp@1.2.3"},
+				ID: "mcp_1", TenantID: "tnt_1", ProjectID: "prj_1", Name: "scanner", Version: 2,
+				Kind: "stdio", Command: "npx", Args: []string{"-y", "@acme/mcp@1.2.3"},
 				Env: map[string]capsync.Value{"ACME_KEY": {Var: "ACME_KEY"}, "MODE": {Literal: "ro"}},
 			},
 			{
@@ -135,6 +137,35 @@ enabled = true
 		t.Fatalf("marketplace:\n%s\n%s", mp, pj)
 	}
 
+	// 成员可编辑整份配置；下一次同步恢复被修改的平台条目，同时保留成员新加的条目。
+	servers["scanner"] = map[string]any{"command": "member-overwrite"}
+	servers["personal"] = map[string]any{"command": "personal-server"}
+	b, err := toml.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ConfigPath), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	cfg = readTOML(t, filepath.Join(home, ConfigPath))
+	servers = cfg["mcp_servers"].(map[string]any)
+	if got := servers["scanner"].(map[string]any)["command"]; got != "npx" {
+		t.Fatalf("managed server was not restored: %v", servers["scanner"])
+	}
+	if got := servers["personal"].(map[string]any)["command"]; got != "personal-server" {
+		t.Fatalf("member server was not preserved: %v", servers)
+	}
+	state := readJSONState(t, filepath.Join(home, capsync.StateDir, "codex-config.json"))
+	origin := state["sources"].(map[string]any)["mcp_servers"].(map[string]any)["scanner"].(map[string]any)
+	if origin["source"] != "opengent" || origin["tenant_id"] != "tnt_1" || origin["project_id"] != "prj_1" ||
+		origin["id"] != "mcp_1" || origin["name"] != "scanner" || origin["version"] != float64(2) {
+		t.Fatalf("managed source metadata: %v", origin)
+	}
+
 	// 去掉供应商、MCP 与插件：托管键删除，成员设置保留。
 	run.calls = nil
 	if err := ApplyCapabilities(ctx, e, capsync.Plan{}); err != nil {
@@ -144,10 +175,23 @@ enabled = true
 	if cfg["model"] != nil || cfg["model_provider"] != nil || cfg["model_providers"] != nil || cfg["approval_policy"] != "on-request" {
 		t.Fatalf("managed keys must be removed: %v", cfg)
 	}
-	if servers := cfg["mcp_servers"].(map[string]any); len(servers) != 1 || servers["mine"] == nil {
-		t.Fatalf("only the member server remains: %v", servers)
+	if servers := cfg["mcp_servers"].(map[string]any); len(servers) != 2 || servers["mine"] == nil || servers["personal"] == nil {
+		t.Fatalf("only member servers remain: %v", servers)
 	}
 	if strings.Join(run.calls, "\n") != "codex plugin remove cf@opengent" {
 		t.Fatalf("commands: %v", run.calls)
 	}
+}
+
+func readJSONState(t *testing.T, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // 测试临时目录
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

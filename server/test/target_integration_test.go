@@ -368,20 +368,21 @@ func TestTargetDeleteWaitsForNodeRegistration(t *testing.T) {
 func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	c, built := newNodeClient(t)
 	w := setupWorld(t, c)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	h := tenantHeader(w.slugA)
 	np := startNodePlatform(t, built)
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "host", "type": "docker"}, bearer(w.adminA), h).str("id")
 
-	// 注册令牌：只有租户管理员能生成；安装命令包含 CA 指纹与令牌。
+	// 注册令牌只经临时文件交给安装器，不放进安装器进程参数。
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	rt := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h)
 	expect(t, rt, http.StatusCreated, "")
 	token, cmd := rt.str("token"), rt.str("install_command")
 	fp := tunnel.CertificateFingerprint(built.CA.Certificate())
-	if !strings.HasPrefix(token, "ogn_") || !strings.Contains(cmd, "--token "+token) || !strings.Contains(cmd, "--ca-fingerprint "+fp) ||
-		!strings.Contains(cmd, "--mode docker") || !strings.Contains(cmd, "--url https://opengent.test ") ||
-		!strings.HasPrefix(cmd, "curl -fsSL https://opengent.test/install/node.sh") {
-		t.Fatalf("install command: %q", cmd)
+	if !strings.HasPrefix(token, "ogn_") || strings.Contains(cmd, "--token ") || !strings.Contains(cmd, "--token-file \"$og_token_file\"") ||
+		!strings.Contains(cmd, "--ca-fingerprint '"+fp+"'") || !strings.Contains(cmd, "--mode 'docker'") ||
+		!strings.Contains(cmd, "--url 'https://opengent.test'") || !strings.Contains(cmd, "--proto '=https' --proto-redir '=https'") {
+		t.Fatal("install command must use a token file, pinned CA, and HTTPS")
 	}
 
 	nodeID, stopNode := np.runNode(token)
@@ -431,8 +432,83 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 		t.Fatalf("target with only a cordoned node must not be schedulable, got %s", s)
 	}
 	expect(t, op(w.adminA, "uncordon"), http.StatusOK, "")
+	// 排空会休眠运行中实例；已有操作的实例记录期望状态，由控制器在当前操作完成后继续休眠。
+	dbCtx := context.Background()
+	if err := db.WithScopeTx(dbCtx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(dbCtx, `
+		INSERT INTO agent_instances
+		    (id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class,
+		     cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
+		SELECT v.id, $1, $2, $3, v.name, v.state, v.desired_state, $4, $5, 'standard-2c4g',
+		       2000, 4294967296, 21474836480, r.id, r.image_ref, 'standard'
+		FROM (VALUES
+		    ('ins_drain_running', 'drain-running', 'running', 'running'),
+		    ('ins_drain_starting', 'drain-starting', 'starting', 'running'),
+		    ('ins_drain_stopping', 'drain-stopping', 'stopping', 'stopped')
+		) v(id, name, state, desired_state)
+		CROSS JOIN LATERAL (SELECT id, image_ref FROM runtime_versions WHERE is_default LIMIT 1) r`,
+			w.tenantA, w.p1, mustUserID(t, c, w.memberA), target, nodeID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(dbCtx, `
+		INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, actor_type, requested_by)
+		VALUES ('op_drain_starting', $1, $2, 'ins_drain_starting', 'start', 'running', 'system', NULL),
+		       ('op_drain_stopping', $1, $2, 'ins_drain_stopping', 'stop', 'running', 'system', NULL)`, w.tenantA, w.p1)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if r := op(w.adminA, "drain"); r.body["cordoned"] != true || r.body["draining"] != true {
 		t.Fatalf("drain: %v", r.body)
+	}
+	// 重复排空幂等：不会为同一实例创建第二个休眠操作。
+	expect(t, op(w.adminA, "drain"), http.StatusOK, "")
+	var runningState, runningDesired, startingDesired, stoppingDesired string
+	var hibernateOps, stoppingHibernateOps int
+	if err := db.WithScopeTx(dbCtx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(dbCtx, `
+		SELECT r.state, r.desired_state, s.desired_state, x.desired_state,
+		       (SELECT count(*) FROM operations WHERE tenant_id = $1 AND instance_id = r.id AND type = 'hibernate'),
+		       (SELECT count(*) FROM operations WHERE tenant_id = $1 AND instance_id = x.id AND type = 'hibernate')
+		FROM agent_instances r
+		JOIN agent_instances s ON s.tenant_id = r.tenant_id AND s.id = 'ins_drain_starting'
+		JOIN agent_instances x ON x.tenant_id = r.tenant_id AND x.id = 'ins_drain_stopping'
+		WHERE r.tenant_id = $1 AND r.id = 'ins_drain_running'`, w.tenantA).Scan(
+			&runningState, &runningDesired, &startingDesired, &stoppingDesired, &hibernateOps, &stoppingHibernateOps)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if runningState != "hibernating" || runningDesired != "hibernated" || startingDesired != "hibernated" || hibernateOps != 1 ||
+		stoppingDesired != "stopped" || stoppingHibernateOps != 0 {
+		t.Fatalf("drain states: running=%s/%s starting=%s stopping=%s hibernate_ops=%d/%d",
+			runningState, runningDesired, startingDesired, stoppingDesired, hibernateOps, stoppingHibernateOps)
+	}
+	// 排空中的节点不接受唤醒或启动：已放置实例只能回到原节点，放行会让排空无法完成。
+	if err := db.WithScopeTx(dbCtx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(dbCtx, `
+		INSERT INTO agent_instances
+		    (id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class,
+		     cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
+		SELECT v.id, $1, $2, $3, v.name, v.state, v.desired_state, $4, $5, 'standard-2c4g',
+		       2000, 4294967296, 21474836480, r.id, r.image_ref, 'standard'
+		FROM (VALUES
+		    ('ins_drain_hibernated', 'drain-hibernated', 'hibernated', 'hibernated'),
+		    ('ins_drain_stopped', 'drain-stopped', 'stopped', 'stopped')
+		) v(id, name, state, desired_state)
+		CROSS JOIN LATERAL (SELECT id, image_ref FROM runtime_versions WHERE is_default LIMIT 1) r`,
+			w.tenantA, w.p1, mustUserID(t, c, w.memberA), target, nodeID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for id, action := range map[string]string{"ins_drain_hibernated": "wake", "ins_drain_stopped": "start"} {
+		r := c.do(http.MethodPost, "/instances/"+id+":"+action, nil, bearer(w.memberA), h)
+		expect(t, r, http.StatusConflict, "INVALID_STATE")
+		details, _ := r.body["error"].(map[string]any)["details"].(map[string]any)
+		if details["node_status"] != "draining" || details["node_id"] != nodeID {
+			t.Fatalf("%s on a draining node: %v", action, r.body)
+		}
 	}
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/nodes/nod_01m4mc4g1cr0jdvt99tx5k8mtn:cordon", nil, bearer(w.adminA), h),
 		http.StatusNotFound, "NOT_FOUND")
@@ -453,7 +529,6 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	stopLive()
 
 	// 节点承载未清除实例时不能移除，避免清空 node_id 后把本地卷误迁移到其他机器。
-	dbCtx := context.Background()
 	if err := db.WithScopeTx(dbCtx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(dbCtx, `
 		INSERT INTO agent_instances
@@ -468,7 +543,7 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodDelete, "/targets/"+target+"/nodes/"+nodeID, nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 	if err := db.WithScopeTx(dbCtx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(dbCtx, `UPDATE agent_instances SET state = 'purged' WHERE id = 'ins_node_delete_guard'`)
+		_, err := tx.Exec(dbCtx, `UPDATE agent_instances SET state = 'purged' WHERE id IN ('ins_node_delete_guard', 'ins_drain_running', 'ins_drain_starting', 'ins_drain_stopping', 'ins_drain_hibernated', 'ins_drain_stopped')`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -494,9 +569,9 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	if n := auditCount(t, "registerNode", nodeID, "success"); n != 1 {
 		t.Errorf("registerNode audits: %d", n)
 	}
-	for _, action := range []string{"cordonNode", "drainNode", "deleteNode"} {
-		if n := auditCount(t, action, nodeID, "success"); n != 1 {
-			t.Errorf("%s audits: %d", action, n)
+	for action, want := range map[string]int{"cordonNode": 1, "drainNode": 2, "deleteTargetNode": 1} {
+		if n := auditCount(t, action, nodeID, "success"); n != want {
+			t.Errorf("%s audits: %d, want %d", action, n, want)
 		}
 	}
 }

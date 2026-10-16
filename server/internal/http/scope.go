@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
+
+const failureAuditTimeout = 5 * time.Second
 
 // TenantResolver 按 ID 或 slug 解析租户并校验调用者的成员关系。
 type TenantResolver interface {
@@ -54,10 +57,12 @@ func resolveTenant(resolver TenantResolver, ops map[string]operation) gen.Strict
 	}
 }
 
-// selfAudited 是不经审计中间件的公开接口：认证接口自行记录成功与失败（需要邮箱、失败原因等细节）；
+// selfAudited 是由业务服务负责审计、不由 HTTP 层补记的公开接口。
+// RefreshToken 只审计实际提交了令牌的尝试；缺失、空值和绑定失败不形成可归属的安全事件。
 // 邀请预览是只读的 POST；接受邀请自行记录成功，令牌无效的匿名失败不入审计，避免刷写。
 var selfAudited = map[string]bool{
-	"Login": true, "RefreshToken": true, "Logout": true, "PreviewInvitation": true, "AcceptInvitation": true,
+	"Login": true, "RefreshToken": true, "Logout": true, "PreviewInvitation": true, "GetOIDCVerificationInfo": true,
+	"AcceptInvitation": true, "VerifyOIDCEmail": true,
 }
 
 // auditWrites 保证每个写操作都有审计（AGENTS.md §3.6）：失败时在这里补记失败记录；
@@ -89,11 +94,15 @@ func auditWrites(rec FailureRecorder, logger *slog.Logger, ops map[string]operat
 					// 租户未能解析（不存在或无权访问），租户 ID 无法作为外键写入，只记录请求值。
 					params["requested_tenant"] = requestedTenant(c, op)
 				}
-				if rerr := rec.RecordFailure(ctx, audit.Entry{
+				auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureAuditTimeout)
+				entry := audit.Entry{
 					Action: op.id, ResourceType: op.resourceType, ResourceID: resourceID,
 					Result: audit.ResultFailure, Params: params,
-				}); rerr != nil {
-					logger.ErrorContext(ctx, "record failure audit", "operation", op.id, "error", rerr)
+				}
+				rerr := rec.RecordFailure(auditCtx, entry)
+				cancel()
+				if rerr != nil {
+					logger.ErrorContext(auditCtx, "record failure audit", "operation", op.id, "error", rerr)
 				}
 			case err == nil && !success:
 				logger.ErrorContext(ctx, "write operation succeeded without an audit record", "operation", op.id)

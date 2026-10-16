@@ -7,6 +7,7 @@ import { hasAdminAccess, tenantAccess } from "~/features/access/permissions";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { recordTenantView } from "~/features/tenants/tenantView";
 import { detectLocale, isLocale, LOCALE_STORAGE_KEY, setLocale } from "~/i18n";
+import { setCurrentTimeZone } from "~/lib/format";
 import { useThemeStore } from "~/stores/theme";
 
 /**
@@ -38,6 +39,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
       throw redirect({ to: "/no-access", search: { tenant: slug } });
     }
     setCurrentTenant(tenant.slug);
+    setCurrentTimeZone(me.user.timezone, tenant.default_timezone);
     if (access.viaPlatform) await recordTenantView(tenant.id);
     return { access, tenant };
   },

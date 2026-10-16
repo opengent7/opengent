@@ -92,7 +92,13 @@ export const egressRequestsQuery = (
 
 export const egressBlocksQuery = (
   tenant: string,
-  filter: { instance_id?: string; host?: string; since?: string; cursor?: string },
+  filter: {
+    instance_id?: string;
+    host?: string;
+    since?: string;
+    until?: string;
+    cursor?: string;
+  },
 ) =>
   queryOptions({
     queryKey: [...configKeys.egress(tenant), "blocks", filter],
@@ -102,6 +108,7 @@ export const egressBlocksQuery = (
           instance_id: filter.instance_id,
           host: filter.host || undefined,
           since: filter.since,
+          until: filter.until,
           page_size: 50,
           page_token: filter.cursor,
         },

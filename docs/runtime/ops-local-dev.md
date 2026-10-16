@@ -1,13 +1,13 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-10-13（M1b E1）
+> 最后核对：2026-10-16（基线提交 e61cd0a；M1a/M1b 缺口修复）
 > 关联代码：Makefile、server/go.mod、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链
 
 - Go：版本以 `server/go.mod` 的 `toolchain` 为准（当前 go1.27.2，`GOTOOLCHAIN=auto` 自动下载）。sqlc、goose、oapi-codegen、golangci-lint、buf 都以 Go `tool` 指令固定版本，不需要单独安装。
-- Docker ≥ 24（含 Compose v2）：集成测试（testcontainers）、Compose 部署与端到端检查都需要。
+- Docker ≥ 28（Engine API ≥ 1.48，含 Compose v2）：默认路由出站模式需要固定代理的默认网关；集成测试（testcontainers）、Compose 部署与端到端检查都需要 Docker。
 - Node.js 24 + pnpm 11（`corepack enable`；`package.json` 的 `packageManager` 固定版本）：Admin Web 与 TypeScript SDK。仓库根目录 `pnpm install` 安装两者。
 - 国内网络：`go env -w GOPROXY=https://goproxy.cn,direct`；构建镜像时在 `deploy/compose/.env` 中设置同名变量。
 
@@ -44,20 +44,29 @@ make e2e
 
 ```bash
 make deps
+mkdir -p data
 export OPENGENT_MODE=development                       # 允许临时签名密钥、生成 CA，初始密码输出到日志
 export OPENGENT_DATABASE__URL='postgres://opengent:<密码>@127.0.0.1:5432/opengent?sslmode=disable'
 export OPENGENT_AUTH__SIGNING_KEY=$(openssl rand -base64 32)   # 控制面与 Gateway 用同一个值
+export OPENGENT_SECRETS__MASTER_KEY='<固定的主密钥>'      # 首次用 openssl rand -base64 32 生成并保存，之后不要更换
 export OPENGENT_TUNNEL__CA_CERT_FILE=$PWD/data/ca.pem OPENGENT_TUNNEL__CA_KEY_FILE=$PWD/data/ca-key.pem
+export OPENGENT_MAIL__SMTP_ADDR=127.0.0.1:1025 OPENGENT_MAIL__FROM='OpenGent <noreply@opengent.test>'
+export OPENGENT_MAIL__REQUIRE_TLS=false                 # 仅本机 Mailpit；生产环境保持 TLS 默认值
 # 控制面：HTTP 8081，注册服务 8443，经 Gateway 的 NodeControlService 下发指令
 OPENGENT_HTTP__ADDR=127.0.0.1:8081 OPENGENT_HTTP__TRUSTED_PROXIES=127.0.0.1 \
 OPENGENT_HTTP__ENV_SCHEME=http OPENGENT_HTTP__ENV_PORT=8080 \
 OPENGENT_TUNNEL__ENROLL_LISTEN_ADDR=127.0.0.1:8443 OPENGENT_TUNNEL__CONTROL_ADDR=127.0.0.1:8445 \
-  go run ./server/cmd/server
+  sh -c 'cd server && go run ./cmd/server'
 # Gateway：HTTP 8080，Tunnel Hub 8444，NodeControlService 8445
 OPENGENT_HTTP__ADDR=127.0.0.1:8080 OPENGENT_HTTP__PUBLIC_SCHEME=http \
+OPENGENT_HTTP__CONTROL_PLANE_URL=http://127.0.0.1:8081 \
 OPENGENT_TUNNEL__HUB_LISTEN_ADDR=127.0.0.1:8444 OPENGENT_TUNNEL__CONTROL_LISTEN_ADDR=127.0.0.1:8445 \
-  go run ./server/cmd/gateway
+  sh -c 'cd server && go run ./cmd/gateway'
 ```
+
+以上命令从仓库根目录执行；分别在两个终端启动控制面与 Gateway，两个终端共享同一签名密钥与 CA 路径。`make deps` 将 Mailpit SMTP 1025 仅绑定到回环地址。`data/`、PEM 与私钥文件已忽略，不可提交。
+
+`OPENGENT_SECRETS__MASTER_KEY`（配置项 `secrets.master_key`）是密钥信封加密的主密钥：三作用域密钥、模型供应商的 API Key、SSO Client Secret 都用它包装后存入数据库。值必须是标准 Base64、解码后正好 32 字节，否则控制面启动时校验失败；留空时控制面可以启动，但保存这类密钥的接口返回 `UNAVAILABLE`。目前没有主密钥轮换工具，更换或丢失主密钥后，已保存的密钥都无法解密，需要重新录入。
 
 配置项与默认值见 `server/internal/config/config.go`；环境变量用 `OPENGENT_` 前缀，层级之间用双下划线。
 
@@ -65,7 +74,7 @@ OPENGENT_TUNNEL__HUB_LISTEN_ADDR=127.0.0.1:8444 OPENGENT_TUNNEL__CONTROL_LISTEN_
 
 - 租户网络使用固定地址池（测试中 `10.213.0.0/16`、`10.214.0.0/16`），避免 Docker 默认地址池与开发机网段冲突；Node Agent 用 `--subnet-pool` 指定。
 - 需要从宿主机直接访问容器地址的用例（Docker Provider、Node Agent、Runtime 容器、真实 Docker 上的实例生命周期）依赖宿主机到容器网络的路由。macOS 上的 OrbStack / Docker Desktop 偶尔不提供该路由，此时这些用例失败而其他用例正常；CI（Linux）中稳定运行。`make e2e-m1a` 的 Node Agent 在容器内使用宿主机网络，不受影响。
-- 真实 Runtime 镜像的冒烟测试默认跳过：`OPENGENT_TEST_RUNTIME_IMAGE=<镜像> go test -tags=integration -run TestRealRuntimeImage ./server/test/`。
+- 真实 Runtime 镜像的冒烟测试默认跳过：`cd server && OPENGENT_TEST_RUNTIME_IMAGE=<镜像> go test -tags=integration -run TestRealRuntimeImage ./test/`。
 - 插件安装与配置合并用真实的 Agent 命令验证（本机需安装 Claude Code 与 Codex，HOME / CODEX_HOME 指向临时目录，不影响本机配置）：`cd server && go test -tags=agentcli ./internal/runtimeagent/adapter/...`。Agent 升级后先跑这组测试（PRD 9.4 版本验证门禁）。
 - 测试与日志检查约定：每个成功的写操作都必须写审计（集成测试检查审计中间件的告警），日志中不得出现密码、令牌、配对凭据、API Key。
 

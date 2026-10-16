@@ -11,16 +11,22 @@ SELECT * FROM projects WHERE tenant_id = $1 ORDER BY created_at, id;
 
 -- name: ListProjectsPage :many
 -- 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
-SELECT * FROM projects
-WHERE tenant_id = sqlc.arg('tenant_id')
+SELECT p.*,
+       (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id) AS member_count,
+       (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
+FROM projects p
+WHERE p.tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
-       OR (created_at, id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
-ORDER BY created_at, id
+       OR (p.created_at, p.id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
+ORDER BY p.created_at, p.id
 LIMIT sqlc.arg('page_limit');
 
 -- name: ListProjectsForMemberPage :many
 -- 用户所属的项目（成员视图）。
-SELECT p.* FROM projects p
+SELECT p.*,
+       (SELECT count(*) FROM project_members m WHERE m.tenant_id = p.tenant_id AND m.project_id = p.id) AS member_count,
+       (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
+FROM projects p
 JOIN project_members pm ON pm.project_id = p.id AND pm.tenant_id = p.tenant_id
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND pm.user_id = sqlc.arg('user_id')
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
@@ -50,6 +56,15 @@ SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = 
 
 -- name: CountProjects :one
 SELECT count(*) FROM projects WHERE tenant_id = $1;
+
+-- name: LockTenantProjects :exec
+-- 同一租户内创建项目时串行化套餐上限检查；事务结束自动释放。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.projects:' || sqlc.arg('tenant_id')::text, 0));
+
+-- name: GetProjectCounts :one
+SELECT
+  (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = sqlc.arg('member_tenant_id') AND pm.project_id = sqlc.arg('member_project_id')) AS member_count,
+  (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = sqlc.arg('instance_tenant_id') AND i.project_id = sqlc.arg('instance_project_id') AND i.state <> 'purged') AS instance_count;
 
 -- name: UpdateProjectStatus :one
 UPDATE projects SET status = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING *;

@@ -4,6 +4,8 @@
     "slug": "Slug",
     "status": "Status",
     "myRole": "My role",
+    "members": "Members",
+    "instances": "Instances",
     "created": "Created",
     "description": "Description"
   },

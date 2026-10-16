@@ -21,17 +21,14 @@ import { capKeys } from "~/features/capabilities/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Plugin = components["schemas"]["AgentPlugin"];
-
-/** 新建 Agent 插件（只有租户公用一级，需求文档 §9.8）；创建后上传版本并审查确认才会下发。 */
-export function PluginDialog({
-  tenant,
-  onClose,
-  onCreated,
-}: {
+type PluginDialogProps = {
   tenant: string;
   onClose: () => void;
-  onCreated: (p: Plugin) => void;
-}) {
+  onCreated: (plugin: Plugin) => void;
+};
+
+/** 新建 Agent 插件（只有租户公用一级，需求文档 §9.8）；创建后上传版本并审查确认才会下发。 */
+export function PluginDialog({ tenant, onClose, onCreated }: PluginDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");

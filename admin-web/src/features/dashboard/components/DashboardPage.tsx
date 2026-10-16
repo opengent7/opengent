@@ -1,4 +1,3 @@
-import { collect } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
@@ -6,7 +5,6 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
-import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
@@ -18,33 +16,33 @@ import {
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { egressRequestsQuery, tenantQuotaQuery } from "~/features/config/api";
+import { dashboardInstancesQuery, dashboardUsageQuery } from "~/features/dashboard/api";
 import { dashboardAlerts, targetUtilization } from "~/features/dashboard/alerts";
 import { targetsQuery, useAllNodes } from "~/features/machines/api";
-import { tenantKeys } from "~/features/tenants/api";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
+type DashboardPageProps = { tenant: string };
+type MetricProps = {
+  label: string;
+  value: string;
+  hint: ReactNode;
+  loading: boolean;
+  bad?: boolean;
+  to?: "/t/$tenantSlug/targets" | "/t/$tenantSlug/nodes" | "/t/$tenantSlug/instances";
+  tenant?: string;
+};
+
 /** 概览（需求文档 §10.2.1）：指标卡、近 7 天运行趋势、各机器容量、告警。 */
-export function DashboardPage({ tenant }: { tenant: string }) {
+export function DashboardPage({ tenant }: DashboardPageProps) {
   const { t, i18n } = useTranslation(["dashboard", "nav"]);
   const targets = useQuery(targetsQuery(tenant));
   const nodes = useAllNodes(tenant, targets.data?.items);
-  const instances = useQuery({
-    queryKey: [...tenantKeys.all(tenant), "instances", "dashboard"],
-    queryFn: () =>
-      collect((page_token) =>
-        api.instances.list({ query: { scope: "tenant", page_size: 200, page_token } }),
-      ),
-    refetchInterval: 30_000,
-  });
+  const instances = useQuery(dashboardInstancesQuery(tenant));
   const quota = useQuery(tenantQuotaQuery(tenant));
-  const usage = useQuery({
-    queryKey: [...tenantKeys.all(tenant), "usage", "daily"],
-    queryFn: () =>
-      api.usage.getDaily({
-        query: { days: 7, tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
-      }),
-  });
+  const { timeZone } = useTimeZoneFormats();
+  const usage = useQuery(dashboardUsageQuery(tenant, timeZone));
   const egress = useQuery(egressRequestsQuery(tenant, { status: "pending" }));
 
   const all = instances.data ?? [];
@@ -53,6 +51,13 @@ export function DashboardPage({ tenant }: { tenant: string }) {
   const ready = items.filter((x) => x.status === "ready").length;
   const nodesReady = nodes.nodes.filter((n) => n.status === "ready").length;
   const today = usage.data?.items.at(-1);
+  const wakeDuration = (usage.data?.items ?? []).reduce(
+    (sum, day) => ({
+      total: sum.total + day.wake_duration_ms,
+      count: sum.count + day.wake_duration_count,
+    }),
+    { total: 0, count: 0 },
+  );
   const alerts =
     targets.data && instances.data
       ? dashboardAlerts(nodes.nodes, all, egress.data?.items.length ?? 0)
@@ -75,7 +80,8 @@ export function DashboardPage({ tenant }: { tenant: string }) {
     cpu: { label: t("dashboard:capacity.cpu"), color: "var(--chart-1)" },
     memory: { label: t("dashboard:capacity.memory"), color: "var(--chart-2)" },
   } satisfies ChartConfig;
-  const error = targets.error ?? instances.error ?? null;
+  const error =
+    targets.error ?? nodes.error ?? instances.error ?? quota.error ?? egress.error ?? null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -137,7 +143,13 @@ export function DashboardPage({ tenant }: { tenant: string }) {
             <CardTitle>{t("dashboard:trend.title")}</CardTitle>
             <CardDescription>
               {today
-                ? t("dashboard:trend.today", { wakes: formatNumber(today.wake_count) })
+                ? t("dashboard:trend.today", {
+                    wakes: formatNumber(today.wake_count),
+                    average:
+                      wakeDuration.count > 0
+                        ? formatNumber(Math.round(wakeDuration.total / wakeDuration.count) / 1000)
+                        : "—",
+                  })
                 : t("dashboard:trend.description")}
             </CardDescription>
           </CardHeader>
@@ -228,23 +240,7 @@ export function DashboardPage({ tenant }: { tenant: string }) {
   );
 }
 
-function Metric({
-  label,
-  value,
-  hint,
-  loading,
-  bad,
-  to,
-  tenant,
-}: {
-  label: string;
-  value: string;
-  hint: ReactNode;
-  loading: boolean;
-  bad?: boolean;
-  to?: "/t/$tenantSlug/targets" | "/t/$tenantSlug/nodes" | "/t/$tenantSlug/instances";
-  tenant?: string;
-}) {
+function Metric({ label, value, hint, loading, bad, to, tenant }: MetricProps) {
   const body = (
     <Card className={cn("h-full", to && "transition-colors hover:bg-muted/40")}>
       <CardHeader>

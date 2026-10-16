@@ -26,11 +26,12 @@ down: ## 停止单机部署（保留数据卷；彻底清理用 docker compose d
 admin-password: ## 显示首次启动生成的超级管理员初始密码（首次登录后必须修改）
 	@$(COMPOSE) cp server:/var/lib/opengent/initial-admin-password - | tar -xO
 
-# 用安装命令中的参数把本机注册为 Docker 机器并启动 Node Agent：make node-up ARGS='--enroll … --token …'
+# 用安装命令中的参数把本机注册为 Docker 机器并启动 Node Agent：make node-up TOKEN_FILE=/安全路径/node.token ARGS='--enroll …'
 node-up: ## 注册并启动同机 Node Agent（ARGS 取自控制台生成的安装命令）
-	@test -n "$(ARGS)" || { echo "用法：make node-up ARGS='--enroll HOST:PORT --hub HOST:PORT --server-name NAME --ca-fingerprint HEX --token TOKEN'"; exit 1; }
+	@test -n "$(ARGS)" || { echo "用法：make node-up ARGS='--enroll HOST:PORT --hub HOST:PORT --server-name NAME --ca-fingerprint HEX' TOKEN_FILE=/安全路径/node.token"; exit 1; }
+	@test -r "$(TOKEN_FILE)" || { echo "TOKEN_FILE 必须指向只供当前用户读取的注册令牌文件"; exit 1; }
 	$(COMPOSE) --profile node build node egress
-	$(COMPOSE) --profile node run --rm --no-deps node register --state-dir /var/lib/opengent-node $(ARGS)
+	$(COMPOSE) --profile node run --rm -T --no-deps node register --state-dir /var/lib/opengent-node --token-stdin $(ARGS) < "$(TOKEN_FILE)"
 	$(COMPOSE) --profile node up -d node
 
 build: ## 构建全部 Go 组件到 bin/

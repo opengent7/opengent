@@ -159,6 +159,36 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project
 	return i, err
 }
 
+const getProjectCounts = `-- name: GetProjectCounts :one
+SELECT
+  (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = $1 AND pm.project_id = $2) AS member_count,
+  (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = $3 AND i.project_id = $4 AND i.state <> 'purged') AS instance_count
+`
+
+type GetProjectCountsParams struct {
+	MemberTenantID    string
+	MemberProjectID   string
+	InstanceTenantID  string
+	InstanceProjectID string
+}
+
+type GetProjectCountsRow struct {
+	MemberCount   int64
+	InstanceCount int64
+}
+
+func (q *Queries) GetProjectCounts(ctx context.Context, arg GetProjectCountsParams) (GetProjectCountsRow, error) {
+	row := q.db.QueryRow(ctx, getProjectCounts,
+		arg.MemberTenantID,
+		arg.MemberProjectID,
+		arg.InstanceTenantID,
+		arg.InstanceProjectID,
+	)
+	var i GetProjectCountsRow
+	err := row.Scan(&i.MemberCount, &i.InstanceCount)
+	return i, err
+}
+
 const getProjectMemberRole = `-- name: GetProjectMemberRole :one
 SELECT role FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3
 `
@@ -294,7 +324,10 @@ func (q *Queries) ListProjects(ctx context.Context, tenantID string) ([]Project,
 }
 
 const listProjectsForMemberPage = `-- name: ListProjectsForMemberPage :many
-SELECT p.id, p.tenant_id, p.name, p.slug, p.description, p.status, p.quota_overrides, p.allowed_instance_classes, p.created_by, p.created_at, p.updated_at FROM projects p
+SELECT p.id, p.tenant_id, p.name, p.slug, p.description, p.status, p.quota_overrides, p.allowed_instance_classes, p.created_by, p.created_at, p.updated_at,
+       (SELECT count(*) FROM project_members m WHERE m.tenant_id = p.tenant_id AND m.project_id = p.id) AS member_count,
+       (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
+FROM projects p
 JOIN project_members pm ON pm.project_id = p.id AND pm.tenant_id = p.tenant_id
 WHERE p.tenant_id = $1 AND pm.user_id = $2
   AND ($3::timestamptz IS NULL
@@ -311,8 +344,24 @@ type ListProjectsForMemberPageParams struct {
 	PageLimit      int32
 }
 
+type ListProjectsForMemberPageRow struct {
+	ID                     string
+	TenantID               string
+	Name                   string
+	Slug                   string
+	Description            string
+	Status                 string
+	QuotaOverrides         []byte
+	AllowedInstanceClasses []string
+	CreatedBy              pgtype.Text
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	MemberCount            int64
+	InstanceCount          int64
+}
+
 // 用户所属的项目（成员视图）。
-func (q *Queries) ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]Project, error) {
+func (q *Queries) ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]ListProjectsForMemberPageRow, error) {
 	rows, err := q.db.Query(ctx, listProjectsForMemberPage,
 		arg.TenantID,
 		arg.UserID,
@@ -324,9 +373,9 @@ func (q *Queries) ListProjectsForMemberPage(ctx context.Context, arg ListProject
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Project{}
+	items := []ListProjectsForMemberPageRow{}
 	for rows.Next() {
-		var i Project
+		var i ListProjectsForMemberPageRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -339,6 +388,8 @@ func (q *Queries) ListProjectsForMemberPage(ctx context.Context, arg ListProject
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MemberCount,
+			&i.InstanceCount,
 		); err != nil {
 			return nil, err
 		}
@@ -351,11 +402,14 @@ func (q *Queries) ListProjectsForMemberPage(ctx context.Context, arg ListProject
 }
 
 const listProjectsPage = `-- name: ListProjectsPage :many
-SELECT id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at FROM projects
-WHERE tenant_id = $1
+SELECT p.id, p.tenant_id, p.name, p.slug, p.description, p.status, p.quota_overrides, p.allowed_instance_classes, p.created_by, p.created_at, p.updated_at,
+       (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id) AS member_count,
+       (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
+FROM projects p
+WHERE p.tenant_id = $1
   AND ($2::timestamptz IS NULL
-       OR (created_at, id) > ($2::timestamptz, $3::text))
-ORDER BY created_at, id
+       OR (p.created_at, p.id) > ($2::timestamptz, $3::text))
+ORDER BY p.created_at, p.id
 LIMIT $4
 `
 
@@ -366,8 +420,24 @@ type ListProjectsPageParams struct {
 	PageLimit      int32
 }
 
+type ListProjectsPageRow struct {
+	ID                     string
+	TenantID               string
+	Name                   string
+	Slug                   string
+	Description            string
+	Status                 string
+	QuotaOverrides         []byte
+	AllowedInstanceClasses []string
+	CreatedBy              pgtype.Text
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	MemberCount            int64
+	InstanceCount          int64
+}
+
 // 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
-func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]Project, error) {
+func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error) {
 	rows, err := q.db.Query(ctx, listProjectsPage,
 		arg.TenantID,
 		arg.AfterCreatedAt,
@@ -378,9 +448,9 @@ func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPagePara
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Project{}
+	items := []ListProjectsPageRow{}
 	for rows.Next() {
-		var i Project
+		var i ListProjectsPageRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -393,6 +463,8 @@ func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPagePara
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MemberCount,
+			&i.InstanceCount,
 		); err != nil {
 			return nil, err
 		}
@@ -402,6 +474,16 @@ func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPagePara
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockTenantProjects = `-- name: LockTenantProjects :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.projects:' || $1::text, 0))
+`
+
+// 同一租户内创建项目时串行化套餐上限检查；事务结束自动释放。
+func (q *Queries) LockTenantProjects(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, lockTenantProjects, tenantID)
+	return err
 }
 
 const removeProjectMember = `-- name: RemoveProjectMember :execrows

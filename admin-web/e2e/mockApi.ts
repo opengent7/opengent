@@ -30,6 +30,8 @@ type ProjectRow = {
   description: string;
   status: "active" | "archived";
   created_at: string;
+  member_count: number;
+  instance_count: number;
   my_role?: "project_admin" | "project_member";
 };
 type TenantMemberRow = {
@@ -39,6 +41,7 @@ type TenantMemberRow = {
   role: "tenant_admin" | "member" | "auditor";
   status: "active" | "disabled";
   joined_at: string;
+  last_login_at?: string;
 };
 type ProjectMemberRow = {
   user_id: string;
@@ -78,6 +81,8 @@ type NodeRow = {
   running_instances: number;
   cordoned: boolean;
   draining: boolean;
+  firewall_healthy: boolean;
+  firewall_status: "unknown" | "healthy" | "unhealthy";
   last_heartbeat_at?: string;
   created_at: string;
 };
@@ -87,7 +92,7 @@ type InstanceRow = {
   owner_id: string;
   name: string;
   state: string;
-  desired_state: "running" | "stopped";
+  desired_state: "running" | "hibernated" | "stopped";
   instance_class: string;
   resources: { cpu_millis: number; memory_bytes: number; disk_bytes: number };
   target_id?: string;
@@ -121,6 +126,8 @@ export function makeNode(id: string, over: Partial<NodeRow> = {}): NodeRow {
     running_instances: 1,
     cordoned: false,
     draining: false,
+    firewall_healthy: true,
+    firewall_status: "healthy",
     last_heartbeat_at: new Date().toISOString(),
     created_at: "2026-10-10T08:00:00Z",
     ...over,
@@ -184,6 +191,7 @@ export type MockState = {
   enterViewCalls: string[];
   passwordChanges: number;
   preferenceUpdates: unknown[];
+  userTimezone?: string;
   notifications: { id: string; title: string; body: string; read: boolean }[];
   /** 平台区（超级管理员）。 */
   tenants: Record<string, unknown>[];
@@ -245,6 +253,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     enterViewCalls: [],
     passwordChanges: 0,
     preferenceUpdates: [],
+    userTimezone: undefined,
     tenants: [],
     plans: [],
     runtimes: [],
@@ -268,6 +277,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       role: role ?? "tenant_admin",
       status: "active",
       joined_at: now,
+      last_login_at: now,
     },
     {
       user_id: "usr_2",
@@ -415,6 +425,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       name: "Alice Zhang",
       is_super_admin: opts.persona === "superAdmin",
       must_change_password: state.mustChangePassword,
+      timezone: state.userTimezone,
     },
     tenants: role ? [{ ...acme, role }] : [],
     last_tenant_id: role ? acme.id : undefined,
@@ -427,6 +438,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       description: "",
       status: "active",
       created_at: now,
+      member_count: 1,
+      instance_count: 2,
       ...(opts.persona === "projectAdmin" ? { my_role: "project_admin" as const } : {}),
       ...(opts.persona === "member" ? { my_role: "project_member" as const } : {}),
     },
@@ -437,6 +450,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       description: "",
       status: "active",
       created_at: now,
+      member_count: 0,
+      instance_count: 1,
       ...(opts.persona === "projectAdmin" ? { my_role: "project_member" as const } : {}),
     },
   ];
@@ -534,6 +549,24 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         must_change_password: state.mustChangePassword,
       });
     }
+    if (key === "POST /auth/oidc:verification-info") {
+      const previewBody = req.postDataJSON() as { token: string };
+      if (previewBody.token !== "ogv_test") return error(route, 401, "UNAUTHENTICATED");
+      return json(route, 200, { tenant_name: acme.name });
+    }
+    if (key === "POST /auth/oidc:verify") {
+      const verifyBody = req.postDataJSON() as { token: string };
+      state.writes.push({ key, body: verifyBody });
+      if (verifyBody.token !== "ogv_test") return error(route, 401, "UNAUTHENTICATED");
+      state.loggedIn = true;
+      return json(route, 200, {
+        access_token: "at",
+        token_type: "Bearer",
+        expires_in: 900,
+        must_change_password: false,
+        return_to: "/admin/t/acme/projects",
+      });
+    }
     if (key === "POST /auth/refresh") {
       if (!state.loggedIn) return error(route, 401, "UNAUTHENTICATED");
       return json(route, 200, {
@@ -559,7 +592,9 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       });
     }
     if (key === "PATCH /me") {
-      state.preferenceUpdates.push(req.postDataJSON());
+      const update = req.postDataJSON() as { timezone?: string };
+      state.preferenceUpdates.push(update);
+      if (Object.hasOwn(update, "timezone")) state.userTimezone = update.timezone || undefined;
       return json(route, 200, me());
     }
     if (key === "PUT /me/password") {
@@ -821,6 +856,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           memory_gib_seconds: 0,
           storage_gib_hours: 0,
           wake_count: i === days - 1 ? 4 : 1,
+          wake_duration_ms: 6000 * (i === days - 1 ? 4 : 1),
+          wake_duration_count: i === days - 1 ? 4 : 1,
         };
       });
       return json(route, 200, { items });
@@ -1210,7 +1247,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       return json(route, 201, {
         token: "ogn_test",
         expires_at: "2099-01-01T00:00:00Z",
-        install_command: `curl -fsSL https://opengent.example.com/install/node.sh | sudo bash -s -- --token ogn_test --target ${tok[1]}`,
+        install_command: `(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%s' 'ogn_test' > "$og_token_file"; curl -fsSL --proto '=https' --proto-redir '=https' https://opengent.example.com/install/node.sh | sudo bash -s -- --url https://opengent.example.com --mode docker --enroll opengent.example.com:8443 --hub opengent.example.com:8444 --server-name opengent.example.com --ca-fingerprint abc123 --token-file "$og_token_file")`,
       });
     }
     const nodes = /^GET \/targets\/([^/:]+)\/nodes$/.exec(key);
@@ -1315,7 +1352,14 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (key === "POST /projects") {
       const body = req.postDataJSON() as { name: string; slug: string; description: string };
       if (state.projects.some((p) => p.slug === body.slug)) return error(route, 409, "CONFLICT");
-      const p: ProjectRow = { id: `prj_${body.slug}`, ...body, status: "active", created_at: now };
+      const p: ProjectRow = {
+        id: `prj_${body.slug}`,
+        ...body,
+        status: "active",
+        created_at: now,
+        member_count: 0,
+        instance_count: 0,
+      };
       state.projects.push(p);
       state.projectMembers[p.id] = [];
       return json(route, 201, p);
@@ -1383,7 +1427,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       return json(route, 201, {
         status: "invited",
         invitation: inv,
-        invitation_token: "ogi_test+token",
         email_sent: false,
       });
     }

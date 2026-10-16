@@ -28,10 +28,12 @@ import { platformKeys, systemSettingsQuery } from "~/features/platform/api";
 import { sharesSite } from "~/features/platform/sameSite";
 import { BrandingFields, brandingValid } from "~/features/settings/components/BrandingFields";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
 import { TIME_ZONES } from "~/lib/timezones";
 
 type Settings = components["schemas"]["SystemSettings"];
+type SettingsFormProps = { settings: Settings };
 
 /**
  * 系统设置（需求文档 §10.2.12 的 P0 部分）：平台品牌、平台默认语言与时区；外部访问地址与实例域名来自部署配置（只读），
@@ -60,11 +62,12 @@ export function SystemSettingsPage() {
   );
 }
 
-function SettingsForm({ settings }: { settings: Settings }) {
+function SettingsForm({ settings }: SettingsFormProps) {
   const { t } = useTranslation(["platform", "settings", "common"]);
   const [branding, setBranding] = useState(settings.branding);
   const [locale, setLocale] = useState<string>(settings.default_locale);
   const [zone, setZone] = useState(settings.default_timezone);
+  const timeZoneOptions = useTimeZoneOptions(TIME_ZONES);
   const dirty =
     JSON.stringify(branding) !== JSON.stringify(settings.branding) ||
     locale !== settings.default_locale ||
@@ -133,7 +136,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
                 <OptionSelect
                   label={t("settings:general.timezone")}
                   value={zone}
-                  options={TIME_ZONES.map((z) => ({ value: z, label: z }))}
+                  options={timeZoneOptions}
                   onChange={setZone}
                 />
               </Field>

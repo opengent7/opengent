@@ -16,7 +16,7 @@ jobs:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
       - name: generated code is up to date
-        run: make gen && git diff --exit-code -- server/
+        run: make gen && git diff --exit-code && test -z "$(git ls-files --others --exclude-standard -- server sdk)"
       - name: lint
         run: make lint
       - name: build
@@ -84,7 +84,7 @@ jobs:
       - name: pnpm
         run: corepack enable && pnpm install --frozen-lockfile
       - name: build (route tree is up to date)
-        run: pnpm -C admin-web build && git diff --exit-code -- admin-web/src/routeTree.gen.ts
+        run: pnpm -C admin-web build && git diff --exit-code -- admin-web/src/routeTree.gen.ts && test -z "$(git ls-files --others --exclude-standard -- admin-web/src/routeTree.gen.ts)"
       - name: typecheck
         run: pnpm -C admin-web typecheck
       - name: lint, format and i18n keys
@@ -108,7 +108,7 @@ jobs:
       - name: pnpm
         run: corepack enable && pnpm install --frozen-lockfile
       - name: generated code is up to date
-        run: pnpm -C sdk/typescript gen && git diff --exit-code -- sdk/
+        run: pnpm -C sdk/typescript gen && git diff --exit-code -- sdk/ && test -z "$(git ls-files --others --exclude-standard -- sdk/)"
       - name: typecheck
         run: pnpm -C sdk/typescript typecheck
       - name: lint

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -289,6 +290,15 @@ func (s *LifecyclePolicyService) Set(ctx context.Context, level domain.PolicyLev
 		if !a.canWrite {
 			return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": "lifecycle_policy.write"})
 		}
+		if level == domain.PolicyProject && a.writer == domain.WriterProjectAdmin {
+			cur, err := q.GetLifecyclePolicy(ctx, sqlc.GetLifecyclePolicyParams{TenantID: sc.tenantID, Level: string(level), ScopeID: scopeID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil && !cur.Bounded {
+				return errs.New(errs.CodePermissionDenied, "this policy was set by a tenant admin").WithDetails(map[string]any{"action": "lifecycle_policy.write"})
+			}
+		}
 		ref := a.ref
 		if level == domain.PolicyProject {
 			ref = PolicyRef{ProjectID: scopeID}
@@ -308,6 +318,11 @@ func (s *LifecyclePolicyService) Set(ctx context.Context, level domain.PolicyLev
 			Settings: st.JSON(), Bounded: a.writer == domain.WriterProjectAdmin, UpdatedBy: sc.p.UserID,
 		})
 		if err != nil {
+			var constraint *pgconn.PgError
+			if errors.As(err, &constraint) && constraint.Code == "23503" && constraint.TableName == "lifecycle_policies" {
+				// 对象可能在 access 检查之后被并发删除；外键保证不会写入孤儿策略。
+				return errs.NotFound(string(level))
+			}
 			return err
 		}
 		out = &LifecyclePolicyView{Policy: r, Settings: st}

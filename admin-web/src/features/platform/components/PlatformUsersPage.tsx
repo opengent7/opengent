@@ -15,13 +15,16 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import { platformKeys } from "~/features/platform/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
-import { formatDate, formatRelative } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatRelative } from "~/lib/format";
 
 type User = components["schemas"]["PlatformUser"];
 export type PlatformUsersSearch = { q?: string; cursor?: string };
+type PlatformUsersPageProps = { search: PlatformUsersSearch };
 
 /** 全部用户（需求文档 §10.2.14）：跨租户查看账号、所属租户与角色、最后登录。每次查询都写审计。 */
-export function PlatformUsersPage({ search }: { search: PlatformUsersSearch }) {
+export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
+  const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "users"]);
   const navigate = useNavigate({ from: "/platform/users" });
   const [text, setText] = useState(search.q ?? "");

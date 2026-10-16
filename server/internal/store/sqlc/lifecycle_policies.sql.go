@@ -30,7 +30,7 @@ func (q *Queries) DeleteLifecyclePolicy(ctx context.Context, arg DeleteLifecycle
 }
 
 const getLifecyclePolicy = `-- name: GetLifecyclePolicy :one
-SELECT id, tenant_id, level, scope_id, settings, bounded, updated_by, created_at, updated_at FROM lifecycle_policies WHERE tenant_id = $1 AND level = $2 AND scope_id = $3
+SELECT id, tenant_id, level, scope_id, settings, bounded, updated_by, created_at, updated_at, project_id, target_id, instance_class_id, instance_id FROM lifecycle_policies WHERE tenant_id = $1 AND level = $2 AND scope_id = $3
 `
 
 type GetLifecyclePolicyParams struct {
@@ -52,12 +52,16 @@ func (q *Queries) GetLifecyclePolicy(ctx context.Context, arg GetLifecyclePolicy
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProjectID,
+		&i.TargetID,
+		&i.InstanceClassID,
+		&i.InstanceID,
 	)
 	return i, err
 }
 
 const listLifecyclePolicies = `-- name: ListLifecyclePolicies :many
-SELECT id, tenant_id, level, scope_id, settings, bounded, updated_by, created_at, updated_at FROM lifecycle_policies
+SELECT id, tenant_id, level, scope_id, settings, bounded, updated_by, created_at, updated_at, project_id, target_id, instance_class_id, instance_id FROM lifecycle_policies
 WHERE tenant_id = $1 AND ($2::text IS NULL OR level = $2)
 ORDER BY level, scope_id
 `
@@ -86,6 +90,10 @@ func (q *Queries) ListLifecyclePolicies(ctx context.Context, arg ListLifecyclePo
 			&i.UpdatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProjectID,
+			&i.TargetID,
+			&i.InstanceClassID,
+			&i.InstanceID,
 		); err != nil {
 			return nil, err
 		}
@@ -98,7 +106,7 @@ func (q *Queries) ListLifecyclePolicies(ctx context.Context, arg ListLifecyclePo
 }
 
 const listLifecyclePolicyLayers = `-- name: ListLifecyclePolicyLayers :many
-SELECT id, tenant_id, level, scope_id, settings, bounded, updated_by, created_at, updated_at FROM lifecycle_policies
+SELECT id, tenant_id, level, scope_id, settings, bounded, updated_by, created_at, updated_at, project_id, target_id, instance_class_id, instance_id FROM lifecycle_policies
 WHERE tenant_id = $1
   AND ((level = 'tenant' AND scope_id = $1)
     OR (level = 'project' AND scope_id = $2)
@@ -141,6 +149,10 @@ func (q *Queries) ListLifecyclePolicyLayers(ctx context.Context, arg ListLifecyc
 			&i.UpdatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProjectID,
+			&i.TargetID,
+			&i.InstanceClassID,
+			&i.InstanceID,
 		); err != nil {
 			return nil, err
 		}
@@ -157,7 +169,7 @@ INSERT INTO lifecycle_policies (id, tenant_id, level, scope_id, settings, bounde
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (tenant_id, level, scope_id) DO UPDATE
 SET settings = EXCLUDED.settings, bounded = EXCLUDED.bounded, updated_by = EXCLUDED.updated_by, updated_at = now()
-RETURNING id, tenant_id, level, scope_id, settings, bounded, updated_by, created_at, updated_at
+RETURNING id, tenant_id, level, scope_id, settings, bounded, updated_by, created_at, updated_at, project_id, target_id, instance_class_id, instance_id
 `
 
 type UpsertLifecyclePolicyParams struct {
@@ -191,6 +203,10 @@ func (q *Queries) UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecycle
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProjectID,
+		&i.TargetID,
+		&i.InstanceClassID,
+		&i.InstanceID,
 	)
 	return i, err
 }

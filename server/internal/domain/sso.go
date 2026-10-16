@@ -83,8 +83,8 @@ func GroupsFromClaim(v any) []string {
 
 // SafeReturnTo 只接受站内相对路径（以单个 / 开头），防止登录完成后跳转到外部站点（开放重定向）。
 func SafeReturnTo(p string) string {
-	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") ||
-		strings.ContainsAny(p, "\r\n") || len(p) > 1024 {
+	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || len(p) > 1024 ||
+		strings.IndexFunc(p, func(r rune) bool { return r <= 0x1f || r == 0x7f || r == '\\' }) >= 0 {
 		return "/"
 	}
 	return p

@@ -24,6 +24,9 @@ import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/feature
 import { isNavActive, PLATFORM_NAV, TENANT_NAV } from "~/features/shell/nav";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 
+type MarkProps = { label: string };
+type TenantNavProps = { access: TenantAccess };
+
 /** 侧边栏：租户区按角色过滤导航（需求文档 §10.1）；平台区用独立的导航与醒目的标识。 */
 export function AppSidebar() {
   const access = useCurrentAccess();
@@ -39,7 +42,7 @@ export function AppSidebar() {
   );
 }
 
-function Mark({ label }: { label: string }) {
+function Mark({ label }: MarkProps) {
   return (
     <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-semibold text-sidebar-primary-foreground">
       {label.slice(0, 1).toUpperCase()}
@@ -73,7 +76,7 @@ function PlatformHeader() {
   );
 }
 
-function TenantNav({ access }: { access: TenantAccess }) {
+function TenantNav({ access }: TenantNavProps) {
   const { t } = useTranslation(["nav", "shell"]);
   const { pathname } = useLocation();
   const params = { tenantSlug: access.tenant.slug };

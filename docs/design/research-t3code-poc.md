@@ -1,7 +1,7 @@
 # M0 技术验证：T3 Code 改造可行性
 
 > 状态：有效
-> 最后核对：2026-10-11（基线提交：f40a16d）
+> 最后核对：2026-10-11（基线提交 f40a16d）
 > 关联代码：t3code/、scripts/sync-t3code-upstream.sh
 
 本文记录当前需求文档（`prd-opengent.md` v1.18；M0 期间曾经历 v1.16–v1.18）§17.1 阶段的验证过程与结论。上游代码：`pingdotgg/t3code`，本地检出于 `/tmp/og-m0/t3code`（可用 `git clone https://github.com/pingdotgg/t3code.git` 重建）。

@@ -14,12 +14,13 @@ import { Button } from "~/components/ui/button";
 import { targetsQuery } from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { tenantProjectsQuery } from "~/features/tenants/api";
-import { formatDate } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Target = components["schemas"]["Target"];
+type TargetsPageProps = { tenant: string };
 
 /** 执行目标列表（需求文档 §10.2.2）。 */
-export function TargetsPage({ tenant }: { tenant: string }) {
+export function TargetsPage({ tenant }: TargetsPageProps) {
   const { t } = useTranslation(["machines", "nav"]);
   const query = useQuery(targetsQuery(tenant));
   const [wizard, setWizard] = useState(false);
@@ -57,6 +58,7 @@ export function TargetsPage({ tenant }: { tenant: string }) {
 
 /** 机器列表的列（机器页与项目详情的"可用机器"共用）。 */
 export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
+  const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation("machines");
   const projects = useQuery(tenantProjectsQuery(tenant));
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;

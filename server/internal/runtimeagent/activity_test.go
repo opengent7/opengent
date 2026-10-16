@@ -103,12 +103,32 @@ func TestTerminalForegroundProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &activityReader{procRoot: root, agentUID: 10001}
-	if n := r.terminalProcesses(); n != 3 {
+	if n, err := r.terminalProcesses(); err != nil || n != 3 {
 		t.Fatalf("terminal processes: %d", n)
 	}
 	r.agentUID = -1
-	if n := r.terminalProcesses(); n != 4 {
+	if n, err := r.terminalProcesses(); err != nil || n != 4 {
 		t.Fatalf("without uid filter: %d", n)
+	}
+}
+
+func TestActivityUnknownWhenProcUnreadable(t *testing.T) {
+	srv, _ := fakeT3(t, `{"threads":[]}`)
+	r := &activityReader{
+		init: &fakeInit{}, runtimeAddr: strings.TrimPrefix(srv.URL, "http://"),
+		procRoot: filepath.Join(t.TempDir(), "missing"), client: srv.Client(),
+	}
+	if a := r.read(context.Background()); a.Known {
+		t.Fatalf("unreadable proc must keep the instance active: %+v", a)
+	}
+
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "100"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.procRoot = root
+	if a := r.read(context.Background()); a.Known {
+		t.Fatalf("systematically unreadable process files must keep the instance active: %+v", a)
 	}
 }
 

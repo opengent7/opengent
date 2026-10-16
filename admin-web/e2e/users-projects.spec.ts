@@ -3,17 +3,32 @@ import { expect, test } from "@playwright/test";
 import { mockApi } from "./mockApi";
 
 test.describe("users", () => {
-  test("invites a member and shows the one-time link when no e-mail was sent", async ({ page }) => {
+  test("invites a member without exposing the token when e-mail delivery fails", async ({
+    page,
+  }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/users");
     await expect(page.getByRole("cell", { name: /Bob Li/ })).toBeVisible();
 
     await page.getByRole("button", { name: "邀请成员" }).first().click();
-    const invite = page.getByRole("dialog");
+    const invite = page.getByRole("dialog", { name: "邀请成员" });
     await invite.getByLabel("邮箱").fill("erin@example.com");
     await invite.getByRole("checkbox", { name: "Web" }).click();
+    const responsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname.endsWith("/tenants/acme/members"),
+    );
     await page.getByRole("button", { name: "发送邀请" }).click();
-    await expect(page.getByLabel("邀请链接")).toHaveValue(/\/invite#token=ogi_test%2Btoken$/);
+    const response = await responsePromise;
+    expect(await response.json()).not.toHaveProperty("invitation_token");
+    await expect(invite.getByRole("alert")).toContainText("邀请邮件未发出");
+    await expect(invite.getByRole("alert")).toContainText("请检查邮件服务后撤销并重新邀请");
+    await expect(
+      page.locator('[data-slot="toast-title"]').filter({ hasText: "邀请已创建" }),
+    ).toHaveCount(0);
+    await expect(invite.getByLabel("邀请链接")).toHaveCount(0);
+    await expect(invite).not.toContainText("ogi_test");
     await page.getByRole("button", { name: "完成" }).click();
     expect(state.invitations.at(-1)).toMatchObject({
       email: "erin@example.com",

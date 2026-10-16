@@ -45,11 +45,11 @@ func pushToLocalRegistry(t *testing.T, image string) string {
 	}
 	repo := fmt.Sprintf("localhost:%s/opengent-runtime-test", port.Port())
 	for _, args := range [][]string{{"tag", image, repo + ":e2e"}, {"push", "-q", repo + ":e2e"}} {
-		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil { //nolint:gosec // arguments contain only fixed verbs and the test-owned local repository
 			t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
 	}
-	out, err := exec.Command("docker", "image", "inspect", "--format", "{{range .RepoDigests}}{{println .}}{{end}}", repo+":e2e").Output()
+	out, err := exec.Command("docker", "image", "inspect", "--format", "{{range .RepoDigests}}{{println .}}{{end}}", repo+":e2e").Output() //nolint:gosec // repository is generated from the test container's mapped localhost port
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,20 +92,27 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "local-docker", "type": "docker"}, bearer(w.adminA), h).str("id")
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
 	stateDir := t.TempDir()
-	if _, err := app.RegisterNode(ctx, app.NodeRegistration{
+	nodeID, err := app.RegisterNode(ctx, app.NodeRegistration{
 		EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr, ServerName: "localhost",
 		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), Token: token, StateDir: stateDir,
-	}, discard); err != nil {
+	}, discard)
+	if err != nil {
 		t.Fatal(err)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	runErr := make(chan error, 1)
 	go func() {
-		_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
+		runErr <- app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
 		close(done)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	eventually(t, "node ready", func() bool {
+		select {
+		case err := <-runErr:
+			t.Fatalf("run node: %v", err)
+		default:
+		}
 		items, _ := c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.adminA), h).body["items"].([]any)
 		return len(items) == 1 && items[0].(map[string]any)["status"] == "ready"
 	})
@@ -139,6 +146,21 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || body["t3"] != true || body["path"] != "/api/ping" || body["platform_auth"] != false {
 		t.Fatalf("request through the gateway: %d %v", resp.StatusCode, body)
 	}
+
+	// 隧道保持连接时容器异常退出：下一次周期全量对账发现 stopped，控制面沿用节点恢复流程重启实例。
+	startedAt := insp.Container.State.StartedAt
+	if _, err := cli.ContainerKill(ctx, name, dockerclient.ContainerKillOptions{Signal: "SIGKILL"}); err != nil {
+		t.Fatalf("kill instance container: %v", err)
+	}
+	eventually(t, "unexpectedly stopped instance recovered on the live tunnel", func() bool {
+		current, err := cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{})
+		return err == nil && current.Container.State.Running && current.Container.State.StartedAt != startedAt &&
+			lp.hub.Connected(nodeID) && auditCount(t, "restartInstance", id, "success") == 1
+	})
+	// Docker is running before the lifecycle controller has necessarily finished
+	// Runtime configuration and readiness. Wait for the control-plane operation so
+	// the next user action does not race the system restart.
+	lp.waitState(t, id, "running")
 
 	// 停止与启动。
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
