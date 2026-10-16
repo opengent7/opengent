@@ -1,8 +1,8 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-16（M2 加固并入 main）
-> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/
+> 最后核对：2026-10-16（M3 R6 排空；R13 能力热同步后空闲时重建 Agent 会话）
+> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M1b 修复，2026-10-16）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
@@ -54,9 +54,9 @@ Runtime Agent 监听两个 mTLS 端口，只接受平台 CA 签发的客户端�
 | 端口 | 用途 |
 | --- | --- |
 | 7443 | 转发到回环 `127.0.0.1:3773` 上的 T3 Runtime（Gateway 经此访问 T3） |
-| 7444 | 控制 API：`PUT /v1/config`（下发配置并启动 T3）、`POST /v1/pairing`（签发配对凭据）、`POST /v1/sessions:revoke`、`GET /v1/status`（就绪：T3 已能响应 HTTP 请求）、`GET /v1/activity`（活跃度，D-030）。除 `/v1/status` 外只允许平台组件证书 |
+| 7444 | 控制 API：`PUT /v1/config`（下发配置并启动 T3）、`POST /v1/pairing`（签发配对凭据）、`POST /v1/sessions:revoke`、`GET /v1/status`（就绪：T3 已能响应 HTTP 请求）、`GET /v1/activity`（活跃度，D-030）、`POST /v1/drain`（停止前排空 T3，D-044）。除 `/v1/status` 外只允许平台组件证书 |
 
-og-init 只向 Runtime Agent 开放固定操作：启动 T3（写配置与环境变量）、签发成员配对凭据、吊销 T3 会话、查询状态，热同步能力（`sync_capabilities`），以及签发只读（`issue_reader_session`，`orchestration:read`）会话供读取编排状态。
+og-init 只向 Runtime Agent 开放固定操作：启动 T3（写配置与环境变量）、签发成员配对凭据、吊销 T3 会话、查询状态，热同步能力（`sync_capabilities`，成功后写入 Provider 重载信号，见下文"下发到实例"），以及签发只读（`issue_reader_session`，`orchestration:read`）会话供读取编排状态、签发排空（`issue_drain_session`，`environment:maintain`，10 分钟）会话供调用 T3 的 `/api/opengent/drain`。
 
 Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全边界是客户端证书校验与租户网络隔离。
 
@@ -91,6 +91,8 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | 插件 | 本地市场 `~/.opengent/marketplaces/claude` + `claude plugin marketplace add / install / update / uninstall` | 本地市场 `~/.opengent/marketplaces/codex` + `codex plugin marketplace add`、`codex plugin add / remove` |
 
   远程 MCP 与插件需要的域名由管理员确认后才加入出站白名单（S3，见 arch-egress.md）。托管的 Skill 只在 `~/.opengent/skills` 存一份（带 `.opengent-managed.json`、只读），各 Agent 的 Skill 目录中是指向它的符号链接；成员自己的同名目录或链接不覆盖；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），MCP 来源信息写入状态文件；共用配置文件保持可编辑，已托管条目修改后会在下一次同步恢复。成员的条目保留，首次遇到同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
+
+热同步后让运行中的 Agent 加载新配置（R13，D-045）：og-init 在热同步成功（或适配器部分失败）且计划内容（不含版本号）与 T3 已加载的不同时，以 agent 身份写入 `~/.t3/opengent/provider-config-reload`；平台模式的 T3 每 2 秒读取该文件，内容变化时把所有 Provider 会话标记为"空闲即重建"：没有进行中回合的立即释放，忙碌的在回合结束后立即释放，后台任务未结束时与空闲回收一样延后。下一个回合经恢复路径重新打开会话（Claude 续接原会话，Codex `thread/resume`），线程上下文保留，进行中的回合不受影响。启动时的同步不写信号（T3 随后启动即读取新配置）；补偿同步内容不变时不写；写入失败只在同步结果中给出警告，下一次同步重试。需要新环境变量（`restart_required`）的条目仍要等 T3 重启后才可用。
 
 控制面启动时和此后每 15 分钟还会向运行中的实例安排补偿同步。周期扫描仅对尚未结束的任务去重，已完成任务不阻止下一轮；普通变更任务独立入队，每个实例的同步失败由 River 重试。
 

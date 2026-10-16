@@ -276,6 +276,27 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 		t.Fatalf("revoke: %v", revoked)
 	}
 
+	// 热同步 Skill / MCP / 插件后，og-init 以 agent 身份写入重载信号，T3（平台模式）据此在空闲时重建 Provider 会话（M3 R13）。
+	capsBody, _ := json.Marshal(runtimeagent.Capabilities{Revision: 3})
+	req, _ = http.NewRequest(http.MethodPut, "https://instance/v1/capabilities", bytes.NewReader(capsBody))
+	resp, err = api.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var synced runtimeagent.SyncResult
+	_ = json.NewDecoder(resp.Body).Decode(&synced)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(synced.Warnings) != 0 {
+		t.Fatalf("put capabilities: %d %+v", resp.StatusCode, synced)
+	}
+	reloadPath := "/home/agent/.t3/opengent/provider-config-reload"
+	if got := dockerExec(t, "agent", name, "cat", reloadPath); !strings.Contains(got, `"revision":3`) {
+		t.Fatalf("capability sync must signal a provider session reload: %q", got)
+	}
+	if got := strings.TrimSpace(dockerExec(t, "agent", name, "stat", "-c", "%u:%g:%a", reloadPath)); got != "10001:10001:600" {
+		t.Fatalf("reload signal must be private and owned by agent: %q", got)
+	}
+
 	// 日志：T3 启动时打印的凭据被过滤，密钥不进入容器日志。
 	logs, _ := exec.Command("docker", "logs", name).CombinedOutput() //nolint:gosec // name is derived from the generated instance ID
 	if bytes.Contains(logs, []byte("fake-startup-secret-token")) || bytes.Contains(logs, []byte("sk-test-secret-value")) ||

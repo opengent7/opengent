@@ -1,10 +1,29 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-16（M3 E2：实例内不再嵌套 Agent 沙箱）
+> 最后核对：2026-10-16（M3 R6：停止前排空 T3；R13：能力变更后空闲时重建 Agent 会话）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-045 能力热同步后以文件信号通知 T3，在 Provider 空闲时重建会话（2026-10-16，有效）
+
+- 背景：Skill / MCP / 插件热同步（`sync_capabilities`）只改写 agent 家目录中的文件，不重启 T3；Claude Code、Codex 只在会话启动时读取这些配置，已在运行的 Provider 会话一直用旧配置，直到 30 分钟空闲回收或实例重启（M3 R13）。
+- 决策：
+  1. og-init 在热同步成功（或适配器部分失败）且计划内容（不含版本号）与 T3 已加载的不同时，以 agent 身份写入 `<T3 home>/opengent/provider-config-reload`（内容为版本 + 时间）。启动时的同步不写：T3 随后（重新）启动，本来就读取新配置。周期补偿同步推送相同内容时摘要不变，不触发重建。
+  2. T3 只在平台模式（`T3CODE_OPENGENT_PLATFORM=1`）下每 2 秒读取该文件，内容变化时调用 `ProviderSessionManager.recycleWhenIdle`：没有进行中回合的会话立即释放，忙碌的会话在最后一个回合结束后立即释放（复用空闲回收路径，后台任务未结束时同样延后）；下一个回合经正常的恢复路径重新打开会话（Claude 以 `resume` 续接原会话，Codex 以 `thread/resume`），加载新配置。进行中的回合不被打断。
+  3. 信号写入失败只作为同步结果中的警告，同步本身成功；摘要不记录，下一次同步重试通知。
+- 理由：文件信号不需要 T3 令牌，也不新增 T3 HTTP 路由或 Runtime Agent 权限；只有 agent 用户能写 0700 的 T3 home，信任边界与 og-init 以 agent 身份执行 `t3 auth` 命令相同。轮询而不是监听，避免目录尚不存在或丢失事件时静默保留旧配置；读取一个小文件的开销可以忽略。
+- 放弃：经 T3 HTTP / RPC 触发（需要新增作用域并让 Runtime Agent 持有可操作 Provider 的令牌，还要改上游契约）；向 T3 进程发信号（Runtime 版本落后时默认动作会直接终止 T3）；`restart_required` 时跳过通知（控制面目前不据此重启，跳过会让其余变更一直不生效；需要新环境变量的条目仍等实例重启）。
+
+## D-044 停止前排空 T3：以 outbox 为完成条件，尽力而为（2026-10-16，有效）
+
+- 背景：PRD §5.3.2 与 R6 要求休眠 / 停止前让 T3 拒绝新的 run，等待在途事件与 outbox 提交后再 SIGTERM。T3 的 EventSink 已把事件、投影、命令回执与 outbox 在同一事务中提交，进程退出时不会留下半条命令；会被 SIGTERM 打断的是 outbox 中正在执行的副作用（启动回合、捕获检查点等）和刚被接受、还没开始的新回合。
+- 决策：
+  1. T3 平台模式新增 `/api/opengent/drain`（POST 排空、DELETE 解除、GET 查询），要求 `environment:maintain`。排空后在 `ThreadManagementService.dispatch`（启动 Provider 工作的唯一入口）拒绝 `message.dispatch` 与 `delegated_task.request`，已有回执的重放照常通过；带首条消息的新建线程在 `ThreadLaunchService.launch` 创建线程之前即被拒绝（已接受的重试照常通过），不留下消息被拒的空线程；排空期间副作用 worker 不领取 `provider-turn.start`，排队的回合（例如当前回合结束后到期的下一条）保留在 outbox 中、占住所在线程的顺序，恢复后启动，排空完成条件与 worker 的下次唤醒时间都不计这类副作用；outbox 中没有执行中、也没有已到期可领取的副作用即视为完成，最多等 20 秒（可传 `timeoutMs`，上限 60 秒）。进行中的回合不等待：等它们结束可能要几个小时，SIGTERM 后由 T3 的重启恢复处理。
+  2. 排空状态只在内存中，带 15 分钟租约：重启清除；停止失败而实例继续运行时自动恢复接收新的 run，不会卡在排空。
+  3. Runtime Agent 经 og-init 新操作 `issue_drain_session` 取得只有 `environment:maintain` 的 10 分钟会话（与只读会话同样的模式），提供平台专用的 `POST /v1/drain`。控制器在停止类操作（停止、休眠、删除、重启）的第一个阶段 `drain_before_stop` 调用，尽力而为：不可达、失败或超时只记 Warn，随后照常停止。
+- 放弃：给 T3 新增专用权限范围（要改契约，而成员会话本来就以同一用户身份控制 T3 进程，专用范围不增加隔离）；在 og-init 收到 SIGTERM 时再排空（平台发起的停止都经过控制器；节点自行停止的场景是防火墙故障等紧急保护，不应再等待）；等待正在提交的派发（为此包装派发路径会改变上游后台任务的调度时序，收益只是让刚被接受的回合先启动再被停止）。
 
 ## D-043 平台实例内不再嵌套 Agent 自带的沙箱，容器是隔离边界（2026-10-16，有效）
 

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -40,6 +41,14 @@ type fakeAgent struct {
 	syncErr      error
 	fileWrites   int
 	secretWrites int
+	// reloads 是 SignalProviderReload 收到的版本；reloadErr 让它失败。
+	reloads   []int64
+	reloadErr error
+}
+
+func (f *fakeAgent) SignalProviderReload(_ context.Context, revision int64) error {
+	f.reloads = append(f.reloads, revision)
+	return f.reloadErr
 }
 
 func (f *fakeAgent) WriteSecrets(_ context.Context, s []SecretFile) error {
@@ -66,11 +75,14 @@ func (f *fakeAgent) IssuePairing(_ context.Context, scopes []string) (*Pairing, 
 }
 func (f *fakeAgent) RevokeSessions(context.Context) (int, error) { return 3, nil }
 
-func (f *fakeAgent) IssueSession(_ context.Context, scopes []string, _, _ string) (string, error) {
-	if len(scopes) != 1 || scopes[0] != "orchestration:read" {
-		return "", errors.New("reader sessions must be read-only")
+func (f *fakeAgent) IssueSession(_ context.Context, scopes []string, ttl, label string) (string, error) {
+	switch {
+	case len(scopes) == 1 && scopes[0] == "orchestration:read":
+		return "reader-token", nil
+	case len(scopes) == 1 && scopes[0] == "environment:maintain" && ttl == "10m" && label == "opengent-drain":
+		return "drain-token", nil
 	}
-	return "reader-token", nil
+	return "", errors.New("unexpected session scopes")
 }
 
 func TestValidateEnv(t *testing.T) {
@@ -351,6 +363,64 @@ func TestCapabilityApplyFailureDoesNotBlockRuntimeStartup(t *testing.T) {
 	}
 }
 
+func TestSyncCapabilitiesSignalsProviderReload(t *testing.T) {
+	ctx := context.Background()
+	runtime, agent := &fakeRuntime{}, &fakeAgent{}
+	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
+	sync := func(plan string) Response {
+		t.Helper()
+		return server.Handle(ctx, Request{Op: OpSyncCapabilities, Capabilities: json.RawMessage(plan)})
+	}
+
+	// 启动时 T3 随后（重新）启动，本来就读取新配置，不需要信号；相同内容的后续同步（周期补偿）也不通知。
+	if r := server.Handle(ctx, Request{Op: OpStartRuntime, Capabilities: json.RawMessage(`{"revision":1,"skills":[]}`)}); !r.OK {
+		t.Fatalf("start: %+v", r)
+	}
+	if r := sync(`{"revision":2,"skills":[]}`); !r.OK || len(agent.reloads) != 0 {
+		t.Fatalf("an unchanged plan must not signal a reload: %+v reloads=%v", r, agent.reloads)
+	}
+
+	r := sync(`{"revision":3,"skills":[{"tag":"a"}]}`)
+	if !r.OK || len(r.Warnings) != 1 || !slices.Equal(agent.reloads, []int64{3}) {
+		t.Fatalf("a changed plan must signal a reload once: %+v reloads=%v", r, agent.reloads)
+	}
+	if r := sync(`{"skills":[{"tag":"a"}],"revision":4}`); !r.OK || len(agent.reloads) != 1 {
+		t.Fatalf("the same content under a new revision must not signal again: %+v reloads=%v", r, agent.reloads)
+	}
+
+	// 过期计划没有改动任何文件，不通知。
+	if r := sync(`{"revision":1,"skills":[{"tag":"old"}]}`); !r.OK || !r.Stale || len(agent.reloads) != 1 {
+		t.Fatalf("a stale plan must not signal a reload: %+v reloads=%v", r, agent.reloads)
+	}
+
+	// 信号失败只是警告，同步本身成功；下一次同步（即使内容相同）重试通知。
+	agent.reloadErr = errors.New("write-files: permission denied")
+	r = sync(`{"revision":5,"skills":[{"tag":"b"}]}`)
+	if !r.OK || len(r.Warnings) != 2 || !strings.Contains(r.Warnings[1], "reload was not signalled") {
+		t.Fatalf("a failed reload signal must be a warning: %+v", r)
+	}
+	agent.reloadErr = nil
+	if r := sync(`{"revision":6,"skills":[{"tag":"b"}]}`); !r.OK || !slices.Equal(agent.reloads, []int64{3, 5, 6}) {
+		t.Fatalf("a failed signal must be retried by the next sync: %+v reloads=%v", r, agent.reloads)
+	}
+
+	// 适配器部分失败时其余文件已更新：仍然通知，同步返回失败以便重试；重试成功（内容相同）再通知一次。
+	agent.syncErr = &CapabilityApplyError{Failures: []string{"plugin install failed"}}
+	if r := sync(`{"revision":7,"plugins":[{"name":"p"}]}`); r.OK {
+		t.Fatalf("adapter failure must fail the sync: %+v", r)
+	}
+	agent.syncErr = nil
+	if r := sync(`{"revision":7,"plugins":[{"name":"p"}]}`); !r.OK || !slices.Equal(agent.reloads, []int64{3, 5, 6, 7, 7}) {
+		t.Fatalf("partially applied plans must signal before and after the retry: %+v reloads=%v", r, agent.reloads)
+	}
+
+	// 计划无法执行时什么都没写，不通知。
+	agent.syncErr = errors.New("decode plan")
+	if r := sync(`{"revision":8,"skills":[]}`); r.OK || len(agent.reloads) != 5 {
+		t.Fatalf("a failed sync must not signal a reload: %+v reloads=%v", r, agent.reloads)
+	}
+}
+
 func TestPeerUIDIsEnforced(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -414,5 +484,14 @@ func TestWriteSecrets(t *testing.T) {
 	}
 	if err := writeSecrets(strings.NewReader(`[{"name":"a","content":"x"}]`), missing); err == nil {
 		t.Fatal("writing secrets without the tmpfs must fail")
+	}
+}
+
+// 排空会话只带 environment:maintain，调用方不能指定其他范围（M3 R6）。
+func TestIssueDrainSession(t *testing.T) {
+	s := &Server{Runtime: &fakeRuntime{}, Agent: &fakeAgent{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	r := s.Handle(context.Background(), Request{Op: OpIssueDrainSession})
+	if !r.OK || r.Token != "drain-token" {
+		t.Fatalf("drain session: %+v", r)
 	}
 }

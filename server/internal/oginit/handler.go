@@ -3,6 +3,8 @@ package oginit
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +32,8 @@ type Agent interface {
 	IssuePairing(ctx context.Context, scopes []string) (*Pairing, error)
 	RevokeSessions(ctx context.Context) (int, error)
 	IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error)
+	// SignalProviderReload 写入 ProviderReloadFile，通知 T3 在 Provider 会话空闲时重建会话（M3 R13）。
+	SignalProviderReload(ctx context.Context, revision int64) error
 }
 
 // PeerUID 返回 Unix 套接字对端进程的 uid（Linux 上为 SO_PEERCRED）。
@@ -46,6 +50,9 @@ type Server struct {
 	applyMu sync.Mutex
 	// latestRevision 由 applyMu 保护；0 表示尚未接收带版本的计划。
 	latestRevision int64
+	// appliedPlan 是 T3 已经加载（启动时）或已通知重载的计划摘要（不含版本），由 applyMu 保护；空表示未知。
+	// 周期补偿同步每 15 分钟推送一次相同内容，摘要不变时不再通知 T3 重建会话。
+	appliedPlan string
 }
 
 // Serve 接受连接直到监听关闭。
@@ -121,7 +128,13 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return fail(syncErr)
 		}
 		if err := s.Runtime.Start(req.Env); err != nil {
+			s.appliedPlan = ""
 			return fail(err)
+		}
+		// T3 刚（重新）启动，已经加载了这份计划；部分失败的计划在重试成功后仍需通知。
+		s.appliedPlan = ""
+		if applyErr == nil {
+			s.appliedPlan = planDigest(req.Capabilities)
 		}
 		if applyErr != nil {
 			warnings = append(warnings, applyErr.Error())
@@ -139,6 +152,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return Response{OK: true, Stale: true}
 		}
 		warnings, err := s.syncCapabilities(ctx, req.Capabilities)
+		if w := s.reloadAfterSync(ctx, req.Capabilities, err); w != "" {
+			warnings = append(warnings, w)
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -165,6 +181,13 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.Logger.Info("reader session issued")
 		return Response{OK: true, Token: token}
+	case OpIssueDrainSession:
+		token, err := s.Agent.IssueSession(ctx, DrainScopes, "10m", "opengent-drain")
+		if err != nil {
+			return fail(err)
+		}
+		s.Logger.Info("drain session issued")
+		return Response{OK: true, Token: token}
 	case OpStatus:
 		st := s.Runtime.Status()
 		return Response{OK: true, Status: &st}
@@ -190,6 +213,53 @@ func (s *Server) acceptCapabilityRevision(plan json.RawMessage) bool {
 		s.latestRevision = meta.Revision
 	}
 	return false
+}
+
+// reloadAfterSync 在热同步后通知 T3 于 Provider 会话空闲时重建会话（M3 R13），返回警告（没有则为空）。调用方必须持有 applyMu。
+//   - 同步成功：计划内容（不含版本）与 T3 已加载的相同则不通知，否则通知并记录摘要；
+//   - 适配器部分失败：其余 Agent 的文件已经更新，同样通知，但不记录摘要，重试成功后再通知一次；
+//   - 计划无法执行：什么都没写，不通知。
+//
+// 通知失败不影响同步结果，只返回一条警告：文件已经写好，最迟在会话因空闲超时或实例重启而重建时生效；摘要不记录，
+// 下一次同步（含周期补偿）会重试通知。start_runtime 不需要通知，T3 随后（重新）启动时本来就读取新配置。
+func (s *Server) reloadAfterSync(ctx context.Context, plan json.RawMessage, syncErr error) string {
+	var applyErr *CapabilityApplyError
+	if syncErr != nil && !errors.As(syncErr, &applyErr) {
+		return ""
+	}
+	digest := planDigest(plan)
+	if syncErr == nil && digest != "" && digest == s.appliedPlan {
+		return ""
+	}
+	s.appliedPlan = ""
+	var meta struct {
+		Revision int64 `json:"revision"`
+	}
+	_ = json.Unmarshal(plan, &meta) // 计划已由同步解析过；版本只用于信号内容
+	if err := s.Agent.SignalProviderReload(ctx, meta.Revision); err != nil {
+		s.Logger.Warn("signal provider session reload", "error", err)
+		return "provider session reload was not signalled; agent sessions pick up the new configuration when they restart: " + err.Error()
+	}
+	if syncErr == nil {
+		s.appliedPlan = digest
+	}
+	s.Logger.Info("provider session reload signalled", "revision", meta.Revision)
+	return ""
+}
+
+// planDigest 返回同步计划去掉版本号后的摘要；计划为空或无法解析时返回空串（视为未知，总是通知）。
+func planDigest(plan json.RawMessage) string {
+	var fields map[string]json.RawMessage
+	if len(plan) == 0 || json.Unmarshal(plan, &fields) != nil || fields == nil {
+		return ""
+	}
+	delete(fields, "revision")
+	canonical, err := json.Marshal(fields) // 顶层键按字典序输出
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:])
 }
 
 // syncCapabilities 以 agent 身份执行同步计划。

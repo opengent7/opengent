@@ -55,6 +55,7 @@ type Config struct {
 type Agent struct {
 	cfg      Config
 	activity *activityReader
+	drain    *drainer
 	tls      *tls.Config
 	fwd      net.Listener
 	ctl      net.Listener
@@ -84,7 +85,11 @@ func New(cfg Config) (*Agent, error) {
 		init: cfg.Init, runtimeAddr: cfg.RuntimeAddr, procRoot: cfg.ProcRoot, agentUID: max(cfg.AgentUID, -1),
 		client: &http.Client{Timeout: 5 * time.Second},
 	}
-	return &Agent{cfg: cfg, activity: reader, tls: &tls.Config{
+	drain := &drainer{
+		init: cfg.Init, runtimeAddr: cfg.RuntimeAddr, timeout: DrainTimeout,
+		client: &http.Client{Timeout: DrainTimeout + 10*time.Second},
+	}
+	return &Agent{cfg: cfg, activity: reader, drain: drain, tls: &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert},
 		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool,
 	}}, nil
@@ -117,6 +122,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("POST /v1/sessions:revoke", a.platformOnly(a.revokeSessions))
 	mux.HandleFunc("GET /v1/status", a.status)
 	mux.HandleFunc("GET /v1/activity", a.platformOnly(a.getActivity))
+	mux.HandleFunc("POST /v1/drain", a.platformOnly(a.drainRuntime))
 	a.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 2)
 	go func() { errc <- a.http.Serve(a.ctl) }()

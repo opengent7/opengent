@@ -7,7 +7,11 @@
 //   - issue_pairing：以 agent 身份执行 `t3 auth pairing create`，签发固定权限范围的一次性配对凭据（D-010）；
 //   - revoke_sessions：吊销全部 T3 会话；
 //   - issue_reader_session：以 agent 身份签发只有 orchestration:read 的 T3 会话，供 Runtime Agent 读取编排状态判定活跃度；
+//   - issue_drain_session：以 agent 身份签发只有 environment:maintain 的短期 T3 会话，供 Runtime Agent 在停止前排空 T3；
 //   - status：查询 T3 Runtime 是否在运行。
+//
+// sync_capabilities 成功后还会以 agent 身份写入 T3 home 下的 ProviderReloadFile，T3（平台模式）据此在 Provider 会话
+// 空闲时重建会话，让新回合加载新的 Skill、MCP 与插件配置（M3 R13）。
 package oginit
 
 import (
@@ -29,12 +33,22 @@ const (
 	OpIssueReaderSession = "issue_reader_session"
 	// OpSyncCapabilities 同步 Skill、MCP 与 Agent 插件，不重启 T3 Runtime（M1b S2）。
 	OpSyncCapabilities = "sync_capabilities"
+	// OpIssueDrainSession 签发只有 DrainScopes 的短期 T3 会话，供 Runtime Agent 在休眠 / 停止前排空 T3（M3 R6）。
+	OpIssueDrainSession = "issue_drain_session"
 	// MaxRequestBytes 是 init.sock 上一个请求的上限（同步计划中带有 Skill 与插件包）。
 	MaxRequestBytes = 256 << 20
 )
 
+// ProviderReloadFile 是 T3 home 下的重载信号文件（相对路径，与 t3code `opengent/providerConfigReload.ts` 一致）。
+// 内容每次不同（版本 + 时间），T3 只比较内容是否变化；只有 agent 能写 0700 的 T3 home，所以不需要 T3 令牌。
+const ProviderReloadFile = "opengent/provider-config-reload"
+
 // ReaderScopes 是 Runtime Agent 读取编排状态所用会话的权限范围：只读，不能操作。
 var ReaderScopes = []string{"orchestration:read"}
+
+// DrainScopes 是排空所用会话的权限范围（T3 的 /api/opengent/drain 要求 environment:maintain）。成员会话也带这个范围，
+// 但成员本来就以同一用户身份控制 T3 进程，这里只是不让未认证的回环调用排空。
+var DrainScopes = []string{"environment:maintain"}
 
 // MemberScopes 是平台为成员签发的固定权限范围：T3 标准客户端权限去掉 relay:read，不含 access:* 与 relay:*
 // （需求文档 §7.3）。调用方不能指定其他范围。
@@ -103,7 +117,7 @@ type Response struct {
 	// Warnings 是同步 Skill、MCP 与插件时的警告（不含密钥）。
 	Warnings []string `json:"warnings,omitempty"`
 	Status   *Status  `json:"status,omitempty"`
-	// Token 是 issue_reader_session 签发的 Bearer 令牌（只读权限，只出现在响应中）。
+	// Token 是 issue_reader_session / issue_drain_session 签发的 Bearer 令牌（只出现在响应中）。
 	Token string `json:"token,omitempty"`
 }
 

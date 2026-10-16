@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDecodeCapabilityReportReturnsFailures(t *testing.T) {
@@ -150,5 +151,28 @@ func TestRuntimeSpecPlatformMode(t *testing.T) {
 	}
 	if !slices.Contains(spec.Args, "127.0.0.1") {
 		t.Fatalf("args: %v", spec.Args)
+	}
+}
+
+func TestProviderReloadFileStaysInT3Home(t *testing.T) {
+	at := time.Date(2026, 10, 16, 8, 0, 0, 0, time.UTC)
+	f, err := providerReloadFile("/home/agent", "/home/agent/.t3", 7, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Path != ".t3/opengent/provider-config-reload" || f.Content != `{"at":"2026-10-16T08:00:00Z","revision":7}` {
+		t.Fatalf("unexpected reload file: %+v", f)
+	}
+	if err := ValidateFiles([]File{f}); err != nil {
+		t.Fatalf("reload file must pass write-files validation: %v", err)
+	}
+	later, err := providerReloadFile("/home/agent", "/home/agent/.t3", 7, at.Add(time.Millisecond))
+	if err != nil || later.Content == f.Content {
+		t.Fatalf("a retried revision must still change the signal: %+v %v", later, err)
+	}
+	for _, t3Home := range []string{"/var/t3", "/home/agent", "/home"} {
+		if _, err := providerReloadFile("/home/agent", t3Home, 1, at); err == nil {
+			t.Errorf("t3 home %s outside the agent home must be rejected", t3Home)
+		}
 	}
 }

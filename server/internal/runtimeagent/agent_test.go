@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -37,8 +38,15 @@ func (r *directRuntime) Start(map[string]string) error {
 func (r *directRuntime) Status() oginit.Status { return oginit.Status{RuntimeRunning: r.running} }
 
 type directCapabilityAgent struct {
-	fail  bool
-	syncs int
+	fail      bool
+	syncs     int
+	reloads   int
+	reloadErr error
+}
+
+func (a *directCapabilityAgent) SignalProviderReload(context.Context, int64) error {
+	a.reloads++
+	return a.reloadErr
 }
 
 func (*directCapabilityAgent) WriteFiles(context.Context, []oginit.File) error { return nil }
@@ -173,6 +181,22 @@ func TestCapabilityFailureDoesNotBlockReadyAndHotSyncRecovers(t *testing.T) {
 	agent.putCapabilities(recorder, httptest.NewRequest(http.MethodPut, "/v1/capabilities", bytes.NewReader(capsBody)))
 	if recorder.Code != http.StatusOK || capAgent.syncs != 3 {
 		t.Fatalf("same revision did not recover: status=%d body=%s syncs=%d", recorder.Code, recorder.Body.String(), capAgent.syncs)
+	}
+	// 热同步（含部分失败）通知 T3 重建空闲会话；启动时的同步不通知（M3 R13）。
+	if capAgent.reloads != 2 {
+		t.Fatalf("hot syncs must signal a provider session reload: reloads=%d", capAgent.reloads)
+	}
+	capAgent.reloadErr = errors.New("permission denied")
+	changedBody, err := json.Marshal(Capabilities{Revision: 8, MCP: []MCPPayload{{ID: "mcp_1", Name: "docs", Kind: "stdio", Command: "docs-mcp"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder = httptest.NewRecorder()
+	agent.putCapabilities(recorder, httptest.NewRequest(http.MethodPut, "/v1/capabilities", bytes.NewReader(changedBody)))
+	var res SyncResult
+	if err := json.Unmarshal(recorder.Body.Bytes(), &res); recorder.Code != http.StatusOK || err != nil ||
+		len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "reload was not signalled") {
+		t.Fatalf("a failed reload signal must be a sync warning: status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 }
 
