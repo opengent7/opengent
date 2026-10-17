@@ -1,0 +1,172 @@
+// Package providertest 是 Provider 的一致性测试（需求文档 §8.1；plan-m2-k8s-reliability.md 任务 U2）：同一张用例表对每个
+// 实现运行，能力不支持的用例显式跳过并给出原因。实现只需提供 Harness：如何拿到 Provider、准备实例规格，以及观察实例
+// 与读写实例内文件这些与目标相关的检查。
+package providertest
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
+)
+
+// Observation 是 Harness 从目标侧观察到的实例状态。
+type Observation struct {
+	// Exists 表示实例的计算资源或持久数据仍在目标上。
+	Exists bool
+	// Running 表示实例正在运行（Runtime Agent 可以接受连接）。
+	Running bool
+}
+
+// Harness 把一个执行目标接入一致性测试。
+type Harness interface {
+	Provider() lifecycle.Provider
+	// NewInstance 返回一个新实例的创建请求（AttemptID 由测试填写）。
+	NewInstance(t *testing.T) provider.EnsureRequest
+	// Observe 从目标侧读取实例状态（不经 Provider）。
+	Observe(ctx context.Context, inst provider.Instance) (Observation, error)
+	// WriteFile / ReadFile 以实例内 agent 用户读写文件，用于验证持久数据。
+	WriteFile(ctx context.Context, inst provider.Instance, path, content string) error
+	ReadFile(ctx context.Context, inst provider.Instance, path string) (string, error)
+	// PlatformCert 是访问 Runtime Agent 控制端口的平台组件证书。
+	PlatformCert() tls.Certificate
+	// Timeout 是等待目标收敛的上限（创建可能包括拉取镜像）。
+	Timeout() time.Duration
+}
+
+// 持久数据的两个位置（需求文档 §8.2）：家目录与 Workspace。
+var markers = []string{"/home/agent/.og-conformance", "/workspace/.og-conformance"}
+
+// Run 对 h 运行全部用例。用例按顺序共用一个实例：创建 → 幂等 → 访问 → 写入 → 停止 → 启动后数据完整 → 快照 / 恢复 → 删除。
+func Run(t *testing.T, h Harness) {
+	t.Helper()
+	p := h.Provider()
+	caps := p.Capabilities()
+	req := h.NewInstance(t)
+	inst := req.Instance
+	ctx := context.Background()
+	attempt := 0
+	nextAttempt := func() string {
+		attempt++
+		return fmt.Sprintf("op_conformance.%d", attempt)
+	}
+	deleted := false
+	t.Cleanup(func() {
+		if !deleted {
+			_ = p.Delete(context.Background(), provider.DeleteRequest{AttemptID: nextAttempt(), Instance: inst})
+		}
+	})
+
+	step := func(name string, fn func(t *testing.T)) {
+		if !t.Run(name, fn) {
+			t.FailNow()
+		}
+	}
+	step("capabilities are declared", func(t *testing.T) {
+		if caps.Access == "" || caps.Persistence == "" || caps.Hibernate == "" || caps.Egress == "" || caps.Isolation == "" {
+			t.Fatalf("incomplete capabilities: %+v", caps)
+		}
+	})
+	step("ensure brings the instance up", func(t *testing.T) {
+		req.AttemptID = nextAttempt()
+		if err := p.Ensure(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, h, inst, "running", func(o Observation) bool { return o.Running })
+	})
+	step("ensure is idempotent", func(t *testing.T) {
+		// 同一次尝试重复下发（控制器重试或回报丢失时会发生）不改变结果。
+		if err := p.Ensure(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		waitFor(t, h, inst, "still running", func(o Observation) bool { return o.Running })
+	})
+	step("dial reaches the runtime agent", func(t *testing.T) {
+		status := runtimeStatus(t, h, p, inst)
+		if status.Version == "" {
+			t.Fatalf("runtime agent status without a version: %+v", status)
+		}
+	})
+	step("write persistent data", func(t *testing.T) {
+		for _, path := range markers {
+			if err := h.WriteFile(ctx, inst, path, inst.ID); err != nil {
+				t.Fatalf("write %s: %v", path, err)
+			}
+		}
+	})
+	step("stop keeps the instance", func(t *testing.T) {
+		if err := p.Stop(ctx, provider.StopRequest{AttemptID: nextAttempt(), Instance: inst, Grace: 5 * time.Second}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, h, inst, "stopped with data kept", func(o Observation) bool { return o.Exists && !o.Running })
+	})
+	step("start restores home and workspace", func(t *testing.T) {
+		req.AttemptID = nextAttempt()
+		if err := p.Ensure(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, h, inst, "running again", func(o Observation) bool { return o.Running })
+		for _, path := range markers {
+			got, err := h.ReadFile(ctx, inst, path)
+			if err != nil || got != inst.ID {
+				t.Fatalf("%s after restart = %q, %v; want %q", path, got, err, inst.ID)
+			}
+		}
+	})
+	step("snapshot and restore", func(t *testing.T) {
+		t.Skip("the Provider interface has no Snapshot / Restore yet (M2 S3 / S4)")
+	})
+	step("delete leaves nothing behind", func(t *testing.T) {
+		if err := p.Delete(ctx, provider.DeleteRequest{AttemptID: nextAttempt(), Instance: inst}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, h, inst, "deleted", func(o Observation) bool { return !o.Exists })
+		deleted = true
+	})
+}
+
+func waitFor(t *testing.T, h Harness, inst provider.Instance, what string, ok func(Observation) bool) {
+	t.Helper()
+	deadline := time.Now().Add(h.Timeout())
+	var last Observation
+	var lastErr error
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		last, lastErr = h.Observe(ctx, inst)
+		cancel()
+		if lastErr == nil && ok(last) {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for instance %s to be %s: last %+v, %v", inst.ID, what, last, lastErr)
+}
+
+// runtimeStatus 经 Provider.Dial 访问 Runtime Agent 的控制端口（mTLS），直到它应答。
+func runtimeStatus(t *testing.T, h Harness, p lifecycle.Provider, inst provider.Instance) runtimeagent.StatusResponse {
+	t.Helper()
+	client := &runtimeagent.Client{Cert: h.PlatformCert(), Dial: func(ctx context.Context) (net.Conn, error) {
+		return p.Dial(ctx, inst, runtimeagent.ControlPort)
+	}}
+	deadline := time.Now().Add(h.Timeout())
+	var lastErr error
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		status, err := client.Status(ctx)
+		cancel()
+		if err == nil {
+			return status
+		}
+		lastErr = err
+		time.Sleep(time.Second)
+	}
+	t.Fatalf("runtime agent of %s did not answer through Dial: %v", inst.ID, lastErr)
+	return runtimeagent.StatusResponse{}
+}
