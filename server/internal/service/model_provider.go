@@ -11,6 +11,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
@@ -157,6 +158,31 @@ type ModelProviderInput struct {
 	SecretID          *string
 	AllowedProjectIDs *[]string
 	Models            []domain.ProviderModel
+	// CredentialMode 为 substitute（默认）或 direct（D-057）。
+	CredentialMode *string
+}
+
+// checkCredentialMode 校验凭据使用方式；direct 要求租户安全策略允许直接注入。
+func checkCredentialMode(ctx context.Context, q *sqlc.Queries, tenantID, mode string) error {
+	if err := domain.ValidateCredentialMode(mode); err != nil {
+		return invalidArgument("credential_mode", err)
+	}
+	if mode != domain.CredentialDirect {
+		return nil
+	}
+	raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("load security policy of %s: %w", tenantID, err)
+	}
+	p, err := domain.ParseSecurityPolicy(raw)
+	if err != nil {
+		return err
+	}
+	if !p.AllowDirectModelKeys {
+		return errs.New(errs.CodeInvalidState, "the tenant security policy does not allow injecting model keys into instances").
+			WithDetails(map[string]any{"field": "credential_mode"})
+	}
+	return nil
 }
 
 type normalizedProvider struct {
@@ -289,6 +315,13 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 				return errs.New(errs.CodeConflict, "a model provider of this type already exists").WithDetails(map[string]any{"field": "type"})
 			}
 		}
+		mode := domain.CredentialSubstitute
+		if in.CredentialMode != nil {
+			mode = *in.CredentialMode
+		}
+		if err := checkCredentialMode(ctx, q, tenantID, mode); err != nil {
+			return err
+		}
 		providerID := ids.New(ids.ModelProvider)
 		var secretID string
 		var key []byte
@@ -313,7 +346,7 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 		p, err := q.CreateModelProvider(ctx, sqlc.CreateModelProviderParams{
 			ID: providerID, TenantID: tenantID, Type: in.Type, Name: n.name, BaseUrl: n.baseURL,
 			SecretID: text(secretID), AllowedProjectIds: allowed, Models: n.models,
-			ApiKeyEnc: legacyEnc, ApiKeyLast4: secret.Last4(string(key)), CreatedBy: text(userID),
+			ApiKeyEnc: legacyEnc, ApiKeyLast4: secret.Last4(string(key)), CreatedBy: text(userID), CredentialMode: mode,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "a model provider of this type already exists").WithDetails(map[string]any{"field": "type"})
@@ -325,7 +358,7 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 			Action: "createModelProvider", ResourceType: "model_provider", ResourceID: p.ID,
 			Params: map[string]any{
 				"type": in.Type, "name": n.name, "base_url": n.baseURL, "models": len(in.Models),
-				"secret_id": secretID, "allowed_project_ids": allowed,
+				"secret_id": secretID, "allowed_project_ids": allowed, "credential_mode": mode,
 			},
 		}); err != nil {
 			return err
@@ -368,6 +401,12 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 				return err
 			}
 			arg.AllowedProjectIds, changed["allowed_project_ids"] = allowed, allowed
+		}
+		if in.CredentialMode != nil {
+			if err := checkCredentialMode(ctx, q, tenantID, *in.CredentialMode); err != nil {
+				return err
+			}
+			arg.CredentialMode, changed["credential_mode"] = text(*in.CredentialMode), *in.CredentialMode
 		}
 		switch {
 		case in.SecretID != nil:
@@ -501,14 +540,24 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 // InstanceConfig 生成实例启动时下发给 Runtime Agent 的配置（lifecycle.ConfigSource）：解密实例所在项目可用的模型供应商
 // 与实例绑定且仍可用的密钥。每次下发都写审计（需求文档 §6.7"密钥使用（实例拉取）"），明文只出现在返回值中。
 //
-// substitute 为 true 时（实例能代换模型凭据，D-057）模型供应商不带 Key 下发，也不解密；实例经 Gateway 的代换端点使用。
-func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, substitute bool) (runtimeagent.ConfigRequest, error) {
+// 每个供应商按 modelProviderDelivery 决定代换（不带 Key 下发，也不解密；实例经 Gateway 的代换端点使用）、直接注入或
+// 不下发（D-057）。
+func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
 		if err != nil {
 			return err
 		}
+		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
+		if err != nil {
+			return err
+		}
+		policy, err := domain.ParseSecurityPolicy(rawPolicy)
+		if err != nil {
+			return err
+		}
+		directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation
 		used := make([]string, 0, len(rows))
 		for _, r := range rows {
 			if !domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) ||
@@ -519,8 +568,12 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			if err := json.Unmarshal(r.Models, &models); err != nil {
 				return fmt.Errorf("decode models of %s: %w", r.ID, err)
 			}
-			if substitute {
+			switch domain.ModelProviderDelivery(r.CredentialMode, opts.Substitute, directAllowed) {
+			case domain.DeliverSubstitute:
 				cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: models})
+				continue
+			case domain.DeliverNone:
+				// 不能代换（旧版 Runtime 或平台未配置代换端点）且不允许直接注入：不下发，真实 Key 不进入实例。
 				continue
 			}
 			keyEnc, purpose := r.KeyEnc, secretPurpose(r.TenantID, r.SecretID.String)

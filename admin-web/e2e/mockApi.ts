@@ -946,6 +946,22 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       return json(route, 200, { ...tenant(acme), branding: body() });
     if (key === "PUT /tenants/acme/security-policy") {
       const b = body();
+      if (
+        b.allow_direct_model_keys === false &&
+        state.providers.some((x) => x.credential_mode === "direct")
+      ) {
+        return json(route, 409, {
+          error: {
+            code: "INVALID_STATE",
+            message: "x",
+            details: {
+              model_provider_ids: state.providers
+                .filter((x) => x.credential_mode === "direct")
+                .map((x) => x.id),
+            },
+          },
+        });
+      }
       if (b.min_sandbox_level === "gvisor") {
         return json(route, 409, {
           error: {
@@ -1133,6 +1149,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         secret_id: "sec_key",
         api_key_last4: String(b.api_key).slice(-4),
         allowed_project_ids: b.allowed_project_ids ?? [],
+        credential_mode: b.credential_mode ?? "substitute",
         created_at: now,
         updated_at: now,
       };

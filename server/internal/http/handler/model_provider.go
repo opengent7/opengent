@@ -39,6 +39,7 @@ func (a *API) CreateModelProvider(ctx context.Context, req gen.CreateModelProvid
 	p, err := a.ModelProviders.Create(ctx, service.ModelProviderInput{
 		Type: string(b.Type), Name: &b.Name, BaseURL: b.BaseUrl, APIKey: b.ApiKey, SecretID: b.SecretId,
 		AllowedProjectIDs: b.AllowedProjectIds, Models: providerModels(b.Models),
+		CredentialMode: (*string)(b.CredentialMode),
 	})
 	if err != nil {
 		return nil, err
@@ -63,6 +64,7 @@ func (a *API) UpdateModelProvider(ctx context.Context, req gen.UpdateModelProvid
 	b := req.Body
 	in := service.ModelProviderInput{
 		Name: b.Name, BaseURL: b.BaseUrl, APIKey: b.ApiKey, SecretID: b.SecretId, AllowedProjectIDs: b.AllowedProjectIds,
+		CredentialMode: (*string)(b.CredentialMode),
 	}
 	if b.Models != nil {
 		in.Models = providerModels(*b.Models)
@@ -103,6 +105,7 @@ func modelProviderDTO(p *service.ModelProvider) gen.ModelProvider {
 	return gen.ModelProvider{
 		Id: p.ID, Type: gen.ModelProviderType(p.Type), Name: p.Name, BaseUrl: p.BaseUrl, Models: models,
 		SecretId: p.SecretID.String, ApiKeyLast4: p.KeyLast4, AllowedProjectIds: nonNil(p.AllowedProjectIds),
-		CreatedAt: p.CreatedAt.Time.UTC(), UpdatedAt: p.UpdatedAt.Time.UTC(),
+		CredentialMode: gen.ModelProviderCredentialMode(p.CredentialMode),
+		CreatedAt:      p.CreatedAt.Time.UTC(), UpdatedAt: p.UpdatedAt.Time.UTC(),
 	}
 }

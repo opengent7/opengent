@@ -56,8 +56,9 @@ func TestSecurityPolicy(t *testing.T) {
 	for raw, want := range map[string]SecurityPolicy{
 		"":                                    DefaultSecurityPolicy(),
 		"{}":                                  DefaultSecurityPolicy(),
-		`{"min_sandbox_level":"gvisor"}`:      {MinSandboxLevel: "gvisor", AllowMemberCapabilities: true},
-		`{"allow_member_capabilities":false}`: {MinSandboxLevel: "standard", AllowMemberCapabilities: false},
+		`{"min_sandbox_level":"gvisor"}`:      {MinSandboxLevel: "gvisor", AllowMemberCapabilities: true, AllowDirectModelKeys: true},
+		`{"allow_member_capabilities":false}`: {MinSandboxLevel: "standard", AllowMemberCapabilities: false, AllowDirectModelKeys: true},
+		`{"allow_direct_model_keys":false}`:   {MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: false},
 	} {
 		got, err := ParseSecurityPolicy([]byte(raw))
 		if err != nil || got != want {

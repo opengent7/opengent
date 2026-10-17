@@ -2106,7 +2106,9 @@ export interface paths {
          * @description 租户管理员。`anthropic` 类型供 Claude Code 使用，`openai` 类型（Responses API）供 Codex 使用；每种类型最多一个。
          *     `allowed_project_ids` 为空表示对全部项目可用。API Key 保存为租户级 `api_key` 密钥（信封加密，只写不读），供应商引用它；
          *     也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
-         *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+         *     `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
+         *     `direct` 要求租户安全策略允许直接注入。
+         *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
          */
         post: operations["createModelProvider"];
         delete?: never;
@@ -2143,7 +2145,7 @@ export interface paths {
         head?: never;
         /**
          * 修改模型供应商
-         * @description 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`。
+         * @description 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
          */
         patch: operations["updateModelProvider"];
         trace?: never;
@@ -3905,6 +3907,11 @@ export interface components {
             min_sandbox_level: "standard" | "gvisor" | "kata";
             /** @description 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8） */
             allow_member_capabilities: boolean;
+            /**
+             * @description 是否允许模型供应商以"直接注入"方式使用 Key（需求文档 §6.5，D-057）；省略时为 true。关闭时本租户不能存在直接注入的
+             *     供应商（否则 `INVALID_STATE`，`details.model_provider_ids` 列出它们），实例只经凭据代换使用模型。
+             */
+            allow_direct_model_keys?: boolean;
         };
         BrandAssetUpload: {
             /** @enum {string} */
@@ -4752,6 +4759,12 @@ export interface components {
             api_key_last4: string;
             /** @description 可用的项目；空表示全部项目 */
             allowed_project_ids: string[];
+            /**
+             * @description 凭据使用方式（需求文档 §6.5，D-057）：`substitute`（默认）实例内只有占位凭据，模型请求经 Gateway 的凭据代换端点写入
+             *     真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
+             * @enum {string}
+             */
+            credential_mode: "substitute" | "direct";
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4771,6 +4784,12 @@ export interface components {
             secret_id?: string;
             allowed_project_ids?: string[];
             models: components["schemas"]["ProviderModel"][];
+            /**
+             * @description 凭据使用方式（需求文档 §6.5，D-057）：`substitute`（默认）实例内只有占位凭据，模型请求经 Gateway 的凭据代换端点写入
+             *     真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
+             * @enum {string}
+             */
+            credential_mode?: "substitute" | "direct";
         };
         /** @description `api_key` 轮换当前引用的密钥；`secret_id` 改为引用另一个租户级 `api_key` 密钥 */
         UpdateModelProviderRequest: {
@@ -4780,6 +4799,12 @@ export interface components {
             secret_id?: string;
             allowed_project_ids?: string[];
             models?: components["schemas"]["ProviderModel"][];
+            /**
+             * @description 凭据使用方式（需求文档 §6.5，D-057）：`substitute`（默认）实例内只有占位凭据，模型请求经 Gateway 的凭据代换端点写入
+             *     真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
+             * @enum {string}
+             */
+            credential_mode?: "substitute" | "direct";
         };
         Secret: {
             id: string;

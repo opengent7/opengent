@@ -43,7 +43,7 @@ SELECT id, tenant_id, egress_policy_hash FROM target_nodes WHERE last_heartbeat_
 UPDATE target_nodes SET egress_policy_hash = $3 WHERE tenant_id = $1 AND id = $2;
 
 -- name: ListModelProviderEndpoints :many
-SELECT type, base_url FROM model_providers WHERE tenant_id = $1;
+SELECT type, base_url, credential_mode FROM model_providers WHERE tenant_id = $1;
 
 -- name: CreateEgressRequest :one
 INSERT INTO egress_rule_requests (id, tenant_id, project_id, requested_by, domain, cidr, ports, expires_at, reason)

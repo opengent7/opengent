@@ -97,11 +97,13 @@ func ValidateBrandImage(contentType string, data []byte) error {
 type SecurityPolicy struct {
 	MinSandboxLevel         string `json:"min_sandbox_level"`
 	AllowMemberCapabilities bool   `json:"allow_member_capabilities"`
+	// AllowDirectModelKeys 允许模型供应商以直接注入方式使用 Key（D-057）；默认允许，关闭后只能代换。
+	AllowDirectModelKeys bool `json:"allow_direct_model_keys"`
 }
 
 // DefaultSecurityPolicy 是未设置时的策略：最低沙箱等级 standard，允许成员自行添加 Skill / MCP（§9.8 默认允许）。
 func DefaultSecurityPolicy() SecurityPolicy {
-	return SecurityPolicy{MinSandboxLevel: "standard", AllowMemberCapabilities: true}
+	return SecurityPolicy{MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true}
 }
 
 // ParseSecurityPolicy 解析存储的策略，缺少的字段取默认值。

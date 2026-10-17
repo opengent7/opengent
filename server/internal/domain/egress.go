@@ -180,6 +180,52 @@ func EgressPresetKnown(key string) bool {
 	return slices.ContainsFunc(EgressPresets, func(p EgressPreset) bool { return p.Key == key })
 }
 
+// 模型供应商的凭据使用方式（D-057）。
+const (
+	CredentialSubstitute = "substitute"
+	CredentialDirect     = "direct"
+)
+
+// ErrCredentialMode 表示凭据使用方式不是 substitute 或 direct。
+var ErrCredentialMode = errors.New("credential_mode must be substitute or direct")
+
+// ValidateCredentialMode 校验凭据使用方式。
+func ValidateCredentialMode(m string) error {
+	if m != CredentialSubstitute && m != CredentialDirect {
+		return ErrCredentialMode
+	}
+	return nil
+}
+
+// 模型供应商下发到实例的方式。
+const (
+	DeliverSubstitute = "substitute"
+	DeliverDirect     = "direct"
+	DeliverNone       = "none"
+)
+
+// ModelProviderDelivery 决定供应商如何下发（D-057）。canSubstitute：实例的 Runtime Agent 报告代换就绪；directAllowed：租户策略
+// 允许直接注入且目标能做用户隔离。直接注入方式的供应商在允许时直接注入（管理员的显式选择），否则代换；代换方式的供应商
+// 能代换时代换，否则在允许直接注入时退回直接注入（旧版 Runtime、平台未配置代换端点）。都不满足时不下发。
+func ModelProviderDelivery(mode string, canSubstitute, directAllowed bool) string {
+	preferDirect := mode == CredentialDirect
+	switch {
+	case preferDirect && directAllowed:
+		return DeliverDirect
+	case canSubstitute:
+		return DeliverSubstitute
+	case directAllowed:
+		return DeliverDirect
+	}
+	return DeliverNone
+}
+
+// ModelProviderReachedDirectly 报告实例是否可能直接访问供应商地址（因此需要出现在"模型供应商"出站预设中）：直接注入方式，
+// 或平台没有凭据代换端点（代换方式也只能退回直接注入）。代换方式下实例只访问 Gateway。
+func ModelProviderReachedDirectly(mode string, substitution bool) bool {
+	return mode == CredentialDirect || !substitution
+}
+
 // ModelProviderDomain 返回模型供应商实际访问的域名（无效时返回空字符串）。
 func ModelProviderDomain(providerType, baseURL string) string {
 	if baseURL == "" {

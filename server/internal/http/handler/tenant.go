@@ -153,6 +153,7 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 		SecurityPolicy: gen.TenantSecurityPolicy{
 			MinSandboxLevel:         gen.TenantSecurityPolicyMinSandboxLevel(v.SecurityPolicy.MinSandboxLevel),
 			AllowMemberCapabilities: v.SecurityPolicy.AllowMemberCapabilities,
+			AllowDirectModelKeys:    &v.SecurityPolicy.AllowDirectModelKeys,
 		},
 	}
 }

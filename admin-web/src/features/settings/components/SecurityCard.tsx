@@ -33,12 +33,18 @@ type Policy = components["schemas"]["TenantSecurityPolicy"];
 type SecurityCardProps = { tenant: Tenant };
 const LEVELS = ["standard", "gvisor", "kata"] as const;
 
-/** 安全策略（需求文档 §6.8.5）：最低沙箱等级、是否允许成员自行添加 Skill / MCP。 */
+/** 安全策略（需求文档 §6.8.5）：最低沙箱等级、是否允许成员自行添加 Skill / MCP、是否允许直接注入模型 Key（D-057）。 */
 export function SecurityCard({ tenant }: SecurityCardProps) {
   const { t } = useTranslation(["settings", "common"]);
-  const [p, setP] = useState<Policy>(tenant.security_policy);
+  const [p, setP] = useState<Policy>({
+    ...tenant.security_policy,
+    allow_direct_model_keys: tenant.security_policy.allow_direct_model_keys ?? true,
+  });
   const [error, setError] = useState<unknown>(null);
-  const dirty = JSON.stringify(p) !== JSON.stringify(tenant.security_policy);
+  const dirty =
+    p.min_sandbox_level !== tenant.security_policy.min_sandbox_level ||
+    p.allow_member_capabilities !== tenant.security_policy.allow_member_capabilities ||
+    p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true);
   const save = useApiMutation({
     mutationFn: () => api.tenants.setSecurityPolicy({ path: { tenant: tenant.slug }, body: p }),
     invalidate: [tenantKeys.detail(tenant.slug)],
@@ -47,6 +53,10 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
   const blocking =
     isApiError(error, "INVALID_STATE") && Array.isArray(error.details.instance_classes)
       ? (error.details.instance_classes as string[])
+      : null;
+  const directProviders =
+    isApiError(error, "INVALID_STATE") && Array.isArray(error.details.model_provider_ids)
+      ? (error.details.model_provider_ids as string[])
       : null;
   return (
     <Card className="max-w-2xl">
@@ -61,6 +71,13 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               <AlertTitle>{t("settings:security.blockedTitle")}</AlertTitle>
               <AlertDescription>
                 {t("settings:security.blocked", { classes: blocking.join(", ") })}
+              </AlertDescription>
+            </Alert>
+          ) : directProviders ? (
+            <Alert variant="destructive">
+              <AlertTitle>{t("settings:security.directBlockedTitle")}</AlertTitle>
+              <AlertDescription>
+                {t("settings:security.directBlocked", { count: directProviders.length })}
               </AlertDescription>
             </Alert>
           ) : error ? (
@@ -96,6 +113,19 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
                 {t("settings:security.memberCapabilities")}
               </FieldLabel>
               <FieldDescription>{t("settings:security.memberCapabilitiesHelp")}</FieldDescription>
+            </FieldContent>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="allow-direct-model-keys"
+              checked={p.allow_direct_model_keys ?? true}
+              onCheckedChange={(c) => setP({ ...p, allow_direct_model_keys: c })}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="allow-direct-model-keys">
+                {t("settings:security.directModelKeys")}
+              </FieldLabel>
+              <FieldDescription>{t("settings:security.directModelKeysHelp")}</FieldDescription>
             </FieldContent>
           </Field>
         </FieldGroup>

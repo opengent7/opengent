@@ -44,8 +44,21 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 	if err := p.Validate(); err != nil {
 		return nil, invalidArgument("min_sandbox_level", err)
 	}
-	params := map[string]any{"min_sandbox_level": p.MinSandboxLevel, "allow_member_capabilities": p.AllowMemberCapabilities}
+	params := map[string]any{
+		"min_sandbox_level": p.MinSandboxLevel, "allow_member_capabilities": p.AllowMemberCapabilities,
+		"allow_direct_model_keys": p.AllowDirectModelKeys,
+	}
 	return s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tenantID string) error {
+		if !p.AllowDirectModelKeys {
+			direct, err := q.ListDirectModelProviderIDs(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			if len(direct) > 0 {
+				return errs.New(errs.CodeInvalidState, "model providers that inject keys into instances exist").
+					WithDetails(map[string]any{"model_provider_ids": direct})
+			}
+		}
 		if err := seedInstanceClasses(ctx, q, tenantID); err != nil {
 			return err
 		}

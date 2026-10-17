@@ -225,3 +225,33 @@ func TestPlatformEndpointEgressRules(t *testing.T) {
 		}
 	}
 }
+
+func TestModelProviderDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		mode                         string
+		canSubstitute, directAllowed bool
+		want                         string
+	}{
+		{CredentialSubstitute, true, true, DeliverSubstitute},
+		{CredentialSubstitute, true, false, DeliverSubstitute},
+		// 旧版 Runtime 或平台未配置代换端点：允许时退回直接注入，否则不下发。
+		{CredentialSubstitute, false, true, DeliverDirect},
+		{CredentialSubstitute, false, false, DeliverNone},
+		// 直接注入是管理员的显式选择；不允许时（策略关闭、目标不能做用户隔离）改为代换。
+		{CredentialDirect, true, true, DeliverDirect},
+		{CredentialDirect, true, false, DeliverSubstitute},
+		{CredentialDirect, false, true, DeliverDirect},
+		{CredentialDirect, false, false, DeliverNone},
+	} {
+		if got := ModelProviderDelivery(tc.mode, tc.canSubstitute, tc.directAllowed); got != tc.want {
+			t.Errorf("%s substitute=%v direct=%v: %s, want %s", tc.mode, tc.canSubstitute, tc.directAllowed, got, tc.want)
+		}
+	}
+	if ModelProviderReachedDirectly(CredentialSubstitute, true) || !ModelProviderReachedDirectly(CredentialSubstitute, false) ||
+		!ModelProviderReachedDirectly(CredentialDirect, true) {
+		t.Error("only providers that may be reached directly belong in the model provider preset")
+	}
+	if ValidateCredentialMode("proxy") == nil || ValidateCredentialMode(CredentialDirect) != nil {
+		t.Error("credential mode validation")
+	}
+}

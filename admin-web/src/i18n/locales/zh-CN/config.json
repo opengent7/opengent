@@ -177,7 +177,16 @@
       "baseUrl": "Base URL",
       "apiKey": "API Key",
       "models": "可用模型",
-      "projects": "可用项目"
+      "projects": "可用项目",
+      "credentialMode": "凭据使用方式"
+    },
+    "credentialModes": {
+      "substitute": "代换（推荐）",
+      "direct": "直接注入"
+    },
+    "credentialModeHelp": {
+      "substitute": "实例内只有占位凭据，模型请求经平台 Gateway 写入真实 Key 后转发；成员与实例内的进程都读不到 Key。",
+      "direct": "把 Key 注入实例（兼容选项）：实例内的进程能读到它。不能做用户隔离的机器上仍只使用代换。"
     }
   },
   "secrets": {

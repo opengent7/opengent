@@ -1,7 +1,7 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 V3：实例内模型端点与代换选择）
+> 最后核对：2026-10-18（M2 V4：凭据使用方式与下发规则）
 > 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
@@ -83,4 +83,4 @@ Gateway 在独立的端口（`tunnel.credential_listen_addr`，Helm / Compose �
 - Runtime Agent 在回环地址（`OPENGENT_MODEL_ADDR`，默认 `127.0.0.1:7447`）提供明文 HTTP 模型端点 `/p/{供应商 ID}/…`。占位凭据 `og-ph-…` 每次容器启动生成一次，保存在实例证书目录（Runtime Agent 重启后沿用，T3 进程环境中的值不变）。请求必须以 `Authorization: Bearer <占位值>` 或 `X-Api-Key: <占位值>` 携带占位凭据，否则 `401`；通过后去掉占位凭据，以实例证书经 mTLS 转给代换端点（节点型目标经 `OPENGENT_EGRESS_PROXY` 的 CONNECT），流式转发。
 - 代换方式的供应商下发时只带 ID 与模型列表（`substitute: true`，没有 Key）；Runtime Agent 把地址改为本地端点、Key 改为占位值后交给适配器（Claude Code：`ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`；Codex：`config.toml` 的 base_url + `OPENAI_API_KEY`），并把回环地址加入 `NO_PROXY`，Agent 自行设置的代理不会截走本地端点的请求。
 - 控制面在下发配置前读取 Runtime Agent 的 `GET /v1/status`：`credential_proxy=ready`（已有实例证书且配置了代换端点）时不带 Key 下发、也不记录 `useModelProviderKeys`；`pending`（证书尚未兑换完成）时稍后重试，超过就绪时限按启动失败处理；字段为空（平台未配置代换端点，或旧版 Runtime 没有这项能力）时照旧直接注入。
-
+- 下发规则（M2 V4，`domain.ModelProviderDelivery`）：供应商的 `credential_mode` 为 `substitute`（默认）或 `direct`；"允许直接注入"= 租户安全策略 `allow_direct_model_keys` 且实例所在目标能做用户隔离（`Capabilities.UserIsolation`）。直接注入方式的供应商在允许直接注入时直接注入（管理员的显式选择），否则代换；代换方式的供应商在实例能代换时代换，否则在允许直接注入时退回直接注入（旧版 Runtime、平台未配置代换端点）。两者都不满足时不下发该供应商，真实 Key 不进入实例。租户关闭"允许直接注入"前不能存在直接注入方式的供应商。

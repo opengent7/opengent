@@ -44,7 +44,12 @@ type EgressService struct {
 	logger   *slog.Logger
 	// platform 是平台为所有实例隐式放行的规则（对象存储等，M2 S4）。
 	platform []domain.EgressRule
+	// substitution 表示平台配置了模型凭据代换端点（D-057）：代换方式的供应商不进入"模型供应商"预设。
+	substitution bool
 }
+
+// SetCredentialSubstitution 记录平台是否配置了模型凭据代换端点（应用组装时注入）。
+func (s *EgressService) SetCredentialSubstitution(enabled bool) { s.substitution = enabled }
 
 // SetPlatformRules 设置平台为所有实例隐式放行的规则（应用组装时注入）。
 func (s *EgressService) SetPlatformRules(rules []domain.EgressRule) { s.platform = rules }
@@ -260,7 +265,7 @@ type EgressPresetView struct {
 }
 
 // presetDomains 返回启用的预设展开后的域名（模型供应商预设按租户已配置的供应商生成）。
-func presetDomains(ctx context.Context, q *sqlc.Queries, tenantID string) ([]EgressPresetView, error) {
+func (s *EgressService) presetDomains(ctx context.Context, q *sqlc.Queries, tenantID string) ([]EgressPresetView, error) {
 	settings, err := q.ListEgressPresetSettings(ctx, tenantID)
 	if err != nil {
 		return nil, err
@@ -281,6 +286,10 @@ func presetDomains(ctx context.Context, q *sqlc.Queries, tenantID string) ([]Egr
 				return nil, err
 			}
 			for _, provider := range providers {
+				// 代换方式的供应商只经 Gateway 访问，实例不需要直接访问它的地址（D-057）。
+				if !domain.ModelProviderReachedDirectly(provider.CredentialMode, s.substitution) {
+					continue
+				}
 				if d := domain.ModelProviderDomain(provider.Type, provider.BaseUrl); d != "" && !slices.Contains(v.Domains, d) {
 					v.Domains = append(v.Domains, d)
 				}
@@ -302,7 +311,7 @@ func (s *EgressService) ListPresets(ctx context.Context) ([]EgressPresetView, er
 	}
 	var out []EgressPresetView
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		out, err = presetDomains(ctx, q, sc.TenantID)
+		out, err = s.presetDomains(ctx, q, sc.TenantID)
 		return err
 	})
 	if err != nil {
@@ -430,7 +439,7 @@ func (s *EgressService) nodePolicy(ctx context.Context, insts []sqlc.ListNodeEgr
 			if err != nil {
 				return err
 			}
-			presets, err := presetDomains(ctx, q, tenantID)
+			presets, err := s.presetDomains(ctx, q, tenantID)
 			if err != nil {
 				return err
 			}

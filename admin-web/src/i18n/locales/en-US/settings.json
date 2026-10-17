@@ -72,7 +72,11 @@
     "memberCapabilities": "Members can add their own skills / MCP servers",
     "memberCapabilitiesHelp": "When off, members can only use entries provided by admins.",
     "blockedTitle": "Some classes are below the new minimum",
-    "blocked": "Change or delete these classes first: {classes}"
+    "blocked": "Change or delete these classes first: {classes}",
+    "directModelKeys": "Allow injecting model keys",
+    "directModelKeysHelp": "When off, model providers can only use substitution and real keys never enter an instance.",
+    "directBlockedTitle": "Some providers still inject keys",
+    "directBlocked": "Switch {count, plural, one {# provider} other {# providers}} to substitution first (Model providers page)."
   },
   "plan": {
     "title": "Plan & usage",

@@ -32,6 +32,7 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Provider = components["schemas"]["ModelProvider"];
 type Model = components["schemas"]["ProviderModel"];
 const TYPES = ["anthropic", "openai"] as const;
+const MODES = ["substitute", "direct"] as const;
 
 type ProviderDialogProps = {
   tenant: string;
@@ -54,6 +55,9 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
   const [apiKey, setApiKey] = useState("");
   const [models, setModels] = useState<Model[]>(initial?.models ?? [{ slug: "", name: "" }]);
   const [projects, setProjects] = useState<string[]>(initial?.allowed_project_ids ?? []);
+  const [mode, setMode] = useState<(typeof MODES)[number]>(
+    initial?.credential_mode ?? "substitute",
+  );
   const [error, setError] = useState<unknown>(null);
   const cleaned = models
     .filter((m) => m.slug.trim() !== "")
@@ -69,6 +73,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
         models: cleaned,
         allowed_project_ids: projects,
         api_key: apiKey || undefined,
+        credential_mode: mode,
       };
       return initial
         ? api.modelProviders.update({ path: { provider: initial.id }, body })
@@ -143,6 +148,25 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                 onChange={(e) => setApiKey(e.target.value)}
               />
               <FieldDescription>{t("config:providers.apiKeyHelp")}</FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel>{t("config:providers.fields.credentialMode")}</FieldLabel>
+              <ToggleGroup
+                variant="outline"
+                size="sm"
+                aria-label={t("config:providers.fields.credentialMode")}
+                value={[mode]}
+                onValueChange={(v) => v[0] && setMode(v[0] as (typeof MODES)[number])}
+              >
+                {MODES.map((m) => (
+                  <ToggleGroupItem key={m} value={m}>
+                    {t(`config:providers.credentialModes.${m}`)}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              <FieldDescription>
+                {t(`config:providers.credentialModeHelp.${mode}`)}
+              </FieldDescription>
             </Field>
             <FieldSet>
               <FieldLegend variant="label">{t("config:providers.fields.models")}</FieldLegend>
