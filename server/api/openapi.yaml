@@ -3024,6 +3024,147 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /targets/{target}/k8s-credential:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getTargetK8sCredential
+      tags: [targets]
+      summary: 查看 K8s API 直连凭据
+      description: |
+        租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
+      responses:
+        "200":
+          description: 凭据摘要
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/K8sCredential"
+              example:
+                kind: token
+                api_server: https://203.0.113.10:6443
+                token_last4: x7Kq
+                insecure_skip_tls_verify: false
+                check: {ok: false, reachable: true, version: v1.31.2, missing: ["create daemonsets.apps in opengent-system"], storage_classes: [local-path], runtime_classes: [], checked_at: "2026-10-18T08:00:00Z"}
+                updated_at: "2026-10-18T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setTargetK8sCredential
+      tags: [targets]
+      summary: 填写或更换 K8s API 直连凭据
+      description: |
+        租户管理员。目标必须是 `access_mode=api` 的 `kubernetes` 目标。凭据为 kubeconfig（取当前上下文，只接受内嵌的
+        ServiceAccount Token 与 CA，不接受 exec 插件与本机文件）或 API Server 地址 + CA + Token；以主密钥信封加密保存，只写不读。
+        跳过 TLS 校验只在平台以开发模式运行时允许，否则返回 `INVALID_ARGUMENT`（`details.field=insecure_skip_tls_verify`）。
+        保存时立即校验：连通性、版本、逐项权限（缺少的权限列在 `check.missing`）、StorageClass 与 RuntimeClass；校验未通过也会
+        保存，以便管理员补齐权限后重新校验。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/K8sCredentialInput"
+            example: {kind: token, api_server: "https://203.0.113.10:6443", ca_pem: "-----BEGIN CERTIFICATE-----...", token: "eyJhbGciOi..."}
+      responses:
+        "200":
+          description: 已保存，附校验结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/K8sCredential"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/k8s-credential:verify:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: verifyTargetK8sCredential
+      tags: [targets]
+      summary: 重新校验 K8s API 直连凭据
+      description: 租户管理员。用已保存的凭据重新校验连通性与权限。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 校验结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/K8sCredential"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/k8s-rbac:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getTargetK8sRbac
+      tags: [targets]
+      summary: K8s API 直连的最小权限 RBAC 清单
+      description: |
+        租户管理员。返回在集群中执行的清单（命名空间 opengent-system、ServiceAccount、长期 Token Secret、ClusterRole / Role 与绑定），
+        与平台逐项校验的权限一致；执行后用 Secret 中的 token 与 ca.crt 填写凭据。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: RBAC 清单
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [manifest]
+                properties:
+                  manifest:
+                    type: string
+              example: {manifest: "apiVersion: v1\nkind: Namespace\n..."}
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /targets/{target}/registration-tokens:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -9387,7 +9528,7 @@ components:
 
     Target:
       type: object
-      required: [id, name, type, visibility, project_ids, min_sandbox_level, labels, status, nodes_total, nodes_ready, created_at]
+      required: [id, name, type, access_mode, visibility, project_ids, min_sandbox_level, labels, status, nodes_total, nodes_ready, created_at]
       properties:
         id:
           type: string
@@ -9396,6 +9537,10 @@ components:
         type:
           type: string
           enum: [docker, kubernetes, ssh]
+        access_mode:
+          type: string
+          enum: [agent, api]
+          description: "`agent`：在机器 / 集群上运行的 Node Agent 或 Operator 经出站隧道接入（注册令牌）；`api`：K8s API 直连（模式 B），平台以受限 ServiceAccount 管理集群"
         visibility:
           type: string
           enum: [tenant, projects]
@@ -9434,6 +9579,11 @@ components:
         type:
           type: string
           enum: [docker, kubernetes, ssh]
+        access_mode:
+          type: string
+          enum: [agent, api]
+          default: agent
+          description: "`api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式"
         min_sandbox_level:
           type: string
           enum: [standard, gvisor, kata]
@@ -9443,6 +9593,78 @@ components:
           additionalProperties:
             type: string
 
+    K8sCredentialInput:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [kubeconfig, token]
+        kubeconfig:
+          type: string
+          maxLength: 65536
+          description: "`kind=kubeconfig` 时必填"
+        api_server:
+          type: string
+          maxLength: 512
+          description: "`kind=token` 时必填，https:// 地址"
+        ca_pem:
+          type: string
+          maxLength: 65536
+        token:
+          type: string
+          maxLength: 16384
+        insecure_skip_tls_verify:
+          type: boolean
+          default: false
+          description: 只在平台以开发模式运行时允许
+    K8sCredentialCheck:
+      type: object
+      required: [ok, reachable, missing, storage_classes, runtime_classes, checked_at]
+      properties:
+        ok:
+          type: boolean
+          description: 集群可达且权限齐全
+        reachable:
+          type: boolean
+        version:
+          type: string
+        missing:
+          type: array
+          description: 缺少的权限，例如 `create daemonsets.apps in opengent-system`
+          items:
+            type: string
+        storage_classes:
+          type: array
+          items:
+            type: string
+        runtime_classes:
+          type: array
+          items:
+            type: string
+        error:
+          type: string
+        checked_at:
+          type: string
+          format: date-time
+    K8sCredential:
+      type: object
+      required: [kind, api_server, token_last4, insecure_skip_tls_verify, check, updated_at]
+      properties:
+        kind:
+          type: string
+          enum: [kubeconfig, token]
+        api_server:
+          type: string
+        token_last4:
+          type: string
+        insecure_skip_tls_verify:
+          type: boolean
+        check:
+          $ref: "#/components/schemas/K8sCredentialCheck"
+        updated_at:
+          type: string
+          format: date-time
     UpdateTargetRequest:
       type: object
       properties:

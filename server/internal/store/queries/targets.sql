@@ -1,6 +1,6 @@
 -- name: CreateTarget :one
-INSERT INTO execution_targets (id, tenant_id, name, type, min_sandbox_level, labels, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO execution_targets (id, tenant_id, name, type, min_sandbox_level, labels, created_by, access_mode)
+VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif(sqlc.arg('access_mode')::text, ''), 'agent'))
 RETURNING *;
 
 -- name: GetTarget :one
@@ -122,3 +122,20 @@ UPDATE target_nodes SET used = $2, running_instances = $3, last_heartbeat_at = $
 
 -- name: MarkNodeDisconnected :exec
 UPDATE target_nodes SET connected_at = NULL, updated_at = now() WHERE id = $1;
+
+-- name: UpsertTargetK8sCredential :one
+INSERT INTO target_k8s_credentials (target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (target_id) DO UPDATE
+SET kind = excluded.kind, api_server = excluded.api_server, token_last4 = excluded.token_last4, insecure = excluded.insecure,
+    credential_enc = excluded.credential_enc, check_result = excluded.check_result, checked_at = excluded.checked_at,
+    updated_at = now()
+RETURNING *;
+
+-- name: GetTargetK8sCredential :one
+SELECT * FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2;
+
+-- name: SetTargetK8sCredentialCheck :one
+UPDATE target_k8s_credentials SET check_result = $3, checked_at = $4, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING *;

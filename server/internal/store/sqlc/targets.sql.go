@@ -82,9 +82,9 @@ func (q *Queries) CreateRegistrationToken(ctx context.Context, arg CreateRegistr
 }
 
 const createTarget = `-- name: CreateTarget :one
-INSERT INTO execution_targets (id, tenant_id, name, type, min_sandbox_level, labels, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at
+INSERT INTO execution_targets (id, tenant_id, name, type, min_sandbox_level, labels, created_by, access_mode)
+VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce(nullif($8::text, ''), 'agent'))
+RETURNING id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode
 `
 
 type CreateTargetParams struct {
@@ -95,6 +95,7 @@ type CreateTargetParams struct {
 	MinSandboxLevel string
 	Labels          []byte
 	CreatedBy       pgtype.Text
+	AccessMode      string
 }
 
 func (q *Queries) CreateTarget(ctx context.Context, arg CreateTargetParams) (ExecutionTarget, error) {
@@ -106,6 +107,7 @@ func (q *Queries) CreateTarget(ctx context.Context, arg CreateTargetParams) (Exe
 		arg.MinSandboxLevel,
 		arg.Labels,
 		arg.CreatedBy,
+		arg.AccessMode,
 	)
 	var i ExecutionTarget
 	err := row.Scan(
@@ -120,6 +122,7 @@ func (q *Queries) CreateTarget(ctx context.Context, arg CreateTargetParams) (Exe
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AccessMode,
 	)
 	return i, err
 }
@@ -266,7 +269,7 @@ func (q *Queries) GetRegistrationTokenByHash(ctx context.Context, tokenHash stri
 }
 
 const getTarget = `-- name: GetTarget :one
-SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at FROM execution_targets WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode FROM execution_targets WHERE tenant_id = $1 AND id = $2
 `
 
 type GetTargetParams struct {
@@ -286,6 +289,36 @@ func (q *Queries) GetTarget(ctx context.Context, arg GetTargetParams) (Execution
 		&i.MinSandboxLevel,
 		&i.Labels,
 		&i.Config,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AccessMode,
+	)
+	return i, err
+}
+
+const getTargetK8sCredential = `-- name: GetTargetK8sCredential :one
+SELECT target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2
+`
+
+type GetTargetK8sCredentialParams struct {
+	TenantID string
+	TargetID string
+}
+
+func (q *Queries) GetTargetK8sCredential(ctx context.Context, arg GetTargetK8sCredentialParams) (TargetK8sCredential, error) {
+	row := q.db.QueryRow(ctx, getTargetK8sCredential, arg.TenantID, arg.TargetID)
+	var i TargetK8sCredential
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Kind,
+		&i.ApiServer,
+		&i.TokenLast4,
+		&i.Insecure,
+		&i.CredentialEnc,
+		&i.CheckResult,
+		&i.CheckedAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -500,7 +533,7 @@ func (q *Queries) ListTargetNodes(ctx context.Context, arg ListTargetNodesParams
 }
 
 const listTargets = `-- name: ListTargets :many
-SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at FROM execution_targets WHERE tenant_id = $1 ORDER BY created_at, id
+SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode FROM execution_targets WHERE tenant_id = $1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error) {
@@ -524,6 +557,7 @@ func (q *Queries) ListTargets(ctx context.Context, tenantID string) ([]Execution
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AccessMode,
 		); err != nil {
 			return nil, err
 		}
@@ -536,7 +570,7 @@ func (q *Queries) ListTargets(ctx context.Context, tenantID string) ([]Execution
 }
 
 const listVisibleTargets = `-- name: ListVisibleTargets :many
-SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at FROM execution_targets t
+SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at, t.access_mode FROM execution_targets t
 WHERE t.tenant_id = $1
   AND ($2::text IS NULL OR t.id = $2)
   AND (t.visibility = 'tenant'
@@ -591,6 +625,7 @@ func (q *Queries) ListVisibleTargets(ctx context.Context, arg ListVisibleTargets
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AccessMode,
 		); err != nil {
 			return nil, err
 		}
@@ -603,7 +638,7 @@ func (q *Queries) ListVisibleTargets(ctx context.Context, arg ListVisibleTargets
 }
 
 const lockTarget = `-- name: LockTarget :one
-SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at FROM execution_targets WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode FROM execution_targets WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockTargetParams struct {
@@ -627,6 +662,7 @@ func (q *Queries) LockTarget(ctx context.Context, arg LockTargetParams) (Executi
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AccessMode,
 	)
 	return i, err
 }
@@ -706,6 +742,44 @@ func (q *Queries) SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingPa
 		&i.FirewallSequence,
 		&i.FirewallStatus,
 		&i.Cluster,
+	)
+	return i, err
+}
+
+const setTargetK8sCredentialCheck = `-- name: SetTargetK8sCredentialCheck :one
+UPDATE target_k8s_credentials SET check_result = $3, checked_at = $4, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at
+`
+
+type SetTargetK8sCredentialCheckParams struct {
+	TenantID    string
+	TargetID    string
+	CheckResult []byte
+	CheckedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error) {
+	row := q.db.QueryRow(ctx, setTargetK8sCredentialCheck,
+		arg.TenantID,
+		arg.TargetID,
+		arg.CheckResult,
+		arg.CheckedAt,
+	)
+	var i TargetK8sCredential
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Kind,
+		&i.ApiServer,
+		&i.TokenLast4,
+		&i.Insecure,
+		&i.CredentialEnc,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -804,7 +878,7 @@ SET name = coalesce($1, name),
     labels = coalesce($3, labels),
     updated_at = now()
 WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at
+RETURNING id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode
 `
 
 type UpdateTargetParams struct {
@@ -833,6 +907,61 @@ func (q *Queries) UpdateTarget(ctx context.Context, arg UpdateTargetParams) (Exe
 		&i.MinSandboxLevel,
 		&i.Labels,
 		&i.Config,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AccessMode,
+	)
+	return i, err
+}
+
+const upsertTargetK8sCredential = `-- name: UpsertTargetK8sCredential :one
+INSERT INTO target_k8s_credentials (target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (target_id) DO UPDATE
+SET kind = excluded.kind, api_server = excluded.api_server, token_last4 = excluded.token_last4, insecure = excluded.insecure,
+    credential_enc = excluded.credential_enc, check_result = excluded.check_result, checked_at = excluded.checked_at,
+    updated_at = now()
+RETURNING target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at
+`
+
+type UpsertTargetK8sCredentialParams struct {
+	TargetID      string
+	TenantID      string
+	Kind          string
+	ApiServer     string
+	TokenLast4    string
+	Insecure      bool
+	CredentialEnc []byte
+	CheckResult   []byte
+	CheckedAt     pgtype.Timestamptz
+	CreatedBy     pgtype.Text
+}
+
+func (q *Queries) UpsertTargetK8sCredential(ctx context.Context, arg UpsertTargetK8sCredentialParams) (TargetK8sCredential, error) {
+	row := q.db.QueryRow(ctx, upsertTargetK8sCredential,
+		arg.TargetID,
+		arg.TenantID,
+		arg.Kind,
+		arg.ApiServer,
+		arg.TokenLast4,
+		arg.Insecure,
+		arg.CredentialEnc,
+		arg.CheckResult,
+		arg.CheckedAt,
+		arg.CreatedBy,
+	)
+	var i TargetK8sCredential
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Kind,
+		&i.ApiServer,
+		&i.TokenLast4,
+		&i.Insecure,
+		&i.CredentialEnc,
+		&i.CheckResult,
+		&i.CheckedAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,

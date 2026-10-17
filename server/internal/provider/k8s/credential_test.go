@@ -1,0 +1,164 @@
+package k8s
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	authorizationv1 "k8s.io/api/authorization/v1"
+	"sigs.k8s.io/yaml"
+)
+
+const kubeconfigTmpl = `apiVersion: v1
+kind: Config
+current-context: opengent
+contexts:
+- name: opengent
+  context: {cluster: c, user: u}
+clusters:
+- name: c
+  cluster:
+    server: SERVER
+    EXTRA
+users:
+- name: u
+  user:
+    USER
+`
+
+func kubeconfig(server, extra, user string) string {
+	return strings.NewReplacer("SERVER", server, "EXTRA", extra, "USER", user).Replace(kubeconfigTmpl)
+}
+
+func TestParseCredential(t *testing.T) {
+	ca := "certificate-authority-data: " + "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K"
+	for _, tc := range []struct {
+		name          string
+		c             Credential
+		allowInsecure bool
+		want          error
+	}{
+		{"kubeconfig with an inline token", Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig("https://k8s.example.com:6443", ca, "token: abcd1234wxyz")}, false, nil},
+		{"kubeconfig skipping TLS in production", Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig("https://k8s.example.com", "insecure-skip-tls-verify: true", "token: t")}, false, ErrInsecureCredential},
+		{"kubeconfig skipping TLS in development", Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig("https://k8s.example.com", "insecure-skip-tls-verify: true", "token: t")}, true, nil},
+		{"kubeconfig with an exec plugin", Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig("https://k8s.example.com", ca, "exec: {apiVersion: client.authentication.k8s.io/v1, command: aws}")}, false, ErrInvalidCredential},
+		{"kubeconfig with a client certificate file", Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig("https://k8s.example.com", ca, "client-certificate: /etc/x.crt\n    token: t")}, false, ErrInvalidCredential},
+		{"kubeconfig without a token", Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig("https://k8s.example.com", ca, "username: admin")}, false, ErrInvalidCredential},
+		{"plain http server", Credential{Kind: CredentialToken, APIServer: "http://k8s.example.com", Token: "t", CAPEM: "x"}, false, ErrInvalidCredential},
+		{"token form", Credential{Kind: CredentialToken, APIServer: "https://10.0.0.1:6443", Token: "secret-token-9876", CAPEM: "-----BEGIN CERTIFICATE-----"}, false, nil},
+		{"token form without a CA", Credential{Kind: CredentialToken, APIServer: "https://10.0.0.1:6443", Token: "t"}, false, ErrInvalidCredential},
+		{"token form skipping TLS in production", Credential{Kind: CredentialToken, APIServer: "https://10.0.0.1:6443", Token: "t", Insecure: true}, false, ErrInsecureCredential},
+		{"garbage", Credential{Kind: CredentialKubeconfig, Kubeconfig: "{"}, false, ErrInvalidCredential},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := Parse(tc.c, tc.allowInsecure)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if err == nil && (p.APIServer == "" || len(p.TokenLast4) > 4) {
+				t.Fatalf("parsed %+v", p)
+			}
+		})
+	}
+	p, err := Parse(Credential{Kind: CredentialToken, APIServer: "https://10.0.0.1:6443", Token: "secret-token-9876", CAPEM: "x"}, false)
+	if err != nil || p.TokenLast4 != "9876" {
+		t.Fatalf("last4: %+v %v", p, err)
+	}
+}
+
+func TestRBACManifestGrantsEveryRequiredPermission(t *testing.T) {
+	granted := map[Permission]bool{}
+	for _, doc := range strings.Split(RBACManifest(), "\n---\n") {
+		var obj struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+			Rules []struct {
+				APIGroups []string `json:"apiGroups"`
+				Resources []string `json:"resources"`
+				Verbs     []string `json:"verbs"`
+			} `json:"rules"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+			t.Fatalf("manifest is not valid YAML: %v\n%s", err, doc)
+		}
+		ns := ""
+		if obj.Kind == "Role" {
+			ns = obj.Metadata.Namespace
+		}
+		for _, r := range obj.Rules {
+			for _, g := range r.APIGroups {
+				for _, res := range r.Resources {
+					for _, v := range r.Verbs {
+						granted[Permission{Group: g, Resource: res, Verb: v, Namespace: ns}] = true
+					}
+				}
+			}
+		}
+	}
+	for _, p := range RequiredPermissions() {
+		if !granted[p] {
+			t.Errorf("manifest does not grant %s", p)
+		}
+	}
+	if strings.Contains(RBACManifest(), "\"*\"") {
+		t.Error("the manifest must not use wildcards")
+	}
+}
+
+func TestCheckListsMissingPermissions(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/version":
+			_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+			var review authorizationv1.SelfSubjectAccessReview
+			if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
+				t.Errorf("decode review (%s): %v", r.Header.Get("Content-Type"), err)
+			}
+			a := review.Spec.ResourceAttributes
+			missing := (a.Resource == "daemonsets" && a.Verb == "create") || (a.Resource == "statefulsets" && a.Verb == "delete")
+			review.Status.Allowed = !missing
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
+		case strings.HasSuffix(r.URL.Path, "/storageclasses"):
+			_, _ = io.WriteString(w, `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[{"metadata":{"name":"local-path"},"provisioner":"x"}]}`)
+		case strings.HasSuffix(r.URL.Path, "/runtimeclasses"):
+			_, _ = io.WriteString(w, `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[{"metadata":{"name":"gvisor"},"handler":"runsc"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: string(caPEM)}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := Check(context.Background(), p.Config, time.Now())
+	if !res.Reachable || res.Version != "v1.31.2" || res.OK() {
+		t.Fatalf("result: %+v", res)
+	}
+	want := []string{"delete statefulsets.apps", "create daemonsets.apps in " + SystemNamespace}
+	if len(res.Missing) != 2 || res.Missing[0] != want[0] || res.Missing[1] != want[1] {
+		t.Fatalf("missing = %v, want %v", res.Missing, want)
+	}
+	if len(res.StorageClasses) != 1 || res.RuntimeClasses[0] != "gvisor" {
+		t.Fatalf("classes: %+v", res)
+	}
+	// 不可达的集群：结果带错误，不返回 Go 错误。
+	bad, _ := Parse(Credential{Kind: CredentialToken, APIServer: "https://127.0.0.1:1", Token: "t", CAPEM: string(caPEM)}, false)
+	bad.Config.Timeout = 2 * time.Second
+	if res := Check(context.Background(), bad.Config, time.Now()); res.Reachable || res.Error == "" {
+		t.Fatalf("unreachable: %+v", res)
+	}
+}

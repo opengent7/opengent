@@ -33,6 +33,9 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 	}
 	b := req.Body
 	in := service.CreateTargetInput{Name: b.Name, Type: string(b.Type), Labels: deref(b.Labels)}
+	if b.AccessMode != nil {
+		in.AccessMode = string(*b.AccessMode)
+	}
 	if b.MinSandboxLevel != nil {
 		in.MinSandboxLevel = string(*b.MinSandboxLevel)
 	}
@@ -189,7 +192,7 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 		}
 	}
 	return gen.Target{
-		Id: v.ID, Name: v.Name, Type: gen.TargetType(v.Type), Visibility: gen.TargetVisibility(v.Visibility),
+		Id: v.ID, Name: v.Name, Type: gen.TargetType(v.Type), AccessMode: gen.TargetAccessMode(v.AccessMode), Visibility: gen.TargetVisibility(v.Visibility),
 		ProjectIds: v.ProjectIDs, MinSandboxLevel: gen.TargetMinSandboxLevel(v.MinSandboxLevel), Labels: labels,
 		Status: gen.TargetStatus(v.Status), NodesTotal: len(v.Nodes), NodesReady: ready, CreatedAt: v.CreatedAt.Time,
 	}, nil
@@ -221,4 +224,65 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 		out.Cluster = &cluster
 	}
 	return out, nil
+}
+
+// SetTargetK8sCredential 填写或更换 K8s API 直连凭据。
+func (a *API) SetTargetK8sCredential(ctx context.Context, req gen.SetTargetK8sCredentialRequestObject) (gen.SetTargetK8sCredentialResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	v, err := a.Targets.SetK8sCredential(ctx, req.Target, service.K8sCredentialInput{
+		Kind: string(b.Kind), Kubeconfig: deref(b.Kubeconfig), APIServer: deref(b.ApiServer), CAPEM: deref(b.CaPem),
+		Token: deref(b.Token), Insecure: deref(b.InsecureSkipTlsVerify),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.SetTargetK8sCredential200JSONResponse(k8sCredentialDTO(v)), nil
+}
+
+// GetTargetK8sCredential 返回 K8s API 直连凭据摘要。
+func (a *API) GetTargetK8sCredential(ctx context.Context, req gen.GetTargetK8sCredentialRequestObject) (gen.GetTargetK8sCredentialResponseObject, error) {
+	v, err := a.Targets.GetK8sCredential(ctx, req.Target)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetTargetK8sCredential200JSONResponse(k8sCredentialDTO(v)), nil
+}
+
+// VerifyTargetK8sCredential 重新校验 K8s API 直连凭据。
+func (a *API) VerifyTargetK8sCredential(ctx context.Context, req gen.VerifyTargetK8sCredentialRequestObject) (gen.VerifyTargetK8sCredentialResponseObject, error) {
+	v, err := a.Targets.VerifyK8sCredential(ctx, req.Target)
+	if err != nil {
+		return nil, err
+	}
+	return gen.VerifyTargetK8sCredential200JSONResponse(k8sCredentialDTO(v)), nil
+}
+
+// GetTargetK8sRbac 返回 K8s API 直连的最小权限 RBAC 清单。
+func (a *API) GetTargetK8sRbac(ctx context.Context, req gen.GetTargetK8sRbacRequestObject) (gen.GetTargetK8sRbacResponseObject, error) {
+	m, err := a.Targets.K8sRBACManifest(ctx, req.Target)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetTargetK8sRbac200JSONResponse{Manifest: m}, nil
+}
+
+func k8sCredentialDTO(v *service.K8sCredentialView) gen.K8sCredential {
+	c := v.Check
+	check := gen.K8sCredentialCheck{
+		Ok: c.OK(), Reachable: c.Reachable, Missing: nonNil(c.Missing), StorageClasses: nonNil(c.StorageClasses),
+		RuntimeClasses: nonNil(c.RuntimeClasses), CheckedAt: c.CheckedAt.UTC(),
+	}
+	if c.Version != "" {
+		check.Version = &c.Version
+	}
+	if c.Error != "" {
+		check.Error = &c.Error
+	}
+	return gen.K8sCredential{
+		Kind: gen.K8sCredentialKind(v.Kind), ApiServer: v.APIServer, TokenLast4: v.TokenLast4, InsecureSkipTlsVerify: v.Insecure,
+		Check: check, UpdatedAt: v.UpdatedAt,
+	}
 }

@@ -57,6 +57,46 @@ test.describe("machines", () => {
     await expect(page.getByRole("button", { name: "添加节点" })).toHaveCount(0);
   });
 
+  test("connects a Kubernetes cluster through the API and lists missing permissions", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/targets");
+    await page.getByRole("button", { name: "接入机器" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /Kubernetes/ }).click();
+    await dialog.getByRole("button", { name: "API 直连（填写凭据）" }).click();
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByLabel("名称").fill("direct");
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
+
+    await expect(dialog.getByLabel("最小权限 RBAC 清单")).toHaveValue(/opengent-platform/);
+    await dialog.getByLabel("API Server 地址").fill("https://203.0.113.10:6443");
+    await dialog.getByLabel("CA 证书（PEM）").fill("-----BEGIN CERTIFICATE-----");
+    await dialog.getByLabel("ServiceAccount Token").fill("sa-token-9xYz");
+    await dialog.getByRole("button", { name: "保存并校验" }).click();
+    await expect(dialog.getByText("缺少 1 项权限")).toBeVisible();
+    await expect(dialog.getByRole("list", { name: "缺少的权限" })).toContainText(
+      "create daemonsets.apps in opengent-system",
+    );
+    expect(state.targets.find((x) => x.id === "tgt_direct")?.access_mode).toBe("api");
+    expect(
+      state.writes.find((w) => w.key === "PUT /targets/tgt_direct/k8s-credential")?.body,
+    ).toMatchObject({
+      kind: "token",
+      api_server: "https://203.0.113.10:6443",
+    });
+    await dialog.getByRole("button", { name: "稍后完成" }).click();
+
+    // 详情页：凭据摘要不含 Token，重新校验后通过；API 直连的机器不生成安装命令。
+    await page.goto("./t/acme/targets/tgt_direct");
+    await expect(page.getByText("••••9xYz")).toBeVisible();
+    await expect(page.getByRole("button", { name: "生成安装命令" })).toHaveCount(0);
+    await page.getByRole("button", { name: "重新校验" }).click();
+    await expect(page.getByText("校验通过（v1.31.2）")).toBeVisible();
+  });
+
   test("manages nodes, visibility and deletion of a machine", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/targets/tgt_main");

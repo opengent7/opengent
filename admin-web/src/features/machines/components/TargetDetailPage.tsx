@@ -27,6 +27,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { machineKeys, nodesQuery, targetQuery } from "~/features/machines/api";
 import { ClusterCard } from "~/features/machines/components/ClusterCard";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
+import { K8sCredentialCard } from "~/features/machines/components/K8sCredentialCard";
 import { NodesTable } from "~/features/machines/components/NodesTable";
 import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
 import { formatLabels, parseLabels } from "~/features/machines/labels";
@@ -87,7 +88,11 @@ export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProp
           </TabsList>
           <TabsContent value="nodes" className="flex flex-col gap-3 pt-4">
             {/* K8s / K3s 机器以整个集群为一个节点（Operator）：接入后不再添加节点，只在尚未接入时生成安装命令。 */}
-            {query.data.type !== "kubernetes" || (nodes.data && nodes.data.items.length === 0) ? (
+            {query.data.access_mode === "api" ? (
+              <K8sCredentialCard tenant={tenant} targetId={targetId} />
+            ) : null}
+            {query.data.access_mode !== "api" &&
+            (query.data.type !== "kubernetes" || (nodes.data && nodes.data.items.length === 0)) ? (
               <div>
                 <Button size="sm" onClick={() => setAddNode(true)}>
                   <PlusIcon data-icon="inline-start" />

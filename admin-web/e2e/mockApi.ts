@@ -55,6 +55,7 @@ type TargetRow = {
   id: string;
   name: string;
   type: "docker" | "kubernetes";
+  access_mode?: "agent" | "api";
   visibility: "tenant" | "projects";
   project_ids: string[];
   min_sandbox_level: "standard";
@@ -193,6 +194,8 @@ export type MockState = {
   targets: TargetRow[];
   nodes: Record<string, NodeRow[]>;
   instances: InstanceRow[];
+  /** 目标 ID → K8s API 直连凭据摘要。 */
+  k8sCredentials: Record<string, { check: Record<string, unknown> } & Record<string, unknown>>;
   /** 实例 ID → 快照（最新的在前）。 */
   snapshots: Record<string, Record<string, unknown>[]>;
   /** 生成注册令牌后，节点在第几次查询节点列表时出现（模拟主机执行安装命令）。 */
@@ -265,6 +268,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     targets: [],
     nodes: {},
     instances: [],
+    k8sCredentials: {},
     snapshots: {},
     registerAfterPolls: 2,
     projects: [],
@@ -1265,16 +1269,56 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         : state.targets;
       return json(route, 200, { items });
     }
+    const k8sCred = /^(GET|PUT|POST) \/targets\/([^/:]+)\/k8s-(credential|rbac)(:verify)?$/.exec(
+      key,
+    );
+    if (k8sCred) {
+      const [, method, id, what, verify] = k8sCred;
+      if (what === "rbac")
+        return json(route, 200, {
+          manifest: "apiVersion: v1\nkind: Namespace\n# opengent-platform",
+        });
+      const stored = state.k8sCredentials[id!];
+      if (method === "GET" && !verify)
+        return stored ? json(route, 200, stored) : error(route, 404, "NOT_FOUND");
+      if (method === "POST" && verify) {
+        if (!stored) return error(route, 404, "NOT_FOUND");
+        stored.check = { ...stored.check, ok: true, missing: [] };
+        return json(route, 200, stored);
+      }
+      const b = body();
+      state.writes.push({ key, body: b });
+      const cred = {
+        kind: b.kind,
+        api_server: b.api_server ?? "https://kubeconfig.example:6443",
+        token_last4: String(b.token ?? "abcd").slice(-4),
+        insecure_skip_tls_verify: false,
+        check: {
+          ok: false,
+          reachable: true,
+          version: "v1.31.2",
+          missing: ["create daemonsets.apps in opengent-system"],
+          storage_classes: ["local-path"],
+          runtime_classes: [],
+          checked_at: now,
+        },
+        updated_at: now,
+      };
+      state.k8sCredentials[id!] = cred;
+      return json(route, 200, cred);
+    }
     if (key === "POST /targets") {
       const body = req.postDataJSON() as {
         name: string;
         type: TargetRow["type"];
         labels: Record<string, string>;
+        access_mode?: "agent" | "api";
       };
       const x: TargetRow = {
         id: `tgt_${body.name}`,
         name: body.name,
         type: body.type,
+        access_mode: body.access_mode ?? "agent",
         visibility: "tenant",
         project_ids: [],
         min_sandbox_level: "standard",

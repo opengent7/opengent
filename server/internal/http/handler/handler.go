@@ -142,6 +142,10 @@ type TargetService interface {
 	ListNodes(ctx context.Context, targetID string) ([]service.NodeInfo, error)
 	SetNodeScheduling(ctx context.Context, targetID, nodeID, op string) (*service.NodeInfo, error)
 	DeleteNode(ctx context.Context, targetID, nodeID string) error
+	SetK8sCredential(ctx context.Context, targetID string, in service.K8sCredentialInput) (*service.K8sCredentialView, error)
+	GetK8sCredential(ctx context.Context, targetID string) (*service.K8sCredentialView, error)
+	VerifyK8sCredential(ctx context.Context, targetID string) (*service.K8sCredentialView, error)
+	K8sRBACManifest(ctx context.Context, targetID string) (string, error)
 }
 
 // API 是平台 API 的实现。

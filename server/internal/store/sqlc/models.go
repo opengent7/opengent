@@ -308,6 +308,7 @@ type ExecutionTarget struct {
 	CreatedBy       pgtype.Text
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	AccessMode      string
 }
 
 type GatewayTicket struct {
@@ -752,6 +753,21 @@ type SnapshotPackRef struct {
 	SnapshotID string
 	PackID     string
 	CreatedAt  pgtype.Timestamptz
+}
+
+type TargetK8sCredential struct {
+	TargetID      string
+	TenantID      string
+	Kind          string
+	ApiServer     string
+	TokenLast4    string
+	Insecure      bool
+	CredentialEnc []byte
+	CheckResult   []byte
+	CheckedAt     pgtype.Timestamptz
+	CreatedBy     pgtype.Text
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type TargetNode struct {

@@ -80,7 +80,8 @@
     },
     "tokenExpiresKubernetes": "在能访问目标集群、装有 helm 与 curl 的终端执行，Operator 安装在 opengent-system 命名空间。令牌只能使用一次，{when} 过期。",
     "waitConnectedKubernetes": "等待 Operator 连接平台",
-    "waitReadyKubernetes": "集群上报并就绪"
+    "waitReadyKubernetes": "集群上报并就绪",
+    "createApi": "创建并填写凭据"
   },
   "node": {
     "hostname": "节点",
@@ -144,5 +145,39 @@
     "storageClasses": "StorageClass",
     "runtimeClasses": "RuntimeClass",
     "default": "默认"
+  },
+  "k8sApi": {
+    "title": "API 直连凭据",
+    "description": "平台以受限 ServiceAccount 直接管理集群；凭据只写不读。",
+    "accessMode": "接入方式",
+    "accessModes": {
+      "agent": "Operator（执行安装命令）",
+      "api": "API 直连（填写凭据）"
+    },
+    "accessModeHelp": {
+      "agent": "在集群中执行一条 helm 命令；集群只需能出站访问平台。",
+      "api": "平台直接访问集群 API Server，集群内组件由平台部署；平台必须能访问 API Server。"
+    },
+    "rbac": "最小权限 RBAC 清单",
+    "rbacHelp": "在集群中执行（kubectl apply -f），然后用 Secret opengent-platform-token 中的 token 与 ca.crt 填写下面的凭据。",
+    "kind": "凭据形式",
+    "kinds": {
+      "kubeconfig": "kubeconfig",
+      "token": "API Server + Token"
+    },
+    "kubeconfigHelp": "取当前上下文；只接受内嵌的 ServiceAccount Token 与 CA。",
+    "apiServer": "API Server 地址",
+    "ca": "CA 证书（PEM）",
+    "token": "ServiceAccount Token",
+    "tokenHelp": "保存后只显示末 4 位。",
+    "saveAndCheck": "保存并校验",
+    "checkOk": "校验通过（{version}）",
+    "checkMissing": "缺少 {count} 项权限",
+    "checkUnreachable": "无法连接集群",
+    "missing": "缺少的权限",
+    "checkedAt": "最近校验",
+    "verify": "重新校验",
+    "verified": "已重新校验",
+    "replace": "更换凭据"
   }
 }
