@@ -4,17 +4,20 @@ import { expect, type Page } from "@playwright/test";
 
 import { recoveryStatePath, test } from "./memberRecoveryFixtures";
 import {
+  beginTurn,
   busy,
   closeClientPage,
   composer,
   disconnected,
   enter,
   instanceRow,
+  marker,
   pickModel,
   replyPrompt,
   signInHeading,
   submitSignIn,
   send,
+  threadURL,
   waitReply,
   type ModelProvider,
 } from "./memberRecoverySupport";
@@ -24,7 +27,6 @@ import { checkBrowserPreview, checkTerminal, runTerminalCommand } from "./member
 
 const noModelReason =
   "Set E2E_MODEL_PROVIDERS to a private JSON file with a real model provider; prepare only supplies a fake provider";
-const threadURL = /\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/i;
 const routeThreadID = (url: string) => new URL(url).pathname.split("/").at(-1);
 
 // These tests are intentionally only selected by the manual E2E_M3 entry point.
@@ -34,25 +36,6 @@ test.skip(
   "M3 recovery checks run only on development or test hosts",
 );
 test.setTimeout(420_000);
-
-async function fullAccess(page: Page) {
-  const supervised = page.getByText("Supervised", { exact: true }).first();
-  if (await supervised.isVisible()) {
-    await supervised.click();
-    await page.getByText("Full access", { exact: true }).first().click();
-  }
-}
-
-async function beginTurn(page: Page, provider: ModelProvider, command: string, marker: string) {
-  await pickModel(page, provider);
-  await fullAccess(page);
-  await send(
-    page,
-    `Run exactly this shell command and wait for it to finish successfully: ${command}\nThen ${replyPrompt(marker)}`,
-  );
-  await expect(page).toHaveURL(threadURL, { timeout: 60_000 });
-  await expect(busy(page)).toBeVisible({ timeout: 60_000 });
-}
 
 async function seedThread(page: Page, providers: ModelProvider[]) {
   if (providers[0]) {
@@ -69,10 +52,6 @@ async function seedThread(page: Page, providers: ModelProvider[]) {
     });
   }
   return page.url();
-}
-
-function marker(prefix: string) {
-  return `${prefix}${randomUUID().replaceAll("-", "")}`;
 }
 
 // Separate tests share one instance, but each constructs its own workspace. One
