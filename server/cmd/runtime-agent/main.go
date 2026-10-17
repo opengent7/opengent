@@ -10,6 +10,7 @@
 //	OPENGENT_INSTANCE_TUNNEL    为 1 时以实例证书建立实例主动隧道（没有节点的目标）
 //	OPENGENT_IDENTITY_DIR       保存实例证书的目录，默认 /var/lib/opengent-runtime/identity
 //	OPENGENT_CREDENTIAL_ENDPOINT 模型凭据代换端点（host:port，D-057）
+//	OPENGENT_MODEL_ADDR         本地模型端点的回环地址，默认 127.0.0.1:7447
 package main
 
 import (
@@ -51,6 +52,8 @@ func main() {
 		Logger:      logger,
 		AgentUID:    cfg.AgentUID,
 		EgressProxy: cfg.EgressProxy,
+		// 模型凭据代换（D-057）：回环上的本地模型端点，经实例证书转给 Gateway。
+		ModelAddr: cfg.ModelAddr, CredentialEndpoint: cfg.CredentialEndpoint, CredentialServerName: cfg.TunnelServerName,
 	})
 	if err == nil {
 		err = agent.Listen()

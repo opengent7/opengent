@@ -1,0 +1,171 @@
+package runtimeagent
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httputil"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+)
+
+// 模型凭据代换的就绪状态（GET /v1/status 的 credential_proxy；D-057）：平台没有配置代换端点时为空，控制面直接注入 Key。
+const (
+	CredentialProxyReady   = "ready"
+	CredentialProxyPending = "pending"
+)
+
+// placeholderFile 保存占位凭据（与实例证书同目录）：每次容器启动生成一次，Runtime Agent 重启后沿用（T3 进程环境中的占位
+// 值不变）。
+const placeholderFile = "placeholder"
+
+// PlaceholderPrefix 是占位凭据的前缀：实例内的 Agent 只拿到它，真实 Key 只在 Gateway 的代换端点中使用。
+const PlaceholderPrefix = "og-ph-"
+
+// Placeholder 返回本实例的占位凭据（不存在时生成）。占位值只在本实例的回环端点有效，泄露到实例之外没有用处。
+func (i *Identity) Placeholder() (string, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	path := filepath.Join(i.dir, placeholderFile)
+	if b, err := os.ReadFile(path); err == nil && strings.HasPrefix(string(b), PlaceholderPrefix) { //nolint:gosec // 固定的本机目录
+		return string(b), nil
+	}
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	v := PlaceholderPrefix + hex.EncodeToString(buf)
+	if err := writeFileAtomic(path, []byte(v), 0o600); err != nil {
+		return "", err
+	}
+	return v, nil
+}
+
+// modelProxy 是实例回环地址上的模型端点（D-057，M2 V3）：Agent 的 Base URL 指向 http://<回环>/p/<供应商>，Key 为占位值；
+// 校验占位值后以实例证书把请求转给 Gateway 的凭据代换端点（节点型目标经出站代理）。正文只流式转发，不记录。
+type modelProxy struct {
+	a  *Agent
+	mu sync.Mutex
+	// rp 按实例证书懒创建（证书兑换完成之前没有）。
+	rp *httputil.ReverseProxy
+	id *Identity
+}
+
+// credentialProxyState 返回代换的就绪状态。
+func (a *Agent) credentialProxyState() string {
+	if a.cfg.CredentialEndpoint == "" || a.mdl == nil {
+		return ""
+	}
+	if a.identity.Load() == nil {
+		return CredentialProxyPending
+	}
+	return CredentialProxyReady
+}
+
+// modelBaseURL 是本地模型端点的地址。
+func (a *Agent) modelBaseURL() string { return "http://" + a.mdl.Addr().String() }
+
+// substituteProviders 把代换方式的供应商改为指向本地端点、Key 为占位值；代换未就绪时返回错误（控制面稍后重试）。
+func (a *Agent) substituteProviders(providers []adapter.ModelProvider) ([]adapter.ModelProvider, bool, error) {
+	out := make([]adapter.ModelProvider, len(providers))
+	used := false
+	for i, p := range providers {
+		if p.Substitute {
+			if a.credentialProxyState() != CredentialProxyReady {
+				return nil, false, errors.New("model credential substitution is not ready")
+			}
+			ph, err := a.identity.Load().Placeholder()
+			if err != nil {
+				return nil, false, fmt.Errorf("placeholder credential: %w", err)
+			}
+			if p.ID == "" || strings.ContainsAny(p.ID, "/?#") {
+				return nil, false, fmt.Errorf("invalid model provider id %q", p.ID)
+			}
+			p.BaseURL, p.APIKey, used = a.modelBaseURL()+"/p/"+p.ID, ph, true
+		}
+		out[i] = p
+	}
+	return out, used, nil
+}
+
+func (m *modelProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasPrefix(r.URL.Path, "/p/") {
+		http.NotFound(w, r)
+		return
+	}
+	id := m.a.identity.Load()
+	if id == nil {
+		http.Error(w, "model credential substitution is not ready", http.StatusServiceUnavailable)
+		return
+	}
+	ph, err := id.Placeholder()
+	if err != nil {
+		http.Error(w, "model credential substitution is not ready", http.StatusServiceUnavailable)
+		return
+	}
+	token := r.Header.Get("X-Api-Key")
+	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		token = bearer
+	}
+	if subtle.ConstantTimeCompare([]byte(token), []byte(ph)) != 1 {
+		http.Error(w, "invalid credential", http.StatusUnauthorized)
+		return
+	}
+	rp, err := m.proxy(id)
+	if err != nil {
+		m.a.cfg.Logger.Error("model endpoint", "error", err)
+		http.Error(w, "model credential substitution is not ready", http.StatusServiceUnavailable)
+		return
+	}
+	rp.ServeHTTP(w, r)
+}
+
+func (m *modelProxy) proxy(id *Identity) (*httputil.ReverseProxy, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rp != nil && m.id == id {
+		return m.rp, nil
+	}
+	client, err := id.CredentialClient(m.a.cfg.CredentialServerName, m.a.cfg.EgressProxy)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := m.a.cfg.CredentialEndpoint
+	logger := m.a.cfg.Logger
+	m.rp = &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme, pr.Out.URL.Host = "https", endpoint
+			pr.Out.Host = endpoint
+			// 占位凭据不离开实例；真实认证头由代换端点写入。
+			pr.Out.Header.Del("Authorization")
+			pr.Out.Header.Del("X-Api-Key")
+		},
+		FlushInterval: -1,
+		Transport:     client.Transport,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			logger.Warn("credential endpoint unreachable", "error", err)
+			w.WriteHeader(http.StatusBadGateway)
+		},
+		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
+	}
+	m.id = id
+	return m.rp, nil
+}
+
+// noProxyLoopback 把回环地址加入 NO_PROXY：Agent 自行设置的代理环境变量不能截走本地模型端点的请求。只写大写形式：
+// og-init 只接受大写的变量名，Node.js 与 Rust 的 HTTP 客户端都读取它。
+func noProxyLoopback(env map[string]string) {
+	parts := []string{"127.0.0.1", "localhost"}
+	if v := env["NO_PROXY"]; v != "" {
+		parts = append([]string{v}, parts...)
+	}
+	env["NO_PROXY"] = strings.Join(parts, ",")
+}

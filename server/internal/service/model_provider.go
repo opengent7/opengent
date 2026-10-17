@@ -500,7 +500,9 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 
 // InstanceConfig 生成实例启动时下发给 Runtime Agent 的配置（lifecycle.ConfigSource）：解密实例所在项目可用的模型供应商
 // 与实例绑定且仍可用的密钥。每次下发都写审计（需求文档 §6.7"密钥使用（实例拉取）"），明文只出现在返回值中。
-func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+//
+// substitute 为 true 时（实例能代换模型凭据，D-057）模型供应商不带 Key 下发，也不解密；实例经 Gateway 的代换端点使用。
+func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, substitute bool) (runtimeagent.ConfigRequest, error) {
 	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
@@ -513,6 +515,14 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 				!domain.ProjectAllowed(r.KeyAllowedProjectIds, inst.ProjectID) {
 				continue
 			}
+			var models []adapter.Model
+			if err := json.Unmarshal(r.Models, &models); err != nil {
+				return fmt.Errorf("decode models of %s: %w", r.ID, err)
+			}
+			if substitute {
+				cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: models})
+				continue
+			}
 			keyEnc, purpose := r.KeyEnc, secretPurpose(r.TenantID, r.SecretID.String)
 			if !r.SecretID.Valid {
 				keyEnc, purpose = r.ApiKeyEnc, legacyKeyPurpose(r.TenantID, r.ID)
@@ -521,12 +531,8 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			if err != nil {
 				return fmt.Errorf("decrypt api key of %s: %w", r.ID, err)
 			}
-			var models []adapter.Model
-			if err := json.Unmarshal(r.Models, &models); err != nil {
-				return fmt.Errorf("decode models of %s: %w", r.ID, err)
-			}
 			cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{
-				Type: r.Type, BaseURL: r.BaseUrl, APIKey: string(key), Models: models,
+				ID: r.ID, Type: r.Type, BaseURL: r.BaseUrl, APIKey: string(key), Models: models,
 			})
 			used = append(used, r.ID)
 		}

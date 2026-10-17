@@ -198,7 +198,11 @@ func (n *reliabilityNodeControl) OpenStream(ctx context.Context, _, instanceID s
 }
 
 func TestConfigureRebuildsSnapshotAfterStaleResponse(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/status" {
+			_, _ = w.Write([]byte(`{"ready":false}`))
+			return
+		}
 		http.Error(w, "stale configuration", http.StatusConflict)
 	}))
 	defer server.Close()
@@ -209,7 +213,7 @@ func TestConfigureRebuildsSnapshotAfterStaleResponse(t *testing.T) {
 	c := reliabilityController(nil, nodes)
 	c.o.PlatformCert = server.TLS.Certificates[0]
 	calls := 0
-	c.o.Config = func(context.Context, sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+	c.o.Config = func(context.Context, sqlc.AgentInstance, ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		calls++
 		return runtimeagent.ConfigRequest{Capabilities: &runtimeagent.Capabilities{Revision: int64(calls)}}, nil
 	}
@@ -219,7 +223,7 @@ func TestConfigureRebuildsSnapshotAfterStaleResponse(t *testing.T) {
 	if err != nil || next.wait == 0 {
 		t.Fatalf("stale configuration should retry: next=%+v err=%v", next, err)
 	}
-	cfg, err := c.configFor(context.Background(), op.ID, inst)
+	cfg, err := c.configFor(context.Background(), op.ID, inst, ConfigOptions{})
 	if err != nil || calls != 2 || cfg.Capabilities.Revision != 2 {
 		t.Fatalf("configuration was not rebuilt: calls=%d err=%v", calls, err)
 	}

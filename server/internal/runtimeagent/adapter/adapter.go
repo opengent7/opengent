@@ -6,6 +6,10 @@ import "github.com/opengent7/opengent/server/internal/oginit"
 
 // ModelProvider 是平台下发的模型供应商（需求文档 §6.5）。APIKey 是明文，只在内存中经过，不写入文件。
 type ModelProvider struct {
+	// ID 是供应商 ID（凭据代换端点按它找到真实 Key）。
+	ID string `json:"id,omitempty"`
+	// Substitute 为 true 时平台不下发 Key（D-057）：Runtime Agent 把 BaseURL 改为本地模型端点、APIKey 改为占位值后再交给适配器。
+	Substitute bool `json:"substitute,omitempty"`
 	// Type 是接口类型：anthropic（Anthropic 兼容）或 openai（OpenAI 兼容）。
 	Type    string  `json:"type"`
 	BaseURL string  `json:"base_url"`

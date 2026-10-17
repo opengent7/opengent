@@ -1,0 +1,149 @@
+package runtimeagent
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/oginit"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+)
+
+// TestModelEndpointSubstitutesCredentials 覆盖实例内的模型端点（M2 V3，D-057）：代换方式的供应商只拿到本地地址与占位值，
+// 占位值正确的请求以实例证书转给代换端点（不带占位凭据），错误的被拒绝；实例证书兑换完成前代换未就绪。
+func TestModelEndpointSubstitutesCredentials(t *testing.T) {
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instanceID := ids.New(ids.Instance)
+	type seen struct{ path, auth, apiKey, client, body string }
+	got := make(chan seen, 4)
+	cred := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := pki.InstanceIDFromCertificate(r.TLS.PeerCertificates[0])
+		b, _ := io.ReadAll(r.Body)
+		got <- seen{r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("X-Api-Key"), id, string(b)}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: ok\n\n")
+	}))
+	serverCert, _ := ca.IssueServer([]string{"credentials.test"}, time.Hour)
+	cred.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: ca.Pool()}
+	cred.StartTLS()
+	defer cred.Close()
+
+	init := &fakeInit{}
+	a, err := New(Config{
+		ForwardAddr: "127.0.0.1:0", ControlAddr: "127.0.0.1:0", RuntimeAddr: "127.0.0.1:1", CA: ca.Certificate(), Init: init,
+		Version: "test", Logger: quiet, ModelAddr: "127.0.0.1:0",
+		CredentialEndpoint: strings.TrimPrefix(cred.URL, "https://"), CredentialServerName: "credentials.test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = a.Serve(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	providers := []adapter.ModelProvider{
+		{ID: "mdp_anthropic", Substitute: true, Type: "anthropic", Models: []adapter.Model{{Slug: "claude-x"}}},
+		{ID: "mdp_openai", Substitute: true, Type: "openai", Models: []adapter.Model{{Slug: "gpt-x"}}},
+	}
+	// 实例证书兑换完成前：代换未就绪，配置被拒绝（控制面稍后重试）。
+	if a.credentialProxyState() != CredentialProxyPending {
+		t.Fatalf("state before identity: %q", a.credentialProxyState())
+	}
+	if _, _, err := a.substituteProviders(providers); err == nil {
+		t.Fatal("substitution must wait for the instance certificate")
+	}
+
+	key, csr, _ := pki.NewKeyAndCSR(instanceID)
+	leaf, err := ca.SignInstance(csr, instanceID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := &Identity{dir: t.TempDir(), CA: ca.Certificate(), crt: tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: key, Leaf: leaf}}
+	a.SetIdentity(id)
+	if a.credentialProxyState() != CredentialProxyReady {
+		t.Fatalf("state after identity: %q", a.credentialProxyState())
+	}
+
+	// 下发配置：Agent 环境中只有本地地址与占位值。
+	pc, err := ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, Certificates: []tls.Certificate{pc}}}} //nolint:gosec // 测试：自签名服务端
+	_, ctl := a.Addrs()
+	body, _ := json.Marshal(ConfigRequest{ModelProviders: providers})
+	if code := do(t, platform, http.MethodPut, "https://"+ctl+"/v1/config", body); code != http.StatusNoContent {
+		t.Fatalf("put config: %d", code)
+	}
+	init.mu.Lock()
+	env := init.reqs[len(init.reqs)-1].Env
+	init.mu.Unlock()
+	if err := oginit.ValidateEnv(env); err != nil {
+		t.Fatalf("og-init would reject the environment: %v", err)
+	}
+	ph, _ := id.Placeholder()
+	local := a.modelBaseURL()
+	if !strings.HasPrefix(ph, PlaceholderPrefix) || env["ANTHROPIC_BASE_URL"] != local+"/p/mdp_anthropic" ||
+		env["ANTHROPIC_AUTH_TOKEN"] != ph || env["OPENAI_API_KEY"] != ph || !strings.Contains(env["NO_PROXY"], "127.0.0.1") {
+		t.Fatalf("agent environment: %v", env)
+	}
+	if again, _ := id.Placeholder(); again != ph {
+		t.Fatal("the placeholder must stay the same for the container's lifetime")
+	}
+
+	// 占位值正确：转给代换端点，不带占位凭据，路径不变。
+	req, _ := http.NewRequest(http.MethodPost, local+"/p/mdp_anthropic/v1/messages", strings.NewReader(`{"stream":true}`))
+	req.Header.Set("Authorization", "Bearer "+ph)
+	req.Header.Set("Proxy-Authorization", "x")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(out) != "data: ok\n\n" {
+		t.Fatalf("local endpoint: %d %q", resp.StatusCode, out)
+	}
+	if s := <-got; s.path != "/p/mdp_anthropic/v1/messages" || s.auth != "" || s.apiKey != "" || s.client != instanceID || s.body != `{"stream":true}` {
+		t.Fatalf("credential endpoint saw %+v", s)
+	}
+	// x-api-key 形式的占位值同样接受；错误或缺失的占位值被拒绝。
+	for header, want := range map[string]int{"X-Api-Key " + ph: http.StatusOK, "Authorization Bearer og-ph-wrong": http.StatusUnauthorized, "": http.StatusUnauthorized} {
+		req, _ := http.NewRequest(http.MethodGet, local+"/p/mdp_openai/models", nil)
+		if name, value, ok := strings.Cut(header, " "); ok {
+			req.Header.Set(name, value)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%q: %d, want %d", header, resp.StatusCode, want)
+		}
+		if want == http.StatusOK {
+			<-got
+		}
+	}
+	// 直接注入的供应商不经过本地端点。
+	direct, used, err := a.substituteProviders([]adapter.ModelProvider{{ID: "mdp_x", Type: "openai", APIKey: "sk-direct"}})
+	if err != nil || used || direct[0].APIKey != "sk-direct" || direct[0].BaseURL != "" {
+		t.Fatalf("direct provider changed: %+v %v", direct, err)
+	}
+}

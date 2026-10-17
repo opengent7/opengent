@@ -297,7 +297,7 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 	}
 	svc := service.NewModelProviderService(db, audit.NewRecorder(clock.Real{}), box)
 	// 滚动升级期间旧进程新建的供应商还没有 secret_id，新进程也必须立即可用。
-	cfg, err := svc.InstanceConfig(ctx, sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1})
+	cfg, err := svc.InstanceConfig(ctx, sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1}, false)
 	if err != nil || len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != "sk-legacy-abcd" {
 		t.Fatalf("legacy create compatibility: %+v %v", cfg.ModelProviders, err)
 	}
@@ -358,7 +358,7 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 	if r.str("api_key_last4") != "ijkl" {
 		t.Fatalf("provider view must use the referenced secret: %v", r.body)
 	}
-	cfg, err = svc.InstanceConfig(ctx, sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1})
+	cfg, err = svc.InstanceConfig(ctx, sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1}, false)
 	if err != nil || len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != secretOnly {
 		t.Fatalf("referenced secret authority: %+v %v", cfg.ModelProviders, err)
 	}
@@ -442,7 +442,7 @@ func TestModelProviderReferenceWaitsForSecretRotation(t *testing.T) {
 	svc := service.NewModelProviderService(db, audit.NewRecorder(clock.Real{}), box)
 	cfg, err := svc.InstanceConfig(context.Background(), sqlc.AgentInstance{
 		ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1,
-	})
+	}, false)
 	if err != nil || len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != rotated {
 		t.Fatalf("instance config used stale key: %+v %v", cfg.ModelProviders, err)
 	}

@@ -294,3 +294,47 @@ func TestCredentialSubstitution(t *testing.T) {
 		t.Fatalf("stopped instance: %d", s)
 	}
 }
+
+// TestInstanceConfigSubstitutesModelKeys 覆盖控制面的代换选择（M2 V3，D-057）：Runtime Agent 报告代换就绪时模型供应商
+// 不带 Key 下发（也不记 useModelProviderKeys），尚未就绪时等待；旧版 Runtime（不报告）照常直接注入。
+func TestInstanceConfigSubstitutesModelKeys(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	r := c.do(http.MethodPost, "/model-providers", map[string]any{
+		"type": "anthropic", "name": "a", "api_key": "sk-ant-real-0001", "models": []map[string]any{{"slug": "claude-x"}},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	providerID := r.str("id")
+	f, _, _ := lp.setupFakeNode(t)
+
+	// 代换未就绪：实例停在启动中，不下发配置。
+	f.rt.credentialProxy.Store(runtimeagent.CredentialProxyPending)
+	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "subst", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id := instOf(r)["id"].(string)
+	time.Sleep(3 * time.Second)
+	if f.rt.configs.Load() != 0 || lp.instance(w.adminA, id).str("state") == "running" {
+		t.Fatal("configuration must wait until credential substitution is ready")
+	}
+	f.rt.credentialProxy.Store(runtimeagent.CredentialProxyReady)
+	lp.waitState(t, id, "running")
+	cfg := f.rt.lastConfig()
+	if len(cfg.ModelProviders) != 1 || !cfg.ModelProviders[0].Substitute || cfg.ModelProviders[0].APIKey != "" || cfg.ModelProviders[0].ID != providerID {
+		t.Fatalf("substituted providers: %+v", cfg.ModelProviders)
+	}
+	if auditCount(t, "useModelProviderKeys", id, "success") != 0 {
+		t.Fatal("substituted keys are not delivered and must not be audited as used")
+	}
+
+	// 旧版 Runtime：直接注入。
+	f.rt.credentialProxy.Store("")
+	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "direct", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	id2 := instOf(r)["id"].(string)
+	lp.waitState(t, id2, "running")
+	if cfg := f.rt.lastConfig(); len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != "sk-ant-real-0001" || cfg.ModelProviders[0].Substitute {
+		t.Fatalf("direct providers: %+v", cfg.ModelProviders)
+	}
+}

@@ -79,7 +79,13 @@ type Store interface {
 }
 
 // ConfigSource 返回实例启动时下发给 Runtime Agent 的配置（模型供应商等，任务 B6）。
-type ConfigSource func(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error)
+type ConfigSource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ConfigRequest, error)
+
+// ConfigOptions 是构建实例配置的选项。
+type ConfigOptions struct {
+	// Substitute 表示实例的 Runtime Agent 已能代换模型凭据（D-057）：模型供应商不带 Key 下发，由实例经 Gateway 代换。
+	Substitute bool
+}
 
 // CapabilitySource 返回实例启用的 Skill、MCP 与插件（S2，由 service 层实现）。
 type CapabilitySource func(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error)
@@ -165,6 +171,7 @@ func (c *Controller) SetSnapshotStorage(s SnapshotStorage) { c.o.Snapshots = s }
 func (c *Controller) SetEgressSyncer(s EgressSyncer) { c.egress = s }
 
 type configEntry struct {
+	opts  ConfigOptions
 	ready chan struct{}
 	cfg   runtimeagent.ConfigRequest
 	err   error
@@ -195,7 +202,7 @@ func NewController(o Options) *Controller {
 		o.PollInterval = time.Second
 	}
 	if o.Config == nil {
-		o.Config = func(context.Context, sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+		o.Config = func(context.Context, sqlc.AgentInstance, ConfigOptions) (runtimeagent.ConfigRequest, error) {
 			return runtimeagent.ConfigRequest{Env: map[string]string{}}, nil
 		}
 	}
@@ -205,10 +212,17 @@ func NewController(o Options) *Controller {
 // configFor returns one configuration snapshot for the configure phase. The
 // snapshot stays in memory only so retries do not decrypt keys or repeat the
 // useModelProviderKeys audit entry.
-func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ConfigRequest, error) {
 	c.configMu.Lock()
 	if c.configByOp == nil {
 		c.configByOp = make(map[string]*configEntry)
+	}
+	if entry, ok := c.configByOp[opID]; ok && entry.opts != opts {
+		// 代换状态变了（例如 Runtime Agent 刚拿到实例证书）：按新的选项重新构建。
+		delete(c.configByOp, opID)
+		if entry.timer != nil {
+			entry.timer.Stop()
+		}
 	}
 	if entry, ok := c.configByOp[opID]; ok {
 		c.configMu.Unlock()
@@ -219,11 +233,11 @@ func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.Agent
 			return runtimeagent.ConfigRequest{}, ctx.Err()
 		}
 	}
-	entry := &configEntry{ready: make(chan struct{})}
+	entry := &configEntry{ready: make(chan struct{}), opts: opts}
 	c.configByOp[opID] = entry
 	c.configMu.Unlock()
 
-	cfg, err := c.o.Config(ctx, inst)
+	cfg, err := c.o.Config(ctx, inst, opts)
 	c.configMu.Lock()
 	entry.cfg, entry.err = cfg, err
 	close(entry.ready)
@@ -980,7 +994,19 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	if inst.SessionRevokeVersion > 0 {
 		return c.setPhase(ctx, op, phaseRevokeBeforeConfigure, 0)
 	}
-	cfg, err := c.configFor(ctx, op.ID, inst)
+	opts, ready, err := c.configOptions(ctx, inst)
+	if err != nil || !ready {
+		if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
+			msg := "the runtime agent did not answer in time"
+			if err == nil {
+				msg = "model credential substitution did not become ready in time"
+			}
+			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, msg)
+		}
+		c.o.Logger.DebugContext(ctx, "runtime agent not ready for configuration", "instance_id", inst.ID, "error", err)
+		return waitFor(2 * c.o.PollInterval), nil
+	}
+	cfg, err := c.configFor(ctx, op.ID, inst, opts)
 	if err != nil {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not build the instance configuration")
 	}
@@ -1003,6 +1029,24 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		c.clearConfig(op.ID)
 	}
 	return next, err
+}
+
+// configOptions 询问 Runtime Agent 能否代换模型凭据（D-057）：ready 时不下发 Key；pending（实例证书尚未兑换完成）时稍后
+// 重试；平台未配置代换端点或旧版 Runtime 没有这项能力时直接注入。
+func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance) (ConfigOptions, bool, error) {
+	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	st, err := c.agent(inst).Status(sctx)
+	if err != nil {
+		return ConfigOptions{}, false, err
+	}
+	switch st.CredentialProxy {
+	case runtimeagent.CredentialProxyReady:
+		return ConfigOptions{Substitute: true}, true, nil
+	case runtimeagent.CredentialProxyPending:
+		return ConfigOptions{}, false, nil
+	}
+	return ConfigOptions{}, true, nil
 }
 
 func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
