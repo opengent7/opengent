@@ -1,7 +1,7 @@
 # OpenGent 实施设计：执行层与 Runtime
 
 > 状态：进行中
-> 最后核对：2026-10-17（基线提交 356d02c；第 1 节按 D-046 改为控制面 Provider 接口）
+> 最后核对：2026-10-17（基线提交 b411429；K8s 命名空间改为每租户 + 项目，D-047）
 > 关联代码：server/proto/、server/cmd/、server/internal/tunnel/、server/internal/lifecycle/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
@@ -85,13 +85,13 @@ Operator 管理 CRD `AgentInstance`（`opengent.io/v1alpha1`），每个实例�
 
 | K8s 资源 | 说明 |
 | --- | --- |
-| Namespace | 默认每个租户一个（`og-{tenant}`）；可选每项目一个（隔离更强） |
+| Namespace | 每个租户 + 项目一个：`og-<租户 ULID>-<项目 ULID>`（小写、去掉类型前缀，K8s 名称上限 63），完整的租户 / 项目 ID 写入标签（D-047） |
 | StatefulSet（replicas 0/1） | 休眠 = 0，运行 = 1 |
 | PVC | `home`（含 `/home/agent` 与 `/workspace`），大小来自实例规格，支持扩容（P1） |
 | Service（ClusterIP，Headless） | 暴露 Runtime Agent 的 mTLS 转发端口，供 Operator / 隧道组件访问（不暴露 T3 端口） |
 | Secret | Runtime Agent 引导令牌（不放模型密钥） |
 | NetworkPolicy | 默认禁止实例之间互访；出站只允许访问出站代理与 DNS，其余由出站白名单控制（见 8.6.7） |
-| ResourceQuota / LimitRange | 命名空间级兜底 |
+| ResourceQuota / LimitRange | 每个命名空间一份，由项目配额生成（控制面仍按租户、项目、成员三级校验配额，这里是集群侧兜底） |
 
 Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出站代理（8.6.7）。
 
