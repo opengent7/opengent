@@ -164,6 +164,35 @@ export class RecoveryAPI {
     return response;
   }
 
+  /** POSTs a raw body (for example a Skill zip) as the given role; returns the parsed JSON. */
+  async upload<T>(
+    path: string,
+    contentType: string,
+    body: Uint8Array,
+    role: Role = "admin",
+  ): Promise<T> {
+    const send = async (refresh: boolean) => {
+      try {
+        return await fetch(`${this.origin}/api/v1${path}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": contentType,
+            "X-OpenGent-Tenant": this.state.tenant,
+            Authorization: `Bearer ${await this.token(role, refresh)}`,
+          },
+          body: new Blob([new Uint8Array(body)], { type: contentType }),
+          signal: AbortSignal.timeout(30_000),
+        });
+      } catch {
+        throw new Error("Platform upload failed (request details omitted)");
+      }
+    };
+    let response = await send(false);
+    if (response.status === 401) response = await send(true);
+    if (!response.ok) throw new PlatformError(response.status, "POST", path);
+    return this.json<T>(response);
+  }
+
   async call<T>(path: string, method = "GET", body?: unknown, role: Role = "member"): Promise<T> {
     const response = await this.authorized(path, method, body, role);
     if (response.status === 404)
@@ -456,4 +485,34 @@ export async function waitReply(page: Page, marker: string, timeout = 240_000) {
 export function replyPrompt(marker: string) {
   const half = Math.floor(marker.length / 2);
   return `Reply only with the concatenation of these two strings, with no spaces or punctuation: "${marker.slice(0, half)}" and "${marker.slice(half)}".`;
+}
+
+export const threadURL = /\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/i;
+
+export function marker(prefix: string) {
+  return `${prefix}${randomUUID().replaceAll("-", "")}`;
+}
+
+export async function fullAccess(page: Page) {
+  const supervised = page.getByText("Supervised", { exact: true }).first();
+  if (await supervised.isVisible()) {
+    await supervised.click();
+    await page.getByText("Full access", { exact: true }).first().click();
+  }
+}
+
+export async function beginTurn(
+  page: Page,
+  provider: ModelProvider,
+  command: string,
+  marker: string,
+) {
+  await pickModel(page, provider);
+  await fullAccess(page);
+  await send(
+    page,
+    `Run exactly this shell command and wait for it to finish successfully: ${command}\nThen ${replyPrompt(marker)}`,
+  );
+  await expect(page).toHaveURL(threadURL, { timeout: 60_000 });
+  await expect(busy(page)).toBeVisible({ timeout: 60_000 });
 }

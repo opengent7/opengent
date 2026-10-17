@@ -7,7 +7,8 @@
 //	OPENGENT_TEST_RUNTIME_IMAGE=opengent/runtime:dev go test -tags=integration -run TestRealRuntimeImage ./test/
 //
 // 验证：按生产加固参数（runc）启动，真实 T3 Runtime 就绪且只监听回环；经 Runtime Agent 的 mTLS 转发端口能访问 T3；
-// 经 og-init 签发真实的配对凭据（12 项成员权限）；SIGTERM 后正常退出。gVisor（runsc）下的验证在测试主机上进行。
+// 经 og-init 签发真实的配对凭据（12 项成员权限）；平台模式不注册 MCP 端点（R11）、拒绝 `t3 update`（R7）、
+// 经 Runtime Agent 排空真实 T3（R6）；SIGTERM 后正常退出。gVisor（runsc）下的验证在测试主机上进行。
 package test
 
 import (
@@ -157,6 +158,13 @@ func TestRealRuntimeImage(t *testing.T) {
 		t.Fatal("the pairing credential must not appear in container logs")
 	}
 
+	// R11：平台模式下 T3 不注册 MCP 端点（og-init 固定设置 T3CODE_OPENGENT_PLATFORM=1，未设 T3CODE_MCP_ENDPOINT）。
+	// 端点存在时未带 T3 会话应返回 401；不存在时为 404。
+	if line := forwardRequest(t, dialTLS, "POST /mcp HTTP/1.1\r\nHost: instance\r\nContent-Type: application/json\r\n"+
+		"Content-Length: 2\r\nConnection: close\r\n\r\n{}"); !strings.HasPrefix(line, "HTTP/1.1 404") {
+		t.Fatalf("R11: the MCP endpoint must not be registered in platform mode: %q", line)
+	}
+
 	// R12：平台模式下 T3 启动时不签发、不打印配对凭据。直接读取 T3 自身的输出（不经 og-init 的按行过滤）；
 	// 镜像中的 t3 来自 npm 上游包时（没有执行 make t3-runtime）不包含该改动，跳过。
 	if source, _ := dockerOutput("exec", name, "cat", "/opt/t3/SOURCE"); bytes.HasPrefix(source, []byte("archive")) {
@@ -166,8 +174,26 @@ func TestRealRuntimeImage(t *testing.T) {
 		if !strings.Contains(string(out), "OpenGent platform mode") || strings.Contains(lower, "pairing url") || strings.Contains(lower, "token:") {
 			t.Fatalf("platform mode must not issue or print pairing credentials at startup:\n%s", out)
 		}
+		// R7：平台模式下 `t3 update` 被拒绝，不下载、不切换版本。
+		out, err := dockerOutput("exec", "-u", "10001", name, "sh", "-c",
+			`d=$(mktemp -d); T3CODE_OPENGENT_PLATFORM=1 T3CODE_HOME="$d" timeout 60 t3 update --yes 2>&1`)
+		if err == nil || !strings.Contains(string(out), "managed by the OpenGent platform") {
+			t.Fatalf("R7: t3 update must be refused in platform mode (err=%v):\n%s", err, out)
+		}
 	} else {
-		t.Logf("t3 installed from npm (%s); skipping the platform-mode startup check", bytes.TrimSpace(source))
+		t.Logf("t3 installed from npm (%s); skipping the platform-mode startup and update checks", bytes.TrimSpace(source))
+	}
+
+	// R6：经 Runtime Agent 排空真实 T3（og-init 签发排空会话，T3 的 /api/opengent/drain）。空闲实例应立即完成。
+	resp, err = api.Post("https://instance/v1/drain", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var drained runtimeagent.DrainResult
+	_ = json.NewDecoder(resp.Body).Decode(&drained)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !drained.RuntimeRunning || !drained.Settled {
+		t.Fatalf("R6: drain the real runtime: %d %+v", resp.StatusCode, drained)
 	}
 
 	if err := prov.Stop(ctx, spec.InstanceID, 20*time.Second); err != nil {
@@ -180,6 +206,22 @@ func TestRealRuntimeImage(t *testing.T) {
 	if code := insp.Container.State.ExitCode; code != 0 {
 		t.Fatalf("og-init must exit cleanly on SIGTERM, exit code %d", code)
 	}
+}
+
+// forwardRequest 经 Runtime Agent 的转发端口发送一个原始 HTTP 请求，返回状态行。
+func forwardRequest(t *testing.T, dialTLS func(context.Context, uint32) (*tls.Conn, error), raw string) string {
+	t.Helper()
+	c, err := dialTLS(context.Background(), 7443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := c.Write([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := bufio.NewReader(c).ReadString('\n')
+	return strings.TrimSpace(line)
 }
 
 func dockerLogs(name string) ([]byte, error) {

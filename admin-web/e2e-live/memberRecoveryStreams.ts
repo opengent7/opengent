@@ -150,19 +150,41 @@ async function terminalSurface(
   return undefined;
 }
 
+const terminalFocused = (page: Page) =>
+  page.evaluate(
+    () =>
+      document.activeElement?.closest(
+        "[data-terminal], .xterm, [class*='terminal'], [class*='ghostty']",
+      ) != null,
+  );
+
+async function focusSurface(page: Page, surface: Locator) {
+  await surface.evaluate((element) => element.setAttribute("data-e2e-terminal-surface", ""));
+  // A new thread draft focuses its composer shortly after it renders, which can take the focus
+  // back after the click. Require the terminal to keep focus for a moment, re-clicking if needed.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await surface.click();
+    await page.waitForTimeout(750);
+    if (await terminalFocused(page)) return true;
+  }
+  return false;
+}
+
 async function ensureTerminalOpen(page: Page): Promise<Locator> {
   let surface = await terminalSurface(page, terminalsOpened.has(page));
-  if (!surface) {
-    await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
-    terminalsOpened.add(page);
-    await expect
-      .poll(async () => Boolean(await terminalSurface(page, true)), { timeout: 60_000 })
-      .toBe(true);
-    surface = await terminalSurface(page, true);
-  }
-  expect(surface).toBeTruthy();
-  await surface!.evaluate((element) => element.setAttribute("data-e2e-terminal-surface", ""));
-  await surface!.click();
+  // A matching element can be visible before the drawer is open; only a focused terminal counts.
+  // Otherwise keystrokes fall through to the chat composer and send the command as a message.
+  if (surface && (await focusSurface(page, surface))) return surface;
+  await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
+  terminalsOpened.add(page);
+  // Over a slow link the terminal renders after other canvases: prefer its own surface.
+  await expect
+    .poll(async () => Boolean(await terminalSurface(page)), { timeout: 30_000 })
+    .toBe(true)
+    .catch(() => undefined);
+  surface = (await terminalSurface(page)) ?? (await terminalSurface(page, true));
+  expect(surface, "The terminal drawer must show a terminal").toBeTruthy();
+  expect(await focusSurface(page, surface!), "Keyboard focus must be in the terminal").toBe(true);
   return surface!;
 }
 
@@ -239,6 +261,7 @@ export async function runTerminalCommand(
   const [first, second] = splitMarker(marker);
   const line = `{ ${command}; } && printf '%s%s\\n' ${shellQuote(first)} ${shellQuote(second)}`;
   const startIndex = recorder.events.length;
+  expect(await terminalFocused(page), "Keyboard focus must be in the terminal").toBe(true);
   await page.keyboard.insertText(line);
   await page.keyboard.press("Enter");
   await waitForMarker(recorder, marker, "in", startIndex, undefined, 60_000);

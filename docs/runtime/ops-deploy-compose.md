@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-16（基线提交 719bbed；M3 E1）
+> 最后核对：2026-10-17（基线提交 7b1cdf3；M3 E1、R6、R13、C12）
 > 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -91,7 +91,7 @@ make e2e-m1b      # 在 e2e-m1a 之上增加 M1b 检查（CI 运行这一项）
 
 `e2e-m1b`（`E2E_M1B=1`）再检查：Gateway 提供的 Admin Web 与 CSP；项目管理员不能管理其他项目；其他项目的密钥不可见、不可绑定，成员密钥对管理员不可见；进入租户视图写审计；租户规则 60 秒内生效、删除后撤回，元数据地址的规则被拒绝；项目管理员的放行申请审批前不生效、批准后生效；伪造 SNI 与 Host 被拦截并记录；休眠、匿名访问不唤醒、并发访问只唤醒一次、`:wake`。最后用 Playwright 在同一环境中以租户管理员与超级管理员走查 Admin Web 的全部页面（`admin-web/e2e-live`，需要 Node.js 24、pnpm 与 `pnpm -C admin-web exec playwright install chromium`）。进行中的回合不被空闲休眠打断由集成测试覆盖（存活时间最短 10 分钟，端到端不等待）；Agent 插件安装由适配器的命令行测试覆盖（e2e 镜像没有 Agent 命令行）。
 
-`e2e-m3`（`E2E_M3=1`）复用平台准备与 Docker 机器注册，运行两个成员 Web 用例：`member-web.spec.ts` 覆盖登录、创建与进入实例、平台请求头与 WebSocket 票据、只读智能体设置、上传与工作区、个人密钥、实例能力、Cookie-only 写请求拒绝、登出和 CSP；`member-recovery.spec.ts` 覆盖运行中回合的短时断网恢复与双客户端同步、关闭后重开、休眠后唤醒并返回最后线程、打开期间重启、审批保留、会话撤销后保留未发送草稿，以及终端回显和浏览器预览首帧，并把终端回显与浏览器按键到帧的 P50 / P95 记为 Playwright annotation（不设硬阈值）。没有真实模型供应商时，休眠和会话撤销场景验证最后草稿的路由与输入框内容；配置真实供应商后，先创建持久化线程，再严格验证恢复到同一线程。基础和恢复用例均记录本次创建的实例 ID，并在结束或失败时强制删除这些实例。配额检查只读，不按名称回收已有实例；成员默认的 2 个运行中 / 3 个总实例配额不足时明确报错。
+`e2e-m3`（`E2E_M3=1`）复用平台准备与 Docker 机器注册，运行三个成员 Web 用例：`member-web.spec.ts` 覆盖登录、创建与进入实例、平台请求头与 WebSocket 票据、只读智能体设置、上传与工作区、个人密钥、实例能力、Cookie-only 写请求拒绝、登出、CSP，以及不请求 T3 自己的服务（PostHog、Clerk、T3 Connect / relay，访问过的外部域名记为 annotation，C12）；`member-runtime-sync.spec.ts`（需要真实模型）覆盖回合进行中休眠：唤醒后回到同一线程、休眠前已显示的内容不丢失、同一线程可继续新回合（R6），以及线程打开期间租户管理员推送新 Skill：不重启实例，og-init 写入重载信号，同一线程的下一回合使用该 Skill（R13，Provider 进程是否被替换记为 annotation）；`member-recovery.spec.ts` 覆盖运行中回合的短时断网恢复与双客户端同步、关闭后重开、休眠后唤醒并返回最后线程、打开期间重启、审批保留、会话撤销后保留未发送草稿，以及终端回显和浏览器预览首帧，并把终端回显与浏览器按键到帧的 P50 / P95 记为 Playwright annotation（不设硬阈值）。没有真实模型供应商时，休眠和会话撤销场景验证最后草稿的路由与输入框内容；配置真实供应商后，先创建持久化线程，再严格验证恢复到同一线程。基础和恢复用例均记录本次创建的实例 ID，并在结束或失败时强制删除这些实例。配额检查只读，不按名称回收已有实例；成员默认的 2 个运行中 / 3 个总实例配额不足时明确报错。
 
 必须先用 `make runtime-image` 从 t3code 制品构建真实 Runtime，并设置 `E2E_RUNTIME_IMAGE`；Gateway 的 `T3_ARTIFACT` 默认与 `make dev` 相同，必须包含改造版用户 Web，不能设置为 `no-t3-artifact`。需要 Node.js 24、pnpm 和 `pnpm -C admin-web exec playwright install chromium`。准备脚本默认只有假模型供应商；需要智能体回合的恢复场景必须用 `E2E_MODEL_PROVIDERS` 指向一个未提交的 JSON 文件。文件是供应商数组，例如：
 
