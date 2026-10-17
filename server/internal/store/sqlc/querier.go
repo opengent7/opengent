@@ -145,6 +145,8 @@ type Querier interface {
 	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
 	GetInstanceClass(ctx context.Context, arg GetInstanceClassParams) (InstanceClass, error)
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
+	// 凭据代换端点（D-057）：实例所在租户与项目、状态与当前证书序列号。
+	GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error)
 	// Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
 	// 是否仍是项目成员、租户与项目状态。
 	GetInstanceRoute(ctx context.Context, id string) (GetInstanceRouteRow, error)
@@ -161,6 +163,8 @@ type Querier interface {
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
 	GetMembershipQuota(ctx context.Context, arg GetMembershipQuotaParams) ([]byte, error)
 	GetModelProvider(ctx context.Context, arg GetModelProviderParams) (ModelProvider, error)
+	// 凭据代换端点（D-057）：按 ID 读取供应商与其引用的密钥。
+	GetModelProviderWithKey(ctx context.Context, arg GetModelProviderWithKeyParams) (GetModelProviderWithKeyRow, error)
 	GetNativeAuthCodeForUpdate(ctx context.Context, codeHash string) (NativeAuthCode, error)
 	// 平台作用域内调用（隧道连接只知道节点 ID）。
 	GetNodeByID(ctx context.Context, id string) (TargetNode, error)

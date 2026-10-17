@@ -1,8 +1,8 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-16（M2 加固并入 main）
-> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql
+> 最后核对：2026-10-18（M2 V2：模型凭据代换端点）
+> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
 
@@ -68,3 +68,13 @@ Gateway 按 `Host` 分流：
 - WebSocket 原样透传，每个实例最多 20 条并发连接（超出 `RATE_LIMITED`）；HTTP 响应头超时 300 秒。连接建立后，Gateway 每 30 秒以原用户、平台登录会话和实例重新执行完整平台层鉴权，重验本身不唤醒实例。会话吊销、账号停用、成员移除、租户停用、实例删除或所有权转移时，Gateway 取消代理上下文并关闭连接，同时经 Runtime Agent 吊销该实例内的全部 T3 会话；吊销调用幂等，失败时最多重试 3 次并记录错误。临时数据库或网络错误以及实例停止、休眠、不可用等状态变化同样按失效关闭 WebSocket，但不会据此吊销 Runtime 会话。
 - 会触发策略停止的授权变化（停用租户或成员、归档项目、移出项目成员）在同一数据库事务中递增实例的待撤销版本，包含已经停止或休眠但仍保留工作卷的实例；实例删除也会递增该版本。生命周期控制器先向 Runtime Agent 撤销会话，再向 Node 下发 Stop；Runtime 暂不可达时最多尝试 3 次，之后保留版本并继续停止。下次启动时必须在下发 T3 配置前成功消费该版本，否则实例不能进入就绪状态。消费使用版本比较更新，撤销调用期间发生的更新不会被旧调用结果清除。
 - 客户端取消的请求（例如页面跳转）不记录为错误。
+
+## 模型凭据代换端点（D-057）
+
+Gateway 在独立的端口（`tunnel.credential_listen_addr`，Helm / Compose 为 8446）提供 HTTPS 端点，mTLS 只接受平台 CA 签发的客户端证书，处理方再要求是实例证书（URI SAN `opengent://instance/<实例 ID>`）。实例经 `tunnel.credential_public_addr` 访问（控制面注入 `OPENGENT_CREDENTIAL_ENDPOINT`，并为所有实例隐式放行该地址）。
+
+- `/p/{供应商 ID}/{路径}`：每次请求都查库校验：证书序列号必须是实例当前登记的序列号（`agent_instances.tunnel_cert_serial`，证书被取代后旧证书立即失效）、实例处于占用计算资源的状态、供应商属于实例所在租户且供应商与其密钥都允许实例所在项目使用；任何一项不满足返回 `403`（不区分原因）。通过后在本次请求中解密 Key（不缓存），剥离实例发来的 `Authorization`、`X-Api-Key`、`Api-Key` 与 `X-Forwarded-*`，写入真实认证头，转发到供应商地址（未填写时为官方地址）+ 路径，保留查询参数，路径中的 `.` / `..` 被拒绝。认证头按供应商决定，与直接注入时 Agent 的行为一致：Anthropic 官方地址用 `x-api-key`，Anthropic 兼容地址与 OpenAI 兼容接口用 `Authorization: Bearer`。
+- 转发：`httputil.ReverseProxy`，响应立即刷新（SSE 逐块到达），WebSocket 升级直通；按实例限流（每分钟 600 次，超出 `429`）。请求与响应正文不记录、不保存、不解析；日志只有实例、租户、供应商、方法、状态码、耗时与字节数。各副本无状态，独立工作。
+- `POST /v1/certificate`：节点型与 K8s 实例没有隧道，Runtime Agent 在证书剩余有效期不足三分之一时以当前证书提交 CSR 续期；先登记新序列号（只有当前证书可以换新、实例不在删除流程），成功后才返回新证书。Runtime Agent 访问端点的客户端在证书变化后改用新的连接池（旧连接上的旧证书会被拒绝）。
+- Gateway 需要 `secrets.master_key`（与控制面相同）才能启用端点（D-059）。
+

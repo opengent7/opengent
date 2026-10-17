@@ -50,6 +50,32 @@ func (q *Queries) CreateInstanceTunnelToken(ctx context.Context, arg CreateInsta
 	return i, err
 }
 
+const getInstanceCredentialIdentity = `-- name: GetInstanceCredentialIdentity :one
+SELECT id, tenant_id, project_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1
+`
+
+type GetInstanceCredentialIdentityRow struct {
+	ID               string
+	TenantID         string
+	ProjectID        string
+	State            string
+	TunnelCertSerial string
+}
+
+// 凭据代换端点（D-057）：实例所在租户与项目、状态与当前证书序列号。
+func (q *Queries) GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error) {
+	row := q.db.QueryRow(ctx, getInstanceCredentialIdentity, id)
+	var i GetInstanceCredentialIdentityRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.State,
+		&i.TunnelCertSerial,
+	)
+	return i, err
+}
+
 const getInstanceTunnelIdentity = `-- name: GetInstanceTunnelIdentity :one
 SELECT id, tenant_id, target_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1
 `

@@ -129,6 +129,59 @@ func (q *Queries) GetModelProvider(ctx context.Context, arg GetModelProviderPara
 	return i, err
 }
 
+const getModelProviderWithKey = `-- name: GetModelProviderWithKey :one
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
+FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+WHERE p.tenant_id = $1 AND p.id = $2
+`
+
+type GetModelProviderWithKeyParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetModelProviderWithKeyRow struct {
+	ID                   string
+	TenantID             string
+	Type                 string
+	Name                 string
+	BaseUrl              string
+	ApiKeyEnc            []byte
+	ApiKeyLast4          string
+	Models               []byte
+	CreatedBy            pgtype.Text
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	SecretID             pgtype.Text
+	AllowedProjectIds    []string
+	KeyEnc               []byte
+	KeyAllowedProjectIds []string
+}
+
+// 凭据代换端点（D-057）：按 ID 读取供应商与其引用的密钥。
+func (q *Queries) GetModelProviderWithKey(ctx context.Context, arg GetModelProviderWithKeyParams) (GetModelProviderWithKeyRow, error) {
+	row := q.db.QueryRow(ctx, getModelProviderWithKey, arg.TenantID, arg.ID)
+	var i GetModelProviderWithKeyRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Type,
+		&i.Name,
+		&i.BaseUrl,
+		&i.ApiKeyEnc,
+		&i.ApiKeyLast4,
+		&i.Models,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SecretID,
+		&i.AllowedProjectIds,
+		&i.KeyEnc,
+		&i.KeyAllowedProjectIds,
+	)
+	return i, err
+}
+
 const listLegacyModelProviderKeys = `-- name: ListLegacyModelProviderKeys :many
 SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids FROM model_providers WHERE secret_id IS NULL AND api_key_enc IS NOT NULL
 `

@@ -250,6 +250,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		PublicURL:   cfg.HTTP.PublicURL, EnrollAddr: cfg.Tunnel.EnrollPublicAddr, HubAddr: cfg.Tunnel.HubPublicAddr,
 		ServerName: cfg.Tunnel.ServerName, RegistrationTTL: cfg.Tunnel.RegistrationTokenTTL,
 		OperatorChart: cfg.Tunnel.OperatorChart, OperatorChartVersion: version.ChartVersion(version.Version),
+		CredentialAddr: cfg.Tunnel.CredentialPublicAddr,
 	}
 	if ca != nil {
 		install.CAFingerprint = tunnel.CertificateFingerprint(ca.Certificate())
@@ -346,8 +347,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	egressSvc := service.NewEgressService(db, rec, clk, lc.Queue, lc.Controller, notifier, logger.With("component", "egress"))
 	api.Egress, api.EgressRequests, api.EgressBlocks = egressSvc, egressSvc, egressSvc
-	// 平台为所有实例隐式放行的地址：实例注册服务（兑换实例证书，M2 V1）与对象存储（快照直传，S4）。
-	platformRules := domain.PlatformEndpointEgressRules(cfg.Tunnel.EnrollPublicAddr)
+	// 平台为所有实例隐式放行的地址：实例注册服务（兑换实例证书，M2 V1）、模型凭据代换端点（V2）与对象存储（快照直传，S4）。
+	platformRules := append(domain.PlatformEndpointEgressRules(cfg.Tunnel.EnrollPublicAddr),
+		domain.PlatformEndpointEgressRules(cfg.Tunnel.CredentialPublicAddr)...)
 	if snapshotStorage != nil {
 		platformRules = append(platformRules, domain.ObjectStoreEgressRules(cfg.ObjectStore.Endpoint, cfg.ObjectStore.Secure, cfg.ObjectStore.Bucket)...)
 	}

@@ -36,6 +36,8 @@ const (
 	EnvTunnelServerName    = "OPENGENT_TUNNEL_SERVER_NAME"
 	EnvTunnelCAFingerprint = "OPENGENT_TUNNEL_CA_FINGERPRINT"
 	EnvTunnelToken         = "OPENGENT_TUNNEL_TOKEN" //nolint:gosec // 环境变量名，不是凭据
+	// EnvCredentialEndpoint 是模型凭据代换端点的 host:port（D-057，M2 V2）。
+	EnvCredentialEndpoint = "OPENGENT_CREDENTIAL_ENDPOINT" //nolint:gosec // 环境变量名，不是凭据
 	// EnvInstanceTunnel 为 "1" 时 Runtime Agent 以实例证书建立实例主动隧道（没有节点的目标）。
 	EnvInstanceTunnel = "OPENGENT_INSTANCE_TUNNEL"
 )
@@ -94,6 +96,9 @@ func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.Agen
 	}
 	if tunneled {
 		env[EnvTunnelHub], env[EnvInstanceTunnel] = i.HubAddr, "1"
+	}
+	if i.CredentialAddr != "" {
+		env[EnvCredentialEndpoint] = i.CredentialAddr
 	}
 	return env, nil
 }
