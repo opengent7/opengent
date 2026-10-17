@@ -26,8 +26,13 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
+	allowDirect := true // 省略时为 true（旧客户端不知道这一项，不能因此关闭直接注入）
+	if req.Body.AllowDirectModelKeys != nil {
+		allowDirect = *req.Body.AllowDirectModelKeys
+	}
 	v, err := a.Tenants.SetSecurityPolicy(ctx, domain.SecurityPolicy{
 		MinSandboxLevel: string(req.Body.MinSandboxLevel), AllowMemberCapabilities: req.Body.AllowMemberCapabilities,
+		AllowDirectModelKeys: allowDirect,
 	})
 	if err != nil {
 		return nil, err

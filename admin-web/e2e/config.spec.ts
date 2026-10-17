@@ -73,9 +73,25 @@ test.describe("configuration", () => {
     await dialog.getByLabel("名称").fill("Anthropic");
     await dialog.getByLabel("API Key").fill("sk-ant-secret-9876");
     await dialog.getByLabel("模型 1 的标识").fill("claude-sonnet-5-5");
+    // 凭据使用方式默认代换（D-057），可以改为直接注入。
+    await expect(dialog.getByRole("button", { name: "代换（推荐）" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await dialog.getByRole("button", { name: "直接注入" }).click();
+    await expect(dialog.getByText(/实例内的进程能读到它/)).toBeVisible();
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("••••9876")).toBeVisible();
+    await expect(page.getByRole("row", { name: /Anthropic/ }).getByText("直接注入")).toBeVisible();
     expect(JSON.stringify(state.providers)).not.toContain("sk-ant-secret");
+    expect(state.providers[0]?.credential_mode).toBe("direct");
+
+    // 安全策略：有直接注入的供应商时不能关闭"允许直接注入"。
+    await page.goto("./t/acme/settings?tab=security");
+    await page.getByRole("switch", { name: "允许直接注入模型 Key" }).click();
+    await page.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByText("有供应商仍在直接注入 Key")).toBeVisible();
+    await page.goto("./t/acme/config/model-providers");
 
     await page.getByRole("tab", { name: "租户级密钥" }).click();
     await expect(page).toHaveURL(/tab=secrets/);

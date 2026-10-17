@@ -9,8 +9,9 @@ SELECT * FROM model_providers WHERE tenant_id = $1 AND id = $2;
 -- name: CreateModelProvider :one
 -- 兼容期同时写 api_key_enc；上一版本仍从该列读取，后续版本再删除（G4）。
 INSERT INTO model_providers (id, tenant_id, type, name, base_url, secret_id, allowed_project_ids, models,
-                             api_key_enc, api_key_last4, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, sqlc.arg('api_key_enc'), sqlc.arg('api_key_last4'), sqlc.arg('created_by'))
+                             api_key_enc, api_key_last4, created_by, credential_mode)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, sqlc.arg('api_key_enc'), sqlc.arg('api_key_last4'), sqlc.arg('created_by'),
+        sqlc.arg('credential_mode'))
 RETURNING *;
 
 -- name: UpdateModelProvider :one
@@ -22,6 +23,7 @@ SET name = coalesce(sqlc.narg('name'), name),
     models = coalesce(sqlc.narg('models'), models),
     api_key_enc = coalesce(sqlc.narg('api_key_enc'), api_key_enc),
     api_key_last4 = coalesce(sqlc.narg('api_key_last4'), api_key_last4),
+    credential_mode = coalesce(sqlc.narg('credential_mode'), credential_mode),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
@@ -66,3 +68,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 SELECT p.*, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
 FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.tenant_id = $1 AND p.id = $2;
+
+-- name: ListDirectModelProviderIDs :many
+-- 直接注入方式的供应商（租户关闭"允许直接注入"前检查）。
+SELECT id FROM model_providers WHERE tenant_id = $1 AND credential_mode = 'direct' ORDER BY id;

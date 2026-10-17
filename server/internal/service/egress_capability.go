@@ -23,7 +23,7 @@ type CapabilityEgress struct {
 }
 
 // effectiveRules 返回 projectID 适用的规则：租户级与该项目的项目级规则，加上启用的预设（projectID 为空时只有租户级）。
-func effectiveRules(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) ([]domain.EgressRule, error) {
+func (s *EgressService) effectiveRules(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) ([]domain.EgressRule, error) {
 	rows, err := q.ListEgressRules(ctx, sqlc.ListEgressRulesParams{TenantID: tenantID, ProjectID: pgText(projectID)})
 	if err != nil {
 		return nil, err
@@ -32,7 +32,7 @@ func effectiveRules(ctx context.Context, q *sqlc.Queries, tenantID, projectID st
 	for _, r := range rows {
 		out = append(out, ruleFromRow(r))
 	}
-	presets, err := presetDomains(ctx, q, tenantID)
+	presets, err := s.presetDomains(ctx, q, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,7 @@ func pgText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""
 
 // targetStatuses 计算目标的状态；项目的待审批申请覆盖 missing。
 func (s *EgressService) targetStatuses(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, targets []domain.EgressTarget) ([]CapabilityEgress, error) {
-	rules, err := effectiveRules(ctx, q, tenantID, projectID)
+	rules, err := s.effectiveRules(ctx, q, tenantID, projectID)
 	if err != nil {
 		return nil, err
 	}

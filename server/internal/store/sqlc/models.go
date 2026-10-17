@@ -449,6 +449,7 @@ type ModelProvider struct {
 	UpdatedAt         pgtype.Timestamptz
 	SecretID          pgtype.Text
 	AllowedProjectIds []string
+	CredentialMode    string
 }
 
 type NativeAuthCode struct {

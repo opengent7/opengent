@@ -4250,7 +4250,9 @@ paths:
         租户管理员。`anthropic` 类型供 Claude Code 使用，`openai` 类型（Responses API）供 Codex 使用；每种类型最多一个。
         `allowed_project_ids` 为空表示对全部项目可用。API Key 保存为租户级 `api_key` 密钥（信封加密，只写不读），供应商引用它；
         也可以用 `secret_id` 引用已有的密钥。实例在启动时获得本项目可用的供应商配置，修改后需重启实例生效。
-        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
+        `credential_mode` 默认 `substitute`：实例内只有占位凭据，真实 Key 只在 Gateway 的凭据代换端点中使用（D-057）；
+        `direct` 要求租户安全策略允许直接注入。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`（策略不允许直接注入）、`CONFLICT`（该类型已存在）、`UNAVAILABLE`（未配置密钥主密钥）。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -4338,7 +4340,7 @@ paths:
       operationId: updateModelProvider
       tags: [model-providers]
       summary: 修改模型供应商
-      description: 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`UNAVAILABLE`。
+      description: 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`UNAVAILABLE`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -8514,6 +8516,11 @@ components:
         allow_member_capabilities:
           type: boolean
           description: 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
+        allow_direct_model_keys:
+          type: boolean
+          description: |
+            是否允许模型供应商以"直接注入"方式使用 Key（需求文档 §6.5，D-057）；省略时为 true。关闭时本租户不能存在直接注入的
+            供应商（否则 `INVALID_STATE`，`details.model_provider_ids` 列出它们），实例只经凭据代换使用模型。
     BrandAssetUpload:
       type: object
       required: [content_type, data]
@@ -10030,7 +10037,7 @@ components:
           description: 显示名
     ModelProvider:
       type: object
-      required: [id, type, name, base_url, models, secret_id, api_key_last4, allowed_project_ids, created_at, updated_at]
+      required: [id, type, name, base_url, models, secret_id, api_key_last4, allowed_project_ids, credential_mode, created_at, updated_at]
       properties:
         id:
           type: string
@@ -10056,6 +10063,12 @@ components:
           description: 可用的项目；空表示全部项目
           items:
             type: string
+        credential_mode:
+          type: string
+          enum: [substitute, direct]
+          description: |
+            凭据使用方式（需求文档 §6.5，D-057）：`substitute`（默认）实例内只有占位凭据，模型请求经 Gateway 的凭据代换端点写入
+            真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
         created_at:
           type: string
           format: date-time
@@ -10101,6 +10114,12 @@ components:
           maxItems: 50
           items:
             $ref: "#/components/schemas/ProviderModel"
+        credential_mode:
+          type: string
+          enum: [substitute, direct]
+          description: |
+            凭据使用方式（需求文档 §6.5，D-057）：`substitute`（默认）实例内只有占位凭据，模型请求经 Gateway 的凭据代换端点写入
+            真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
     UpdateModelProviderRequest:
       type: object
       description: "`api_key` 轮换当前引用的密钥；`secret_id` 改为引用另一个租户级 `api_key` 密钥"
@@ -10127,6 +10146,12 @@ components:
           maxItems: 50
           items:
             $ref: "#/components/schemas/ProviderModel"
+        credential_mode:
+          type: string
+          enum: [substitute, direct]
+          description: |
+            凭据使用方式（需求文档 §6.5，D-057）：`substitute`（默认）实例内只有占位凭据，模型请求经 Gateway 的凭据代换端点写入
+            真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
     Secret:
       type: object
       required: [id, scope, name, type, env_name, file_name, description, allowed_project_ids, last4, created_by, created_at, updated_at]

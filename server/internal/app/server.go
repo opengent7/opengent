@@ -285,7 +285,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	caps := service.NewCapabilityService(db, rec, box, &capability.Fetcher{}, logger.With("component", "capabilities"))
 	// 实例启动时下发的配置：模型供应商与绑定的密钥，加上启用的 Skill、MCP 与插件（S2）。
 	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
-		cfg, err := providers.InstanceConfig(ctx, inst, opts.Substitute)
+		cfg, err := providers.InstanceConfig(ctx, inst, opts)
 		if err != nil {
 			return cfg, err
 		}
@@ -354,6 +354,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		platformRules = append(platformRules, domain.ObjectStoreEgressRules(cfg.ObjectStore.Endpoint, cfg.ObjectStore.Secure, cfg.ObjectStore.Bucket)...)
 	}
 	egressSvc.SetPlatformRules(platformRules)
+	egressSvc.SetCredentialSubstitution(cfg.Tunnel.CredentialPublicAddr != "")
 	lc.Controller.SetEgressSyncer(egressSvc)
 	lc.Controller.SetCapabilitySource(caps.InstancePayload)
 	caps.SetSyncer(lc.Queue)

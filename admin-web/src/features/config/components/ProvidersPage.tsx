@@ -118,6 +118,16 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
         ),
     },
     {
+      id: "credentialMode",
+      header: t("config:providers.fields.credentialMode"),
+      meta: { label: t("config:providers.fields.credentialMode") },
+      cell: ({ row }) => (
+        <Badge variant={row.original.credential_mode === "direct" ? "outline" : "secondary"}>
+          {t(`config:providers.credentialModes.${row.original.credential_mode}`)}
+        </Badge>
+      ),
+    },
+    {
       id: "key",
       header: t("config:providers.fields.apiKey"),
       cell: ({ row }) => (

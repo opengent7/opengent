@@ -29,9 +29,10 @@ func (q *Queries) CountProvidersUsingSecret(ctx context.Context, arg CountProvid
 
 const createModelProvider = `-- name: CreateModelProvider :one
 INSERT INTO model_providers (id, tenant_id, type, name, base_url, secret_id, allowed_project_ids, models,
-                             api_key_enc, api_key_last4, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids
+                             api_key_enc, api_key_last4, created_by, credential_mode)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+        $12)
+RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids, credential_mode
 `
 
 type CreateModelProviderParams struct {
@@ -46,6 +47,7 @@ type CreateModelProviderParams struct {
 	ApiKeyEnc         []byte
 	ApiKeyLast4       string
 	CreatedBy         pgtype.Text
+	CredentialMode    string
 }
 
 // 兼容期同时写 api_key_enc；上一版本仍从该列读取，后续版本再删除（G4）。
@@ -62,6 +64,7 @@ func (q *Queries) CreateModelProvider(ctx context.Context, arg CreateModelProvid
 		arg.ApiKeyEnc,
 		arg.ApiKeyLast4,
 		arg.CreatedBy,
+		arg.CredentialMode,
 	)
 	var i ModelProvider
 	err := row.Scan(
@@ -78,6 +81,7 @@ func (q *Queries) CreateModelProvider(ctx context.Context, arg CreateModelProvid
 		&i.UpdatedAt,
 		&i.SecretID,
 		&i.AllowedProjectIds,
+		&i.CredentialMode,
 	)
 	return i, err
 }
@@ -100,7 +104,7 @@ func (q *Queries) DeleteModelProvider(ctx context.Context, arg DeleteModelProvid
 }
 
 const getModelProvider = `-- name: GetModelProvider :one
-SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids FROM model_providers WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids, credential_mode FROM model_providers WHERE tenant_id = $1 AND id = $2
 `
 
 type GetModelProviderParams struct {
@@ -125,12 +129,13 @@ func (q *Queries) GetModelProvider(ctx context.Context, arg GetModelProviderPara
 		&i.UpdatedAt,
 		&i.SecretID,
 		&i.AllowedProjectIds,
+		&i.CredentialMode,
 	)
 	return i, err
 }
 
 const getModelProviderWithKey = `-- name: GetModelProviderWithKey :one
-SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, p.credential_mode, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
 FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.tenant_id = $1 AND p.id = $2
 `
@@ -154,6 +159,7 @@ type GetModelProviderWithKeyRow struct {
 	UpdatedAt            pgtype.Timestamptz
 	SecretID             pgtype.Text
 	AllowedProjectIds    []string
+	CredentialMode       string
 	KeyEnc               []byte
 	KeyAllowedProjectIds []string
 }
@@ -176,14 +182,40 @@ func (q *Queries) GetModelProviderWithKey(ctx context.Context, arg GetModelProvi
 		&i.UpdatedAt,
 		&i.SecretID,
 		&i.AllowedProjectIds,
+		&i.CredentialMode,
 		&i.KeyEnc,
 		&i.KeyAllowedProjectIds,
 	)
 	return i, err
 }
 
+const listDirectModelProviderIDs = `-- name: ListDirectModelProviderIDs :many
+SELECT id FROM model_providers WHERE tenant_id = $1 AND credential_mode = 'direct' ORDER BY id
+`
+
+// 直接注入方式的供应商（租户关闭"允许直接注入"前检查）。
+func (q *Queries) ListDirectModelProviderIDs(ctx context.Context, tenantID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDirectModelProviderIDs, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLegacyModelProviderKeys = `-- name: ListLegacyModelProviderKeys :many
-SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids FROM model_providers WHERE secret_id IS NULL AND api_key_enc IS NOT NULL
+SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids, credential_mode FROM model_providers WHERE secret_id IS NULL AND api_key_enc IS NOT NULL
 `
 
 // 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
@@ -210,6 +242,7 @@ func (q *Queries) ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvi
 			&i.UpdatedAt,
 			&i.SecretID,
 			&i.AllowedProjectIds,
+			&i.CredentialMode,
 		); err != nil {
 			return nil, err
 		}
@@ -223,7 +256,7 @@ func (q *Queries) ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvi
 
 const listModelProviders = `-- name: ListModelProviders :many
 
-SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids FROM model_providers WHERE tenant_id = $1 ORDER BY type
+SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids, credential_mode FROM model_providers WHERE tenant_id = $1 ORDER BY type
 `
 
 // 模型供应商（M1a 任务 B6）。
@@ -250,6 +283,7 @@ func (q *Queries) ListModelProviders(ctx context.Context, tenantID string) ([]Mo
 			&i.UpdatedAt,
 			&i.SecretID,
 			&i.AllowedProjectIds,
+			&i.CredentialMode,
 		); err != nil {
 			return nil, err
 		}
@@ -262,7 +296,7 @@ func (q *Queries) ListModelProviders(ctx context.Context, tenantID string) ([]Mo
 }
 
 const listModelProvidersMissingLegacyKeys = `-- name: ListModelProvidersMissingLegacyKeys :many
-SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, s.value_enc AS key_enc
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, p.credential_mode, s.value_enc AS key_enc
 FROM model_providers p JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.api_key_enc IS NULL
 `
@@ -281,6 +315,7 @@ type ListModelProvidersMissingLegacyKeysRow struct {
 	UpdatedAt         pgtype.Timestamptz
 	SecretID          pgtype.Text
 	AllowedProjectIds []string
+	CredentialMode    string
 	KeyEnc            []byte
 }
 
@@ -308,6 +343,7 @@ func (q *Queries) ListModelProvidersMissingLegacyKeys(ctx context.Context) ([]Li
 			&i.UpdatedAt,
 			&i.SecretID,
 			&i.AllowedProjectIds,
+			&i.CredentialMode,
 			&i.KeyEnc,
 		); err != nil {
 			return nil, err
@@ -321,7 +357,7 @@ func (q *Queries) ListModelProvidersMissingLegacyKeys(ctx context.Context) ([]Li
 }
 
 const listModelProvidersUsingSecret = `-- name: ListModelProvidersUsingSecret :many
-SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids FROM model_providers WHERE tenant_id = $1 AND secret_id = $2 ORDER BY id
+SELECT id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids, credential_mode FROM model_providers WHERE tenant_id = $1 AND secret_id = $2 ORDER BY id
 `
 
 type ListModelProvidersUsingSecretParams struct {
@@ -352,6 +388,7 @@ func (q *Queries) ListModelProvidersUsingSecret(ctx context.Context, arg ListMod
 			&i.UpdatedAt,
 			&i.SecretID,
 			&i.AllowedProjectIds,
+			&i.CredentialMode,
 		); err != nil {
 			return nil, err
 		}
@@ -364,7 +401,7 @@ func (q *Queries) ListModelProvidersUsingSecret(ctx context.Context, arg ListMod
 }
 
 const listModelProvidersWithKeys = `-- name: ListModelProvidersWithKeys :many
-SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, p.credential_mode, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
 FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.tenant_id = $1
 ORDER BY p.type
@@ -384,6 +421,7 @@ type ListModelProvidersWithKeysRow struct {
 	UpdatedAt            pgtype.Timestamptz
 	SecretID             pgtype.Text
 	AllowedProjectIds    []string
+	CredentialMode       string
 	KeyEnc               []byte
 	KeyAllowedProjectIds []string
 }
@@ -412,6 +450,7 @@ func (q *Queries) ListModelProvidersWithKeys(ctx context.Context, tenantID strin
 			&i.UpdatedAt,
 			&i.SecretID,
 			&i.AllowedProjectIds,
+			&i.CredentialMode,
 			&i.KeyEnc,
 			&i.KeyAllowedProjectIds,
 		); err != nil {
@@ -472,9 +511,10 @@ SET name = coalesce($1, name),
     models = coalesce($5, models),
     api_key_enc = coalesce($6, api_key_enc),
     api_key_last4 = coalesce($7, api_key_last4),
+    credential_mode = coalesce($8, credential_mode),
     updated_at = now()
-WHERE tenant_id = $8 AND id = $9
-RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids
+WHERE tenant_id = $9 AND id = $10
+RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids, credential_mode
 `
 
 type UpdateModelProviderParams struct {
@@ -485,6 +525,7 @@ type UpdateModelProviderParams struct {
 	Models            []byte
 	ApiKeyEnc         []byte
 	ApiKeyLast4       pgtype.Text
+	CredentialMode    pgtype.Text
 	TenantID          string
 	ID                string
 }
@@ -498,6 +539,7 @@ func (q *Queries) UpdateModelProvider(ctx context.Context, arg UpdateModelProvid
 		arg.Models,
 		arg.ApiKeyEnc,
 		arg.ApiKeyLast4,
+		arg.CredentialMode,
 		arg.TenantID,
 		arg.ID,
 	)
@@ -516,6 +558,7 @@ func (q *Queries) UpdateModelProvider(ctx context.Context, arg UpdateModelProvid
 		&i.UpdatedAt,
 		&i.SecretID,
 		&i.AllowedProjectIds,
+		&i.CredentialMode,
 	)
 	return i, err
 }

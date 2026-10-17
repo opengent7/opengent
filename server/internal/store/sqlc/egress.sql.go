@@ -639,12 +639,13 @@ func (q *Queries) ListEgressRulesForProjects(ctx context.Context, arg ListEgress
 }
 
 const listModelProviderEndpoints = `-- name: ListModelProviderEndpoints :many
-SELECT type, base_url FROM model_providers WHERE tenant_id = $1
+SELECT type, base_url, credential_mode FROM model_providers WHERE tenant_id = $1
 `
 
 type ListModelProviderEndpointsRow struct {
-	Type    string
-	BaseUrl string
+	Type           string
+	BaseUrl        string
+	CredentialMode string
 }
 
 func (q *Queries) ListModelProviderEndpoints(ctx context.Context, tenantID string) ([]ListModelProviderEndpointsRow, error) {
@@ -656,7 +657,7 @@ func (q *Queries) ListModelProviderEndpoints(ctx context.Context, tenantID strin
 	items := []ListModelProviderEndpointsRow{}
 	for rows.Next() {
 		var i ListModelProviderEndpointsRow
-		if err := rows.Scan(&i.Type, &i.BaseUrl); err != nil {
+		if err := rows.Scan(&i.Type, &i.BaseUrl, &i.CredentialMode); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

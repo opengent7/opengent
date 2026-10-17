@@ -177,7 +177,16 @@
       "baseUrl": "Base URL",
       "apiKey": "API key",
       "models": "Models",
-      "projects": "Projects"
+      "projects": "Projects",
+      "credentialMode": "Credential mode"
+    },
+    "credentialModes": {
+      "substitute": "Substitute (recommended)",
+      "direct": "Inject directly"
+    },
+    "credentialModeHelp": {
+      "substitute": "Instances only hold a placeholder; the platform Gateway adds the real key to model requests. Neither members nor processes in the instance can read the key.",
+      "direct": "Inject the key into the instance (compatibility option): processes in the instance can read it. Machines that cannot isolate users still use substitution."
     }
   },
   "secrets": {

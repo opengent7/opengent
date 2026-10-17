@@ -85,6 +85,8 @@ type ConfigSource func(ctx context.Context, inst sqlc.AgentInstance, opts Config
 type ConfigOptions struct {
 	// Substitute 表示实例的 Runtime Agent 已能代换模型凭据（D-057）：模型供应商不带 Key 下发，由实例经 Gateway 代换。
 	Substitute bool
+	// UserIsolation 是实例所在目标的用户隔离能力（Capabilities.UserIsolation）；为 false 时不能直接注入 Key。
+	UserIsolation bool
 }
 
 // CapabilitySource 返回实例启用的 Skill、MCP 与插件（S2，由 service 层实现）。
@@ -1040,13 +1042,14 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	if err != nil {
 		return ConfigOptions{}, false, err
 	}
+	isolation := c.providerFor(inst).Capabilities().UserIsolation
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
-		return ConfigOptions{Substitute: true}, true, nil
+		return ConfigOptions{Substitute: true, UserIsolation: isolation}, true, nil
 	case runtimeagent.CredentialProxyPending:
 		return ConfigOptions{}, false, nil
 	}
-	return ConfigOptions{}, true, nil
+	return ConfigOptions{UserIsolation: isolation}, true, nil
 }
 
 func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
