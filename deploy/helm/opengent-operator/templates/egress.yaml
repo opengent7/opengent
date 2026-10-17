@@ -1,0 +1,145 @@
+{{- if .Values.egress.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: opengent-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+---
+# 代理只读取策略 ConfigMap 与自身 Service 的地址。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: opengent-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: opengent-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: opengent-egress
+subjects:
+  - kind: ServiceAccount
+    name: opengent-egress
+    namespace: {{ .Release.Namespace }}
+---
+# 实例的 DNS 指向此 Service（ClusterIP 由 Operator 写入实例规格）。internalTrafficPolicy=Local 让流量留在本节点的代理
+# Pod，代理据来源地址识别实例；端口映射到代理的非特权端口（实例 NetworkPolicy 按这些端口放行）。
+apiVersion: v1
+kind: Service
+metadata:
+  name: opengent-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: opengent-egress
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  internalTrafficPolicy: Local
+  ports:
+    - name: dns-udp
+      port: 53
+      targetPort: 5353
+      protocol: UDP
+    - name: dns-tcp
+      port: 53
+      targetPort: 5353
+      protocol: TCP
+    - name: http
+      port: 80
+      targetPort: 8080
+    - name: https
+      port: 443
+      targetPort: 8443
+    - name: connect
+      port: 3128
+      targetPort: 3128
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: opengent-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opengent-egress
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: opengent-egress
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      serviceAccountName: opengent-egress
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: egress
+          image: {{ .Values.image.registry }}/{{ .Values.egress.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # 不带文件能力的副本：容器 drop ALL 且禁止提权，监听非特权端口。
+          command: [/usr/local/bin/opengent-egress-unprivileged]
+          args:
+            - run
+            - --proxy-ip=service:{{ .Release.Namespace }}/opengent-egress
+            - --policy-configmap={{ .Release.Namespace }}/opengent-egress-policy
+            - --ports=80=8080,443=8443
+            - --dns-port=5353
+            - --connect-port=3128
+          ports:
+            - name: dns-udp
+              containerPort: 5353
+              protocol: UDP
+            - name: dns-tcp
+              containerPort: 5353
+            - name: http
+              containerPort: 8080
+            - name: https
+              containerPort: 8443
+            - name: connect
+              containerPort: 3128
+          # 探测 DNS 的 TCP 端口：连接后不发送查询，不会被当作未知来源的出站请求记录为拦截。
+          readinessProbe:
+            tcpSocket:
+              port: dns-tcp
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.egress.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      {{- with .Values.egress.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

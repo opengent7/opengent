@@ -56,6 +56,15 @@ type Agent struct {
 	wg     sync.WaitGroup
 	// reconcileMu 与 Node Agent 相同：保证全量对账快照不会排在更新的操作结果之后（见 nodeagent.Agent）。
 	reconcileMu sync.RWMutex
+
+	// egressPolicy 接收控制面下发的出站策略，egressProxy 返回实例 DNS 指向的出站代理地址（M2 N1）；为空时不启用出站。
+	egressPolicy func(*tunnelv1.EgressPolicy)
+	egressProxy  func(context.Context) string
+}
+
+// SetEgress 启用出站代理：策略交给 setPolicy（写入代理读取的 ConfigMap），新实例的 DNS 指向 proxy 返回的地址。
+func (a *Agent) SetEgress(setPolicy func(*tunnelv1.EgressPolicy), proxy func(context.Context) string) {
+	a.egressPolicy, a.egressProxy = setPolicy, proxy
 }
 
 // New 创建 Agent。info 返回 Hello 中上报的集群信息。
@@ -106,6 +115,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(),
 		}
 		run = func(ctx context.Context) error {
+			if a.egressProxy != nil {
+				spec.EgressProxy = a.egressProxy(ctx)
+			}
 			if _, err := a.inst.Ensure(ctx, spec); err != nil {
 				return err
 			}
@@ -132,8 +144,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			return a.inst.WaitGone(ctx, instanceID)
 		}
 	case *tunnelv1.ControlMessage_EgressPolicy:
-		// 出站代理 DaemonSet 与策略下发在 N1 实现；此前实例的 NetworkPolicy 不放行任何出站。
-		a.logger.Debug("egress policy ignored until the egress proxy is deployed", "version", m.EgressPolicy.GetVersion())
+		if a.egressPolicy == nil {
+			a.logger.Debug("egress policy ignored: the egress proxy is not enabled", "version", m.EgressPolicy.GetVersion())
+			return
+		}
+		a.egressPolicy(m.EgressPolicy)
 		return
 	default:
 		a.logger.Warn("ignoring unknown control message", "type", fmt.Sprintf("%T", msg.GetPayload()))

@@ -28,6 +28,7 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 
 - 必须装在 `opengent-system`：实例的 NetworkPolicy 只放行该命名空间的入站，Chart 在其他命名空间安装时直接失败。
 - CRD `AgentInstance` 位于 Chart 的 `crds/`，由 Helm 在首次安装时创建（升级不修改 CRD，CRD 变更时需先 `kubectl apply -f crds/`）。卸载 Chart 不删除 CRD 与实例命名空间。
+- 出站代理（`egress.enabled`，默认开启）：DaemonSet `opengent-egress` 与 Service 随 Chart 部署，镜像为同版本的 `egress`；实例出站只能经它访问白名单域名（`arch-egress.md`）。
 - 默认两个副本以 Lease 选主；只有主副本调和实例并连接 Tunnel Hub。Operator 需要能访问 `platform.enrollAddr`（首次注册）与 `platform.hubAddr`，地址与证书名同 Node Agent 的安装参数。
 - 身份保存在 Secret `opengent-operator-identity`（注册后令牌即失效）。迁移到另一个平台：卸载 Chart、删除该 Secret，用新令牌重新安装。
 - Operator 镜像仓库 `opengent/operator` 必须是公开的（与其他平台镜像一致），否则集群匿名拉取失败（`ImagePullBackOff`）；私有仓库需要通过 `image.pullSecrets` 提供凭据。

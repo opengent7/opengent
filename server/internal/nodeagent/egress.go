@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
@@ -34,29 +32,15 @@ func (w *EgressWriter) policyFile() string { return filepath.Join(w.Dir, "policy
 
 // Render 生成并原子地写入策略文件；还没有容器（或容器没有地址）的实例跳过，容器创建后再次生成时补上。
 func (w *EgressWriter) Render(ctx context.Context, p *tunnelv1.EgressPolicy) (int, error) {
-	file := egress.PolicyFile{Policies: map[string]egress.Policy{}}
-	for key, rules := range p.GetPolicies() {
-		pol, err := policyFromProto(rules)
-		if err != nil {
-			return 0, fmt.Errorf("policy %s: %w", key, err)
-		}
-		file.Policies[key] = pol
-	}
-	for _, in := range p.GetInstances() {
+	file, err := egress.BuildPolicyFile(p, func(in *tunnelv1.EgressInstance) (netip.Addr, bool, error) {
 		addr, err := w.Addr.InstanceAddr(ctx, in.GetInstanceId(), in.GetTenantId())
 		if errors.Is(err, docker.ErrNotFound) {
-			continue
+			return netip.Addr{}, false, nil
 		}
-		if err != nil {
-			return 0, err
-		}
-		file.Instances = append(file.Instances, egress.Client{
-			IP: addr, InstanceID: in.GetInstanceId(), TenantID: in.GetTenantId(), ProjectID: in.GetProjectId(), Policy: in.GetPolicy(),
-		})
-	}
-	// 写入前用代理相同的规则校验，避免写出代理拒绝加载的文件。
-	if _, err := egress.NewTable(file); err != nil {
-		return 0, fmt.Errorf("invalid egress policy: %w", err)
+		return addr, err == nil, err
+	})
+	if err != nil {
+		return 0, err
 	}
 	raw, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
@@ -96,29 +80,4 @@ func (w *EgressWriter) Render(ctx context.Context, p *tunnelv1.EgressPolicy) (in
 		}
 	}
 	return len(file.Instances), nil
-}
-
-func policyFromProto(r *tunnelv1.EgressRules) (egress.Policy, error) {
-	var out egress.Policy
-	for _, pr := range r.GetRules() {
-		rule := egress.Rule{Domain: pr.GetDomain(), Action: pr.GetAction()}
-		if c := pr.GetCidr(); c != "" {
-			p, err := netip.ParsePrefix(c)
-			if err != nil {
-				return out, fmt.Errorf("cidr %q: %w", c, err)
-			}
-			rule.CIDR = p
-		}
-		for _, port := range pr.GetPorts() {
-			if port == 0 || port > 65535 {
-				return out, fmt.Errorf("port %d", port)
-			}
-			rule.Ports = append(rule.Ports, uint16(port))
-		}
-		if at := pr.GetExpiresAtUnix(); at > 0 {
-			rule.ExpiresAt = time.Unix(at, 0).UTC()
-		}
-		out.Rules = append(out.Rules, rule)
-	}
-	return out, nil
 }

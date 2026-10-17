@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -73,6 +74,15 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 	if err := (&k8s.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return err
 	}
+	// 出站代理（M2 N1）：策略写入代理 DaemonSet 读取的 ConfigMap，策略或实例 Pod 地址变化时重写。
+	egress := operator.NewEgress(mgr.GetClient(), opts.Namespace, logger.With("component", "egress-policy"))
+	if err := egress.SetupWithManager(mgr); err != nil {
+		return err
+	}
+	clientset, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
 	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
 		return err
 	}
@@ -94,7 +104,7 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 			return v.GitVersion, nil
 		},
 	}
-	if err := mgr.Add(&operatorTunnel{mgr: mgr, opts: opts, info: info, logger: logger}); err != nil {
+	if err := mgr.Add(&operatorTunnel{mgr: mgr, opts: opts, info: info, egress: egress, clientset: clientset, logger: logger}); err != nil {
 		return err
 	}
 	logger.Info("operator starting", "namespace", opts.Namespace, "leader_election", opts.LeaderElection)
@@ -103,10 +113,12 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 
 // operatorTunnel 是只在选主成功的副本上运行的隧道（未实现 LeaderElectionRunnable，manager 默认按需选主处理）。
 type operatorTunnel struct {
-	mgr    ctrl.Manager
-	opts   config.OperatorEntrypoint
-	info   *operator.ClusterInfo
-	logger *slog.Logger
+	mgr       ctrl.Manager
+	opts      config.OperatorEntrypoint
+	info      *operator.ClusterInfo
+	egress    *operator.Egress
+	clientset kubernetes.Interface
+	logger    *slog.Logger
 }
 
 func (t *operatorTunnel) Start(ctx context.Context) error {
@@ -120,12 +132,15 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 	}
 	logger := t.logger.With("node_id", id.NodeID)
 	agent := operator.New(k8s.NewCluster(t.mgr.GetClient()), t.info.NodeInfo, logger)
+	agent.SetEgress(t.egress.SetPolicy, func(ctx context.Context) string { return t.egress.ProxyIP(ctx, t.mgr.GetAPIReader()) })
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: id.HubAddr, ServerName: id.ServerName, CA: id.CA, Certs: store,
 		Node: agent.NodeInfo, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
 		Handler: agent, Dial: agent.Dial, Logger: logger,
 	})
 	agent.SetSender(tun)
+	blocks := &operator.EgressBlocks{Client: t.clientset, Namespace: t.opts.Namespace, Send: tun.Send, Logger: logger.With("component", "egress-blocks")}
+	go blocks.Run(ctx)
 	logger.Info("operator tunnel started", "target_id", id.TargetID, "hub", id.HubAddr)
 	err = tun.Run(ctx)
 	agent.Wait()

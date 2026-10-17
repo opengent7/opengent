@@ -1,8 +1,8 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-17（基线提交 9c6efce；host-firewall=off 清理遗留表）
-> 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）
+> 最后核对：2026-10-17（M2 N1：K8s / K3s 上的出站代理）
+> 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/internal/app/egress_k8s.go、server/internal/operator/egress.go、server/internal/operator/egressblocks.go、server/internal/provider/k8s/render.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）、deploy/helm/opengent-operator/templates/egress.yaml
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）、D-041 / D-042（路由隔离与故障保护）。
 
@@ -17,6 +17,13 @@
 - 路由网络中的实例容器使用 Docker `restart=no`，避免宿主重启时先于 nftables 自动启动。Node Agent 在连接建立及每个心跳周期（默认 15 秒）先上报防火墙健康、再全量对账，覆盖隧道未断开时容器退出、OOM 和 Docker 重启。恢复默认拒绝后，控制面只为 `state=running`、`desired_state=running` 且实际为 stopped 的实例创建系统恢复操作；用户已停止、已休眠、待删除和缺失实例不会恢复。节点故障期间暂停新调度、自动恢复和已排队的启动操作；每次 Ensure 都先验证防火墙。节点 API 与列表区分 `healthy`、`unhealthy`、`unknown`，后二者都禁止调度和自动恢复。重连先置为 `unknown`；缺少健康字段的旧 Agent 必须升级，不能仅凭心跳恢复调度。新版 Agent 的 `host-firewall=off` 内部网络模式在确认没有遗留路由网络并通过网络模式校验后显式报告健康，不以字段缺失代替健康。显式启用的本地开发开放模式也会上报该配置的启动检查已通过；这不表示已启用出站过滤，生产环境仍拒绝开放模式。明确的旧版零序号健康报告可以恢复；带序号的报告仍按递增序号处理，旧报告只能补齐历史事件，不能覆盖当前健康状态。控制面对同一故障只向本租户管理员发送一次站内通知并写审计，当前故障恢复时另发通知。
 - 从旧版 internal 网络或仍启用地址伪装的路由网络升级时，不自动重建仍在运行的实例；先停止实例，再启动即可迁移网络，home / workspace 卷会保留。迁移完成前旧实例仍由 internal 网络隔离。检测到启用 IPv6 的旧路由网络时拒绝启动，需先停止实例并删除该空闲网络，再启动以重建为仅 IPv4。已有路由网络时把 `--host-firewall` 改成 `off` 会先恢复覆盖这些网络的默认拒绝，再拒绝启动；恢复失败时记录错误并尝试停止这些路由实例，保留网络与卷。
 - 开放模式（`--egress=open`）只用于本地开发，需要 `OPENGENT_NODE_DEV=1`。
+
+## K8s / K3s 集群上的接入（M2 N1）
+
+- 部署：Operator Chart 在 `opengent-system` 中部署 DaemonSet `opengent-egress`（每节点一个 Pod，非 root、只读根文件系统、`drop: [ALL]`）与 Service `opengent-egress`（`internalTrafficPolicy: Local`，流量留在本节点的代理 Pod，代理看到实例 Pod 的源地址）。Service 的 53 / 80 / 443 / 3128 映射到代理的 5353 / 8080 / 8443 / 3128（`--ports 80=8080,443=8443 --dns-port 5353`），代理不需要低端口能力；镜像中另有不带文件能力的 `opengent-egress-unprivileged` 供这种容器执行。
+- 实例：Operator 在 Ensure 时把 Service 的 ClusterIP 写入 `AgentInstance.spec.egressProxy`，实例 Pod 设置 `dnsPolicy: None` 并只用它做 DNS；实例 NetworkPolicy 的出站只放行代理 Pod 的上述端口（按目标 Pod 端口匹配），其余地址（直连 IP、云元数据、集群 DNS、其他 Pod）一律不可达。
+- 策略：Operator 把控制面下发的 `EgressPolicy` 中的实例 ID 换成实例 Pod 的地址（`egress.BuildPolicyFile`，与 Node Agent 相同），以 server-side apply 写入 ConfigMap `opengent-egress-policy`（键 `policy.json`），策略或实例 Pod 地址变化时重写；代理以 `--policy-configmap` 直接 watch 该 ConfigMap（不经卷挂载，没有 kubelet 同步延迟），以 `--proxy-ip service:<ns>/opengent-egress` 取 DNS 应答地址。Operator 重启后保留原 ConfigMap，控制面在同步周期内重新下发策略。
+- 拦截记录：Operator 跟随各代理 Pod 的日志（`pods/log`），经 `egress.BlockBatcher` 合并后上报。直连 IP 被 NetworkPolicy 丢弃，不经过代理，因此 K8s 上不记录这类拦截（Docker 节点由宿主机 nftables 计数记录）。
 
 ## 规则与下发（N3）
 
@@ -80,12 +87,15 @@
 ## 验证
 
 - 判定与代理：`server/internal/egress` 的单元测试（白名单内外、直连 IP、伪造 SNI、元数据地址、私有地址段）；规则、申请与下发：`server/test/egress_integration_test.go`。
+- K8s：OrbStack Kubernetes 1.36 + 平台 Chart + Operator Chart（含代理 DaemonSet）+ 真实 Runtime 实例：白名单内 `https://example.com` 经 DNS 引流与 CONNECT 均 200，白名单外域名 DNS 失败、CONNECT 被拒，直连 IP、`169.254.169.254` 与集群 DNS Pod 不可达，拦截记录出现在 `/egress-blocks`（M2 N1，2026-10-17）。
 - 真实 Docker 节点：`make e2e-m1b` 在实例内检查 DNS 引流、白名单外域名与直连 IP / 元数据地址 / 宿主机端口不可达、租户规则 60 秒内生效与撤回、项目申请审批前不生效、伪造 SNI 与 Host 被拦截并出现在 `/egress-blocks`（`ops-deploy-compose.md`）。
 
 ## 运行
 
 ```bash
-opengent-egress run --proxy-ip 172.30.0.2 --policy-file /etc/opengent-egress/policy.json
+opengent-egress run --proxy-ip 172.30.0.2 --policy-file /etc/opengent-egress/policy.json        # Docker 节点（Node Agent 启动）
+opengent-egress-unprivileged run --proxy-ip service:opengent-system/opengent-egress \
+  --policy-configmap opengent-system/opengent-egress-policy --ports 80=8080,443=8443 --dns-port 5353   # K8s（Operator Chart）
 ```
 
 参数也可用环境变量提供（`OPENGENT_EGRESS_PROXY_IP`、`OPENGENT_EGRESS_POLICY_FILE`、`OPENGENT_EGRESS_PORTS`、`OPENGENT_EGRESS_CONNECT_PORT`、`OPENGENT_EGRESS_DNS_PORT`、`OPENGENT_EGRESS_UPSTREAM_DNS`、`OPENGENT_EGRESS_LISTEN_IP`）；端口变量不是 0–65535 的整数时代理拒绝启动。镜像 `--target egress` 以非 root（UID 65532）运行，可执行文件带 `cap_net_bind_service`，在不允许非特权进程绑定低端口的运行时（`ip_unprivileged_port_start=1024`）也能监听 53 / 80 / 443。停止时关闭全部活动连接。

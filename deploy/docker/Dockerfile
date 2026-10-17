@@ -46,7 +46,10 @@ RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.
         -o /out/$c ./cmd/$c || exit 1; \
     done
 # 出站代理需要在非 root 下绑定 53/80/443；只给该可执行文件授予低端口能力，不给容器增加其他特权。
-RUN apt-get update \
+# K8s 中代理监听非特权端口（Service 做端口映射），而 drop ALL + 禁止提权的容器不能执行带文件能力的程序，因此另留一份
+# 不带能力的副本（M2 N1）。
+RUN cp /out/egress /out/egress-unprivileged \
+    && apt-get update \
     && apt-get install -y --no-install-recommends libcap2-bin \
     && setcap cap_net_bind_service=+ep /out/egress \
     && apt-get purge -y --auto-remove libcap2-bin \
@@ -110,6 +113,7 @@ ENTRYPOINT ["/usr/local/bin/opengent-node"]
 # 出站代理（需求文档 §8.6.7）：非 root 运行；仅二进制自身带 NET_BIND_SERVICE 能力。
 FROM gcr.io/distroless/static-debian12:nonroot AS egress
 COPY --from=build /out/egress /usr/local/bin/opengent-egress
+COPY --from=build /out/egress-unprivileged /usr/local/bin/opengent-egress-unprivileged
 ENTRYPOINT ["/usr/local/bin/opengent-egress"]
 CMD ["run"]
 
