@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // 对真实环境运行的用例（make e2e-m1b）：Admin Web 由 Gateway 提供，账号来自 ogctl e2e 的状态文件。
-// E2E_M3=1 只选择成员 Web 核心、恢复与 Runtime 同步（R6 / R13）用例，用 E2E_STATE_FILE 读取状态；默认仍只运行 Admin Web。
+// E2E_M3=1 只选择成员 Web 核心、恢复、Runtime 同步（R6 / R13）与桌面端（E2E_DESKTOP_ROOT）用例，用 E2E_STATE_FILE 读取状态；默认仍只运行 Admin Web。
 // E2E_BASE_URL 为 Gateway 地址（例如 http://localhost:8080），OPENGENT_E2E_STATE 为状态文件路径。
 const base = (process.env.E2E_BASE_URL ?? "http://localhost:8080").replace(/\/$/, "");
 
@@ -9,7 +9,12 @@ export default defineConfig({
   testDir: "e2e-live",
   testMatch:
     process.env.E2E_M3 === "1"
-      ? ["member-web.spec.ts", "member-recovery.spec.ts", "member-runtime-sync.spec.ts"]
+      ? [
+          "member-web.spec.ts",
+          "member-recovery.spec.ts",
+          "member-runtime-sync.spec.ts",
+          "member-desktop.spec.ts",
+        ]
       : "admin.spec.ts",
   fullyParallel: false,
   workers: 1,

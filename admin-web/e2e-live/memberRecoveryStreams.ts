@@ -260,9 +260,22 @@ export async function runTerminalCommand(
 
   const [first, second] = splitMarker(marker);
   const line = `{ ${command}; } && printf '%s%s\\n' ${shellQuote(first)} ${shellQuote(second)}`;
-  const startIndex = recorder.events.length;
-  expect(await terminalFocused(page), "Keyboard focus must be in the terminal").toBe(true);
-  await page.keyboard.insertText(line);
+  // Confirm the terminal received the text before pressing Enter: focus can sit on a non-input
+  // element of the drawer (or move to the composer), and typing would then go nowhere or become a
+  // chat message. Re-focus and retype until the line is seen in a terminal.write frame.
+  let startIndex = recorder.events.length;
+  for (let attempt = 0; ; attempt++) {
+    startIndex = recorder.events.length;
+    await page.keyboard.insertText(line);
+    const typed = await waitForMarker(recorder, first, "out", startIndex, undefined, 5_000).then(
+      () => true,
+      () => false,
+    );
+    if (typed) break;
+    if (attempt === 2) throw new Error("The terminal did not receive the typed command");
+    const surface = await ensureTerminalOpen(page);
+    await surface.click();
+  }
   await page.keyboard.press("Enter");
   await waitForMarker(recorder, marker, "in", startIndex, undefined, 60_000);
 }
