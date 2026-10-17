@@ -9468,9 +9468,74 @@ components:
         last_heartbeat_at:
           type: string
           format: date-time
+        cluster:
+          $ref: "#/components/schemas/ClusterInfo"
         created_at:
           type: string
           format: date-time
+    ClusterInfo:
+      type: object
+      description: K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。节点只用于展示与 nodeSelector，容量以集群为单位。
+      properties:
+        version:
+          type: string
+          description: API Server 版本，例如 v1.36.2+k3s1
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClusterNode"
+        storage_classes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClusterStorageClass"
+        runtime_classes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClusterRuntimeClass"
+    ClusterNode:
+      type: object
+      required: [name, ready, arch, os_image, kernel, container_runtime, allocatable]
+      properties:
+        name:
+          type: string
+        ready:
+          type: boolean
+          description: 就绪且可调度；只有就绪节点计入集群容量
+        arch:
+          type: string
+        os_image:
+          type: string
+        kernel:
+          type: string
+        container_runtime:
+          type: string
+        allocatable:
+          $ref: "#/components/schemas/NodeResources"
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+    ClusterStorageClass:
+      type: object
+      required: [name, provisioner, is_default, allow_expansion]
+      properties:
+        name:
+          type: string
+        provisioner:
+          type: string
+        is_default:
+          type: boolean
+        allow_expansion:
+          type: boolean
+    ClusterRuntimeClass:
+      type: object
+      required: [name, handler]
+      properties:
+        name:
+          type: string
+        handler:
+          type: string
+          description: CRI handler，例如 runc、runsc（gVisor）
     InstanceResources:
       type: object
       required: [cpu_millis, memory_bytes, disk_bytes]

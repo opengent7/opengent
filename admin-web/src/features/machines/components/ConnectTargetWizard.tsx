@@ -33,12 +33,13 @@ type Target = components["schemas"]["Target"];
 type Token = components["schemas"]["RegistrationToken"];
 type Step = "type" | "basics" | "visibility" | "install";
 const STEPS: Step[] = ["type", "basics", "visibility", "install"];
-/** 本版本可接入的类型（K8s / K3s 与 SSH 后续提供，需求文档 §17.1）。 */
+/** 本版本可接入的类型：Docker 与 K8s / K3s（模式 A：Operator，M2 K5）；SSH 后续提供（需求文档 §17.1）。 */
 const TYPES = [
   { value: "docker", available: true },
-  { value: "kubernetes", available: false },
+  { value: "kubernetes", available: true },
   { value: "ssh", available: false },
 ] as const;
+type TargetType = "docker" | "kubernetes";
 
 type ConnectTargetWizardProps = {
   tenant: string;
@@ -61,6 +62,9 @@ export function ConnectTargetWizard({
   const { t } = useTranslation(["machines", "common"]);
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>(existing ? "install" : "type");
+  const [type, setType] = useState<TargetType>("docker");
+  const kind: TargetType =
+    existing?.type === "kubernetes" ? "kubernetes" : existing ? "docker" : type;
   const [name, setName] = useState("");
   const [labelsText, setLabelsText] = useState("");
   const [visibility, setVisibility] = useState<Visibility>({ mode: "tenant", project_ids: [] });
@@ -85,7 +89,7 @@ export function ConnectTargetWizard({
         (await api.targets.create({
           body: {
             name: name.trim(),
-            type: "docker",
+            type,
             min_sandbox_level: "standard",
             labels: labels.labels,
           },
@@ -110,6 +114,7 @@ export function ConnectTargetWizard({
   function close(next: boolean) {
     if (!next) {
       setStep(existing ? "install" : "type");
+      setType("docker");
       setName("");
       setLabelsText("");
       setVisibility({ mode: "tenant", project_ids: [] });
@@ -173,7 +178,11 @@ export function ConnectTargetWizard({
             orientation="vertical"
             className="w-full"
             aria-label={t("machines:fields.type")}
-            value={["docker"]}
+            value={[type]}
+            onValueChange={(v) => {
+              const next = v[0];
+              if (next === "docker" || next === "kubernetes") setType(next);
+            }}
           >
             {TYPES.map((x) => (
               <ToggleGroupItem
@@ -243,7 +252,12 @@ export function ConnectTargetWizard({
                   className="font-mono text-xs"
                 />
                 <FieldDescription>
-                  {t("machines:wizard.tokenExpires", { when: formatDateTime(token.expires_at) })}
+                  {t(
+                    kind === "kubernetes"
+                      ? "machines:wizard.tokenExpiresKubernetes"
+                      : "machines:wizard.tokenExpires",
+                    { when: formatDateTime(token.expires_at) },
+                  )}
                 </FieldDescription>
                 <Button
                   variant="outline"
@@ -266,8 +280,24 @@ export function ConnectTargetWizard({
                 className="flex flex-col gap-2 text-xs"
                 aria-label={t("machines:wizard.registration")}
               >
-                <Progress done={connected} active label={t("machines:wizard.waitConnected")} />
-                <Progress done={ready} active={connected} label={t("machines:wizard.waitReady")} />
+                <Progress
+                  done={connected}
+                  active
+                  label={t(
+                    kind === "kubernetes"
+                      ? "machines:wizard.waitConnectedKubernetes"
+                      : "machines:wizard.waitConnected",
+                  )}
+                />
+                <Progress
+                  done={ready}
+                  active={connected}
+                  label={t(
+                    kind === "kubernetes"
+                      ? "machines:wizard.waitReadyKubernetes"
+                      : "machines:wizard.waitReady",
+                  )}
+                />
               </ul>
             </div>
           ) : (

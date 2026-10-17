@@ -213,5 +213,12 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 	if n.LastHeartbeatAt.Valid {
 		out.LastHeartbeatAt = &n.LastHeartbeatAt.Time
 	}
+	if len(n.Cluster) > 2 { // Docker 节点为 {}
+		var cluster gen.ClusterInfo
+		if err := json.Unmarshal(n.Cluster, &cluster); err != nil {
+			return gen.Node{}, err
+		}
+		out.Cluster = &cluster
+	}
 	return out, nil
 }

@@ -22,7 +22,7 @@
   },
   "typeHelp": {
     "docker": "Install the Node Agent on a Linux host; instances run as containers.",
-    "kubernetes": "Connect a cluster through the Operator or the API.",
+    "kubernetes": "Install the operator in the cluster with Helm; instances run as pods (API access comes later).",
     "ssh": "Run instances as systemd services on a host."
   },
   "labelsHelp": "Comma-separated key=value pairs, for example env=prod, zone=sh-a.",
@@ -77,7 +77,10 @@
         "title": "Install",
         "description": "Run the install command on the host; the node is usable once it registers."
       }
-    }
+    },
+    "tokenExpiresKubernetes": "Run it in a terminal that can reach the cluster with helm and curl installed; the operator goes into the opengent-system namespace. The token works once and expires {when}.",
+    "waitConnectedKubernetes": "Waiting for the operator to connect",
+    "waitReadyKubernetes": "Cluster reported and ready"
   },
   "node": {
     "hostname": "Node",
@@ -127,6 +130,19 @@
   "emptyNodes": {
     "title": "No nodes yet",
     "description": "Click “Add node” to get an install command and run it on the host.",
-    "allDescription": "Add nodes from a machine's detail page."
+    "allDescription": "Add nodes from a machine's detail page.",
+    "kubernetesDescription": "Click “Generate install command” and install the operator with Helm from a terminal that can reach the cluster."
+  },
+  "cluster": {
+    "title": "Cluster",
+    "summary": "Kubernetes {version}, {ready} of {total} nodes ready. Capacity is the sum of ready nodes; nodes are shown for reference and scheduling constraints.",
+    "node": "Cluster node",
+    "ready": "Ready",
+    "notReady": "Not ready",
+    "runtime": "Container runtime",
+    "allocatable": "Allocatable",
+    "storageClasses": "StorageClasses",
+    "runtimeClasses": "RuntimeClasses",
+    "default": "default"
   }
 }

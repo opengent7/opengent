@@ -983,7 +983,7 @@ func (q *Queries) ListInstancesToStop(ctx context.Context, arg ListInstancesToSt
 }
 
 const listSchedulableNodes = `-- name: ListSchedulableNodes :many
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status,
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster,
        coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
                  WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY($1::text[])), 0)::bigint AS allocated_cpu_millis,
        coalesce((SELECT sum(i.memory_bytes) FROM agent_instances i
@@ -1027,6 +1027,7 @@ type ListSchedulableNodesRow struct {
 	FirewallIncidentID   string
 	FirewallSequence     int64
 	FirewallStatus       string
+	Cluster              []byte
 	AllocatedCpuMillis   int64
 	AllocatedMemoryBytes int64
 }
@@ -1068,6 +1069,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 			&i.FirewallIncidentID,
 			&i.FirewallSequence,
 			&i.FirewallStatus,
+			&i.Cluster,
 			&i.AllocatedCpuMillis,
 			&i.AllocatedMemoryBytes,
 		); err != nil {

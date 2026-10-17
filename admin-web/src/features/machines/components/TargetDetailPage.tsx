@@ -25,6 +25,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
 import { machineKeys, nodesQuery, targetQuery } from "~/features/machines/api";
+import { ClusterCard } from "~/features/machines/components/ClusterCard";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { NodesTable } from "~/features/machines/components/NodesTable";
 import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
@@ -85,12 +86,17 @@ export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProp
             ))}
           </TabsList>
           <TabsContent value="nodes" className="flex flex-col gap-3 pt-4">
-            <div>
-              <Button size="sm" onClick={() => setAddNode(true)}>
-                <PlusIcon data-icon="inline-start" />
-                {t("machines:addNode")}
-              </Button>
-            </div>
+            {/* K8s / K3s 机器以整个集群为一个节点（Operator）：接入后不再添加节点，只在尚未接入时生成安装命令。 */}
+            {query.data.type !== "kubernetes" || (nodes.data && nodes.data.items.length === 0) ? (
+              <div>
+                <Button size="sm" onClick={() => setAddNode(true)}>
+                  <PlusIcon data-icon="inline-start" />
+                  {query.data.type === "kubernetes"
+                    ? t("machines:wizard.issue")
+                    : t("machines:addNode")}
+                </Button>
+              </div>
+            ) : null}
             <NodesTable
               tenant={tenant}
               targetId={targetId}
@@ -100,9 +106,15 @@ export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProp
               onRetry={() => void nodes.refetch()}
               empty={{
                 title: t("machines:emptyNodes.title"),
-                description: t("machines:emptyNodes.description"),
+                description:
+                  query.data.type === "kubernetes"
+                    ? t("machines:emptyNodes.kubernetesDescription")
+                    : t("machines:emptyNodes.description"),
               }}
             />
+            {nodes.data?.items[0]?.cluster ? (
+              <ClusterCard cluster={nodes.data.items[0].cluster} />
+            ) : null}
           </TabsContent>
           <TabsContent value="access" className="pt-4">
             <AccessCard tenant={tenant} target={query.data} />

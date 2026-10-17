@@ -8,7 +8,7 @@ test.describe("machines", () => {
     await page.goto("./t/acme/targets");
     await page.getByRole("button", { name: "接入机器" }).first().click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("button", { name: /Kubernetes/ })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: /SSH/ })).toBeDisabled();
     await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByLabel("名称").fill("edge");
     await dialog.getByLabel("标签").fill("zone=sh-a");
@@ -24,6 +24,37 @@ test.describe("machines", () => {
     await dialog.getByRole("button", { name: "查看机器" }).click({ timeout: 15_000 });
     await expect(page).toHaveURL(/\/t\/acme\/targets\/tgt_edge$/);
     await expect(page.getByText("fresh-host")).toBeVisible();
+  });
+
+  test("connects a Kubernetes cluster with the operator and shows the cluster", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/targets");
+    await page.getByRole("button", { name: "接入机器" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /Kubernetes/ }).click();
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByLabel("名称").fill("prod");
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByRole("button", { name: "创建并生成安装命令" }).click();
+
+    const command = dialog.getByLabel("安装命令");
+    await expect(command).toHaveValue(/helm upgrade --install opengent-operator/);
+    await expect(command).toHaveValue(/--set-file registration\.token=/);
+    await expect(command).not.toHaveValue(/registration\.token='?ogn/);
+    await expect(dialog.getByText(/装有 helm 与 curl/)).toBeVisible();
+    await expect(dialog.getByRole("listitem").filter({ hasText: "集群上报并就绪" })).toBeVisible();
+    await dialog.getByRole("button", { name: "查看机器" }).click({ timeout: 15_000 });
+    await expect(page).toHaveURL(/\/t\/acme\/targets\/tgt_prod$/);
+
+    // 集群作为一个节点接入；集群明细展示版本、节点、StorageClass 与 RuntimeClass，不再提供添加节点。
+    await expect(page.getByText("prod-cluster")).toBeVisible();
+    await expect(page.getByText(/Kubernetes v1\.36\.2\+k3s1，1 \/ 2 个节点就绪/)).toBeVisible();
+    await expect(page.getByRole("row", { name: /k3s-b/ }).getByText("未就绪")).toBeVisible();
+    await expect(page.getByText("local-path · 默认")).toBeVisible();
+    await expect(page.getByText("gvisor (runsc)")).toBeVisible();
+    await expect(page.getByRole("button", { name: "添加节点" })).toHaveCount(0);
   });
 
   test("manages nodes, visibility and deletion of a machine", async ({ page }) => {
