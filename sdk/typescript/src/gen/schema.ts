@@ -4387,8 +4387,41 @@ export interface components {
             firewall_status: "unknown" | "healthy" | "unhealthy";
             /** Format: date-time */
             last_heartbeat_at?: string;
+            cluster?: components["schemas"]["ClusterInfo"];
             /** Format: date-time */
             created_at: string;
+        };
+        /** @description K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。节点只用于展示与 nodeSelector，容量以集群为单位。 */
+        ClusterInfo: {
+            /** @description API Server 版本，例如 v1.36.2+k3s1 */
+            version?: string;
+            nodes?: components["schemas"]["ClusterNode"][];
+            storage_classes?: components["schemas"]["ClusterStorageClass"][];
+            runtime_classes?: components["schemas"]["ClusterRuntimeClass"][];
+        };
+        ClusterNode: {
+            name: string;
+            /** @description 就绪且可调度；只有就绪节点计入集群容量 */
+            ready: boolean;
+            arch: string;
+            os_image: string;
+            kernel: string;
+            container_runtime: string;
+            allocatable: components["schemas"]["NodeResources"];
+            labels?: {
+                [key: string]: string;
+            };
+        };
+        ClusterStorageClass: {
+            name: string;
+            provisioner: string;
+            is_default: boolean;
+            allow_expansion: boolean;
+        };
+        ClusterRuntimeClass: {
+            name: string;
+            /** @description CRI handler，例如 runc、runsc（gVisor） */
+            handler: string;
         };
         InstanceResources: {
             /** Format: int64 */

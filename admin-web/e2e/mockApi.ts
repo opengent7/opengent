@@ -54,7 +54,7 @@ type ProjectMemberRow = {
 type TargetRow = {
   id: string;
   name: string;
-  type: "docker";
+  type: "docker" | "kubernetes";
   visibility: "tenant" | "projects";
   project_ids: string[];
   min_sandbox_level: "standard";
@@ -84,6 +84,25 @@ type NodeRow = {
   firewall_healthy: boolean;
   firewall_status: "unknown" | "healthy" | "unhealthy";
   last_heartbeat_at?: string;
+  cluster?: {
+    version?: string;
+    nodes?: {
+      name: string;
+      ready: boolean;
+      arch: string;
+      os_image: string;
+      kernel: string;
+      container_runtime: string;
+      allocatable: { cpu_millis: number; memory_bytes: number; disk_bytes: number };
+    }[];
+    storage_classes?: {
+      name: string;
+      provisioner: string;
+      is_default: boolean;
+      allow_expansion: boolean;
+    }[];
+    runtime_classes?: { name: string; handler: string }[];
+  };
   created_at: string;
 };
 type InstanceRow = {
@@ -1202,11 +1221,15 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       return json(route, 200, { items });
     }
     if (key === "POST /targets") {
-      const body = req.postDataJSON() as { name: string; labels: Record<string, string> };
+      const body = req.postDataJSON() as {
+        name: string;
+        type: TargetRow["type"];
+        labels: Record<string, string>;
+      };
       const x: TargetRow = {
         id: `tgt_${body.name}`,
         name: body.name,
-        type: "docker",
+        type: body.type,
         visibility: "tenant",
         project_ids: [],
         min_sandbox_level: "standard",
@@ -1244,6 +1267,13 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (tok) {
       tokenIssued = true;
       nodePolls = 0;
+      if (state.targets.find((t) => t.id === tok[1])?.type === "kubernetes") {
+        return json(route, 201, {
+          token: "ogn_test",
+          expires_at: "2099-01-01T00:00:00Z",
+          install_command: `(set +x; set -euo pipefail; umask 077; og_tmp=$(mktemp -d); trap 'rm -rf "$og_tmp"' EXIT; printf '%s' 'ogn_test' > "$og_tmp/token"; curl -fsSL --proto '=https' --proto-redir '=https' 'https://opengent.example.com/install/opengent-operator.tgz' -o "$og_tmp/opengent-operator.tgz"; helm upgrade --install opengent-operator "$og_tmp/opengent-operator.tgz" --namespace opengent-system --create-namespace --set-string platform.enrollAddr='opengent.example.com:8443' --set-string platform.hubAddr='opengent.example.com:8444' --set-string platform.serverName='opengent.example.com' --set-string platform.caFingerprint='abc123' --set-file registration.token="$og_tmp/token")`,
+        });
+      }
       return json(route, 201, {
         token: "ogn_test",
         expires_at: "2099-01-01T00:00:00Z",
@@ -1254,7 +1284,50 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (nodes) {
       const list = (state.nodes[nodes[1]!] ??= []);
       if (tokenIssued && list.length === 0 && ++nodePolls >= state.registerAfterPolls) {
-        list.push(makeNode("nod_new", { hostname: "fresh-host", status: "pending" }));
+        const k8s = state.targets.find((t) => t.id === nodes[1])?.type === "kubernetes";
+        list.push(
+          makeNode("nod_new", {
+            hostname: k8s ? "prod-cluster" : "fresh-host",
+            status: "pending",
+            ...(k8s
+              ? {
+                  form_factor: "kubernetes",
+                  cluster: {
+                    version: "v1.36.2+k3s1",
+                    nodes: [
+                      {
+                        name: "k3s-a",
+                        ready: true,
+                        arch: "arm64",
+                        os_image: "Ubuntu 24.04",
+                        kernel: "6.8.0",
+                        container_runtime: "containerd://2.1",
+                        allocatable: { cpu_millis: 8000, memory_bytes: 32 * GiB, disk_bytes: 0 },
+                      },
+                      {
+                        name: "k3s-b",
+                        ready: false,
+                        arch: "arm64",
+                        os_image: "Ubuntu 24.04",
+                        kernel: "6.8.0",
+                        container_runtime: "containerd://2.1",
+                        allocatable: { cpu_millis: 4000, memory_bytes: 16 * GiB, disk_bytes: 0 },
+                      },
+                    ],
+                    storage_classes: [
+                      {
+                        name: "local-path",
+                        provisioner: "rancher.io/local-path",
+                        is_default: true,
+                        allow_expansion: false,
+                      },
+                    ],
+                    runtime_classes: [{ name: "gvisor", handler: "runsc" }],
+                  },
+                }
+              : {}),
+          }),
+        );
       } else if (tokenIssued && list.length > 0 && list[0]!.status === "pending") {
         list[0]!.status = "ready";
         const x = state.targets.find((t) => t.id === nodes[1]);

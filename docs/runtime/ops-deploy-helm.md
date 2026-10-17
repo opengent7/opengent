@@ -24,7 +24,7 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 
 ## 执行目标集群：Operator
 
-把 K8s / K3s 集群接入为执行目标（模式 A）：用 API 创建 `kubernetes` 类型的机器并生成注册令牌（Admin Web 的接入向导在 M2 K5 提供），在能访问该集群、装有 `curl` 与 `helm` 的终端执行响应中的安装命令：它把令牌写入临时目录，用 `curl` 从平台下载 Operator Chart（`{publicURL}/install/opengent-operator.tgz`，打包在 Gateway 镜像中，版本与平台相同；生产环境只允许 HTTPS），再执行 `helm upgrade --install opengent-operator <下载的 Chart> --namespace opengent-system --create-namespace --set-string platform.* … --set-file registration.token=…`。先下载再安装是因为 helm 直接安装 URL 时会先遍历本机配置的 Chart 仓库，任一仓库缺少索引缓存就会失败。内网环境可用控制面配置 `tunnel.operator_chart` 改为自己的 Chart 仓库或 OCI 地址，此时由 helm 获取并带 `--version` 固定为控制面的版本。
+把 K8s / K3s 集群接入为执行目标（模式 A）：在 Admin Web 的接入向导（或 API）中创建 `kubernetes` 类型的机器并生成注册令牌，在能访问该集群、装有 `curl` 与 `helm` 的终端执行响应中的安装命令：它把令牌写入临时目录，用 `curl` 从平台下载 Operator Chart（`{publicURL}/install/opengent-operator.tgz`，打包在 Gateway 镜像中，版本与平台相同；生产环境只允许 HTTPS），再执行 `helm upgrade --install opengent-operator <下载的 Chart> --namespace opengent-system --create-namespace --set-string platform.* … --set-file registration.token=…`。先下载再安装是因为 helm 直接安装 URL 时会先遍历本机配置的 Chart 仓库，任一仓库缺少索引缓存就会失败。内网环境可用控制面配置 `tunnel.operator_chart` 改为自己的 Chart 仓库或 OCI 地址，此时由 helm 获取并带 `--version` 固定为控制面的版本。
 
 - 必须装在 `opengent-system`：实例的 NetworkPolicy 只放行该命名空间的入站，Chart 在其他命名空间安装时直接失败。
 - CRD `AgentInstance` 位于 Chart 的 `crds/`，由 Helm 在首次安装时创建（升级不修改 CRD，CRD 变更时需先 `kubectl apply -f crds/`）。卸载 Chart 不删除 CRD 与实例命名空间。

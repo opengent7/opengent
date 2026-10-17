@@ -752,6 +752,7 @@ type TargetNode struct {
 	FirewallIncidentID string
 	FirewallSequence   int64
 	FirewallStatus     string
+	Cluster            []byte
 }
 
 type TargetProjectAssignment struct {

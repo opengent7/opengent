@@ -105,6 +105,10 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 	if err != nil {
 		return err
 	}
+	cluster, err := json.Marshal(clusterInfo(n.GetCluster()))
+	if err != nil {
+		return err
+	}
 	// 单条 UPDATE 同时完成"节点仍存在"的检查与写入：与删除并发时不会把已删除的节点标记为在线。
 	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		n, err := q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
@@ -112,6 +116,7 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 			Os: truncate(n.GetOs(), 64), Arch: truncate(n.GetArch(), 32), Kernel: truncate(n.GetKernel(), 128),
 			FormFactor: truncate(n.GetFormFactor(), 32), Kvm: n.GetKvm(), SandboxRuntimes: runtimes,
 			CgroupVersion: truncate(n.GetCgroupVersion(), 16), Capacity: capacity, ConnectedAt: ts(s.clock.Now()),
+			Cluster: cluster,
 		})
 		if err != nil {
 			return err
@@ -430,4 +435,76 @@ func normalizeRuntimes(in []string) ([]string, error) {
 		out[i] = truncate(runtime, 64)
 	}
 	return out, nil
+}
+
+// ClusterInfo 是 K8s / K3s 目标的 Operator 上报的集群信息（M2 K5），保存在 target_nodes.cluster，Docker 节点为空。
+// JSON 字段与 openapi.yaml 的 ClusterInfo 一致。
+type ClusterInfo struct {
+	Version        string                `json:"version,omitempty"`
+	Nodes          []ClusterNode         `json:"nodes,omitempty"`
+	StorageClasses []ClusterStorageClass `json:"storage_classes,omitempty"`
+	RuntimeClasses []ClusterRuntimeClass `json:"runtime_classes,omitempty"`
+}
+
+// ClusterNode 是集群中的一个节点。
+type ClusterNode struct {
+	Name             string            `json:"name"`
+	Ready            bool              `json:"ready"`
+	Arch             string            `json:"arch"`
+	OSImage          string            `json:"os_image"`
+	Kernel           string            `json:"kernel"`
+	ContainerRuntime string            `json:"container_runtime"`
+	Allocatable      resourceJSON      `json:"allocatable"`
+	Labels           map[string]string `json:"labels,omitempty"`
+}
+
+// ClusterStorageClass 是集群中的 StorageClass。
+type ClusterStorageClass struct {
+	Name           string `json:"name"`
+	Provisioner    string `json:"provisioner"`
+	IsDefault      bool   `json:"is_default"`
+	AllowExpansion bool   `json:"allow_expansion"`
+}
+
+// ClusterRuntimeClass 是集群中的 RuntimeClass。
+type ClusterRuntimeClass struct {
+	Name    string `json:"name"`
+	Handler string `json:"handler"`
+}
+
+// 集群信息的上限：防止异常或恶意的上报撑大节点行。
+const (
+	maxClusterNodes   = 500
+	maxClusterClasses = 100
+	maxNodeLabels     = 64
+)
+
+func clusterInfo(c *tunnelv1.ClusterInfo) ClusterInfo {
+	if c == nil {
+		return ClusterInfo{}
+	}
+	out := ClusterInfo{Version: truncate(c.GetVersion(), 64)}
+	for _, n := range c.GetNodes()[:min(len(c.GetNodes()), maxClusterNodes)] {
+		labels := map[string]string{}
+		for k, v := range n.GetLabels() {
+			if len(labels) >= maxNodeLabels {
+				break
+			}
+			labels[truncate(k, 253)] = truncate(v, 63)
+		}
+		out.Nodes = append(out.Nodes, ClusterNode{
+			Name: truncate(n.GetName(), 253), Ready: n.GetReady(), Arch: truncate(n.GetArch(), 32), OSImage: truncate(n.GetOsImage(), 128),
+			Kernel: truncate(n.GetKernel(), 128), ContainerRuntime: truncate(n.GetContainerRuntime(), 128),
+			Allocatable: resources(n.GetAllocatable()), Labels: labels,
+		})
+	}
+	for _, sc := range c.GetStorageClasses()[:min(len(c.GetStorageClasses()), maxClusterClasses)] {
+		out.StorageClasses = append(out.StorageClasses, ClusterStorageClass{
+			Name: truncate(sc.GetName(), 253), Provisioner: truncate(sc.GetProvisioner(), 253), IsDefault: sc.GetIsDefault(), AllowExpansion: sc.GetAllowExpansion(),
+		})
+	}
+	for _, rc := range c.GetRuntimeClasses()[:min(len(c.GetRuntimeClasses()), maxClusterClasses)] {
+		out.RuntimeClasses = append(out.RuntimeClasses, ClusterRuntimeClass{Name: truncate(rc.GetName(), 253), Handler: truncate(rc.GetHandler(), 63)})
+	}
+	return out
 }
