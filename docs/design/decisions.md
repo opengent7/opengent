@@ -1,10 +1,17 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-17（D-048：K8s 目标的 Go 依赖与 controller-gen）
+> 最后核对：2026-10-17（D-049：本地 S3 服务用 PGSTY Silo）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-049 本地开发与测试的 S3 服务用 PGSTY Silo（2026-10-17，有效）
+
+- 背景：M2 S1 需要一个本地 S3 兼容服务做 Compose 可选组件与集成测试。MinIO 上游已停止发布社区镜像（Docker Hub、quay.io 均无法拉取），产品负责人建议 PGSTY Silo（`pgsty/silo`，MinIO 社区分支）。
+- 决策：Compose 的可选 `objectstore` 服务与 `objectstore` 包的集成测试使用 `pgsty/silo`，以版本标签加多架构 digest 固定（当前 `RELEASE.2026-10-15T00-00-00Z`）。Silo 保留 S3 协议、存储格式与 `MINIO_*` 环境变量兼容；集成测试可用 `OPENGENT_TEST_OBJECTSTORE_IMAGE` 换成其他兼容镜像。平台代码只依赖通用 S3 操作（`minio-go`，D-047），不依赖 Silo / MinIO 的扩展接口。
+- 许可：Silo 为 AGPL-3.0-or-later。平台把它作为独立服务运行，不链接、不修改其代码；分发 Compose / Helm 时在部署文档中注明其许可，并保留改用任意 S3 兼容服务的配置路径。
+- 放弃：继续使用 MinIO 官方镜像（已停止发布）；RustFS、SeaweedFS、Garage 等（未验证，且 Silo 与已有 MinIO 生态兼容性最好）。
 
 ## D-048 K8s 目标的 Go 依赖：client-go 系列与 controller-gen（2026-10-17，有效）
 

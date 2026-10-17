@@ -47,7 +47,40 @@ type Server struct {
 	Secrets   Secrets   `koanf:"secrets"`
 	Tunnel    Tunnel    `koanf:"tunnel"`
 	Lifecycle Lifecycle `koanf:"lifecycle"`
+	// ObjectStore 是 S3 协议的对象存储（快照、桌面安装包；D-047）。Endpoint 为空表示未启用。
+	ObjectStore ObjectStore `koanf:"objectstore"`
 }
+
+// 对象存储的寻址风格：auto 由 SDK 按 Endpoint 判断；path 为 https://endpoint/bucket/key（MinIO 等自建服务常用）；
+// virtual 为 https://bucket.endpoint/key（多数云服务要求）。
+const (
+	AddressingAuto    = "auto"
+	AddressingPath    = "path"
+	AddressingVirtual = "virtual"
+)
+
+// ObjectStore 是 S3 协议对象存储的连接配置（M2 S1）。只使用通用 S3 操作，兼容 AWS S3、MinIO、阿里云 OSS、腾讯云 COS、
+// Cloudflare R2 等服务。
+type ObjectStore struct {
+	// Endpoint 是 host[:port]，不含协议（例如 oss-cn-hangzhou.aliyuncs.com、minio:9000）。
+	Endpoint string `koanf:"endpoint"`
+	// Secure 为 true 时使用 HTTPS。
+	Secure bool   `koanf:"secure"`
+	Region string `koanf:"region"`
+	Bucket string `koanf:"bucket"`
+	// AccessKey / SecretKey 是访问凭据；只来自环境变量或配置文件，不写日志。
+	AccessKey string `koanf:"access_key"`
+	SecretKey string `koanf:"secret_key"`
+	// AddressingStyle 取 auto / path / virtual。
+	AddressingStyle string `koanf:"addressing_style"`
+	// CAFile 是自建服务的 CA 证书（PEM）；为空时使用系统根证书。
+	CAFile string `koanf:"ca_file"`
+	// PresignTTL 是预签名 URL 的有效期（实例侧直接上传 / 下载快照时使用）。
+	PresignTTL time.Duration `koanf:"presign_ttl"`
+}
+
+// Enabled 表示配置了对象存储。
+func (o ObjectStore) Enabled() bool { return o.Endpoint != "" }
 
 // Lifecycle 是实例生命周期控制器的配置（M1a 任务 B5）。
 type Lifecycle struct {
@@ -218,6 +251,10 @@ var serverDefaults = map[string]any{
 	"lifecycle.ready_timeout":       "5m",
 	"lifecycle.stop_grace":          "60s",
 	"lifecycle.idle_check_interval": "1m",
+	"objectstore.secure":            true,
+	"objectstore.region":            "us-east-1",
+	"objectstore.addressing_style":  AddressingAuto,
+	"objectstore.presign_ttl":       "15m",
 	"mail.timeout":                  "15s",
 	"bootstrap.admin_email":         "admin@opengent.local",
 	"bootstrap.admin_name":          "Super Admin",
@@ -424,6 +461,9 @@ func (c *Server) Validate() error {
 	if c.Lifecycle.Workers <= 0 || c.Lifecycle.EnsureTimeout <= 0 || c.Lifecycle.ReadyTimeout <= 0 || c.Lifecycle.StopGrace <= 0 {
 		errs = append(errs, errors.New("lifecycle: workers and timeouts must be positive"))
 	}
+	if err := c.ObjectStore.validate(); err != nil {
+		errs = append(errs, err)
+	}
 	if !strings.Contains(c.Bootstrap.AdminEmail, "@") {
 		errs = append(errs, errors.New("bootstrap.admin_email must be an email address"))
 	}
@@ -494,4 +534,27 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// validate 只在启用对象存储时检查：端点不含协议、桶与凭据齐全、寻址风格合法、预签名有效期在 1 分钟到 12 小时之间。
+func (o ObjectStore) validate() error {
+	if !o.Enabled() {
+		return nil
+	}
+	var errs []error
+	if strings.Contains(o.Endpoint, "://") || strings.Contains(o.Endpoint, "/") {
+		errs = append(errs, errors.New("objectstore.endpoint must be host[:port] without a scheme or path (use objectstore.secure for https)"))
+	}
+	if o.Bucket == "" || o.AccessKey == "" || o.SecretKey == "" {
+		errs = append(errs, errors.New("objectstore.bucket, objectstore.access_key and objectstore.secret_key are required when objectstore.endpoint is set"))
+	}
+	switch o.AddressingStyle {
+	case AddressingAuto, AddressingPath, AddressingVirtual:
+	default:
+		errs = append(errs, fmt.Errorf("objectstore.addressing_style must be %q, %q or %q", AddressingAuto, AddressingPath, AddressingVirtual))
+	}
+	if o.PresignTTL < time.Minute || o.PresignTTL > 12*time.Hour {
+		errs = append(errs, errors.New("objectstore.presign_ttl must be between 1m and 12h"))
+	}
+	return errors.Join(errs...)
 }

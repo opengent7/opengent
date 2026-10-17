@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-17（基线提交 356d02c；M3 E1 桌面端、R6、R13、C12）
+> 最后核对：2026-10-17（基线提交 a27425b；可选对象存储 profile）
 > 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -70,6 +70,16 @@ make runtime-image-push       # 输出 localhost:5000/opengent/runtime@sha256:�
 ```
 
 超级管理员 `POST /runtimes`（`image` 用 `127.0.0.1:5000/opengent/runtime@sha256:…`，Node Agent 在宿主机网络中拉取），再 `:publish` 与 `:set-default`。租户管理员 `POST /model-providers` 配置 Anthropic 兼容（Claude Code）与 OpenAI Responses 兼容（Codex）的供应商，Key 只写不读；修改后需重启实例生效。
+
+## 对象存储（可选）
+
+快照与桌面安装包使用 S3 协议的对象存储（M2，D-047）。平台只使用通用 S3 操作，可以接任意 S3 兼容服务；Compose 自带一个可选的本地服务 `objectstore`（PGSTY Silo，MinIO 社区分支，AGPL-3.0，作为独立服务运行，D-049），以 profile 启动：
+
+```bash
+docker compose --profile objectstore up -d objectstore   # S3 API 127.0.0.1:9100，控制台 127.0.0.1:9101
+```
+
+凭据取 `OPENGENT_OBJECTSTORE__ACCESS_KEY` / `OPENGENT_OBJECTSTORE__SECRET_KEY`（未设置时为开发默认值，生产必须改掉）。控制面从 S2 起读取 `OPENGENT_OBJECTSTORE__*`（`ENDPOINT` 为空表示未启用，示例见 `.env.example`）；改用外部服务时不启用本 profile，把 `ENDPOINT`、`SECURE`、`BUCKET`、`ADDRESSING_STYLE`（自建服务常用 `path`，云服务常用 `virtual`）指向它即可，桶需预先创建。
 
 ## 使用实例
 
