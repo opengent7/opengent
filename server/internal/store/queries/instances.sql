@@ -39,7 +39,7 @@ SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'pur
 -- 已完成调度的创建/重试会离开 schedule 阶段；用于节点记录缺失时阻止本地卷被误迁移。
 SELECT EXISTS (
     SELECT 1 FROM operations
-    WHERE tenant_id = $1 AND instance_id = $2 AND type IN ('create', 'retry')
+    WHERE tenant_id = $1 AND instance_id = $2 AND type IN ('create', 'retry', 'rebuild')
       AND phase NOT IN ('', 'schedule')
 ) AS placed;
 
@@ -81,6 +81,12 @@ RETURNING *;
 UPDATE agent_instances
 SET target_id = sqlc.arg('target_id'), node_id = sqlc.arg('node_id'), sandbox_runtime = sqlc.arg('sandbox_runtime'),
     updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ClearInstancePlacement :exec
+-- 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。
+UPDATE agent_instances
+SET target_id = coalesce(sqlc.narg('target_id'), target_id), node_id = NULL, sandbox_runtime = '', updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: SetInstanceDeleteAfter :exec
@@ -210,6 +216,14 @@ INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, ph
                         started_at, finished_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (instance_id) WHERE status IN ('pending', 'running') DO NOTHING
+RETURNING *;
+
+-- name: SetOperationSnapshotParams :one
+-- 快照与重建的参数，在开始操作的同一事务中写入。
+UPDATE operations
+SET snapshot_id = sqlc.narg('snapshot_id'), restore_snapshot_id = sqlc.narg('restore_snapshot_id'),
+    resume_state = sqlc.arg('resume_state'), rebuild_target_id = sqlc.narg('rebuild_target_id'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: GetOperation :one

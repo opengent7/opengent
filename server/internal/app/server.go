@@ -26,6 +26,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/domain"
 	apphttp "github.com/opengent7/opengent/server/internal/http"
 	"github.com/opengent7/opengent/server/internal/http/handler"
 	"github.com/opengent7/opengent/server/internal/i18n"
@@ -254,7 +255,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		install.CAFingerprint = tunnel.CertificateFingerprint(ca.Certificate())
 	}
 	// 对象存储（D-047）：快照密文等。未配置时快照接口仍可用（不会有带对象的快照）。
-	var snapshotObjects service.SnapshotObjects
+	var (
+		snapshotObjects service.SnapshotObjects
+		snapshotStorage *service.SnapshotStorage
+	)
 	if o := cfg.ObjectStore; o.Enabled() {
 		objects, err := objectstore.New(objectstore.Config{
 			Endpoint: o.Endpoint, Secure: o.Secure, Region: o.Region, Bucket: o.Bucket, AccessKey: o.AccessKey,
@@ -264,6 +268,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			return nil, fmt.Errorf("object storage: %w", err)
 		}
 		snapshotObjects = objects
+		if box.Configured() {
+			snapshotStorage = service.NewSnapshotStorage(objects, box)
+		} else {
+			logger.WarnContext(ctx, "secrets.master_key is not set; instance snapshots and rebuilds are disabled")
+		}
 	}
 	providers := service.NewModelProviderService(db, rec, box)
 	// G4 之前供应商自己保存的 API Key 迁移为租户级密钥（幂等；之后的版本删除旧列）。
@@ -289,6 +298,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return nil, err
 	}
 	nodes := service.NewNodeService(db, rec, clk, lc.Queue, tr, logger)
+	instances := service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
+		Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
+	})
+	if snapshotStorage != nil {
+		// 快照与重建（M2 S4）：实例经出站代理直接访问对象存储，平台为所有实例隐式放行它的地址。
+		lc.Controller.SetSnapshotStorage(snapshotStorage)
+		instances.EnableSnapshots()
+	}
 	tenants := service.NewTenantService(db, rec, hasher, lc.Queue)
 	bus := pubsub.NewPostgres(db.Pool(), logger)
 	policies := service.NewLifecyclePolicyService(db, rec, clk)
@@ -302,9 +319,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment),
 		PublicURL: cfg.HTTP.PublicURL,
 		Targets:   service.NewTargetService(db, rec, clk, install, lc.Queue),
-		Instances: service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
-			Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
-		}),
+		Instances: instances,
 
 		ModelProviders:    providers,
 		Secrets:           service.NewSecretService(db, rec, box),
@@ -331,6 +346,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	egressSvc := service.NewEgressService(db, rec, clk, lc.Queue, lc.Controller, notifier, logger.With("component", "egress"))
 	api.Egress, api.EgressRequests, api.EgressBlocks = egressSvc, egressSvc, egressSvc
+	if snapshotStorage != nil {
+		egressSvc.SetPlatformRules(domain.ObjectStoreEgressRules(cfg.ObjectStore.Endpoint, cfg.ObjectStore.Secure, cfg.ObjectStore.Bucket))
+	}
 	lc.Controller.SetEgressSyncer(egressSvc)
 	lc.Controller.SetCapabilitySource(caps.InstancePayload)
 	caps.SetSyncer(lc.Queue)

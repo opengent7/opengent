@@ -94,7 +94,7 @@ running>stopping stopping>stopped hibernated>stopped stopped>starting hibernated
 reclaiming>archived archived>provisioning archived>purged failed>pending
 running>unavailable hibernated>unavailable stopped>unavailable unavailable>running unavailable>hibernated unavailable>stopped
 running>snapshotting hibernated>snapshotting stopped>snapshotting failed>snapshotting
-snapshotting>running snapshotting>hibernated snapshotting>stopped
+snapshotting>running snapshotting>hibernated snapshotting>stopped snapshotting>failed
 running>rebuilding hibernated>rebuilding stopped>rebuilding failed>rebuilding unavailable>rebuilding
 rebuilding>starting rebuilding>failed
 running>delete_pending hibernated>delete_pending stopped>delete_pending failed>delete_pending unavailable>delete_pending

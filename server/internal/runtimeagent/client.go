@@ -33,6 +33,17 @@ type Pairing struct {
 	ExpiresAt  string   `json:"expires_at"`
 }
 
+// StatusError 是 Runtime Agent 返回的非预期 HTTP 状态。
+type StatusError struct {
+	Method, Path string
+	Code         int
+	Body         string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s %s: status %d: %s", e.Method, e.Path, e.Code, e.Body)
+}
+
 func (c *Client) http() *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
@@ -80,7 +91,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 		if path == "/v1/config" && resp.StatusCode == http.StatusConflict {
 			return fmt.Errorf("%w: %s", ErrStaleConfiguration, bytes.TrimSpace(msg))
 		}
-		return fmt.Errorf("%s %s: status %d: %s", method, path, resp.StatusCode, bytes.TrimSpace(msg))
+		return &StatusError{Method: method, Path: path, Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg))}
 	}
 	if out != nil {
 		return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
@@ -138,5 +149,38 @@ func (c *Client) Activity(ctx context.Context) (Activity, error) {
 func (c *Client) Drain(ctx context.Context) (DrainResult, error) {
 	var out DrainResult
 	err := c.do(ctx, http.MethodPost, "/v1/drain", nil, &out, http.StatusOK)
+	return out, err
+}
+
+// ErrNoJob 表示 Runtime Agent 没有该类任务的记录（例如容器重启后内存中的任务状态丢失）。
+var ErrNoJob = errors.New("runtime agent has no such job")
+
+// StartSnapshot 启动快照任务（同一快照的重复请求沿用已有任务）。
+func (c *Client) StartSnapshot(ctx context.Context, req SnapshotRequest) error {
+	return c.do(ctx, http.MethodPost, "/v1/snapshot", req, nil, http.StatusAccepted)
+}
+
+// SnapshotStatus 返回最近一次快照任务的状态；没有任务时返回 ErrNoJob。
+func (c *Client) SnapshotStatus(ctx context.Context) (JobStatus, error) {
+	return c.jobStatus(ctx, "/v1/snapshot")
+}
+
+// StartRestore 启动恢复任务（同一快照的重复请求沿用已有任务）。
+func (c *Client) StartRestore(ctx context.Context, req RestoreRequest) error {
+	return c.do(ctx, http.MethodPost, "/v1/restore", req, nil, http.StatusAccepted)
+}
+
+// RestoreStatus 返回最近一次恢复任务的状态；没有任务时返回 ErrNoJob。
+func (c *Client) RestoreStatus(ctx context.Context) (JobStatus, error) {
+	return c.jobStatus(ctx, "/v1/restore")
+}
+
+func (c *Client) jobStatus(ctx context.Context, path string) (JobStatus, error) {
+	var out JobStatus
+	err := c.do(ctx, http.MethodGet, path, nil, &out, http.StatusOK)
+	var se *StatusError
+	if errors.As(err, &se) && se.Code == http.StatusNotFound {
+		return out, ErrNoJob
+	}
 	return out, err
 }

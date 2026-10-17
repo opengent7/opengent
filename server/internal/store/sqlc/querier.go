@@ -21,6 +21,8 @@ type Querier interface {
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
+	// 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。
+	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
 	CompleteHTTPIdempotency(ctx context.Context, arg CompleteHTTPIdempotencyParams) (int64, error)
 	CompleteSnapshot(ctx context.Context, arg CompleteSnapshotParams) (Snapshot, error)
@@ -116,6 +118,8 @@ type Querier interface {
 	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
 	// 第一次汇总从最早的原始事件开始。
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
+	// 未完成的快照标记为失败（已完成或正在删除的不变）。
+	FailSnapshot(ctx context.Context, arg FailSnapshotParams) error
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
 	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
@@ -186,6 +190,7 @@ type Querier interface {
 	// Skill 版本的包（下发到实例时读取）。
 	GetSkillPackage(ctx context.Context, arg GetSkillPackageParams) (GetSkillPackageRow, error)
 	GetSnapshot(ctx context.Context, arg GetSnapshotParams) (Snapshot, error)
+	GetSnapshotByID(ctx context.Context, arg GetSnapshotByIDParams) (Snapshot, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
 	GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (TargetNode, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
@@ -214,6 +219,7 @@ type Querier interface {
 	// 启动、唤醒、重试已放置实例前读取。FOR SHARE 与排空事务的 UPDATE 串行化，
 	// 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。
 	IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) (bool, error)
+	LatestAvailableSnapshot(ctx context.Context, arg LatestAvailableSnapshotParams) (Snapshot, error)
 	// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
 	// 租户内有效的租户管理员（审批通知的接收人）。
@@ -418,6 +424,8 @@ type Querier interface {
 	SetOperationIdempotencyFingerprint(ctx context.Context, arg SetOperationIdempotencyFingerprintParams) error
 	// 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
 	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)
+	// 快照与重建的参数，在开始操作的同一事务中写入。
+	SetOperationSnapshotParams(ctx context.Context, arg SetOperationSnapshotParamsParams) (Operation, error)
 	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
 	SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusParams) (Snapshot, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
@@ -428,6 +436,8 @@ type Querier interface {
 	SkillVersionNumbers(ctx context.Context, tenantID string) ([]SkillVersionNumbersRow, error)
 	// 快照占用的存储（需求文档 §5.3.7"配额"）：租户、项目、成员（实例所有者）三级的密文大小之和。
 	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
+	// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
+	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)

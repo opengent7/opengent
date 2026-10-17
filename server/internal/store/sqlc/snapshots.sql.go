@@ -12,19 +12,25 @@ import (
 )
 
 const completeSnapshot = `-- name: CompleteSnapshot :one
-UPDATE snapshots SET status = 'available', size_bytes = $3, error = '', completed_at = now(), updated_at = now()
+UPDATE snapshots SET status = 'available', size_bytes = $3, segments = $4, error = '', completed_at = now(), updated_at = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at
+RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments
 `
 
 type CompleteSnapshotParams struct {
 	TenantID  string
 	ID        string
 	SizeBytes int64
+	Segments  int32
 }
 
 func (q *Queries) CompleteSnapshot(ctx context.Context, arg CompleteSnapshotParams) (Snapshot, error) {
-	row := q.db.QueryRow(ctx, completeSnapshot, arg.TenantID, arg.ID, arg.SizeBytes)
+	row := q.db.QueryRow(ctx, completeSnapshot,
+		arg.TenantID,
+		arg.ID,
+		arg.SizeBytes,
+		arg.Segments,
+	)
 	var i Snapshot
 	err := row.Scan(
 		&i.ID,
@@ -45,6 +51,7 @@ func (q *Queries) CompleteSnapshot(ctx context.Context, arg CompleteSnapshotPara
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.ExpiresAt,
+		&i.Segments,
 	)
 	return i, err
 }
@@ -53,7 +60,7 @@ const createSnapshot = `-- name: CreateSnapshot :one
 
 INSERT INTO snapshots (id, tenant_id, project_id, instance_id, owner_id, type, object_key, runtime_version_id, operation_id, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at
+RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments
 `
 
 type CreateSnapshotParams struct {
@@ -103,6 +110,7 @@ func (q *Queries) CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) 
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.ExpiresAt,
+		&i.Segments,
 	)
 	return i, err
 }
@@ -121,8 +129,25 @@ func (q *Queries) DeleteSnapshot(ctx context.Context, arg DeleteSnapshotParams) 
 	return err
 }
 
+const failSnapshot = `-- name: FailSnapshot :exec
+UPDATE snapshots SET status = 'failed', error = $3, updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND status IN ('pending', 'uploading')
+`
+
+type FailSnapshotParams struct {
+	TenantID string
+	ID       string
+	Error    string
+}
+
+// 未完成的快照标记为失败（已完成或正在删除的不变）。
+func (q *Queries) FailSnapshot(ctx context.Context, arg FailSnapshotParams) error {
+	_, err := q.db.Exec(ctx, failSnapshot, arg.TenantID, arg.ID, arg.Error)
+	return err
+}
+
 const getSnapshot = `-- name: GetSnapshot :one
-SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at FROM snapshots WHERE tenant_id = $1 AND instance_id = $2 AND id = $3
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments FROM snapshots WHERE tenant_id = $1 AND instance_id = $2 AND id = $3
 `
 
 type GetSnapshotParams struct {
@@ -153,12 +178,88 @@ func (q *Queries) GetSnapshot(ctx context.Context, arg GetSnapshotParams) (Snaps
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.ExpiresAt,
+		&i.Segments,
+	)
+	return i, err
+}
+
+const getSnapshotByID = `-- name: GetSnapshotByID :one
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments FROM snapshots WHERE tenant_id = $1 AND id = $2
+`
+
+type GetSnapshotByIDParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetSnapshotByID(ctx context.Context, arg GetSnapshotByIDParams) (Snapshot, error) {
+	row := q.db.QueryRow(ctx, getSnapshotByID, arg.TenantID, arg.ID)
+	var i Snapshot
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.InstanceID,
+		&i.OwnerID,
+		&i.Type,
+		&i.Status,
+		&i.ObjectKey,
+		&i.SizeBytes,
+		&i.WrappedKey,
+		&i.RuntimeVersionID,
+		&i.OperationID,
+		&i.Error,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedAt,
+		&i.ExpiresAt,
+		&i.Segments,
+	)
+	return i, err
+}
+
+const latestAvailableSnapshot = `-- name: LatestAvailableSnapshot :one
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments FROM snapshots
+WHERE tenant_id = $1 AND instance_id = $2 AND status = 'available'
+ORDER BY completed_at DESC, id DESC
+LIMIT 1
+`
+
+type LatestAvailableSnapshotParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+func (q *Queries) LatestAvailableSnapshot(ctx context.Context, arg LatestAvailableSnapshotParams) (Snapshot, error) {
+	row := q.db.QueryRow(ctx, latestAvailableSnapshot, arg.TenantID, arg.InstanceID)
+	var i Snapshot
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.InstanceID,
+		&i.OwnerID,
+		&i.Type,
+		&i.Status,
+		&i.ObjectKey,
+		&i.SizeBytes,
+		&i.WrappedKey,
+		&i.RuntimeVersionID,
+		&i.OperationID,
+		&i.Error,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedAt,
+		&i.ExpiresAt,
+		&i.Segments,
 	)
 	return i, err
 }
 
 const listInstanceSnapshotsPage = `-- name: ListInstanceSnapshotsPage :many
-SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at FROM snapshots
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments FROM snapshots
 WHERE tenant_id = $1 AND instance_id = $2
   AND ($3::timestamptz IS NULL
        OR (created_at, id) < ($3::timestamptz, $4::text))
@@ -209,6 +310,7 @@ func (q *Queries) ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanc
 			&i.UpdatedAt,
 			&i.CompletedAt,
 			&i.ExpiresAt,
+			&i.Segments,
 		); err != nil {
 			return nil, err
 		}
@@ -221,7 +323,7 @@ func (q *Queries) ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanc
 }
 
 const lockSnapshot = `-- name: LockSnapshot :one
-SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at FROM snapshots WHERE tenant_id = $1 AND instance_id = $2 AND id = $3 FOR UPDATE
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments FROM snapshots WHERE tenant_id = $1 AND instance_id = $2 AND id = $3 FOR UPDATE
 `
 
 type LockSnapshotParams struct {
@@ -252,6 +354,7 @@ func (q *Queries) LockSnapshot(ctx context.Context, arg LockSnapshotParams) (Sna
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.ExpiresAt,
+		&i.Segments,
 	)
 	return i, err
 }
@@ -259,7 +362,7 @@ func (q *Queries) LockSnapshot(ctx context.Context, arg LockSnapshotParams) (Sna
 const setSnapshotStatus = `-- name: SetSnapshotStatus :one
 UPDATE snapshots SET status = $3, error = $4, updated_at = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at
+RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments
 `
 
 type SetSnapshotStatusParams struct {
@@ -296,6 +399,7 @@ func (q *Queries) SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusPa
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.ExpiresAt,
+		&i.Segments,
 	)
 	return i, err
 }
@@ -326,5 +430,45 @@ func (q *Queries) SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (S
 	row := q.db.QueryRow(ctx, snapshotUsage, arg.ProjectID, arg.OwnerID, arg.TenantID)
 	var i SnapshotUsageRow
 	err := row.Scan(&i.TenantBytes, &i.ProjectBytes, &i.MemberBytes)
+	return i, err
+}
+
+const startSnapshotUpload = `-- name: StartSnapshotUpload :one
+UPDATE snapshots SET status = 'uploading', wrapped_key = coalesce(wrapped_key, $1), updated_at = now()
+WHERE tenant_id = $2 AND id = $3 AND status IN ('pending', 'uploading')
+RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments
+`
+
+type StartSnapshotUploadParams struct {
+	WrappedKey []byte
+	TenantID   string
+	ID         string
+}
+
+// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
+func (q *Queries) StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error) {
+	row := q.db.QueryRow(ctx, startSnapshotUpload, arg.WrappedKey, arg.TenantID, arg.ID)
+	var i Snapshot
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.InstanceID,
+		&i.OwnerID,
+		&i.Type,
+		&i.Status,
+		&i.ObjectKey,
+		&i.SizeBytes,
+		&i.WrappedKey,
+		&i.RuntimeVersionID,
+		&i.OperationID,
+		&i.Error,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CompletedAt,
+		&i.ExpiresAt,
+		&i.Segments,
+	)
 	return i, err
 }

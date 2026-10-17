@@ -97,8 +97,8 @@ func (j *snapshotJobs) status(kind string) (JobStatus, bool) {
 	return JobStatus{}, false
 }
 
-// snapshotJobTimeout 是一次快照或恢复的上限（数十 GB 的工作区也应在此之内完成）。
-const snapshotJobTimeout = 2 * time.Hour
+// SnapshotJobTimeout 是一次快照或恢复的上限（数十 GB 的工作区也应在此之内完成）。
+const SnapshotJobTimeout = 2 * time.Hour
 
 func validKey(k []byte) bool { return len(k) == snapshot.KeySize }
 
@@ -126,7 +126,7 @@ func (a *Agent) startSnapshot(w http.ResponseWriter, r *http.Request) {
 
 // runSnapshot 停止 T3（控制面已排空）后打包、加密并按段上传。
 func (a *Agent) runSnapshot(vs VolumeStreamer, req SnapshotRequest, st *JobStatus) {
-	ctx, cancel := context.WithTimeout(context.Background(), snapshotJobTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), SnapshotJobTimeout)
 	defer cancel()
 	segSize := req.SegmentSize
 	if segSize <= 0 || segSize > 256<<20 {
@@ -187,7 +187,7 @@ func (a *Agent) startRestore(w http.ResponseWriter, r *http.Request) {
 
 // runRestore 下载、解密并恢复到（新建的）持久卷；T3 尚未启动（控制面在恢复完成后才下发配置）。
 func (a *Agent) runRestore(vs VolumeStreamer, req RestoreRequest, st *JobStatus) {
-	ctx, cancel := context.WithTimeout(context.Background(), snapshotJobTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), SnapshotJobTimeout)
 	defer cancel()
 	sr := &snapshot.SegmentReader{Count: len(req.URLs), Get: func(i int) (io.ReadCloser, error) {
 		return a.getSegment(ctx, req.URLs[i])

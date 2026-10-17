@@ -1936,6 +1936,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/instances/{instance}:snapshot": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 创建快照
+         * @description 为 `running`、`hibernated`、`stopped`、`failed` 的实例创建手动快照（需求文档 §5.3.7），期间为 `snapshotting`。
+         *     运行中的实例先排空并停止 T3 再打包，完成后重新启动 T3；其他实例只启动容器（不启动 T3）打包，完成后再释放计算资源。
+         *     完成后回到快照前的状态（`failed` 回到 `stopped`）。快照失败时实例同样回到原状态，操作为 failed（`SNAPSHOT_FAILED`），
+         *     快照记录为 failed。操作的 `snapshot_id` 是新快照，可在快照列表中查看进度。
+         *     需要平台配置对象存储；实例所有者、项目管理员或租户管理员可以操作。
+         *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含实例没有所在节点）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`（存储）、`UNAVAILABLE`（未配置对象存储）。
+         */
+        post: operations["snapshotInstance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instances/{instance}:rebuild": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重建实例
+         * @description 销毁实例的计算资源与持久卷，按当前规格、Runtime 版本与 Agent 版本重新创建，再从快照恢复数据（需求文档 §5.3.7），
+         *     期间为 `rebuilding`，完成后为 `running`。
+         *     `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
+         *     快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+         *     `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
+         *     所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
+         *     `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
+         *     错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+         */
+        post: operations["rebuildInstance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/instances/{instance}:connect": {
         parameters: {
             query?: never;
@@ -4636,9 +4702,13 @@ export interface components {
             id: string;
             instance_id: string;
             /** @enum {string} */
-            type: "create" | "start" | "stop" | "delete" | "purge" | "undelete" | "retry" | "hibernate" | "wake" | "restart" | "keep_awake";
+            type: "create" | "start" | "stop" | "delete" | "purge" | "undelete" | "retry" | "hibernate" | "wake" | "restart" | "keep_awake" | "snapshot" | "rebuild";
             /** @enum {string} */
             status: "pending" | "running" | "succeeded" | "failed";
+            /** @description 本次操作创建的快照（`snapshot` 的手动快照、`rebuild` 的重建前快照） */
+            snapshot_id?: string;
+            /** @description 重建时恢复的快照（`rebuild`） */
+            restore_snapshot_id?: string;
             error_code: string;
             error_message: string;
             /** Format: date-time */
@@ -4647,6 +4717,17 @@ export interface components {
             started_at?: string;
             /** Format: date-time */
             finished_at?: string;
+        };
+        RebuildInstanceRequest: {
+            /** @description 恢复的快照（必须属于该实例且可用）；省略时使用重建前快照，跳过重建前快照时使用最近一份可用快照 */
+            snapshot_id?: string;
+            /** @description 重建到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标 */
+            target_id?: string;
+            /**
+             * @description 不创建重建前快照
+             * @default false
+             */
+            skip_snapshot: boolean;
         };
         InstanceOperation: {
             instance: components["schemas"]["Instance"];
@@ -9648,6 +9729,66 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             422: components["responses"]["Error"];
+        };
+    };
+    snapshotInstance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["InstanceOperation"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    rebuildInstance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                 *     }
+                 */
+                "application/json": components["schemas"]["RebuildInstanceRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["InstanceOperation"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     connectInstance: {

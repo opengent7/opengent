@@ -11,6 +11,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearInstancePlacement = `-- name: ClearInstancePlacement :exec
+UPDATE agent_instances
+SET target_id = coalesce($1, target_id), node_id = NULL, sandbox_runtime = '', updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+`
+
+type ClearInstancePlacementParams struct {
+	TargetID pgtype.Text
+	TenantID string
+	ID       string
+}
+
+// 重建时旧的计算资源与卷已删除：清除节点，换到指定的执行目标（为空时保持原目标），重新调度。
+func (q *Queries) ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error {
+	_, err := q.db.Exec(ctx, clearInstancePlacement, arg.TargetID, arg.TenantID, arg.ID)
+	return err
+}
+
 const clearInstanceSessionRevokePending = `-- name: ClearInstanceSessionRevokePending :execrows
 UPDATE agent_instances
 SET session_revoke_version = 0, updated_at = now()
@@ -132,7 +150,7 @@ INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, ph
                         started_at, finished_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (instance_id) WHERE status IN ('pending', 'running') DO NOTHING
-RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id
 `
 
 type CreateOperationParams struct {
@@ -191,6 +209,10 @@ func (q *Queries) CreateOperation(ctx context.Context, arg CreateOperationParams
 		&i.UpdatedAt,
 		&i.StopGraceSeconds,
 		&i.IdempotencyFingerprint,
+		&i.SnapshotID,
+		&i.RestoreSnapshotID,
+		&i.ResumeState,
+		&i.RebuildTargetID,
 	)
 	return i, err
 }
@@ -200,7 +222,7 @@ UPDATE operations
 SET status = $1, error_code = $2, error_message = $3,
     started_at = coalesce(started_at, now()), finished_at = now(), updated_at = now()
 WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id
 `
 
 type FinishOperationParams struct {
@@ -243,12 +265,16 @@ func (q *Queries) FinishOperation(ctx context.Context, arg FinishOperationParams
 		&i.UpdatedAt,
 		&i.StopGraceSeconds,
 		&i.IdempotencyFingerprint,
+		&i.SnapshotID,
+		&i.RestoreSnapshotID,
+		&i.ResumeState,
+		&i.RebuildTargetID,
 	)
 	return i, err
 }
 
 const getActiveOperation = `-- name: GetActiveOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running')
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running')
 `
 
 type GetActiveOperationParams struct {
@@ -282,6 +308,10 @@ func (q *Queries) GetActiveOperation(ctx context.Context, arg GetActiveOperation
 		&i.UpdatedAt,
 		&i.StopGraceSeconds,
 		&i.IdempotencyFingerprint,
+		&i.SnapshotID,
+		&i.RestoreSnapshotID,
+		&i.ResumeState,
+		&i.RebuildTargetID,
 	)
 	return i, err
 }
@@ -435,7 +465,7 @@ func (q *Queries) GetInstanceRoute(ctx context.Context, id string) (GetInstanceR
 }
 
 const getLatestOperation = `-- name: GetLatestOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id FROM operations WHERE tenant_id = $1 AND instance_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1
 `
 
 type GetLatestOperationParams struct {
@@ -470,12 +500,16 @@ func (q *Queries) GetLatestOperation(ctx context.Context, arg GetLatestOperation
 		&i.UpdatedAt,
 		&i.StopGraceSeconds,
 		&i.IdempotencyFingerprint,
+		&i.SnapshotID,
+		&i.RestoreSnapshotID,
+		&i.ResumeState,
+		&i.RebuildTargetID,
 	)
 	return i, err
 }
 
 const getOperation = `-- name: GetOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint FROM operations WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id FROM operations WHERE tenant_id = $1 AND id = $2
 `
 
 type GetOperationParams struct {
@@ -509,12 +543,16 @@ func (q *Queries) GetOperation(ctx context.Context, arg GetOperationParams) (Ope
 		&i.UpdatedAt,
 		&i.StopGraceSeconds,
 		&i.IdempotencyFingerprint,
+		&i.SnapshotID,
+		&i.RestoreSnapshotID,
+		&i.ResumeState,
+		&i.RebuildTargetID,
 	)
 	return i, err
 }
 
 const getOperationByIdempotencyKey = `-- name: GetOperationByIdempotencyKey :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint FROM operations
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id FROM operations
 WHERE tenant_id = $1 AND requested_by = $2 AND idempotency_key = $3
   AND created_at > $4
 ORDER BY created_at DESC
@@ -560,6 +598,10 @@ func (q *Queries) GetOperationByIdempotencyKey(ctx context.Context, arg GetOpera
 		&i.UpdatedAt,
 		&i.StopGraceSeconds,
 		&i.IdempotencyFingerprint,
+		&i.SnapshotID,
+		&i.RestoreSnapshotID,
+		&i.ResumeState,
+		&i.RebuildTargetID,
 	)
 	return i, err
 }
@@ -567,7 +609,7 @@ func (q *Queries) GetOperationByIdempotencyKey(ctx context.Context, arg GetOpera
 const instanceHasPlacementHistory = `-- name: InstanceHasPlacementHistory :one
 SELECT EXISTS (
     SELECT 1 FROM operations
-    WHERE tenant_id = $1 AND instance_id = $2 AND type IN ('create', 'retry')
+    WHERE tenant_id = $1 AND instance_id = $2 AND type IN ('create', 'retry', 'rebuild')
       AND phase NOT IN ('', 'schedule')
 ) AS placed
 `
@@ -1153,7 +1195,7 @@ func (q *Queries) LockInstanceIdempotencyKey(ctx context.Context, arg LockInstan
 }
 
 const lockOperation = `-- name: LockOperation :one
-SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint FROM operations WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id FROM operations WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockOperationParams struct {
@@ -1187,6 +1229,10 @@ func (q *Queries) LockOperation(ctx context.Context, arg LockOperationParams) (O
 		&i.UpdatedAt,
 		&i.StopGraceSeconds,
 		&i.IdempotencyFingerprint,
+		&i.SnapshotID,
+		&i.RestoreSnapshotID,
+		&i.ResumeState,
+		&i.RebuildTargetID,
 	)
 	return i, err
 }
@@ -1668,7 +1714,7 @@ SET phase = $1, status = 'running', attempts = $2,
     node_result = '', node_error = '',
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = $3 AND id = $4
-RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id
 `
 
 type SetOperationPhaseParams struct {
@@ -1710,6 +1756,69 @@ func (q *Queries) SetOperationPhase(ctx context.Context, arg SetOperationPhasePa
 		&i.UpdatedAt,
 		&i.StopGraceSeconds,
 		&i.IdempotencyFingerprint,
+		&i.SnapshotID,
+		&i.RestoreSnapshotID,
+		&i.ResumeState,
+		&i.RebuildTargetID,
+	)
+	return i, err
+}
+
+const setOperationSnapshotParams = `-- name: SetOperationSnapshotParams :one
+UPDATE operations
+SET snapshot_id = $1, restore_snapshot_id = $2,
+    resume_state = $3, rebuild_target_id = $4, updated_at = now()
+WHERE tenant_id = $5 AND id = $6
+RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id
+`
+
+type SetOperationSnapshotParamsParams struct {
+	SnapshotID        pgtype.Text
+	RestoreSnapshotID pgtype.Text
+	ResumeState       string
+	RebuildTargetID   pgtype.Text
+	TenantID          string
+	ID                string
+}
+
+// 快照与重建的参数，在开始操作的同一事务中写入。
+func (q *Queries) SetOperationSnapshotParams(ctx context.Context, arg SetOperationSnapshotParamsParams) (Operation, error) {
+	row := q.db.QueryRow(ctx, setOperationSnapshotParams,
+		arg.SnapshotID,
+		arg.RestoreSnapshotID,
+		arg.ResumeState,
+		arg.RebuildTargetID,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i Operation
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.InstanceID,
+		&i.Type,
+		&i.Status,
+		&i.Phase,
+		&i.PhaseStartedAt,
+		&i.ActorType,
+		&i.RequestedBy,
+		&i.IdempotencyKey,
+		&i.Attempts,
+		&i.NodeResult,
+		&i.NodeError,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.UpdatedAt,
+		&i.StopGraceSeconds,
+		&i.IdempotencyFingerprint,
+		&i.SnapshotID,
+		&i.RestoreSnapshotID,
+		&i.ResumeState,
+		&i.RebuildTargetID,
 	)
 	return i, err
 }

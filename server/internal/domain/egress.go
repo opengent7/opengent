@@ -224,6 +224,40 @@ func BuildEgressPolicy(rules []EgressRule, presetDomains []string, now time.Time
 	return out
 }
 
+// ObjectStoreEgressRules 返回实例访问平台对象存储所需的允许规则（快照直传，M2 S4）。endpoint 为 host[:port]；
+// 预签名地址可能是路径风格（endpoint）或虚拟主机风格（bucket.endpoint），两者都放行。IP 字面量的端点用单地址 CIDR 规则
+// 放行（私有地址只有被显式规则覆盖时才能访问）。endpoint 无效时返回 nil。
+func ObjectStoreEgressRules(endpoint string, secure bool, bucket string) []EgressRule {
+	scheme := "http://"
+	port := int32(80)
+	if secure {
+		scheme, port = "https://", 443
+	}
+	u, err := url.Parse(scheme + endpoint)
+	if err != nil || u.Hostname() == "" {
+		return nil
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.ParseUint(p, 10, 16)
+		if err != nil || n == 0 {
+			return nil
+		}
+		port = int32(n) //nolint:gosec // n <= 65535
+	}
+	host := strings.ToLower(u.Hostname())
+	if a, err := netip.ParseAddr(host); err == nil {
+		if egress.IsMetadata(a) {
+			return nil
+		}
+		return []EgressRule{{CIDR: a.String(), Ports: []int32{port}, Action: egress.ActionAllow}}
+	}
+	rules := []EgressRule{{Domain: host, Ports: []int32{port}, Action: egress.ActionAllow}}
+	if bucket != "" {
+		rules = append(rules, EgressRule{Domain: strings.ToLower(bucket) + "." + host, Ports: []int32{port}, Action: egress.ActionAllow})
+	}
+	return rules
+}
+
 // EgressTarget 是 MCP Server 或 Agent 插件需要访问的远程域名与端口（M1b S3）。
 type EgressTarget struct {
 	Domain string

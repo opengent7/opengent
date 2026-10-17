@@ -243,10 +243,15 @@ func (s *Store) List(ctx context.Context, scope Scope, prefix string) ([]ObjectI
 // PresignPut 返回单个对象的预签名上传 URL（PUT），有效期为配置的 PresignTTL。Runtime Agent 用它直接上传快照密文，
 // 数据不经控制面中转（D-047）。URL 带签名，不能写入日志。
 func (s *Store) PresignPut(ctx context.Context, scope Scope, key string) (*url.URL, error) {
+	return s.PresignPutFor(ctx, scope, key, s.ttl)
+}
+
+// PresignPutFor 与 PresignPut 相同，有效期为 ttl（例如快照上传覆盖整个任务时长）。
+func (s *Store) PresignPutFor(ctx context.Context, scope Scope, key string, ttl time.Duration) (*url.URL, error) {
 	if err := scope.check(key); err != nil {
 		return nil, err
 	}
-	u, err := s.cli.PresignedPutObject(ctx, s.bucket, key, s.ttl)
+	u, err := s.cli.PresignedPutObject(ctx, s.bucket, key, ttl)
 	if err != nil {
 		return nil, fmt.Errorf("presign put %s: %w", key, err)
 	}
@@ -255,10 +260,15 @@ func (s *Store) PresignPut(ctx context.Context, scope Scope, key string) (*url.U
 
 // PresignGet 返回单个对象的预签名下载 URL（GET）。
 func (s *Store) PresignGet(ctx context.Context, scope Scope, key string) (*url.URL, error) {
+	return s.PresignGetFor(ctx, scope, key, s.ttl)
+}
+
+// PresignGetFor 与 PresignGet 相同，有效期为 ttl。
+func (s *Store) PresignGetFor(ctx context.Context, scope Scope, key string, ttl time.Duration) (*url.URL, error) {
 	if err := scope.check(key); err != nil {
 		return nil, err
 	}
-	u, err := s.cli.PresignedGetObject(ctx, s.bucket, key, s.ttl, nil)
+	u, err := s.cli.PresignedGetObject(ctx, s.bucket, key, ttl, nil)
 	if err != nil {
 		return nil, fmt.Errorf("presign get %s: %w", key, err)
 	}

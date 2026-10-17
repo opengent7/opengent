@@ -4028,6 +4028,81 @@ paths:
         "422":
           $ref: "#/components/responses/Error"
 
+  /instances/{instance}:snapshot:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: snapshotInstance
+      tags: [instances]
+      summary: 创建快照
+      description: |
+        为 `running`、`hibernated`、`stopped`、`failed` 的实例创建手动快照（需求文档 §5.3.7），期间为 `snapshotting`。
+        运行中的实例先排空并停止 T3 再打包，完成后重新启动 T3；其他实例只启动容器（不启动 T3）打包，完成后再释放计算资源。
+        完成后回到快照前的状态（`failed` 回到 `stopped`）。快照失败时实例同样回到原状态，操作为 failed（`SNAPSHOT_FAILED`），
+        快照记录为 failed。操作的 `snapshot_id` 是新快照，可在快照列表中查看进度。
+        需要平台配置对象存储；实例所有者、项目管理员或租户管理员可以操作。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含实例没有所在节点）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`（存储）、`UNAVAILABLE`（未配置对象存储）。
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:rebuild:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: rebuildInstance
+      tags: [instances]
+      summary: 重建实例
+      description: |
+        销毁实例的计算资源与持久卷，按当前规格、Runtime 版本与 Agent 版本重新创建，再从快照恢复数据（需求文档 §5.3.7），
+        期间为 `rebuilding`，完成后为 `running`。
+        `running`、`hibernated`、`stopped`、`failed` 的实例先自动创建一份重建前快照（`pre_rebuild`）并从它恢复；
+        快照失败时不销毁任何数据，实例转为 `failed`。指定 `snapshot_id` 时从该快照恢复（仍先创建重建前快照）。
+        `skip_snapshot` 跳过重建前快照，从 `snapshot_id` 或最近一份可用快照恢复（实例环境损坏、无法打包时使用；快照之后的改动会丢失）。
+        所在节点失联（`unavailable`，仅管理员）或节点已移除时无法创建重建前快照，从指定或最近一份可用快照重建到其他节点。
+        `target_id` 换到所属项目可用的其他执行目标；省略时保持原目标，可调度到其中任一节点。
+        错误码：`NOT_FOUND`（含快照、执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（含没有可用快照、项目已归档）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RebuildInstanceRequest"
+            example: {target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7}
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /instances/{instance}:connect:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -9897,10 +9972,16 @@ components:
           type: string
         type:
           type: string
-          enum: [create, start, stop, delete, purge, undelete, retry, hibernate, wake, restart, keep_awake]
+          enum: [create, start, stop, delete, purge, undelete, retry, hibernate, wake, restart, keep_awake, snapshot, rebuild]
         status:
           type: string
           enum: [pending, running, succeeded, failed]
+        snapshot_id:
+          type: string
+          description: 本次操作创建的快照（`snapshot` 的手动快照、`rebuild` 的重建前快照）
+        restore_snapshot_id:
+          type: string
+          description: 重建时恢复的快照（`rebuild`）
         error_code:
           type: string
         error_message:
@@ -9914,6 +9995,19 @@ components:
         finished_at:
           type: string
           format: date-time
+    RebuildInstanceRequest:
+      type: object
+      properties:
+        snapshot_id:
+          type: string
+          description: 恢复的快照（必须属于该实例且可用）；省略时使用重建前快照，跳过重建前快照时使用最近一份可用快照
+        target_id:
+          type: string
+          description: 重建到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标
+        skip_snapshot:
+          type: boolean
+          default: false
+          description: 不创建重建前快照
     InstanceOperation:
       type: object
       required: [instance, operation]

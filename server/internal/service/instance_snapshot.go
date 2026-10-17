@@ -1,0 +1,387 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/objectstore"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/secret"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// 快照类型（与 snapshots.type 的 CHECK 约束一致）。
+const (
+	SnapshotManual     = "manual"
+	SnapshotPreRebuild = "pre_rebuild"
+)
+
+// EnableSnapshots 打开 :snapshot 与 :rebuild（平台配置了对象存储与主密钥时由 app 调用）。
+func (s *InstanceService) EnableSnapshots() { s.snapshots = true }
+
+func (s *InstanceService) requireSnapshots() error {
+	if !s.snapshots {
+		return errs.New(errs.CodeUnavailable, "snapshots require object storage and secrets.master_key to be configured")
+	}
+	return nil
+}
+
+// newSnapshot 登记一份待打包的快照，对象位于租户前缀下 instances/<实例>/snapshots/<快照>/。
+func newSnapshot(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, typ, opID, userID string) (sqlc.Snapshot, error) {
+	scope, err := objectstore.TenantScope(inst.TenantID)
+	if err != nil {
+		return sqlc.Snapshot{}, err
+	}
+	id := ids.New(ids.Snapshot)
+	key, err := scope.Key("instances", inst.ID, "snapshots", id)
+	if err != nil {
+		return sqlc.Snapshot{}, err
+	}
+	return q.CreateSnapshot(ctx, sqlc.CreateSnapshotParams{
+		ID: id, TenantID: inst.TenantID, ProjectID: inst.ProjectID, InstanceID: inst.ID, OwnerID: inst.OwnerID, Type: typ,
+		ObjectKey: key, RuntimeVersionID: text(inst.RuntimeVersionID), OperationID: text(opID), CreatedBy: text(userID),
+	})
+}
+
+// checkSnapshotQuota 要求三级存储用量都未达到上限（快照大小在完成前未知）。
+func checkSnapshotQuota(ctx context.Context, q *sqlc.Queries, project sqlc.Project, ownerID string) error {
+	if err := q.LockTenantInstances(ctx, project.TenantID); err != nil {
+		return err
+	}
+	limits, err := loadLimits(ctx, q, project, ownerID)
+	if err != nil {
+		return err
+	}
+	u, err := instanceUsage(ctx, q, project.TenantID, project.ID, ownerID)
+	if err != nil {
+		return err
+	}
+	err = domain.CheckSnapshotQuota(limits.tenant, limits.project, limits.member, u)
+	var qe *domain.QuotaExceededError
+	if errors.As(err, &qe) {
+		return errs.New(errs.CodeQuotaExceeded, qe.Error()).
+			WithDetails(map[string]any{"scope": qe.Scope, "quota": qe.Quota, "limit": qe.Limit})
+	}
+	return err
+}
+
+// lockForAction 锁定实例并按状态矩阵校验调用者能否执行 action。
+func (s *InstanceService) lockForAction(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string, action domain.InstanceAction) (sqlc.AgentInstance, error) {
+	_, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return sqlc.AgentInstance{}, err
+	}
+	inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inst, errs.NotFound("instance")
+	}
+	if err != nil {
+		return inst, err
+	}
+	admin, err := instanceAccess(ctx, q, inst, p)
+	if err != nil {
+		return inst, err
+	}
+	if err := domain.CheckAction(domain.InstanceState(inst.State), action, admin); err != nil {
+		return inst, stateErr(err, inst.State)
+	}
+	return inst, nil
+}
+
+// Snapshot 为实例创建手动快照（需求文档 §5.3.7）：实例转 Snapshotting，由生命周期控制器打包上传并回到原状态。
+func (s *InstanceService) Snapshot(ctx context.Context, instanceID, idempotencyKey string) (*InstanceOp, error) {
+	if err := validIdempotencyKey(idempotencyKey); err != nil {
+		return nil, err
+	}
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	fingerprint := idempotencyFingerprint(struct {
+		InstanceID string
+		Action     domain.InstanceAction
+	}{instanceID, domain.ActionSnapshot})
+	var out *InstanceOp
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, idempotencyKey, fingerprint); out != nil || err != nil {
+			if err != nil {
+				return err
+			}
+			return s.auditReplay(ctx, q, "snapshotInstance", out)
+		}
+		inst, err := s.lockForAction(ctx, q, sc.TenantID, instanceID, domain.ActionSnapshot)
+		if err != nil {
+			return err
+		}
+		if err := s.requireSnapshots(); err != nil {
+			return err
+		}
+		if !inst.NodeID.Valid {
+			return errs.New(errs.CodeInvalidState, "the instance has no node holding its volumes").
+				WithDetails(map[string]any{"state": inst.State})
+		}
+		project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
+		if err != nil {
+			return err
+		}
+		if err := checkSnapshotQuota(ctx, q, project, inst.OwnerID); err != nil {
+			return err
+		}
+		resume := inst.State
+		op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpSnapshot, domain.StateSnapshotting,
+			lifecycle.Actor{UserID: p.UserID}, idempotencyKey)
+		if err != nil {
+			return err
+		}
+		snap, err := newSnapshot(ctx, q, inst, SnapshotManual, op.ID, p.UserID)
+		if err != nil {
+			return err
+		}
+		if op, err = q.SetOperationSnapshotParams(ctx, sqlc.SetOperationSnapshotParamsParams{
+			TenantID: op.TenantID, ID: op.ID, SnapshotID: text(snap.ID), ResumeState: resume,
+		}); err != nil {
+			return err
+		}
+		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
+			return err
+		}
+		out = &InstanceOp{Instance: inst, Operation: op}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "snapshotInstance", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{"operation_id": op.ID, "snapshot_id": snap.ID},
+		})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("snapshot instance %s: %w", instanceID, instanceErr(err))
+	}
+	return out, nil
+}
+
+// RebuildInput 是 :rebuild 的参数。
+type RebuildInput struct {
+	SnapshotID     string
+	TargetID       string
+	SkipSnapshot   bool
+	IdempotencyKey string
+}
+
+// Rebuild 重建实例（需求文档 §5.3.7）：先创建重建前快照（节点可达且未跳过时），再销毁计算资源与卷、按当前规格重新创建
+// 并恢复数据，完成后为 Running。
+func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in RebuildInput) (*InstanceOp, error) {
+	if err := validIdempotencyKey(in.IdempotencyKey); err != nil {
+		return nil, err
+	}
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	fingerprint := idempotencyFingerprint(struct {
+		InstanceID string
+		Action     domain.InstanceAction
+		Input      RebuildInput
+	}{instanceID, domain.ActionRebuild, RebuildInput{SnapshotID: in.SnapshotID, TargetID: in.TargetID, SkipSnapshot: in.SkipSnapshot}})
+	var out *InstanceOp
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, in.IdempotencyKey, fingerprint); out != nil || err != nil {
+			if err != nil {
+				return err
+			}
+			return s.auditReplay(ctx, q, "rebuildInstance", out)
+		}
+		inst, err := s.lockForAction(ctx, q, sc.TenantID, instanceID, domain.ActionRebuild)
+		if err != nil {
+			return err
+		}
+		if err := s.requireSnapshots(); err != nil {
+			return err
+		}
+		project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
+		if err != nil {
+			return err
+		}
+		if err := projectActive(project); err != nil {
+			return err
+		}
+		var targetID pgtype.Text
+		if in.TargetID != "" {
+			if targetID, err = rebuildTarget(ctx, q, inst, in.TargetID); err != nil {
+				return err
+			}
+		}
+		// 节点失联或已移除时无法打包，只能从已有快照重建。
+		takeSnapshot := !in.SkipSnapshot && inst.NodeID.Valid && inst.State != string(domain.StateUnavailable)
+		var restore pgtype.Text
+		switch {
+		case in.SnapshotID != "":
+			snap, err := q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: inst.TenantID, InstanceID: inst.ID, ID: in.SnapshotID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.NotFound("snapshot")
+			}
+			if err != nil {
+				return err
+			}
+			if snap.Status != SnapshotAvailable {
+				return errs.New(errs.CodeInvalidState, "the snapshot is not available").
+					WithDetails(map[string]any{"snapshot_id": snap.ID, "status": snap.Status})
+			}
+			restore = text(snap.ID)
+		case !takeSnapshot:
+			snap, err := q.LatestAvailableSnapshot(ctx, sqlc.LatestAvailableSnapshotParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.New(errs.CodeInvalidState, "the instance has no available snapshot to rebuild from").
+					WithDetails(map[string]any{"state": inst.State})
+			}
+			if err != nil {
+				return err
+			}
+			restore = text(snap.ID)
+		}
+		if takeSnapshot {
+			if err := checkSnapshotQuota(ctx, q, project, inst.OwnerID); err != nil {
+				return err
+			}
+		}
+		// 已经占用计算资源的实例（运行中、节点失联时按原状态计入）重建后不增加运行用量。
+		if inst.State != string(domain.StateRunning) && inst.State != string(domain.StateUnavailable) {
+			class := domain.InstanceClass{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
+			if err := s.checkQuota(ctx, q, project, inst.OwnerID, class, false); err != nil {
+				return err
+			}
+		}
+		if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "running"}); err != nil {
+			return err
+		}
+		resume := inst.State
+		op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRebuild, domain.StateRebuilding,
+			lifecycle.Actor{UserID: p.UserID}, in.IdempotencyKey)
+		if err != nil {
+			return err
+		}
+		var pre pgtype.Text
+		if takeSnapshot {
+			snap, err := newSnapshot(ctx, q, inst, SnapshotPreRebuild, op.ID, p.UserID)
+			if err != nil {
+				return err
+			}
+			pre = text(snap.ID)
+		}
+		if op, err = q.SetOperationSnapshotParams(ctx, sqlc.SetOperationSnapshotParamsParams{
+			TenantID: op.TenantID, ID: op.ID, SnapshotID: pre, RestoreSnapshotID: restore, ResumeState: resume,
+			RebuildTargetID: targetID,
+		}); err != nil {
+			return err
+		}
+		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
+			return err
+		}
+		out = &InstanceOp{Instance: inst, Operation: op}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "rebuildInstance", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{
+				"operation_id": op.ID, "snapshot_id": pre.String, "restore_snapshot_id": restore.String,
+				"target_id": in.TargetID, "skip_snapshot": in.SkipSnapshot, "from_state": resume,
+			},
+		})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("rebuild instance %s: %w", instanceID, instanceErr(err))
+	}
+	return out, nil
+}
+
+// rebuildTarget 校验重建到的执行目标：所属项目可用，且实例规格允许该目标类型。
+func rebuildTarget(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetID string) (pgtype.Text, error) {
+	targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+		TenantID: inst.TenantID, ProjectIds: []string{inst.ProjectID}, TargetID: text(targetID),
+	})
+	if err != nil {
+		return pgtype.Text{}, err
+	}
+	if len(targets) == 0 {
+		return pgtype.Text{}, errs.NotFound("target")
+	}
+	class, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{TenantID: inst.TenantID, Key: inst.InstanceClass})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pgtype.Text{}, invalidArgument("target_id", errors.New("the instance class was deleted; the instance can only be rebuilt on its current target"))
+	}
+	if err != nil {
+		return pgtype.Text{}, err
+	}
+	if !domain.TargetTypeAllowed(class.AllowedTargetTypes, targets[0].Type) {
+		return pgtype.Text{}, invalidArgument("target_id", domain.ErrTargetTypeNotAllowed)
+	}
+	return text(targetID), nil
+}
+
+// SnapshotPresigner 签发单个对象的预签名地址（*objectstore.Store 满足）。
+type SnapshotPresigner interface {
+	PresignPutFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
+	PresignGetFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
+}
+
+// SnapshotStorage 实现 lifecycle.SnapshotStorage：段的预签名地址来自对象存储，数据密钥以主密钥信封封装（D-047）。
+type SnapshotStorage struct {
+	objects SnapshotPresigner
+	box     *secret.Box
+}
+
+// NewSnapshotStorage 创建 SnapshotStorage。
+func NewSnapshotStorage(objects SnapshotPresigner, box *secret.Box) *SnapshotStorage {
+	return &SnapshotStorage{objects: objects, box: box}
+}
+
+// SegmentKey 是快照第 i 段的对象键。
+func SegmentKey(objectKey string, i int) string { return fmt.Sprintf("%s/%05d", objectKey, i) }
+
+func (s *SnapshotStorage) urls(ctx context.Context, tenantID, objectKey string, count int, ttl time.Duration,
+	sign func(context.Context, objectstore.Scope, string, time.Duration) (*url.URL, error),
+) ([]string, error) {
+	scope, err := objectstore.TenantScope(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, count)
+	for i := range count {
+		u, err := sign(ctx, scope, SegmentKey(objectKey, i), ttl)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = u.String()
+	}
+	return out, nil
+}
+
+// UploadURLs 返回第 0..count-1 段的预签名 PUT 地址。
+func (s *SnapshotStorage) UploadURLs(ctx context.Context, tenantID, objectKey string, count int, ttl time.Duration) ([]string, error) {
+	return s.urls(ctx, tenantID, objectKey, count, ttl, s.objects.PresignPutFor)
+}
+
+// DownloadURLs 返回第 0..count-1 段的预签名 GET 地址。
+func (s *SnapshotStorage) DownloadURLs(ctx context.Context, tenantID, objectKey string, count int, ttl time.Duration) ([]string, error) {
+	return s.urls(ctx, tenantID, objectKey, count, ttl, s.objects.PresignGetFor)
+}
+
+func snapshotKeyPurpose(tenantID, snapshotID string) string {
+	return "snapshot:" + tenantID + ":" + snapshotID
+}
+
+// WrapKey 封装快照的数据密钥（绑定租户与快照，不能挪给其他快照使用）。
+func (s *SnapshotStorage) WrapKey(tenantID, snapshotID string, key []byte) ([]byte, error) {
+	return s.box.Seal(key, snapshotKeyPurpose(tenantID, snapshotID))
+}
+
+// UnwrapKey 解开快照的数据密钥。
+func (s *SnapshotStorage) UnwrapKey(tenantID, snapshotID string, wrapped []byte) ([]byte, error) {
+	return s.box.Open(wrapped, snapshotKeyPurpose(tenantID, snapshotID))
+}

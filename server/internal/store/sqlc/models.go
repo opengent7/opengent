@@ -532,6 +532,10 @@ type Operation struct {
 	UpdatedAt              pgtype.Timestamptz
 	StopGraceSeconds       pgtype.Int4
 	IdempotencyFingerprint string
+	SnapshotID             pgtype.Text
+	RestoreSnapshotID      pgtype.Text
+	ResumeState            string
+	RebuildTargetID        pgtype.Text
 }
 
 type Plan struct {
@@ -723,6 +727,7 @@ type Snapshot struct {
 	UpdatedAt        pgtype.Timestamptz
 	CompletedAt      pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
+	Segments         int32
 }
 
 type TargetNode struct {

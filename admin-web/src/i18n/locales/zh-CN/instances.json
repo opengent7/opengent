@@ -107,7 +107,9 @@
       "hibernate": "休眠",
       "wake": "唤醒",
       "restart": "重启",
-      "keep_awake": "保持唤醒"
+      "keep_awake": "保持唤醒",
+      "snapshot": "创建快照",
+      "rebuild": "重建"
     }
   },
   "noActions": "当前状态没有可执行的操作",

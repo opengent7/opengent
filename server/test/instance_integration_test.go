@@ -43,7 +43,7 @@ type lifecyclePlatform struct {
 }
 
 // startLifecyclePlatform 组装与生产一致的链路：控制面经 tunnel.control_addr 访问 Gateway 的 NodeControlService。
-func startLifecyclePlatform(t *testing.T) *lifecyclePlatform {
+func startLifecyclePlatform(t *testing.T, mutate ...func(*config.Server)) *lifecyclePlatform {
 	t.Helper()
 	controlLis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -56,6 +56,9 @@ func startLifecyclePlatform(t *testing.T) *lifecyclePlatform {
 		cfg.Lifecycle.StopGrace = 2 * time.Second
 		cfg.Lifecycle.ReadyTimeout = 30 * time.Second
 		cfg.Lifecycle.EnsureTimeout = 30 * time.Second
+		for _, m := range mutate {
+			m(cfg)
+		}
 	})
 	np := startNodePlatform(t, built)
 	cert, err := built.CA.IssueServer([]string{"localhost"}, time.Hour)
@@ -200,6 +203,11 @@ type fakeRuntime struct {
 	events           []string
 	// drainFails 让 POST /v1/drain 返回 502（排空失败时停止仍要继续）。
 	drainFails atomic.Bool
+	// snapshotFails 让快照任务失败；jobs 记录最近的快照 / 恢复任务（"snapshot" / "restore" → 快照 ID），lastSnapshot
+	// 是最近一次快照请求。
+	snapshotFails atomic.Bool
+	jobs          map[string]string
+	lastSnapshot  runtimeagent.SnapshotRequest
 }
 
 func (r *fakeRuntime) recordEvent(event string) {
@@ -293,6 +301,41 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		_ = json.NewEncoder(w).Encode(map[string]int{"revoked": 1})
 	})
+	// 快照与恢复（M2 S4）：任务立即完成。
+	for _, kind := range []string{"snapshot", "restore"} {
+		mux.HandleFunc("POST /v1/"+kind, func(w http.ResponseWriter, r *http.Request) {
+			var req runtimeagent.SnapshotRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.SnapshotID == "" || len(req.Key) != 32 || len(req.URLs) == 0 {
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			rt.recordEvent(kind)
+			rt.mu.Lock()
+			if rt.jobs == nil {
+				rt.jobs = map[string]string{}
+			}
+			rt.jobs[kind] = req.SnapshotID
+			if kind == "snapshot" {
+				rt.lastSnapshot = req
+			}
+			rt.mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+		})
+		mux.HandleFunc("GET /v1/"+kind, func(w http.ResponseWriter, _ *http.Request) {
+			rt.mu.Lock()
+			id := rt.jobs[kind]
+			rt.mu.Unlock()
+			if id == "" {
+				http.Error(w, "no job", http.StatusNotFound)
+				return
+			}
+			st := runtimeagent.JobStatus{SnapshotID: id, State: runtimeagent.JobSucceeded, Segments: 1, Bytes: 100}
+			if kind == "snapshot" && rt.snapshotFails.Load() {
+				st = runtimeagent.JobStatus{SnapshotID: id, State: runtimeagent.JobFailed, Error: "pack volumes: disk read error"}
+			}
+			_ = json.NewEncoder(w).Encode(st)
+		})
+	}
 	srv := httptest.NewUnstartedServer(mux)
 	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: np.built.CA.Pool()}
 	srv.StartTLS()
