@@ -78,7 +78,12 @@ type Request struct {
 	Secrets []SecretFile `json:"secrets,omitempty"`
 	// Capabilities 是 Skill、MCP 与插件的同步计划（runtimeagent/capsync.Plan，不含密钥的值），由 agent 身份的子进程执行。
 	Capabilities json.RawMessage `json:"capabilities,omitempty"`
+	// Format 是 pack_volumes / unpack_volumes 的快照格式：2 为未压缩的 tar 流（格式 v2，D-058），其他为 tar + zstd。
+	Format int `json:"format,omitempty"`
 }
+
+// snapshotFormatRaw 是未压缩 tar 流的快照格式（snapshot.FormatV2）。
+const snapshotFormatRaw = 2
 
 // SecretFile 是 SecretsDir 下的一个密钥文件（权限 0400）。
 type SecretFile struct {

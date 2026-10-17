@@ -44,7 +44,10 @@ type InstanceSnapshotsCardProps = {
   onRebuildFrom: (snapshot: Snapshot) => void;
 };
 
-/** 实例的快照列表（需求文档 §5.3.7、§10.2.3）：类型、状态、大小，可以从可用快照重建或删除快照。 */
+/**
+ * 实例的快照列表（需求文档 §5.3.7、§10.2.3）：类型、状态、大小，可以从可用快照重建或删除快照。格式 v2 的快照在同一实例的
+ * 快照之间去重：大小是本次新增的字节，另显示引用总量（D-058）。
+ */
 export function InstanceSnapshotsCard({
   tenant,
   instance,
@@ -113,6 +116,13 @@ export function InstanceSnapshotsCard({
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {snap.status === "available" ? formatBytes(snap.size_bytes) : "—"}
+                  {snap.status === "available" && snap.format_version === 2 ? (
+                    <div className="text-xs text-muted-foreground">
+                      {t("instances:snapshots.referenced", {
+                        size: formatBytes(snap.referenced_bytes),
+                      })}
+                    </div>
+                  ) : null}
                 </TableCell>
                 <TableCell>
                   {canRebuild || canDelete ? (

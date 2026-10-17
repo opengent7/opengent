@@ -32,7 +32,16 @@ func Pack(w io.Writer, roots Roots) error {
 	if err != nil {
 		return err
 	}
-	tw := tar.NewWriter(zw)
+	if err := PackTar(zw, roots); err != nil {
+		return err
+	}
+	return zw.Close()
+}
+
+// PackTar 与 Pack 相同但不压缩（格式 v2：按内容切块后逐块压缩，整体压缩会让一处改动影响之后的全部字节，无法去重）。
+// 条目按路径排序，同样的内容得到同样的流。
+func PackTar(w io.Writer, roots Roots) error {
+	tw := tar.NewWriter(w)
 	names := make([]string, 0, len(roots))
 	for name := range roots {
 		names = append(names, name)
@@ -43,10 +52,7 @@ func Pack(w io.Writer, roots Roots) error {
 			return fmt.Errorf("pack %s: %w", name, err)
 		}
 	}
-	if err := tw.Close(); err != nil {
-		return err
-	}
-	return zw.Close()
+	return tw.Close()
 }
 
 func packRoot(tw *tar.Writer, name, dir string) error {
@@ -110,6 +116,11 @@ func Unpack(r io.Reader, roots Roots) error {
 		return err
 	}
 	defer zr.Close()
+	return UnpackTar(zr, roots)
+}
+
+// UnpackTar 与 Unpack 相同但输入是未压缩的 tar 流（格式 v2）。
+func UnpackTar(r io.Reader, roots Roots) error {
 	opened := map[string]*os.Root{}
 	defer func() {
 		for _, root := range opened {
@@ -123,7 +134,7 @@ func Unpack(r io.Reader, roots Roots) error {
 		mtime time.Time
 	}
 	var dirs []dirTime
-	tr := tar.NewReader(zr)
+	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {

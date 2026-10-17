@@ -349,3 +349,9 @@ RETURNING stop_grace_seconds;
 UPDATE agent_instances SET name = sqlc.arg('name'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
+
+-- name: SetInstanceSnapshotKey :one
+-- 首次 v2 快照时保存实例的快照密钥（被封装）；已有密钥时保持不变，返回当前密钥。
+UPDATE agent_instances SET snapshot_key = coalesce(snapshot_key, sqlc.arg('snapshot_key')), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING snapshot_key;

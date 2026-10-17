@@ -328,6 +328,8 @@ func rebuildTarget(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance
 type SnapshotPresigner interface {
 	PresignPutFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
 	PresignGetFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
+	List(ctx context.Context, scope objectstore.Scope, prefix string) ([]objectstore.ObjectInfo, error)
+	Delete(ctx context.Context, scope objectstore.Scope, key string) error
 }
 
 // SnapshotStorage 实现 lifecycle.SnapshotStorage：段的预签名地址来自对象存储，数据密钥以主密钥信封封装（D-047）。
@@ -370,6 +372,58 @@ func (s *SnapshotStorage) UploadURLs(ctx context.Context, tenantID, objectKey st
 // DownloadURLs 返回第 0..count-1 段的预签名 GET 地址。
 func (s *SnapshotStorage) DownloadURLs(ctx context.Context, tenantID, objectKey string, count int, ttl time.Duration) ([]string, error) {
 	return s.urls(ctx, tenantID, objectKey, count, ttl, s.objects.PresignGetFor)
+}
+
+// PresignKeys 返回各对象键的预签名地址（格式 v2 的 pack 与索引）。
+func (s *SnapshotStorage) PresignKeys(ctx context.Context, tenantID string, keys []string, put bool, ttl time.Duration) ([]string, error) {
+	scope, err := objectstore.TenantScope(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	sign := s.objects.PresignGetFor
+	if put {
+		sign = s.objects.PresignPutFor
+	}
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		u, err := sign(ctx, scope, k, ttl)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = u.String()
+	}
+	return out, nil
+}
+
+// DeleteKeys 删除对象（幂等）。
+func (s *SnapshotStorage) DeleteKeys(ctx context.Context, tenantID string, keys []string) error {
+	scope, err := objectstore.TenantScope(tenantID)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if err := s.objects.Delete(ctx, scope, k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ListKeys 列出 prefix 目录下的对象键。
+func (s *SnapshotStorage) ListKeys(ctx context.Context, tenantID, prefix string) ([]string, error) {
+	scope, err := objectstore.TenantScope(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	objs, err := s.objects.List(ctx, scope, prefix)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(objs))
+	for i, o := range objs {
+		out[i] = o.Key
+	}
+	return out, nil
 }
 
 func snapshotKeyPurpose(tenantID, snapshotID string) string {

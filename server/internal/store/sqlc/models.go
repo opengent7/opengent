@@ -108,6 +108,7 @@ type AgentInstance struct {
 	NodeRecoveryAttempts  int32
 	NodeRecoveryNotBefore pgtype.Timestamptz
 	TunnelCertSerial      string
+	SnapshotKey           []byte
 }
 
 type AgentPlugin struct {
@@ -729,6 +730,28 @@ type Snapshot struct {
 	CompletedAt      pgtype.Timestamptz
 	ExpiresAt        pgtype.Timestamptz
 	Segments         int32
+	FormatVersion    int32
+	IndexBytes       int64
+	ReferencedBytes  int64
+}
+
+type SnapshotPack struct {
+	ID         string
+	TenantID   string
+	ProjectID  string
+	InstanceID string
+	OwnerID    string
+	ObjectKey  string
+	SizeBytes  int64
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
+type SnapshotPackRef struct {
+	TenantID   string
+	SnapshotID string
+	PackID     string
+	CreatedAt  pgtype.Timestamptz
 }
 
 type TargetNode struct {

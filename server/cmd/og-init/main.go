@@ -74,9 +74,16 @@ func main() {
 		// 内部子命令：以 agent 身份运行（由 og-init 启动），只有 agent 能读写 0700 的家目录。
 		roots := snapshot.Roots{"home": agentHome, "workspace": workspaceDir}
 		var err error
-		if os.Args[1] == "snapshot-pack" {
+		// --raw：未压缩的 tar 流（格式 v2，由 Runtime Agent 逐块压缩）。
+		raw := len(os.Args) > 2 && os.Args[2] == "--raw"
+		switch {
+		case os.Args[1] == "snapshot-pack" && raw:
+			err = snapshot.PackTar(os.Stdout, roots)
+		case os.Args[1] == "snapshot-pack":
 			err = snapshot.Pack(os.Stdout, roots)
-		} else {
+		case raw:
+			err = snapshot.UnpackTar(os.Stdin, roots)
+		default:
 			err = snapshot.Unpack(os.Stdin, roots)
 		}
 		if err != nil {

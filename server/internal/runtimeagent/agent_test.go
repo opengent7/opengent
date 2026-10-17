@@ -53,9 +53,9 @@ func (a *directCapabilityAgent) SignalProviderReload(context.Context, int64) err
 
 func (*directCapabilityAgent) WriteFiles(context.Context, []oginit.File) error { return nil }
 
-func (*directCapabilityAgent) PackVolumes(context.Context, io.Writer) error { return nil }
+func (*directCapabilityAgent) PackVolumes(context.Context, io.Writer, int) error { return nil }
 
-func (*directCapabilityAgent) UnpackVolumes(context.Context, io.Reader) error { return nil }
+func (*directCapabilityAgent) UnpackVolumes(context.Context, io.Reader, int) error { return nil }
 
 func (*directCapabilityAgent) WriteSecrets(context.Context, []oginit.SecretFile) error {
 	return nil

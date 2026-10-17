@@ -181,6 +181,7 @@ test.describe("instances", () => {
     await expect(card.getByRole("row")).toHaveCount(3);
     await expect(card.getByText("pack volumes: disk read error")).toBeVisible();
     await expect(card.getByText("3 GiB")).toBeVisible();
+    await expect(card.getByText("共引用 5 GiB")).toBeVisible();
 
     // 创建快照：确认后以 202 操作展示进度。
     const toolbar = page.getByRole("toolbar", { name: "生命周期操作" });

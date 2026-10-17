@@ -351,17 +351,23 @@ func mergeJSONFile(path string, patch []byte) ([]byte, error) {
 
 // PackVolumes 以 agent 身份执行 snapshot-pack 子命令，把 tar + zstd 流写入 w（快照，M2 S3）。只有 agent 能读 0700 的
 // 家目录，因此不能由 og-init 直接打包。
-func (a *AgentExec) PackVolumes(ctx context.Context, w io.Writer) error {
-	return a.stream(ctx, "snapshot-pack", nil, w)
+//
+// format 为 2 时输出未压缩的 tar 流（快照格式 v2）。
+func (a *AgentExec) PackVolumes(ctx context.Context, w io.Writer, format int) error {
+	return a.stream(ctx, "snapshot-pack", format, nil, w)
 }
 
 // UnpackVolumes 以 agent 身份执行 snapshot-unpack 子命令，从 r 恢复持久卷。
-func (a *AgentExec) UnpackVolumes(ctx context.Context, r io.Reader) error {
-	return a.stream(ctx, "snapshot-unpack", r, nil)
+func (a *AgentExec) UnpackVolumes(ctx context.Context, r io.Reader, format int) error {
+	return a.stream(ctx, "snapshot-unpack", format, r, nil)
 }
 
-func (a *AgentExec) stream(ctx context.Context, sub string, stdin io.Reader, stdout io.Writer) error {
-	cmd := exec.CommandContext(ctx, a.Self, sub) //nolint:gosec // 固定子命令
+func (a *AgentExec) stream(ctx context.Context, sub string, format int, stdin io.Reader, stdout io.Writer) error {
+	args := []string{sub}
+	if format == snapshotFormatRaw {
+		args = append(args, "--raw")
+	}
+	cmd := exec.CommandContext(ctx, a.Self, args...) //nolint:gosec // 固定子命令与参数
 	cmd.Env = a.baseEnv()
 	cmd.Dir = a.Home
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: a.UID, Gid: a.GID, Groups: []uint32{}}}

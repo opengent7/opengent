@@ -37,8 +37,8 @@ type Agent interface {
 	// SignalProviderReload 写入 ProviderReloadFile，通知 T3 在 Provider 会话空闲时重建会话（M3 R13）。
 	SignalProviderReload(ctx context.Context, revision int64) error
 	// PackVolumes / UnpackVolumes 以 agent 身份打包或恢复 /home/agent 与 /workspace（tar + zstd，M2 S3）。
-	PackVolumes(ctx context.Context, w io.Writer) error
-	UnpackVolumes(ctx context.Context, r io.Reader) error
+	PackVolumes(ctx context.Context, w io.Writer, format int) error
+	UnpackVolumes(ctx context.Context, r io.Reader, format int) error
 }
 
 // PeerUID 返回 Unix 套接字对端进程的 uid（Linux 上为 SO_PEERCRED）。
@@ -102,7 +102,7 @@ func (s *Server) handle(conn net.Conn) {
 	case OpPackVolumes, OpUnpackVolumes:
 		// 快照的流可能很大：不受 10 分钟的连接期限限制，由调用方的超时与连接关闭结束。
 		_ = conn.SetDeadline(time.Time{})
-		s.handleStream(conn, br, req.Op)
+		s.handleStream(conn, br, req.Op, req.Format)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
@@ -126,7 +126,7 @@ func readLongLine(br *bufio.Reader, first []byte) ([]byte, error) {
 }
 
 // handleStream 处理打包与解包：T3 必须已停止（数据库 WAL 已合并、没有进程在写），明文只以分帧的流经过 init.sock。
-func (s *Server) handleStream(conn net.Conn, br *bufio.Reader, op string) {
+func (s *Server) handleStream(conn net.Conn, br *bufio.Reader, op string, format int) {
 	ctx := context.Background()
 	respond := func(err error) {
 		if err != nil {
@@ -145,7 +145,7 @@ func (s *Server) handleStream(conn net.Conn, br *bufio.Reader, op string) {
 	}
 	if op == OpPackVolumes {
 		fw := FrameWriter{W: conn}
-		err := s.Agent.PackVolumes(ctx, fw)
+		err := s.Agent.PackVolumes(ctx, fw, format)
 		if cerr := fw.Close(); err == nil {
 			err = cerr
 		}
@@ -153,7 +153,7 @@ func (s *Server) handleStream(conn net.Conn, br *bufio.Reader, op string) {
 		return
 	}
 	fr := &FrameReader{R: br}
-	err := s.Agent.UnpackVolumes(ctx, fr)
+	err := s.Agent.UnpackVolumes(ctx, fr, format)
 	if err == nil {
 		// 子命令已读完归档；确认流以结束帧收尾（被截断的流不能当作成功）。
 		if _, rerr := io.Copy(io.Discard, fr); rerr != nil {

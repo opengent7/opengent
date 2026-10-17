@@ -187,7 +187,7 @@
       "created": "Created",
       "type": "Type",
       "status": "Status",
-      "size": "Size"
+      "size": "Added"
     },
     "types": {
       "manual": "Manual",
@@ -202,6 +202,7 @@
       "description": "The instance can no longer be restored from this snapshot. The freed storage counts towards your quota.",
       "done": "Snapshot deleted"
     },
-    "actionsFor": "Actions for snapshot {id}"
+    "actionsFor": "Actions for snapshot {id}",
+    "referenced": "references {size}"
   }
 }
