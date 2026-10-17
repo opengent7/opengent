@@ -55,6 +55,8 @@ var installFiles = map[string]string{
 	"opengent-node-linux-arm64":        "opengent-node-linux-arm64",
 	"opengent-node-linux-amd64.sha256": "opengent-node-linux-amd64.sha256",
 	"opengent-node-linux-arm64.sha256": "opengent-node-linux-arm64.sha256",
+	// K8s / K3s 目标的 Operator Chart（与平台同版本，安装命令用 helm 直接下载，M2 H3）。
+	"opengent-operator.tgz": "opengent-operator.tgz",
 }
 
 // NewHandler 返回 Gateway 的 HTTP 处理链。
@@ -197,9 +199,12 @@ func (o Options) install(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if strings.HasSuffix(name, ".sh") {
+	switch {
+	case strings.HasSuffix(name, ".sh"):
 		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	} else {
+	case strings.HasSuffix(name, ".tgz"):
+		w.Header().Set("Content-Type", "application/gzip")
+	default:
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}
 	w.Header().Set("Cache-Control", "no-cache")

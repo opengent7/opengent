@@ -57,6 +57,19 @@ RUN mkdir -p /out/data && chown 65532:65532 /out/data && chmod 0700 /out/data
 # Compose 把共享的平台卷只读挂载在那里，嵌套的挂载点无法在已有的只读卷中创建。
 RUN mkdir -p /out/downloads && chown 65532:65532 /out/downloads
 
+# Operator Chart（M2 H3）：随 Gateway 在 /install/opengent-operator.tgz 提供，版本与平台相同（K8s 目标的安装命令下载它）。
+# Chart 版本规则同 version.ChartVersion：v0.2.0 → 0.2.0；提交号 → 0.0.0-g{提交号}；开发构建 → 0.0.0-dev（镜像 latest）。
+FROM busybox:1.37 AS operator-chart
+ARG VERSION=dev
+COPY deploy/helm/opengent-operator /chart/opengent-operator
+RUN case "$VERSION" in \
+      v[0-9]*) cv=${VERSION#v}; av=$VERSION ;; \
+      dev|"") cv=0.0.0-dev; av=latest ;; \
+      *) cv=0.0.0-g$VERSION; av=$VERSION ;; \
+    esac \
+ && sed -i -e "s/^version: .*/version: $cv/" -e "s/^appVersion: .*/appVersion: \"$av\"/" /chart/opengent-operator/Chart.yaml \
+ && mkdir -p /out && tar -czf /out/opengent-operator.tgz -C /chart opengent-operator
+
 # 仅 Gateway 需要两种架构的 Node Agent 下载物，不增加其他镜像目标的交叉编译开销。
 FROM build AS node-install
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
@@ -83,6 +96,7 @@ ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
 COPY --from=user-web /opt/opengent/web /opt/opengent/web
 ENV OPENGENT_HTTP__WEB_ROOT=/opt/opengent/web
 COPY --from=node-install /out/install/ /opt/opengent/install/
+COPY --from=operator-chart /out/opengent-operator.tgz /opt/opengent/install/opengent-operator.tgz
 COPY --chmod=0644 deploy/scripts/install-node.sh /opt/opengent/install/install-node.sh
 COPY --chmod=0644 deploy/scripts/uninstall-node.sh /opt/opengent/install/uninstall-node.sh
 ENTRYPOINT ["/usr/local/bin/opengent-gateway"]

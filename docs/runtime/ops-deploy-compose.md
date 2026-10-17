@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-17（基线提交 a27425b；可选对象存储 profile）
+> 最后核对：2026-10-17（基线提交 6a807ed；镜像增加 operator）
 > 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -45,7 +45,7 @@ make node-up TOKEN_FILE=/安全路径/node.token ARGS='--enroll 127.0.0.1:8443 -
 rm /安全路径/node.token
 ```
 
-Node Agent 默认以出站代理模式运行（`.env` 中 `OPENGENT_NODE_EGRESS=proxy`）：`make node-up` 同时构建出站代理镜像 `opengent/egress:local`，Node Agent 在本机创建 `opengent-egress` 容器，实例只能访问内置预设与出站规则中的地址（`/egress-presets`、`/egress-rules`）。本地开发需要实例直接出站时设置 `OPENGENT_NODE_EGRESS=open` 与 `OPENGENT_NODE_DEV=1`。其他主机上的 Node Agent 默认拉取与自身同版本的 `registry.cn-hangzhou.aliyuncs.com/opengent/egress:{版本}`（CI 工作流 `images` 在 main 与 `v*` 标签上发布 `registry.cn-hangzhou.aliyuncs.com/opengent/{server,gateway,node,egress}` 四个镜像，需要仓库 Secrets `ALIYUN_REGISTRY_USERNAME` / `ALIYUN_REGISTRY_PASSWORD`）；内网环境用 `--egress-image` 指定可拉取的镜像。
+Node Agent 默认以出站代理模式运行（`.env` 中 `OPENGENT_NODE_EGRESS=proxy`）：`make node-up` 同时构建出站代理镜像 `opengent/egress:local`，Node Agent 在本机创建 `opengent-egress` 容器，实例只能访问内置预设与出站规则中的地址（`/egress-presets`、`/egress-rules`）。本地开发需要实例直接出站时设置 `OPENGENT_NODE_EGRESS=open` 与 `OPENGENT_NODE_DEV=1`。其他主机上的 Node Agent 默认拉取与自身同版本的 `registry.cn-hangzhou.aliyuncs.com/opengent/egress:{版本}`（CI 工作流 `images` 在 main 与 `v*` 标签上发布 `registry.cn-hangzhou.aliyuncs.com/opengent/{server,gateway,node,egress,operator}` 五个镜像，需要仓库 Secrets `ALIYUN_REGISTRY_USERNAME` / `ALIYUN_REGISTRY_PASSWORD`；Operator Chart 随 Gateway 镜像提供，见 `ops-deploy-helm.md`"发布"）；内网环境用 `--egress-image` 指定可拉取的镜像。
 
 默认的 `OPENGENT_NODE_HOST_FIREWALL=nftables` 会先只读枚举已有托管路由网络，一次性安装覆盖当前地址池与全部旧子网的默认拒绝，再创建或启动网络与实例；这样修改 `OPENGENT_SUBNET_POOL` 后，旧实例也不会在策略重发前裸露。直连公网 IP 会被 nftables 拦截并以目标地址、端口写入 `/egress-blocks`。新路由网络关闭地址伪装与 IPv6；代理外网网络的网关优先级固定为 1，实例网络保持 0，防止接入实例后改变代理出口。这些实例容器使用 `restart=no`，Node Agent 在启动、重连及每个心跳周期对账，覆盖异常退出、OOM 和 Docker 重启；恢复前先验证防火墙，控制面只恢复期望状态仍为 running 的实例。把旧版 internal 网络或仍启用地址伪装的路由网络升级为该模式时，运行中实例不会自动重建：在平台中先停止再启动即可完成迁移，持久卷不受影响。不要在已有路由实例网络时把防火墙改成 `off`；Node Agent 会先维持默认拒绝再拒绝启动。网络枚举失败时拒绝启动，不猜测操作其他资源。nftables 恢复失败时记录 Error，并立即尝试停止已识别的托管路由实例，保留容器、网络和卷；此保护会中断实例中的进程。心跳把故障通知租户管理员，控制面暂停新调度与恢复任务，健康恢复后继续。规则丢失后仍有检测窗口（默认检查周期 10 秒，另加检查与执行耗时），且停止依赖 Docker API；维护前须先排空节点，不要直接 flush OpenGent 规则。完整故障边界见 `arch-egress.md`。
 
