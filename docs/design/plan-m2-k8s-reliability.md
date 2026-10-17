@@ -1,7 +1,7 @@
 # M2 执行计划：K8s / K3s 目标、统一 Provider 与沙箱平台、数据可靠性
 
 > 状态：草稿
-> 最后核对：2026-10-17（基线提交 4f20897；K2、H3、S2、H2、U3、K5、N1、U2（K8s）、S3 完成）
+> 最后核对：2026-10-17（基线提交 eb49e63；按 D-057 增加 V 线，按 D-058 增加 S6）
 > 关联代码：server/cmd/operator/、server/internal/provider/、server/internal/lifecycle/、server/internal/tunnel/、server/internal/gateway/、server/internal/runtimeagent/、server/internal/oginit/、server/proto/tunnel/v1/、deploy/
 
 本文把需求文档（`prd-opengent.md`）§17.1 中的 M2 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§8.1 统一 Provider 接口、§8.3 Kubernetes 目标、§8.6 沙箱与出站、§8.8 沙箱平台接入、§5.3.7 快照重建恢复、§7.5 隧道与多副本、§14 非功能需求），工程约定以 `AGENTS.md` 为准；Provider 接口与 `Capabilities` 见 `plan-execution-runtime.md` 第 1 节，K8s 资源映射的初版设计见第 3 节；沙箱平台的评估与接入门槛见 `research-sandbox-providers.md`（D-046）。M2 的前置是 M1a（已完成），可与 M1b、M3 并行；M3 的 R6（排空）已在 M2 之前完成，快照一致性直接复用。
@@ -25,6 +25,7 @@
 | N1 | 已完成 | 主仓库 PR #65 | Operator Chart 部署代理 DaemonSet + Service（`internalTrafficPolicy: Local`，端口映射到非特权端口）；Operator 把 `EgressPolicy` 换成实例 Pod 地址写入 ConfigMap，代理直接 watch（即时生效）；实例 DNS 指向代理 Service，NetworkPolicy 只放行代理端口；拦截记录由 Operator 跟随代理日志上报；`egress.BlockBatcher` / `BuildPolicyFile` 由 Node Agent 与 Operator 共用。OrbStack 上真实实例通过负向验收（白名单外域名、直连 IP、元数据、集群 DNS 均不可达，白名单内 DNS 引流与 CONNECT 可用，拦截写入 `egress_blocks`）。限制：直连 IP 被 NetworkPolicy 丢弃，不产生拦截记录 |
 | S3 | 已完成 | 主仓库 PR #67 | `internal/snapshot`：tar + zstd 打包与安全解包（`os.Root`，拒绝穿越、设备、硬链接，去掉 setuid）、分块 AES-256-GCM（截断 / 重排 / 替换 / 拼接可检测）、固定大小分段；og-init 新增 `stop_runtime`、`pack_volumes`、`unpack_volumes`（以 agent 身份运行 `snapshot-pack` / `snapshot-unpack`，分帧的流）；Runtime Agent 新增 `POST` / `GET /v1/snapshot`、`/v1/restore` 异步任务，经出站代理用预签名地址直传（D-055）。往返集成测试：加固容器中的真实 og-init 与 Runtime Agent 打包、加密、分段上传到 Silo，对象只有密文，错误密钥恢复失败，新卷恢复后文件、权限、属主、内容与符号链接一致。对象存储地址的出站放行与 K8s 的 `OPENGENT_EGRESS_PROXY` 注入随 S4 |
 | S4 | 已完成 | 主仓库 PR #69 | `POST /instances/{id}:snapshot`、`:rebuild`（D-056）：运行中先排空、停 T3 打包后重启 T3，其他状态只启动容器打包后再停止，失败回到原状态；重建前快照成功后才删除旧资源，重新调度（可换执行目标）、恢复后启动；`unavailable` 跳过删除重建到其他节点。数据密钥以主密钥封装，预签名地址按磁盘规格签发；对象存储地址对所有实例隐式放行，K8s 实例注入 `OPENGENT_EGRESS_PROXY`；快照删除清理全部段。Docker 端到端测试：运行中 / 已停止快照回到原状态、重建（新卷、数据为重建前最新）、从较早快照重建回到当时的数据、对象只有密文；模拟节点覆盖权限、快照失败回到原状态、重建前快照失败不删数据、跳过快照从最近快照重建。Admin Web：实例详情的"创建快照""重建"与快照列表（从指定快照重建、删除）。遗留：失联节点恢复后清理迁走实例的旧资源 |
+| V1–V4、S6 | 未开始 | — | 2026-10-17 新增：模型凭据代换最小版（D-057，P0）与快照格式 v2（D-058，P0），见第三节 V 线与 S6 |
 | — | 未开始 | — | 待确认事项已全部确认（2026-10-17），可以开始第 1 步。初稿（K、B、N、S、H、E 线）与按 D-046 增加的 U 线（统一 Provider 接口与沙箱平台驱动）已于 2026-10-17 合并为本文 |
 
 ## 一、目标与完成标准
@@ -52,6 +53,10 @@
 
 5. （P1，不阻塞首个可用版本）OpenSandbox 驱动与 E2B 兼容驱动通过一致性测试；成员在沙箱目标上创建、休眠、唤醒、删除实例，经实例主动隧道进入 T3 Web 对话，出站白名单经实例隧道生效；重建后数据恢复（完成标准第 2 项）在至少一个沙箱目标上通过。
 
+6. 模型凭据代换（§6.5，D-057）：Docker 与 K8s 实例上 Claude Code、Codex 经凭据代换完成真实回合（流式输出、工具调用）；实例内文件、环境变量、进程参数与快照中都没有真实 Key；修改或解绑供应商、停止实例后旧的占位凭据立即失效。
+
+7. 快照格式 v2（§5.3.7，D-058）：同一实例连续两次快照，第二次只上传变化的块（未改动的大文件不重复上传）；删除中间一份快照后其余快照都能恢复，且不再被引用的 pack 被回收；v1 快照仍能恢复；对象存储中只有 pack、索引的密文。
+
 以上流程固化为 `make e2e-m2`（本机 K3s / OrbStack Kubernetes + Compose 平台，或 Helm 部署的平台），需要真实 T3 与模型的部分在测试主机验收。
 
 **负向验收**：
@@ -70,8 +75,14 @@
 | 引导令牌重放、过期后使用 | 拒绝 |
 | 沙箱目标上的实例绕过实例隧道直连公网 | 失败（平台侧出站只放行 Gateway） |
 | 租户未显式开启 SaaS 沙箱平台，或套餐未开放 | 不能创建该目标；已有目标上不能调度新实例 |
-| `user_isolation=false` 的目标注入租户 / 项目级密钥 | 拒绝，界面说明原因 |
+| `user_isolation=false` 的目标直接注入租户 / 项目级密钥 | 拒绝，界面说明原因（模型 Key 只能代换） |
 | API 返回沙箱平台凭据 | 只返回 Endpoint 与 API Key 末 4 位 |
+| 实例内（文件、环境变量、`/proc/*/environ`、快照）出现代换方式供应商的真实 Key | 不允许：只有占位凭据（D-057） |
+| 不带实例证书或以其他实例证书访问凭据代换端点；占位凭据用于其他实例或本实例停止之后 | 拒绝 |
+| 凭据代换端点日志或指标中出现请求 / 响应正文、提示词 | 不允许：只有实例、供应商、状态码、耗时、字节数 |
+| `user_isolation=false` 的目标把供应商设为直接注入 | 拒绝，界面说明原因 |
+| 对象存储中出现可识别的块 ID 或明文哈希；控制面看到块 ID | 不允许：块 ID 只在加密索引中，控制面只记录 pack 名与大小（D-058） |
+| 删除一份快照后，其他快照引用的 pack 被删除 | 不允许：按引用回收 |
 
 ## 二、范围边界与待确认事项
 
@@ -141,7 +152,17 @@
 | S2 | 快照数据模型与接口：`snapshots` 表（租户 / 项目 / 实例、类型、状态、大小、对象位置、被封装的数据密钥，RLS）、`POST /instances/{id}:snapshot`、列表 / 删除、配额计入存储 | 接口成功 / 403 / 404；配额超限拒绝 | S1 |
 | S3 | 实例侧打包与加密：og-init 以 agent 身份读取 `/home/agent` 与 `/workspace`，`tar` + `zstd` + 分块 AES-GCM，由 Runtime Agent 用控制面签发的短时效、单对象预签名 URL 直接上传到对象存储（数据不经控制面中转）；恢复为逆过程；Docker 与 K8s 共用（K8s 在 Pod 内执行，Docker 在实例容器内执行） | 往返测试：恢复后文件、权限、符号链接、T3 home 一致；对象存储中只有密文 | S2 |
 | S4 | 快照与重建的生命周期操作：`POST /instances/{id}:snapshot`（自 S2 移入）、`snapshotting`（排空 → 停止 → 打包 → 恢复到原状态）、`:rebuild`（重建前快照 → 销毁计算资源与卷 → 按当前规格 / 版本 / 机器重建 → 恢复）；状态矩阵按 §5.2.1 | 状态机表驱动测试；重建后数据恢复验收（完成标准第 2 项） | S3、K4 |
+| S6 | 快照格式 v2（D-058）：Runtime Agent 在 og-init 的 tar 流上做 FastCDC 切块（512 KiB / 2 MiB / 8 MiB）；实例快照密钥（主密钥封装，存实例记录，HKDF 派生块 ID 密钥与加密密钥），块 ID = HMAC-SHA256，块先 zstd 再 AES-256-GCM（附加数据为块 ID）；约 64 MiB 的 pack 经预分配的预签名 PUT 直传，加密索引按 tar 流顺序列出全部块；控制面为最近一份 v2 快照的索引签发预签名 GET 以实现增量；`snapshots.format_version`、快照 ↔ pack 引用表、按引用回收、配额按去重后字节；恢复按索引以 Range 读取；v1 快照照常恢复与删除；`docs/runtime/spec-snapshots.md` 同 PR 更新 | 单元测试：切块边界稳定（插入 / 修改少量字节只影响相邻块）、块 ID 与加密、索引往返、错误密钥 / 篡改块 / 缺失 pack 检测；集成测试（Silo）：连续两次快照第二次只上传变化块、删除中间快照后其余均可恢复且孤立 pack 被回收、v1 快照恢复；完成标准第 7 项 | S3、S4 |
 | S5 | 桌面端更新源迁到对象存储（M3 P4 的后续） | `/downloads/desktop/{channel}/` 行为不变，安装包来自对象存储 | S1 |
+
+### V：模型凭据代换（§6.5，D-057，P0）
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| V1 | 实例证书扩展到所有目标：Ensure 时为每个实例签发引导令牌（复用 U3 的令牌与注册服务；节点型目标只用于凭据代换，不建立实例隧道）；Runtime Agent 兑换后证书存于 `og-runtime` 的 0700 目录 | 节点型与 K8s 实例都持有实例证书；`agent` 用户读不到；U3 的令牌与证书负向用例在节点型实例上通过 | U3 |
+| V2 | Gateway 凭据代换端点（`internal/gateway`，独立监听或路径前缀，只接受实例证书）：按证书中的实例 ID 与路径中的供应商查找绑定的供应商配置，确认实例运行中；剥离占位凭据、写入真实认证头、转发到供应商 Base URL；SSE 流式与 WebSocket 升级；真实 Key 内存缓存 5 分钟，供应商变更 / 解绑 / 实例停止时经事件立即失效；按实例限流；日志与指标不含正文；多副本下各副本独立工作 | 单元测试：认证头改写（Anthropic `x-api-key`、Bearer）、跨实例与未绑定供应商拒绝、缓存失效、正文不进日志；集成测试：真实流式响应逐块到达（不缓冲） | V1 |
+| V3 | Runtime Agent 本地模型端点：`127.0.0.1` 明文 HTTP `/p/{provider}/…`，每次启动随机生成占位凭据并校验；以实例证书经 mTLS 转给凭据代换端点（节点型经本节点出站代理，平台隐式放行 Gateway 的代换地址，同 D-056 对对象存储的处理；沙箱目标经实例隧道）；适配器（`adapter/claudecode`、`adapter/codex`、OpenCode）把 Base URL 指向本地端点、Key 写为占位值；Cursor 保持直接注入 | 适配器单元测试：配置文件与环境变量中只有占位凭据；Docker / K8s 实例中 Claude Code、Codex 完成真实回合；Agent 自行设置的代理环境变量不影响本地端点 | V2 |
+| V4 | 控制面与 Admin Web：供应商配置增加"凭据使用方式"（代换，默认 / 直接注入）；`user_isolation=false` 的目标与租户策略"禁止直接注入"时只允许代换；代换方式的供应商不再自动加入实例出站白名单预设；平台模式的 T3 设置不变（`customModels` 仍由平台写入）；运行时文档：`arch-gateway-auth.md` 增加凭据代换一节，`arch-egress.md` 更新预设规则 | 接口成功 / 403 / 404；切换方式后在 Provider 空闲时生效（D-045）；完成标准第 6 项 | V3 |
 
 ### H：Helm 与高可用
 
@@ -167,7 +188,8 @@
   ├─ K8s 线：K2 → K3、K4、K5 → N1、N2
   ├─ 快照线：S2 → S3 → S4（K4 之后接 K8s）；S5
   ├─ 部署线：H2；H3（K2 之后）
-  └─ 沙箱线：U3 → U4；U5
+  ├─ 沙箱线：U3 → U4；U5
+  └─ 凭据代换线：V1 → V2 → V3 → V4（U3 已完成，可立即开始）；快照线追加 S6（S4 之后）
 第 3 步：B1 → B2 → B3（复用 K 线的调和代码与 U1 接口）；U6 → U7（P1，可与 B 线并行）
 第 4 步：E1 → E2、E3
 ```
@@ -178,9 +200,13 @@ PR 策略沿用 M3：按开发线分别提交，每个 PR 合入后后续分支�
 
 | 风险 | 应对 |
 | --- | --- |
+| 模型请求全部经 Gateway 代换，Gateway 成为模型调用的单点与瓶颈 | 代换端点随 Gateway 多副本部署、各副本无状态；只流式转发不缓冲；监控延迟与错误率；供应商可切回直接注入作为应急 |
+| 各 Agent 对 Base URL / 认证头的处理差异（如 Claude Code 自定义地址只接受 Bearer、Codex 的 Responses 协议与 WebSocket） | 适配器按 Agent 处理，V3 在真实回合中逐个验证；新 Agent 版本纳入版本验证门禁（§9.4） |
+| 切块与去重的实现缺陷导致快照不可恢复 | 每块解密后校验块 ID；快照完成前校验索引引用的 pack 全部存在，否则快照失败；重建沿用 D-056 的顺序（新快照成功后才删除旧卷），实现缺陷只会导致快照失败，不会丢失现有数据；S6 的集成测试覆盖修改、删除、截断与跨快照引用 |
+| 部分仍被引用的 pack 占用空间 | 配额按 pack 实际字节计算，用户可见；repack 为 P1 |
 | U1 重构影响已上线的 Docker 路径 | 节点型实现只包装现有控制消息，不改协议；lifecycle 测试不改断言、`make e2e-m1a` 作为合入门禁 |
 | 沙箱平台能力、价格、条款变化快；E2B 兼容实现之间有差异 | 驱动只依赖接入门槛条目；每个驱动与每个兼容实现各自跑一致性测试；开发前复核 `research-sandbox-providers.md` 平台表 |
-| 沙箱平台不允许 root init，用户隔离失效 | U6、U7 开始前先验证；不满足时声明 `user_isolation=false`，禁止注入租户 / 项目级密钥 |
+| 沙箱平台不允许 root init，用户隔离失效 | U6、U7 开始前先验证；不满足时声明 `user_isolation=false`：模型 Key 只能代换（V 线），禁止直接注入租户 / 项目级密钥 |
 | 沙箱目标出站经 Gateway，带宽成本与延迟（已接受，第六节第 7 项） | Gateway 出站流量计入用量计量；能力标注；M7 评估 `egress=platform` |
 | 沙箱驱动拖慢 M2 的 P0 交付 | U6、U7 为 P1，不在完成标准第 1–4 项内；K8s 线优先 |
 | 两种接入模式的调和逻辑分叉 | `provider/k8s` 只依赖 `client.Client` 接口，Operator 与控制面各自注入；共用 envtest 测试 |
@@ -207,3 +233,5 @@ PR 策略沿用 M3：按开发线分别提交，每个 PR 合入后后续分支�
 | 8 | 沙箱模板的构建 | 模板按目标构建：租户接入沙箱目标时，控制面用该目标的平台凭据（租户自己的账号）构建当前默认 Runtime 版本的模板；之后 Runtime 版本变更时，在该目标上首次启动新版本实例前补建（构建期间实例停在 `Starting` 并展示进度，失败按启动失败处理）。模板标识按"目标 × Runtime 版本"记录，平台不持有各沙箱平台的构建凭据，CI 只发布 OCI 镜像 | U5、U7 |
 | 9 | Pod 是否设置 `runAsNonRoot` | 按方案（a）：接受 og-init 以 root 启动（`drop: [ALL]` 后只保留 SETUID / SETGID，切换到 og-runtime 与 agent 后不再持有特权），不设 `runAsNonRoot`，命名空间 Pod Security 为 baseline；PRD §8.3.2 已修订。不采用（b）拆成两个非 root 容器（改动 og-init 与 Runtime Agent ↔ T3 的通信，且与 Docker 目标分叉）；需要更强隔离时用 L2 / L3 沙箱等级（D-050） | K1、K2 |
 | 10 | 平台 Chart 的发布渠道 | GitHub Releases：标签 `v*` 时 CI 打包平台 Chart 与 Operator Chart 上传为 Release 附件（阿里云个人版仓库不接受 Helm OCI 制品，D-052）。主仓库私有，附件下载需要凭据，可用 `CHART_RELEASE_REPO` 发布到公开的发布仓库（D-054） | H3 |
+| 11 | 模型凭据代换（2026-10-17） | 从 P2 提前到 P0，M2 交付最小版（V 线）：只覆盖模型 API，平台侧只改写认证头；虚拟 Key、路由与用量仍由模型网关方案负责（D-057） | V1–V4 |
+| 12 | 快照格式（2026-10-17） | M2 改为切块格式 v2（S6）：按内容切块、按实例去重、pack 直传、按引用回收；v1 保留可恢复（D-058） | S6 |

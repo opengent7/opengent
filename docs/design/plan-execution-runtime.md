@@ -43,7 +43,7 @@ type Provider interface {
 | `access` | `node-tunnel` / `instance-tunnel` | 实例端口经节点隧道还是实例主动隧道到达；平台公开端口不作为 P0 / P1 方式 |
 | `egress` | `proxy` / `tunnel` / `platform` / `none` | 出站控制：节点上的出站代理 + NetworkPolicy / nftables；经实例隧道回到平台出站代理；规则下发到平台（P2）；无法限制（租户策略默认禁用） |
 | `isolation` | `l1` / `l2` / `l3` / `provider-managed` | 隔离等级；沙箱平台为 `provider-managed`，另附 `isolation_tech`（如 `firecracker`） |
-| `user_isolation` | bool | 能否以 root 启动 og-init 并切换到 `og-runtime` / `agent`；为 false 时禁止注入租户 / 项目级密钥 |
+| `user_isolation` | bool | 能否以 root 启动 og-init 并切换到 `og-runtime` / `agent`；为 false 时模型 Key 只能以代换方式使用（D-057），禁止直接注入租户 / 项目级密钥 |
 | `max_run` | 时长，0 = 不限 | 单次运行上限；非 0 时控制器周期调用 `Renew` |
 | `nodes` | bool | 是否有节点概念；沙箱平台为 false，容量以平台账号并发限额表示 |
 | `hosting` | `self-hosted` / `saas` | 托管方式；`saas` 受 PRD 8.8.4 约束 |
