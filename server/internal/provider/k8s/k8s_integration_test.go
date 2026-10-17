@@ -1,0 +1,178 @@
+//go:build integration
+
+package k8s
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
+	"sigs.k8s.io/yaml"
+
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
+)
+
+var (
+	crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
+	aiGVR  = schema.GroupVersionResource{Group: "opengent.io", Version: "v1alpha1", Resource: "agentinstances"}
+)
+
+// TestRenderedResourcesOnARealAPIServer 在真实集群上验证 CRD 与渲染结果（M2 K1）：设置 OPENGENT_TEST_KUBECONTEXT 时运行。
+// 只创建 og- 前缀的命名空间并在结束时删除；CRD 若由本测试安装则一并删除。StatefulSet 保持 0 副本，不拉取镜像。
+func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
+	kubeContext := os.Getenv("OPENGENT_TEST_KUBECONTEXT")
+	if kubeContext == "" {
+		t.Skip("set OPENGENT_TEST_KUBECONTEXT to a disposable cluster context")
+	}
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{CurrentContext: kubeContext}).ClientConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kube := kubernetes.NewForConfigOrDie(cfg)
+	dyn := dynamic.NewForConfigOrDie(cfg)
+	ctx := context.Background()
+
+	// CRD：读取 controller-gen 生成的文件安装；集群中已有时保留原样。
+	raw, err := os.ReadFile("crd/opengent.io_agentinstances.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crd := &unstructured.Unstructured{}
+	if err := yaml.Unmarshal(raw, &crd.Object); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dyn.Resource(crdGVR).Create(ctx, crd, metav1.CreateOptions{}); err == nil {
+		t.Cleanup(func() { _ = dyn.Resource(crdGVR).Delete(context.Background(), crd.GetName(), metav1.DeleteOptions{}) })
+	} else if !apierrors.IsAlreadyExists(err) {
+		t.Fatal(err)
+	}
+	waitCRDEstablished(t, dyn, crd.GetName())
+
+	tenant, project, instance := ids.New(ids.Tenant), ids.New(ids.Project), ids.New(ids.Instance)
+	nsRes, err := RenderNamespace(tenant, project, NamespaceQuota{Instances: 2, CPUMillis: 4000, MemoryBytes: 8 << 30, DiskBytes: 50 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kube.CoreV1().Namespaces().Create(ctx, nsRes.Namespace, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ns := nsRes.Namespace.Name
+	t.Cleanup(func() { _ = kube.CoreV1().Namespaces().Delete(context.Background(), ns, metav1.DeleteOptions{}) })
+	if _, err := kube.CoreV1().ResourceQuotas(ns).Create(ctx, nsRes.ResourceQuota, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	name, _ := InstanceName(instance)
+	ai := &v1alpha1.AgentInstance{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "opengent.io/v1alpha1", Kind: "AgentInstance"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+		Spec: v1alpha1.AgentInstanceSpec{
+			InstanceID: instance, TenantID: tenant, ProjectID: project,
+			Image:            "registry.example/opengent/runtime@sha256:" + strings.Repeat("b", 64),
+			Resources:        v1alpha1.InstanceResources{CPUMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30},
+			StopGraceSeconds: 30,
+			BootstrapEnv:     map[string]string{"OPENGENT_INSTANCE_ID": instance},
+		},
+	}
+	t.Run("the CRD accepts a valid instance and rejects an invalid one", func(t *testing.T) {
+		if _, err := dyn.Resource(aiGVR).Namespace(ns).Create(ctx, toUnstructured(t, ai), metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		bad := ai.DeepCopy()
+		bad.Name, bad.Spec.InstanceID = "bad", "not-an-id"
+		if _, err := dyn.Resource(aiGVR).Namespace(ns).Create(ctx, toUnstructured(t, bad), metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
+			t.Fatalf("invalid instance ID: err = %v, want a validation error", err)
+		}
+	})
+
+	out, err := RenderInstance(ai)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("rendered resources are accepted", func(t *testing.T) {
+		if _, err := kube.CoreV1().Secrets(ns).Create(ctx, out.Secret, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kube.CoreV1().PersistentVolumeClaims(ns).Create(ctx, out.PVC, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kube.CoreV1().Services(ns).Create(ctx, out.Service, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kube.NetworkingV1().NetworkPolicies(ns).Create(ctx, out.NetworkPolicy, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kube.AppsV1().StatefulSets(ns).Create(ctx, out.StatefulSet, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("the pod passes the namespace's Pod Security level", func(t *testing.T) {
+		// Pod Security 在 Pod 创建时执行；以 server-side dry-run 创建模板中的 Pod 来验证，不真正运行。
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name + "-0", Namespace: ns, Labels: out.StatefulSet.Spec.Template.Labels},
+			Spec:       out.StatefulSet.Spec.Template.Spec,
+		}
+		if _, err := kube.CoreV1().Pods(ns).Create(ctx, pod, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
+			t.Fatalf("pod rejected: %v", err)
+		}
+	})
+	t.Run("start and stop change only the replica count", func(t *testing.T) {
+		running := ai.DeepCopy()
+		running.Spec.Running = true
+		next, err := RenderInstance(running)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur, err := kube.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur.Spec.Replicas = next.StatefulSet.Spec.Replicas
+		// 只做 dry-run：不在测试集群中真正拉起 Pod。
+		got, err := kube.AppsV1().StatefulSets(ns).Update(ctx, cur, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
+		if err != nil || *got.Spec.Replicas != 1 {
+			t.Fatalf("scale to 1: %v", err)
+		}
+	})
+}
+
+func toUnstructured(t *testing.T, obj runtime.Object) *unstructured.Unstructured {
+	t.Helper()
+	m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &unstructured.Unstructured{Object: m}
+}
+
+func waitCRDEstablished(t *testing.T, dyn dynamic.Interface, name string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		obj, err := dyn.Resource(crdGVR).Get(context.Background(), name, metav1.GetOptions{})
+		if err == nil {
+			conds, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+			for _, c := range conds {
+				m, _ := c.(map[string]any)
+				if m["type"] == "Established" && m["status"] == "True" {
+					return
+				}
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Fatalf("CRD %s not established", name)
+}

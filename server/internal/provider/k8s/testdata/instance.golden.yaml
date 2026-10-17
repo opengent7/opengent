@@ -1,0 +1,255 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: opengent
+    opengent.io/project-id: prj_01m53qq6ecc85a2rp0000000bb
+    opengent.io/tenant-id: tnt_01m53qq6ecc85a2rp0000000aa
+    pod-security.kubernetes.io/enforce: baseline
+  name: og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb
+spec: {}
+status: {}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: opengent
+    opengent.io/project-id: prj_01m53qq6ecc85a2rp0000000bb
+    opengent.io/tenant-id: tnt_01m53qq6ecc85a2rp0000000aa
+    pod-security.kubernetes.io/enforce: baseline
+  name: opengent-project
+  namespace: og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb
+spec:
+  hard:
+    count/statefulsets.apps: "3"
+    limits.cpu: "8"
+    limits.memory: 16Gi
+    requests.storage: 100Gi
+status: {}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  labels:
+    app.kubernetes.io/component: instance
+    app.kubernetes.io/managed-by: opengent
+    opengent.io/instance-id: ins_01m53qq6ecc85a2rp0000000cc
+    opengent.io/project-id: prj_01m53qq6ecc85a2rp0000000bb
+    opengent.io/tenant-id: tnt_01m53qq6ecc85a2rp0000000aa
+  name: ins-01m53qq6ecc85a2rp0000000cc-bootstrap
+  namespace: og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb
+stringData:
+  OPENGENT_INSTANCE_ID: ins_01m53qq6ecc85a2rp0000000cc
+  OPENGENT_PLATFORM_CA: '-----BEGIN CERTIFICATE-----'
+type: Opaque
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  labels:
+    app.kubernetes.io/component: instance
+    app.kubernetes.io/managed-by: opengent
+    opengent.io/instance-id: ins_01m53qq6ecc85a2rp0000000cc
+    opengent.io/project-id: prj_01m53qq6ecc85a2rp0000000bb
+    opengent.io/tenant-id: tnt_01m53qq6ecc85a2rp0000000aa
+  name: ins-01m53qq6ecc85a2rp0000000cc-home
+  namespace: og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: local-path
+status: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/component: instance
+    app.kubernetes.io/managed-by: opengent
+    opengent.io/instance-id: ins_01m53qq6ecc85a2rp0000000cc
+    opengent.io/project-id: prj_01m53qq6ecc85a2rp0000000bb
+    opengent.io/tenant-id: tnt_01m53qq6ecc85a2rp0000000aa
+  name: ins-01m53qq6ecc85a2rp0000000cc
+  namespace: og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb
+spec:
+  clusterIP: None
+  ports:
+  - name: forward
+    port: 7443
+    protocol: TCP
+    targetPort: 7443
+  - name: control
+    port: 7444
+    protocol: TCP
+    targetPort: 7444
+  selector:
+    opengent.io/instance-id: ins_01m53qq6ecc85a2rp0000000cc
+status:
+  loadBalancer: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/component: instance
+    app.kubernetes.io/managed-by: opengent
+    opengent.io/instance-id: ins_01m53qq6ecc85a2rp0000000cc
+    opengent.io/project-id: prj_01m53qq6ecc85a2rp0000000bb
+    opengent.io/tenant-id: tnt_01m53qq6ecc85a2rp0000000aa
+  name: ins-01m53qq6ecc85a2rp0000000cc
+  namespace: og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb
+spec:
+  egress:
+  - ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+    - port: 3128
+      protocol: TCP
+    - port: 80
+      protocol: TCP
+    - port: 443
+      protocol: TCP
+    to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: opengent-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: opengent-egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: opengent-system
+    ports:
+    - port: 7443
+      protocol: TCP
+    - port: 7444
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      opengent.io/instance-id: ins_01m53qq6ecc85a2rp0000000cc
+  policyTypes:
+  - Ingress
+  - Egress
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  labels:
+    app.kubernetes.io/component: instance
+    app.kubernetes.io/managed-by: opengent
+    opengent.io/instance-id: ins_01m53qq6ecc85a2rp0000000cc
+    opengent.io/project-id: prj_01m53qq6ecc85a2rp0000000bb
+    opengent.io/tenant-id: tnt_01m53qq6ecc85a2rp0000000aa
+  name: ins-01m53qq6ecc85a2rp0000000cc
+  namespace: og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb
+spec:
+  podManagementPolicy: Parallel
+  replicas: 1
+  selector:
+    matchLabels:
+      opengent.io/instance-id: ins_01m53qq6ecc85a2rp0000000cc
+  serviceName: ins-01m53qq6ecc85a2rp0000000cc
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: instance
+        app.kubernetes.io/managed-by: opengent
+        opengent.io/instance-id: ins_01m53qq6ecc85a2rp0000000cc
+        opengent.io/project-id: prj_01m53qq6ecc85a2rp0000000bb
+        opengent.io/tenant-id: tnt_01m53qq6ecc85a2rp0000000aa
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - envFrom:
+        - secretRef:
+            name: ins-01m53qq6ecc85a2rp0000000cc-bootstrap
+        image: registry.example/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        name: runtime
+        ports:
+        - containerPort: 7443
+          name: forward
+          protocol: TCP
+        - containerPort: 7444
+          name: control
+          protocol: TCP
+        resources:
+          limits:
+            cpu: "2"
+            memory: 4Gi
+          requests:
+            cpu: "2"
+            memory: 4Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            add:
+            - SETUID
+            - SETGID
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /home/agent
+          name: home
+          subPath: home
+        - mountPath: /workspace
+          name: home
+          subPath: workspace
+        - mountPath: /tmp
+          name: tmp
+        - mountPath: /run
+          name: run
+        - mountPath: /var/lib/opengent-runtime
+          name: runtime-state
+        - mountPath: /run/opengent/secrets
+          name: secrets
+      dnsConfig:
+        nameservers:
+        - 10.43.0.53
+        options:
+        - name: ndots
+          value: "1"
+      dnsPolicy: None
+      enableServiceLinks: false
+      hostname: ins-01m53qq6ecc85a2rp0000000cc
+      runtimeClassName: gvisor
+      securityContext:
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      volumes:
+      - name: home
+        persistentVolumeClaim:
+          claimName: ins-01m53qq6ecc85a2rp0000000cc-home
+      - emptyDir:
+          medium: Memory
+          sizeLimit: 1Gi
+        name: tmp
+      - emptyDir:
+          medium: Memory
+          sizeLimit: 64Mi
+        name: run
+      - emptyDir:
+          medium: Memory
+          sizeLimit: 16Mi
+        name: runtime-state
+      - emptyDir:
+          medium: Memory
+          sizeLimit: 4Mi
+        name: secrets
+  updateStrategy: {}
+status:
+  availableReplicas: 0
+  replicas: 0

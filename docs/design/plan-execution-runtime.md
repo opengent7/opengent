@@ -1,7 +1,7 @@
 # OpenGent 实施设计：执行层与 Runtime
 
 > 状态：进行中
-> 最后核对：2026-10-17（基线提交 c37c715；第 1 节按 U1 的实现更新 Provider 接口）
+> 最后核对：2026-10-17（基线提交 a606755；第 3 节补充 K1 的渲染实现与加固）
 > 关联代码：server/proto/、server/cmd/、server/internal/tunnel/、server/internal/lifecycle/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
@@ -91,6 +91,8 @@ Operator 管理 CRD `AgentInstance`（`opengent.io/v1alpha1`），每个实例�
 | ResourceQuota / LimitRange | 每个命名空间一份，由项目配额生成（控制面仍按租户、项目、成员三级校验配额，这里是集群侧兜底） |
 
 Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出站代理（8.6.7）。
+
+渲染实现在 `server/internal/provider/k8s`（CRD 类型 `provider/k8s/api/v1alpha1`，CRD 清单 `provider/k8s/crd/`，由 `make gen` 生成）。资源名为 `ins-<实例 ULID>`（K8s 名称不允许下划线），引导 Secret、PVC 分别加 `-bootstrap`、`-home` 后缀；一个 PVC 以 `home`、`workspace` 两个子目录挂载到 `/home/agent` 与 `/workspace`。加固与 Docker 目标一致：`drop: [ALL]` 后只加 SETUID / SETGID、禁止提权、只读根文件系统、seccomp RuntimeDefault、`/tmp`、`/run`、`/var/lib/opengent-runtime`、`/run/opengent/secrets` 为内存卷、不挂载 ServiceAccount 令牌、`fsGroup` 为 agent。命名空间的 Pod Security 为 baseline（og-init 需要 SETUID / SETGID，`runAsNonRoot` 的取舍见 M2 计划第二节第 9 项）。
 
 集群级组件（每个目标集群一套，部署在 `opengent-system` 命名空间）：
 

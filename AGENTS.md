@@ -82,7 +82,7 @@ opengent/
 
 - 新增 Go 组件放在 `server/cmd/<name>`，共用同一个 Go module；不新建 module。唯一例外是 `sdk/go`，它是独立 module。
 - 新增业务领域时，同名出现在 `domain/`、`service/`、`http/handler/` 与 `store/queries/`，例如 `project`。
-- 生成代码一律提交入库且不手改：`server/internal/store/sqlc/`、`server/internal/http/gen/`（oapi-codegen）、`server/proto/gen/`、`sdk/go/gen/`、`sdk/python/opengent/_gen/`、`sdk/typescript/src/gen/`。CI 检查 `make gen` 后工作区无 diff。
+- 生成代码一律提交入库且不手改：`server/internal/store/sqlc/`、`server/internal/http/gen/`（oapi-codegen）、`server/proto/gen/`、`server/internal/provider/k8s/api/*/zz_generated.deepcopy.go` 与 `server/internal/provider/k8s/crd/`（controller-gen）、`sdk/go/gen/`、`sdk/python/opengent/_gen/`、`sdk/typescript/src/gen/`。CI 检查 `make gen` 后工作区无 diff。
 - 前端共享组件：现阶段 Admin Web 与 t3code 各自维护 shadcn 组件，但设计令牌命名保持一致；需要共享时再抽取 `packages/ui`（届时记一条决策）。
 
 ---
