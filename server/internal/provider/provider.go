@@ -1,0 +1,91 @@
+// Package provider 是各执行目标实现共用的类型（需求文档 §8.1；plan-execution-runtime.md 第 1 节，D-046）。
+// 控制面的 Provider 接口定义在使用方 lifecycle 包；实现放在子包中：节点型 provider/node（Docker、SSH、K8s 模式 A，
+// 经隧道向 Node Agent / Operator 下发期望状态），以及后续的 API 型实现（K8s 模式 B、沙箱平台）。
+package provider
+
+import "time"
+
+// Instance 标识一个实例及其所在位置。NodeID 只对有节点的目标有意义（见 Capabilities.Nodes）。
+type Instance struct {
+	ID       string
+	TenantID string
+	NodeID   string
+}
+
+// Resources 是实例的资源上限。
+type Resources struct {
+	CPUMillis   int64
+	MemoryBytes int64
+	DiskBytes   int64
+}
+
+// EnsureRequest 让实例达到运行所需的状态（创建或调和，幂等）。AttemptID 为 "<操作 ID>.<发送次数>"，
+// 执行结果按该编号回报，只接受当前这一次发送的结果。
+type EnsureRequest struct {
+	AttemptID      string
+	Instance       Instance
+	Image          string
+	Resources      Resources
+	SandboxRuntime string
+	// Env 是实例启动时注入的引导变量（平台 CA、实例 ID），不含密钥。
+	Env map[string]string
+}
+
+// StopRequest 停止实例（休眠与停止共用，区别在控制面），保留持久数据。
+type StopRequest struct {
+	AttemptID string
+	Instance  Instance
+	// Grace 是优雅停止的等待时间（按秒下发）。
+	Grace time.Duration
+}
+
+// DeleteRequest 删除实例的计算资源与持久数据。
+type DeleteRequest struct {
+	AttemptID string
+	Instance  Instance
+}
+
+// 能力声明的取值（plan-execution-runtime.md 第 1 节的 Capabilities 表）。
+const (
+	PersistenceDisk     = "disk"
+	PersistencePause    = "pause"
+	PersistenceSnapshot = "snapshot"
+
+	HibernatePause = "pause"
+	HibernateStop  = "stop"
+
+	AccessNodeTunnel     = "node-tunnel"
+	AccessInstanceTunnel = "instance-tunnel"
+
+	EgressProxy    = "proxy"
+	EgressTunnel   = "tunnel"
+	EgressPlatform = "platform"
+	EgressNone     = "none"
+
+	IsolationL1              = "l1"
+	IsolationL2              = "l2"
+	IsolationL3              = "l3"
+	IsolationProviderManaged = "provider-managed"
+
+	HostingSelfHosted = "self-hosted"
+	HostingSaaS       = "saas"
+)
+
+// Capabilities 声明一个执行目标的能力。控制器、调度器与 Gateway 只依据它区分目标，不判断具体类型。
+type Capabilities struct {
+	Persistence string
+	Hibernate   string
+	Access      string
+	Egress      string
+	Isolation   string
+	Hosting     string
+	// UserIsolation 表示能以 root 启动 og-init 并切换到 og-runtime / agent；为 false 时禁止注入租户 / 项目级密钥。
+	UserIsolation bool
+	// Nodes 表示目标有节点概念（容量按节点计算）；沙箱平台为 false。
+	Nodes bool
+	// MaxRun 是单次运行上限，0 表示不限；非 0 时控制器在到期前续期。
+	MaxRun      time.Duration
+	Exec        bool
+	PortPreview bool
+	CustomImage bool
+}

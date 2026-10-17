@@ -1,7 +1,7 @@
 # M2 执行计划：K8s / K3s 目标、统一 Provider 与沙箱平台、数据可靠性
 
 > 状态：草稿
-> 最后核对：2026-10-17（基线提交 b411429；第二节第 1–5 项确认，D-047）
+> 最后核对：2026-10-17（基线提交 c37c715；U1 控制器部分实现）
 > 关联代码：server/cmd/operator/、server/internal/provider/、server/internal/lifecycle/、server/internal/tunnel/、server/internal/gateway/、server/internal/runtimeagent/、server/internal/oginit/、server/proto/tunnel/v1/、deploy/
 
 本文把需求文档（`prd-opengent.md`）§17.1 中的 M2 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§8.1 统一 Provider 接口、§8.3 Kubernetes 目标、§8.6 沙箱与出站、§8.8 沙箱平台接入、§5.3.7 快照重建恢复、§7.5 隧道与多副本、§14 非功能需求），工程约定以 `AGENTS.md` 为准；Provider 接口与 `Capabilities` 见 `plan-execution-runtime.md` 第 1 节，K8s 资源映射的初版设计见第 3 节；沙箱平台的评估与接入门槛见 `research-sandbox-providers.md`（D-046）。M2 的前置是 M1a（已完成），可与 M1b、M3 并行；M3 的 R6（排空）已在 M2 之前完成，快照一致性直接复用。
@@ -10,6 +10,7 @@
 
 | 编号 | 状态 | 代码 / PR | 说明 |
 | --- | --- | --- | --- |
+| U1 | 已实现（控制器部分） | 主仓库 feat/m2-u1-provider | `lifecycle.Provider`（Ensure / Stop / Delete 异步下发、Dial、Capabilities）与共享类型 `internal/provider`；节点型实现 `provider/node` 包装原有的 EnsureInstance / StopInstance / DeleteInstance 控制消息与 `OpenStream`；控制器经 `Options.ProviderFor` 按实例选择实现，默认用 `Options.Nodes` 包装。现有测试未改断言全部通过；节点级的出站策略消息仍经 `NodeControl`。调度器与 Gateway 依据能力声明工作随 U3 / U5 |
 | — | 未开始 | — | 待确认事项已全部确认（2026-10-17），可以开始第 1 步。初稿（K、B、N、S、H、E 线）与按 D-046 增加的 U 线（统一 Provider 接口与沙箱平台驱动）已于 2026-10-17 合并为本文 |
 
 ## 一、目标与完成标准

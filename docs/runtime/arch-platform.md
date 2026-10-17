@@ -1,8 +1,8 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-16（M3 R6 排空；R13 能力热同步后空闲时重建 Agent 会话）
-> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/docker/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/、t3code/apps/server/src/opengent/providerConfigReload.ts
+> 最后核对：2026-10-17（M2 U1：生命周期控制器经 Provider 接口驱动目标）
+> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M1b 修复，2026-10-16）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
@@ -46,6 +46,8 @@ Node Agent ──TLS（固定 CA 指纹）──► 控制面注册服务（一�
 ### 控制面访问节点（D-021）
 
 Tunnel Hub 在 Gateway 中，控制面经 Gateway 的 NodeControlService 访问节点：`SendControl` 转发控制消息，`Dial` 打开到实例端口的数据流。该服务要求 mTLS，只接受平台组件证书（URI SAN `opengent://platform/<名称>`），节点证书即使由同一 CA 签发也被拒绝。多 Gateway 副本时需要按节点选择 Gateway（PRD §7.5，M2）。
+
+生命周期控制器不直接发送控制消息，而是经 `lifecycle.Provider` 驱动实例所在的执行目标（PRD §8.1，D-046）：`Ensure` / `Stop` / `Delete` 只下发这一次尝试（`<操作 ID>.<发送次数>`），结果由节点经 NodeService 回报到操作记录，控制器在等待阶段读取；`Dial` 打开到实例端口的连接。Docker 节点由节点型实现 `provider/node` 承担，它把这些调用转为上面的 EnsureInstance / StopInstance / DeleteInstance 与 `Dial`。出站策略等节点级消息仍直接经 NodeControlService 下发。
 
 ### 实例内控制：平台推送（D-020）
 
