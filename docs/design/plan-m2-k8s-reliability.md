@@ -1,7 +1,7 @@
 # M2 执行计划：K8s / K3s 目标、统一 Provider 与沙箱平台、数据可靠性
 
 > 状态：草稿
-> 最后核对：2026-10-17（基线提交 d11fa25；K2、H3、S2、H2 完成）
+> 最后核对：2026-10-17（基线提交 728431c；K2、H3、S2、H2、U3 完成）
 > 关联代码：server/cmd/operator/、server/internal/provider/、server/internal/lifecycle/、server/internal/tunnel/、server/internal/gateway/、server/internal/runtimeagent/、server/internal/oginit/、server/proto/tunnel/v1/、deploy/
 
 本文把需求文档（`prd-opengent.md`）§17.1 中的 M2 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§8.1 统一 Provider 接口、§8.3 Kubernetes 目标、§8.6 沙箱与出站、§8.8 沙箱平台接入、§5.3.7 快照重建恢复、§7.5 隧道与多副本、§14 非功能需求），工程约定以 `AGENTS.md` 为准；Provider 接口与 `Capabilities` 见 `plan-execution-runtime.md` 第 1 节，K8s 资源映射的初版设计见第 3 节；沙箱平台的评估与接入门槛见 `research-sandbox-providers.md`（D-046）。M2 的前置是 M1a（已完成），可与 M1b、M3 并行；M3 的 R6（排空）已在 M2 之前完成，快照一致性直接复用。
@@ -19,6 +19,7 @@
 | H3 | 已完成 | 主仓库 PR #59 | 镜像目标 `operator` 随 CI `images` 发布到阿里云；阿里云个人版仓库拒绝 Helm OCI 制品，因此 Operator Chart 打包进 Gateway 镜像，由 `/install/opengent-operator.tgz` 提供并与平台同版本；K8s 安装命令先用 `curl` 下载再从本地文件安装（helm 直接装 URL 会因本机仓库缺少索引缓存失败），`tunnel.operator_chart` 可改为自有仓库并按 `version.ChartVersion` 固定版本（D-052）。CI 不可用期间手动发布了 `229dbb3` 的五个多架构镜像，在 OrbStack 上用平台 Chart（`image.tag=229dbb3`）+ 新格式安装命令（下载 Gateway 中的 Chart、拉取已发布的 `operator` 镜像）验证目标 `Ready`。`opengent/operator` 仓库已由产品负责人改为公开（匿名拉取已验证）。平台 Chart 发布到 GitHub Releases（第六节第 10 项，D-054） |
 | S2 | 已完成（创建移到 S4） | 主仓库 PR #60 | `snapshots` 表（租户 / 项目 / 实例 / 所有者、类型、状态、对象键、密文大小、被封装的数据密钥、Runtime 版本、操作，RLS）；`GET /instances/{id}/snapshots`（倒序游标分页）、`GET /instances/{id}/snapshots/{snapshot}`、`DELETE …`（先标记 deleting 再删对象与记录，对象存储不可用时可重试）；快照密文大小计入三级 `storage_gib`（`domain.CheckSnapshotQuota` 供创建时使用）；语义见 `docs/runtime/spec-snapshots.md`。`POST /instances/{id}:snapshot` 需要实例侧打包（S3）与快照状态机（S4）才能执行，随 S4 一起交付，避免上线一个只会卡住的操作 |
 | H2 | 已完成 | 主仓库 PR #61 | `internal/cache`（进程内 / Redis，比较后续期与删除）；Hub 维护隧道归属（45 秒 TTL、15 秒续期、会话结束比较后删除）；`tunnel.Router` 让任一副本到达任意节点（本地 Hub 或以平台证书转发到持有副本，转发不再转发）；控制面的 NodeControlService 与实例代理都经 Router；Helm：`gateway.replicas > 1` 要求 Redis（外部地址或自带 Valkey），副本以 Pod IP 登记（D-053）。OrbStack K8s 上 2 副本 + Valkey + Operator：经非持有副本发送控制消息并打开到实例的数据流成功；删除持有副本后归属切换，两个副本仍可达，停止 / 启动正常 |
+| U3 | 已完成 | 主仓库 PR #63 | 一次性引导令牌（`instance_tunnel_tokens`，哈希、30 分钟、单次使用，RLS）由生命周期在 Provider 声明 `access=instance-tunnel` 时随 Ensure 签发；注册服务兑换令牌签发实例证书（URI SAN `opengent://instance/<ID>`）并登记序列号，只有最新证书能连接、实例删除后拒绝并结束会话；Hub 以实例 ID 为会话键，只允许本实例的数据流与事件（越界即关闭）、只下发数据流与出站策略；Runtime Agent 有引导令牌时主动连入（`runtimeagent.RunInstanceTunnel`）；Gateway 对没有节点的实例以实例 ID 为隧道键；`provider/instancetunnel` 供沙箱驱动的 `Dial` 使用。集成测试：Gateway 经实例隧道访问没有节点的实例，令牌重用 / 过期 / 伪造、旧证书、删除后连接全部被拒，跨租户读写令牌被 RLS 拒绝 |
 | — | 未开始 | — | 待确认事项已全部确认（2026-10-17），可以开始第 1 步。初稿（K、B、N、S、H、E 线）与按 D-046 增加的 U 线（统一 Provider 接口与沙箱平台驱动）已于 2026-10-17 合并为本文 |
 
 ## 一、目标与完成标准
@@ -58,8 +59,9 @@
 | API 返回集群凭据 | 只返回 API Server 地址与 Token 末 4 位 |
 | 对象存储或控制面数据库中出现快照明文 | 不允许：只有实例侧加密后的密文与被封装的数据密钥（D-017） |
 | 恢复快照到另一个租户的实例 | 拒绝（数据密钥与对象前缀都按租户隔离） |
-| Pod 安全设置 | `runAsNonRoot`、只读根文件系统、`drop: [ALL]`、`allowPrivilegeEscalation: false`、`seccompProfile: RuntimeDefault` |
-| 实例主动隧道的证书打开其他实例的数据流，或发送其他实例的事件 | Hub 拒绝（证书只对本实例有效） |
+| Pod 安全设置 | 只读根文件系统、`drop: [ALL]` 后只加 SETUID / SETGID、`allowPrivilegeEscalation: false`、`seccompProfile: RuntimeDefault`；不设 `runAsNonRoot`（og-init 以 root 启动，D-050） |
+| 实例主动隧道的证书打开其他实例的数据流，或发送其他实例的事件 | Hub 拒绝（证书只对本实例有效；越界事件即关闭会话）——U3 已验证 |
+| 实例引导令牌重用、过期或伪造；被取代的旧证书；已删除实例的证书 | 注册服务 / Hub 拒绝——U3 已验证 |
 | 引导令牌重放、过期后使用 | 拒绝 |
 | 沙箱目标上的实例绕过实例隧道直连公网 | 失败（平台侧出站只放行 Gateway） |
 | 租户未显式开启 SaaS 沙箱平台，或套餐未开放 | 不能创建该目标；已有目标上不能调度新实例 |

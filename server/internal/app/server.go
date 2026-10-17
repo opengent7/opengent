@@ -114,6 +114,8 @@ type Server struct {
 	Handler http.Handler
 	// Nodes 处理节点注册与隧道事件（注册服务与 Tunnel Hub 使用）。
 	Nodes *service.NodeService
+	// InstanceTunnels 兑换实例引导令牌、校验实例主动隧道（注册服务与 Tunnel Hub 使用）。
+	InstanceTunnels *service.InstanceTunnelService
 	// CA 是平台内部 CA；为 nil 表示未启用节点接入。
 	CA *pki.CA
 	// Lifecycle 是实例生命周期控制器。
@@ -280,7 +282,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		cfg.Capabilities, err = caps.InstancePayload(ctx, inst)
 		return cfg, err
 	}
-	lc, err := buildLifecycle(cfg, db, ca, rec, instanceConfig, logger)
+	// 实例主动隧道（M2 U3）：为 access=instance-tunnel 的目标签发引导令牌，注册服务兑换令牌签发实例证书。
+	instanceTunnels := service.NewInstanceTunnelService(db, clk, install, logger.With("component", "instance-tunnel"))
+	lc, err := buildLifecycle(cfg, db, ca, rec, instanceConfig, instanceTunnels.BootstrapEnv, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +340,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	api.Usage = usage
 	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)
 	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
-	return &Server{Handler: h, Nodes: nodes, CA: ca, Lifecycle: lc, Bus: bus, DB: db}, nil
+	return &Server{Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, CA: ca, Lifecycle: lc, Bus: bus, DB: db}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。
@@ -352,11 +356,12 @@ type Lifecycle struct {
 // buildLifecycle 组装生命周期控制器。控制面以平台组件证书访问 Gateway 的 NodeControlService 与实例内的
 // Runtime Agent；未配置 tunnel.control_addr 或平台 CA 时，实例操作会因节点不可达而失败。
 func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, config lifecycle.ConfigSource,
-	logger *slog.Logger,
+	tunnelBootstrap func(context.Context, sqlc.AgentInstance) (map[string]string, error), logger *slog.Logger,
 ) (*Lifecycle, error) {
 	opts := lifecycle.Options{
 		Logger: logger.With("component", "lifecycle"), Store: db, Audit: rec, Nodes: offlineNodes{}, Config: config,
-		EnsureTimeout: cfg.Lifecycle.EnsureTimeout, ReadyTimeout: cfg.Lifecycle.ReadyTimeout, StopGrace: cfg.Lifecycle.StopGrace,
+		TunnelBootstrap: tunnelBootstrap,
+		EnsureTimeout:   cfg.Lifecycle.EnsureTimeout, ReadyTimeout: cfg.Lifecycle.ReadyTimeout, StopGrace: cfg.Lifecycle.StopGrace,
 		IdleCheckInterval: cfg.Lifecycle.IdleCheckInterval,
 	}
 	if ca != nil {
@@ -415,7 +420,7 @@ func serveEnrollment(cfg *config.Server, built *Server, logger *slog.Logger) (fu
 	}
 	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}})))
 	tunnelv1.RegisterEnrollmentServiceServer(gs, &tunnel.EnrollmentServer{
-		CA: built.CA, Redeemer: built.Nodes, CertTTL: cfg.Tunnel.NodeCertTTL, Logger: logger,
+		CA: built.CA, Redeemer: built.Nodes, Instances: built.InstanceTunnels, CertTTL: cfg.Tunnel.NodeCertTTL, Logger: logger,
 	})
 	stop, errc := serveGRPC(gs, lis, "node enrollment", logger)
 	return stop, errc, nil

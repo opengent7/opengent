@@ -112,19 +112,32 @@ type RuntimeAgentEntrypoint struct {
 	RuntimeAddr string
 	InitSocket  string
 	AgentUID    int
+	// InstanceID 与 Tunnel* 只在实例主动隧道（没有节点的目标，M2 U3）时由平台注入。
+	InstanceID          string
+	TunnelEnroll        string
+	TunnelHub           string
+	TunnelServerName    string
+	TunnelCAFingerprint string
+	TunnelToken         string
 }
 
 // LoadRuntimeAgentEnv 读取 Runtime Agent 环境配置。UID 不是非负整数时返回错误。
 func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
 	uid, err := envUID("OPENGENT_AGENT_UID", 10001)
 	return RuntimeAgentEntrypoint{
-		LogLevel:    envValue("OPENGENT_LOG_LEVEL", "info"),
-		PlatformCA:  envValue("OPENGENT_PLATFORM_CA", ""),
-		ForwardAddr: envValue("OPENGENT_FORWARD_ADDR", ":7443"),
-		ControlAddr: envValue("OPENGENT_CONTROL_ADDR", ":7444"),
-		RuntimeAddr: envValue("OPENGENT_RUNTIME_ADDR", "127.0.0.1:3773"),
-		InitSocket:  envValue("OPENGENT_INIT_SOCKET", "/run/opengent/init.sock"),
-		AgentUID:    uid,
+		LogLevel:            envValue("OPENGENT_LOG_LEVEL", "info"),
+		PlatformCA:          envValue("OPENGENT_PLATFORM_CA", ""),
+		ForwardAddr:         envValue("OPENGENT_FORWARD_ADDR", ":7443"),
+		ControlAddr:         envValue("OPENGENT_CONTROL_ADDR", ":7444"),
+		RuntimeAddr:         envValue("OPENGENT_RUNTIME_ADDR", "127.0.0.1:3773"),
+		InitSocket:          envValue("OPENGENT_INIT_SOCKET", "/run/opengent/init.sock"),
+		AgentUID:            uid,
+		InstanceID:          envValue("OPENGENT_INSTANCE_ID", ""),
+		TunnelEnroll:        envValue("OPENGENT_TUNNEL_ENROLL", ""),
+		TunnelHub:           envValue("OPENGENT_TUNNEL_HUB", ""),
+		TunnelServerName:    envValue("OPENGENT_TUNNEL_SERVER_NAME", ""),
+		TunnelCAFingerprint: envValue("OPENGENT_TUNNEL_CA_FINGERPRINT", ""),
+		TunnelToken:         envValue("OPENGENT_TUNNEL_TOKEN", ""),
 	}, err
 }
 

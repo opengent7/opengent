@@ -92,6 +92,7 @@ type platform struct {
 	rec        *recorder
 	hub        *Hub
 	redeemer   *redeemer
+	instances  *instanceRecorder
 	hubAddr    string
 	enrollAddr string
 	hubSrv     *grpc.Server
@@ -105,16 +106,19 @@ func startPlatform(t *testing.T) *platform {
 	}
 	p := &platform{
 		t: t, ca: ca, fp: CertificateFingerprint(ca.Certificate()), rec: newRecorder(),
-		redeemer: &redeemer{tokens: map[string]string{"good-token": "tgt_1"}},
+		redeemer:  &redeemer{tokens: map[string]string{"good-token": "tgt_1"}},
+		instances: newInstanceRecorder(),
 	}
-	p.hub = NewHub(HubConfig{Logger: quiet, Handler: p.rec, CA: ca, HeartbeatInterval: time.Second})
+	p.hub = NewHub(HubConfig{Logger: quiet, Handler: p.rec, Instances: p.instances, CA: ca, HeartbeatInterval: time.Second})
 
 	enrollCert, err := ca.IssueServer([]string{"localhost"}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	enrollSrv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{enrollCert}})))
-	tunnelv1.RegisterEnrollmentServiceServer(enrollSrv, &EnrollmentServer{CA: ca, Redeemer: p.redeemer, CertTTL: 30 * 24 * time.Hour, Logger: quiet})
+	tunnelv1.RegisterEnrollmentServiceServer(enrollSrv, &EnrollmentServer{
+		CA: ca, Redeemer: p.redeemer, Instances: p.instances, CertTTL: 30 * 24 * time.Hour, Logger: quiet,
+	})
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

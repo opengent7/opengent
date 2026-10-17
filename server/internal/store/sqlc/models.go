@@ -107,6 +107,7 @@ type AgentInstance struct {
 	ActualStateChangedAt  pgtype.Timestamptz
 	NodeRecoveryAttempts  int32
 	NodeRecoveryNotBefore pgtype.Timestamptz
+	TunnelCertSerial      string
 }
 
 type AgentPlugin struct {
@@ -374,6 +375,17 @@ type InstanceSecretBinding struct {
 	TenantID   string
 	InstanceID string
 	SecretID   string
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
+type InstanceTunnelToken struct {
+	ID         string
+	TenantID   string
+	InstanceID string
+	TokenHash  string
+	ExpiresAt  pgtype.Timestamptz
+	UsedAt     pgtype.Timestamptz
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
 }

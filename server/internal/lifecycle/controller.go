@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -90,6 +91,9 @@ type Options struct {
 	Nodes tunnel.NodeControl
 	// ProviderFor 选择实例所在目标的 Provider（§8.1）；为空时所有实例使用 Nodes 包装的节点型实现。
 	ProviderFor func(sqlc.AgentInstance) Provider
+	// TunnelBootstrap 为 access=instance-tunnel 的目标签发实例主动隧道的引导环境变量（一次性令牌与平台地址，§8.8.3）。
+	// 每次下发 Ensure 签发一个新令牌；为空时这类目标无法启动。
+	TunnelBootstrap func(ctx context.Context, inst sqlc.AgentInstance) (map[string]string, error)
 	// PlatformCert 是访问实例 Runtime Agent 控制端口的平台组件证书；PlatformCAPEM 注入实例，
 	// Runtime Agent 只接受该 CA 签发的平台证书。
 	PlatformCert  tls.Certificate
@@ -670,11 +674,22 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 
 func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	return c.send(ctx, op, inst, phaseEnsure, phaseAwaitEnsure, func(ctx context.Context, p Provider, attemptID string) error {
+		env := map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID}
+		if p.Capabilities().Access == provider.AccessInstanceTunnel {
+			if c.o.TunnelBootstrap == nil {
+				return errors.New("instance tunnels are not configured on this control plane")
+			}
+			boot, err := c.o.TunnelBootstrap(ctx, inst)
+			if err != nil {
+				return err
+			}
+			maps.Copy(env, boot)
+		}
 		return p.Ensure(ctx, provider.EnsureRequest{
 			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image,
 			Resources:      provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
 			SandboxRuntime: inst.SandboxRuntime,
-			Env:            map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID},
+			Env:            env,
 		})
 	})
 }
@@ -1206,7 +1221,7 @@ func (c *Controller) sweepIdle(ctx context.Context) error {
 
 // IssuePairing 经实例内 Runtime Agent 签发一次性配对凭据（:connect，需求文档 §7.3）。凭据不写日志。
 func (c *Controller) IssuePairing(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Pairing, error) {
-	if !inst.NodeID.Valid {
+	if !inst.NodeID.Valid && c.providerFor(inst).Capabilities().Nodes {
 		return runtimeagent.Pairing{}, errors.New("the instance is not placed on a node")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

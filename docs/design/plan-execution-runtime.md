@@ -49,7 +49,7 @@ type Provider interface {
 | `hosting` | `self-hosted` / `saas` | 托管方式；`saas` 受 PRD 8.8.4 约束 |
 | `exec` / `port_preview` / `custom_image` | bool | 是否支持执行命令、端口预览、自定义镜像 |
 
-实例主动隧道：实例创建时注入一次性引导令牌（与节点注册令牌同样的哈希存储与过期规则），Runtime Agent 换取只对本实例有效的 mTLS 证书（SAN 带实例 ID），主动连接 Tunnel Hub，以"单实例虚拟节点"注册；Hub 只允许该连接打开本实例的数据流，控制消息只接受本实例的生命周期事件与心跳。证书续期、吊销与节点证书相同；实例删除时吊销。
+实例主动隧道：实例创建时注入一次性引导令牌（与节点注册令牌同样的哈希存储与过期规则），Runtime Agent 换取只对本实例有效的 mTLS 证书（SAN 带实例 ID），主动连接 Tunnel Hub，以"单实例虚拟节点"注册；Hub 只允许该连接打开本实例的数据流，控制消息只接受本实例的生命周期事件与心跳。证书续期、吊销与节点证书相同；实例删除时吊销。已实现（M2 U3），细节见 `docs/runtime/arch-platform.md`"实例主动隧道"。
 
 ## 2. 实例内部布局（原 PRD §8.2）
 

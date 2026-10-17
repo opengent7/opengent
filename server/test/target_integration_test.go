@@ -94,7 +94,9 @@ func startNodePlatformWith(t *testing.T, built *app.Server, handler tunnel.NodeH
 		t.Fatal(err)
 	}
 	enroll := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}})))
-	tunnelv1.RegisterEnrollmentServiceServer(enroll, &tunnel.EnrollmentServer{CA: built.CA, Redeemer: built.Nodes, CertTTL: 720 * time.Hour, Logger: discard})
+	tunnelv1.RegisterEnrollmentServiceServer(enroll, &tunnel.EnrollmentServer{
+		CA: built.CA, Redeemer: built.Nodes, Instances: built.InstanceTunnels, CertTTL: 720 * time.Hour, Logger: discard,
+	})
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +105,9 @@ func startNodePlatformWith(t *testing.T, built *app.Server, handler tunnel.NodeH
 	go func() { _ = enroll.Serve(lis) }()
 	t.Cleanup(enroll.Stop)
 
-	np.hub = tunnel.NewHub(tunnel.HubConfig{Logger: discard, Handler: handler, CA: built.CA, HeartbeatInterval: time.Second})
+	np.hub = tunnel.NewHub(tunnel.HubConfig{
+		Logger: discard, Handler: handler, Instances: built.InstanceTunnels, CA: built.CA, HeartbeatInterval: time.Second,
+	})
 	np.serveHub("127.0.0.1:0")
 	t.Cleanup(func() { np.hubSrv.Stop() })
 	return np
