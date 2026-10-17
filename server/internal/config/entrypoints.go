@@ -121,8 +121,10 @@ type RuntimeAgentEntrypoint struct {
 	InstanceID     string
 	InstanceTunnel bool
 	IdentityDir    string
-	// CredentialEndpoint 是模型凭据代换端点的 host:port（D-057）；为空表示不使用代换。
+	// CredentialEndpoint 是模型凭据代换端点的 host:port（D-057）；为空表示不使用代换。ModelAddr 是本地模型端点的回环
+	// 监听地址。
 	CredentialEndpoint  string
+	ModelAddr           string
 	TunnelEnroll        string
 	TunnelHub           string
 	TunnelServerName    string
@@ -146,6 +148,7 @@ func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
 		InstanceTunnel:      envValue("OPENGENT_INSTANCE_TUNNEL", "") == "1",
 		IdentityDir:         envValue("OPENGENT_IDENTITY_DIR", "/var/lib/opengent-runtime/identity"),
 		CredentialEndpoint:  envValue("OPENGENT_CREDENTIAL_ENDPOINT", ""),
+		ModelAddr:           envValue("OPENGENT_MODEL_ADDR", "127.0.0.1:7447"),
 		TunnelEnroll:        envValue("OPENGENT_TUNNEL_ENROLL", ""),
 		TunnelHub:           envValue("OPENGENT_TUNNEL_HUB", ""),
 		TunnelServerName:    envValue("OPENGENT_TUNNEL_SERVER_NAME", ""),

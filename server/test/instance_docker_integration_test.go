@@ -8,8 +8,11 @@ package test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -22,6 +25,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
@@ -90,12 +94,34 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 
 	// 实例证书（M2 V1）：注册服务监听所有地址，实例经宿主机在 Docker 默认网桥上的地址访问（开放出站模式）。
 	enrollListen, enrollPublic := reachableFromContainers(t)
+	// 模型凭据代换（M2 V3）：代换端点同样监听所有地址；供应商是测试进程中的假模型服务。
+	credListen, credPublic := reachableFromContainers(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.Tunnel.EnrollListenAddr, cfg.Tunnel.EnrollPublicAddr = enrollListen, enrollPublic
+		cfg.Tunnel.CredentialPublicAddr = credPublic
 	})
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	useDefaultRuntime(t, c, w.super, image)
+	const realKey = "sk-real-docker-e2e-key"
+	modelSeen := make(chan string, 4)
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modelSeen <- r.URL.Path + " " + r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, "model-ok")
+	}))
+	defer model.Close()
+	pr := c.do(http.MethodPost, "/model-providers", map[string]any{
+		"type": "openai", "name": "e2e", "base_url": model.URL + "/v1", "api_key": realKey, "models": []map[string]any{{"slug": "gpt-e2e"}},
+	}, bearer(w.adminA), h)
+	expect(t, pr, http.StatusCreated, "")
+	stopCred, _, err := app.ServeCredentials(&config.Gateway{
+		Tunnel:  config.Tunnel{CredentialListenAddr: credListen, ServerName: "localhost", NodeCertTTL: time.Hour},
+		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
+	}, db, lp.built.CA, clock.Real{}, discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stopCred)
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "local-docker", "type": "docker"}, bearer(w.adminA), h).str("id")
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
 	stateDir := t.TempDir()
@@ -110,7 +136,7 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	done := make(chan struct{})
 	runErr := make(chan error, 1)
 	go func() {
-		runErr <- app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
+		runErr <- app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
 		close(done)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
@@ -151,6 +177,19 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	}
 	if lp.instanceCertSerial(t, id) == "" {
 		t.Fatal("the control plane must record the instance certificate")
+	}
+
+	// 模型凭据代换（M2 V3）：T3 的环境中只有本地端点与占位值；经本地端点的请求由 Gateway 写入真实 Key 后到达供应商。
+	t3env := dockerExec(t, "10001", name, "sh", "-c", `tr '\0' '\n' < /proc/$(pgrep -f /usr/local/bin/t3 | head -1)/environ`)
+	if strings.Contains(t3env, realKey) || !strings.Contains(t3env, "OPENAI_API_KEY=og-ph-") {
+		t.Fatalf("T3 environment must hold only the placeholder:\n%s", t3env)
+	}
+	if out := dockerExec(t, "10001", name, "sh", "-c",
+		`wget -q -O - --header "Authorization: Bearer $(tr '\0' '\n' < /proc/$(pgrep -f /usr/local/bin/t3 | head -1)/environ | sed -n 's/^OPENAI_API_KEY=//p')" http://127.0.0.1:7447/p/`+pr.str("id")+`/chat/completions`); out != "model-ok" {
+		t.Fatalf("request through the local model endpoint: %q", out)
+	}
+	if got := <-modelSeen; got != "/v1/chat/completions Bearer "+realKey {
+		t.Fatalf("model provider saw %q", got)
 	}
 	insp, err := cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{})
 	if err != nil || !insp.Container.State.Running || insp.Container.Config.Image != image {
@@ -218,6 +257,10 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		t.Fatal("purge must remove the volumes")
 	}
 }
+
+// reachableSubnetPool 是需要访问测试进程（实例注册服务、凭据代换端点）的实例使用的地址池：与默认地址池（10.213.0.0/16）
+// 分开，同一台宿主机上运行的其他节点（例如本机开发环境）的主机防火墙会丢弃默认地址池访问宿主机的流量。
+var reachableSubnetPool = netip.MustParsePrefix("10.218.0.0/16")
 
 // reachableFromContainers 选一个空闲端口，返回注册服务的监听地址与实例容器访问它的地址（宿主机在 Docker 默认网桥上的
 // 地址；测试进程以 host 网络运行）。

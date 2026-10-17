@@ -210,8 +210,10 @@ type fakeRuntime struct {
 	// snapshotFails 让快照任务失败；jobs 记录最近的快照 / 恢复任务（"snapshot" / "restore" → 快照 ID），lastSnapshot
 	// 是最近一次快照请求。
 	snapshotFails atomic.Bool
-	jobs          map[string]string
-	lastSnapshot  runtimeagent.SnapshotRequest
+	// credentialProxy 是 GET /v1/status 报告的模型凭据代换状态（ready / pending；空表示旧版 Runtime，D-057）。
+	credentialProxy atomic.Value
+	jobs            map[string]string
+	lastSnapshot    runtimeagent.SnapshotRequest
 }
 
 func (r *fakeRuntime) recordEvent(event string) {
@@ -286,7 +288,8 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		_ = json.NewEncoder(w).Encode(a)
 	})
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0})
+		cp, _ := rt.credentialProxy.Load().(string)
+		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp})
 	})
 	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
 		rt.recordEvent("drain")

@@ -50,8 +50,13 @@ type Config struct {
 	AgentUID int
 	// ProcRoot 是 /proc 的路径（测试可替换），默认 /proc。
 	ProcRoot string
-	// EgressProxy 是实例的出站代理（http://host:3128）；快照上传与下载对象存储时经它访问。为空时直连。
+	// EgressProxy 是实例的出站代理（http://host:3128）；快照上传与下载对象存储、访问凭据代换端点时经它访问。为空时直连。
 	EgressProxy string
+	// ModelAddr 是本地模型端点的回环监听地址（D-057）；CredentialEndpoint 是 Gateway 凭据代换端点（host:port），
+	// CredentialServerName 是其证书名。CredentialEndpoint 为空表示不使用代换。
+	ModelAddr            string
+	CredentialEndpoint   string
+	CredentialServerName string
 }
 
 // Agent 是 Runtime Agent。
@@ -62,6 +67,7 @@ type Agent struct {
 	tls      *tls.Config
 	fwd      net.Listener
 	ctl      net.Listener
+	mdl      net.Listener
 	http     *http.Server
 
 	// 最近一次启动 T3 时的环境与 Codex 供应商：同步 Skill / MCP / 插件时不重启 T3，据此判断是否缺少新的环境变量。
@@ -117,6 +123,13 @@ func (a *Agent) Listen() error {
 		_ = a.fwd.Close()
 		return fmt.Errorf("listen control %s: %w", a.cfg.ControlAddr, err)
 	}
+	if a.cfg.CredentialEndpoint != "" && a.cfg.ModelAddr != "" {
+		if a.mdl, err = net.Listen("tcp", a.cfg.ModelAddr); err != nil {
+			_ = a.fwd.Close()
+			_ = a.ctl.Close()
+			return fmt.Errorf("listen model endpoint %s: %w", a.cfg.ModelAddr, err)
+		}
+	}
 	return nil
 }
 
@@ -140,9 +153,15 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("POST /v1/restore", a.platformOnly(a.startRestore))
 	mux.HandleFunc("GET /v1/restore", a.platformOnly(a.jobStatus("restore")))
 	a.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() { errc <- a.http.Serve(a.ctl) }()
 	go func() { errc <- a.forward(ctx) }()
+	var model *http.Server
+	if a.mdl != nil {
+		// 流式响应可能持续很久，不设写超时。
+		model = &http.Server{Handler: &modelProxy{a: a}, ReadHeaderTimeout: 30 * time.Second}
+		go func() { errc <- model.Serve(a.mdl) }()
+	}
 	a.cfg.Logger.Info("runtime agent listening", "forward", a.fwd.Addr().String(), "control", a.ctl.Addr().String())
 	select {
 	case <-ctx.Done():
@@ -154,6 +173,9 @@ func (a *Agent) Serve(ctx context.Context) error {
 	_ = a.fwd.Close()
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	if model != nil {
+		_ = model.Shutdown(sctx)
+	}
 	return a.http.Shutdown(sctx)
 }
 
@@ -254,10 +276,19 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid config"})
 		return
 	}
+	providers, substituted, err := a.substituteProviders(req.ModelProviders)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	req.ModelProviders = providers
 	ex, err := Expand(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+	if substituted {
+		noProxyLoopback(ex.Env)
 	}
 	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
 	for _, s := range req.Secrets {
@@ -370,10 +401,12 @@ type StatusResponse struct {
 	Version        string `json:"version"`
 	// Identity 表示实例已持有实例证书（M2 V1）。
 	Identity bool `json:"identity"`
+	// CredentialProxy 是模型凭据代换的就绪状态（ready / pending；平台未配置代换时为空，D-057）。
+	CredentialProxy string `json:"credential_proxy,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
-	out := StatusResponse{Version: a.cfg.Version, Identity: a.identity.Load() != nil}
+	out := StatusResponse{Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState()}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp.Status != nil {
 		out.RuntimeRunning, out.Restarts = resp.Status.RuntimeRunning, resp.Status.Restarts
 	}

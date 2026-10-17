@@ -16,7 +16,7 @@ func TestConfigForReusesSnapshotAndWaiterCanCancel(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var calls int
-	c := NewController(Options{Config: func(context.Context, sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+	c := NewController(Options{Config: func(context.Context, sqlc.AgentInstance, ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		calls++
 		close(started)
 		<-release
@@ -28,14 +28,14 @@ func TestConfigForReusesSnapshotAndWaiterCanCancel(t *testing.T) {
 	var ownerCfg runtimeagent.ConfigRequest
 	var ownerErr error
 	go func() {
-		ownerCfg, ownerErr = c.configFor(context.Background(), "op_test", op)
+		ownerCfg, ownerErr = c.configFor(context.Background(), "op_test", op, ConfigOptions{})
 		close(ownerDone)
 	}()
 	<-started
 
 	waitCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.configFor(waitCtx, "op_test", op); !errors.Is(err, context.Canceled) {
+	if _, err := c.configFor(waitCtx, "op_test", op, ConfigOptions{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("waiter error = %v, want context canceled", err)
 	}
 	close(release)
@@ -43,7 +43,7 @@ func TestConfigForReusesSnapshotAndWaiterCanCancel(t *testing.T) {
 	if ownerErr != nil {
 		t.Fatal(ownerErr)
 	}
-	got, err := c.configFor(context.Background(), "op_test", op)
+	got, err := c.configFor(context.Background(), "op_test", op, ConfigOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestConfigForReusesSnapshotAndWaiterCanCancel(t *testing.T) {
 func TestConfigForDifferentOperationsRunInParallel(t *testing.T) {
 	started := make(chan string, 2)
 	release := make(chan struct{})
-	c := NewController(Options{Config: func(_ context.Context, inst sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+	c := NewController(Options{Config: func(_ context.Context, inst sqlc.AgentInstance, _ ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		started <- inst.ID
 		<-release
 		return runtimeagent.ConfigRequest{}, nil
@@ -66,7 +66,7 @@ func TestConfigForDifferentOperationsRunInParallel(t *testing.T) {
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
-			if _, err := c.configFor(context.Background(), "op_"+id, sqlc.AgentInstance{ID: id}); err != nil {
+			if _, err := c.configFor(context.Background(), "op_"+id, sqlc.AgentInstance{ID: id}, ConfigOptions{}); err != nil {
 				t.Errorf("configFor(%s): %v", id, err)
 			}
 		}(id)
@@ -85,7 +85,7 @@ func TestConfigForDifferentOperationsRunInParallel(t *testing.T) {
 func TestConfigForErrorIsNotCached(t *testing.T) {
 	wantErr := errors.New("temporary config failure")
 	var calls int
-	c := NewController(Options{Config: func(context.Context, sqlc.AgentInstance) (runtimeagent.ConfigRequest, error) {
+	c := NewController(Options{Config: func(context.Context, sqlc.AgentInstance, ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		calls++
 		if calls == 1 {
 			return runtimeagent.ConfigRequest{}, wantErr
@@ -93,10 +93,10 @@ func TestConfigForErrorIsNotCached(t *testing.T) {
 		return runtimeagent.ConfigRequest{Env: map[string]string{"READY": "1"}}, nil
 	}})
 	op := sqlc.AgentInstance{ID: "ins_test"}
-	if _, err := c.configFor(context.Background(), "op_test", op); !errors.Is(err, wantErr) {
+	if _, err := c.configFor(context.Background(), "op_test", op, ConfigOptions{}); !errors.Is(err, wantErr) {
 		t.Fatalf("first error = %v, want %v", err, wantErr)
 	}
-	if _, err := c.configFor(context.Background(), "op_test", op); err != nil {
+	if _, err := c.configFor(context.Background(), "op_test", op, ConfigOptions{}); err != nil {
 		t.Fatalf("second call: %v", err)
 	}
 	if calls != 2 {

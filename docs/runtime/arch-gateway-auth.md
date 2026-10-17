@@ -1,8 +1,8 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 V2：模型凭据代换端点）
-> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go
+> 最后核对：2026-10-18（M2 V3：实例内模型端点与代换选择）
+> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
 
@@ -77,4 +77,10 @@ Gateway 在独立的端口（`tunnel.credential_listen_addr`，Helm / Compose �
 - 转发：`httputil.ReverseProxy`，响应立即刷新（SSE 逐块到达），WebSocket 升级直通；按实例限流（每分钟 600 次，超出 `429`）。请求与响应正文不记录、不保存、不解析；日志只有实例、租户、供应商、方法、状态码、耗时与字节数。各副本无状态，独立工作。
 - `POST /v1/certificate`：节点型与 K8s 实例没有隧道，Runtime Agent 在证书剩余有效期不足三分之一时以当前证书提交 CSR 续期；先登记新序列号（只有当前证书可以换新、实例不在删除流程），成功后才返回新证书。Runtime Agent 访问端点的客户端在证书变化后改用新的连接池（旧连接上的旧证书会被拒绝）。
 - Gateway 需要 `secrets.master_key`（与控制面相同）才能启用端点（D-059）。
+
+实例侧（M2 V3）：
+
+- Runtime Agent 在回环地址（`OPENGENT_MODEL_ADDR`，默认 `127.0.0.1:7447`）提供明文 HTTP 模型端点 `/p/{供应商 ID}/…`。占位凭据 `og-ph-…` 每次容器启动生成一次，保存在实例证书目录（Runtime Agent 重启后沿用，T3 进程环境中的值不变）。请求必须以 `Authorization: Bearer <占位值>` 或 `X-Api-Key: <占位值>` 携带占位凭据，否则 `401`；通过后去掉占位凭据，以实例证书经 mTLS 转给代换端点（节点型目标经 `OPENGENT_EGRESS_PROXY` 的 CONNECT），流式转发。
+- 代换方式的供应商下发时只带 ID 与模型列表（`substitute: true`，没有 Key）；Runtime Agent 把地址改为本地端点、Key 改为占位值后交给适配器（Claude Code：`ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`；Codex：`config.toml` 的 base_url + `OPENAI_API_KEY`），并把回环地址加入 `NO_PROXY`，Agent 自行设置的代理不会截走本地端点的请求。
+- 控制面在下发配置前读取 Runtime Agent 的 `GET /v1/status`：`credential_proxy=ready`（已有实例证书且配置了代换端点）时不带 Key 下发、也不记录 `useModelProviderKeys`；`pending`（证书尚未兑换完成）时稍后重试，超过就绪时限按启动失败处理；字段为空（平台未配置代换端点，或旧版 Runtime 没有这项能力）时照旧直接注入。
 
