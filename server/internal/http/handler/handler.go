@@ -182,6 +182,8 @@ type API struct {
 	ModelProviders ModelProviderService
 	// Secrets 是三作用域密钥与实例绑定。
 	Secrets SecretService
+	// Snapshots 是实例快照（M2 S2）。
+	Snapshots SnapshotService
 	// Capabilities 是 Skill、MCP 与 Agent 插件。
 	Capabilities CapabilityService
 	// Usage 是用量汇总查询。

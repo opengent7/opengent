@@ -1,7 +1,7 @@
 # M2 执行计划：K8s / K3s 目标、统一 Provider 与沙箱平台、数据可靠性
 
 > 状态：草稿
-> 最后核对：2026-10-17（基线提交 6a807ed；K2、H3 完成）
+> 最后核对：2026-10-17（基线提交 f9d35ce；K2、H3、S2 完成）
 > 关联代码：server/cmd/operator/、server/internal/provider/、server/internal/lifecycle/、server/internal/tunnel/、server/internal/gateway/、server/internal/runtimeagent/、server/internal/oginit/、server/proto/tunnel/v1/、deploy/
 
 本文把需求文档（`prd-opengent.md`）§17.1 中的 M2 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§8.1 统一 Provider 接口、§8.3 Kubernetes 目标、§8.6 沙箱与出站、§8.8 沙箱平台接入、§5.3.7 快照重建恢复、§7.5 隧道与多副本、§14 非功能需求），工程约定以 `AGENTS.md` 为准；Provider 接口与 `Capabilities` 见 `plan-execution-runtime.md` 第 1 节，K8s 资源映射的初版设计见第 3 节；沙箱平台的评估与接入门槛见 `research-sandbox-providers.md`（D-046）。M2 的前置是 M1a（已完成），可与 M1b、M3 并行；M3 的 R6（排空）已在 M2 之前完成，快照一致性直接复用。
@@ -17,6 +17,7 @@
 | H1 | 已完成（单副本 Gateway） | 主仓库 PR #56 | `deploy/helm/opengent`：server（可多副本，迁移加 PostgreSQL advisory lock）、Gateway、自带 PostgreSQL 或外部数据库、可选 Silo / 外部 S3、Ingress、节点注册与隧道的 TCP Service；密钥与 CA 首次生成、升级沿用（`lookup`，`pki.LoadCA` 增加 PKCS#1 / SEC1 私钥）；initContainer 等待数据库与迁移。OrbStack Kubernetes 1.36 安装 0 重启、登录通过、升级后 CA 与密钥不变。Gateway 多副本随 H2；Redis 子 Chart 随 H2 |
 | K2 | 已完成 | 主仓库 PR #58 | `cmd/operator` + `internal/operator`：Lease 选主，主副本用注册令牌注册（身份存 Secret `opengent-operator-identity`）并以整个集群为一个节点连接 Tunnel Hub，复用节点控制消息（EnsureInstance 新增 `project_id`，NodeInfo 新增 `cluster`）；`provider/k8s` 的 `Reconciler` 与 `Cluster`（模式 B 共用）把指令写成 `AgentInstance` 并按尝试编号回报；控制面允许 `kubernetes` 目标，安装命令为 Helm；Operator Chart `deploy/helm/opengent-operator` 与镜像目标 `operator`（D-051）。OrbStack K8s 1.36 上平台 Chart + Operator Chart：安装后 5 秒目标 `Ready`；真实 Runtime 镜像实例约 12 秒 `running`，停止 / 启动 / 休眠 / 唤醒 / 删除 / 清除通过；删除主副本后新主接管，实例 Pod 与资源不重复。集群明细的存储与展示、接入向导留给 K5，出站代理留给 N1，空的租户 + 项目命名空间暂不回收 |
 | H3 | 已完成（平台 Chart 渠道待定） | 主仓库 feat/m2-h3-operator-publish | 镜像目标 `operator` 随 CI `images` 发布到阿里云；阿里云个人版仓库拒绝 Helm OCI 制品，因此 Operator Chart 打包进 Gateway 镜像，由 `/install/opengent-operator.tgz` 提供并与平台同版本；K8s 安装命令先用 `curl` 下载再从本地文件安装（helm 直接装 URL 会因本机仓库缺少索引缓存失败），`tunnel.operator_chart` 可改为自有仓库并按 `version.ChartVersion` 固定版本（D-052）。CI 不可用期间手动发布了 `229dbb3` 的五个多架构镜像，在 OrbStack 上用平台 Chart（`image.tag=229dbb3`）+ 新格式安装命令（下载 Gateway 中的 Chart、拉取已发布的 `operator` 镜像）验证目标 `Ready`。阿里云自动创建的 `opengent/operator` 仓库默认私有，需要改为公开。平台 Chart 的发布渠道见第二节第 10 项 |
+| S2 | 已完成（创建移到 S4） | 主仓库 feat/m2-s2-snapshots | `snapshots` 表（租户 / 项目 / 实例 / 所有者、类型、状态、对象键、密文大小、被封装的数据密钥、Runtime 版本、操作，RLS）；`GET /instances/{id}/snapshots`（倒序游标分页）、`GET /instances/{id}/snapshots/{snapshot}`、`DELETE …`（先标记 deleting 再删对象与记录，对象存储不可用时可重试）；快照密文大小计入三级 `storage_gib`（`domain.CheckSnapshotQuota` 供创建时使用）；语义见 `docs/runtime/spec-snapshots.md`。`POST /instances/{id}:snapshot` 需要实例侧打包（S3）与快照状态机（S4）才能执行，随 S4 一起交付，避免上线一个只会卡住的操作 |
 | — | 未开始 | — | 待确认事项已全部确认（2026-10-17），可以开始第 1 步。初稿（K、B、N、S、H、E 线）与按 D-046 增加的 U 线（统一 Provider 接口与沙箱平台驱动）已于 2026-10-17 合并为本文 |
 
 ## 一、目标与完成标准
@@ -135,7 +136,7 @@
 | S1 | 对象存储抽象（`internal/objectstore`，`minio-go`）与配置：Endpoint、区域、路径 / 虚拟主机风格、可选 TLS CA；只用单对象读写、分片上传与预签名 URL 这类通用 S3 操作；Compose 增加可选 MinIO；按租户前缀隔离 | 单元测试 + 兼容矩阵集成测试（MinIO 与阿里云 OSS 的 S3 兼容模式，其余兼容服务按同一用例表补测）；跨租户前缀拒绝 | — |
 | S2 | 快照数据模型与接口：`snapshots` 表（租户 / 项目 / 实例、类型、状态、大小、对象位置、被封装的数据密钥，RLS）、`POST /instances/{id}:snapshot`、列表 / 删除、配额计入存储 | 接口成功 / 403 / 404；配额超限拒绝 | S1 |
 | S3 | 实例侧打包与加密：og-init 以 agent 身份读取 `/home/agent` 与 `/workspace`，`tar` + `zstd` + 分块 AES-GCM，由 Runtime Agent 用控制面签发的短时效、单对象预签名 URL 直接上传到对象存储（数据不经控制面中转）；恢复为逆过程；Docker 与 K8s 共用（K8s 在 Pod 内执行，Docker 在实例容器内执行） | 往返测试：恢复后文件、权限、符号链接、T3 home 一致；对象存储中只有密文 | S2 |
-| S4 | 快照与重建的生命周期操作：`snapshotting`（排空 → 停止 → 打包 → 恢复到原状态）、`:rebuild`（重建前快照 → 销毁计算资源与卷 → 按当前规格 / 版本 / 机器重建 → 恢复）；状态矩阵按 §5.2.1 | 状态机表驱动测试；重建后数据恢复验收（完成标准第 2 项） | S3、K4 |
+| S4 | 快照与重建的生命周期操作：`POST /instances/{id}:snapshot`（自 S2 移入）、`snapshotting`（排空 → 停止 → 打包 → 恢复到原状态）、`:rebuild`（重建前快照 → 销毁计算资源与卷 → 按当前规格 / 版本 / 机器重建 → 恢复）；状态矩阵按 §5.2.1 | 状态机表驱动测试；重建后数据恢复验收（完成标准第 2 项） | S3、K4 |
 | S5 | 桌面端更新源迁到对象存储（M3 P4 的后续） | `/downloads/desktop/{channel}/` 行为不变，安装包来自对象存储 | S1 |
 
 ### H：Helm 与高可用

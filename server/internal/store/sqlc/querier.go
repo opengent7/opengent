@@ -23,6 +23,7 @@ type Querier interface {
 	ClearDefaultRuntimeVersion(ctx context.Context) error
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
 	CompleteHTTPIdempotency(ctx context.Context, arg CompleteHTTPIdempotencyParams) (int64, error)
+	CompleteSnapshot(ctx context.Context, arg CompleteSnapshotParams) (Snapshot, error)
 	// Gateway 兑换票据：原子地标记为已使用，并绑定租户与实例，只有未使用且未过期的票据成功。
 	ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTicketParams) (ConsumeGatewayTicketRow, error)
 	// 一次性：取出即删除。
@@ -75,6 +76,8 @@ type Querier interface {
 	// Skill、MCP 与 Agent 插件（M1b S1，需求文档 §9.8）。版本列表不读取包内容（content）。
 	CreateSkill(ctx context.Context, arg CreateSkillParams) (Skill, error)
 	CreateSkillVersion(ctx context.Context, arg CreateSkillVersionParams) (CreateSkillVersionRow, error)
+	// 实例快照（需求文档 §5.3.7；M2 S2）。
+	CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) (Snapshot, error)
 	CreateTarget(ctx context.Context, arg CreateTargetParams) (ExecutionTarget, error)
 	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
@@ -102,6 +105,7 @@ type Querier interface {
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
 	DeleteSecret(ctx context.Context, arg DeleteSecretParams) (int64, error)
 	DeleteSkill(ctx context.Context, arg DeleteSkillParams) (int64, error)
+	DeleteSnapshot(ctx context.Context, arg DeleteSnapshotParams) error
 	// 过期一天以上的授权码不再需要（重放检测只在有效期附近有意义）。
 	DeleteStaleNativeAuthCodes(ctx context.Context, before pgtype.Timestamptz) error
 	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
@@ -176,6 +180,7 @@ type Querier interface {
 	GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdateParams) (Skill, error)
 	// Skill 版本的包（下发到实例时读取）。
 	GetSkillPackage(ctx context.Context, arg GetSkillPackageParams) (GetSkillPackageRow, error)
+	GetSnapshot(ctx context.Context, arg GetSnapshotParams) (Snapshot, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
 	GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (TargetNode, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
@@ -244,6 +249,8 @@ type Querier interface {
 	// 续传：租户内 seq 之后的事件（可见范围由调用方按项目与所有者过滤）。
 	ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error)
 	ListInstanceSecretBindings(ctx context.Context, arg ListInstanceSecretBindingsParams) ([]Secret, error)
+	// 实例的快照，最新的在前，按 (created_at, id) 倒序游标分页。
+	ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanceSnapshotsPageParams) ([]Snapshot, error)
 	// 实例的小时汇总（报表接口为 P1；目前供对账与测试使用）。
 	ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error)
 	// 实例列表，按 (created_at, id) 游标分页。owner_id、states、target_id、q 为空表示不按该条件过滤；admin_user_id 非空时
@@ -318,6 +325,7 @@ type Querier interface {
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
+	LockSnapshot(ctx context.Context, arg LockSnapshotParams) (Snapshot, error)
 	// 删除目标时锁定目标行，和 target_nodes 的外键检查串行化，避免并发注册后被级联删除。
 	LockTarget(ctx context.Context, arg LockTargetParams) (ExecutionTarget, error)
 	// 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间
@@ -401,12 +409,15 @@ type Querier interface {
 	// 进入新阶段：清空上一阶段的节点结果；attempts 表示当前阶段已发送指令的次数。
 	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)
 	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
+	SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusParams) (Snapshot, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
 	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
 	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
 	// 各 Skill 当前版本的版本号。
 	SkillVersionNumbers(ctx context.Context, tenantID string) ([]SkillVersionNumbersRow, error)
+	// 快照占用的存储（需求文档 §5.3.7"配额"）：租户、项目、成员（实例所有者）三级的密文大小之和。
+	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)

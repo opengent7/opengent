@@ -31,6 +31,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/notify"
+	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
@@ -250,6 +251,18 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if ca != nil {
 		install.CAFingerprint = tunnel.CertificateFingerprint(ca.Certificate())
 	}
+	// 对象存储（D-047）：快照密文等。未配置时快照接口仍可用（不会有带对象的快照）。
+	var snapshotObjects service.SnapshotObjects
+	if o := cfg.ObjectStore; o.Enabled() {
+		objects, err := objectstore.New(objectstore.Config{
+			Endpoint: o.Endpoint, Secure: o.Secure, Region: o.Region, Bucket: o.Bucket, AccessKey: o.AccessKey,
+			SecretKey: o.SecretKey, AddressingStyle: o.AddressingStyle, CAFile: o.CAFile, PresignTTL: o.PresignTTL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("object storage: %w", err)
+		}
+		snapshotObjects = objects
+	}
 	providers := service.NewModelProviderService(db, rec, box)
 	// G4 之前供应商自己保存的 API Key 迁移为租户级密钥（幂等；之后的版本删除旧列）。
 	if n, err := providers.MigrateLegacyKeys(ctx); err != nil {
@@ -291,6 +304,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 
 		ModelProviders:    providers,
 		Secrets:           service.NewSecretService(db, rec, box),
+		Snapshots:         service.NewSnapshotService(db, rec, snapshotObjects),
 		Capabilities:      caps,
 		InstanceClasses:   service.NewInstanceClassService(db, rec),
 		Quotas:            service.NewQuotaService(db, rec),

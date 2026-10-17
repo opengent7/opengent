@@ -2151,6 +2151,64 @@ export interface paths {
         patch: operations["updateSecret"];
         trace?: never;
     };
+    "/instances/{instance}/snapshots": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 实例的快照
+         * @description 实例所有者、所在项目的项目管理员或租户管理员（PRD §5.3.7）。最新的在前。`size_bytes` 是对象存储中的密文大小，
+         *     计入租户、项目、成员（实例所有者）的存储配额；快照内容在实例侧加密，平台不保存、不解析明文。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listInstanceSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instances/{instance}/snapshots/{snapshot}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+                snapshot: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 快照详情
+         * @description 权限同快照列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["getInstanceSnapshot"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除快照
+         * @description 权限同快照列表。删除对象存储中的密文与快照记录，释放存储配额；不可撤销。正在创建（`pending`、`uploading`）的快照
+         *     不能删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`（对象存储暂不可用，可重试）。
+         */
+        delete: operations["deleteInstanceSnapshot"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/instances/{instance}/secret-bindings": {
         parameters: {
             query?: never;
@@ -4483,6 +4541,45 @@ export interface components {
         };
         AuditLogList: {
             items: components["schemas"]["AuditLog"][];
+            next_page_token?: string;
+        };
+        /** @description 实例快照（PRD §5.3.7）。快照内容是实例持久卷（/home/agent 与 /workspace）在实例侧加密后的密文。 */
+        Snapshot: {
+            id: string;
+            instance_id: string;
+            project_id: string;
+            /** @description 实例所有者；快照计入其成员存储配额 */
+            owner_id: string;
+            /** @enum {string} */
+            type: "manual" | "pre_rebuild" | "reclaim" | "scheduled";
+            /**
+             * @description `available` 才能用于恢复；`failed` 只能删除
+             * @enum {string}
+             */
+            status: "pending" | "uploading" | "available" | "failed" | "deleting";
+            /**
+             * Format: int64
+             * @description 密文大小；完成前为 0
+             */
+            size_bytes: number;
+            runtime_version_id?: string | null;
+            /** @description 创建快照的实例操作 */
+            operation_id?: string | null;
+            /** @description 失败原因（`failed` 时） */
+            error?: string;
+            created_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            completed_at?: string | null;
+            /**
+             * Format: date-time
+             * @description 定时与回收快照的保留期限；为空表示一直保留到删除
+             */
+            expires_at?: string | null;
+        };
+        SnapshotList: {
+            items: components["schemas"]["Snapshot"][];
             next_page_token?: string;
         };
         InstanceList: {
@@ -10124,6 +10221,130 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listInstanceSnapshots: {
+        parameters: {
+            query?: {
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 上一页响应中的 `next_page_token` */
+                page_token?: components["parameters"]["PageToken"];
+            };
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 快照 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "snp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "type": "manual",
+                     *           "status": "available",
+                     *           "size_bytes": 734003200,
+                     *           "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *           "created_at": "2026-10-17T08:00:00Z",
+                     *           "completed_at": "2026-10-17T08:02:10Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SnapshotList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getInstanceSnapshot: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+                snapshot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 快照 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "snp_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "project_id": "prj_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+                     *       "type": "manual",
+                     *       "status": "available",
+                     *       "size_bytes": 734003200,
+                     *       "created_at": "2026-10-17T08:00:00Z",
+                     *       "completed_at": "2026-10-17T08:02:10Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Snapshot"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteInstanceSnapshot: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+                snapshot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];

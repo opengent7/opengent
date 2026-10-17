@@ -195,6 +195,11 @@ export const operations = {
     listVersions: { method: "get", path: "/skills/{skill}/versions", operationId: "listSkillVersions" },
     update: { method: "patch", path: "/skills/{skill}", operationId: "updateSkill" },
   },
+  snapshots: {
+    deleteInstance: { method: "delete", path: "/instances/{instance}/snapshots/{snapshot}", operationId: "deleteInstanceSnapshot" },
+    getInstance: { method: "get", path: "/instances/{instance}/snapshots/{snapshot}", operationId: "getInstanceSnapshot" },
+    listInstance: { method: "get", path: "/instances/{instance}/snapshots", operationId: "listInstanceSnapshots" },
+  },
   system: {
     getHealth: { method: "get", path: "/healthz", operationId: "getHealth" },
   },

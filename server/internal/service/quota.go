@@ -63,18 +63,23 @@ func instanceUsage(ctx context.Context, q *sqlc.Queries, tenantID, projectID, ow
 	if err != nil {
 		return domain.InstanceUsage{}, err
 	}
+	// 快照占用的存储计入同一项存储配额（需求文档 §5.3.7）。
+	snap, err := q.SnapshotUsage(ctx, sqlc.SnapshotUsageParams{TenantID: tenantID, ProjectID: projectID, OwnerID: ownerID})
+	if err != nil {
+		return domain.InstanceUsage{}, err
+	}
 	return domain.InstanceUsage{
 		Tenant: domain.ScopeUsage{
 			Instances: u.TenantInstances, Running: u.TenantRunning, CPUMillis: u.TenantCpuMillis,
-			MemoryBytes: u.TenantMemoryBytes, DiskBytes: u.TenantDiskBytes,
+			MemoryBytes: u.TenantMemoryBytes, DiskBytes: u.TenantDiskBytes + snap.TenantBytes,
 		},
 		Project: domain.ScopeUsage{
 			Instances: u.ProjectInstances, Running: u.ProjectRunning, CPUMillis: u.ProjectCpuMillis,
-			MemoryBytes: u.ProjectMemoryBytes, DiskBytes: u.ProjectDiskBytes,
+			MemoryBytes: u.ProjectMemoryBytes, DiskBytes: u.ProjectDiskBytes + snap.ProjectBytes,
 		},
 		Member: domain.ScopeUsage{
 			Instances: u.MemberInstances, Running: u.MemberRunning, CPUMillis: u.MemberCpuMillis,
-			MemoryBytes: u.MemberMemoryBytes, DiskBytes: u.MemberDiskBytes,
+			MemoryBytes: u.MemberMemoryBytes, DiskBytes: u.MemberDiskBytes + snap.MemberBytes,
 		},
 	}, nil
 }

@@ -692,6 +692,27 @@ type SkillVersion struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type Snapshot struct {
+	ID               string
+	TenantID         string
+	ProjectID        string
+	InstanceID       string
+	OwnerID          string
+	Type             string
+	Status           string
+	ObjectKey        string
+	SizeBytes        int64
+	WrappedKey       []byte
+	RuntimeVersionID pgtype.Text
+	OperationID      pgtype.Text
+	Error            string
+	CreatedBy        pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	CompletedAt      pgtype.Timestamptz
+	ExpiresAt        pgtype.Timestamptz
+}
+
 type TargetNode struct {
 	ID                 string
 	TenantID           string

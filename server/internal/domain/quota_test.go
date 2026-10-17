@@ -185,3 +185,33 @@ func TestLimitsParsingAndOverlay(t *testing.T) {
 		t.Fatalf("plan defaults: %+v", got)
 	}
 }
+
+func TestCheckSnapshotQuota(t *testing.T) {
+	ten := Limits{StorageGiB: i64(100)}
+	cases := []struct {
+		name      string
+		tenant    Limits
+		project   Limits
+		member    Limits
+		usage     InstanceUsage
+		wantScope string
+	}{
+		{"no limits", Limits{}, Limits{}, Limits{}, InstanceUsage{Tenant: ScopeUsage{DiskBytes: 1 << 50}}, ""},
+		{"room left", ten, Limits{}, Limits{}, InstanceUsage{Tenant: ScopeUsage{DiskBytes: 100<<30 - 1}}, ""},
+		{"tenant storage reached", ten, Limits{}, Limits{}, InstanceUsage{Tenant: ScopeUsage{DiskBytes: 100 << 30}}, "tenant"},
+		{"project storage exceeded", Limits{}, Limits{StorageGiB: i64(10)}, Limits{}, InstanceUsage{Project: ScopeUsage{DiskBytes: 11 << 30}}, "project"},
+		{"member storage reached", Limits{}, Limits{}, Limits{StorageGiB: i64(0)}, InstanceUsage{}, "member"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := CheckSnapshotQuota(c.tenant, c.project, c.member, c.usage)
+			var qe *QuotaExceededError
+			switch {
+			case c.wantScope == "" && err != nil:
+				t.Fatalf("unexpected error: %v", err)
+			case c.wantScope != "" && (!errors.As(err, &qe) || qe.Scope != c.wantScope || qe.Quota != "storage_gib"):
+				t.Fatalf("got %v, want %s storage_gib", err, c.wantScope)
+			}
+		})
+	}
+}

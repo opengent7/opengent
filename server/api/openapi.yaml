@@ -40,6 +40,8 @@ tags:
     description: Runtime 版本
   - name: instances
     description: 实例与异步操作
+  - name: snapshots
+    description: 实例快照
   - name: model-providers
     description: 模型供应商
   - name: instance-classes
@@ -4546,6 +4548,108 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /instances/{instance}/snapshots:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    get:
+      operationId: listInstanceSnapshots
+      tags: [snapshots]
+      summary: 实例的快照
+      description: |
+        实例所有者、所在项目的项目管理员或租户管理员（PRD §5.3.7）。最新的在前。`size_bytes` 是对象存储中的密文大小，
+        计入租户、项目、成员（实例所有者）的存储配额；快照内容在实例侧加密，平台不保存、不解析明文。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 快照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SnapshotList"
+              example:
+                items:
+                  - id: snp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    type: manual
+                    status: available
+                    size_bytes: 734003200
+                    runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_at: "2026-10-17T08:00:00Z"
+                    completed_at: "2026-10-17T08:02:10Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /instances/{instance}/snapshots/{snapshot}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - name: snapshot
+        in: path
+        required: true
+        schema:
+          type: string
+          example: snp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getInstanceSnapshot
+      tags: [snapshots]
+      summary: 快照详情
+      description: |
+        权限同快照列表。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 快照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Snapshot"
+              example:
+                id: snp_01j9z3k6x8q2w5e7r9t1y3u5i7
+                instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                type: manual
+                status: available
+                size_bytes: 734003200
+                created_at: "2026-10-17T08:00:00Z"
+                completed_at: "2026-10-17T08:02:10Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteInstanceSnapshot
+      tags: [snapshots]
+      summary: 删除快照
+      description: |
+        权限同快照列表。删除对象存储中的密文与快照记录，释放存储配额；不可撤销。正在创建（`pending`、`uploading`）的快照
+        不能删除。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`（对象存储暂不可用，可重试）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
   /instances/{instance}/secret-bindings:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -9616,6 +9720,66 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AuditLog"
+        next_page_token:
+          type: string
+    Snapshot:
+      type: object
+      description: 实例快照（PRD §5.3.7）。快照内容是实例持久卷（/home/agent 与 /workspace）在实例侧加密后的密文。
+      required: [id, instance_id, project_id, owner_id, type, status, size_bytes, created_at]
+      properties:
+        id:
+          type: string
+        instance_id:
+          type: string
+        project_id:
+          type: string
+        owner_id:
+          type: string
+          description: 实例所有者；快照计入其成员存储配额
+        type:
+          type: string
+          enum: [manual, pre_rebuild, reclaim, scheduled]
+        status:
+          type: string
+          enum: [pending, uploading, available, failed, deleting]
+          description: "`available` 才能用于恢复；`failed` 只能删除"
+        size_bytes:
+          type: integer
+          format: int64
+          description: 密文大小；完成前为 0
+        runtime_version_id:
+          type: string
+          nullable: true
+        operation_id:
+          type: string
+          nullable: true
+          description: 创建快照的实例操作
+        error:
+          type: string
+          description: 失败原因（`failed` 时）
+        created_by:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 定时与回收快照的保留期限；为空表示一直保留到删除
+    SnapshotList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Snapshot"
         next_page_token:
           type: string
     InstanceList:
