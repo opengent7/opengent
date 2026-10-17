@@ -1,10 +1,17 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-17（D-053：Gateway 多副本的隧道归属表）
+> 最后核对：2026-10-17（D-054：Chart 发布到 GitHub Releases）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-054 平台 Chart 与 Operator Chart 发布到 GitHub Releases（2026-10-17，有效）
+
+- 背景：D-052 中平台 Chart 的发布渠道待定（阿里云个人版仓库不接受 Helm OCI 制品）。产品负责人确认使用 GitHub Releases。
+- 决策：打 `v*` 标签时 CI 工作流 `charts` 用 `scripts/package-charts.sh` 打包两个 Chart（版本 = 标签去掉 `v`，appVersion = 标签，与镜像标签一致），连同 SHA-256 校验文件上传为 Release 附件；`helm install <附件 URL>` 即可安装。只为发布标签打包，main 上的提交不发布 Chart（从仓库目录安装并指定镜像标签）。Operator Chart 仍随 Gateway 镜像分发（D-052），Release 附件供内网镜像与离线交付使用（`tunnel.operator_chart`）。
+- 注意：主仓库是私有的，附件下载需要 GitHub 凭据。工作流支持用仓库变量 `CHART_RELEASE_REPO` 把附件发布到另一个（公开的）发布仓库；是否建立公开发布仓库由产品负责人决定。
+- 放弃：OSS 静态 Helm 仓库（需要 OSS 凭据与 index 维护）；升级阿里云企业版（额外费用）。
 
 ## D-053 Gateway 多副本：Redis 隧道归属表 + 副本间转发；自带 Valkey（2026-10-17，有效）
 

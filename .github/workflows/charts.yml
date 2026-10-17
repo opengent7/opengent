@@ -1,0 +1,39 @@
+# 平台 Chart 与 Operator Chart 发布到 GitHub Releases（D-054）：标签 v* 时打包，作为 Release 附件上传。
+# 默认发布到本仓库的同名 Release；设置仓库变量 CHART_RELEASE_REPO（例如 opengent7/opengent-releases，公开仓库）时
+# 发布到该仓库，需要可写该仓库的 Secret CHART_RELEASE_TOKEN。本仓库为私有时，附件需要 GitHub 凭据才能下载。
+name: charts
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已存在的发布标签（v*）
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: azure/setup-helm@v4
+      - name: Package
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: scripts/package-charts.sh "$TAG" .build/charts
+      - name: Upload to the release
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          REPO: ${{ vars.CHART_RELEASE_REPO || github.repository }}
+          GH_TOKEN: ${{ vars.CHART_RELEASE_REPO && secrets.CHART_RELEASE_TOKEN || github.token }}
+        run: |
+          gh release view "$TAG" -R "$REPO" >/dev/null 2>&1 || \
+            gh release create "$TAG" -R "$REPO" --title "OpenGent $TAG" --notes "Helm charts for OpenGent $TAG (images: registry.cn-hangzhou.aliyuncs.com/opengent/*:$TAG)."
+          gh release upload "$TAG" .build/charts/* -R "$REPO" --clobber
