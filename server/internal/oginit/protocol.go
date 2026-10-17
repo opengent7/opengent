@@ -8,7 +8,9 @@
 //   - revoke_sessions：吊销全部 T3 会话；
 //   - issue_reader_session：以 agent 身份签发只有 orchestration:read 的 T3 会话，供 Runtime Agent 读取编排状态判定活跃度；
 //   - issue_drain_session：以 agent 身份签发只有 environment:maintain 的短期 T3 会话，供 Runtime Agent 在停止前排空 T3；
-//   - status：查询 T3 Runtime 是否在运行。
+//   - status：查询 T3 Runtime 是否在运行；
+//   - stop_runtime / pack_volumes / unpack_volumes：快照（M2 S3）——停止 T3 后以 agent 身份打包或恢复持久卷，明文只在
+//     init.sock 上以分帧的流交给 Runtime Agent 加密上传（见 stream.go）。
 //
 // sync_capabilities 成功后还会以 agent 身份写入 T3 home 下的 ProviderReloadFile，T3（平台模式）据此在 Provider 会话
 // 空闲时重建会话，让新回合加载新的 Skill、MCP 与插件配置（M3 R13）。
@@ -35,6 +37,12 @@ const (
 	OpSyncCapabilities = "sync_capabilities"
 	// OpIssueDrainSession 签发只有 DrainScopes 的短期 T3 会话，供 Runtime Agent 在休眠 / 停止前排空 T3（M3 R6）。
 	OpIssueDrainSession = "issue_drain_session"
+	// OpStopRuntime 停止 T3 Runtime（容器继续运行），快照打包前使用（M2 S3）。
+	OpStopRuntime = "stop_runtime"
+	// OpPackVolumes 以 agent 身份把 /home/agent 与 /workspace 打包为 tar + zstd，以分帧的流返回（T3 必须已停止）。
+	OpPackVolumes = "pack_volumes"
+	// OpUnpackVolumes 以 agent 身份把请求行之后的分帧流解包到 /home/agent 与 /workspace（T3 必须未运行）。
+	OpUnpackVolumes = "unpack_volumes"
 	// MaxRequestBytes 是 init.sock 上一个请求的上限（同步计划中带有 Skill 与插件包）。
 	MaxRequestBytes = 256 << 20
 )

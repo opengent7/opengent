@@ -32,6 +32,8 @@ func (f *fakeRuntime) Start(env map[string]string) error {
 
 func (f *fakeRuntime) Status() Status { return Status{RuntimeRunning: f.running} }
 
+func (f *fakeRuntime) Stop() { f.running = false }
+
 type fakeAgent struct {
 	files        []File
 	secrets      []SecretFile
@@ -44,6 +46,23 @@ type fakeAgent struct {
 	// reloads 是 SignalProviderReload 收到的版本；reloadErr 让它失败。
 	reloads   []int64
 	reloadErr error
+	// packed 是 PackVolumes 写出的内容，unpacked 是 UnpackVolumes 读到的内容。
+	packed   []byte
+	packErr  error
+	unpacked []byte
+}
+
+func (f *fakeAgent) PackVolumes(_ context.Context, w io.Writer) error {
+	if _, err := w.Write(f.packed); err != nil {
+		return err
+	}
+	return f.packErr
+}
+
+func (f *fakeAgent) UnpackVolumes(_ context.Context, r io.Reader) error {
+	b, err := io.ReadAll(r)
+	f.unpacked = b
+	return err
 }
 
 func (f *fakeAgent) SignalProviderReload(_ context.Context, revision int64) error {
@@ -184,6 +203,8 @@ func (r *blockingRuntime) Start(map[string]string) error {
 }
 
 func (*blockingRuntime) Status() Status { return Status{} }
+
+func (*blockingRuntime) Stop() {}
 
 type observingAgent struct {
 	fakeAgent

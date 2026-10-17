@@ -1,8 +1,8 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-17（M2 N1：K8s 出站代理）
-> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
+> 最后核对：2026-10-17（M2 S3：实例侧快照打包与加密）
+> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M1b 修复，2026-10-16）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
@@ -66,9 +66,9 @@ Runtime Agent 监听两个 mTLS 端口，只接受平台 CA 签发的客户端�
 | 端口 | 用途 |
 | --- | --- |
 | 7443 | 转发到回环 `127.0.0.1:3773` 上的 T3 Runtime（Gateway 经此访问 T3） |
-| 7444 | 控制 API：`PUT /v1/config`（下发配置并启动 T3）、`POST /v1/pairing`（签发配对凭据）、`POST /v1/sessions:revoke`、`GET /v1/status`（就绪：T3 已能响应 HTTP 请求）、`GET /v1/activity`（活跃度，D-030）、`POST /v1/drain`（停止前排空 T3，D-044）。除 `/v1/status` 外只允许平台组件证书 |
+| 7444 | 控制 API：`PUT /v1/config`（下发配置并启动 T3）、`POST /v1/pairing`（签发配对凭据）、`POST /v1/sessions:revoke`、`GET /v1/status`（就绪：T3 已能响应 HTTP 请求）、`GET /v1/activity`（活跃度，D-030）、`POST /v1/drain`（停止前排空 T3，D-044）、`POST` / `GET /v1/snapshot` 与 `/v1/restore`（快照与恢复的异步任务，M2 S3，`spec-snapshots.md`）。除 `/v1/status` 外只允许平台组件证书 |
 
-og-init 只向 Runtime Agent 开放固定操作：启动 T3（写配置与环境变量）、签发成员配对凭据、吊销 T3 会话、查询状态，热同步能力（`sync_capabilities`，成功后写入 Provider 重载信号，见下文"下发到实例"），以及签发只读（`issue_reader_session`，`orchestration:read`）会话供读取编排状态、签发排空（`issue_drain_session`，`environment:maintain`，10 分钟）会话供调用 T3 的 `/api/opengent/drain`。
+og-init 只向 Runtime Agent 开放固定操作：启动 / 停止 T3（写配置与环境变量）、以 agent 身份打包 / 恢复持久卷（快照，明文以分帧的流经 init.sock 交给 Runtime Agent 加密）、签发成员配对凭据、吊销 T3 会话、查询状态，热同步能力（`sync_capabilities`，成功后写入 Provider 重载信号，见下文"下发到实例"），以及签发只读（`issue_reader_session`，`orchestration:read`）会话供读取编排状态、签发排空（`issue_drain_session`，`environment:maintain`，10 分钟）会话供调用 T3 的 `/api/opengent/drain`。
 
 Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全边界是客户端证书校验与租户网络隔离。
 

@@ -348,3 +348,32 @@ func mergeJSONFile(path string, patch []byte) ([]byte, error) {
 	}
 	return json.MarshalIndent(merged, "", "  ")
 }
+
+// PackVolumes 以 agent 身份执行 snapshot-pack 子命令，把 tar + zstd 流写入 w（快照，M2 S3）。只有 agent 能读 0700 的
+// 家目录，因此不能由 og-init 直接打包。
+func (a *AgentExec) PackVolumes(ctx context.Context, w io.Writer) error {
+	return a.stream(ctx, "snapshot-pack", nil, w)
+}
+
+// UnpackVolumes 以 agent 身份执行 snapshot-unpack 子命令，从 r 恢复持久卷。
+func (a *AgentExec) UnpackVolumes(ctx context.Context, r io.Reader) error {
+	return a.stream(ctx, "snapshot-unpack", r, nil)
+}
+
+func (a *AgentExec) stream(ctx context.Context, sub string, stdin io.Reader, stdout io.Writer) error {
+	cmd := exec.CommandContext(ctx, a.Self, sub) //nolint:gosec // 固定子命令
+	cmd.Env = a.baseEnv()
+	cmd.Dir = a.Home
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: a.UID, Gid: a.GID, Groups: []uint32{}}}
+	cmd.Stdin, cmd.Stdout = stdin, stdout
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > 300 {
+			msg = msg[:300]
+		}
+		return fmt.Errorf("og-init %s: %w: %s", sub, err, msg)
+	}
+	return nil
+}

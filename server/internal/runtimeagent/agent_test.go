@@ -37,6 +37,8 @@ func (r *directRuntime) Start(map[string]string) error {
 
 func (r *directRuntime) Status() oginit.Status { return oginit.Status{RuntimeRunning: r.running} }
 
+func (r *directRuntime) Stop() { r.running = false }
+
 type directCapabilityAgent struct {
 	fail      bool
 	syncs     int
@@ -50,6 +52,10 @@ func (a *directCapabilityAgent) SignalProviderReload(context.Context, int64) err
 }
 
 func (*directCapabilityAgent) WriteFiles(context.Context, []oginit.File) error { return nil }
+
+func (*directCapabilityAgent) PackVolumes(context.Context, io.Writer) error { return nil }
+
+func (*directCapabilityAgent) UnpackVolumes(context.Context, io.Reader) error { return nil }
 
 func (*directCapabilityAgent) WriteSecrets(context.Context, []oginit.SecretFile) error {
 	return nil

@@ -114,6 +114,8 @@ type RuntimeAgentEntrypoint struct {
 	RuntimeAddr string
 	InitSocket  string
 	AgentUID    int
+	// EgressProxy 是执行目标注入的出站代理地址（快照访问对象存储时使用）。
+	EgressProxy string
 	// InstanceID 与 Tunnel* 只在实例主动隧道（没有节点的目标，M2 U3）时由平台注入。
 	InstanceID          string
 	TunnelEnroll        string
@@ -134,6 +136,7 @@ func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
 		RuntimeAddr:         envValue("OPENGENT_RUNTIME_ADDR", "127.0.0.1:3773"),
 		InitSocket:          envValue("OPENGENT_INIT_SOCKET", "/run/opengent/init.sock"),
 		AgentUID:            uid,
+		EgressProxy:         envValue("OPENGENT_EGRESS_PROXY", ""),
 		InstanceID:          envValue("OPENGENT_INSTANCE_ID", ""),
 		TunnelEnroll:        envValue("OPENGENT_TUNNEL_ENROLL", ""),
 		TunnelHub:           envValue("OPENGENT_TUNNEL_HUB", ""),
