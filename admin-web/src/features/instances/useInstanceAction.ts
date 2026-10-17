@@ -11,7 +11,8 @@ import type { InstanceAction } from "~/features/instances/actions";
 import { instanceKeys } from "~/features/instances/api";
 
 type Target = { id: string; name: string };
-type RunOptions = { hours?: number };
+/** hours：保持唤醒时长；snapshotId：重建时恢复的快照（省略时使用重建前快照）。 */
+export type RunOptions = { hours?: number; snapshotId?: string };
 
 /** 实例状态同时出现在实例页与概览卡片；操作后精确失效这两组缓存。 */
 export async function invalidateInstanceViews(
@@ -48,6 +49,14 @@ export function useInstanceAction(tenant: string) {
         return api.instances.delete({ path, headers });
       case "forceDelete":
         return api.instances.delete({ path, headers, query: { force: true } });
+      case "snapshot":
+        return api.instances.snapshot({ path, headers });
+      case "rebuild":
+        return api.instances.rebuild({
+          path,
+          headers,
+          body: { skip_snapshot: false, snapshot_id: opts.snapshotId },
+        });
       case "start":
       case "stop":
       case "hibernate":

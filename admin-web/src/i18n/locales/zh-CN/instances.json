@@ -83,6 +83,23 @@
       "running": "…",
       "done": "{name} 已取消钉住",
       "failed": "取消钉住失败"
+    },
+    "snapshot": {
+      "label": "创建快照",
+      "running": "正在为 {name} 创建快照…",
+      "done": "{name} 的快照已创建",
+      "failed": "{name} 的快照未完成",
+      "title": "创建快照？",
+      "description": "运行中的 {name} 会先排空并短暂停止 Runtime，进行中的会话会中断；完成后回到原状态。"
+    },
+    "rebuild": {
+      "label": "重建",
+      "running": "正在重建 {name}…",
+      "done": "{name} 已重建",
+      "failed": "{name} 重建失败",
+      "title": "重建实例？",
+      "description": "{name} 会先自动创建快照，然后销毁计算资源与持久卷，按当前规格重新创建并恢复数据。",
+      "descriptionFrom": "{name} 会先自动创建快照，然后销毁计算资源与持久卷，重新创建并恢复到所选快照的数据；之后的改动会丢失（仍保留在重建前快照中）。"
     }
   },
   "actionsFor": "{name} 的操作",
@@ -161,5 +178,30 @@
     "title": "还没有实例",
     "description": "成员在客户端中创建实例后会出现在这里。",
     "filtered": "没有符合筛选条件的实例"
+  },
+  "snapshots": {
+    "title": "快照",
+    "description": "实例持久卷的加密快照，可用于重建恢复。",
+    "empty": "还没有快照",
+    "columns": {
+      "created": "创建时间",
+      "type": "类型",
+      "status": "状态",
+      "size": "大小"
+    },
+    "types": {
+      "manual": "手动",
+      "pre_rebuild": "重建前",
+      "reclaim": "回收前",
+      "scheduled": "定时"
+    },
+    "rebuildFrom": "从此快照重建",
+    "delete": {
+      "label": "删除",
+      "title": "删除快照？",
+      "description": "删除后无法再用这份快照恢复，释放的存储计入配额。",
+      "done": "快照已删除"
+    },
+    "actionsFor": "快照 {id} 的操作"
   }
 }

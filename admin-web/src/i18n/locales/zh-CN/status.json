@@ -59,5 +59,12 @@
     "unknown": "未上报",
     "healthy": "健康",
     "unhealthy": "故障"
+  },
+  "snapshot": {
+    "pending": "等待中",
+    "uploading": "上传中",
+    "available": "可用",
+    "failed": "失败",
+    "deleting": "删除中"
   }
 }

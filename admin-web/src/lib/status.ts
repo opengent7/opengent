@@ -73,6 +73,13 @@ export const STATUS_STYLES = {
     pending: { tone: "info", icon: CircleDashedIcon },
     expired: { tone: "neutral", icon: CircleMinusIcon },
   },
+  snapshot: {
+    pending: { tone: "progress", icon: LoaderCircleIcon },
+    uploading: { tone: "progress", icon: LoaderCircleIcon },
+    available: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+    deleting: { tone: "progress", icon: LoaderCircleIcon },
+  },
   operation: {
     pending: { tone: "progress", icon: LoaderCircleIcon },
     running: { tone: "progress", icon: LoaderCircleIcon },

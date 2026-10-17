@@ -14,7 +14,7 @@ import {
 } from "~/components/ui/dialog";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import type { InstanceAction } from "~/features/instances/actions";
-import { useInstanceAction } from "~/features/instances/useInstanceAction";
+import { type RunOptions, useInstanceAction } from "~/features/instances/useInstanceAction";
 
 type Instance = components["schemas"]["Instance"];
 
@@ -22,6 +22,8 @@ type Instance = components["schemas"]["Instance"];
 const CONFIRM: Partial<Record<InstanceAction, { destructive: boolean; typeName?: boolean }>> = {
   stop: { destructive: true },
   restart: { destructive: false },
+  snapshot: { destructive: false },
+  rebuild: { destructive: true },
   delete: { destructive: true },
   forceDelete: { destructive: true, typeName: true },
 };
@@ -32,12 +34,16 @@ const KEEP_AWAKE_HOURS = [1, 4, 8, 24, 49, 0] as const;
 export function useInstanceActionUI(tenant: string) {
   const { t } = useTranslation(["instances", "common"]);
   const run = useInstanceAction(tenant);
-  const [pending, setPending] = useState<{ action: InstanceAction; inst: Instance } | null>(null);
+  const [pending, setPending] = useState<{
+    action: InstanceAction;
+    inst: Instance;
+    opts: RunOptions;
+  } | null>(null);
   const [hours, setHours] = useState<number>(8);
 
-  const request = (action: InstanceAction, inst: Instance) => {
-    if (CONFIRM[action] || action === "keepAwake") setPending({ action, inst });
-    else void run(action, inst).catch(() => undefined);
+  const request = (action: InstanceAction, inst: Instance, opts: RunOptions = {}) => {
+    if (CONFIRM[action] || action === "keepAwake") setPending({ action, inst, opts });
+    else void run(action, inst, opts).catch(() => undefined);
   };
 
   const close = () => setPending(null);
@@ -86,17 +92,21 @@ export function useInstanceActionUI(tenant: string) {
     );
   } else if (pending) {
     const c = CONFIRM[pending.action]!;
-    const { action, inst } = pending;
+    const { action, inst, opts } = pending;
+    // 从指定快照重建时说明会回到该快照的数据。
+    const description = opts.snapshotId
+      ? t("instances:actions.rebuild.descriptionFrom", { name: inst.name })
+      : t(`instances:actions.${action}.description` as never, { name: inst.name });
     dialog = (
       <ConfirmDialog
         open
         onOpenChange={(o) => !o && close()}
         title={t(`instances:actions.${action}.title` as never)}
-        description={t(`instances:actions.${action}.description` as never, { name: inst.name })}
+        description={description}
         confirmLabel={t(`instances:actions.${action}.label` as never)}
         destructive={c.destructive}
         typeToConfirm={c.typeName ? inst.name : undefined}
-        onConfirm={() => run(action, inst)}
+        onConfirm={() => run(action, inst, opts)}
       />
     );
   }

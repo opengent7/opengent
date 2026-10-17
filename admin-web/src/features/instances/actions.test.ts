@@ -9,6 +9,8 @@ const ACTIONS: InstanceAction[] = [
   "wake",
   "restart",
   "keepAwake",
+  "snapshot",
+  "rebuild",
   "retry",
   "delete",
   "forceDelete",
@@ -21,12 +23,27 @@ const ACTIONS: InstanceAction[] = [
 const cases: [InstanceState, InstanceAction[]][] = [
   [
     "running",
-    ["stop", "hibernate", "restart", "keepAwake", "delete", "forceDelete", "pin", "unpin"],
+    [
+      "stop",
+      "hibernate",
+      "restart",
+      "keepAwake",
+      "snapshot",
+      "rebuild",
+      "delete",
+      "forceDelete",
+      "pin",
+      "unpin",
+    ],
   ],
-  ["hibernated", ["stop", "wake", "keepAwake", "delete", "forceDelete", "pin", "unpin"]],
-  ["stopped", ["start", "delete", "forceDelete", "pin", "unpin"]],
-  ["failed", ["retry", "delete", "forceDelete", "pin", "unpin"]],
-  ["unavailable", ["delete", "forceDelete", "pin", "unpin"]],
+  [
+    "hibernated",
+    ["stop", "wake", "keepAwake", "snapshot", "rebuild", "delete", "forceDelete", "pin", "unpin"],
+  ],
+  ["stopped", ["start", "snapshot", "rebuild", "delete", "forceDelete", "pin", "unpin"]],
+  ["failed", ["snapshot", "rebuild", "retry", "delete", "forceDelete", "pin", "unpin"]],
+  ["unavailable", ["rebuild", "delete", "forceDelete", "pin", "unpin"]],
+  ["snapshotting", ["pin", "unpin"]],
   ["delete_pending", ["forceDelete", "undelete"]],
   ["starting", ["pin", "unpin"]],
   ["deleting", []],
@@ -41,5 +58,6 @@ describe("canRun", () => {
   it("keeps admin-only actions from members", () => {
     expect(canRun("unavailable", "delete", false)).toBe(false);
     expect(canRun("running", "forceDelete", false)).toBe(false);
+    expect(canRun("unavailable", "rebuild", false)).toBe(false);
   });
 });

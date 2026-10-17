@@ -162,6 +162,7 @@ const ACTION_RESULT: Record<string, string> = {
   restart: "running",
   retry: "running",
   undelete: "stopped",
+  rebuild: "running",
 };
 
 export type MockState = {
@@ -192,6 +193,8 @@ export type MockState = {
   targets: TargetRow[];
   nodes: Record<string, NodeRow[]>;
   instances: InstanceRow[];
+  /** 实例 ID → 快照（最新的在前）。 */
+  snapshots: Record<string, Record<string, unknown>[]>;
   /** 生成注册令牌后，节点在第几次查询节点列表时出现（模拟主机执行安装命令）。 */
   registerAfterPolls: number;
   projects: ProjectRow[];
@@ -262,6 +265,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     targets: [],
     nodes: {},
     instances: [],
+    snapshots: {},
     registerAfterPolls: 2,
     projects: [],
     members: [],
@@ -366,6 +370,28 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     instance("ins_bob-old", { state: "stopped", desired_state: "stopped" }),
     instance("ins_carol-api", { project_id: "prj_api", owner_id: "usr_3", state: "hibernated" }),
   ];
+  state.snapshots = {
+    "ins_bob-old": [
+      {
+        id: "snp_2",
+        instance_id: "ins_bob-old",
+        type: "pre_rebuild",
+        status: "failed",
+        size_bytes: 0,
+        error: "pack volumes: disk read error",
+        created_at: now,
+      },
+      {
+        id: "snp_1",
+        instance_id: "ins_bob-old",
+        type: "manual",
+        status: "available",
+        size_bytes: 3 * 1024 * 1024 * 1024,
+        created_at: now,
+        completed_at: now,
+      },
+    ],
+  };
   state.classes = [
     {
       id: "icl_std",
@@ -1364,6 +1390,13 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       );
       return json(route, 200, { items });
     }
+    const snaps = /^(GET|DELETE) \/instances\/([^/:]+)\/snapshots(?:\/([^/:]+))?$/.exec(key);
+    if (snaps) {
+      const list = state.snapshots[snaps[2]!] ?? [];
+      if (snaps[1] === "GET") return json(route, 200, { items: list });
+      state.snapshots[snaps[2]!] = list.filter((x) => x.id !== snaps[3]);
+      return route.fulfill({ status: 204 });
+    }
     const getInst = /^GET \/instances\/([^/:]+)$/.exec(key);
     if (getInst) {
       const i = state.instances.find((x) => x.id === getInst[1]);
@@ -1373,6 +1406,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (instAct) {
       const i = state.instances.find((x) => x.id === instAct[2]);
       if (!i) return error(route, 404, "NOT_FOUND");
+      if (instAct[1] === "POST" && req.postData())
+        state.writes.push({ key, body: req.postDataJSON() });
       const action =
         instAct[1] === "DELETE"
           ? url.searchParams.get("force") === "true"
