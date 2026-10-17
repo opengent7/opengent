@@ -79,24 +79,42 @@ func TestControllerDispatchesThroughTheInstancesProvider(t *testing.T) {
 	}
 }
 
-func TestEnsureCarriesInstanceTunnelBootstrapOnlyForInstanceTunnelTargets(t *testing.T) {
+func TestEnsureCarriesInstanceIdentityBootstrapForAllTargets(t *testing.T) {
 	c, _, _ := drainController(t, nil)
 	issued := 0
-	c.o.TunnelBootstrap = func(_ context.Context, inst sqlc.AgentInstance) (map[string]string, error) {
+	unconfigured := false
+	c.o.TunnelBootstrap = func(_ context.Context, inst sqlc.AgentInstance, tunnel bool) (map[string]string, error) {
+		if unconfigured {
+			return nil, ErrIdentityUnconfigured
+		}
 		issued++
-		return map[string]string{"OPENGENT_TUNNEL_TOKEN": "ogi_" + inst.ID}, nil
+		env := map[string]string{"OPENGENT_TUNNEL_TOKEN": "ogi_" + inst.ID}
+		if tunnel {
+			env["OPENGENT_INSTANCE_TUNNEL"] = "1"
+		}
+		return env, nil
 	}
 	inst := sqlc.AgentInstance{ID: "ins_test", TenantID: "tnt_test", Image: "img@sha256:1"}
 	op := sqlc.Operation{ID: "op_test", TenantID: "tnt_test", Type: OpStart}
 
+	// 节点型目标也拿到引导令牌（实例证书用于模型凭据代换，M2 V1），但不建立实例主动隧道。
 	nodeTarget := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessNodeTunnel}}
 	c.o.ProviderFor = func(sqlc.AgentInstance) Provider { return nodeTarget }
 	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := nodeTarget.ensures[0].Env["OPENGENT_TUNNEL_TOKEN"]; ok || issued != 0 {
-		t.Fatalf("node tunnel targets must not receive a bootstrap token: %v", nodeTarget.ensures[0].Env)
+	if env := nodeTarget.ensures[0].Env; env["OPENGENT_TUNNEL_TOKEN"] != "ogi_ins_test" || env["OPENGENT_INSTANCE_TUNNEL"] != "" || issued != 1 {
+		t.Fatalf("node target env = %v", env)
 	}
+	// 平台没有配置注册地址时节点型目标照常启动，只是没有实例证书。
+	unconfigured = true
+	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(nodeTarget.ensures) != 2 || nodeTarget.ensures[1].Env["OPENGENT_TUNNEL_TOKEN"] != "" {
+		t.Fatalf("node target must start without identity when enrollment is unconfigured: %v", nodeTarget.ensures)
+	}
+	unconfigured = false
 
 	sandbox := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessInstanceTunnel}}
 	c.o.ProviderFor = func(sqlc.AgentInstance) Provider { return sandbox }
@@ -106,17 +124,22 @@ func TestEnsureCarriesInstanceTunnelBootstrapOnlyForInstanceTunnelTargets(t *tes
 		}
 	}
 	env := sandbox.ensures[0].Env
-	if env["OPENGENT_TUNNEL_TOKEN"] != "ogi_ins_test" || env["OPENGENT_INSTANCE_ID"] != "ins_test" || issued != 2 {
+	if env["OPENGENT_TUNNEL_TOKEN"] != "ogi_ins_test" || env["OPENGENT_INSTANCE_TUNNEL"] != "1" || env["OPENGENT_INSTANCE_ID"] != "ins_test" || issued != 3 {
 		t.Fatalf("instance tunnel env = %v, tokens issued %d (one per attempt)", env, issued)
 	}
 
-	// 没有配置引导函数时下发失败，按重试规则处理，不会以缺少令牌的配置启动实例。
-	c.o.TunnelBootstrap = nil
-	before := len(sandbox.ensures)
-	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
-		t.Fatal(err)
-	}
-	if len(sandbox.ensures) != before {
-		t.Fatal("ensure was sent without a bootstrap token")
+	// 没有节点的目标必须有令牌：未配置时下发失败，按重试规则处理，不会以缺少令牌的配置启动实例。
+	for _, bootstrap := range []bool{true, false} {
+		unconfigured = bootstrap
+		if !bootstrap {
+			c.o.TunnelBootstrap = nil
+		}
+		before := len(sandbox.ensures)
+		if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
+			t.Fatal(err)
+		}
+		if len(sandbox.ensures) != before {
+			t.Fatal("ensure was sent without a bootstrap token")
+		}
 	}
 }

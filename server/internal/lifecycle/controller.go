@@ -66,6 +66,9 @@ const (
 
 var errInstanceClassDeleted = errors.New("instance class deleted")
 
+// ErrIdentityUnconfigured 表示平台没有配置实例注册所需的地址与 CA，无法签发实例证书的引导令牌。
+var ErrIdentityUnconfigured = errors.New("instance identity bootstrap is not configured")
+
 // timeNow 是控制器的当前时间。阶段起始时间由数据库写入，控制器与数据库在同一时钟体系下比较。
 var timeNow = func() time.Time { return time.Now().UTC() }
 
@@ -91,9 +94,10 @@ type Options struct {
 	Nodes tunnel.NodeControl
 	// ProviderFor 选择实例所在目标的 Provider（§8.1）；为空时所有实例使用 Nodes 包装的节点型实现。
 	ProviderFor func(sqlc.AgentInstance) Provider
-	// TunnelBootstrap 为 access=instance-tunnel 的目标签发实例主动隧道的引导环境变量（一次性令牌与平台地址，§8.8.3）。
-	// 每次下发 Ensure 签发一个新令牌；为空时这类目标无法启动。
-	TunnelBootstrap func(ctx context.Context, inst sqlc.AgentInstance) (map[string]string, error)
+	// TunnelBootstrap 签发实例证书的引导环境变量（一次性令牌与注册服务地址，§8.8.3；M2 V1）；tunnel 为 true 时
+	// （access=instance-tunnel）还包含 Tunnel Hub 地址与建立实例主动隧道的标记。每次下发 Ensure 签发一个新令牌；为空时
+	// 没有节点的目标无法启动，节点型目标没有实例证书。平台未配置注册地址时返回 ErrIdentityUnconfigured。
+	TunnelBootstrap func(ctx context.Context, inst sqlc.AgentInstance, tunnel bool) (map[string]string, error)
 	// PlatformCert 是访问实例 Runtime Agent 控制端口的平台组件证书；PlatformCAPEM 注入实例，
 	// Runtime Agent 只接受该 CA 签发的平台证书。
 	PlatformCert  tls.Certificate
@@ -722,15 +726,21 @@ func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sql
 func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		env := map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID}
-		if p.Capabilities().Access == provider.AccessInstanceTunnel {
-			if c.o.TunnelBootstrap == nil {
-				return errors.New("instance tunnels are not configured on this control plane")
+		// 每次启动都为实例签发引导令牌换取实例证书（M2 V1）：没有节点的目标用它建立实例主动隧道（必需），节点型目标用它
+		// 访问模型凭据代换端点（D-057；平台未配置注册地址时跳过，实例照常启动）。
+		tunneled := p.Capabilities().Access == provider.AccessInstanceTunnel
+		switch {
+		case c.o.TunnelBootstrap != nil:
+			boot, err := c.o.TunnelBootstrap(ctx, inst, tunneled)
+			if errors.Is(err, ErrIdentityUnconfigured) && !tunneled {
+				break
 			}
-			boot, err := c.o.TunnelBootstrap(ctx, inst)
 			if err != nil {
 				return err
 			}
 			maps.Copy(env, boot)
+		case tunneled:
+			return errors.New("instance tunnels are not configured on this control plane")
 		}
 		return p.Ensure(ctx, provider.EnsureRequest{
 			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image,

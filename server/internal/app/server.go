@@ -346,9 +346,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	egressSvc := service.NewEgressService(db, rec, clk, lc.Queue, lc.Controller, notifier, logger.With("component", "egress"))
 	api.Egress, api.EgressRequests, api.EgressBlocks = egressSvc, egressSvc, egressSvc
+	// 平台为所有实例隐式放行的地址：实例注册服务（兑换实例证书，M2 V1）与对象存储（快照直传，S4）。
+	platformRules := domain.PlatformEndpointEgressRules(cfg.Tunnel.EnrollPublicAddr)
 	if snapshotStorage != nil {
-		egressSvc.SetPlatformRules(domain.ObjectStoreEgressRules(cfg.ObjectStore.Endpoint, cfg.ObjectStore.Secure, cfg.ObjectStore.Bucket))
+		platformRules = append(platformRules, domain.ObjectStoreEgressRules(cfg.ObjectStore.Endpoint, cfg.ObjectStore.Secure, cfg.ObjectStore.Bucket)...)
 	}
+	egressSvc.SetPlatformRules(platformRules)
 	lc.Controller.SetEgressSyncer(egressSvc)
 	lc.Controller.SetCapabilitySource(caps.InstancePayload)
 	caps.SetSyncer(lc.Queue)
@@ -374,7 +377,7 @@ type Lifecycle struct {
 // buildLifecycle 组装生命周期控制器。控制面以平台组件证书访问 Gateway 的 NodeControlService 与实例内的
 // Runtime Agent；未配置 tunnel.control_addr 或平台 CA 时，实例操作会因节点不可达而失败。
 func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, config lifecycle.ConfigSource,
-	tunnelBootstrap func(context.Context, sqlc.AgentInstance) (map[string]string, error), logger *slog.Logger,
+	tunnelBootstrap func(context.Context, sqlc.AgentInstance, bool) (map[string]string, error), logger *slog.Logger,
 ) (*Lifecycle, error) {
 	opts := lifecycle.Options{
 		Logger: logger.With("component", "lifecycle"), Store: db, Audit: rec, Nodes: offlineNodes{}, Config: config,

@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -70,7 +71,13 @@ type Agent struct {
 
 	// jobs 是快照与恢复任务（M2 S3）。
 	jobs snapshotJobs
+
+	// identity 是实例证书（M2 V1）；兑换完成前为 nil。
+	identity atomic.Pointer[Identity]
 }
+
+// SetIdentity 记录兑换到的实例证书（访问模型凭据代换端点时使用，D-057）。
+func (a *Agent) SetIdentity(id *Identity) { a.identity.Store(id) }
 
 // New 创建 Agent：生成本进程的服务端证书，并只信任平台 CA 签发的客户端证书。
 func New(cfg Config) (*Agent, error) {
@@ -361,10 +368,12 @@ type StatusResponse struct {
 	RuntimeRunning bool   `json:"runtime_running"`
 	Restarts       int    `json:"restarts"`
 	Version        string `json:"version"`
+	// Identity 表示实例已持有实例证书（M2 V1）。
+	Identity bool `json:"identity"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
-	out := StatusResponse{Version: a.cfg.Version}
+	out := StatusResponse{Version: a.cfg.Version, Identity: a.identity.Load() != nil}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp.Status != nil {
 		out.RuntimeRunning, out.Restarts = resp.Status.RuntimeRunning, resp.Status.Restarts
 	}

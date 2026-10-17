@@ -88,6 +88,12 @@ func startNodePlatform(t *testing.T, built *app.Server) *nodePlatform {
 // startNodePlatformWith 与 startNodePlatform 相同，但 Hub 使用指定的节点事件处理器。
 func startNodePlatformWith(t *testing.T, built *app.Server, handler tunnel.NodeHandler) *nodePlatform {
 	t.Helper()
+	return startNodePlatformListen(t, built, handler, "127.0.0.1:0")
+}
+
+// startNodePlatformListen 与 startNodePlatformWith 相同，注册服务监听在 enrollListen（实例容器需要访问时监听所有地址）。
+func startNodePlatformListen(t *testing.T, built *app.Server, handler tunnel.NodeHandler, enrollListen string) *nodePlatform {
+	t.Helper()
 	np := &nodePlatform{t: t, built: built}
 	cert, err := built.CA.IssueServer([]string{"localhost"}, time.Hour)
 	if err != nil {
@@ -97,7 +103,7 @@ func startNodePlatformWith(t *testing.T, built *app.Server, handler tunnel.NodeH
 	tunnelv1.RegisterEnrollmentServiceServer(enroll, &tunnel.EnrollmentServer{
 		CA: built.CA, Redeemer: built.Nodes, Instances: built.InstanceTunnels, CertTTL: 720 * time.Hour, Logger: discard,
 	})
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	lis, err := net.Listen("tcp", enrollListen)
 	if err != nil {
 		t.Fatal(err)
 	}

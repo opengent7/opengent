@@ -14,6 +14,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -35,6 +36,8 @@ const (
 	EnvTunnelServerName    = "OPENGENT_TUNNEL_SERVER_NAME"
 	EnvTunnelCAFingerprint = "OPENGENT_TUNNEL_CA_FINGERPRINT"
 	EnvTunnelToken         = "OPENGENT_TUNNEL_TOKEN" //nolint:gosec // 环境变量名，不是凭据
+	// EnvInstanceTunnel 为 "1" 时 Runtime Agent 以实例证书建立实例主动隧道（没有节点的目标）。
+	EnvInstanceTunnel = "OPENGENT_INSTANCE_TUNNEL"
 )
 
 // errInstanceTunnelClosed 表示实例已删除或证书已被取代。
@@ -61,12 +64,16 @@ var (
 	_ tunnel.InstanceHandler  = (*InstanceTunnelService)(nil)
 )
 
-// BootstrapEnv 为一次启动签发引导令牌，返回注入实例的环境变量（生命周期控制器在 Provider 声明 access=instance-tunnel
-// 时调用）。令牌只保存哈希。
-func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.AgentInstance) (map[string]string, error) {
+// BootstrapEnv 为一次启动签发引导令牌，返回注入实例的环境变量（生命周期控制器每次下发 Ensure 时调用；M2 U3、V1）。
+// tunneled 为 true（access=instance-tunnel）时还要求 Tunnel Hub 地址，并让 Runtime Agent 建立实例主动隧道。令牌只保存
+// 哈希。
+func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.AgentInstance, tunneled bool) (map[string]string, error) {
 	i := s.install
-	if i.EnrollAddr == "" || i.HubAddr == "" || i.ServerName == "" || i.CAFingerprint == "" {
-		return nil, errors.New("instance tunnels need tunnel.enroll_public_addr, tunnel.hub_public_addr, tunnel.server_name and the platform CA")
+	if i.EnrollAddr == "" || i.ServerName == "" || i.CAFingerprint == "" {
+		return nil, fmt.Errorf("%w: set tunnel.enroll_public_addr, tunnel.server_name and the platform CA", lifecycle.ErrIdentityUnconfigured)
+	}
+	if tunneled && i.HubAddr == "" {
+		return nil, errors.New("instance tunnels need tunnel.hub_public_addr")
 	}
 	raw, hash, err := auth.NewOpaqueToken(tunnel.InstanceTokenPrefix)
 	if err != nil {
@@ -82,10 +89,13 @@ func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.Agen
 	if err != nil {
 		return nil, fmt.Errorf("issue instance tunnel token for %s: %w", inst.ID, err)
 	}
-	return map[string]string{
-		EnvTunnelEnroll: i.EnrollAddr, EnvTunnelHub: i.HubAddr, EnvTunnelServerName: i.ServerName,
-		EnvTunnelCAFingerprint: i.CAFingerprint, EnvTunnelToken: raw,
-	}, nil
+	env := map[string]string{
+		EnvTunnelEnroll: i.EnrollAddr, EnvTunnelServerName: i.ServerName, EnvTunnelCAFingerprint: i.CAFingerprint, EnvTunnelToken: raw,
+	}
+	if tunneled {
+		env[EnvTunnelHub], env[EnvInstanceTunnel] = i.HubAddr, "1"
+	}
+	return env, nil
 }
 
 // RedeemInstance 实现 tunnel.InstanceRedeemer：令牌必须存在、未过期、未使用，实例不在删除流程中；在同一事务中签发证书、

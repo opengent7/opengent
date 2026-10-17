@@ -116,8 +116,11 @@ type RuntimeAgentEntrypoint struct {
 	AgentUID    int
 	// EgressProxy 是执行目标注入的出站代理地址（快照访问对象存储时使用）。
 	EgressProxy string
-	// InstanceID 与 Tunnel* 只在实例主动隧道（没有节点的目标，M2 U3）时由平台注入。
+	// InstanceID 与 Tunnel* 是实例证书的引导配置（M2 U3、V1，所有目标）；InstanceTunnel 只在没有节点的目标上为
+	// true，此时还要以实例证书建立实例主动隧道。IdentityDir 保存兑换后的证书（og-runtime 的 0700 目录，tmpfs）。
 	InstanceID          string
+	InstanceTunnel      bool
+	IdentityDir         string
 	TunnelEnroll        string
 	TunnelHub           string
 	TunnelServerName    string
@@ -138,6 +141,8 @@ func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
 		AgentUID:            uid,
 		EgressProxy:         envValue("OPENGENT_EGRESS_PROXY", ""),
 		InstanceID:          envValue("OPENGENT_INSTANCE_ID", ""),
+		InstanceTunnel:      envValue("OPENGENT_INSTANCE_TUNNEL", "") == "1",
+		IdentityDir:         envValue("OPENGENT_IDENTITY_DIR", "/var/lib/opengent-runtime/identity"),
 		TunnelEnroll:        envValue("OPENGENT_TUNNEL_ENROLL", ""),
 		TunnelHub:           envValue("OPENGENT_TUNNEL_HUB", ""),
 		TunnelServerName:    envValue("OPENGENT_TUNNEL_SERVER_NAME", ""),

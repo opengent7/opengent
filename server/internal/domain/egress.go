@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -245,17 +246,35 @@ func ObjectStoreEgressRules(endpoint string, secure bool, bucket string) []Egres
 		port = int32(n) //nolint:gosec // n <= 65535
 	}
 	host := strings.ToLower(u.Hostname())
+	rules := hostRules(host, port)
+	if _, err := netip.ParseAddr(host); err != nil && rules != nil && bucket != "" {
+		rules = append(rules, EgressRule{Domain: strings.ToLower(bucket) + "." + host, Ports: []int32{port}, Action: egress.ActionAllow})
+	}
+	return rules
+}
+
+// PlatformEndpointEgressRules 返回实例访问平台端点（host:port，例如实例注册服务，M2 V1）所需的允许规则；IP 字面量按单
+// 地址 CIDR 放行。地址无效或是云元数据地址时返回 nil。
+func PlatformEndpointEgressRules(addr string) []EgressRule {
+	host, p, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return nil
+	}
+	n, err := strconv.ParseUint(p, 10, 16)
+	if err != nil || n == 0 {
+		return nil
+	}
+	return hostRules(strings.ToLower(host), int32(n)) //nolint:gosec // n <= 65535
+}
+
+func hostRules(host string, port int32) []EgressRule {
 	if a, err := netip.ParseAddr(host); err == nil {
 		if egress.IsMetadata(a) {
 			return nil
 		}
 		return []EgressRule{{CIDR: a.String(), Ports: []int32{port}, Action: egress.ActionAllow}}
 	}
-	rules := []EgressRule{{Domain: host, Ports: []int32{port}, Action: egress.ActionAllow}}
-	if bucket != "" {
-		rules = append(rules, EgressRule{Domain: strings.ToLower(bucket) + "." + host, Ports: []int32{port}, Action: egress.ActionAllow})
-	}
-	return rules
+	return []EgressRule{{Domain: host, Ports: []int32{port}, Action: egress.ActionAllow}}
 }
 
 // EgressTarget 是 MCP Server 或 Agent 插件需要访问的远程域名与端口（M1b S3）。

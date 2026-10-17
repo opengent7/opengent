@@ -8,8 +8,10 @@ package test
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
@@ -85,7 +88,11 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	buildRuntimeTestImage(t, cli, goarch)
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
-	lp := startLifecyclePlatform(t)
+	// 实例证书（M2 V1）：注册服务监听所有地址，实例经宿主机在 Docker 默认网桥上的地址访问（开放出站模式）。
+	enrollListen, enrollPublic := reachableFromContainers(t)
+	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
+		cfg.Tunnel.EnrollListenAddr, cfg.Tunnel.EnrollPublicAddr = enrollListen, enrollPublic
+	})
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	useDefaultRuntime(t, c, w.super, image)
@@ -134,6 +141,17 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		_, _ = cli.NetworkRemove(ctx, "og-"+w.tenantA, dockerclient.NetworkRemoveOptions{})
 	})
 	lp.waitState(t, id, "running")
+
+	// 实例持有实例证书：保存在 og-runtime 的 0700 目录，agent 用户读不到；控制面登记了证书序列号（M2 V1）。
+	eventually(t, "instance certificate issued", func() bool {
+		return strings.TrimSpace(dockerExec(t, "10002", name, "stat", "-c", "%a %u", "/var/lib/opengent-runtime/identity")) == "700 10002"
+	})
+	if out := dockerExec(t, "10001", name, "cat", "/var/lib/opengent-runtime/identity/instance-key.pem"); strings.Contains(out, "PRIVATE KEY") {
+		t.Fatal("the agent user must not read the instance key")
+	}
+	if lp.instanceCertSerial(t, id) == "" {
+		t.Fatal("the control plane must record the instance certificate")
+	}
 	insp, err := cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{})
 	if err != nil || !insp.Container.State.Running || insp.Container.Config.Image != image {
 		t.Fatalf("container must run the pinned image: %v", err)
@@ -199,4 +217,21 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	if _, err := cli.VolumeInspect(ctx, name+"-home", dockerclient.VolumeInspectOptions{}); err == nil {
 		t.Fatal("purge must remove the volumes")
 	}
+}
+
+// reachableFromContainers 选一个空闲端口，返回注册服务的监听地址与实例容器访问它的地址（宿主机在 Docker 默认网桥上的
+// 地址；测试进程以 host 网络运行）。
+func reachableFromContainers(t *testing.T) (listen, public string) {
+	t.Helper()
+	out, err := exec.Command("docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").Output()
+	if err != nil {
+		t.Fatalf("docker bridge gateway: %v", err)
+	}
+	lis, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := lis.Addr().(*net.TCPAddr).Port
+	_ = lis.Close()
+	return fmt.Sprintf("0.0.0.0:%d", port), net.JoinHostPort(strings.TrimSpace(string(out)), strconv.Itoa(port))
 }
