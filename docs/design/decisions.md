@@ -1,10 +1,17 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-17（D-051：K8s Operator 复用节点协议，controller-runtime）
+> 最后核对：2026-10-17（D-052：Operator Chart 随 Gateway 分发）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-052 Operator Chart 随 Gateway 分发；阿里云个人版仓库不发布 Helm Chart（2026-10-17，有效）
+
+- 背景：D-047 / M2 计划第六节第 5 项确认 Operator 镜像与 Helm Chart 发布到现有阿里云仓库。实测阿里云容器镜像服务个人版拒绝 Helm 的 OCI 制品（`403 unknown manifest class for application/vnd.cncf.helm.config.v1+json`），只有企业版支持 Chart。
+- 决策：镜像（含 `operator`）照旧发布到阿里云仓库。Operator Chart 打包进 Gateway 镜像，由 `{public_url}/install/opengent-operator.tgz` 提供（与 Node Agent 安装脚本、二进制同一机制），版本与平台一致；K8s 目标的安装命令直接 `helm upgrade --install opengent-operator <该 URL>`。内网可用 `tunnel.operator_chart` 改为自有仓库或 OCI 地址，安装命令带 `--version` 固定为控制面版本（`version.ChartVersion`：`v0.2.0` → `0.2.0`，提交号 → `0.0.0-g{提交号}`）。
+- 待定：平台 Chart 本身的发布渠道（GitHub Releases、OSS 上的 Helm 仓库，或升级到阿里云企业版），由产品负责人决定；在此之前从仓库目录安装。
+- 放弃：把 Chart 包装成容器镜像推送（非标准，`helm` 无法直接使用）；自建 Chart 仓库服务（多一个需要运维的组件）。
 
 ## D-051 K8s / K3s Operator：复用节点隧道协议，controller-runtime 调和 AgentInstance（2026-10-17，有效）
 

@@ -18,3 +18,15 @@ func Image(component string) string {
 	}
 	return ImageNamespace + "/" + component + ":" + tag
 }
+
+// ChartVersion 返回与本组件同版本的 Helm Chart 版本（SemVer）：发布版 v0.2.0 → 0.2.0；main 上的构建（提交号）→
+// 0.0.0-g{提交号}（预发布版本，g 前缀避免纯数字提交号以 0 开头不符合 SemVer，helm 不会把它当作最新版）；开发构建返回空，表示不指定版本。CI 按同一规则打包 Chart。
+func ChartVersion(v string) string {
+	switch {
+	case v == "" || v == "dev":
+		return ""
+	case len(v) > 1 && v[0] == 'v' && v[1] >= '0' && v[1] <= '9':
+		return v[1:]
+	}
+	return "0.0.0-g" + v
+}

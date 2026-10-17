@@ -19,6 +19,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/tunnel"
+	"github.com/opengent7/opengent/server/internal/version"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -244,7 +245,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Development: cfg.IsDevelopment(),
 		PublicURL:   cfg.HTTP.PublicURL, EnrollAddr: cfg.Tunnel.EnrollPublicAddr, HubAddr: cfg.Tunnel.HubPublicAddr,
 		ServerName: cfg.Tunnel.ServerName, RegistrationTTL: cfg.Tunnel.RegistrationTokenTTL,
-		OperatorChart: cfg.Tunnel.OperatorChart,
+		OperatorChart: cfg.Tunnel.OperatorChart, OperatorChartVersion: version.ChartVersion(version.Version),
 	}
 	if ca != nil {
 		install.CAFingerprint = tunnel.CertificateFingerprint(ca.Certificate())

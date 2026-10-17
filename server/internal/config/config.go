@@ -120,7 +120,8 @@ type Tunnel struct {
 	CAKeyFile            string        `koanf:"ca_key_file"`
 	NodeCertTTL          time.Duration `koanf:"node_cert_ttl"`
 	RegistrationTokenTTL time.Duration `koanf:"registration_token_ttl"`
-	// OperatorChart 是 K8s / K3s 目标安装命令中的 Operator Helm Chart（OCI 地址，M2 K2 / H3）。
+	// OperatorChart 覆盖 K8s / K3s 目标安装命令中的 Operator Chart（例如内网镜像的 Chart 仓库或 OCI 地址，安装命令固定为与
+	// 控制面同版本的 Chart，见 version.ChartVersion）。为空时使用 Gateway 提供的 {public_url}/install/opengent-operator.tgz。
 	OperatorChart string `koanf:"operator_chart"`
 }
 
@@ -247,7 +248,6 @@ var serverDefaults = map[string]any{
 	"tunnel.server_name":            "localhost",
 	"tunnel.node_cert_ttl":          "720h",
 	"tunnel.registration_token_ttl": "24h",
-	"tunnel.operator_chart":         "oci://registry.cn-hangzhou.aliyuncs.com/opengent/charts/opengent-operator",
 	"mail.require_tls":              true,
 	"lifecycle.workers":             10,
 	"lifecycle.ensure_timeout":      "15m",

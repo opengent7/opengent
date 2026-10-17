@@ -1,4 +1,5 @@
 # 平台组件镜像（server、gateway、node、egress、operator）发布到阿里云镜像仓库，每个组件一个仓库 {命名空间}/{组件}：
+# Operator Chart 打包在 Gateway 镜像中（/install/opengent-operator.tgz）；阿里云个人版仓库不接受 Helm 的 OCI 制品。
 #   main 上的提交：{短提交号} 与 latest；标签 v*：{标签}。
 # 版本号同时注入二进制（version.Version），Node Agent 默认拉取同版本的出站代理镜像 egress:{版本}。
 # 阿里云仓库不接受 BuildKit 的证明清单（application/vnd.oci.empty.v1+json），构建时关闭 provenance / SBOM。
