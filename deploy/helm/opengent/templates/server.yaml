@@ -61,6 +61,8 @@ spec:
               value: {{ .Values.tunnel.enrollPublicAddr | quote }}
             - name: OPENGENT_TUNNEL__HUB_PUBLIC_ADDR
               value: {{ .Values.tunnel.hubPublicAddr | quote }}
+            - name: OPENGENT_TUNNEL__CREDENTIAL_PUBLIC_ADDR
+              value: {{ .Values.tunnel.credentialPublicAddr | quote }}
             - name: OPENGENT_TUNNEL__CONTROL_ADDR
               value: {{ $fullname }}-gateway-control:8445
             - name: OPENGENT_LIFECYCLE__WORKERS

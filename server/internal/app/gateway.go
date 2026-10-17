@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,6 +22,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/ratelimit"
+	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/tunnel"
@@ -83,6 +86,15 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		defer stopControl()
 		controlErr = errc
 	}
+	var credErr <-chan error
+	if cfg.Tunnel.CredentialListenAddr != "" {
+		stopCred, errc, err := ServeCredentials(cfg, db, ca, clk, logger.With("component", "credential-proxy"))
+		if err != nil {
+			return err
+		}
+		defer stopCred()
+		credErr = errc
+	}
 	var httpErr <-chan error
 	if cfg.HTTP.Addr != "" {
 		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: nodes, CA: ca}, logger)
@@ -103,6 +115,8 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		return fmt.Errorf("node control: %w", err)
 	case err := <-httpErr:
 		return fmt.Errorf("gateway http: %w", err)
+	case err := <-credErr:
+		return fmt.Errorf("credential proxy: %w", err)
 	case <-ctx.Done():
 	}
 	logger.Info("shutting down")
@@ -285,5 +299,63 @@ func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.
 				logger.Warn("gateway http force close failed", "error", closeErr)
 			}
 		}
+	}, errc, nil
+}
+
+// credentialRateLimit 是每个实例每分钟的模型请求上限（防止实例内进程滥用代换端点，PRD §13.1）。
+const credentialRateLimit = 600
+
+// ServeCredentials 启动模型凭据代换端点（D-057，M2 V2）：HTTPS + mTLS，只接受平台 CA 签发的客户端证书，处理方再要求是
+// 实例证书。
+func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, logger *slog.Logger) (func(), <-chan error, error) {
+	if ca == nil {
+		return nil, nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
+	}
+	masterKey, err := secret.ParseMasterKey(cfg.Secrets.MasterKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	box, err := secret.New(masterKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !box.Configured() {
+		return nil, nil, errors.New("the credential proxy requires secrets.master_key")
+	}
+	cert, err := ca.IssueServer([]string{cfg.Tunnel.ServerName}, 90*24*time.Hour)
+	if err != nil {
+		return nil, nil, err
+	}
+	proxy := &gateway.CredentialProxy{
+		Resolver: service.NewCredentialService(db, box),
+		Renewer:  service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger),
+		CA:       ca, CertTTL: cfg.Tunnel.NodeCertTTL,
+		Limiter:   ratelimit.NewMemory(credentialRateLimit, time.Minute, clk),
+		Transport: http.DefaultTransport.(*http.Transport).Clone(),
+		Logger:    logger,
+	}
+	lis, err := net.Listen("tcp", cfg.Tunnel.CredentialListenAddr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen %s: %w", cfg.Tunnel.CredentialListenAddr, err)
+	}
+	srv := &http.Server{
+		Handler: proxy, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,
+		TLSConfig: &tls.Config{
+			MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert},
+			ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: ca.Pool(),
+		},
+		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
+	}
+	errc := make(chan error, 1)
+	go func() {
+		logger.Info("credential proxy listening", "addr", lis.Addr().String())
+		if err := srv.ServeTLS(lis, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errc <- err
+		}
+	}()
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
 	}, errc, nil
 }

@@ -9,6 +9,7 @@
 //	OPENGENT_TUNNEL_*           实例证书的引导配置（令牌一次性，M2 U3、V1）
 //	OPENGENT_INSTANCE_TUNNEL    为 1 时以实例证书建立实例主动隧道（没有节点的目标）
 //	OPENGENT_IDENTITY_DIR       保存实例证书的目录，默认 /var/lib/opengent-runtime/identity
+//	OPENGENT_CREDENTIAL_ENDPOINT 模型凭据代换端点（host:port，D-057）
 package main
 
 import (
@@ -82,6 +83,10 @@ func main() {
 			}
 			agent.SetIdentity(id)
 			if !cfg.InstanceTunnel {
+				// 节点型目标的实例没有隧道：经凭据代换端点续期证书。
+				if cfg.CredentialEndpoint != "" {
+					id.RenewLoop(ctx, cfg.CredentialEndpoint, cfg.TunnelServerName, cfg.EgressProxy, logger.With("component", "instance-identity"))
+				}
 				return
 			}
 			tc, err := tunnelConfig(cfg, id)

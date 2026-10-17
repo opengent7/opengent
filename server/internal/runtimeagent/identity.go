@@ -2,6 +2,7 @@ package runtimeagent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/tls"
@@ -9,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -249,3 +251,121 @@ type bufferedConn struct {
 }
 
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+// CredentialClient 返回访问模型凭据代换端点的 HTTP 客户端（D-057）：以实例证书做 mTLS，只信任平台 CA 签发、名称为
+// serverName 的服务端证书；proxy 不为空时经出站代理（CONNECT）访问。证书续期后改用新的连接池：端点只接受当前证书，
+// 复用以旧证书建立的连接会被拒绝。
+func (i *Identity) CredentialClient(serverName, proxy string) (*http.Client, error) {
+	var proxyURL *url.URL
+	if proxy != "" {
+		u, err := url.Parse(proxy)
+		if err != nil || u.Host == "" {
+			return nil, fmt.Errorf("invalid egress proxy %q", proxy)
+		}
+		proxyURL = u
+	}
+	return &http.Client{Transport: &rotatingTransport{id: i, serverName: serverName, proxy: proxyURL}}, nil
+}
+
+// rotatingTransport 为每张证书使用独立的 http.Transport，证书变化时换新并关闭旧的空闲连接。
+type rotatingTransport struct {
+	id         *Identity
+	serverName string
+	proxy      *url.URL
+	mu         sync.Mutex
+	serial     string
+	tr         *http.Transport
+}
+
+func (r *rotatingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return r.current().RoundTrip(req)
+}
+
+func (r *rotatingTransport) current() *http.Transport {
+	crt, _ := r.id.Certificate()
+	serial := crt.Leaf.SerialNumber.Text(16)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tr != nil && r.serial == serial {
+		return r.tr
+	}
+	if r.tr != nil {
+		r.tr.CloseIdleConnections()
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(r.id.CA)
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	if r.proxy != nil {
+		tr.Proxy = http.ProxyURL(r.proxy)
+	}
+	tr.TLSClientConfig = &tls.Config{
+		MinVersion: tls.VersionTLS13, RootCAs: pool, ServerName: r.serverName, Certificates: []tls.Certificate{*crt},
+	}
+	r.serial, r.tr = serial, tr
+	return tr
+}
+
+// RenewLoop 在证书剩余有效期不足三分之一时经凭据代换端点续期（节点型目标的实例没有隧道，D-057），直到 ctx 结束。
+func (i *Identity) RenewLoop(ctx context.Context, endpoint, serverName, proxy string, logger *slog.Logger) {
+	client, err := i.CredentialClient(serverName, proxy)
+	if err != nil {
+		logger.ErrorContext(ctx, "instance certificate renewal disabled", "error", err)
+		return
+	}
+	for {
+		crt, _ := i.Certificate()
+		life := crt.Leaf.NotAfter.Sub(crt.Leaf.NotBefore)
+		wait := time.Until(crt.Leaf.NotAfter.Add(-life / 3))
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+		if err := i.renew(ctx, client, endpoint); err != nil {
+			logger.WarnContext(ctx, "renew instance certificate", "error", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Minute):
+			}
+			continue
+		}
+		c, _ := i.Certificate()
+		logger.InfoContext(ctx, "instance certificate renewed", "expires_at", c.Leaf.NotAfter)
+	}
+}
+
+func (i *Identity) renew(ctx context.Context, client *http.Client, endpoint string) error {
+	crt, _ := i.Certificate()
+	key, csr, err := pki.NewKeyAndCSR(crt.Leaf.Subject.CommonName)
+	if err != nil {
+		return err
+	}
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(rctx, http.MethodPost, "https://"+endpoint+"/v1/certificate", bytes.NewReader(csr))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/pkcs10")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	der, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("renewal rejected: %s", resp.Status)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return fmt.Errorf("parse renewed certificate: %w", err)
+	}
+	return i.Replace(tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf})
+}

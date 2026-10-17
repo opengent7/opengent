@@ -126,6 +126,10 @@ type Tunnel struct {
 	// OperatorChart 覆盖 K8s / K3s 目标安装命令中的 Operator Chart（例如内网镜像的 Chart 仓库或 OCI 地址，安装命令固定为与
 	// 控制面同版本的 Chart，见 version.ChartVersion）。为空时使用 Gateway 提供的 {public_url}/install/opengent-operator.tgz。
 	OperatorChart string `koanf:"operator_chart"`
+	// CredentialListenAddr 是 Gateway 中模型凭据代换端点（HTTPS，mTLS，只接受实例证书；D-057）的监听地址；为空表示
+	// 不提供。CredentialPublicAddr 是实例访问它的 host:port，由控制面注入实例并隐式放行出站；为空时实例不使用代换。
+	CredentialListenAddr string `koanf:"credential_listen_addr"`
+	CredentialPublicAddr string `koanf:"credential_public_addr"`
 }
 
 // Secrets 是密钥加密配置。MasterKey 是 32 字节主密钥（标准 Base64），用于信封加密（internal/secret）；
@@ -317,6 +321,8 @@ type Gateway struct {
 	// Cache 保存隧道归属（节点 → 持有其隧道的 Gateway 副本，需求文档 §7.5；M2 H2）。单副本用 memory；多副本必须用
 	// redis，并为每个副本设置 tunnel.control_advertise_addr。
 	Cache Cache `koanf:"cache"`
+	// Secrets 与控制面相同：模型凭据代换端点用主密钥解密供应商 Key（D-057）。只在启用代换端点时需要。
+	Secrets Secrets `koanf:"secrets"`
 }
 
 // Cache 是缓存配置（AGENTS.md §3.4）。

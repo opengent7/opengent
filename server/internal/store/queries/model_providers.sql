@@ -60,3 +60,9 @@ UPDATE model_providers SET secret_id = $3, updated_at = now() WHERE tenant_id = 
 UPDATE model_providers
 SET api_key_enc = sqlc.arg('api_key_enc'), api_key_last4 = sqlc.arg('api_key_last4'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: GetModelProviderWithKey :one
+-- 凭据代换端点（D-057）：按 ID 读取供应商与其引用的密钥。
+SELECT p.*, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
+FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+WHERE p.tenant_id = $1 AND p.id = $2;

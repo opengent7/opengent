@@ -3,20 +3,26 @@
 package test
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -144,4 +150,147 @@ func startConnectProxy(t *testing.T) (string, *atomic.Int32) {
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	return lis.Addr().String(), &n
+}
+
+// TestCredentialSubstitution 覆盖模型凭据代换端点（M2 V2，D-057）：实例以兑换到的实例证书访问 Gateway 的代换端点，
+// 供应商收到真实 Key；实例停止、证书被取代、供应商不允许该项目、证书不属于实例时拒绝；节点型实例经端点续期证书。
+func TestCredentialSubstitution(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	ctx := context.Background()
+	const key = "sk-real-provider-key-0001"
+	seen := make(chan string, 8)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.URL.Path + " " + r.Header.Get("Authorization") + " " + r.Header.Get("X-Api-Key")
+		_, _ = io.WriteString(w, "data: ok\n\n")
+	}))
+	defer upstream.Close()
+	r := c.do(http.MethodPost, "/model-providers", map[string]any{
+		"type": "openai", "name": "gw", "base_url": upstream.URL + "/v1", "api_key": key,
+		"models": []map[string]any{{"slug": "gpt-test"}}, "allowed_project_ids": []string{w.p1},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	providerID := r.str("id")
+
+	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	memberID := mustUserID(t, c, w.memberA)
+	newInstance := func(project string) (string, *runtimeagent.Identity) {
+		t.Helper()
+		id := ids.New(ids.Instance)
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
+				ID: id, TenantID: w.tenantA, ProjectID: project, OwnerID: memberID, Name: "cred-" + id[len(id)-6:], InstanceClass: "standard-2c4g",
+				CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30, RuntimeVersionID: rv, Image: fakeDigestImage(), SandboxLevel: "standard",
+			}); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running' WHERE id = $1`, id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		install := service.InstallInfo{EnrollAddr: lp.enrollAddr, ServerName: "localhost", CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate())}
+		env, err := service.NewInstanceTunnelService(db, clock.Real{}, install, discard).BootstrapEnv(ctx, sqlc.AgentInstance{ID: id, TenantID: w.tenantA}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
+			InstanceID: id, EnrollAddr: lp.enrollAddr, ServerName: "localhost", CAFingerprint: install.CAFingerprint,
+			Token: env[service.EnvTunnelToken], Dir: filepath.Join(t.TempDir(), "identity"), Version: "test", Logger: discard,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, identity
+	}
+	inst, identity := newInstance(w.p1)
+
+	// 代换端点：与 Gateway 相同的组装（主密钥、平台 CA、实例证书 mTLS）。
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := lis.Addr().String()
+	_ = lis.Close()
+	gcfg := &config.Gateway{
+		Tunnel:  config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
+		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
+	}
+	stop, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	call := func(id *runtimeagent.Identity, provider string) int {
+		t.Helper()
+		client, err := id.CredentialClient("localhost", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequest(http.MethodPost, "https://"+addr+"/p/"+provider+"/chat/completions", strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer og-ph-placeholder")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	eventually(t, "credential proxy listening", func() bool {
+		conn, err := net.Dial("tcp", addr)
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err == nil
+	})
+
+	if s := call(identity, providerID); s != http.StatusOK {
+		t.Fatalf("substitution: %d", s)
+	}
+	if got := <-seen; got != "/v1/chat/completions Bearer "+key+" " {
+		t.Fatalf("upstream saw %q", got)
+	}
+	// 供应商不存在、不允许实例所在项目。
+	if s := call(identity, "mdp_01j9z3k6x8q2w5e7r9t1y3u5i7"); s != http.StatusForbidden {
+		t.Fatalf("unknown provider: %d", s)
+	}
+	_, other := newInstance(w.p2)
+	if s := call(other, providerID); s != http.StatusForbidden {
+		t.Fatalf("provider not allowed in the project: %d", s)
+	}
+
+	// 续期：新证书可用，旧证书立即失效。
+	oldClient, _ := identity.CredentialClient("localhost", "")
+	before, _ := identity.Certificate()
+	// Runtime Agent 的 RenewLoop 在剩余三分之一有效期时调用同一端点。
+	_, csr, _ := pki.NewKeyAndCSR(inst)
+	resp, err := oldClient.Post("https://"+addr+"/v1/certificate", "application/pkcs10", bytes.NewReader(csr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || lp.instanceCertSerial(t, inst) == before.Leaf.SerialNumber.Text(16) {
+		t.Fatalf("renewal: %d", resp.StatusCode)
+	}
+	if s := call(identity, providerID); s != http.StatusForbidden {
+		t.Fatalf("a replaced certificate must be rejected: %d", s)
+	}
+
+	// 实例停止后立即拒绝。
+	_, fresh := newInstance(w.p1)
+	if s := call(fresh, providerID); s != http.StatusOK {
+		t.Fatalf("fresh instance: %d", s)
+	}
+	<-seen
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'stopped' WHERE tenant_id = $1 AND project_id = $2 AND name LIKE 'cred-%'`, w.tenantA, w.p1)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s := call(fresh, providerID); s != http.StatusForbidden {
+		t.Fatalf("stopped instance: %d", s)
+	}
 }

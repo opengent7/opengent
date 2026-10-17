@@ -24,3 +24,7 @@ UPDATE agent_instances SET tunnel_cert_serial = $3, updated_at = now() WHERE ten
 UPDATE agent_instances SET tunnel_cert_serial = sqlc.arg('new_serial'), updated_at = now()
 WHERE id = sqlc.arg('id') AND tunnel_cert_serial = sqlc.arg('old_serial') AND tunnel_cert_serial <> ''
   AND state <> ALL (sqlc.arg('closed_states')::text[]);
+
+-- name: GetInstanceCredentialIdentity :one
+-- 凭据代换端点（D-057）：实例所在租户与项目、状态与当前证书序列号。
+SELECT id, tenant_id, project_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1;

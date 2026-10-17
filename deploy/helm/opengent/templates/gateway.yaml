@@ -58,6 +58,10 @@ spec:
               value: 0.0.0.0:8444
             - name: OPENGENT_TUNNEL__CONTROL_LISTEN_ADDR
               value: 0.0.0.0:8445
+            {{- if .Values.tunnel.credentialPublicAddr }}
+            - name: OPENGENT_TUNNEL__CREDENTIAL_LISTEN_ADDR
+              value: 0.0.0.0:8446
+            {{- end }}
             {{- if include "opengent.redisEnabled" . }}
             # 多副本隧道路由（M2 H2）：本副本以 Pod 地址登记为节点隧道的持有者，其他副本经 8445 转发到这里。
             - name: POD_IP
@@ -81,6 +85,8 @@ spec:
               containerPort: 8444
             - name: control
               containerPort: 8445
+            - name: credentials
+              containerPort: 8446
           readinessProbe:
             httpGet:
               path: /healthz
@@ -182,3 +188,8 @@ spec:
     - name: hub
       port: 8444
       targetPort: hub
+    {{- if .Values.tunnel.credentialPublicAddr }}
+    - name: credentials
+      port: 8446
+      targetPort: credentials
+    {{- end }}

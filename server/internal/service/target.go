@@ -39,6 +39,8 @@ type InstallInfo struct {
 	// 固定版本（与控制面同版本）。
 	OperatorChart        string
 	OperatorChartVersion string
+	// CredentialAddr 是实例访问模型凭据代换端点的 host:port（D-057）；为空表示未启用。
+	CredentialAddr string
 }
 
 // TargetService 管理执行目标（机器）与节点（需求文档 §6.8.7、§8；M1a 任务 B2）。
