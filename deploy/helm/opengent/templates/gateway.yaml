@@ -1,0 +1,165 @@
+{{- $fullname := include "opengent.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-gateway
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  selector:
+    matchLabels:
+      {{- include "opengent.selector" . | nindent 6 }}
+      app.kubernetes.io/component: gateway
+  template:
+    metadata:
+      labels:
+        {{- include "opengent.selector" . | nindent 8 }}
+        app.kubernetes.io/component: gateway
+      annotations:
+        checksum/ca: {{ include (print $.Template.BasePath "/ca.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "opengent.waitForDatabase" (dict "root" . "mode" "role") | nindent 8 }}
+      containers:
+        - name: gateway
+          image: {{ include "opengent.image" (dict "root" . "name" "gateway") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "opengent.platformEnv" . | nindent 12 }}
+            - name: OPENGENT_HTTP__ADDR
+              value: 0.0.0.0:8080
+            - name: OPENGENT_HTTP__CONTROL_PLANE_URL
+              value: http://{{ $fullname }}-server:8081
+            - name: OPENGENT_HTTP__PUBLIC_SCHEME
+              value: {{ .Values.envScheme | quote }}
+            - name: OPENGENT_HTTP__ENV_PORT
+              value: "0"
+            - name: OPENGENT_HTTP__ALLOWED_ORIGINS
+              value: {{ join "," (.Values.allowedOrigins | default (list .Values.publicURL "t3code://app")) | quote }}
+            - name: OPENGENT_HTTP__INSTALL_DIR
+              value: /opt/opengent/install
+            - name: OPENGENT_HTTP__DOWNLOADS_DIR
+              value: /srv/opengent/downloads
+            - name: OPENGENT_TUNNEL__HUB_LISTEN_ADDR
+              value: 0.0.0.0:8444
+            - name: OPENGENT_TUNNEL__CONTROL_LISTEN_ADDR
+              value: 0.0.0.0:8445
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: hub
+              containerPort: 8444
+            - name: control
+              containerPort: 8445
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.gateway.resources | nindent 12 }}
+          volumeMounts:
+            - name: ca
+              mountPath: /etc/opengent/ca
+              readOnly: true
+            - name: downloads
+              mountPath: /srv/opengent/downloads
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: ca
+          secret:
+            secretName: {{ include "opengent.caSecretName" . }}
+        # 桌面安装包目录（M3 P4）；M2 S5 起改为对象存储。
+        - name: downloads
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.gateway.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gateway.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+# 平台地址与实例域名的 HTTP 入口（Ingress 指向它，或直接改为 LoadBalancer）。
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-gateway
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  type: {{ .Values.service.http.type }}
+  selector:
+    {{- include "opengent.selector" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  ports:
+    - name: http
+      port: {{ .Values.service.http.port }}
+      targetPort: http
+---
+# NodeControlService：只供控制面在集群内访问（mTLS，平台组件证书）。
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-gateway-control
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  selector:
+    {{- include "opengent.selector" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  ports:
+    - name: control
+      port: 8445
+      targetPort: control
+---
+# Tunnel Hub（TCP，节点 mTLS）：节点从集群外访问，地址写入 tunnel.hubPublicAddr。
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-hub
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  {{- with .Values.service.tunnel.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.tunnel.type }}
+  selector:
+    {{- include "opengent.selector" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  ports:
+    - name: hub
+      port: 8444
+      targetPort: hub

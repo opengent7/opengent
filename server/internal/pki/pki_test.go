@@ -1,9 +1,16 @@
 package pki
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"net/url"
 	"testing"
 	"time"
@@ -113,5 +120,53 @@ func TestPlatformClientCertificate(t *testing.T) {
 	}
 	if _, err := ca.IssueServer(nil, time.Hour); err == nil {
 		t.Fatal("IssueServer without names must return an error, not panic")
+	}
+}
+
+// Helm 的 genCA 输出 PKCS#1 RSA 私钥，openssl ecparam 默认输出 SEC1 EC 私钥：两者都能作为平台 CA 加载并签发证书。
+func TestLoadCAAcceptsPKCS1AndSEC1Keys(t *testing.T) {
+	c := clocktest.New(time.Now())
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecDER, err := x509.MarshalECPrivateKey(ecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		signer crypto.Signer
+		block  *pem.Block
+	}{
+		{"pkcs1 rsa", rsaKey, &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)}},
+		{"sec1 ec", ecKey, &pem.Block{Type: "EC PRIVATE KEY", Bytes: ecDER}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpl := &x509.Certificate{
+				SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "helm ca"},
+				NotBefore: c.Now().Add(-time.Hour), NotAfter: c.Now().Add(24 * time.Hour),
+				IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+			}
+			der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, tc.signer.Public(), tc.signer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ca, err := LoadCA(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(tc.block), c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert, err := ca.IssuePlatformClient("gateway", time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cert.Leaf.Verify(x509.VerifyOptions{Roots: ca.Pool(), CurrentTime: c.Now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+				t.Fatalf("issued certificate does not chain to the loaded CA: %v", err)
+			}
+		})
 	}
 }

@@ -1,0 +1,182 @@
+{{- $fullname := include "opengent.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-server
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: {{ .Values.server.replicas }}
+  selector:
+    matchLabels:
+      {{- include "opengent.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        {{- include "opengent.selector" . | nindent 8 }}
+        app.kubernetes.io/component: server
+      annotations:
+        checksum/ca: {{ include (print $.Template.BasePath "/ca.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "opengent.waitForDatabase" (dict "root" . "mode" "ready") | nindent 8 }}
+      containers:
+        - name: server
+          image: {{ include "opengent.image" (dict "root" . "name" "server") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            {{- include "opengent.platformEnv" . | nindent 12 }}
+            - name: OPENGENT_HTTP__ADDR
+              value: 0.0.0.0:8081
+            - name: OPENGENT_HTTP__TRUSTED_PROXIES
+              value: {{ join "," .Values.server.trustedProxies | quote }}
+            - name: OPENGENT_HTTP__ENV_PORT
+              value: "0"
+            # 迁移在启动时执行，由 PostgreSQL advisory lock 串行化，多副本可以同时启动。
+            - name: OPENGENT_DATABASE__MIGRATE_ON_START
+              value: "true"
+            - name: OPENGENT_BOOTSTRAP__ADMIN_EMAIL
+              value: {{ .Values.bootstrap.adminEmail | quote }}
+            - name: OPENGENT_BOOTSTRAP__ADMIN_NAME
+              value: {{ .Values.bootstrap.adminName | quote }}
+            - name: OPENGENT_BOOTSTRAP__ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "opengent.secretName" . }}
+                  key: admin-password
+            - name: OPENGENT_TUNNEL__ENROLL_LISTEN_ADDR
+              value: 0.0.0.0:8443
+            - name: OPENGENT_TUNNEL__ENROLL_PUBLIC_ADDR
+              value: {{ .Values.tunnel.enrollPublicAddr | quote }}
+            - name: OPENGENT_TUNNEL__HUB_PUBLIC_ADDR
+              value: {{ .Values.tunnel.hubPublicAddr | quote }}
+            - name: OPENGENT_TUNNEL__CONTROL_ADDR
+              value: {{ $fullname }}-gateway-control:8445
+            - name: OPENGENT_LIFECYCLE__WORKERS
+              value: {{ .Values.server.lifecycle.workers | quote }}
+            {{- if .Values.mail.smtpAddr }}
+            - name: OPENGENT_MAIL__SMTP_ADDR
+              value: {{ .Values.mail.smtpAddr | quote }}
+            - name: OPENGENT_MAIL__FROM
+              value: {{ .Values.mail.from | quote }}
+            - name: OPENGENT_MAIL__USERNAME
+              value: {{ .Values.mail.username | quote }}
+            - name: OPENGENT_MAIL__PASSWORD
+              value: {{ .Values.mail.password | quote }}
+            - name: OPENGENT_MAIL__REQUIRE_TLS
+              value: {{ .Values.mail.requireTLS | quote }}
+            {{- end }}
+            {{- if or .Values.objectstore.endpoint .Values.objectstore.silo.enabled }}
+            - name: OPENGENT_OBJECTSTORE__ENDPOINT
+              value: {{ .Values.objectstore.endpoint | default (printf "%s-silo:9000" $fullname) | quote }}
+            - name: OPENGENT_OBJECTSTORE__SECURE
+              value: {{ ternary "false" (toString .Values.objectstore.secure) (and .Values.objectstore.silo.enabled (not .Values.objectstore.endpoint)) | quote }}
+            - name: OPENGENT_OBJECTSTORE__REGION
+              value: {{ .Values.objectstore.region | quote }}
+            - name: OPENGENT_OBJECTSTORE__BUCKET
+              value: {{ .Values.objectstore.bucket | quote }}
+            - name: OPENGENT_OBJECTSTORE__ADDRESSING_STYLE
+              value: {{ ternary "path" .Values.objectstore.addressingStyle (and .Values.objectstore.silo.enabled (not .Values.objectstore.endpoint)) | quote }}
+            - name: OPENGENT_OBJECTSTORE__ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}-objectstore
+                  key: access-key
+            - name: OPENGENT_OBJECTSTORE__SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}-objectstore
+                  key: secret-key
+            {{- end }}
+          ports:
+            - name: api
+              containerPort: 8081
+            - name: enroll
+              containerPort: 8443
+          readinessProbe:
+            httpGet:
+              path: /api/v1/healthz
+              port: api
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/v1/healthz
+              port: api
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - name: ca
+              mountPath: /etc/opengent/ca
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: ca
+          secret:
+            secretName: {{ include "opengent.caSecretName" . }}
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.server.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-server
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  selector:
+    {{- include "opengent.selector" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    - name: api
+      port: 8081
+      targetPort: api
+---
+# 节点注册（TCP，mTLS 之前的令牌兑换）：节点从集群外访问，地址写入 tunnel.enrollPublicAddr。
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-enroll
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  {{- with .Values.service.tunnel.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.tunnel.type }}
+  selector:
+    {{- include "opengent.selector" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    - name: enroll
+      port: 8443
+      targetPort: enroll
