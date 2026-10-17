@@ -23,6 +23,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { machineKeys, nodesQuery } from "~/features/machines/api";
+import { K8sCredentialForm } from "~/features/machines/components/K8sCredentialForm";
 import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
 import { parseLabels } from "~/features/machines/labels";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -63,6 +64,9 @@ export function ConnectTargetWizard({
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>(existing ? "install" : "type");
   const [type, setType] = useState<TargetType>("docker");
+  // K8s 的接入方式（需求文档 §8.3.1）：agent 为模式 A（Operator 安装命令），api 为模式 B（填写集群凭据）。
+  const [accessMode, setAccessMode] = useState<"agent" | "api">("agent");
+  const [credentialOk, setCredentialOk] = useState(false);
   const kind: TargetType =
     existing?.type === "kubernetes" ? "kubernetes" : existing ? "docker" : type;
   const [name, setName] = useState("");
@@ -92,12 +96,15 @@ export function ConnectTargetWizard({
             type,
             min_sandbox_level: "standard",
             labels: labels.labels,
+            access_mode: type === "kubernetes" ? accessMode : "agent",
           },
         }));
       setTarget(created);
       if (visibility.mode === "projects") {
         await api.targets.setVisibility({ path: { target: created.id }, body: visibility });
       }
+      // API 直连不注册节点：下一步填写集群凭据。
+      if (created.access_mode === "api") return null;
       return api.targets.createRegistrationToken({ path: { target: created.id } });
     },
     invalidate: [machineKeys.targets(tenant)],
@@ -115,6 +122,8 @@ export function ConnectTargetWizard({
     if (!next) {
       setStep(existing ? "install" : "type");
       setType("docker");
+      setAccessMode("agent");
+      setCredentialOk(false);
       setName("");
       setLabelsText("");
       setVisibility({ mode: "tenant", project_ids: [] });
@@ -204,6 +213,27 @@ export function ConnectTargetWizard({
             ))}
           </ToggleGroup>
         ) : null}
+        {step === "type" && type === "kubernetes" ? (
+          <Field>
+            <FieldLabel>{t("machines:k8sApi.accessMode")}</FieldLabel>
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              aria-label={t("machines:k8sApi.accessMode")}
+              value={[accessMode]}
+              onValueChange={(v) => {
+                if (v[0] === "agent" || v[0] === "api") setAccessMode(v[0]);
+              }}
+            >
+              {(["agent", "api"] as const).map((m) => (
+                <ToggleGroupItem key={m} value={m}>
+                  {t(`machines:k8sApi.accessModes.${m}`)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <FieldDescription>{t(`machines:k8sApi.accessModeHelp.${accessMode}`)}</FieldDescription>
+          </Field>
+        ) : null}
 
         {step === "basics" ? (
           <FieldGroup>
@@ -239,7 +269,13 @@ export function ConnectTargetWizard({
           <VisibilityEditor tenant={tenant} value={visibility} onChange={setVisibility} />
         ) : null}
 
-        {step === "install" ? (
+        {step === "install" && target?.access_mode === "api" ? (
+          <K8sCredentialForm
+            tenant={tenant}
+            targetId={target.id}
+            onSaved={(c) => setCredentialOk(c.check.ok)}
+          />
+        ) : step === "install" ? (
           token ? (
             <div className="flex flex-col gap-4">
               <Field>
@@ -337,11 +373,13 @@ export function ConnectTargetWizard({
               }}
             >
               {create.isPending ? <Spinner data-icon="inline-start" /> : null}
-              {t("machines:wizard.create")}
+              {type === "kubernetes" && accessMode === "api"
+                ? t("machines:wizard.createApi")
+                : t("machines:wizard.create")}
             </Button>
           ) : null}
           {step === "install" ? (
-            ready && target && !existing ? (
+            (ready || credentialOk) && target && !existing ? (
               <Button
                 onClick={() => {
                   close(false);

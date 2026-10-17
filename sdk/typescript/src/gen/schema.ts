@@ -1378,6 +1378,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/targets/{target}/k8s-credential": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 查看 K8s API 直连凭据
+         * @description 租户管理员（需求文档 §8.3.1 模式 B）。只返回 API Server 地址、Token 末 4 位与最近一次校验结果，不返回凭据本身。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
+         */
+        get: operations["getTargetK8sCredential"];
+        /**
+         * 填写或更换 K8s API 直连凭据
+         * @description 租户管理员。目标必须是 `access_mode=api` 的 `kubernetes` 目标。凭据为 kubeconfig（取当前上下文，只接受内嵌的
+         *     ServiceAccount Token 与 CA，不接受 exec 插件与本机文件）或 API Server 地址 + CA + Token；以主密钥信封加密保存，只写不读。
+         *     跳过 TLS 校验只在平台以开发模式运行时允许，否则返回 `INVALID_ARGUMENT`（`details.field=insecure_skip_tls_verify`）。
+         *     保存时立即校验：连通性、版本、逐项权限（缺少的权限列在 `check.missing`）、StorageClass 与 RuntimeClass；校验未通过也会
+         *     保存，以便管理员补齐权限后重新校验。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
+         */
+        put: operations["setTargetK8sCredential"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/targets/{target}/k8s-credential:verify": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重新校验 K8s API 直连凭据
+         * @description 租户管理员。用已保存的凭据重新校验连通性与权限。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
+         */
+        post: operations["verifyTargetK8sCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/targets/{target}/k8s-rbac": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * K8s API 直连的最小权限 RBAC 清单
+         * @description 租户管理员。返回在集群中执行的清单（命名空间 opengent-system、ServiceAccount、长期 Token Secret、ClusterRole / Role 与绑定），
+         *     与平台逐项校验的权限一致；执行后用 Secret 中的 token 与 ca.crt 填写凭据。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["getTargetK8sRbac"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/targets/{target}/registration-tokens": {
         parameters: {
             query?: never;
@@ -4369,6 +4455,11 @@ export interface components {
             name: string;
             /** @enum {string} */
             type: "docker" | "kubernetes" | "ssh";
+            /**
+             * @description `agent`：在机器 / 集群上运行的 Node Agent 或 Operator 经出站隧道接入（注册令牌）；`api`：K8s API 直连（模式 B），平台以受限 ServiceAccount 管理集群
+             * @enum {string}
+             */
+            access_mode: "agent" | "api";
             /** @enum {string} */
             visibility: "tenant" | "projects";
             /** @description `visibility` 为 `projects` 时可用的项目 */
@@ -4393,6 +4484,12 @@ export interface components {
             /** @enum {string} */
             type: "docker" | "kubernetes" | "ssh";
             /**
+             * @description `api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
+             * @default agent
+             * @enum {string}
+             */
+            access_mode: "agent" | "api";
+            /**
              * @default standard
              * @enum {string}
              */
@@ -4400,6 +4497,44 @@ export interface components {
             labels?: {
                 [key: string]: string;
             };
+        };
+        K8sCredentialInput: {
+            /** @enum {string} */
+            kind: "kubeconfig" | "token";
+            /** @description `kind=kubeconfig` 时必填 */
+            kubeconfig?: string;
+            /** @description `kind=token` 时必填，https:// 地址 */
+            api_server?: string;
+            ca_pem?: string;
+            token?: string;
+            /**
+             * @description 只在平台以开发模式运行时允许
+             * @default false
+             */
+            insecure_skip_tls_verify: boolean;
+        };
+        K8sCredentialCheck: {
+            /** @description 集群可达且权限齐全 */
+            ok: boolean;
+            reachable: boolean;
+            version?: string;
+            /** @description 缺少的权限，例如 `create daemonsets.apps in opengent-system` */
+            missing: string[];
+            storage_classes: string[];
+            runtime_classes: string[];
+            error?: string;
+            /** Format: date-time */
+            checked_at: string;
+        };
+        K8sCredential: {
+            /** @enum {string} */
+            kind: "kubeconfig" | "token";
+            api_server: string;
+            token_last4: string;
+            insecure_skip_tls_verify: boolean;
+            check: components["schemas"]["K8sCredentialCheck"];
+            /** Format: date-time */
+            updated_at: string;
         };
         UpdateTargetRequest: {
             name?: string;
@@ -8699,6 +8834,166 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    getTargetK8sCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 凭据摘要 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "kind": "token",
+                     *       "api_server": "https://203.0.113.10:6443",
+                     *       "token_last4": "x7Kq",
+                     *       "insecure_skip_tls_verify": false,
+                     *       "check": {
+                     *         "ok": false,
+                     *         "reachable": true,
+                     *         "version": "v1.31.2",
+                     *         "missing": [
+                     *           "create daemonsets.apps in opengent-system"
+                     *         ],
+                     *         "storage_classes": [
+                     *           "local-path"
+                     *         ],
+                     *         "runtime_classes": [],
+                     *         "checked_at": "2026-10-18T08:00:00Z"
+                     *       },
+                     *       "updated_at": "2026-10-18T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["K8sCredential"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    setTargetK8sCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "kind": "token",
+                 *       "api_server": "https://203.0.113.10:6443",
+                 *       "ca_pem": "-----BEGIN CERTIFICATE-----...",
+                 *       "token": "eyJhbGciOi..."
+                 *     }
+                 */
+                "application/json": components["schemas"]["K8sCredentialInput"];
+            };
+        };
+        responses: {
+            /** @description 已保存，附校验结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["K8sCredential"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    verifyTargetK8sCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 校验结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["K8sCredential"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getTargetK8sRbac: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description RBAC 清单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "manifest": "apiVersion: v1\nkind: Namespace\n..."
+                     *     }
+                     */
+                    "application/json": {
+                        manifest: string;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     createRegistrationToken: {

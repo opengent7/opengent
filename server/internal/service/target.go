@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -50,6 +51,9 @@ type TargetService struct {
 	clock   clock.Clock
 	install InstallInfo
 	queue   *lifecycle.Queue
+	// box 加密 K8s API 直连凭据（模式 B）；k8sCheck 为空时用 k8s.Check 访问集群。
+	box      *secret.Box
+	k8sCheck K8sChecker
 }
 
 // NewTargetService 创建 TargetService。
@@ -208,6 +212,8 @@ type CreateTargetInput struct {
 	Type            string
 	MinSandboxLevel string
 	Labels          map[string]string
+	// AccessMode 为 agent（默认）或 api（K8s API 直连，只适用于 kubernetes）。
+	AccessMode string
 }
 
 // Create 新建执行目标（租户管理员），默认租户共享。
@@ -221,6 +227,12 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 	if err := domain.ValidateSandboxLevel(in.MinSandboxLevel); err != nil {
 		return nil, invalidArgument("min_sandbox_level", err)
 	}
+	if in.AccessMode == "" {
+		in.AccessMode = AccessModeAgent
+	}
+	if in.AccessMode != AccessModeAgent && (in.AccessMode != AccessModeAPI || in.Type != "kubernetes") {
+		return nil, invalidArgument("access_mode", errors.New("access_mode must be agent, or api for kubernetes targets"))
+	}
 	name, err := domain.NormalizeName(in.Name)
 	if err != nil {
 		return nil, invalidArgument("name", err)
@@ -233,7 +245,7 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 	err = s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		t, err := q.CreateTarget(ctx, sqlc.CreateTargetParams{
 			ID: ids.New(ids.Target), TenantID: sc.tenantID, Name: name, Type: in.Type,
-			MinSandboxLevel: in.MinSandboxLevel, Labels: labels, CreatedBy: text(sc.userID),
+			MinSandboxLevel: in.MinSandboxLevel, Labels: labels, CreatedBy: text(sc.userID), AccessMode: in.AccessMode,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "a target with this name already exists").WithDetails(map[string]any{"field": "name"})
@@ -242,7 +254,7 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
-			Action: "createTarget", ResourceType: "target", ResourceID: t.ID, Params: map[string]any{"name": name, "type": in.Type},
+			Action: "createTarget", ResourceType: "target", ResourceID: t.ID, Params: map[string]any{"name": name, "type": in.Type, "access_mode": in.AccessMode},
 		}); err != nil {
 			return err
 		}
@@ -402,6 +414,11 @@ func (s *TargetService) CreateRegistrationToken(ctx context.Context, targetID st
 		}
 		if err != nil {
 			return err
+		}
+		if t.AccessMode == AccessModeAPI {
+			// 同一个集群只能选择一种接入方式（需求文档 §8.3.1）。
+			return errs.New(errs.CodeInvalidState, "the target is connected through the Kubernetes API and does not register nodes").
+				WithDetails(map[string]any{"access_mode": t.AccessMode})
 		}
 		token, hash, err := auth.NewOpaqueToken(NodeTokenPrefix)
 		if err != nil {

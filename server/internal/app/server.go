@@ -299,6 +299,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return nil, err
 	}
 	nodes := service.NewNodeService(db, rec, clk, lc.Queue, tr, logger)
+	targets := service.NewTargetService(db, rec, clk, install, lc.Queue)
+	targets.SetK8sCredentials(box)
 	instances := service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
 		Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
 	})
@@ -319,7 +321,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		SSO: service.NewSSOService(db, rec, box, authSvc,
 			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment),
 		PublicURL: cfg.HTTP.PublicURL,
-		Targets:   service.NewTargetService(db, rec, clk, install, lc.Queue),
+		Targets:   targets,
 		Instances: instances,
 
 		ModelProviders:    providers,

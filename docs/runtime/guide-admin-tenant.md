@@ -1,7 +1,7 @@
 # 租户管理员使用指南（Admin Web）
 
 > 状态：有效
-> 最后核对：2026-10-17（M2 K5：接入 K8s / K3s 集群）
+> 最后核对：2026-10-18（M2 B1：K8s API 直连凭据；V4：模型凭据使用方式）
 > 关联代码：admin-web/、server/internal/gateway/（`/admin/`）
 
 Admin Web 位于平台域名的 `/admin/`；`/` 是成员使用的用户 Web（`guide-member-client.md`），未部署用户 Web 时跳转到 `/admin/`。本文按任务说明租户管理员的常用操作；界面中每个页面的标题下有一句说明，这里不逐个介绍按钮。规则细节见相关的 `spec-*` 与 `arch-*` 文档。
@@ -28,7 +28,7 @@ Admin Web 位于平台域名的 `/admin/`；`/` 是成员使用的用户 Web（`
 **执行目标 → 接入**，按向导选择类型、填写名称、选择可见范围（全租户或指定项目），最后得到一条安装命令（令牌只能使用一次，24 小时过期），页面会等待注册并显示为"就绪"：
 
 - **Docker 主机**：在要接入的 Linux 主机上以 root 执行，安装 Node Agent；同一台机器可以再"添加节点"。
-- **Kubernetes / K3s**：在能访问目标集群、装有 `helm` 与 `curl` 的终端执行，命令从平台下载与平台同版本的 Operator Chart 并安装到 `opengent-system` 命名空间（模式 A，`ops-deploy-helm.md`"执行目标集群：Operator"）。整个集群作为一个节点接入，机器详情的"节点"页显示集群版本、各节点（就绪状态、系统、容器运行时、可分配资源）、StorageClass 与 RuntimeClass；容量按就绪节点合计。K8s 机器接入后不再添加节点。实例规格要在"允许的机器类型"中勾选 Kubernetes 才会调度到这里。API 直连方式（模式 B）后续提供。
+- **Kubernetes / K3s**：在能访问目标集群、装有 `helm` 与 `curl` 的终端执行，命令从平台下载与平台同版本的 Operator Chart 并安装到 `opengent-system` 命名空间（模式 A，`ops-deploy-helm.md`"执行目标集群：Operator"）。整个集群作为一个节点接入，机器详情的"节点"页显示集群版本、各节点（就绪状态、系统、容器运行时、可分配资源）、StorageClass 与 RuntimeClass；容量按就绪节点合计。K8s 机器接入后不再添加节点。实例规格要在"允许的机器类型"中勾选 Kubernetes 才会调度到这里。- **Kubernetes / K3s（API 直连，模式 B）**：在向导第一步把接入方式选为"API 直连"，适用于平台能访问集群 API Server、又不想在集群里执行安装命令的情况。向导给出最小权限 RBAC 清单（`opengent-system` 命名空间、ServiceAccount `opengent-platform`、长期 Token Secret、ClusterRole / Role 与绑定），在集群中 `kubectl apply` 后，用 Secret `opengent-platform-token` 中的 `token` 与 `ca.crt` 填写"API Server + Token"，或粘贴只含内嵌 Token 与 CA 的 kubeconfig。保存时平台立即校验：连通性、版本、逐项缺少的权限、StorageClass 与 RuntimeClass；补齐权限后在机器详情点"重新校验"。凭据只写不读，只显示地址与 Token 末 4 位；生产环境不接受跳过 TLS 校验。同一个集群只能选择一种接入方式，API 直连的机器不生成安装命令。集群内组件的自动部署与凭据健康检查随后提供（B2、B3）。
 
 - 主机需要 Docker 与 nftables，安装命令中的令牌只能使用一次、短时间有效。
 - 节点列表的“出站防护”独立于在线状态：健康才能调度；“未上报”表示当前连接没有明确健康报告，请检查或升级 Node Agent；“故障”需查看节点日志并修复防火墙。仅重新连接或恢复心跳不会自动解除故障。

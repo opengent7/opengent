@@ -80,7 +80,8 @@
     },
     "tokenExpiresKubernetes": "Run it in a terminal that can reach the cluster with helm and curl installed; the operator goes into the opengent-system namespace. The token works once and expires {when}.",
     "waitConnectedKubernetes": "Waiting for the operator to connect",
-    "waitReadyKubernetes": "Cluster reported and ready"
+    "waitReadyKubernetes": "Cluster reported and ready",
+    "createApi": "Create and enter credentials"
   },
   "node": {
     "hostname": "Node",
@@ -144,5 +145,39 @@
     "storageClasses": "StorageClasses",
     "runtimeClasses": "RuntimeClasses",
     "default": "default"
+  },
+  "k8sApi": {
+    "title": "API credentials",
+    "description": "The platform manages the cluster directly with a restricted ServiceAccount; credentials are write-only.",
+    "accessMode": "Connection mode",
+    "accessModes": {
+      "agent": "Operator (run an install command)",
+      "api": "Kubernetes API (enter credentials)"
+    },
+    "accessModeHelp": {
+      "agent": "Run one helm command in the cluster; the cluster only needs outbound access to the platform.",
+      "api": "The platform calls the cluster's API server and deploys the in-cluster components itself; the platform must reach the API server."
+    },
+    "rbac": "Least-privilege RBAC manifest",
+    "rbacHelp": "Apply it in the cluster (kubectl apply -f), then fill in the token and ca.crt from the Secret opengent-platform-token below.",
+    "kind": "Credential type",
+    "kinds": {
+      "kubeconfig": "kubeconfig",
+      "token": "API server + token"
+    },
+    "kubeconfigHelp": "Uses the current context; only inline ServiceAccount tokens and CA data are accepted.",
+    "apiServer": "API server",
+    "ca": "CA certificate (PEM)",
+    "token": "ServiceAccount token",
+    "tokenHelp": "Only the last 4 characters are shown after saving.",
+    "saveAndCheck": "Save and check",
+    "checkOk": "Check passed ({version})",
+    "checkMissing": "{count, plural, one {# permission} other {# permissions}} missing",
+    "checkUnreachable": "Cannot reach the cluster",
+    "missing": "Missing permissions",
+    "checkedAt": "Last checked",
+    "verify": "Check again",
+    "verified": "Checked again",
+    "replace": "Replace credentials"
   }
 }
