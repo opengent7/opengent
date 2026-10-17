@@ -77,6 +77,7 @@ func LoadOperatorEnv() OperatorEntrypoint {
 type EgressEntrypoint struct {
 	LogLevel       string
 	PolicyFile     string
+	PolicyConfig   string
 	ListenIP       string
 	ProxyIP        string
 	Ports          string
@@ -93,6 +94,7 @@ func LoadEgressEnv() (EgressEntrypoint, error) {
 	return EgressEntrypoint{
 		LogLevel:       envValue("OPENGENT_EGRESS_LOG_LEVEL", "info"),
 		PolicyFile:     envValue("OPENGENT_EGRESS_POLICY_FILE", "/etc/opengent-egress/policy.json"),
+		PolicyConfig:   envValue("OPENGENT_EGRESS_POLICY_CONFIGMAP", ""),
 		ListenIP:       envValue("OPENGENT_EGRESS_LISTEN_IP", "0.0.0.0"),
 		ProxyIP:        envValue("OPENGENT_EGRESS_PROXY_IP", ""),
 		Ports:          envValue("OPENGENT_EGRESS_PORTS", "80,443"),

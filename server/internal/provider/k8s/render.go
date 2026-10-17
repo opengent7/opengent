@@ -31,6 +31,17 @@ const (
 	// EgressProxyApp 是出站代理 DaemonSet 的 Pod 标签值（app.kubernetes.io/name）。
 	EgressProxyApp = "opengent-egress"
 
+	// 出站代理 Pod 实际监听的端口（M2 N1）。实例经 Service opengent-egress 的 53 / 80 / 443 / 3128 访问，Service 映射到
+	// 这些非特权端口；NetworkPolicy 按目标 Pod 的端口匹配，因此放行的是这些端口。
+	EgressDNSPort     = 5353
+	EgressHTTPPort    = 8080
+	EgressHTTPSPort   = 8443
+	EgressConnectPort = 3128
+	// EgressService 是出站代理的 Service（位于 SystemNamespace），实例 Pod 的 DNS 指向它的 ClusterIP。
+	EgressService = "opengent-egress"
+	// EgressPolicyConfigMap 保存代理读取的策略文件（键 policy.json），由 Operator 写入。
+	EgressPolicyConfigMap = "opengent-egress-policy"
+
 	// ForwardPort 与 ControlPort 是 Runtime Agent 的转发端口与控制端口（mTLS）。
 	ForwardPort = 7443
 	ControlPort = 7444
@@ -151,7 +162,7 @@ func instanceLabels(s v1alpha1.AgentInstanceSpec) map[string]string {
 }
 
 // renderNetworkPolicy：入站只允许 opengent-system 中的组件访问 Runtime Agent 端口；出站只允许出站代理（DNS、CONNECT、
-// HTTP / HTTPS 透明入口）。同命名空间的其他实例没有放行规则，因此实例之间不能互访（需求文档 §8.6.7）。
+// HTTP / HTTPS 透明入口，按代理 Pod 实际监听的端口）。同命名空间的其他实例没有放行规则，因此实例之间不能互访（需求文档 §8.6.7）。
 func renderNetworkPolicy(meta metav1.ObjectMeta, selector map[string]string) *networkingv1.NetworkPolicy {
 	tcp, udp := corev1.ProtocolTCP, corev1.ProtocolUDP
 	port := func(p int32, proto *corev1.Protocol) networkingv1.NetworkPolicyPort {
@@ -175,7 +186,8 @@ func renderNetworkPolicy(meta metav1.ObjectMeta, selector map[string]string) *ne
 					PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"app.kubernetes.io/name": EgressProxyApp}},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{
-					port(53, &udp), port(53, &tcp), port(3128, &tcp), port(80, &tcp), port(443, &tcp),
+					port(EgressDNSPort, &udp), port(EgressDNSPort, &tcp), port(EgressConnectPort, &tcp),
+					port(EgressHTTPPort, &tcp), port(EgressHTTPSPort, &tcp),
 				},
 			}},
 		},

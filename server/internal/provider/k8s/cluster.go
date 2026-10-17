@@ -50,6 +50,8 @@ type EnsureSpec struct {
 	Resources      v1alpha1.InstanceResources
 	SandboxRuntime string
 	Env            map[string]string
+	// EgressProxy 是出站代理 Service 的地址（实例 Pod 的 DNS 指向它）；为空时实例没有出站。
+	EgressProxy string
 }
 
 // Result 是一次尝试的结果。
@@ -81,6 +83,7 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 	spec := v1alpha1.AgentInstanceSpec{
 		InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
 		Running: true, AttemptID: s.AttemptID, RuntimeClassName: rc, StopGraceSeconds: DefaultStopGrace, BootstrapEnv: s.Env,
+		EgressProxy: s.EgressProxy,
 	}
 	ai := &v1alpha1.AgentInstance{
 		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentInstance"},

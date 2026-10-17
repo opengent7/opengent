@@ -106,15 +106,15 @@ metadata:
 spec:
   egress:
   - ports:
-    - port: 53
+    - port: 5353
       protocol: UDP
-    - port: 53
+    - port: 5353
       protocol: TCP
     - port: 3128
       protocol: TCP
-    - port: 80
+    - port: 8080
       protocol: TCP
-    - port: 443
+    - port: 8443
       protocol: TCP
     to:
     - namespaceSelector:

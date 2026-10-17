@@ -9,6 +9,19 @@ image:
   pullPolicy: IfNotPresent
   pullSecrets: []
 
+# 出站代理 opengent-egress（需求文档 §8.6.7；M2 N1）：每个节点一个 Pod，实例的 DNS 指向它的 Service，出站只能经它访问
+# 白名单域名。镜像与 Operator 同版本（同一镜像仓库的 egress 仓库）。
+egress:
+  enabled: true
+  repository: egress
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      memory: 256Mi
+  tolerations: []
+
 # 两个副本以 Lease 选主，只有主副本调和实例并连接 Tunnel Hub。
 replicaCount: 2
 
