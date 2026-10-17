@@ -20,8 +20,8 @@ import (
 
 // VolumeStreamer 经 og-init 停止 T3 并打包 / 恢复持久卷（*SocketInit 满足）。
 type VolumeStreamer interface {
-	PackVolumes(ctx context.Context, w io.Writer) error
-	UnpackVolumes(ctx context.Context, r io.Reader) error
+	PackVolumes(ctx context.Context, w io.Writer, format int) error
+	UnpackVolumes(ctx context.Context, r io.Reader, format int) error
 }
 
 // SnapshotRequest 让 Runtime Agent 打包、加密并上传快照（POST /v1/snapshot，M2 S3）。URLs 是控制面签发的短时效、单对象
@@ -31,6 +31,25 @@ type SnapshotRequest struct {
 	Key         []byte   `json:"key"`
 	SegmentSize int      `json:"segment_size"`
 	URLs        []string `json:"urls"`
+	// Format 为 2 时使用格式 v2（D-058）：Key 是实例的快照密钥，数据切块后写入 Packs 中预先分配的 pack，索引上传到
+	// IndexURL；Previous 是同一实例前一份 v2 快照的索引（其中已有的块不再上传）。
+	Format   int            `json:"format,omitempty"`
+	Packs    []PackSlot     `json:"packs,omitempty"`
+	PackSize int            `json:"pack_size,omitempty"`
+	IndexURL string         `json:"index_url,omitempty"`
+	Previous *PreviousIndex `json:"previous,omitempty"`
+}
+
+// PackSlot 是一个预先分配的 pack：名称与预签名 PUT 地址。
+type PackSlot struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// PreviousIndex 是前一份 v2 快照的索引：快照 ID（索引的附加数据）与预签名 GET 地址。
+type PreviousIndex struct {
+	SnapshotID string `json:"snapshot_id"`
+	URL        string `json:"url"`
 }
 
 // RestoreRequest 让 Runtime Agent 下载、解密并恢复快照（POST /v1/restore）。URLs 是各段的预签名 GET 地址（按顺序）。
@@ -38,6 +57,10 @@ type RestoreRequest struct {
 	SnapshotID string   `json:"snapshot_id"`
 	Key        []byte   `json:"key"`
 	URLs       []string `json:"urls"`
+	// Format 为 2 时：IndexURL 是索引的预签名 GET 地址，PackURLs 是索引引用的各 pack 的预签名 GET 地址（按名称）。
+	Format   int               `json:"format,omitempty"`
+	IndexURL string            `json:"index_url,omitempty"`
+	PackURLs map[string]string `json:"pack_urls,omitempty"`
 }
 
 // 任务状态。
@@ -54,6 +77,11 @@ type JobStatus struct {
 	Segments   int    `json:"segments,omitempty"`
 	Bytes      int64  `json:"bytes,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// 格式 v2：本快照引用的全部 pack（不含块 ID）、新写入的 pack 与大小、索引大小与明文总大小。
+	Packs        []string            `json:"packs,omitempty"`
+	NewPacks     []snapshot.PackInfo `json:"new_packs,omitempty"`
+	IndexBytes   int64               `json:"index_bytes,omitempty"`
+	LogicalBytes int64               `json:"logical_bytes,omitempty"`
 }
 
 // snapshotJobs 记录最近一次快照与恢复任务；同一时刻只运行一个任务。
@@ -104,7 +132,7 @@ func validKey(k []byte) bool { return len(k) == snapshot.KeySize }
 
 func (a *Agent) startSnapshot(w http.ResponseWriter, r *http.Request) {
 	var req SnapshotRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil || req.SnapshotID == "" || !validKey(req.Key) || len(req.URLs) == 0 {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil || req.SnapshotID == "" || !validKey(req.Key) || !validSnapshotTarget(req) {
 		http.Error(w, "invalid snapshot request", http.StatusBadRequest)
 		return
 	}
@@ -119,7 +147,11 @@ func (a *Agent) startSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if st != nil {
-		go a.runSnapshot(vs, req, st)
+		if req.Format == snapshot.FormatV2 {
+			go a.runSnapshotV2(vs, req, st)
+		} else {
+			go a.runSnapshot(vs, req, st)
+		}
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
@@ -143,7 +175,7 @@ func (a *Agent) runSnapshot(vs VolumeStreamer, req SnapshotRequest, st *JobStatu
 		if err != nil {
 			return err
 		}
-		if err := vs.PackVolumes(ctx, enc); err != nil {
+		if err := vs.PackVolumes(ctx, enc, snapshot.FormatV1); err != nil {
 			return err
 		}
 		if err := enc.Close(); err != nil {
@@ -165,7 +197,8 @@ func (a *Agent) runSnapshot(vs VolumeStreamer, req SnapshotRequest, st *JobStatu
 
 func (a *Agent) startRestore(w http.ResponseWriter, r *http.Request) {
 	var req RestoreRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil || req.SnapshotID == "" || !validKey(req.Key) || len(req.URLs) == 0 {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil || req.SnapshotID == "" || !validKey(req.Key) ||
+		!validRestoreSource(req) {
 		http.Error(w, "invalid restore request", http.StatusBadRequest)
 		return
 	}
@@ -180,7 +213,11 @@ func (a *Agent) startRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if st != nil {
-		go a.runRestore(vs, req, st)
+		if req.Format == snapshot.FormatV2 {
+			go a.runRestoreV2(vs, req, st)
+		} else {
+			go a.runRestore(vs, req, st)
+		}
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
@@ -201,7 +238,7 @@ func (a *Agent) runRestore(vs VolumeStreamer, req RestoreRequest, st *JobStatus)
 		if err != nil {
 			return err
 		}
-		return vs.UnpackVolumes(ctx, dec)
+		return vs.UnpackVolumes(ctx, dec, snapshot.FormatV1)
 	}()
 	a.jobs.finish(st, func(s *JobStatus) {
 		if err != nil {
@@ -285,8 +322,8 @@ func stripURL(err error) error {
 }
 
 // PackVolumes 实现 VolumeStreamer：请求 og-init 打包并把分帧的流写入 w。
-func (s *SocketInit) PackVolumes(ctx context.Context, w io.Writer) error {
-	conn, br, err := s.stream(ctx, oginit.OpPackVolumes)
+func (s *SocketInit) PackVolumes(ctx context.Context, w io.Writer, format int) error {
+	conn, br, err := s.stream(ctx, oginit.OpPackVolumes, format)
 	if err != nil {
 		return err
 	}
@@ -298,8 +335,8 @@ func (s *SocketInit) PackVolumes(ctx context.Context, w io.Writer) error {
 }
 
 // UnpackVolumes 实现 VolumeStreamer：把 r 以分帧的流交给 og-init 解包。
-func (s *SocketInit) UnpackVolumes(ctx context.Context, r io.Reader) error {
-	conn, br, err := s.stream(ctx, oginit.OpUnpackVolumes)
+func (s *SocketInit) UnpackVolumes(ctx context.Context, r io.Reader, format int) error {
+	conn, br, err := s.stream(ctx, oginit.OpUnpackVolumes, format)
 	if err != nil {
 		return err
 	}
@@ -314,7 +351,7 @@ func (s *SocketInit) UnpackVolumes(ctx context.Context, r io.Reader) error {
 	return readResponse(br)
 }
 
-func (s *SocketInit) stream(ctx context.Context, op string) (net.Conn, *bufio.Reader, error) {
+func (s *SocketInit) stream(ctx context.Context, op string, format int) (net.Conn, *bufio.Reader, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", s.Path)
 	if err != nil {
@@ -323,7 +360,7 @@ func (s *SocketInit) stream(ctx context.Context, op string) (net.Conn, *bufio.Re
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
-	if err := json.NewEncoder(conn).Encode(oginit.Request{Op: op}); err != nil {
+	if err := json.NewEncoder(conn).Encode(oginit.Request{Op: op, Format: format}); err != nil {
 		_ = conn.Close()
 		return nil, nil, err
 	}
@@ -339,4 +376,175 @@ func readResponse(br *bufio.Reader) error {
 		return errors.New("og-init: " + resp.Error)
 	}
 	return nil
+}
+
+// validRestoreSource 校验恢复的来源：v1 要有分段地址，v2 要有索引地址。
+func validRestoreSource(req RestoreRequest) bool {
+	if req.Format == snapshot.FormatV2 {
+		return req.IndexURL != ""
+	}
+	return len(req.URLs) > 0
+}
+
+// validSnapshotTarget 校验快照的上传目标：v1 要有分段地址，v2 要有 pack 与索引地址。
+func validSnapshotTarget(req SnapshotRequest) bool {
+	if req.Format == snapshot.FormatV2 {
+		return len(req.Packs) > 0 && req.IndexURL != ""
+	}
+	return len(req.URLs) > 0
+}
+
+// runSnapshotV2 停止 T3 后在未压缩的 tar 流上切块、去重、加密，写入 pack 并上传索引（格式 v2，D-058）。
+func (a *Agent) runSnapshotV2(vs VolumeStreamer, req SnapshotRequest, st *JobStatus) {
+	ctx, cancel := context.WithTimeout(context.Background(), SnapshotJobTimeout)
+	defer cancel()
+	var res *snapshot.BackupResult
+	var indexBytes int64
+	err := func() error {
+		keys, err := snapshot.DeriveKeys(req.Key)
+		if err != nil {
+			return err
+		}
+		var prev *snapshot.Index
+		if req.Previous != nil {
+			// 前一份索引读不出来时退回全量（只影响去重，不影响正确性）。
+			if prev, err = a.fetchIndex(ctx, keys, req.Previous.URL, req.Previous.SnapshotID); err != nil {
+				a.cfg.Logger.Warn("previous snapshot index unusable; taking a full snapshot", "snapshot_id", req.SnapshotID, "error", err)
+				prev = nil
+			}
+		}
+		if _, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpStopRuntime}); err != nil {
+			return fmt.Errorf("stop runtime: %w", err)
+		}
+		names := make([]string, len(req.Packs))
+		for i, p := range req.Packs {
+			names[i] = p.Name
+		}
+		pr, pw := io.Pipe()
+		packErr := make(chan error, 1)
+		go func() {
+			err := vs.PackVolumes(ctx, pw, snapshot.FormatV2)
+			_ = pw.CloseWithError(err)
+			packErr <- err
+		}()
+		res, err = snapshot.Backup(pr, snapshot.BackupOptions{
+			Keys: keys, SnapshotID: req.SnapshotID, Previous: prev, Packs: names, PackSize: req.PackSize,
+			PutPack: func(i int, data []byte) error { return a.putSegment(ctx, req.Packs[i].URL, data) },
+		})
+		if err != nil {
+			_ = pr.CloseWithError(err)
+			<-packErr
+			return err
+		}
+		if err := <-packErr; err != nil {
+			return err
+		}
+		sealed, err := keys.SealIndex(res.Index, req.SnapshotID)
+		if err != nil {
+			return err
+		}
+		indexBytes = int64(len(sealed))
+		if err := a.putSegment(ctx, req.IndexURL, sealed); err != nil {
+			return fmt.Errorf("upload index: %w", err)
+		}
+		return nil
+	}()
+	a.jobs.finish(st, func(s *JobStatus) {
+		if err != nil {
+			s.State, s.Error = JobFailed, err.Error()
+			a.cfg.Logger.Warn("snapshot failed", "snapshot_id", req.SnapshotID, "error", err)
+			return
+		}
+		s.State = JobSucceeded
+		s.Packs, s.NewPacks, s.IndexBytes = res.Index.Packs(), res.NewPacks, indexBytes
+		s.Bytes, s.LogicalBytes, s.Segments = res.NewBytes, res.LogicalBytes, len(res.NewPacks)
+		a.cfg.Logger.Info("snapshot uploaded", "snapshot_id", req.SnapshotID, "format", 2, "new_packs", len(res.NewPacks),
+			"new_bytes", res.NewBytes, "logical_bytes", res.LogicalBytes)
+	})
+}
+
+// fetchIndex 下载并解密一份 v2 索引。
+func (a *Agent) fetchIndex(ctx context.Context, keys *snapshot.Keys, rawURL, snapshotID string) (*snapshot.Index, error) {
+	rc, err := a.getSegment(ctx, rawURL)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
+	data, err := io.ReadAll(io.LimitReader(rc, 256<<20))
+	if err != nil {
+		return nil, err
+	}
+	return keys.OpenIndex(data, snapshotID)
+}
+
+// runRestoreV2 按索引顺序以范围读取各 pack、解密校验后交给 og-init 解包到（新建的）持久卷。
+func (a *Agent) runRestoreV2(vs VolumeStreamer, req RestoreRequest, st *JobStatus) {
+	ctx, cancel := context.WithTimeout(context.Background(), SnapshotJobTimeout)
+	defer cancel()
+	err := func() error {
+		keys, err := snapshot.DeriveKeys(req.Key)
+		if err != nil {
+			return err
+		}
+		idx, err := a.fetchIndex(ctx, keys, req.IndexURL, req.SnapshotID)
+		if err != nil {
+			return fmt.Errorf("snapshot index: %w", err)
+		}
+		if _, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpStopRuntime}); err != nil {
+			return fmt.Errorf("stop runtime: %w", err)
+		}
+		pr, pw := io.Pipe()
+		unpackErr := make(chan error, 1)
+		go func() {
+			err := vs.UnpackVolumes(ctx, pr, snapshot.FormatV2)
+			_ = pr.CloseWithError(err)
+			unpackErr <- err
+		}()
+		err = snapshot.Restore(pw, idx, keys, func(pack string, off, n int64) (io.ReadCloser, error) {
+			u, ok := req.PackURLs[pack]
+			if !ok {
+				return nil, fmt.Errorf("no download address for pack %s", pack)
+			}
+			return a.getRange(ctx, u, off, n)
+		})
+		_ = pw.CloseWithError(err)
+		if uerr := <-unpackErr; err == nil {
+			err = uerr
+		}
+		return err
+	}()
+	a.jobs.finish(st, func(s *JobStatus) {
+		if err != nil {
+			s.State, s.Error = JobFailed, err.Error()
+			a.cfg.Logger.Warn("restore failed", "snapshot_id", req.SnapshotID, "error", err)
+			return
+		}
+		s.State = JobSucceeded
+		a.cfg.Logger.Info("snapshot restored", "snapshot_id", req.SnapshotID, "format", 2)
+	})
+}
+
+// getRange 以 Range 读取对象的一部分（预签名 GET）。
+func (a *Agent) getRange(ctx context.Context, rawURL string, off, n int64) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, errors.New("invalid download url")
+	}
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
+	resp, err := a.objectClient().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("download: %w", stripURL(err))
+	}
+	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("download: object storage returned %s", resp.Status)
+	}
+	if resp.StatusCode == http.StatusOK {
+		// 不支持 Range 的服务返回整个对象：跳过前面的部分。
+		if _, err := io.CopyN(io.Discard, resp.Body, off); err != nil {
+			_ = resp.Body.Close()
+			return nil, err
+		}
+	}
+	return resp.Body, nil
 }

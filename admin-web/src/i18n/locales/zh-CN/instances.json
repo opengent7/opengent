@@ -187,7 +187,7 @@
       "created": "创建时间",
       "type": "类型",
       "status": "状态",
-      "size": "大小"
+      "size": "新增大小"
     },
     "types": {
       "manual": "手动",
@@ -202,6 +202,7 @@
       "description": "删除后无法再用这份快照恢复，释放的存储计入配额。",
       "done": "快照已删除"
     },
-    "actionsFor": "快照 {id} 的操作"
+    "actionsFor": "快照 {id} 的操作",
+    "referenced": "共引用 {size}"
   }
 }

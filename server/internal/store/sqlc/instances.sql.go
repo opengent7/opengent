@@ -71,7 +71,7 @@ const createInstance = `-- name: CreateInstance :one
 INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class,
                              cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
 VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key
 `
 
 type CreateInstanceParams struct {
@@ -141,6 +141,7 @@ func (q *Queries) CreateInstance(ctx context.Context, arg CreateInstanceParams) 
 		&i.NodeRecoveryAttempts,
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
+		&i.SnapshotKey,
 	)
 	return i, err
 }
@@ -317,7 +318,7 @@ func (q *Queries) GetActiveOperation(ctx context.Context, arg GetActiveOperation
 }
 
 const getInstance = `-- name: GetInstance :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged'
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged'
 `
 
 type GetInstanceParams struct {
@@ -362,12 +363,13 @@ func (q *Queries) GetInstance(ctx context.Context, arg GetInstanceParams) (Agent
 		&i.NodeRecoveryAttempts,
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
+		&i.SnapshotKey,
 	)
 	return i, err
 }
 
 const getInstanceAnyState = `-- name: GetInstanceAnyState :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial FROM agent_instances WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances WHERE tenant_id = $1 AND id = $2
 `
 
 type GetInstanceAnyStateParams struct {
@@ -413,6 +415,7 @@ func (q *Queries) GetInstanceAnyState(ctx context.Context, arg GetInstanceAnySta
 		&i.NodeRecoveryAttempts,
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
+		&i.SnapshotKey,
 	)
 	return i, err
 }
@@ -706,7 +709,7 @@ func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (I
 }
 
 const listIdleCandidates = `-- name: ListIdleCandidates :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances
 WHERE state = 'running'
   AND GREATEST(coalesce(last_active_at, '-infinity'), state_changed_at, coalesce(keep_awake_until, '-infinity')) < $1
 AND ($2::timestamptz IS NULL
@@ -772,6 +775,7 @@ func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidates
 			&i.NodeRecoveryAttempts,
 			&i.NodeRecoveryNotBefore,
 			&i.TunnelCertSerial,
+			&i.SnapshotKey,
 		); err != nil {
 			return nil, err
 		}
@@ -784,7 +788,7 @@ func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidates
 }
 
 const listInstancesPage = `-- name: ListInstancesPage :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial FROM agent_instances i
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key FROM agent_instances i
 WHERE i.tenant_id = $1
   AND i.state <> 'purged'
   AND ($2::text IS NULL OR i.project_id = $2)
@@ -872,6 +876,7 @@ func (q *Queries) ListInstancesPage(ctx context.Context, arg ListInstancesPagePa
 			&i.NodeRecoveryAttempts,
 			&i.NodeRecoveryNotBefore,
 			&i.TunnelCertSerial,
+			&i.SnapshotKey,
 		); err != nil {
 			return nil, err
 		}
@@ -884,7 +889,7 @@ func (q *Queries) ListInstancesPage(ctx context.Context, arg ListInstancesPagePa
 }
 
 const listInstancesToDrain = `-- name: ListInstancesToDrain :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances
 WHERE tenant_id = $1 AND node_id = $2
   AND desired_state = 'running'
   AND state NOT IN ('hibernated', 'stopped', 'failed', 'archived', 'purged', 'delete_pending', 'deleting')
@@ -941,6 +946,7 @@ func (q *Queries) ListInstancesToDrain(ctx context.Context, arg ListInstancesToD
 			&i.NodeRecoveryAttempts,
 			&i.NodeRecoveryNotBefore,
 			&i.TunnelCertSerial,
+			&i.SnapshotKey,
 		); err != nil {
 			return nil, err
 		}
@@ -953,7 +959,7 @@ func (q *Queries) ListInstancesToDrain(ctx context.Context, arg ListInstancesToD
 }
 
 const listInstancesToStop = `-- name: ListInstancesToStop :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances
 WHERE tenant_id = $1
   AND ($2::text IS NULL OR project_id = $2)
   AND ($3::text IS NULL OR owner_id = $3)
@@ -1013,6 +1019,7 @@ func (q *Queries) ListInstancesToStop(ctx context.Context, arg ListInstancesToSt
 			&i.NodeRecoveryAttempts,
 			&i.NodeRecoveryNotBefore,
 			&i.TunnelCertSerial,
+			&i.SnapshotKey,
 		); err != nil {
 			return nil, err
 		}
@@ -1126,7 +1133,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 }
 
 const lockInstance = `-- name: LockInstance :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE
 `
 
 type LockInstanceParams struct {
@@ -1171,6 +1178,7 @@ func (q *Queries) LockInstance(ctx context.Context, arg LockInstanceParams) (Age
 		&i.NodeRecoveryAttempts,
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
+		&i.SnapshotKey,
 	)
 	return i, err
 }
@@ -1446,7 +1454,7 @@ func (q *Queries) RecordOperationNodeResult(ctx context.Context, arg RecordOpera
 const renameInstance = `-- name: RenameInstance :one
 UPDATE agent_instances SET name = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key
 `
 
 type RenameInstanceParams struct {
@@ -1492,6 +1500,7 @@ func (q *Queries) RenameInstance(ctx context.Context, arg RenameInstanceParams) 
 		&i.NodeRecoveryAttempts,
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
+		&i.SnapshotKey,
 	)
 	return i, err
 }
@@ -1563,7 +1572,7 @@ func (q *Queries) SetInstanceDesiredState(ctx context.Context, arg SetInstanceDe
 const setInstanceKeepAwake = `-- name: SetInstanceKeepAwake :one
 UPDATE agent_instances SET keep_awake_until = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key
 `
 
 type SetInstanceKeepAwakeParams struct {
@@ -1609,6 +1618,7 @@ func (q *Queries) SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepA
 		&i.NodeRecoveryAttempts,
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
+		&i.SnapshotKey,
 	)
 	return i, err
 }
@@ -1616,7 +1626,7 @@ func (q *Queries) SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepA
 const setInstancePinned = `-- name: SetInstancePinned :one
 UPDATE agent_instances SET pinned = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key
 `
 
 type SetInstancePinnedParams struct {
@@ -1662,6 +1672,7 @@ func (q *Queries) SetInstancePinned(ctx context.Context, arg SetInstancePinnedPa
 		&i.NodeRecoveryAttempts,
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
+		&i.SnapshotKey,
 	)
 	return i, err
 }
@@ -1690,6 +1701,26 @@ func (q *Queries) SetInstancePlacement(ctx context.Context, arg SetInstancePlace
 		arg.ID,
 	)
 	return err
+}
+
+const setInstanceSnapshotKey = `-- name: SetInstanceSnapshotKey :one
+UPDATE agent_instances SET snapshot_key = coalesce(snapshot_key, $1), updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING snapshot_key
+`
+
+type SetInstanceSnapshotKeyParams struct {
+	SnapshotKey []byte
+	TenantID    string
+	ID          string
+}
+
+// 首次 v2 快照时保存实例的快照密钥（被封装）；已有密钥时保持不变，返回当前密钥。
+func (q *Queries) SetInstanceSnapshotKey(ctx context.Context, arg SetInstanceSnapshotKeyParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, setInstanceSnapshotKey, arg.SnapshotKey, arg.TenantID, arg.ID)
+	var snapshot_key []byte
+	err := row.Scan(&snapshot_key)
+	return snapshot_key, err
 }
 
 const setOperationIdempotencyFingerprint = `-- name: SetOperationIdempotencyFingerprint :exec
@@ -1849,7 +1880,7 @@ SET state = $1,
     state_changed_at = now(),
     updated_at = now()
 WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key
 `
 
 type UpdateInstanceStateParams struct {
@@ -1903,6 +1934,7 @@ func (q *Queries) UpdateInstanceState(ctx context.Context, arg UpdateInstanceSta
 		&i.NodeRecoveryAttempts,
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
+		&i.SnapshotKey,
 	)
 	return i, err
 }

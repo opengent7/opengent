@@ -1,8 +1,8 @@
 # 实例快照
 
 > 状态：进行中
-> 最后核对：2026-10-17（M2 S4：快照与重建的生命周期操作）
-> 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/lifecycle/snapshot.go、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、cmd/og-init（snapshot-pack / snapshot-unpack）
+> 最后核对：2026-10-18（M2 S6：快照格式 v2）
+> 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/store/migrations/20261018120000_snapshot_v2.sql、server/internal/snapshot/cdc.go、server/internal/snapshot/v2.go、server/internal/lifecycle/snapshot.go、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、cmd/og-init（snapshot-pack / snapshot-unpack）
 
 需求来源：PRD §5.3.7；数据驻留规则见 D-017、D-047。接口以 `openapi.yaml` 的 `snapshots` 标签为准，表结构以迁移为准。本文只写语义。实例侧的打包、加密与直传（S3）见下文"实例侧格式与流程"；`:snapshot`、`:rebuild` 的生命周期操作（S4）见"快照与重建操作"。
 
@@ -20,6 +20,20 @@
 - **上传**：密文切成固定大小的段（默认 32 MiB），每段用控制面签发的一个短时效、单对象预签名 PUT 上传（键 `tenants/<租户>/instances/<实例>/snapshots/<快照>/<段序号>`），数据不经控制面中转；实例经出站代理（`OPENGENT_EGRESS_PROXY`）访问对象存储。预签名地址的数量按实例磁盘规格预先签发，段数超过地址数时失败。
 - **恢复**：逆过程：按顺序以预签名 GET 下载各段、解密校验，再由 og-init 以 agent 身份运行 `og-init snapshot-unpack` 解包。解包经 `os.Root`：拒绝 `..`、绝对路径、未知顶层目录、设备与硬链接，不会经由归档中的符号链接写到目录之外，去掉 setuid / setgid 位。
 - **Runtime Agent 接口**（控制端口，只接受平台组件证书）：`POST /v1/snapshot`（快照 ID、数据密钥、段大小、预签名 PUT 地址）与 `POST /v1/restore`（快照 ID、数据密钥、预签名 GET 地址）启动异步任务，返回 202；同一快照的重复请求沿用已有任务，同时只运行一个任务；`GET /v1/snapshot`、`GET /v1/restore` 返回最近一次任务的状态、段数与密文大小。错误信息不含预签名地址与密钥。
+
+## 格式 v2：按内容切块与去重（M2 S6，D-058）
+
+新快照在 Runtime Agent 报告支持时（`GET /v1/status` 的 `snapshot_formats` 含 2）使用格式 v2，否则（旧版 Runtime）使用上文的格式 v1；已开始的快照重试时保持原格式。v1 快照照常恢复与删除，不参与去重。
+
+- **流**：og-init 以 agent 身份输出未压缩的 tar 流（`snapshot-pack --raw`，条目按路径排序；整体压缩会让一处改动影响之后的全部字节，无法去重）。
+- **切块**：Runtime Agent 在明文流上做 FastCDC 内容切块（最小 512 KiB、平均 2 MiB、最大 8 MiB，滚动哈希表由固定种子生成）：插入或修改少量字节只影响附近的块。
+- **密钥**：每个实例一个快照密钥（`agent_instances.snapshot_key`，主密钥信封封装，绑定 `snapshot:<租户>:instance:<实例>`；第一份 v2 快照时生成），以 HKDF-SHA256 派生块 ID 密钥、块加密密钥与索引密钥。块 ID = HMAC-SHA256(块 ID 密钥, 明文块)，存储方不能用已知内容的哈希确认它是否存在。每块先 zstd 再 AES-256-GCM（随机 nonce，附加数据为块 ID），恢复时解密后再校验块 ID，换位与替换都会被发现。
+- **pack**：新块追加写入约 64 MiB 的 pack，对象键 `tenants/<租户>/instances/<实例>/packs/<快照 ID>-<序号>`；名额由控制面按磁盘规格预先分配并签发预签名 PUT，实例只上传写满的 pack。
+- **索引**：每份快照一个完整的加密索引（`…/snapshots/<快照>/index`，附加数据绑定快照 ID），按流的顺序列出全部块（块 ID、pack、偏移、长度、明文长度）。控制面为同一实例最近一份可用的 v2 快照的索引签发预签名 GET，Runtime Agent 解密后只上传其中没有的块；前一份索引读不出来时退回全量。
+- **完成**：Runtime Agent 只回报本快照引用的 pack 名、新 pack 与大小、索引大小（不含块 ID）。控制面校验引用的 pack 都是本快照新写入或实例已有的，登记新 pack（`snapshot_packs`）与引用（`snapshot_pack_refs`）；`size_bytes` 为本次新增（新 pack + 索引），`referenced_bytes` 为引用的全部 pack + 索引。结果不可信时快照失败。
+- **恢复**：控制面为索引与其引用的全部 pack 签发预签名 GET；Runtime Agent 按索引顺序以 Range 读取（同一 pack 中相邻的块合并为一次请求），解密校验后交给 og-init 解包（`snapshot-unpack --raw`）。
+- **失败与删除**：快照失败时尽力删除本快照写入、尚未登记的 pack 与索引。删除快照时删除其索引与以快照 ID 命名的未登记 pack，删除记录（引用随之删除）后回收实例中不再被任何快照引用的 pack（先删对象再删记录，记录只在仍未被引用时删除）；部分仍被引用的 pack 保留（repack 为 P1）。
+- **配额**：存储用量 = v1 快照的密文大小 + v2 快照的索引大小 + 实例 pack 的大小（每个 pack 只计一次，按实例所有者、项目、租户三级）。
 
 ## 快照与重建操作（M2 S4）
 

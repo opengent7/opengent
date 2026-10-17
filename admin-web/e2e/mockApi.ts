@@ -387,6 +387,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         type: "manual",
         status: "available",
         size_bytes: 3 * 1024 * 1024 * 1024,
+        format_version: 2,
+        referenced_bytes: 5 * 1024 * 1024 * 1024,
         created_at: now,
         completed_at: now,
       },

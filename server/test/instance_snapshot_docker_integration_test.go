@@ -6,12 +6,12 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/moby/moby/api/types/network"
 	dockerclient "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -35,7 +35,8 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
-	// 对象存储：实例在租户网络中按别名 silo 访问（预签名地址按这个地址签名）；测试进程经发布的端口检查对象。
+	// 对象存储：控制面（测试进程）与实例都经宿主机在 Docker 默认网桥上的地址 + 发布的端口访问（预签名地址按这个地址
+	// 签名）。实例使用 reachableSubnetPool，才能访问宿主机地址。
 	const bucket = "opengent-snapshots"
 	s3, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
@@ -50,10 +51,13 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s3.Terminate(context.Background()) })
-	endpoint, err := s3.PortEndpoint(ctx, "9000/tcp", "")
+	mapped, err := s3.MappedPort(ctx, "9000/tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, hostAddr := reachableFromContainers(t)
+	gw, _, _ := net.SplitHostPort(hostAddr)
+	endpoint := net.JoinHostPort(gw, mapped.Port())
 	objects, err := objectstore.New(objectstore.Config{
 		Endpoint: endpoint, Bucket: bucket, AccessKey: "opengent", SecretKey: "opengent-secret",
 		Region: "us-east-1", AddressingStyle: objectstore.AddressingPath, PresignTTL: 10 * time.Minute,
@@ -67,29 +71,13 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.ObjectStore = config.ObjectStore{
-			Endpoint: "silo:9000", Bucket: bucket, AccessKey: "opengent", SecretKey: "opengent-secret", Region: "us-east-1",
+			Endpoint: endpoint, Bucket: bucket, AccessKey: "opengent", SecretKey: "opengent-secret", Region: "us-east-1",
 			AddressingStyle: config.AddressingPath, PresignTTL: 10 * time.Minute,
 		}
 	})
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	useDefaultRuntime(t, c, w.super, image)
-
-	// 租户网络先建好并接入对象存储（开放模式下 Provider 沿用已有的租户网络）。
-	netName := "og-" + w.tenantA
-	if _, err := cli.NetworkCreate(ctx, netName, dockerclient.NetworkCreateOptions{Driver: "bridge"}); err != nil {
-		t.Fatal(err)
-	}
-	s3ID := s3.GetContainerID()
-	if _, err := cli.NetworkConnect(ctx, netName, dockerclient.NetworkConnectOptions{
-		Container: s3ID, EndpointConfig: &network.EndpointSettings{Aliases: []string{"silo"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = cli.NetworkDisconnect(context.Background(), netName, dockerclient.NetworkDisconnectOptions{Container: s3ID, Force: true})
-		_, _ = cli.NetworkRemove(context.Background(), netName, dockerclient.NetworkRemoveOptions{})
-	})
 
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "local-docker", "type": "docker"}, bearer(w.adminA), h).str("id")
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
@@ -103,7 +91,7 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
-		_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
+		_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: app.EgressOpen, Development: true}, discard)
 		close(done)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
@@ -154,6 +142,11 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		return c.do(http.MethodGet, "/instances/"+id+"/snapshots/"+snapID, nil, bearer(w.memberA), h)
 	}
 
+	// 一个不变的大文件（格式 v2 的去重以块为单位：后续快照不应重复上传它）。
+	dockerExec(t, "10001", name, "sh", "-c", "mkdir -p /workspace/big && dd if=/dev/urandom of=/workspace/big/blob.bin bs=1M count=32 2>/dev/null")
+	scope, _ := objectstore.TenantScope(w.tenantA)
+	packsPrefix, _ := scope.Key("instances", id, "packs")
+
 	// 运行中的实例：排空、停止 T3、打包上传后重新启动 T3，回到 running。
 	write("v1")
 	r = c.do(http.MethodPost, "/instances/"+id+":snapshot", nil, bearer(w.memberA), h)
@@ -171,24 +164,26 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	}
 	lp.waitState(t, id, "running")
 	s := snapshotOf(snapV1)
-	if s.str("status") != "available" || s.body["size_bytes"].(float64) <= 0 || s.str("type") != "manual" {
+	firstBytes := s.body["size_bytes"].(float64)
+	if s.str("status") != "available" || firstBytes < 32<<20 || s.str("type") != "manual" || s.body["format_version"].(float64) != 2 {
 		t.Fatalf("snapshot after upload: %v", s.body)
 	}
-	// 对象只有密文：段以加密格式头开始，不含明文标记。
-	scope, _ := objectstore.TenantScope(w.tenantA)
-	prefix, _ := scope.Key("instances", id, "snapshots", snapV1)
-	segs, err := objects.List(ctx, scope, prefix)
-	if err != nil || len(segs) == 0 {
-		t.Fatalf("snapshot segments: %v %v", segs, err)
+	// 对象只有密文：pack 与索引中都没有明文的路径与内容。
+	packs, err := objects.List(ctx, scope, packsPrefix)
+	if err != nil || len(packs) == 0 {
+		t.Fatalf("snapshot packs: %v %v", packs, err)
 	}
-	rc, _, err := objects.Get(ctx, scope, segs[0].Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := io.ReadAll(rc)
-	_ = rc.Close()
-	if !bytes.HasPrefix(raw, []byte("OGSNAP1\n")) || bytes.Contains(raw, []byte("proj/data.txt")) {
-		t.Fatal("snapshot objects must be encrypted")
+	indexKey, _ := scope.Key("instances", id, "snapshots", snapV1, "index")
+	for _, k := range []string{packs[0].Key, indexKey} {
+		rc, _, err := objects.Get(ctx, scope, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		if len(raw) == 0 || bytes.Contains(raw, []byte("proj/data.txt")) || bytes.Contains(raw, []byte("blob.bin")) {
+			t.Fatalf("snapshot object %s must be encrypted", k)
+		}
 	}
 
 	// 已停止的实例：只启动容器打包，完成后再停止，回到 stopped。
@@ -205,8 +200,11 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	if insp, err := cli.ContainerInspect(ctx, name, dockerclient.ContainerInspectOptions{}); err != nil || insp.Container.State.Running {
 		t.Fatalf("the container must be stopped again after the snapshot: %v", err)
 	}
-	if snapshotOf(snapV2).str("status") != "available" {
-		t.Fatalf("snapshot of the stopped instance: %v", snapshotOf(snapV2).body)
+	// 第二份快照只上传变化的块：大文件不重复上传，引用总量包括共享的部分。
+	s2 := snapshotOf(snapV2)
+	if s2.str("status") != "available" || s2.body["size_bytes"].(float64) > firstBytes*0.5 ||
+		s2.body["referenced_bytes"].(float64) < 32<<20 {
+		t.Fatalf("incremental snapshot: first added %.0f bytes, second %v", firstBytes, s2.body)
 	}
 
 	// 重建：重建前快照 → 删除容器与卷 → 重新创建 → 恢复 → running。数据是重建前的最新内容。
@@ -254,7 +252,31 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 
 	// 快照列表：四份（两份手动、两份重建前），最新的在前。
 	list := c.do(http.MethodGet, "/instances/"+id+"/snapshots", nil, bearer(w.memberA), h)
-	if items, _ := list.body["items"].([]any); len(items) != 4 {
+	items, _ := list.body["items"].([]any)
+	if len(items) != 4 {
 		t.Fatalf("snapshots: %v", list.body)
+	}
+
+	// 删除第一份快照（其 pack 仍被后续快照引用）：其他快照照样能恢复。
+	expect(t, c.do(http.MethodDelete, "/instances/"+id+"/snapshots/"+snapV1, nil, bearer(w.memberA), h), http.StatusNoContent, "")
+	r = c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{"snapshot_id": snapV2, "skip_snapshot": true}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	if res := waitOp(opOf(r)["id"].(string)); res["status"] != "succeeded" {
+		t.Fatalf("rebuild after deleting the first snapshot: %v", res)
+	}
+	lp.waitState(t, id, "running")
+	if got := read(); got != "v2\nv2" {
+		t.Fatalf("data after rebuilding from the second snapshot = %q, want v2", got)
+	}
+	// 删除全部快照：不再被引用的 pack 都被回收。
+	for _, it := range c.do(http.MethodGet, "/instances/"+id+"/snapshots", nil, bearer(w.memberA), h).body["items"].([]any) {
+		expect(t, c.do(http.MethodDelete, "/instances/"+id+"/snapshots/"+it.(map[string]any)["id"].(string), nil, bearer(w.memberA), h), http.StatusNoContent, "")
+	}
+	if left, err := objects.List(ctx, scope, packsPrefix); err != nil || len(left) != 0 {
+		t.Fatalf("unreferenced packs must be collected: %d left, %v", len(left), err)
+	}
+	snapsPrefix, _ := scope.Key("instances", id, "snapshots")
+	if left, _ := objects.List(ctx, scope, snapsPrefix); len(left) != 0 {
+		t.Fatalf("snapshot objects left: %v", left)
 	}
 }

@@ -53,6 +53,7 @@ func snapshotDTO(s sqlc.Snapshot) gen.Snapshot {
 	out := gen.Snapshot{
 		Id: s.ID, InstanceId: s.InstanceID, ProjectId: s.ProjectID, OwnerId: s.OwnerID,
 		Type: gen.SnapshotType(s.Type), Status: gen.SnapshotStatus(s.Status), SizeBytes: s.SizeBytes,
+		FormatVersion: gen.SnapshotFormatVersion(s.FormatVersion), ReferencedBytes: s.ReferencedBytes,
 		CreatedAt: s.CreatedAt.Time.UTC(),
 	}
 	if s.Error != "" {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/snapshot"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -166,6 +169,12 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 				return errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
 			}
 		}
+		if snap.FormatVersion == snapshot.FormatV2 {
+			// 格式 v2：未完成的快照可能留下以快照 ID 命名、尚未登记的 pack；已登记的由引用回收处理。
+			if err := s.deleteUnregisteredPacks(ctx, os, scope, snap); err != nil {
+				return errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
+			}
+		}
 	}
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: sc.TenantID, ID: snap.ID}); err != nil {
@@ -178,6 +187,71 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 	})
 	if err != nil {
 		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
+	}
+	if snap.FormatVersion == snapshot.FormatV2 {
+		// 回收不再被任何快照引用的 pack。失败不影响删除结果：下次删除该实例的快照时再回收。
+		if err := s.collectPacks(ctx, scope, snap.InstanceID); err != nil {
+			slog.WarnContext(ctx, "collect unreferenced snapshot packs", "instance_id", snap.InstanceID, "error", err)
+		}
+	}
+	return nil
+}
+
+// deleteUnregisteredPacks 删除以快照 ID 命名、没有登记的 pack 对象（快照上传中途失败留下的）。
+func (s *SnapshotService) deleteUnregisteredPacks(ctx context.Context, os objectstore.Scope, scope store.Scope, snap sqlc.Snapshot) error {
+	registered := map[string]bool{}
+	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		packs, err := q.ListInstanceSnapshotPacks(ctx, sqlc.ListInstanceSnapshotPacksParams{TenantID: snap.TenantID, InstanceID: snap.InstanceID})
+		for _, p := range packs {
+			registered[p.ID] = true
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	prefix, err := os.Key("instances", snap.InstanceID, "packs")
+	if err != nil {
+		return err
+	}
+	objs, err := s.objects.List(ctx, os, prefix)
+	if err != nil {
+		return err
+	}
+	for _, o := range objs {
+		name := strings.TrimPrefix(o.Key, prefix+"/")
+		if strings.HasPrefix(name, snap.ID+"-") && !registered[name] {
+			if err := s.objects.Delete(ctx, os, o.Key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// collectPacks 删除实例中不再被引用的 pack：先删对象再删记录（记录只在仍未被引用时删除）。
+func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, instanceID string) error {
+	var orphans []sqlc.SnapshotPack
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		var err error
+		orphans, err = q.ListOrphanSnapshotPacks(ctx, sqlc.ListOrphanSnapshotPacksParams{TenantID: scope.TenantID, InstanceID: instanceID})
+		return err
+	}); err != nil || len(orphans) == 0 {
+		return err
+	}
+	os, err := objectstore.TenantScope(scope.TenantID)
+	if err != nil {
+		return err
+	}
+	for _, p := range orphans {
+		if err := s.objects.Delete(ctx, os, p.ObjectKey); err != nil {
+			return err
+		}
+		if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			return q.DeleteSnapshotPack(ctx, sqlc.DeleteSnapshotPackParams{TenantID: scope.TenantID, ID: p.ID})
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }

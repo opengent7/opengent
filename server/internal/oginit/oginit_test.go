@@ -52,14 +52,14 @@ type fakeAgent struct {
 	unpacked []byte
 }
 
-func (f *fakeAgent) PackVolumes(_ context.Context, w io.Writer) error {
+func (f *fakeAgent) PackVolumes(_ context.Context, w io.Writer, _ int) error {
 	if _, err := w.Write(f.packed); err != nil {
 		return err
 	}
 	return f.packErr
 }
 
-func (f *fakeAgent) UnpackVolumes(_ context.Context, r io.Reader) error {
+func (f *fakeAgent) UnpackVolumes(_ context.Context, r io.Reader, _ int) error {
 	b, err := io.ReadAll(r)
 	f.unpacked = b
 	return err

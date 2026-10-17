@@ -4665,9 +4665,19 @@ export interface components {
             status: "pending" | "uploading" | "available" | "failed" | "deleting";
             /**
              * Format: int64
-             * @description 密文大小；完成前为 0
+             * @description 格式 1 为密文大小；格式 2 为本次新增的字节（新的 pack 与索引，未改动的内容不重复存储）。完成前为 0
              */
             size_bytes: number;
+            /**
+             * @description 快照格式（D-058）：1 为整体打包；2 为按内容切块、同一实例的快照之间去重
+             * @enum {integer}
+             */
+            format_version: 1 | 2;
+            /**
+             * Format: int64
+             * @description 格式 2 的快照引用的全部数据（含与其他快照共享的部分）的大小；格式 1 为 0
+             */
+            referenced_bytes: number;
             runtime_version_id?: string | null;
             /** @description 创建快照的实例操作 */
             operation_id?: string | null;

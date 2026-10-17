@@ -33,6 +33,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
+	"github.com/opengent7/opengent/server/internal/snapshot"
 )
 
 // Config 是 Runtime Agent 的配置。
@@ -403,10 +404,15 @@ type StatusResponse struct {
 	Identity bool `json:"identity"`
 	// CredentialProxy 是模型凭据代换的就绪状态（ready / pending；平台未配置代换时为空，D-057）。
 	CredentialProxy string `json:"credential_proxy,omitempty"`
+	// SnapshotFormats 是支持的快照格式（M2 S6；旧版 Runtime 不报告，只支持格式 1）。
+	SnapshotFormats []int `json:"snapshot_formats,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
-	out := StatusResponse{Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState()}
+	out := StatusResponse{
+		Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState(),
+		SnapshotFormats: []int{snapshot.FormatV1, snapshot.FormatV2},
+	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp.Status != nil {
 		out.RuntimeRunning, out.Restarts = resp.Status.RuntimeRunning, resp.Status.Restarts
 	}

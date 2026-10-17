@@ -54,10 +54,66 @@ LIMIT 1;
 DELETE FROM snapshots WHERE tenant_id = $1 AND id = $2;
 
 -- name: SnapshotUsage :one
--- 快照占用的存储（需求文档 §5.3.7"配额"）：租户、项目、成员（实例所有者）三级的密文大小之和。
+-- 快照占用的存储（需求文档 §5.3.7"配额"，D-058）：租户、项目、成员（实例所有者）三级。v1 快照计密文大小，v2 快照计
+-- 去重后的 pack 大小（每个 pack 只计一次）与各自的索引大小。
 SELECT
-    coalesce(sum(size_bytes), 0)::bigint AS tenant_bytes,
-    coalesce(sum(size_bytes) FILTER (WHERE project_id = sqlc.arg('project_id')), 0)::bigint AS project_bytes,
-    coalesce(sum(size_bytes) FILTER (WHERE owner_id = sqlc.arg('owner_id')), 0)::bigint AS member_bytes
-FROM snapshots
-WHERE tenant_id = sqlc.arg('tenant_id');
+    (coalesce(sum(s.size_bytes) FILTER (WHERE s.format_version = 1), 0)
+     + coalesce(sum(s.index_bytes) FILTER (WHERE s.format_version = 2), 0)
+     + (SELECT coalesce(sum(p.size_bytes), 0) FROM snapshot_packs p WHERE p.tenant_id = sqlc.arg('tenant_id')))::bigint AS tenant_bytes,
+    (coalesce(sum(s.size_bytes) FILTER (WHERE s.format_version = 1 AND s.project_id = sqlc.arg('project_id')), 0)
+     + coalesce(sum(s.index_bytes) FILTER (WHERE s.format_version = 2 AND s.project_id = sqlc.arg('project_id')), 0)
+     + (SELECT coalesce(sum(p.size_bytes), 0) FROM snapshot_packs p
+        WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.project_id = sqlc.arg('project_id')))::bigint AS project_bytes,
+    (coalesce(sum(s.size_bytes) FILTER (WHERE s.format_version = 1 AND s.owner_id = sqlc.arg('owner_id')), 0)
+     + coalesce(sum(s.index_bytes) FILTER (WHERE s.format_version = 2 AND s.owner_id = sqlc.arg('owner_id')), 0)
+     + (SELECT coalesce(sum(p.size_bytes), 0) FROM snapshot_packs p
+        WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.owner_id = sqlc.arg('owner_id')))::bigint AS member_bytes
+FROM snapshots s
+WHERE s.tenant_id = sqlc.arg('tenant_id');
+
+-- name: SetSnapshotFormat :exec
+UPDATE snapshots SET format_version = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2;
+
+-- name: CompleteSnapshotV2 :one
+UPDATE snapshots
+SET status = 'available', format_version = 2, size_bytes = sqlc.arg('size_bytes'), index_bytes = sqlc.arg('index_bytes'),
+    referenced_bytes = sqlc.arg('referenced_bytes'), segments = sqlc.arg('segments'), error = '', completed_at = now(), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: LatestAvailableSnapshotV2 :one
+-- 同一实例最近一份可用的 v2 快照（增量快照以它的索引为基准）。
+SELECT * FROM snapshots
+WHERE tenant_id = $1 AND instance_id = $2 AND status = 'available' AND format_version = 2
+ORDER BY completed_at DESC, id DESC
+LIMIT 1;
+
+-- name: CreateSnapshotPack :exec
+INSERT INTO snapshot_packs (id, tenant_id, project_id, instance_id, owner_id, object_key, size_bytes)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: ListInstanceSnapshotPacks :many
+SELECT * FROM snapshot_packs WHERE tenant_id = $1 AND instance_id = $2 ORDER BY id;
+
+-- name: CreateSnapshotPackRef :exec
+INSERT INTO snapshot_pack_refs (tenant_id, snapshot_id, pack_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;
+
+-- name: ListSnapshotPacks :many
+-- 快照引用的 pack（恢复时为它们签发预签名 GET）。
+SELECT p.* FROM snapshot_packs p
+JOIN snapshot_pack_refs r ON r.tenant_id = p.tenant_id AND r.pack_id = p.id
+WHERE r.tenant_id = $1 AND r.snapshot_id = $2
+ORDER BY p.id;
+
+-- name: ListOrphanSnapshotPacks :many
+-- 实例中不再被任何快照引用的 pack（删除快照后回收）。
+SELECT p.* FROM snapshot_packs p
+WHERE p.tenant_id = $1 AND p.instance_id = $2
+  AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id)
+ORDER BY p.id;
+
+-- name: DeleteSnapshotPack :exec
+-- 只删除仍未被引用的 pack（与新快照并发时以引用为准）。
+DELETE FROM snapshot_packs p
+WHERE p.tenant_id = $1 AND p.id = $2
+  AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id);
