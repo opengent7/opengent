@@ -6,7 +6,9 @@
 //	OPENGENT_FORWARD_ADDR       转发端口，默认 :7443
 //	OPENGENT_CONTROL_ADDR       控制端口，默认 :7444
 //	OPENGENT_RUNTIME_ADDR       T3 Runtime 地址，默认 127.0.0.1:3773
-//	OPENGENT_TUNNEL_*           实例主动隧道的引导配置（没有节点的目标；令牌一次性，M2 U3）
+//	OPENGENT_TUNNEL_*           实例证书的引导配置（令牌一次性，M2 U3、V1）
+//	OPENGENT_INSTANCE_TUNNEL    为 1 时以实例证书建立实例主动隧道（没有节点的目标）
+//	OPENGENT_IDENTITY_DIR       保存实例证书的目录，默认 /var/lib/opengent-runtime/identity
 package main
 
 import (
@@ -58,16 +60,37 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	if cfg.TunnelToken != "" {
-		tc, err := tunnelConfig(cfg)
+	if cfg.TunnelToken != "" || cfg.InstanceTunnel {
+		ic, err := identityConfig(cfg)
 		if err != nil {
-			logger.Error("invalid instance tunnel configuration", "error", err)
+			logger.Error("invalid instance identity configuration", "error", err)
 			os.Exit(2)
 		}
-		tc.Logger = logger.With("component", "instance-tunnel")
+		ic.Logger = logger.With("component", "instance-identity")
 		go func() {
-			// 隧道是平台到达实例的唯一路径：注册被拒绝或隧道退出时让 Runtime Agent 退出，由 og-init 重启并在控制面
-			// 的就绪检查中暴露问题。
+			id, err := runtimeagent.LoadOrEnrollIdentity(ctx, ic)
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				logger.Error("instance certificate unavailable", "error", err)
+				if cfg.InstanceTunnel {
+					// 隧道是平台到达实例的唯一路径：让 Runtime Agent 退出，由 og-init 重启并在控制面的就绪检查中暴露问题。
+					stop()
+				}
+				return
+			}
+			agent.SetIdentity(id)
+			if !cfg.InstanceTunnel {
+				return
+			}
+			tc, err := tunnelConfig(cfg, id)
+			if err != nil {
+				logger.Error("invalid instance tunnel configuration", "error", err)
+				stop()
+				return
+			}
+			tc.Logger = logger.With("component", "instance-tunnel")
 			if err := runtimeagent.RunInstanceTunnel(ctx, tc); err != nil && ctx.Err() == nil {
 				logger.Error("instance tunnel stopped", "error", err)
 				stop()
@@ -80,10 +103,25 @@ func main() {
 	}
 }
 
+// identityConfig 组装兑换实例证书的配置。节点型目标的实例经出站代理访问注册服务（隧道目标经实例自身的网络）。
+func identityConfig(cfg config.RuntimeAgentEntrypoint) (runtimeagent.IdentityConfig, error) {
+	if cfg.InstanceID == "" || cfg.TunnelEnroll == "" || cfg.TunnelServerName == "" || cfg.TunnelCAFingerprint == "" {
+		return runtimeagent.IdentityConfig{}, errors.New("OPENGENT_INSTANCE_ID and OPENGENT_TUNNEL_{ENROLL,SERVER_NAME,CA_FINGERPRINT} are required with OPENGENT_TUNNEL_TOKEN")
+	}
+	ic := runtimeagent.IdentityConfig{
+		InstanceID: cfg.InstanceID, EnrollAddr: cfg.TunnelEnroll, ServerName: cfg.TunnelServerName,
+		CAFingerprint: cfg.TunnelCAFingerprint, Token: cfg.TunnelToken, Dir: cfg.IdentityDir, Version: version.Version,
+	}
+	if !cfg.InstanceTunnel {
+		ic.EgressProxy = cfg.EgressProxy
+	}
+	return ic, nil
+}
+
 // tunnelConfig 组装实例主动隧道的配置：只允许经隧道访问 Runtime Agent 的转发端口与控制端口。
-func tunnelConfig(cfg config.RuntimeAgentEntrypoint) (runtimeagent.TunnelConfig, error) {
-	if cfg.InstanceID == "" || cfg.TunnelEnroll == "" || cfg.TunnelHub == "" || cfg.TunnelServerName == "" || cfg.TunnelCAFingerprint == "" {
-		return runtimeagent.TunnelConfig{}, errors.New("OPENGENT_INSTANCE_ID and OPENGENT_TUNNEL_{ENROLL,HUB,SERVER_NAME,CA_FINGERPRINT} are required with OPENGENT_TUNNEL_TOKEN")
+func tunnelConfig(cfg config.RuntimeAgentEntrypoint, id *runtimeagent.Identity) (runtimeagent.TunnelConfig, error) {
+	if cfg.TunnelHub == "" {
+		return runtimeagent.TunnelConfig{}, errors.New("OPENGENT_TUNNEL_HUB is required with OPENGENT_INSTANCE_TUNNEL=1")
 	}
 	targets := map[uint32]string{}
 	for _, addr := range []string{cfg.ForwardAddr, cfg.ControlAddr} {
@@ -98,8 +136,8 @@ func tunnelConfig(cfg config.RuntimeAgentEntrypoint) (runtimeagent.TunnelConfig,
 		targets[uint32(n)] = net.JoinHostPort("127.0.0.1", p)
 	}
 	return runtimeagent.TunnelConfig{
-		InstanceID: cfg.InstanceID, EnrollAddr: cfg.TunnelEnroll, HubAddr: cfg.TunnelHub, ServerName: cfg.TunnelServerName,
-		CAFingerprint: cfg.TunnelCAFingerprint, Token: cfg.TunnelToken, Version: version.Version, Targets: targets,
+		InstanceID: cfg.InstanceID, HubAddr: cfg.TunnelHub, ServerName: cfg.TunnelServerName, Identity: id,
+		Version: version.Version, Targets: targets,
 	}, nil
 }
 

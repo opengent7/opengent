@@ -49,6 +49,7 @@ func startLifecyclePlatform(t *testing.T, mutate ...func(*config.Server)) *lifec
 	if err != nil {
 		t.Fatal(err)
 	}
+	enrollListen := "127.0.0.1:0"
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Tunnel.ControlAddr = controlLis.Addr().String()
 		cfg.HTTP.EnvDomain, cfg.HTTP.EnvScheme = "env.opengent.test", "https"
@@ -59,8 +60,11 @@ func startLifecyclePlatform(t *testing.T, mutate ...func(*config.Server)) *lifec
 		for _, m := range mutate {
 			m(cfg)
 		}
+		if cfg.Tunnel.EnrollListenAddr != "" {
+			enrollListen = cfg.Tunnel.EnrollListenAddr
+		}
 	})
-	np := startNodePlatform(t, built)
+	np := startNodePlatformListen(t, built, built.Nodes, enrollListen)
 	cert, err := built.CA.IssueServer([]string{"localhost"}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -429,6 +433,18 @@ func (lp *lifecyclePlatform) waitState(t *testing.T, id, state string) response 
 	}
 	t.Fatalf("instance %s did not reach %s: %v", id, state, last.body)
 	return last
+}
+
+// instanceCertSerial 返回控制面登记的实例证书序列号（M2 V1）。
+func (lp *lifecyclePlatform) instanceCertSerial(t *testing.T, id string) string {
+	t.Helper()
+	var serial string
+	if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT tunnel_cert_serial FROM agent_instances WHERE id = $1`, id).Scan(&serial)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return serial
 }
 
 func opOf(r response) map[string]any {

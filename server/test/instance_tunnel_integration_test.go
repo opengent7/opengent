@@ -67,7 +67,7 @@ func TestInstanceTunnel(t *testing.T) {
 	issuer := service.NewInstanceTunnelService(db, clock.Real{}, install, discard)
 	bootstrap := func(svc *service.InstanceTunnelService) map[string]string {
 		t.Helper()
-		env, err := svc.BootstrapEnv(ctx, inst)
+		env, err := svc.BootstrapEnv(ctx, inst, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,17 +94,23 @@ func TestInstanceTunnel(t *testing.T) {
 
 	forward := startFakeForward(t, lp.nodePlatform)
 	env := bootstrap(issuer)
-	if env[service.EnvTunnelHub] != lp.hubAddr || env[service.EnvTunnelToken] == "" {
+	if env[service.EnvTunnelHub] != lp.hubAddr || env[service.EnvTunnelToken] == "" || env[service.EnvInstanceTunnel] != "1" {
 		t.Fatalf("bootstrap env: %v", env)
+	}
+	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
+		InstanceID: instID, EnrollAddr: env[service.EnvTunnelEnroll], ServerName: env[service.EnvTunnelServerName],
+		CAFingerprint: env[service.EnvTunnelCAFingerprint], Token: env[service.EnvTunnelToken], Dir: t.TempDir(),
+		Version: "test", Logger: discard,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	tctx, stopTunnel := context.WithCancel(ctx)
 	tunnelDone := make(chan error, 1)
 	go func() {
 		tunnelDone <- runtimeagent.RunInstanceTunnel(tctx, runtimeagent.TunnelConfig{
-			InstanceID: instID, EnrollAddr: env[service.EnvTunnelEnroll], HubAddr: env[service.EnvTunnelHub],
-			ServerName: env[service.EnvTunnelServerName], CAFingerprint: env[service.EnvTunnelCAFingerprint],
-			Token: env[service.EnvTunnelToken], Version: "test",
-			Targets: map[uint32]string{7443: forward}, Logger: discard,
+			InstanceID: instID, HubAddr: env[service.EnvTunnelHub], ServerName: env[service.EnvTunnelServerName],
+			Identity: identity, Version: "test", Targets: map[uint32]string{7443: forward}, Logger: discard,
 		})
 	}()
 	t.Cleanup(func() { stopTunnel(); <-tunnelDone })

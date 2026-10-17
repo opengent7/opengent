@@ -164,12 +164,14 @@ type Enrollment struct {
 
 // Enroll 在节点侧执行注册：本地生成私钥与 CSR，用注册令牌换取证书。
 // caFingerprint 来自安装命令，用于在拿到平台 CA 之前校验注册服务。
-func Enroll(ctx context.Context, address, serverName, caFingerprint, token string, node *tunnelv1.NodeInfo) (*Enrollment, error) {
+// opts 追加到 gRPC 连接（例如经出站代理拨号）。
+func Enroll(ctx context.Context, address, serverName, caFingerprint, token string, node *tunnelv1.NodeInfo, opts ...grpc.DialOption) (*Enrollment, error) {
 	key, csr, err := pki.NewKeyAndCSR(node.GetHostname())
 	if err != nil {
 		return nil, err
 	}
-	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(credentials.NewTLS(PinnedTLSConfig(serverName, caFingerprint))))
+	opts = append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(PinnedTLSConfig(serverName, caFingerprint)))}, opts...)
+	conn, err := grpc.NewClient(address, opts...)
 	if err != nil {
 		return nil, err
 	}

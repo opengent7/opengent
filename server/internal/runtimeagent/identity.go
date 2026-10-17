@@ -1,0 +1,251 @@
+package runtimeagent
+
+import (
+	"bufio"
+	"context"
+	"crypto/ecdsa"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+// IdentityConfig 是兑换实例证书的引导配置（需求文档 §8.8.3；M2 U3、V1），来自实例启动时注入的环境变量。所有目标的实例
+// 都有实例证书：没有节点的目标用它建立实例主动隧道，节点型目标用它访问模型凭据代换端点（D-057）。
+type IdentityConfig struct {
+	InstanceID    string
+	EnrollAddr    string
+	ServerName    string
+	CAFingerprint string
+	// Token 是一次性引导令牌；兑换后证书保存在 Dir，Runtime Agent 重启后从这里读取（令牌已失效）。
+	Token string
+	// Dir 是 og-runtime 的 0700 目录（tmpfs：容器重启后消失，不进入快照）。
+	Dir string
+	// EgressProxy 不为空时经它（HTTP CONNECT）访问注册服务：节点型目标的实例只能经出站代理访问平台。
+	EgressProxy string
+	Version     string
+	Logger      *slog.Logger
+}
+
+// 证书文件。
+const (
+	identityCert = "instance.pem"
+	identityKey  = "instance-key.pem"
+	identityCA   = "ca.pem"
+)
+
+// Identity 是实例证书（tunnel.CertStore）：证书轮换后原子替换文件。
+type Identity struct {
+	dir string
+	CA  *x509.Certificate
+	mu  sync.Mutex
+	crt tls.Certificate
+}
+
+// Certificate 返回当前证书。
+func (i *Identity) Certificate() (*tls.Certificate, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	c := i.crt
+	return &c, nil
+}
+
+// Replace 保存轮换后的证书。
+func (i *Identity) Replace(cert tls.Certificate) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if err := writeIdentity(i.dir, cert, nil); err != nil {
+		return err
+	}
+	i.crt = cert
+	return nil
+}
+
+var _ tunnel.CertStore = (*Identity)(nil)
+
+// enrollRetry 是注册失败（平台暂不可达）时的重试间隔。
+const enrollRetry = 5 * time.Second
+
+// LoadOrEnrollIdentity 读取已保存的实例证书；没有（或不属于本实例、已过期）时用引导令牌兑换并保存。平台暂不可达时
+// 重试直到 ctx 结束；令牌被拒绝（已用、过期、实例已删除）时返回错误。
+func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, error) {
+	if id, err := loadIdentity(cfg.Dir, cfg.InstanceID); err == nil {
+		cfg.Logger.InfoContext(ctx, "instance certificate loaded", "expires_at", id.crt.Leaf.NotAfter)
+		return id, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		cfg.Logger.WarnContext(ctx, "saved instance certificate is unusable; enrolling again", "error", err)
+	}
+	if cfg.Token == "" {
+		return nil, errors.New("no instance certificate and no bootstrap token")
+	}
+	var opts []grpc.DialOption
+	if cfg.EgressProxy != "" {
+		proxy, err := url.Parse(cfg.EgressProxy)
+		if err != nil || proxy.Host == "" {
+			return nil, fmt.Errorf("invalid egress proxy %q", cfg.EgressProxy)
+		}
+		opts = append(opts, grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+			return dialViaProxy(ctx, proxy.Host, addr)
+		}))
+	}
+	node := &tunnelv1.NodeInfo{Hostname: cfg.InstanceID, AgentVersion: cfg.Version}
+	for {
+		ectx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		e, err := tunnel.Enroll(ectx, cfg.EnrollAddr, cfg.ServerName, cfg.CAFingerprint, cfg.Token, node, opts...)
+		cancel()
+		if err == nil {
+			if e.NodeID != cfg.InstanceID {
+				return nil, fmt.Errorf("enrolled as %s, want %s", e.NodeID, cfg.InstanceID)
+			}
+			if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
+				return nil, err
+			}
+			if err := writeIdentity(cfg.Dir, e.Cert, e.CA); err != nil {
+				return nil, fmt.Errorf("save instance certificate: %w", err)
+			}
+			cfg.Logger.InfoContext(ctx, "instance certificate issued", "expires_at", e.Cert.Leaf.NotAfter)
+			return &Identity{dir: cfg.Dir, CA: e.CA, crt: e.Cert}, nil
+		}
+		if status.Code(errors.Unwrap(err)) == codes.PermissionDenied || status.Code(err) == codes.PermissionDenied {
+			return nil, fmt.Errorf("instance bootstrap token rejected: %w", err)
+		}
+		cfg.Logger.WarnContext(ctx, "instance enrollment failed; retrying", "error", err)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(enrollRetry):
+		}
+	}
+}
+
+func loadIdentity(dir, instanceID string) (*Identity, error) {
+	crt, err := tls.LoadX509KeyPair(filepath.Join(dir, identityCert), filepath.Join(dir, identityKey))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("load instance certificate: %w", err)
+	}
+	caPEM, err := os.ReadFile(filepath.Join(dir, identityCA)) //nolint:gosec // 固定的本机目录
+	if err != nil {
+		return nil, err
+	}
+	blk, _ := pem.Decode(caPEM)
+	if blk == nil {
+		return nil, errors.New("ca.pem: no certificate")
+	}
+	ca, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	leaf := crt.Leaf
+	if id, err := pki.InstanceIDFromCertificate(leaf); err != nil || id != instanceID {
+		return nil, fmt.Errorf("saved certificate does not belong to instance %s", instanceID)
+	}
+	if !time.Now().Before(leaf.NotAfter) {
+		return nil, errors.New("saved instance certificate has expired")
+	}
+	return &Identity{dir: dir, CA: ca, crt: crt}, nil
+}
+
+// writeIdentity 原子写入私钥（0600）、证书与 CA（ca 为 nil 时不写）。
+func writeIdentity(dir string, cert tls.Certificate, ca *x509.Certificate) error {
+	key, ok := cert.PrivateKey.(*ecdsa.PrivateKey)
+	if !ok {
+		return errors.New("instance key must be ECDSA")
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return err
+	}
+	if ca != nil {
+		if err := writeFileAtomic(filepath.Join(dir, identityCA), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}), 0o600); err != nil {
+			return err
+		}
+	}
+	if err := writeFileAtomic(filepath.Join(dir, identityKey), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		return err
+	}
+	var certPEM []byte
+	for _, c := range cert.Certificate {
+		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c})...)
+	}
+	return writeFileAtomic(filepath.Join(dir, identityCert), certPEM, 0o600)
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// dialViaProxy 经 HTTP CONNECT 代理建立到 addr 的 TCP 连接（出站代理按域名与端口放行）。
+func dialViaProxy(ctx context.Context, proxy, addr string) (net.Conn, error) {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", proxy)
+	if err != nil {
+		return nil, err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: addr}, Host: addr, Header: http.Header{}}
+	if err := req.Write(conn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, req)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_ = conn.Close()
+		return nil, fmt.Errorf("egress proxy refused CONNECT %s: %s", addr, resp.Status)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	if br.Buffered() > 0 {
+		return &bufferedConn{Conn: conn, r: br}, nil
+	}
+	return conn, nil
+}
+
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }

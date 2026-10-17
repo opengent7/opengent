@@ -204,3 +204,24 @@ func TestObjectStoreEgressRules(t *testing.T) {
 		}
 	}
 }
+
+func TestPlatformEndpointEgressRules(t *testing.T) {
+	for addr, want := range map[string]string{
+		"enroll.opengent.example:7445": "enroll.opengent.example|:7445",
+		"10.1.2.3:7445":                "|10.1.2.3/32:7445",
+		"169.254.169.254:80":           "",
+		"no-port":                      "",
+	} {
+		got := ""
+		for _, r := range PlatformEndpointEgressRules(addr) {
+			n, err := r.Normalize()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = n.Domain + "|" + n.CIDR + ":" + strconv.Itoa(int(n.Ports[0]))
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", addr, got, want)
+		}
+	}
+}
