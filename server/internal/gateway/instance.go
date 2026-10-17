@@ -71,6 +71,15 @@ type ActivityRecorder interface {
 // activityInterval 是记录访问时间的最短间隔：同一实例的请求在该间隔内只写一次；WebSocket 连接期间按该间隔持续记录。
 const activityInterval = 30 * time.Second
 
+// tunnelKey 是到达实例所经隧道的会话键：放置在节点上的实例经节点隧道；没有节点的实例（沙箱平台等 API 型目标）经
+// 实例主动隧道，会话键是实例 ID（需求文档 §8.8.3）。
+func (r Route) tunnelKey() string {
+	if r.NodeID != "" {
+		return r.NodeID
+	}
+	return r.InstanceID
+}
+
 // StreamOpener 打开到实例端口的数据流（tunnel.Hub）。
 type StreamOpener interface {
 	OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error)
@@ -257,7 +266,7 @@ func revokesRuntimeSessions(code errs.Code) bool {
 func (p *instanceProxy) revokeRuntimeSessions(route Route) {
 	go func() {
 		client := &runtimeagent.Client{Cert: p.o.ClientCert, Dial: func(ctx context.Context) (net.Conn, error) {
-			return p.o.Streams.OpenStream(ctx, route.NodeID, route.InstanceID, runtimeagent.ControlPort)
+			return p.o.Streams.OpenStream(ctx, route.tunnelKey(), route.InstanceID, runtimeagent.ControlPort)
 		}}
 		for attempt := 1; attempt <= 3; attempt++ {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -464,7 +473,7 @@ func (p *instanceProxy) dial(ctx context.Context, _, _ string) (net.Conn, error)
 	}
 	octx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	raw, err := p.o.Streams.OpenStream(octx, route.NodeID, route.InstanceID, ForwardPort)
+	raw, err := p.o.Streams.OpenStream(octx, route.tunnelKey(), route.InstanceID, ForwardPort)
 	if err != nil {
 		return nil, err
 	}

@@ -42,6 +42,8 @@ const (
 	SSOProvider    Kind = "sso"
 	// RegistrationToken 是节点注册令牌。
 	RegistrationToken Kind = "rgt"
+	// InstanceTunnelToken 是实例主动隧道的引导令牌（M2 U3）。
+	InstanceTunnelToken Kind = "itt"
 	// ModelProvider 是模型供应商。
 	ModelProvider Kind = "mdp"
 	// GatewayTicket 是 Gateway 一次性票据（记录 ID，票据本身是不透明令牌）。
@@ -69,7 +71,7 @@ var prefixes = map[Kind]bool{
 	Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
 	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
-	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
+	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 }
 

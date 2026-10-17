@@ -1,0 +1,26 @@
+-- 实例主动隧道（需求文档 §8.8.3；M2 U3）。兑换与连接校验在注册服务与 Tunnel Hub 中进行，没有租户上下文，使用平台作用域；
+-- 签发在生命周期控制器中进行（租户作用域）。
+
+-- name: CreateInstanceTunnelToken :one
+INSERT INTO instance_tunnel_tokens (id, tenant_id, instance_id, token_hash, expires_at)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING *;
+
+-- name: LockInstanceTunnelTokenByHash :one
+SELECT * FROM instance_tunnel_tokens WHERE token_hash = $1 FOR UPDATE;
+
+-- name: MarkInstanceTunnelTokenUsed :exec
+UPDATE instance_tunnel_tokens SET used_at = $2, updated_at = now() WHERE id = $1;
+
+-- name: GetInstanceTunnelIdentity :one
+-- 隧道校验用：实例状态、所在目标与当前证书序列号。
+SELECT id, tenant_id, target_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1;
+
+-- name: SetInstanceTunnelCertSerial :exec
+UPDATE agent_instances SET tunnel_cert_serial = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2;
+
+-- name: RenewInstanceTunnelCertSerial :execrows
+-- 证书续期：只有当前证书可以换新，且实例未处于删除流程。
+UPDATE agent_instances SET tunnel_cert_serial = sqlc.arg('new_serial'), updated_at = now()
+WHERE id = sqlc.arg('id') AND tunnel_cert_serial = sqlc.arg('old_serial') AND tunnel_cert_serial <> ''
+  AND state <> ALL (sqlc.arg('closed_states')::text[]);

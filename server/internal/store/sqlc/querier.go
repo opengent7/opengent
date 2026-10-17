@@ -54,6 +54,9 @@ type Querier interface {
 	CreateHTTPIdempotency(ctx context.Context, arg CreateHTTPIdempotencyParams) (int64, error)
 	CreateInstance(ctx context.Context, arg CreateInstanceParams) (AgentInstance, error)
 	CreateInstanceClass(ctx context.Context, arg CreateInstanceClassParams) (InstanceClass, error)
+	// 实例主动隧道（需求文档 §8.8.3；M2 U3）。兑换与连接校验在注册服务与 Tunnel Hub 中进行，没有租户上下文，使用平台作用域；
+	// 签发在生命周期控制器中进行（租户作用域）。
+	CreateInstanceTunnelToken(ctx context.Context, arg CreateInstanceTunnelTokenParams) (InstanceTunnelToken, error)
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (TenantInvitation, error)
 	CreateMcpServer(ctx context.Context, arg CreateMcpServerParams) (McpServer, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
@@ -141,6 +144,8 @@ type Querier interface {
 	// Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
 	// 是否仍是项目成员、租户与项目状态。
 	GetInstanceRoute(ctx context.Context, id string) (GetInstanceRouteRow, error)
+	// 隧道校验用：实例状态、所在目标与当前证书序列号。
+	GetInstanceTunnelIdentity(ctx context.Context, id string) (GetInstanceTunnelIdentityRow, error)
 	// 平台作用域内调用（接受邀请时还不知道租户）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetInvitationByTokenHash(ctx context.Context, tokenHash string) (GetInvitationByTokenHashRow, error)
 	// 实例最近一次的操作（判断失败是否来自唤醒）。
@@ -322,6 +327,7 @@ type Querier interface {
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
 	LockInstanceIdempotencyKey(ctx context.Context, arg LockInstanceIdempotencyKeyParams) error
+	LockInstanceTunnelTokenByHash(ctx context.Context, tokenHash string) (InstanceTunnelToken, error)
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
@@ -340,6 +346,7 @@ type Querier interface {
 	MarkInstanceSessionRevokePending(ctx context.Context, arg MarkInstanceSessionRevokePendingParams) error
 	// 授权变化要覆盖当前未占用计算资源但仍保留工作卷的实例；下次启动前必须清理旧 T3 会话。
 	MarkInstanceSessionsForRevocation(ctx context.Context, arg MarkInstanceSessionsForRevocationParams) error
+	MarkInstanceTunnelTokenUsed(ctx context.Context, arg MarkInstanceTunnelTokenUsedParams) error
 	MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error
 	MarkNativeAuthCodeUsed(ctx context.Context, arg MarkNativeAuthCodeUsedParams) error
 	MarkNodeDisconnected(ctx context.Context, id string) error
@@ -379,6 +386,8 @@ type Querier interface {
 	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)
 	RemoveProjectMember(ctx context.Context, arg RemoveProjectMemberParams) (int64, error)
 	RenameInstance(ctx context.Context, arg RenameInstanceParams) (AgentInstance, error)
+	// 证书续期：只有当前证书可以换新，且实例未处于删除流程。
+	RenewInstanceTunnelCertSerial(ctx context.Context, arg RenewInstanceTunnelCertSerialParams) (int64, error)
 	// 修改生命周期策略后，从修改时刻重新计算受影响的运行中实例的空闲时长（需求文档 §5.3.1）。为空的条件不过滤。
 	ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) error
@@ -398,6 +407,7 @@ type Querier interface {
 	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
 	SetInstancePinned(ctx context.Context, arg SetInstancePinnedParams) (AgentInstance, error)
 	SetInstancePlacement(ctx context.Context, arg SetInstancePlacementParams) error
+	SetInstanceTunnelCertSerial(ctx context.Context, arg SetInstanceTunnelCertSerialParams) error
 	// 三级配额的管理（M1b 任务 G3）。
 	SetMemberQuotaDefaults(ctx context.Context, arg SetMemberQuotaDefaultsParams) error
 	SetMembershipQuota(ctx context.Context, arg SetMembershipQuotaParams) (int64, error)

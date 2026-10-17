@@ -32,6 +32,9 @@ const clockSkew = 5 * time.Minute
 // ErrNotNodeCertificate 表示证书没有合法的节点身份。
 var ErrNotNodeCertificate = errors.New("certificate does not identify a node")
 
+// ErrNotInstanceCertificate 表示证书没有合法的实例身份（实例主动隧道）。
+var ErrNotInstanceCertificate = errors.New("certificate does not identify an instance")
+
 // CA 是平台内部证书颁发机构。
 type CA struct {
 	cert  *x509.Certificate
@@ -227,6 +230,46 @@ func NodeIDFromCertificate(cert *x509.Certificate) (string, error) {
 	id := cert.Subject.CommonName
 	if !ids.Valid(ids.Node, id) || len(cert.URIs) != 1 || cert.URIs[0].String() != NodeURI(id).String() {
 		return "", ErrNotNodeCertificate
+	}
+	return id, nil
+}
+
+// SignInstance 为实例主动隧道签发客户端证书（需求文档 §8.8.3；M2 U3）：身份只取 instanceID（CommonName 与 URI SAN
+// opengent://instance/<实例 ID>），Hub 据此只允许它打开本实例的数据流、发送本实例的事件。
+func (ca *CA) SignInstance(csrDER []byte, instanceID string, ttl time.Duration) (*x509.Certificate, error) {
+	if !ids.Valid(ids.Instance, instanceID) {
+		return nil, fmt.Errorf("invalid instance id %q", instanceID)
+	}
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	if err != nil {
+		return nil, fmt.Errorf("parse CSR: %w", err)
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return nil, fmt.Errorf("CSR signature: %w", err)
+	}
+	now := ca.clock.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: randomSerial(),
+		Subject:      pkix.Name{CommonName: instanceID, Organization: []string{"OpenGent Instance"}},
+		URIs:         []*url.URL{InstanceURI(instanceID)},
+		NotBefore:    now.Add(-clockSkew),
+		NotAfter:     now.Add(ttl),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	return ca.sign(tmpl, csr.PublicKey)
+}
+
+// InstanceURI 返回实例证书中的 URI SAN。
+func InstanceURI(instanceID string) *url.URL {
+	return &url.URL{Scheme: nodeURIScheme, Host: "instance", Path: "/" + instanceID}
+}
+
+// InstanceIDFromCertificate 从已通过链校验的实例证书中取出实例 ID；CommonName 与 URI SAN 必须一致。
+func InstanceIDFromCertificate(cert *x509.Certificate) (string, error) {
+	id := cert.Subject.CommonName
+	if !ids.Valid(ids.Instance, id) || len(cert.URIs) != 1 || cert.URIs[0].String() != InstanceURI(id).String() {
+		return "", ErrNotInstanceCertificate
 	}
 	return id, nil
 }

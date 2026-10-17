@@ -19,6 +19,7 @@ type recordingProvider struct {
 	stops   []provider.StopRequest
 	deletes []provider.DeleteRequest
 	dials   []uint32
+	caps    provider.Capabilities
 }
 
 func (p *recordingProvider) Ensure(_ context.Context, r provider.EnsureRequest) error {
@@ -41,7 +42,7 @@ func (p *recordingProvider) Dial(_ context.Context, _ provider.Instance, port ui
 	return nil, errors.New("unreachable in tests")
 }
 
-func (p *recordingProvider) Capabilities() provider.Capabilities { return provider.Capabilities{} }
+func (p *recordingProvider) Capabilities() provider.Capabilities { return p.caps }
 
 func TestControllerDispatchesThroughTheInstancesProvider(t *testing.T) {
 	c, st, _ := drainController(t, nil)
@@ -75,5 +76,47 @@ func TestControllerDispatchesThroughTheInstancesProvider(t *testing.T) {
 	}
 	if len(chosen) < 2 {
 		t.Fatalf("ProviderFor consulted %d times", len(chosen))
+	}
+}
+
+func TestEnsureCarriesInstanceTunnelBootstrapOnlyForInstanceTunnelTargets(t *testing.T) {
+	c, _, _ := drainController(t, nil)
+	issued := 0
+	c.o.TunnelBootstrap = func(_ context.Context, inst sqlc.AgentInstance) (map[string]string, error) {
+		issued++
+		return map[string]string{"OPENGENT_TUNNEL_TOKEN": "ogi_" + inst.ID}, nil
+	}
+	inst := sqlc.AgentInstance{ID: "ins_test", TenantID: "tnt_test", Image: "img@sha256:1"}
+	op := sqlc.Operation{ID: "op_test", TenantID: "tnt_test", Type: OpStart}
+
+	nodeTarget := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessNodeTunnel}}
+	c.o.ProviderFor = func(sqlc.AgentInstance) Provider { return nodeTarget }
+	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := nodeTarget.ensures[0].Env["OPENGENT_TUNNEL_TOKEN"]; ok || issued != 0 {
+		t.Fatalf("node tunnel targets must not receive a bootstrap token: %v", nodeTarget.ensures[0].Env)
+	}
+
+	sandbox := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessInstanceTunnel}}
+	c.o.ProviderFor = func(sqlc.AgentInstance) Provider { return sandbox }
+	for range 2 {
+		if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := sandbox.ensures[0].Env
+	if env["OPENGENT_TUNNEL_TOKEN"] != "ogi_ins_test" || env["OPENGENT_INSTANCE_ID"] != "ins_test" || issued != 2 {
+		t.Fatalf("instance tunnel env = %v, tokens issued %d (one per attempt)", env, issued)
+	}
+
+	// 没有配置引导函数时下发失败，按重试规则处理，不会以缺少令牌的配置启动实例。
+	c.o.TunnelBootstrap = nil
+	before := len(sandbox.ensures)
+	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(sandbox.ensures) != before {
+		t.Fatal("ensure was sent without a bootstrap token")
 	}
 }

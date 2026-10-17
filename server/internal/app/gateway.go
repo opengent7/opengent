@@ -61,7 +61,8 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	self := cfg.Tunnel.ControlAdvertiseAddr
 	hub := tunnel.NewHub(tunnel.HubConfig{
 		Logger: logger, Handler: service.NewNodeService(db, audit.NewRecorder(clk), clk, queue, tr, logger),
-		CA: ca, CertTTL: cfg.Tunnel.NodeCertTTL, Owners: owners, Self: self,
+		Instances: service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger.With("component", "instance-tunnel")),
+		CA:        ca, CertTTL: cfg.Tunnel.NodeCertTTL, Owners: owners, Self: self,
 	})
 	nodes, closePeers, err := gatewayRouter(hub, ca, cfg.Tunnel.ServerName, self, logger)
 	if err != nil {

@@ -29,6 +29,9 @@ import (
 // ErrNodeOffline 表示节点当前没有连到本 Hub。
 var ErrNodeOffline = errors.New("node is not connected")
 
+// ErrNotPermitted 表示实例主动隧道请求了不属于本实例的操作（打开其他实例的数据流、下发生命周期指令等）。
+var ErrNotPermitted = errors.New("not permitted on an instance tunnel")
+
 // ErrNodeRemoved 表示节点已被移除。NodeHandler 返回它时 Hub 立即结束该节点的会话，节点之后的重连也会被拒绝。
 var ErrNodeRemoved = errors.New("node has been removed")
 
@@ -49,10 +52,24 @@ type NodeHandler interface {
 	NodeDisconnected(ctx context.Context, nodeID string)
 }
 
+// InstanceHandler 接收实例主动隧道的事件（需求文档 §8.8.3；M2 U3）。实例以"单实例虚拟节点"连入，会话键是实例 ID；
+// Hub 已保证只有本实例的状态、心跳与拦截记录会送到这里。
+type InstanceHandler interface {
+	// InstanceConnected 校验实例仍存在且证书是最近一次签发的（返回错误则拒绝连接）。
+	InstanceConnected(ctx context.Context, instanceID, serial string) error
+	// InstanceMessage 处理心跳与状态；返回 ErrNodeRemoved 时结束会话（例如实例已删除）。
+	InstanceMessage(ctx context.Context, instanceID string, msg *tunnelv1.AgentMessage) error
+	InstanceDisconnected(ctx context.Context, instanceID string)
+	// InstanceCertificateRenewed 在续期证书签发前调用：oldSerial 必须仍是实例的当前证书，成功后以 newSerial 取代。
+	InstanceCertificateRenewed(ctx context.Context, instanceID, oldSerial, newSerial string) error
+}
+
 // HubConfig 是 Hub 的配置。
 type HubConfig struct {
 	Logger  *slog.Logger
 	Handler NodeHandler
+	// Instances 处理实例主动隧道；为空时拒绝实例证书。
+	Instances InstanceHandler
 	// CA 用于 RenewCertificate 签发新证书。
 	CA      *pki.CA
 	CertTTL time.Duration
@@ -94,9 +111,11 @@ type Hub struct {
 
 type session struct {
 	nodeID string
-	send   chan *tunnelv1.ControlMessage
-	done   chan struct{}
-	cancel context.CancelFunc
+	// instance 为真表示实例主动隧道：nodeID 是实例 ID，只能打开本实例的数据流、接收数据流与出站策略消息。
+	instance bool
+	send     chan *tunnelv1.ControlMessage
+	done     chan struct{}
+	cancel   context.CancelFunc
 }
 
 type pendingStream struct {
@@ -142,6 +161,9 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	if !ok {
 		return ErrNodeOffline
 	}
+	if s.instance && !instanceControl(msg) {
+		return fmt.Errorf("%w: %T", ErrNotPermitted, msg.GetPayload())
+	}
 	select {
 	case s.send <- msg:
 		return nil
@@ -152,8 +174,19 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	}
 }
 
-// OpenStream 请求节点打开到实例端口的数据流，返回可读写的连接。调用方负责 Close。
+// instanceControl 是可以下发给实例主动隧道的控制消息：生命周期由沙箱平台 API 完成，隧道只承载数据流与出站策略。
+func instanceControl(msg *tunnelv1.ControlMessage) bool {
+	return msg.GetOpenStream() != nil || msg.GetEgressPolicy() != nil
+}
+
+// OpenStream 请求节点打开到实例端口的数据流，返回可读写的连接。调用方负责 Close。实例主动隧道只能打开本实例的流。
 func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
+	h.mu.Lock()
+	s, ok := h.sessions[nodeID]
+	h.mu.Unlock()
+	if ok && s.instance && instanceID != nodeID {
+		return nil, fmt.Errorf("%w: instance tunnel %s cannot open a stream to %s", ErrNotPermitted, nodeID, instanceID)
+	}
 	id := newStreamID()
 	p := &pendingStream{nodeID: nodeID, ready: make(chan openResult, 1)}
 	h.mu.Lock()
@@ -180,11 +213,15 @@ func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port ui
 
 // Connect 实现控制通道。
 func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tunnelv1.ControlMessage]) error {
-	nodeID, serial, err := peerNode(stream.Context())
+	nodeID, serial, instance, err := peerIdentity(stream.Context())
 	if err != nil {
 		return err
 	}
 	log := h.cfg.Logger.With("node_id", nodeID)
+	ev, err := h.events(instance)
+	if err != nil {
+		return err
+	}
 
 	hello, err := recvHello(stream)
 	if err != nil {
@@ -192,12 +229,12 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	}
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
-	if err := h.cfg.Handler.NodeConnected(ctx, nodeID, serial, hello); err != nil {
+	if err := ev.connected(ctx, nodeID, serial, hello); err != nil {
 		log.WarnContext(ctx, "node rejected", "error", err)
 		return status.Error(codes.PermissionDenied, "node is not allowed to connect")
 	}
 
-	s := &session{nodeID: nodeID, send: make(chan *tunnelv1.ControlMessage, sendQueueDepth), done: make(chan struct{}), cancel: cancel}
+	s := &session{nodeID: nodeID, instance: instance, send: make(chan *tunnelv1.ControlMessage, sendQueueDepth), done: make(chan struct{}), cancel: cancel}
 	h.mu.Lock()
 	if old, ok := h.sessions[nodeID]; ok {
 		// 同一节点重连时旧连接可能尚未被检测到断开：以新连接为准。
@@ -217,7 +254,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		cancel() // 结束归属续期并删除本会话写入的记录（defer 按后进先出执行，这里不能等外层的 cancel）
 		<-ownerDone
 		disconnectCtx, disconnectCancel := context.WithTimeout(context.WithoutCancel(stream.Context()), disconnectTimeout)
-		h.cfg.Handler.NodeDisconnected(disconnectCtx, nodeID)
+		ev.disconnected(disconnectCtx, nodeID)
 		disconnectCancel()
 		log.Info("node disconnected")
 	}()
@@ -236,7 +273,14 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 				recvErr <- err
 				return
 			}
-			if err := h.cfg.Handler.NodeMessage(ctx, nodeID, msg); errors.Is(err, ErrNodeRemoved) {
+			if instance {
+				if err := checkInstanceMessage(nodeID, msg); err != nil {
+					log.WarnContext(ctx, "closing instance tunnel that sent another instance's event", "error", err)
+					recvErr <- status.Error(codes.PermissionDenied, err.Error())
+					return
+				}
+			}
+			if err := ev.message(ctx, nodeID, msg); errors.Is(err, ErrNodeRemoved) {
 				recvErr <- status.Error(codes.PermissionDenied, "node has been removed")
 				return
 			} else if err != nil {
@@ -260,6 +304,57 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			return status.Error(codes.Aborted, "session replaced or closed")
 		}
 	}
+}
+
+// sessionEvents 是一种连接（节点或实例主动隧道）的事件处理。
+type sessionEvents struct {
+	connected    func(ctx context.Context, id, serial string, hello *tunnelv1.Hello) error
+	message      func(ctx context.Context, id string, msg *tunnelv1.AgentMessage) error
+	disconnected func(ctx context.Context, id string)
+}
+
+func (h *Hub) events(instance bool) (sessionEvents, error) {
+	if !instance {
+		return sessionEvents{connected: h.cfg.Handler.NodeConnected, message: h.cfg.Handler.NodeMessage, disconnected: h.cfg.Handler.NodeDisconnected}, nil
+	}
+	if h.cfg.Instances == nil {
+		return sessionEvents{}, status.Error(codes.PermissionDenied, "instance tunnels are not enabled")
+	}
+	in := h.cfg.Instances
+	return sessionEvents{
+		connected: func(ctx context.Context, id, serial string, _ *tunnelv1.Hello) error {
+			return in.InstanceConnected(ctx, id, serial)
+		},
+		message: in.InstanceMessage, disconnected: in.InstanceDisconnected,
+	}, nil
+}
+
+// checkInstanceMessage 只允许实例主动隧道发送本实例的心跳、状态与出站拦截记录（证书只对本实例有效）。
+func checkInstanceMessage(instanceID string, msg *tunnelv1.AgentMessage) error {
+	switch m := msg.GetPayload().(type) {
+	case *tunnelv1.AgentMessage_Heartbeat:
+		return nil
+	case *tunnelv1.AgentMessage_Status:
+		if m.Status.GetInstanceId() == instanceID {
+			return nil
+		}
+		return fmt.Errorf("%w: status of %s", ErrNotPermitted, m.Status.GetInstanceId())
+	case *tunnelv1.AgentMessage_EgressBlocks:
+		for _, b := range m.EgressBlocks.GetBlocks() {
+			if b.GetInstanceId() != instanceID {
+				return fmt.Errorf("%w: egress block of %s", ErrNotPermitted, b.GetInstanceId())
+			}
+		}
+		return nil
+	case *tunnelv1.AgentMessage_Reconcile:
+		for _, st := range m.Reconcile.GetInstances() {
+			if st.GetInstanceId() != instanceID {
+				return fmt.Errorf("%w: reconcile entry of %s", ErrNotPermitted, st.GetInstanceId())
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: %T", ErrNotPermitted, msg.GetPayload())
 }
 
 // claim 写入并续期本会话的归属记录，ctx 结束（会话结束）后删除自己写入的记录；返回的通道在删除完成后关闭。
@@ -327,7 +422,7 @@ func (h *Hub) Owner(ctx context.Context, nodeID string) (string, bool, error) {
 
 // OpenData 接收节点为 OpenStream 回连的数据流。
 func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {
-	nodeID, _, err := peerNode(stream.Context())
+	nodeID, _, _, err := peerIdentity(stream.Context())
 	if err != nil {
 		return err
 	}
@@ -363,37 +458,54 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 
 // RenewCertificate 用当前证书换取新证书；新证书身份与当前证书相同。
 func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertificateRequest) (*tunnelv1.RenewCertificateResponse, error) {
-	nodeID, _, err := peerNode(ctx)
+	nodeID, serial, instance, err := peerIdentity(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if h.cfg.CA == nil {
 		return nil, status.Error(codes.Unimplemented, "certificate renewal is not configured")
 	}
-	cert, err := h.cfg.CA.SignNode(req.GetCsrDer(), nodeID, h.cfg.CertTTL)
+	sign := h.cfg.CA.SignNode
+	if instance {
+		if h.cfg.Instances == nil {
+			return nil, status.Error(codes.PermissionDenied, "instance tunnels are not enabled")
+		}
+		sign = h.cfg.CA.SignInstance
+	}
+	cert, err := sign(req.GetCsrDer(), nodeID, h.cfg.CertTTL)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid CSR")
+	}
+	if instance {
+		// 实例只接受最近一次签发的证书：先登记新序列号，失败（实例已删除或旧证书已被取代）时不交出新证书。
+		if err := h.cfg.Instances.InstanceCertificateRenewed(ctx, nodeID, serial, cert.SerialNumber.Text(16)); err != nil {
+			h.cfg.Logger.WarnContext(ctx, "instance certificate renewal rejected", "instance_id", nodeID, "error", err)
+			return nil, status.Error(codes.PermissionDenied, "certificate renewal rejected")
+		}
 	}
 	h.cfg.Logger.InfoContext(ctx, "node certificate renewed", "node_id", nodeID, "expires_at", cert.NotAfter)
 	return &tunnelv1.RenewCertificateResponse{CertificateDer: cert.Raw, ExpiresAt: timestamppb.New(cert.NotAfter)}, nil
 }
 
-// peerNode 从已校验的客户端证书中取出节点 ID 与证书序列号。
-func peerNode(ctx context.Context) (nodeID, serial string, err error) {
+// peerIdentity 从已校验的客户端证书中取出节点 ID（实例主动隧道为实例 ID）与证书序列号。
+func peerIdentity(ctx context.Context) (id, serial string, instance bool, err error) {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
-		return "", "", status.Error(codes.Unauthenticated, "no peer")
+		return "", "", false, status.Error(codes.Unauthenticated, "no peer")
 	}
 	info, ok := p.AuthInfo.(credentials.TLSInfo)
 	if !ok || len(info.State.VerifiedChains) == 0 || len(info.State.VerifiedChains[0]) == 0 {
-		return "", "", status.Error(codes.Unauthenticated, "client certificate required")
+		return "", "", false, status.Error(codes.Unauthenticated, "client certificate required")
 	}
 	leaf := info.State.VerifiedChains[0][0]
-	id, err := pki.NodeIDFromCertificate(leaf)
-	if err != nil {
-		return "", "", status.Error(codes.Unauthenticated, "not a node certificate")
+	serial = leaf.SerialNumber.Text(16)
+	if id, err := pki.NodeIDFromCertificate(leaf); err == nil {
+		return id, serial, false, nil
 	}
-	return id, leaf.SerialNumber.Text(16), nil
+	if id, err := pki.InstanceIDFromCertificate(leaf); err == nil {
+		return id, serial, true, nil
+	}
+	return "", "", false, status.Error(codes.Unauthenticated, "not a node or instance certificate")
 }
 
 func recvHello(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tunnelv1.ControlMessage]) (*tunnelv1.Hello, error) {

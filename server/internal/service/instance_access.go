@@ -175,10 +175,8 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 	if err := InstanceReachable(r.ID, domain.InstanceState(r.State)); err != nil {
 		return InstanceRoute{}, err
 	}
-	if !r.NodeID.Valid {
-		return InstanceRoute{}, errs.New(errs.CodeInstanceUnavailable, "the instance is not placed on a node").
-			WithDetails(map[string]any{"instance_id": r.ID, "state": r.State})
-	}
+	// 没有节点的运行中实例（沙箱平台等 API 型目标）经实例主动隧道到达，Gateway 以实例 ID 作为隧道键（§8.8.3）；
+	// 节点型目标上运行中的实例总有节点。隧道未连接时打开数据流失败，按实例不可用处理。
 	return InstanceRoute{InstanceID: r.ID, TenantID: r.TenantID, NodeID: r.NodeID.String, UserID: userID}, nil
 }
 

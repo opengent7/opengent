@@ -58,6 +58,9 @@ func (s *ControlServer) SendControl(ctx context.Context, req *tunnelv1.SendContr
 		if errors.Is(err, ErrNodeOffline) {
 			return nil, status.Error(codes.Unavailable, ErrNodeOffline.Error())
 		}
+		if errors.Is(err, ErrNotPermitted) {
+			return nil, status.Error(codes.PermissionDenied, err.Error())
+		}
 		return nil, status.FromContextError(err).Err()
 	}
 	return &tunnelv1.SendControlResponse{}, nil

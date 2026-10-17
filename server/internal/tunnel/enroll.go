@@ -30,13 +30,24 @@ type TokenRedeemer interface {
 	Redeem(ctx context.Context, token string, node *tunnelv1.NodeInfo) (nodeID, targetID string, err error)
 }
 
-// EnrollmentServer 实现 EnrollmentService：用注册令牌换取节点证书。
+// InstanceTokenPrefix 是实例引导令牌的前缀（与节点注册令牌区分）。
+const InstanceTokenPrefix = "ogi_"
+
+// InstanceRedeemer 校验并消费实例引导令牌（需求文档 §8.8.3；M2 U3）。sign 在同一事务中为令牌所属实例签发证书，
+// 实现方登记证书序列号，之后只有该证书能连接。
+type InstanceRedeemer interface {
+	RedeemInstance(ctx context.Context, token string, sign func(instanceID string) (*x509.Certificate, error)) (instanceID, targetID string, cert *x509.Certificate, err error)
+}
+
+// EnrollmentServer 实现 EnrollmentService：用注册令牌换取节点证书，用实例引导令牌换取实例证书。
 type EnrollmentServer struct {
 	tunnelv1.UnimplementedEnrollmentServiceServer
 	CA       *pki.CA
 	Redeemer TokenRedeemer
-	CertTTL  time.Duration
-	Logger   *slog.Logger
+	// Instances 为空时不接受实例引导令牌。
+	Instances InstanceRedeemer
+	CertTTL   time.Duration
+	Logger    *slog.Logger
 }
 
 // Register 校验 CSR 与注册令牌并签发证书。令牌无效时返回 PermissionDenied，不区分具体原因。
@@ -44,6 +55,9 @@ func (s *EnrollmentServer) Register(ctx context.Context, req *tunnelv1.RegisterR
 	// 先校验 CSR，避免无效请求消耗一次性令牌。
 	if _, err := x509.ParseCertificateRequest(req.GetCsrDer()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid CSR")
+	}
+	if strings.HasPrefix(req.GetToken(), InstanceTokenPrefix) {
+		return s.registerInstance(ctx, req)
 	}
 	nodeID, targetID, err := s.Redeemer.Redeem(ctx, req.GetToken(), req.GetNode())
 	if errors.Is(err, ErrInvalidToken) {
@@ -60,6 +74,28 @@ func (s *EnrollmentServer) Register(ctx context.Context, req *tunnelv1.RegisterR
 	s.Logger.InfoContext(ctx, "node enrolled", "node_id", nodeID, "target_id", targetID, "hostname", req.GetNode().GetHostname())
 	return &tunnelv1.RegisterResponse{
 		NodeId: nodeID, TargetId: targetID, CertificateDer: cert.Raw,
+		CaCertificateDer: s.CA.Certificate().Raw, ExpiresAt: timestamppb.New(cert.NotAfter),
+	}, nil
+}
+
+// registerInstance 用实例引导令牌为实例签发只对本实例有效的证书（RegisterResponse.node_id 为实例 ID）。
+func (s *EnrollmentServer) registerInstance(ctx context.Context, req *tunnelv1.RegisterRequest) (*tunnelv1.RegisterResponse, error) {
+	if s.Instances == nil {
+		return nil, status.Error(codes.PermissionDenied, "invalid registration token")
+	}
+	instanceID, targetID, cert, err := s.Instances.RedeemInstance(ctx, req.GetToken(), func(instanceID string) (*x509.Certificate, error) {
+		return s.CA.SignInstance(req.GetCsrDer(), instanceID, s.CertTTL)
+	})
+	if errors.Is(err, ErrInvalidToken) {
+		return nil, status.Error(codes.PermissionDenied, "invalid registration token")
+	}
+	if err != nil {
+		s.Logger.ErrorContext(ctx, "redeem instance bootstrap token", "error", err)
+		return nil, status.Error(codes.Internal, "registration failed")
+	}
+	s.Logger.InfoContext(ctx, "instance tunnel enrolled", "instance_id", instanceID, "target_id", targetID)
+	return &tunnelv1.RegisterResponse{
+		NodeId: instanceID, TargetId: targetID, CertificateDer: cert.Raw,
 		CaCertificateDer: s.CA.Certificate().Raw, ExpiresAt: timestamppb.New(cert.NotAfter),
 	}, nil
 }
