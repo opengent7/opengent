@@ -1,0 +1,172 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/go-logr/logr"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/discovery"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/healthz"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/operator"
+	"github.com/opengent7/opengent/server/internal/provider/k8s"
+	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+	"github.com/opengent7/opengent/server/internal/version"
+)
+
+// RunOperator 运行 K8s / K3s Operator（模式 A，M2 K2）：controller-runtime 管理 AgentInstance 的调和；选主成功的副本
+// 用注册令牌换取身份（首次）并连接 Tunnel Hub，直到 ctx 取消。
+func RunOperator(ctx context.Context, opts config.OperatorEntrypoint, logger *slog.Logger) error {
+	cfg, err := ctrl.GetConfig()
+	if err != nil {
+		return fmt.Errorf("load kubeconfig: %w", err)
+	}
+	return RunOperatorWithConfig(ctx, cfg, opts, logger)
+}
+
+// RunOperatorWithConfig 与 RunOperator 相同，但使用给定的集群连接（集成测试在集群外运行）。
+func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.OperatorEntrypoint, logger *slog.Logger) error {
+	ctrl.SetLogger(logr.FromSlogHandler(logger.Handler()))
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return err
+	}
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		return err
+	}
+	managed := labels.SelectorFromSet(labels.Set{k8s.LabelManagedBy: k8s.ManagedBy})
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+		Scheme:                        scheme,
+		LeaderElection:                opts.LeaderElection,
+		LeaderElectionID:              "opengent-operator",
+		LeaderElectionNamespace:       opts.Namespace,
+		LeaderElectionReleaseOnCancel: true,
+		HealthProbeBindAddress:        opts.HealthAddr,
+		Metrics:                       metricsserver.Options{BindAddress: opts.MetricsAddr},
+		// 只缓存 OpenGent 管理的 Pod 与 StatefulSet；Secret 不缓存（Operator 没有跨命名空间读取 Secret 的权限）。
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&corev1.Pod{}:         {Label: managed},
+			&appsv1.StatefulSet{}: {Label: managed},
+		}},
+		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
+	})
+	if err != nil {
+		return fmt.Errorf("create manager: %w", err)
+	}
+	if err := (&k8s.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		return err
+	}
+	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
+		return err
+	}
+	if err := mgr.AddReadyzCheck("ping", healthz.Ping); err != nil {
+		return err
+	}
+	disc, err := discovery.NewDiscoveryClientForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	info := &operator.ClusterInfo{
+		Reader: mgr.GetAPIReader(), ClusterName: opts.ClusterName, AgentVersion: version.Version,
+		Logger: logger.With("component", "cluster-info"),
+		ServerVersion: func() (string, error) {
+			v, err := disc.ServerVersion()
+			if err != nil {
+				return "", err
+			}
+			return v.GitVersion, nil
+		},
+	}
+	if err := mgr.Add(&operatorTunnel{mgr: mgr, opts: opts, info: info, logger: logger}); err != nil {
+		return err
+	}
+	logger.Info("operator starting", "namespace", opts.Namespace, "leader_election", opts.LeaderElection)
+	return mgr.Start(ctx)
+}
+
+// operatorTunnel 是只在选主成功的副本上运行的隧道（未实现 LeaderElectionRunnable，manager 默认按需选主处理）。
+type operatorTunnel struct {
+	mgr    ctrl.Manager
+	opts   config.OperatorEntrypoint
+	info   *operator.ClusterInfo
+	logger *slog.Logger
+}
+
+func (t *operatorTunnel) Start(ctx context.Context) error {
+	if !t.mgr.GetCache().WaitForCacheSync(ctx) {
+		return errors.New("cache did not sync")
+	}
+	store := operator.NewSecretStore(t.mgr.GetClient(), t.opts.Namespace, t.opts.IdentitySecret)
+	id, err := t.identity(ctx, store)
+	if err != nil {
+		return err
+	}
+	logger := t.logger.With("node_id", id.NodeID)
+	agent := operator.New(k8s.NewCluster(t.mgr.GetClient()), t.info.NodeInfo, logger)
+	tun := tunnel.NewAgent(tunnel.AgentConfig{
+		Address: id.HubAddr, ServerName: id.ServerName, CA: id.CA, Certs: store,
+		Node: agent.NodeInfo, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
+		Handler: agent, Dial: agent.Dial, Logger: logger,
+	})
+	agent.SetSender(tun)
+	logger.Info("operator tunnel started", "target_id", id.TargetID, "hub", id.HubAddr)
+	err = tun.Run(ctx)
+	agent.Wait()
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+// identity 读取身份 Secret；不存在时用注册令牌注册并保存（需求文档 §8.3.1 模式 A）。
+func (t *operatorTunnel) identity(ctx context.Context, store *operator.SecretStore) (*operator.Identity, error) {
+	id, err := store.Load(ctx)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, operator.ErrNoIdentity) {
+		return nil, err
+	}
+	o := t.opts
+	if o.EnrollAddr == "" || o.HubAddr == "" || o.ServerName == "" || o.CAFingerprint == "" {
+		return nil, errors.New("not registered yet: enroll address, hub address, server name and CA fingerprint are required")
+	}
+	raw, err := os.ReadFile(o.TokenFile)
+	if err != nil {
+		return nil, fmt.Errorf("read registration token: %w", err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return nil, errors.New("registration token is empty")
+	}
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	e, err := tunnel.Enroll(rctx, o.EnrollAddr, o.ServerName, o.CAFingerprint, token, t.info.NodeInfo(rctx))
+	if err != nil {
+		return nil, err
+	}
+	id = &operator.Identity{NodeID: e.NodeID, TargetID: e.TargetID, HubAddr: o.HubAddr, ServerName: o.ServerName, CA: e.CA}
+	if err := store.Save(ctx, *id, e.Cert); err != nil {
+		// 令牌已被消费：需要在 Admin Web 重新生成注册令牌。
+		return nil, fmt.Errorf("registered as %s but could not save the identity (generate a new registration token): %w", e.NodeID, err)
+	}
+	t.logger.Info("operator registered", "node_id", e.NodeID, "target_id", e.TargetID)
+	return id, nil
+}

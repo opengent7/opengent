@@ -201,7 +201,7 @@ func TestTargetsAndVisibility(t *testing.T) {
 	}
 	expect(t, create(w.memberA, map[string]any{"name": "x", "type": "docker"}), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/targets", map[string]any{"name": "x", "type": "docker"}, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
-	expect(t, create(w.adminA, map[string]any{"name": "k8s", "type": "kubernetes"}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, create(w.adminA, map[string]any{"name": "ssh", "type": "ssh"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, create(w.adminA, map[string]any{"name": "host-a", "type": "docker"}), http.StatusConflict, "CONFLICT")
 	hostB := create(w.adminA, map[string]any{"name": "host-b", "type": "docker"}).str("id")
 
@@ -264,6 +264,18 @@ func TestTargetsAndVisibility(t *testing.T) {
 	if n := auditCount(t, "setTargetVisibility", hostB, "success"); n != 3 {
 		t.Errorf("setTargetVisibility audits: %d", n)
 	}
+
+	// K8s / K3s 目标（M2 K2）：可以创建，注册令牌的安装命令是安装 Operator 的 Helm 命令，令牌不出现在命令参数中。
+	r = create(w.adminA, map[string]any{"name": "k8s", "type": "kubernetes"})
+	expect(t, r, http.StatusCreated, "")
+	k8sTarget := r.str("id")
+	rt := c.do(http.MethodPost, "/targets/"+k8sTarget+"/registration-tokens", nil, bearer(w.adminA), h)
+	expect(t, rt, http.StatusCreated, "")
+	if cmd := rt.str("install_command"); !strings.Contains(cmd, "helm upgrade --install opengent-operator") ||
+		!strings.Contains(cmd, "--namespace opengent-system") || !strings.Contains(cmd, "--set-file registration.token=") {
+		t.Fatalf("kubernetes install command: %s", strings.ReplaceAll(cmd, rt.str("token"), "<token>"))
+	}
+	expect(t, c.do(http.MethodDelete, "/targets/"+k8sTarget, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 }
 
 func TestMemberTargetsBeyondProjectPageLimit(t *testing.T) {

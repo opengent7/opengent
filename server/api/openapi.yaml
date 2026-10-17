@@ -2811,7 +2811,9 @@ paths:
       tags: [targets]
       summary: 接入机器
       description: |
-        租户管理员。M1a 只支持 `docker` 类型；新机器默认租户共享。创建后生成注册令牌并在主机上执行安装命令。
+        租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
+        安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
+        按机器类型生成。
         错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -9294,6 +9296,9 @@ components:
           format: date-time
         install_command:
           type: string
+          description: |
+            一次性的安装命令（令牌从临时文件读取，不出现在进程参数中）。`docker` 机器为 Node Agent 安装脚本；`kubernetes` 机器为
+            `helm upgrade --install opengent-operator … --namespace opengent-system`，需在能访问目标集群的终端执行。
 
     NodeResources:
       type: object

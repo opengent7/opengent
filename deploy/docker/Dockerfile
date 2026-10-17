@@ -1,4 +1,4 @@
-# OpenGent 平台组件镜像（server、gateway、node、egress），构建上下文为仓库根目录：
+# OpenGent 平台组件镜像（server、gateway、node、egress、operator），构建上下文为仓库根目录：
 #   docker build -f deploy/docker/Dockerfile --target server -t opengent/server .
 # Compose 部署见 deploy/compose。
 
@@ -41,7 +41,7 @@ COPY server/ ./
 ARG VERSION=dev
 ARG COMMIT=none
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    for c in server gateway node egress; do \
+    for c in server gateway node egress operator; do \
       go build -trimpath -ldflags "-s -w -X github.com/opengent7/opengent/server/internal/version.Version=${VERSION} -X github.com/opengent7/opengent/server/internal/version.Commit=${COMMIT}" \
         -o /out/$c ./cmd/$c || exit 1; \
     done
@@ -97,4 +97,10 @@ ENTRYPOINT ["/usr/local/bin/opengent-node"]
 FROM gcr.io/distroless/static-debian12:nonroot AS egress
 COPY --from=build /out/egress /usr/local/bin/opengent-egress
 ENTRYPOINT ["/usr/local/bin/opengent-egress"]
+CMD ["run"]
+
+# K8s / K3s Operator（M2 K2）：在目标集群中以 Deployment 运行，只访问 K8s API 与 Tunnel Hub，非 root。
+FROM gcr.io/distroless/static-debian12:nonroot AS operator
+COPY --from=build /out/operator /usr/local/bin/opengent-operator
+ENTRYPOINT ["/usr/local/bin/opengent-operator"]
 CMD ["run"]

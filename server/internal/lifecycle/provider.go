@@ -37,5 +37,5 @@ func (c *Controller) providerFor(inst sqlc.AgentInstance) Provider {
 
 // instanceRef 是实例在 Provider 中的标识。
 func instanceRef(inst sqlc.AgentInstance) provider.Instance {
-	return provider.Instance{ID: inst.ID, TenantID: inst.TenantID, NodeID: inst.NodeID.String}
+	return provider.Instance{ID: inst.ID, TenantID: inst.TenantID, ProjectID: inst.ProjectID, NodeID: inst.NodeID.String}
 }

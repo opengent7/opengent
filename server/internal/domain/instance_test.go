@@ -147,6 +147,7 @@ func TestValidateInstanceClass(t *testing.T) {
 		{"too much memory", "x", InstanceClass{CPUMillis: 2000, MemoryBytes: 1 << 40, DiskBytes: 20 << 30}, "standard", docker, "", ErrInvalidClassResources},
 		{"no target types", "x", std, "standard", nil, "", ErrInvalidTargetTypes},
 		{"unknown target type", "x", std, "standard", []string{"lambda"}, "", ErrInvalidTargetTypes},
+		{"kubernetes allows gvisor", "x", std, "gvisor", []string{"kubernetes"}, "", nil},
 		{"gvisor on docker", "x", std, "gvisor", docker, "", ErrSandboxNotSupported},
 		{"below tenant minimum", "x", std, "standard", docker, "gvisor", ErrSandboxBelowMinimum},
 	}

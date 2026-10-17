@@ -29,7 +29,7 @@ func (f *fakeNodes) OpenStream(_ context.Context, nodeID, instanceID string, por
 	return nil, errors.New("no stream in tests")
 }
 
-var inst = provider.Instance{ID: "ins_a", TenantID: "tnt_a", NodeID: "nod_a"}
+var inst = provider.Instance{ID: "ins_a", TenantID: "tnt_a", ProjectID: "prj_a", NodeID: "nod_a"}
 
 func TestEnsureStopDeleteMapToNodeControlMessages(t *testing.T) {
 	nodes := &fakeNodes{}
@@ -55,7 +55,7 @@ func TestEnsureStopDeleteMapToNodeControlMessages(t *testing.T) {
 		}
 	}
 	ensure := nodes.sent[0].GetEnsure()
-	if ensure.GetOperationId() != "op_a.1" || ensure.GetInstanceId() != "ins_a" || ensure.GetTenantId() != "tnt_a" ||
+	if ensure.GetOperationId() != "op_a.1" || ensure.GetInstanceId() != "ins_a" || ensure.GetTenantId() != "tnt_a" || ensure.GetProjectId() != "prj_a" ||
 		ensure.GetImage() != "img@sha256:1" || ensure.GetSandboxRuntime() != "runsc" || ensure.GetEnv()["OPENGENT_INSTANCE_ID"] != "ins_a" {
 		t.Fatalf("ensure = %+v", ensure)
 	}

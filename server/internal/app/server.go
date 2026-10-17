@@ -244,6 +244,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Development: cfg.IsDevelopment(),
 		PublicURL:   cfg.HTTP.PublicURL, EnrollAddr: cfg.Tunnel.EnrollPublicAddr, HubAddr: cfg.Tunnel.HubPublicAddr,
 		ServerName: cfg.Tunnel.ServerName, RegistrationTTL: cfg.Tunnel.RegistrationTokenTTL,
+		OperatorChart: cfg.Tunnel.OperatorChart,
 	}
 	if ca != nil {
 		install.CAFingerprint = tunnel.CertificateFingerprint(ca.Certificate())

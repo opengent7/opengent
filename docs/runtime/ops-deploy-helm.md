@@ -1,10 +1,10 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-10-17（M2 H1；本地 OrbStack Kubernetes 1.36 安装与升级验证）
-> 关联代码：deploy/helm/opengent/、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go
+> 最后核对：2026-10-17（M2 K2：Operator Chart；本地 OrbStack Kubernetes 1.36 验证）
+> 关联代码：deploy/helm/opengent/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go
 
-平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 随 M2 H3 提供；多副本 Gateway 的隧道路由随 H2 提供。
+平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 是 `deploy/helm/opengent-operator`（见下文"执行目标集群：Operator"）；多副本 Gateway 的隧道路由随 H2 提供。
 
 ## 安装
 
@@ -21,6 +21,16 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 - **节点接入**：注册（8443，`<release>-enroll`，指向 server）与隧道（8444，`<release>-hub`，指向 Gateway）是 TCP，默认 `service.tunnel.type=LoadBalancer`；节点访问到的地址写入 `tunnel.enrollPublicAddr` / `tunnel.hubPublicAddr`，`tunnel.serverName` 为节点校验的证书名。
 - **数据库**：默认带一个单实例 PostgreSQL（`postgresql.enabled`）；生产建议外部高可用 PostgreSQL ≥ 15，设置 `database.url`（或放进 `secrets.existingSecret` 的 `database-url`）。server 启动时迁移，迁移由 PostgreSQL advisory lock 串行化，`server.replicas` 可以大于 1；server 与 Gateway 的 initContainer 分别等待数据库可连接、迁移创建应用角色，避免启动顺序导致的重启。
 - **对象存储**：`objectstore.endpoint` 指向任意 S3 兼容服务（D-047），或 `objectstore.silo.enabled` 启用自带的 PGSTY Silo（AGPL-3.0，独立服务，D-049）。
+
+## 执行目标集群：Operator
+
+把 K8s / K3s 集群接入为执行目标（模式 A）：用 API 创建 `kubernetes` 类型的机器并生成注册令牌（Admin Web 的接入向导在 M2 K5 提供），在能访问该集群的终端执行响应中的安装命令（`helm upgrade --install opengent-operator <Chart> --namespace opengent-system --create-namespace --set-string platform.* … --set-file registration.token=…`）。Chart 地址取自控制面配置 `tunnel.operator_chart`（默认阿里云仓库的 OCI 地址，随 H3 发布）。
+
+- 必须装在 `opengent-system`：实例的 NetworkPolicy 只放行该命名空间的入站，Chart 在其他命名空间安装时直接失败。
+- CRD `AgentInstance` 位于 Chart 的 `crds/`，由 Helm 在首次安装时创建（升级不修改 CRD，CRD 变更时需先 `kubectl apply -f crds/`）。卸载 Chart 不删除 CRD 与实例命名空间。
+- 默认两个副本以 Lease 选主；只有主副本调和实例并连接 Tunnel Hub。Operator 需要能访问 `platform.enrollAddr`（首次注册）与 `platform.hubAddr`，地址与证书名同 Node Agent 的安装参数。
+- 身份保存在 Secret `opengent-operator-identity`（注册后令牌即失效）。迁移到另一个平台：卸载 Chart、删除该 Secret，用新令牌重新安装。
+- 本地验证：OrbStack Kubernetes 1.36 上平台 Chart + Operator Chart，安装后 5 秒内机器 `Ready`；在其上创建实例（真实 Runtime 镜像）约 12 秒 `running`，停止、启动、休眠、唤醒、删除与到期清除均正常；删除主副本 Pod 后新的主副本接管，实例 Pod 不变、资源无重复。
 
 ## 密钥与 CA
 

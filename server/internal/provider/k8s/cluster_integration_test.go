@@ -1,0 +1,216 @@
+//go:build integration
+
+package k8s
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/go-logr/logr"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
+)
+
+// pauseImage 是长期运行、不需要写文件的最小镜像（k3s 使用的 pause 镜像，Docker Hub 可拉取），用来在不拉取 Runtime
+// 镜像的情况下验证调和与阶段。
+const pauseImage = "docker.io/rancher/mirrored-pause:3.6@sha256:74c4244427b7312c5b901fe0f67cbc53683d06f4f24c6faee65d4182bf0fa893"
+
+// TestClusterLifecycleOnARealAPIServer 在真实集群上运行 Reconciler，验证 Operator 依赖的实例操作（M2 K2）：
+// 创建后运行、重复下发不重复创建、停止保留卷、再次启动、失败回报、删除后不留资源。设置 OPENGENT_TEST_KUBECONTEXT 时运行。
+func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
+	cfg := testClusterConfig(t)
+	kube := kubernetes.NewForConfigOrDie(cfg)
+	ctrl.SetLogger(logr.FromSlogHandler(slog.New(slog.NewTextHandler(io.Discard, nil)).Handler()))
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	managed := labels.SelectorFromSet(labels.Set{LabelManagedBy: ManagedBy})
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+		Scheme:  scheme,
+		Metrics: metricsserver.Options{BindAddress: "0"},
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&corev1.Pod{}: {Label: managed}, &appsv1.StatefulSet{}: {Label: managed},
+		}},
+		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		t.Fatal(err)
+	}
+	mctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- mgr.Start(mctx) }()
+	t.Cleanup(func() { stop(); <-done })
+	if !mgr.GetCache().WaitForCacheSync(mctx) {
+		t.Fatal("cache did not sync")
+	}
+
+	k := NewCluster(mgr.GetClient())
+	tenant, project, instance := ids.New(ids.Tenant), ids.New(ids.Project), ids.New(ids.Instance)
+	ns, _ := NamespaceName(tenant, project)
+	name, _ := InstanceName(instance)
+	t.Cleanup(func() { _ = kube.CoreV1().Namespaces().Delete(context.Background(), ns, metav1.DeleteOptions{}) })
+	spec := EnsureSpec{
+		InstanceID: instance, TenantID: tenant, ProjectID: project, Image: pauseImage,
+		Resources: v1alpha1.InstanceResources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: 1 << 30},
+		Env:       map[string]string{"OPENGENT_INSTANCE_ID": instance},
+	}
+	wait := func(t *testing.T, attempt string, timeout time.Duration) Result {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		r, err := k.WaitResult(ctx, instance, attempt)
+		if err != nil {
+			ai, _ := k.Find(context.Background(), instance)
+			t.Fatalf("attempt %s: %v (status %+v)", attempt, err, ai)
+		}
+		return r
+	}
+	ctx := context.Background()
+
+	t.Run("ensure creates the namespace and a running pod", func(t *testing.T) {
+		spec.AttemptID = "op_1.1"
+		if _, err := k.Ensure(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		if r := wait(t, "op_1.1", 3*time.Minute); r.Phase != v1alpha1.PhaseRunning {
+			t.Fatalf("result %+v", r)
+		}
+		nsObj, err := kube.CoreV1().Namespaces().Get(ctx, ns, metav1.GetOptions{})
+		if err != nil || nsObj.Labels["pod-security.kubernetes.io/enforce"] != "baseline" {
+			t.Fatalf("namespace: %v %v", nsObj.GetLabels(), err)
+		}
+		if _, err := kube.CoreV1().Secrets(ns).Get(ctx, name+"-bootstrap", metav1.GetOptions{}); err != nil {
+			t.Fatalf("bootstrap secret: %v", err)
+		}
+	})
+
+	t.Run("a repeated attempt after reconnecting does not create anything new", func(t *testing.T) {
+		pod, err := kube.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec.AttemptID = "op_1.2"
+		if _, err := k.Ensure(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		if r := wait(t, "op_1.2", time.Minute); r.Phase != v1alpha1.PhaseRunning {
+			t.Fatalf("result %+v", r)
+		}
+		again, err := kube.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{})
+		if err != nil || again.UID != pod.UID {
+			t.Fatalf("pod was replaced: %v", err)
+		}
+		list, err := k.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, ai := range list {
+			if ai.Spec.InstanceID == instance {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("got %d agent instances, want 1", n)
+		}
+	})
+
+	var pvcUID string
+	t.Run("stop scales to zero and keeps the volume", func(t *testing.T) {
+		pvc, err := kube.CoreV1().PersistentVolumeClaims(ns).Get(ctx, name+"-home", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pvcUID = string(pvc.UID)
+		if _, err := k.Stop(ctx, instance, "op_2.1", 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if r := wait(t, "op_2.1", 2*time.Minute); r.Phase != v1alpha1.PhaseStopped {
+			t.Fatalf("result %+v", r)
+		}
+		if _, err := kube.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("pod still exists: %v", err)
+		}
+		pvc, err = kube.CoreV1().PersistentVolumeClaims(ns).Get(ctx, name+"-home", metav1.GetOptions{})
+		if err != nil || string(pvc.UID) != pvcUID {
+			t.Fatalf("volume not kept: %v", err)
+		}
+	})
+
+	t.Run("start again reuses the volume", func(t *testing.T) {
+		spec.AttemptID = "op_3.1"
+		if _, err := k.Ensure(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		if r := wait(t, "op_3.1", 2*time.Minute); r.Phase != v1alpha1.PhaseRunning {
+			t.Fatalf("result %+v", r)
+		}
+		pvc, err := kube.CoreV1().PersistentVolumeClaims(ns).Get(ctx, name+"-home", metav1.GetOptions{})
+		if err != nil || string(pvc.UID) != pvcUID {
+			t.Fatalf("volume replaced: %v", err)
+		}
+	})
+
+	t.Run("an image that cannot be pulled is reported as failed", func(t *testing.T) {
+		bad := spec
+		bad.AttemptID = "op_4.1"
+		bad.Image = "docker.io/opengent/does-not-exist@sha256:" + "0000000000000000000000000000000000000000000000000000000000000000"
+		if _, err := k.Ensure(ctx, bad); err != nil {
+			t.Fatal(err)
+		}
+		if r := wait(t, "op_4.1", 3*time.Minute); r.Phase != v1alpha1.PhaseFailed || r.OK() {
+			t.Fatalf("result %+v", r)
+		}
+	})
+
+	t.Run("delete removes every instance resource", func(t *testing.T) {
+		if err := k.Delete(ctx, instance); err != nil {
+			t.Fatal(err)
+		}
+		wctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+		if err := k.WaitGone(wctx, instance); err != nil {
+			t.Fatal(err)
+		}
+		sel := metav1.ListOptions{LabelSelector: LabelInstance + "=" + instance}
+		deadline := time.Now().Add(time.Minute)
+		for {
+			sts, _ := kube.AppsV1().StatefulSets(ns).List(ctx, sel)
+			pvcs, _ := kube.CoreV1().PersistentVolumeClaims(ns).List(ctx, sel)
+			svcs, _ := kube.CoreV1().Services(ns).List(ctx, sel)
+			if len(sts.Items)+len(pvcs.Items)+len(svcs.Items) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("left behind: %d statefulsets, %d pvcs, %d services", len(sts.Items), len(pvcs.Items), len(svcs.Items))
+			}
+			time.Sleep(time.Second)
+		}
+		if err := k.Delete(ctx, instance); err != nil {
+			t.Fatalf("deleting again must be a no-op: %v", err)
+		}
+		if _, err := k.Stop(ctx, instance, "op_6.1", 0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("stop after delete: %v", err)
+		}
+	})
+}

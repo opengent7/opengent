@@ -1,0 +1,288 @@
+// Package operator 是 K8s / K3s Operator（模式 A，需求文档 §8.3；M2 K2）的隧道侧逻辑：以整个集群为一个节点接入 Tunnel
+// Hub，复用 Node Agent 的控制消息（Ensure / Stop / Delete / 对账 / 心跳），把指令写成 AgentInstance 的期望状态，由
+// provider/k8s 的 Reconciler 调和为集群资源，再按尝试编号回报结果。
+package operator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/provider/k8s"
+	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+// Instances 是 Operator 需要的实例操作（*k8s.Cluster 满足该接口）。
+type Instances interface {
+	Ensure(ctx context.Context, s k8s.EnsureSpec) (*v1alpha1.AgentInstance, error)
+	Stop(ctx context.Context, instanceID, attemptID string, grace time.Duration) (*v1alpha1.AgentInstance, error)
+	Delete(ctx context.Context, instanceID string) error
+	WaitResult(ctx context.Context, instanceID, attemptID string) (k8s.Result, error)
+	WaitGone(ctx context.Context, instanceID string) error
+	Find(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error)
+	List(ctx context.Context) ([]v1alpha1.AgentInstance, error)
+	Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error)
+}
+
+// Sender 经隧道发送消息（*tunnel.Agent 满足该接口）。
+type Sender interface {
+	Send(ctx context.Context, msg *tunnelv1.AgentMessage) error
+}
+
+// 实例在隧道协议中的状态（与 Node Agent 一致）。
+const (
+	StateRunning = "running"
+	StateStopped = "stopped"
+	StateMissing = "missing"
+)
+
+// operationTimeout 是单个实例操作的上限（含拉取镜像），与 Node Agent 一致。
+const operationTimeout = 15 * time.Minute
+
+// Agent 处理控制消息。同一实例的操作串行执行，不同实例并行。
+type Agent struct {
+	inst   Instances
+	info   func(ctx context.Context) *tunnelv1.NodeInfo
+	logger *slog.Logger
+
+	mu     sync.Mutex
+	sender Sender
+	locks  map[string]*sync.Mutex
+	wg     sync.WaitGroup
+	// reconcileMu 与 Node Agent 相同：保证全量对账快照不会排在更新的操作结果之后（见 nodeagent.Agent）。
+	reconcileMu sync.RWMutex
+}
+
+// New 创建 Agent。info 返回 Hello 中上报的集群信息。
+func New(inst Instances, info func(ctx context.Context) *tunnelv1.NodeInfo, logger *slog.Logger) *Agent {
+	return &Agent{inst: inst, info: info, logger: logger, locks: map[string]*sync.Mutex{}}
+}
+
+// SetSender 设置回报结果用的发送方。
+func (a *Agent) SetSender(s Sender) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sender = s
+}
+
+// Wait 等待进行中的操作结束。
+func (a *Agent) Wait() { a.wg.Wait() }
+
+// ReconcileGuard 返回全量对账发送与实例操作共用的顺序锁。
+func (a *Agent) ReconcileGuard() sync.Locker { return &a.reconcileMu }
+
+func (a *Agent) lock(instanceID string) *sync.Mutex {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	l, ok := a.locks[instanceID]
+	if !ok {
+		l = &sync.Mutex{}
+		a.locks[instanceID] = l
+	}
+	return l
+}
+
+// HandleControl 实现 tunnel.ControlHandler：操作异步执行，完成后回报结果与实例状态。操作脱离隧道会话的取消信号，
+// 连接中断不打断进行中的操作；期望状态写在 AgentInstance 中，重复下发同一尝试只会得到同一组资源。
+func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlMessage) {
+	var (
+		opID, instanceID string
+		run              func(ctx context.Context) error
+	)
+	switch m := msg.GetPayload().(type) {
+	case *tunnelv1.ControlMessage_Ensure:
+		e := m.Ensure
+		opID, instanceID = e.GetOperationId(), e.GetInstanceId()
+		spec := k8s.EnsureSpec{
+			AttemptID: opID, InstanceID: instanceID, TenantID: e.GetTenantId(), ProjectID: e.GetProjectId(), Image: e.GetImage(),
+			Resources: v1alpha1.InstanceResources{
+				CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(), DiskBytes: e.GetLimits().GetDiskBytes(),
+			},
+			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(),
+		}
+		run = func(ctx context.Context) error {
+			if _, err := a.inst.Ensure(ctx, spec); err != nil {
+				return err
+			}
+			return a.wait(ctx, instanceID, opID)
+		}
+	case *tunnelv1.ControlMessage_Stop:
+		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
+		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
+		run = func(ctx context.Context) error {
+			if _, err := a.inst.Stop(ctx, instanceID, opID, grace); err != nil {
+				if errors.Is(err, k8s.ErrNotFound) {
+					return nil // 实例不存在视为已停止（与 Docker 目标一致）
+				}
+				return err
+			}
+			return a.wait(ctx, instanceID, opID)
+		}
+	case *tunnelv1.ControlMessage_Delete:
+		opID, instanceID = m.Delete.GetOperationId(), m.Delete.GetInstanceId()
+		run = func(ctx context.Context) error {
+			if err := a.inst.Delete(ctx, instanceID); err != nil {
+				return err
+			}
+			return a.inst.WaitGone(ctx, instanceID)
+		}
+	case *tunnelv1.ControlMessage_EgressPolicy:
+		// 出站代理 DaemonSet 与策略下发在 N1 实现；此前实例的 NetworkPolicy 不放行任何出站。
+		a.logger.Debug("egress policy ignored until the egress proxy is deployed", "version", m.EgressPolicy.GetVersion())
+		return
+	default:
+		a.logger.Warn("ignoring unknown control message", "type", fmt.Sprintf("%T", msg.GetPayload()))
+		return
+	}
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		l := a.lock(instanceID)
+		l.Lock()
+		defer l.Unlock()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), operationTimeout)
+		defer cancel()
+		err := run(ctx)
+		res := &tunnelv1.OperationResult{OperationId: opID, Ok: err == nil}
+		if err != nil {
+			res.ErrorCode, res.Message = errorCode(err), err.Error()
+			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
+		}
+		a.reportOperation(ctx, instanceID, res)
+	}()
+}
+
+// errFailed 包装 AgentInstance 回报的失败阶段。
+var errFailed = errors.New("instance failed")
+
+func (a *Agent) wait(ctx context.Context, instanceID, attemptID string) error {
+	r, err := a.inst.WaitResult(ctx, instanceID, attemptID)
+	if err != nil {
+		return err
+	}
+	if !r.OK() {
+		return fmt.Errorf("%w: %s", errFailed, r.Message)
+	}
+	return nil
+}
+
+// statusTimeout 限制操作结束后读取实例状态的时间。
+const statusTimeout = 10 * time.Second
+
+func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tunnelv1.OperationResult) {
+	a.reconcileMu.RLock()
+	defer a.reconcileMu.RUnlock()
+	a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}})
+	statusCtx, cancel := context.WithTimeout(ctx, statusTimeout)
+	defer cancel()
+	ai, err := a.inst.Find(statusCtx, instanceID)
+	var st *tunnelv1.InstanceStatus
+	switch {
+	case errors.Is(err, k8s.ErrNotFound):
+		st = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
+	case err != nil:
+		return
+	default:
+		st = statusOf(ai)
+	}
+	a.send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: st}})
+}
+
+// send 尽力发送；未连接时丢弃，重连后的全量对账会补齐实例状态。
+func (a *Agent) send(msg *tunnelv1.AgentMessage) {
+	a.mu.Lock()
+	s := a.sender
+	a.mu.Unlock()
+	if s == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.Send(ctx, msg); err != nil {
+		a.logger.Debug("message not delivered; reconcile will catch up", "error", err)
+	}
+}
+
+// reconcileTimeout 限制一次全量对账的读取时间。
+const reconcileTimeout = 30 * time.Second
+
+// Reconcile 返回集群中全部实例的实际状态（以 AgentInstance 为准）。
+func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
+	listCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
+	list, err := a.inst.List(listCtx)
+	if err != nil {
+		a.logger.WarnContext(ctx, "reconcile", "error", err)
+		return nil
+	}
+	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
+	for i := range list {
+		if !list[i].DeletionTimestamp.IsZero() {
+			continue
+		}
+		r.Instances = append(r.Instances, statusOf(&list[i]))
+	}
+	return r
+}
+
+// Heartbeat 返回运行中实例的已分配资源与数量。集群没有宿主防火墙，出站隔离由 NetworkPolicy 保证，因此防火墙状态
+// 报告为不需要（与 Node Agent 的 internal 网络模式相同）。
+func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
+	hb := &tunnelv1.Heartbeat{HostFirewall: &tunnelv1.HostFirewallStatus{Healthy: true, TransitionSequence: 1}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	list, err := a.inst.List(ctx)
+	if err != nil {
+		a.logger.Warn("collect usage", "error", err)
+		return hb
+	}
+	used := &tunnelv1.Resources{}
+	var running int32
+	for i := range list {
+		if list[i].Status.Phase == v1alpha1.PhaseRunning && list[i].Spec.Running && list[i].DeletionTimestamp.IsZero() {
+			used.CpuMillis += list[i].Spec.Resources.CPUMillis
+			used.MemoryBytes += list[i].Spec.Resources.MemoryBytes
+			running++
+		}
+	}
+	hb.Used, hb.RunningInstances = used, running
+	return hb
+}
+
+// NodeInfo 返回 Hello 中上报的集群信息。
+func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return a.info(ctx)
+}
+
+// Dial 连到实例 Pod 的端口（供隧道 OpenStream 使用）。
+func (a *Agent) Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
+	return a.inst.Dial(ctx, instanceID, port)
+}
+
+func statusOf(ai *v1alpha1.AgentInstance) *tunnelv1.InstanceStatus {
+	st := &tunnelv1.InstanceStatus{InstanceId: ai.Spec.InstanceID, State: StateStopped, Detail: ai.Status.Phase}
+	if ai.Status.Message != "" {
+		st.Detail += ": " + ai.Status.Message
+	}
+	if ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseRunning {
+		st.State = StateRunning
+	}
+	return st
+}
+
+func errorCode(err error) string {
+	switch {
+	case errors.Is(err, k8s.ErrNotFound):
+		return "INSTANCE_NOT_FOUND"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "TIMEOUT"
+	}
+	return "PROVIDER_ERROR"
+}

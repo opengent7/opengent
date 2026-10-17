@@ -1,0 +1,9 @@
+OpenGent Operator {{ .Chart.AppVersion }} is installed in {{ .Release.Namespace }}.
+
+The elected replica registers the cluster with the platform on first start (the registration token is single use) and
+keeps the identity in the Secret opengent-operator-identity. The execution target becomes Ready in Admin Web once the
+tunnel is connected:
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/opengent-operator
+
+To move the cluster to another platform, uninstall the chart, delete that Secret and install again with a new token.

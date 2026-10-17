@@ -1,10 +1,20 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-17（D-050：K8s 实例 Pod 不设 runAsNonRoot）
+> 最后核对：2026-10-17（D-051：K8s Operator 复用节点协议，controller-runtime）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-051 K8s / K3s Operator：复用节点隧道协议，controller-runtime 调和 AgentInstance（2026-10-17，有效）
+
+- 背景：M2 K2 需要把 K8s / K3s 集群接入为执行目标（模式 A，PRD §8.3.1），并且调和代码要与模式 B（控制面直连 API Server）共用（AGENTS.md §2）。
+- 决策：
+  - Operator 以整个集群为一个节点接入 Tunnel Hub，复用 Node Agent 的注册、控制消息、对账与心跳；控制面继续用节点型 Provider（`provider/node`）驱动，不为模式 A 另写 Provider。协议只做向后兼容的扩展：EnsureInstance 增加 `project_id`（命名空间按租户 + 项目，D-047），NodeInfo 增加 `cluster`（集群版本、节点、StorageClass、RuntimeClass）。
+  - 新增依赖 `sigs.k8s.io/controller-runtime`（v0.25，与已有的 client-go v0.37 配套）：Manager、Lease 选主、按标签过滤的 informer 缓存与 server-side apply。调和器与实例操作在 `provider/k8s`（只依赖 `client.Client`），Operator 的隧道侧在 `internal/operator`。
+  - 期望状态写入 `AgentInstance`（带尝试编号），调和器回写阶段与已完成的尝试；Operator 按尝试编号等待并回报结果。这样重复下发或换主后只会 apply 同名资源，不会重复创建。
+  - 身份保存在 `opengent-system` 的 Secret 中（Deployment 没有稳定的本地磁盘）；安装命令为 Helm，令牌经 `--set-file` 从临时文件读取。
+- 放弃：手写 informer 与选主（重复 controller-runtime 的成熟实现）；Operator 直接创建资源而不经 CRD（无法在换主、断线后从集群恢复期望状态，也不便模式 B 共用）；身份保存在 PVC（多一个有状态依赖，且换节点时需要卷迁移）。
 
 ## D-050 K8s 实例 Pod 不设 `runAsNonRoot`，Pod Security 为 baseline（2026-10-17，有效）
 

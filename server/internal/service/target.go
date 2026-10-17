@@ -35,6 +35,8 @@ type InstallInfo struct {
 	ServerName      string
 	CAFingerprint   string
 	RegistrationTTL time.Duration
+	// OperatorChart 是 K8s / K3s 目标安装命令中的 Operator Chart。
+	OperatorChart string
 }
 
 // TargetService 管理执行目标（机器）与节点（需求文档 §6.8.7、§8；M1a 任务 B2）。
@@ -427,6 +429,11 @@ func (s *TargetService) installCommand(targetType, token string) string {
 	u, _ := url.Parse(i.PublicURL)
 	if i.Development && u != nil && u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1") {
 		protocols, dev = "=https,http", " --development"
+	}
+	if targetType == "kubernetes" {
+		// 模式 A（需求文档 §8.3.1）：在能访问目标集群的终端执行 Helm。令牌经 --set-file 从临时文件读取，不出现在进程参数中。
+		return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%%s' %s > "$og_token_file"; helm upgrade --install opengent-operator %s --namespace opengent-system --create-namespace --set-string platform.enrollAddr=%s --set-string platform.hubAddr=%s --set-string platform.serverName=%s --set-string platform.caFingerprint=%s --set-file registration.token="$og_token_file")`,
+			quote(token), quote(i.OperatorChart), quote(i.EnrollAddr), quote(i.HubAddr), quote(i.ServerName), quote(i.CAFingerprint))
 	}
 	// printf is a shell builtin; the one-time token never becomes a subprocess argument.
 	return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%%s' %s > "$og_token_file"; curl -fsSL --proto %s --proto-redir '=https' %s | sudo bash -s -- --url %s --mode %s --enroll %s --hub %s --server-name %s --ca-fingerprint %s --token-file "$og_token_file"%s)`,
