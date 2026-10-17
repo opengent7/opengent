@@ -1,0 +1,17 @@
+OpenGent {{ .Chart.AppVersion }} 已部署到命名空间 {{ .Release.Namespace }}。
+
+平台地址：{{ .Values.publicURL }}（Admin Web 在 /admin/）
+超级管理员：{{ .Values.bootstrap.adminEmail }}
+{{- if not .Values.secrets.existingSecret }}
+初始密码：kubectl -n {{ .Release.Namespace }} get secret {{ include "opengent.secretName" . }} -o jsonpath='{.data.admin-password}' | base64 -d
+{{- end }}
+
+节点接入地址（必须能从节点访问）：
+  注册 {{ .Values.tunnel.enrollPublicAddr }} → Service {{ include "opengent.fullname" . }}-enroll（8443）
+  隧道 {{ .Values.tunnel.hubPublicAddr }} → Service {{ include "opengent.fullname" . }}-hub（8444）
+
+本地试用：kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "opengent.fullname" . }}-gateway 8080:{{ .Values.service.http.port }}
+{{- if gt (int .Values.gateway.replicas) 1 }}
+
+注意：gateway.replicas > 1 需要 M2 H2 的隧道归属路由（Redis），在此之前节点隧道与控制面可能落在不同副本上。
+{{- end }}

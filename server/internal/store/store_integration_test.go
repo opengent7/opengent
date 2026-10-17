@@ -412,3 +412,41 @@ func TestRLSInstanceEvents(t *testing.T) {
 		t.Fatal("only the platform scope may prune events")
 	}
 }
+
+// startEmptyPostgres 启动一个未迁移的数据库，返回连接串。
+func startEmptyPostgres(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	ctr, err := postgres.Run(ctx, "postgres:16-alpine",
+		postgres.WithDatabase("opengent"), postgres.WithUsername("opengent"), postgres.WithPassword("opengent"),
+		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
+			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
+	if err != nil {
+		t.Fatalf("start postgres: %v", err)
+	}
+	t.Cleanup(func() { _ = testcontainers.TerminateContainer(ctr) })
+	url, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return url
+}
+
+// 多个控制面副本同时启动（Helm 部署）时迁移由 advisory lock 串行化：全部成功，库只迁移一次。
+func TestConcurrentMigrationsFromSeveralReplicas(t *testing.T) {
+	url := startEmptyPostgres(t)
+	errs := make(chan error, 3)
+	for range 3 {
+		go func() { errs <- Migrate(context.Background(), url, discard) }()
+	}
+	for range 3 {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent migrate: %v", err)
+		}
+	}
+	s, err := Open(context.Background(), url, 2, "opengent_app")
+	if err != nil {
+		t.Fatalf("open after concurrent migrations: %v", err)
+	}
+	s.Close()
+}

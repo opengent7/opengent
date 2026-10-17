@@ -1,0 +1,112 @@
+# OpenGent 平台 Helm Chart 的默认值（M2 H1）。生产部署至少要设置 publicURL、envDomain 与对外暴露方式。
+
+image:
+  # 平台镜像所在仓库（D-047：发布到现有阿里云仓库）。
+  registry: registry.cn-hangzhou.aliyuncs.com/opengent
+  # 为空时使用 Chart 的 appVersion。
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# production 或 development（只在本地开发使用 development）。
+mode: production
+
+# 平台地址（Admin Web、用户 Web 与 API），不带结尾的 /。
+publicURL: https://opengent.example.com
+# 实例域名：SaaS 必须是与平台不同的可注册域名（PRD §7.7），私有化部署可用 env.<平台域名>。
+envDomain: env.example.com
+envScheme: https
+# 允许跨域访问平台 API 与实例的来源；为空时为 publicURL 与桌面端渲染进程 t3code://app。
+allowedOrigins: []
+
+secrets:
+  # 已有的 Secret（键：signing-key、master-key、admin-password，外部数据库时另需 database-url）。为空时由 Chart
+  # 生成并在升级时沿用（lookup）；生产环境建议自行管理。
+  existingSecret: ""
+
+ca:
+  # 平台内部 CA（节点证书、平台组件 mTLS）。已有 Secret 的键为 ca.pem、ca-key.pem（PKCS#8、PKCS#1 RSA 或 SEC1 EC）。
+  # 为空时由 Chart 首次安装时生成（genCA）并在升级时沿用。CA 变化会使已注册节点失效。
+  existingSecret: ""
+
+bootstrap:
+  adminEmail: admin@opengent.local
+  adminName: Super Admin
+
+database:
+  # 外部 PostgreSQL（≥ 15）。为空且 postgresql.enabled 时使用 Chart 自带的数据库；也可放在 secrets.existingSecret 的
+  # database-url 键中。
+  url: ""
+  maxConns: 20
+
+# 自带的单实例 PostgreSQL（适合试用与小规模私有化；生产建议外部高可用数据库）。
+postgresql:
+  enabled: true
+  image: postgres:16-alpine
+  storage: 10Gi
+  storageClassName: ""
+  resources: {}
+
+server:
+  # 控制面副本数；迁移由 advisory lock 串行化，多副本可以同时启动。
+  replicas: 1
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  # 受信任的反向代理（Gateway 所在的 Pod 网段）。
+  trustedProxies: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+  lifecycle:
+    workers: 10
+
+gateway:
+  # 多副本的隧道路由（Redis 记录隧道归属）随 M2 H2 交付；在此之前保持 1 个副本。
+  replicas: 1
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+
+# 对外暴露：HTTP 走 Ingress 或 Service；节点注册（8443，控制面）与隧道（8444，Gateway）是 TCP，需要 LoadBalancer
+# 或 NodePort，且地址必须写入 tunnel.enrollPublicAddr / hubPublicAddr。
+service:
+  http:
+    type: ClusterIP
+    port: 80
+  tunnel:
+    type: LoadBalancer
+    annotations: {}
+
+tunnel:
+  # 节点看到的注册与隧道地址（host:port）。
+  enrollPublicAddr: tunnel.example.com:8443
+  hubPublicAddr: tunnel.example.com:8444
+  serverName: tunnel.example.com
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # 平台域名与实例泛域名都要指向 Gateway。
+  hosts: []
+  tls: []
+
+mail:
+  smtpAddr: ""
+  from: OpenGent <noreply@opengent.local>
+  username: ""
+  password: ""
+  requireTLS: true
+
+# S3 兼容对象存储（快照、桌面安装包；D-047）。可指向任意 S3 服务，或启用自带的 Silo（D-049，AGPL-3.0，独立服务）。
+objectstore:
+  endpoint: ""
+  secure: true
+  region: us-east-1
+  bucket: opengent
+  addressingStyle: auto
+  accessKey: ""
+  secretKey: ""
+  silo:
+    enabled: false
+    image: pgsty/silo:RELEASE.2026-10-15T00-00-00Z@sha256:aaac6bce13eb99316b3c88bd20143fc3c38ab607585256a411a095c44ee57f62
+    storage: 20Gi
+    storageClassName: ""

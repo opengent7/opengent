@@ -87,7 +87,7 @@ func LoadCA(certPEM, keyPEM []byte, c clock.Clock) (*CA, error) {
 	if kb == nil {
 		return nil, errors.New("CA key: no PEM block")
 	}
-	parsed, err := x509.ParsePKCS8PrivateKey(kb.Bytes)
+	parsed, err := parsePrivateKey(kb)
 	if err != nil {
 		return nil, fmt.Errorf("parse CA key: %w", err)
 	}
@@ -254,4 +254,16 @@ func randomSerial() *big.Int {
 func publicKeysEqual(a, b any) bool {
 	ea, ok := a.(interface{ Equal(crypto.PublicKey) bool })
 	return ok && ea.Equal(b)
+}
+
+// parsePrivateKey 接受 PKCS#8（平台生成的 CA）以及 PKCS#1 RSA、SEC1 EC 私钥（例如 Helm 的 genCA 与 openssl 的默认输出）。
+func parsePrivateKey(block *pem.Block) (any, error) {
+	switch block.Type {
+	case "RSA PRIVATE KEY":
+		return x509.ParsePKCS1PrivateKey(block.Bytes)
+	case "EC PRIVATE KEY":
+		return x509.ParseECPrivateKey(block.Bytes)
+	default:
+		return x509.ParsePKCS8PrivateKey(block.Bytes)
+	}
 }

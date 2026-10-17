@@ -1,0 +1,24 @@
+{{- if not .Values.ca.existingSecret }}
+{{- $name := printf "%s-ca" (include "opengent.fullname" .) }}
+{{- $old := (lookup "v1" "Secret" .Release.Namespace $name).data | default dict }}
+{{- /* 平台内部 CA：首次安装时生成（PKCS#1 RSA，平台接受），升级时沿用；CA 变化会使已注册的节点失效。 */}}
+{{- $cert := get $old "ca.pem" }}
+{{- $key := get $old "ca-key.pem" }}
+{{- if not $cert }}
+{{- $ca := genCA "OpenGent Platform CA" 3650 }}
+{{- $cert = $ca.Cert | b64enc }}
+{{- $key = $ca.Key | b64enc }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  ca.pem: {{ $cert }}
+  ca-key.pem: {{ $key }}
+{{- end }}

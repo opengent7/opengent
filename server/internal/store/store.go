@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -86,7 +87,12 @@ func Migrate(ctx context.Context, url string, logger *slog.Logger) error {
 	}
 	db := stdlib.OpenDB(*connCfg)
 	defer func() { _ = db.Close() }()
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
+	// 多副本同时启动时（Helm 部署），PostgreSQL advisory lock 保证只有一个副本执行迁移，其余等待后发现已是最新。
+	locker, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		return fmt.Errorf("create migration lock: %w", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"), goose.WithSessionLocker(locker))
 	if err != nil {
 		return fmt.Errorf("create migration provider: %w", err)
 	}

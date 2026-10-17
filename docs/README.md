@@ -127,6 +127,7 @@ flowchart LR
 | [ops-desktop-release.md](runtime/ops-desktop-release.md) | 有效 | 桌面端打包与签名：开发测试阶段的自签名材料、macOS / Linux 签名与核对、CI 密钥、正式签名计划 |
 | [ops-local-dev.md](runtime/ops-local-dev.md) | 有效 | 本地开发：工具链、常用命令、go run 调试、集成测试注意事项 |
 | [ops-deploy-compose.md](runtime/ops-deploy-compose.md) | 有效 | 单机 Compose 部署：首次启动、接入同机 Docker 机器、Runtime 镜像、使用实例、端到端检查、排障 |
+| [ops-deploy-helm.md](runtime/ops-deploy-helm.md) | 有效 | 平台 Helm Chart：安装、对外暴露（HTTP、节点注册与隧道）、数据库与对象存储、密钥与 CA 的生成与沿用、安全设置与当前限制 |
 | [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、配额、策略触发的停止 |
 | [spec-api-errors.md](runtime/spec-api-errors.md) | 有效 | 平台 API 与 Gateway 的错误格式、错误码与实例失败原因 |
 | [spec-usage-metering.md](runtime/spec-usage-metering.md) | 有效 | 用量计量口径：原始事件、小时汇总、指标与维度、保留期 |
@@ -140,7 +141,6 @@ flowchart LR
 | [guide-member-client.md](runtime/guide-member-client.md) | 有效 | 成员使用用户 Web 与桌面端：登录、我的实例、Workspace 与上传、个人设置、双模式、更新 |
 | [guide-admin-platform.md](runtime/guide-admin-platform.md) | 有效 | 超级管理员使用 Admin Web 平台区：上线准备（Runtime 版本、系统设置、套餐）、租户管理、跨租户查看与审计、Agent 目录 |
 
-后续预计建立：`ops-deploy-helm.md`（M2）。
 
 ### archive/
 

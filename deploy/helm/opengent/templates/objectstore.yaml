@@ -1,0 +1,98 @@
+{{- if or .Values.objectstore.endpoint .Values.objectstore.silo.enabled }}
+{{- $fullname := include "opengent.fullname" . }}
+{{- $name := printf "%s-objectstore" $fullname }}
+{{- $old := (lookup "v1" "Secret" .Release.Namespace $name).data | default dict }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  access-key: {{ .Values.objectstore.accessKey | default "opengent" | b64enc }}
+  {{- if .Values.objectstore.secretKey }}
+  secret-key: {{ .Values.objectstore.secretKey | b64enc }}
+  {{- else }}
+  secret-key: {{ get $old "secret-key" | default (randAlphaNum 40 | b64enc) }}
+  {{- end }}
+{{- end }}
+{{- if .Values.objectstore.silo.enabled }}
+{{- $fullname := include "opengent.fullname" . }}
+---
+# 自带的 S3 兼容对象存储：PGSTY Silo（MinIO 社区分支，AGPL-3.0，作为独立服务运行；D-049）。
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-silo
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: objectstore
+spec:
+  selector:
+    {{- include "opengent.selector" . | nindent 4 }}
+    app.kubernetes.io/component: objectstore
+  ports:
+    - name: s3
+      port: 9000
+      targetPort: 9000
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-silo
+  labels:
+    {{- include "opengent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: objectstore
+spec:
+  serviceName: {{ $fullname }}-silo
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "opengent.selector" . | nindent 6 }}
+      app.kubernetes.io/component: objectstore
+  template:
+    metadata:
+      labels:
+        {{- include "opengent.selector" . | nindent 8 }}
+        app.kubernetes.io/component: objectstore
+    spec:
+      containers:
+        - name: silo
+          image: {{ .Values.objectstore.silo.image }}
+          args: ["server", "/data"]
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}-objectstore
+                  key: access-key
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}-objectstore
+                  key: secret-key
+          ports:
+            - containerPort: 9000
+          readinessProbe:
+            httpGet:
+              path: /minio/health/ready
+              port: 9000
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.objectstore.silo.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.objectstore.silo.storage }}
+{{- end }}
