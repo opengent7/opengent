@@ -89,6 +89,42 @@ message NodeInfo {
   repeated string sandbox_runtimes = 8;
   string cgroup_version = 9;
   Resources capacity = 10;
+  // K8s / K3s 目标的 Operator 以整个集群为一个节点接入，在此上报集群信息（M2 K2）；Node Agent 不发送。
+  ClusterInfo cluster = 11;
+}
+
+// ClusterInfo 是 Operator 上报的集群版本、节点、StorageClass 与 RuntimeClass（需求文档 §8.3、§8.7）。
+// 集群的容量（各节点可分配资源之和）在 NodeInfo.capacity 中。
+message ClusterInfo {
+  // API Server 版本，例如 v1.36.2+k3s1。
+  string version = 1;
+  repeated ClusterNode nodes = 2;
+  repeated StorageClass storage_classes = 3;
+  repeated RuntimeClass runtime_classes = 4;
+}
+
+message ClusterNode {
+  string name = 1;
+  bool ready = 2;
+  string arch = 3;
+  string os_image = 4;
+  string kernel = 5;
+  string container_runtime = 6;
+  Resources allocatable = 7;
+  map<string, string> labels = 8;
+}
+
+message StorageClass {
+  string name = 1;
+  string provisioner = 2;
+  bool is_default = 3;
+  bool allow_expansion = 4;
+}
+
+message RuntimeClass {
+  string name = 1;
+  // CRI handler，例如 runc、runsc；控制面按它把沙箱等级映射为 runtimeClassName。
+  string handler = 2;
 }
 
 message Resources {
@@ -241,6 +277,8 @@ message EnsureInstance {
   string tenant_id = 6;
   // 传给实例的非敏感环境变量；密钥由 Runtime Agent 启动后经隧道拉取，不经此下发。
   map<string, string> env = 7;
+  // 实例所属项目；K8s 目标按租户 + 项目确定命名空间（D-047）。
+  string project_id = 8;
 }
 
 message StopInstance {

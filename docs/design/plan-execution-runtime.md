@@ -94,6 +94,8 @@ Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出�
 
 渲染实现在 `server/internal/provider/k8s`（CRD 类型 `provider/k8s/api/v1alpha1`，CRD 清单 `provider/k8s/crd/`，由 `make gen` 生成）。资源名为 `ins-<实例 ULID>`（K8s 名称不允许下划线），引导 Secret、PVC 分别加 `-bootstrap`、`-home` 后缀；一个 PVC 以 `home`、`workspace` 两个子目录挂载到 `/home/agent` 与 `/workspace`。加固与 Docker 目标一致：`drop: [ALL]` 后只加 SETUID / SETGID、禁止提权、只读根文件系统、seccomp RuntimeDefault、`/tmp`、`/run`、`/var/lib/opengent-runtime`、`/run/opengent/secrets` 为内存卷、不挂载 ServiceAccount 令牌、`fsGroup` 为 agent。命名空间的 Pod Security 为 baseline（og-init 需要 SETUID / SETGID，不设 `runAsNonRoot`，见 D-050）。
 
+调和由 `provider/k8s.Reconciler` 完成（Operator 与模式 B 共用）：实例操作把期望状态与尝试编号写入 `AgentInstance`，调和器以 server-side apply 应用上述资源并回写阶段（`Pending` / `Running` / `Stopped` / `Failed`）与已完成的尝试，Operator 据此回报结果（M2 K2，D-051；实现细节见 `docs/runtime/arch-platform.md`"实例（K8s / K3s）"）。
+
 集群级组件（每个目标集群一套，部署在 `opengent-system` 命名空间）：
 
 | 组件 | 模式 A：Operator | 模式 B：API 直连 |

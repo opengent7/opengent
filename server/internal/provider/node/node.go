@@ -26,7 +26,7 @@ func New(nodes tunnel.NodeControl) *Provider { return &Provider{nodes: nodes} }
 // Ensure 下发 EnsureInstance。
 func (p *Provider) Ensure(ctx context.Context, r provider.EnsureRequest) error {
 	return p.send(ctx, r.Instance, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
-		OperationId: r.AttemptID, InstanceId: r.Instance.ID, TenantId: r.Instance.TenantID, Image: r.Image,
+		OperationId: r.AttemptID, InstanceId: r.Instance.ID, TenantId: r.Instance.TenantID, ProjectId: r.Instance.ProjectID, Image: r.Image,
 		Limits:         &tunnelv1.Resources{CpuMillis: r.Resources.CPUMillis, MemoryBytes: r.Resources.MemoryBytes, DiskBytes: r.Resources.DiskBytes},
 		SandboxRuntime: r.SandboxRuntime,
 		Env:            r.Env,

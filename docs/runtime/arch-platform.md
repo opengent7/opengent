@@ -1,8 +1,8 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-17（M2 U1：生命周期控制器经 Provider 接口驱动目标）
-> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/、t3code/apps/server/src/opengent/providerConfigReload.ts
+> 最后核对：2026-10-17（M2 K2：K8s / K3s Operator）
+> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M1b 修复，2026-10-16）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
@@ -13,6 +13,7 @@
 | 控制面 | `server/cmd/server` | 平台 API（`/api/v1`）、认证与授权、租户 / 项目 / 成员、机器与节点、Agent 目录与 Runtime 版本、模型供应商、实例生命周期控制器（River 任务队列）、节点注册服务 |
 | Gateway | `server/cmd/gateway` | 统一入口：`/api/v1` 反向代理、Admin Web（`/admin/`，`http.admin_root`；M3 前 `/` 跳转到 `/admin/`）、节点安装文件下载、实例域名代理与平台层鉴权；承载 Tunnel Hub 与 NodeControlService（D-019、D-021） |
 | Node Agent | `server/cmd/node` | `opengent-node register / run`：经隧道接收指令，用 Docker Provider 管理实例容器、卷与网络，上报心跳、实例状态与对账结果 |
+| Operator | `server/cmd/operator` | K8s / K3s 目标（模式 A）：在目标集群中以 Deployment 运行（`opengent-system`，Lease 选主），以整个集群为一个节点接入 Tunnel Hub，把指令写成 `AgentInstance` 并调和为集群资源（见下文"实例（K8s / K3s）"） |
 | og-init | `server/cmd/og-init` | 实例容器的 PID 1 之后的极小 root 进程：以对应用户启动 Runtime Agent 与 T3，代签配对凭据（D-010、D-020） |
 | Runtime Agent | `server/cmd/runtime-agent` | 实例内伴随进程：转发端口与控制 API，把平台配置交给 og-init 启动 T3 |
 | 出站代理 | `server/cmd/egress` | 每个 Docker 节点一个 `opengent-egress`：DNS 引流与 SNI / Host 判定的白名单代理（`arch-egress.md`） |
@@ -121,17 +122,27 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 - 时间一律以 UTC 存取与返回（RFC 3339）。
 - 文案：错误 `message`、邮件、站内通知按 `Accept-Language` 本地化（go-i18n，zh-CN / en-US）。
 
+## 实例（K8s / K3s）
+
+K8s / K3s 目标（`targets.type = kubernetes`）在模式 A 中由 Operator 接入（PRD §8.3.1；D-051）。安装命令是 `helm upgrade --install opengent-operator … --namespace opengent-system`（Chart `deploy/helm/opengent-operator`，令牌经 `--set-file` 从临时文件读取）。
+
+- 身份：选主成功的副本首次启动时用注册令牌注册（与 Node Agent 相同的 CSR 流程），身份、平台 CA、证书与私钥保存在 Secret `opengent-operator-identity` 中，证书轮换后写回；换 Pod 或换主后沿用。只有主副本连接 Tunnel Hub。
+- 节点模型：整个集群是一个节点。Hello 上报集群版本、各节点（就绪、架构、内核、可分配资源、标签）、StorageClass 与 RuntimeClass（`ClusterInfo`）；容量为就绪节点可分配 CPU / 内存之和，沙箱运行时为 `runc` 加各 RuntimeClass 的 handler。控制面目前只存储容量与运行时，集群明细的展示在 K5。心跳的宿主防火墙状态固定为不需要（隔离由 NetworkPolicy 保证）。
+- 指令：控制面仍用节点型 Provider 下发 EnsureInstance / StopInstance / DeleteInstance（EnsureInstance 带 `project_id`）。Operator 在租户 + 项目命名空间 `og-<租户>-<项目>` 中以 server-side apply 写入 `AgentInstance`（期望状态与尝试编号），调和器（`provider/k8s.Reconciler`，模式 B 共用）渲染并 apply 引导 Secret、PVC、Headless Service、NetworkPolicy 与 StatefulSet（属主为 `AgentInstance`），并回写阶段：Pod 就绪且来自当前模板版本为 `Running`，副本为 0 且 Pod 已删除为 `Stopped`，镜像拉取失败、配置错误、反复崩溃或无法调度为 `Failed`。Operator 按尝试编号等待阶段后回报结果；停止时按请求的宽限时间删除 Pod（模板宽限为 120 秒），删除用前台级联，`AgentInstance` 在 StatefulSet、Pod 与 PVC 都删除后消失。同一实例的操作串行执行；重复下发同一实例只会更新同名资源，隧道断开或换主后不会重复创建。
+- 对账与数据流：全量对账以 `AgentInstance` 为准（删除中的不上报）；OpenStream 由 Operator 直连实例 Pod 的地址与端口（Runtime Agent 的 7443 / 7444），实例 NetworkPolicy 只放行来自 `opengent-system` 的入站。
+- 权限：ClusterRole 管理命名空间、`AgentInstance`、StatefulSet、Service、PVC、NetworkPolicy 与 Pod；Secret 只能创建与 apply，不能跨命名空间读取或列举；身份 Secret 与 Lease 的读写权限只在 `opengent-system`。只缓存带 `app.kubernetes.io/managed-by=opengent` 标签的 Pod 与 StatefulSet。
+
 ## 当前范围与限制
 
 以下能力目前以简化方式提供，或在后续阶段实现；替换时同步修改本节：
 
 | 能力 | 当前实现 | 计划 |
 | --- | --- | --- |
-| 管理界面 | Admin Web（`/admin/`）覆盖 PRD §10.2 的 P0 页面；K8s 接入向导、快照、对象存储与镜像仓库设置未提供 | 随 M2 能力补充 |
+| 管理界面 | Admin Web（`/admin/`）覆盖 PRD §10.2 的 P0 页面；接入 K8s 目标可用 API（安装命令为 Helm），向导、集群明细、快照、对象存储与镜像仓库设置未提供 | 随 M2 能力补充（K5 等） |
 | 成员客户端 | M3 改造版用户 Web（Gateway 提供）与桌面端，经 OpenGent 线路访问实例（请求头 + 票据）；只有 Cookie 时只允许读取（D-038） | 其余 M3 客户端能力见 `design/plan-m3-client.md` |
 | 模型 Key | 租户级模型供应商（每种类型一条，可限定项目）引用租户级密钥；成员可绑定自己的 `env` 密钥覆盖同名变量 | 真实 Key 不进入实例的 LLM 代理（P2） |
 | Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M2，依赖对象存储） |
-| 实例出站 | Docker：每实例内部网络 + 节点出站代理 + 宿主机 nftables（`arch-egress.md`）；开放模式只用于本地开发 | K8s（M2） |
+| 实例出站 | Docker：每实例内部网络 + 节点出站代理 + 宿主机 nftables（`arch-egress.md`）；开放模式只用于本地开发。K8s：实例 NetworkPolicy 只放行出站代理，出站代理 DaemonSet 尚未部署，因此暂时没有出站 | K8s 出站代理（M2 N1） |
 | 生命周期 | 创建、启动、停止、休眠、唤醒（显式与访问唤醒）、重启、保持唤醒、钉住、删除（宽限与撤销）、重试；空闲自动休眠（`spec-lifecycle-policy.md`） | 升级、快照、重建（M2）；空闲条件 5（标签页可见）与 7（CPU 阈值）细化（M2）；长期未用回收（M4） |
 | 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格只能是 `standard` 沙箱等级 | Docker 上的 gVisor（M5） |
 | Skill、MCP 与插件 | 包存于 PostgreSQL（单个 ≤ 10 MB）；适配 Claude Code 与 Codex | 对象存储（M2）；OpenCode、Cursor 适配 |

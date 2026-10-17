@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -17,7 +18,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/yaml"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -32,34 +35,10 @@ var (
 // TestRenderedResourcesOnARealAPIServer 在真实集群上验证 CRD 与渲染结果（M2 K1）：设置 OPENGENT_TEST_KUBECONTEXT 时运行。
 // 只创建 og- 前缀的命名空间并在结束时删除；CRD 若由本测试安装则一并删除。StatefulSet 保持 0 副本，不拉取镜像。
 func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
-	kubeContext := os.Getenv("OPENGENT_TEST_KUBECONTEXT")
-	if kubeContext == "" {
-		t.Skip("set OPENGENT_TEST_KUBECONTEXT to a disposable cluster context")
-	}
-	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
-		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{CurrentContext: kubeContext}).ClientConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := testClusterConfig(t)
 	kube := kubernetes.NewForConfigOrDie(cfg)
 	dyn := dynamic.NewForConfigOrDie(cfg)
 	ctx := context.Background()
-
-	// CRD：读取 controller-gen 生成的文件安装；集群中已有时保留原样。
-	raw, err := os.ReadFile("crd/opengent.io_agentinstances.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	crd := &unstructured.Unstructured{}
-	if err := yaml.Unmarshal(raw, &crd.Object); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dyn.Resource(crdGVR).Create(ctx, crd, metav1.CreateOptions{}); err == nil {
-		t.Cleanup(func() { _ = dyn.Resource(crdGVR).Delete(context.Background(), crd.GetName(), metav1.DeleteOptions{}) })
-	} else if !apierrors.IsAlreadyExists(err) {
-		t.Fatal(err)
-	}
-	waitCRDEstablished(t, dyn, crd.GetName())
 
 	tenant, project, instance := ids.New(ids.Tenant), ids.New(ids.Project), ids.New(ids.Instance)
 	nsRes, err := RenderNamespace(tenant, project, NamespaceQuota{Instances: 2, CPUMillis: 4000, MemoryBytes: 8 << 30, DiskBytes: 50 << 30})
@@ -136,17 +115,67 @@ func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cur, err := kube.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		cur.Spec.Replicas = next.StatefulSet.Spec.Replicas
-		// 只做 dry-run：不在测试集群中真正拉起 Pod。
-		got, err := kube.AppsV1().StatefulSets(ns).Update(ctx, cur, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
+		var got *appsv1.StatefulSet
+		// StatefulSet 控制器刚创建后会更新状态，读取与更新之间可能冲突。
+		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			cur, err := kube.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			cur.Spec.Replicas = next.StatefulSet.Spec.Replicas
+			// 只做 dry-run：不在测试集群中真正拉起 Pod。
+			got, err = kube.AppsV1().StatefulSets(ns).Update(ctx, cur, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
+			return err
+		})
 		if err != nil || *got.Spec.Replicas != 1 {
 			t.Fatalf("scale to 1: %v", err)
 		}
 	})
+}
+
+// testClusterConfig 返回 OPENGENT_TEST_KUBECONTEXT 指向的一次性集群的连接，并确保 CRD 已安装（由本次测试安装时结束后删除）。
+func testClusterConfig(t *testing.T) *rest.Config {
+	t.Helper()
+	kubeContext := os.Getenv("OPENGENT_TEST_KUBECONTEXT")
+	if kubeContext == "" {
+		t.Skip("set OPENGENT_TEST_KUBECONTEXT to a disposable cluster context")
+	}
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{CurrentContext: kubeContext}).ClientConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dyn := dynamic.NewForConfigOrDie(cfg)
+	ctx := context.Background()
+
+	// CRD：读取 controller-gen 生成的文件安装；集群中已有时保留原样。
+	raw, err := os.ReadFile("crd/opengent.io_agentinstances.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crd := &unstructured.Unstructured{}
+	if err := yaml.Unmarshal(raw, &crd.Object); err != nil {
+		t.Fatal(err)
+	}
+	// 上一个测试删除的 CRD 可能仍在删除中：等它消失后重新安装。
+	deadline := time.Now().Add(time.Minute)
+	for {
+		cur, err := dyn.Resource(crdGVR).Get(ctx, crd.GetName(), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) || (err == nil && cur.GetDeletionTimestamp() == nil) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("CRD %s is still being deleted: %v", crd.GetName(), err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if _, err := dyn.Resource(crdGVR).Create(ctx, crd, metav1.CreateOptions{}); err == nil {
+		t.Cleanup(func() { _ = dyn.Resource(crdGVR).Delete(context.Background(), crd.GetName(), metav1.DeleteOptions{}) })
+	} else if !apierrors.IsAlreadyExists(err) {
+		t.Fatal(err)
+	}
+	waitCRDEstablished(t, dyn, crd.GetName())
+	return cfg
 }
 
 func toUnstructured(t *testing.T, obj runtime.Object) *unstructured.Unstructured {

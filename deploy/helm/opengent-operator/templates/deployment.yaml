@@ -1,0 +1,97 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "opengent-operator.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "opengent-operator.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "opengent-operator.selector" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "opengent-operator.name" . }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: {{ include "opengent-operator.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [run]
+          env:
+            - name: OPENGENT_OPERATOR_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: OPENGENT_OPERATOR_LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            - name: OPENGENT_OPERATOR_CLUSTER_NAME
+              value: {{ .Values.clusterName | quote }}
+            - name: OPENGENT_OPERATOR_ENROLL
+              value: {{ .Values.platform.enrollAddr | quote }}
+            - name: OPENGENT_OPERATOR_HUB
+              value: {{ .Values.platform.hubAddr | quote }}
+            - name: OPENGENT_OPERATOR_SERVER_NAME
+              value: {{ .Values.platform.serverName | quote }}
+            - name: OPENGENT_OPERATOR_CA_FINGERPRINT
+              value: {{ .Values.platform.caFingerprint | quote }}
+            - name: OPENGENT_OPERATOR_TOKEN_FILE
+              value: /etc/opengent-operator/registration/token
+            - name: OPENGENT_OPERATOR_LEADER_ELECTION
+              value: "1"
+          ports:
+            - name: metrics
+              containerPort: 8080
+            - name: health
+              containerPort: 8081
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: registration
+              mountPath: /etc/opengent-operator/registration
+              readOnly: true
+      volumes:
+        # 注册后不再需要令牌；Secret 不存在时（已注册、未提供令牌）卷为空。
+        - name: registration
+          secret:
+            secretName: {{ include "opengent-operator.registrationSecret" . }}
+            optional: true
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

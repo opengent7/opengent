@@ -44,6 +44,7 @@ gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）生成；有 pnpm
 	cd $(SERVER_DIR) && go tool sqlc generate
 	cd $(SERVER_DIR)/proto && go tool buf lint && go tool buf generate
 	cd $(SERVER_DIR) && go tool controller-gen object paths=./internal/provider/k8s/api/... crd paths=./internal/provider/k8s/api/... output:crd:dir=./internal/provider/k8s/crd
+	cp $(SERVER_DIR)/internal/provider/k8s/crd/*.yaml deploy/helm/opengent-operator/crds/
 	@if command -v pnpm >/dev/null 2>&1; then pnpm -C sdk/typescript gen; else echo "pnpm 不可用，跳过 TypeScript SDK 生成"; fi
 
 migrate: ## goose up（数据库连接串取自 OPENGENT_DATABASE__URL）

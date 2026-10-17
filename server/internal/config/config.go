@@ -120,6 +120,8 @@ type Tunnel struct {
 	CAKeyFile            string        `koanf:"ca_key_file"`
 	NodeCertTTL          time.Duration `koanf:"node_cert_ttl"`
 	RegistrationTokenTTL time.Duration `koanf:"registration_token_ttl"`
+	// OperatorChart 是 K8s / K3s 目标安装命令中的 Operator Helm Chart（OCI 地址，M2 K2 / H3）。
+	OperatorChart string `koanf:"operator_chart"`
 }
 
 // Secrets 是密钥加密配置。MasterKey 是 32 字节主密钥（标准 Base64），用于信封加密（internal/secret）；
@@ -245,6 +247,7 @@ var serverDefaults = map[string]any{
 	"tunnel.server_name":            "localhost",
 	"tunnel.node_cert_ttl":          "720h",
 	"tunnel.registration_token_ttl": "24h",
+	"tunnel.operator_chart":         "oci://registry.cn-hangzhou.aliyuncs.com/opengent/charts/opengent-operator",
 	"mail.require_tls":              true,
 	"lifecycle.workers":             10,
 	"lifecycle.ensure_timeout":      "15m",

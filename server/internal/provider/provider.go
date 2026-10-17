@@ -7,9 +7,10 @@ import "time"
 
 // Instance 标识一个实例及其所在位置。NodeID 只对有节点的目标有意义（见 Capabilities.Nodes）。
 type Instance struct {
-	ID       string
-	TenantID string
-	NodeID   string
+	ID        string
+	TenantID  string
+	ProjectID string
+	NodeID    string
 }
 
 // Resources 是实例的资源上限。

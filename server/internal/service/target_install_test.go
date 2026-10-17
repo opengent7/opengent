@@ -60,3 +60,42 @@ done
 		t.Fatal("remote HTTP must not be allowed")
 	}
 }
+
+//nolint:gosec // Synthetic token and executable mock confined to t.TempDir verify the generated shell command.
+func TestKubernetesInstallCommandRunsHelmWithTokenFile(t *testing.T) {
+	dir := t.TempDir()
+	// The fake helm saves argv and the contents of the --set-file source.
+	script := `#!/bin/sh
+printf '%s\n' "$@" > "$INSTALL_TEST_DIR/args"
+for a in "$@"; do
+ case "$a" in registration.token=*) f="${a#registration.token=}"; cat "$f" > "$INSTALL_TEST_DIR/token";; esac
+done
+`
+	if err := os.WriteFile(filepath.Join(dir, "helm"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	token := "ogn_test'$(exit 8)"
+	svc := &TargetService{install: InstallInfo{
+		PublicURL: "https://platform.example", EnrollAddr: "platform.example:8443", HubAddr: "platform.example:8444",
+		ServerName: "platform.example", CAFingerprint: "ab12", OperatorChart: "oci://registry.example/charts/opengent-operator",
+	}}
+	command := svc.installCommand("kubernetes", token)
+	cmd := exec.Command("bash", "-c", command) //nolint:gosec // The generated shell command is the subject of this test.
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "INSTALL_TEST_DIR="+dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("command failed: %v %s", err, out)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	got, _ := os.ReadFile(filepath.Join(dir, "token"))
+	if strings.Contains(string(args), token) || string(got) != token {
+		t.Fatal("registration token leaked into arguments or was corrupted")
+	}
+	for _, want := range []string{
+		"upgrade", "oci://registry.example/charts/opengent-operator", "opengent-system",
+		"platform.enrollAddr=platform.example:8443", "platform.hubAddr=platform.example:8444", "platform.caFingerprint=ab12",
+	} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("helm arguments missing %q:\n%s", want, args)
+		}
+	}
+}

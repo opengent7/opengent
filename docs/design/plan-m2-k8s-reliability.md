@@ -1,7 +1,7 @@
 # M2 执行计划：K8s / K3s 目标、统一 Provider 与沙箱平台、数据可靠性
 
 > 状态：草稿
-> 最后核对：2026-10-17（基线提交 08c6697；H1 合并，第 1 步完成；第 9 项确认）
+> 最后核对：2026-10-17（基线提交 d6a8c93；K2 完成）
 > 关联代码：server/cmd/operator/、server/internal/provider/、server/internal/lifecycle/、server/internal/tunnel/、server/internal/gateway/、server/internal/runtimeagent/、server/internal/oginit/、server/proto/tunnel/v1/、deploy/
 
 本文把需求文档（`prd-opengent.md`）§17.1 中的 M2 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§8.1 统一 Provider 接口、§8.3 Kubernetes 目标、§8.6 沙箱与出站、§8.8 沙箱平台接入、§5.3.7 快照重建恢复、§7.5 隧道与多副本、§14 非功能需求），工程约定以 `AGENTS.md` 为准；Provider 接口与 `Capabilities` 见 `plan-execution-runtime.md` 第 1 节，K8s 资源映射的初版设计见第 3 节；沙箱平台的评估与接入门槛见 `research-sandbox-providers.md`（D-046）。M2 的前置是 M1a（已完成），可与 M1b、M3 并行；M3 的 R6（排空）已在 M2 之前完成，快照一致性直接复用。
@@ -15,6 +15,7 @@
 | K1 | 已完成 | 主仓库 PR #54 | CRD `AgentInstance`（`opengent.io/v1alpha1`，controller-gen 生成 DeepCopy 与 CRD，接入 `make gen`）；`provider/k8s` 纯函数渲染命名空间（`og-<租户>-<项目>`、Pod Security baseline、ResourceQuota）与实例资源（引导 Secret、PVC、Headless Service、NetworkPolicy、StatefulSet），加固与 Docker 目标一致；golden 测试；`OPENGENT_TEST_KUBECONTEXT` 集成测试在真实 API Server（OrbStack K8s 1.36）上验证 CRD 校验、资源被接受、Pod 通过 baseline、启停只改副本数。`runAsNonRoot` 的取舍见第六节第 9 项 |
 | S1 | 已完成 | 主仓库 PR #55 | `internal/objectstore`（`minio-go`，只用通用 S3 操作）：租户 / 平台作用域与键校验（跨租户、`..`、空段一律拒绝）、读写与元数据、未知大小的流式分片上传、按前缀列举、幂等删除、预签名 PUT / GET；`config.ObjectStore`（Endpoint、HTTPS、区域、桶、凭据、寻址风格、自定义 CA、预签名有效期）；Compose 可选 `objectstore` 服务（PGSTY Silo，D-049）。兼容用例在 Silo 上通过；阿里云 OSS 等真实服务的同一用例（`OPENGENT_TEST_S3_*`）待提供凭据后运行。控制面接入随 S2 |
 | H1 | 已完成（单副本 Gateway） | 主仓库 PR #56 | `deploy/helm/opengent`：server（可多副本，迁移加 PostgreSQL advisory lock）、Gateway、自带 PostgreSQL 或外部数据库、可选 Silo / 外部 S3、Ingress、节点注册与隧道的 TCP Service；密钥与 CA 首次生成、升级沿用（`lookup`，`pki.LoadCA` 增加 PKCS#1 / SEC1 私钥）；initContainer 等待数据库与迁移。OrbStack Kubernetes 1.36 安装 0 重启、登录通过、升级后 CA 与密钥不变。Gateway 多副本随 H2；Redis 子 Chart 随 H2 |
+| K2 | 已完成 | 主仓库 feat/m2-k2-operator | `cmd/operator` + `internal/operator`：Lease 选主，主副本用注册令牌注册（身份存 Secret `opengent-operator-identity`）并以整个集群为一个节点连接 Tunnel Hub，复用节点控制消息（EnsureInstance 新增 `project_id`，NodeInfo 新增 `cluster`）；`provider/k8s` 的 `Reconciler` 与 `Cluster`（模式 B 共用）把指令写成 `AgentInstance` 并按尝试编号回报；控制面允许 `kubernetes` 目标，安装命令为 Helm；Operator Chart `deploy/helm/opengent-operator` 与镜像目标 `operator`（D-051）。OrbStack K8s 1.36 上平台 Chart + Operator Chart：安装后 5 秒目标 `Ready`；真实 Runtime 镜像实例约 12 秒 `running`，停止 / 启动 / 休眠 / 唤醒 / 删除 / 清除通过；删除主副本后新主接管，实例 Pod 与资源不重复。集群明细的存储与展示、接入向导留给 K5，出站代理留给 N1，空的租户 + 项目命名空间暂不回收 |
 | — | 未开始 | — | 待确认事项已全部确认（2026-10-17），可以开始第 1 步。初稿（K、B、N、S、H、E 线）与按 D-046 增加的 U 线（统一 Provider 接口与沙箱平台驱动）已于 2026-10-17 合并为本文 |
 
 ## 一、目标与完成标准

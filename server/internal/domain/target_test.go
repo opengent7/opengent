@@ -6,8 +6,10 @@ import (
 )
 
 func TestTargetValidation(t *testing.T) {
-	if ValidateTargetType("docker") != nil || ValidateTargetType("kubernetes") == nil || ValidateTargetType("ssh") == nil {
-		t.Error("only docker is accepted in M1a")
+	for typ, ok := range map[string]bool{"docker": true, "kubernetes": true, "ssh": false, "lambda": false} {
+		if (ValidateTargetType(typ) == nil) != ok {
+			t.Errorf("target type %s: want accepted=%v", typ, ok)
+		}
 	}
 	for l, ok := range map[string]bool{"standard": true, "gvisor": true, "kata": true, "runc": false} {
 		if (ValidateSandboxLevel(l) == nil) != ok {

@@ -1,0 +1,42 @@
+# OpenGent Operator 的默认值（M2 K2）。必须安装在 opengent-system 命名空间：实例的 NetworkPolicy 只放行该命名空间。
+# 安装命令由 Admin Web 接入 K8s 目标时生成（需求文档 §8.3.1 模式 A），其中包含 platform.* 与注册令牌。
+
+image:
+  registry: registry.cn-hangzhou.aliyuncs.com/opengent
+  repository: operator
+  # 为空时使用 Chart 的 appVersion。
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# 两个副本以 Lease 选主，只有主副本调和实例并连接 Tunnel Hub。
+replicaCount: 2
+
+platform:
+  # 节点注册服务（控制面）与 Tunnel Hub（Gateway）的 host:port、TLS 服务器名与平台 CA 指纹（安装命令提供）。
+  enrollAddr: ""
+  hubAddr: ""
+  serverName: ""
+  caFingerprint: ""
+
+registration:
+  # 一次性注册令牌。只在首次注册时使用：注册后身份保存在 Secret opengent-operator-identity 中，令牌随即失效。
+  token: ""
+  # 或使用已有 Secret（键 token）。
+  existingSecret: ""
+
+# 作为节点主机名上报，用于在 Admin Web 中区分集群。
+clusterName: kubernetes
+
+logLevel: info
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

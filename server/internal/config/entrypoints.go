@@ -35,6 +35,44 @@ func LoadNodeEnv(defaultEgressImage string) NodeEntrypoint {
 	}
 }
 
+// OperatorEntrypoint 是 K8s / K3s Operator 的环境配置（M2 K2），由 Helm Chart 注入；同名命令行参数优先。
+type OperatorEntrypoint struct {
+	LogLevel string
+	// Namespace 是 Operator 所在的命名空间：身份 Secret 与选主 Lease 放在这里。
+	Namespace string
+	// IdentitySecret 保存注册后的节点身份、证书与私钥。
+	IdentitySecret string
+	// 首次注册的参数（与 Node Agent 的安装命令相同）；身份 Secret 已存在时不再使用。
+	EnrollAddr    string
+	HubAddr       string
+	ServerName    string
+	CAFingerprint string
+	TokenFile     string
+	// ClusterName 作为节点的主机名上报。
+	ClusterName    string
+	LeaderElection bool
+	HealthAddr     string
+	MetricsAddr    string
+}
+
+// LoadOperatorEnv 读取 Operator 的环境配置。
+func LoadOperatorEnv() OperatorEntrypoint {
+	return OperatorEntrypoint{
+		LogLevel:       envValue("OPENGENT_OPERATOR_LOG_LEVEL", "info"),
+		Namespace:      envValue("OPENGENT_OPERATOR_NAMESPACE", "opengent-system"),
+		IdentitySecret: envValue("OPENGENT_OPERATOR_IDENTITY_SECRET", "opengent-operator-identity"),
+		EnrollAddr:     envValue("OPENGENT_OPERATOR_ENROLL", ""),
+		HubAddr:        envValue("OPENGENT_OPERATOR_HUB", ""),
+		ServerName:     envValue("OPENGENT_OPERATOR_SERVER_NAME", ""),
+		CAFingerprint:  envValue("OPENGENT_OPERATOR_CA_FINGERPRINT", ""),
+		TokenFile:      envValue("OPENGENT_OPERATOR_TOKEN_FILE", "/etc/opengent-operator/registration/token"),
+		ClusterName:    envValue("OPENGENT_OPERATOR_CLUSTER_NAME", "kubernetes"),
+		LeaderElection: envValue("OPENGENT_OPERATOR_LEADER_ELECTION", "1") == "1",
+		HealthAddr:     envValue("OPENGENT_OPERATOR_HEALTH_ADDR", ":8081"),
+		MetricsAddr:    envValue("OPENGENT_OPERATOR_METRICS_ADDR", ":8080"),
+	}
+}
+
 // EgressEntrypoint 是出站代理入口的环境配置；同名命令行参数仍具有更高优先级。
 type EgressEntrypoint struct {
 	LogLevel       string

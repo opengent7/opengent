@@ -1,0 +1,106 @@
+{{- if ne .Release.Namespace "opengent-system" }}
+{{- fail "install the operator in the opengent-system namespace (instance NetworkPolicies only admit that namespace)" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "opengent-operator.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+---
+# 集群级权限：实例所在的租户 + 项目命名空间由 Operator 按需创建（D-047）。Secret 只能创建与 apply（实例引导 Secret），
+# 不能跨命名空间读取或列举。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "opengent-operator.name" . }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [opengent.io]
+    resources: [agentinstances]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [opengent.io]
+    resources: [agentinstances/status]
+    verbs: [get, update, patch]
+  - apiGroups: [opengent.io]
+    resources: [agentinstances/finalizers]
+    verbs: [update]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch, create, patch]
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [services, persistentvolumeclaims, resourcequotas]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [node.k8s.io]
+    resources: [runtimeclasses]
+    verbs: [get, list, watch]
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "opengent-operator.name" . }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "opengent-operator.name" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "opengent-operator.name" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# 本命名空间：身份 Secret（注册后写入、证书轮换时更新）与选主 Lease。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "opengent-operator.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, update, patch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "opengent-operator.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "opengent-operator.name" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "opengent-operator.name" . }}
+    namespace: {{ .Release.Namespace }}

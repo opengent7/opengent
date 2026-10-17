@@ -1,0 +1,226 @@
+package k8s
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	nodev1 "k8s.io/api/node/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
+)
+
+// 实例操作的错误。
+var (
+	ErrNotFound = errors.New("agent instance not found")
+	// ErrNoRuntimeClass 表示集群没有 handler 匹配的 RuntimeClass（例如未安装 gVisor）。
+	ErrNoRuntimeClass = errors.New("no runtime class for the requested sandbox runtime")
+)
+
+// DefaultStopGrace 是 Pod 模板的 terminationGracePeriodSeconds。停止时按请求的宽限时间删除 Pod（只能缩短不能延长），
+// 因此模板取各停止请求宽限时间的上限。
+const DefaultStopGrace = 120
+
+// pollInterval 是等待操作结果时读取 AgentInstance 状态的间隔（读取走 informer 缓存）。
+const pollInterval = time.Second
+
+// Cluster 在一个集群上执行实例操作：把期望状态写入 AgentInstance，由 Reconciler 调和为资源，再按尝试编号等待结果。
+// Operator（模式 A）与控制面（模式 B）共用。
+type Cluster struct {
+	c client.Client
+}
+
+// NewCluster 创建 Cluster。c 的读取可以走缓存。
+func NewCluster(c client.Client) *Cluster { return &Cluster{c: c} }
+
+// EnsureSpec 是让实例运行所需的期望状态。
+type EnsureSpec struct {
+	AttemptID      string
+	InstanceID     string
+	TenantID       string
+	ProjectID      string
+	Image          string
+	Resources      v1alpha1.InstanceResources
+	SandboxRuntime string
+	Env            map[string]string
+}
+
+// Result 是一次尝试的结果。
+type Result struct {
+	Phase   string
+	Message string
+}
+
+// OK 表示尝试成功。
+func (r Result) OK() bool { return r.Phase != v1alpha1.PhaseFailed }
+
+// Ensure 确保命名空间存在并以 server-side apply 写入运行中的 AgentInstance（幂等：同名资源只会被更新）。
+func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInstance, error) {
+	ns, err := RenderNamespace(s.TenantID, s.ProjectID, NamespaceQuota{})
+	if err != nil {
+		return nil, err
+	}
+	if err := Apply(ctx, k.c, ns.Namespace); err != nil {
+		return nil, fmt.Errorf("apply namespace %s: %w", ns.Namespace.Name, err)
+	}
+	name, err := InstanceName(s.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	rc, err := k.runtimeClassFor(ctx, s.SandboxRuntime)
+	if err != nil {
+		return nil, err
+	}
+	spec := v1alpha1.AgentInstanceSpec{
+		InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
+		Running: true, AttemptID: s.AttemptID, RuntimeClassName: rc, StopGraceSeconds: DefaultStopGrace, BootstrapEnv: s.Env,
+	}
+	ai := &v1alpha1.AgentInstance{
+		TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentInstance"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns.Namespace.Name, Labels: instanceLabels(spec)},
+		Spec:       spec,
+	}
+	if err := Apply(ctx, k.c, ai); err != nil {
+		return nil, fmt.Errorf("apply agent instance %s: %w", name, err)
+	}
+	return ai, nil
+}
+
+// runtimeClassFor 把沙箱运行时（CRI handler，例如 runsc）映射为集群中的 RuntimeClass；空值与 runc 使用集群默认。
+func (k *Cluster) runtimeClassFor(ctx context.Context, handler string) (string, error) {
+	if handler == "" || handler == "runc" {
+		return "", nil
+	}
+	list := &nodev1.RuntimeClassList{}
+	if err := k.c.List(ctx, list); err != nil {
+		return "", fmt.Errorf("list runtime classes: %w", err)
+	}
+	for _, rc := range list.Items {
+		if rc.Handler == handler {
+			return rc.Name, nil
+		}
+	}
+	return "", fmt.Errorf("%w %q", ErrNoRuntimeClass, handler)
+}
+
+// Stop 把实例的期望状态改为停止（StatefulSet 缩到 0，卷保留），并按 grace 删除当前 Pod。
+func (k *Cluster) Stop(ctx context.Context, instanceID, attemptID string, grace time.Duration) (*v1alpha1.AgentInstance, error) {
+	ai, err := k.Find(ctx, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	patch := client.MergeFrom(ai.DeepCopy())
+	ai.Spec.Running, ai.Spec.AttemptID = false, attemptID
+	if err := k.c.Patch(ctx, ai, patch); err != nil {
+		return nil, fmt.Errorf("stop %s: %w", ai.Name, err)
+	}
+	seconds := int64(grace / time.Second)
+	if seconds <= 0 {
+		seconds = 30
+	}
+	if seconds < int64(ai.Spec.StopGraceSeconds) || ai.Spec.StopGraceSeconds == 0 {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ai.Namespace, Name: ai.Name + "-0"}}
+		if err := k.c.Delete(ctx, pod, client.GracePeriodSeconds(seconds)); err != nil && !apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("delete pod %s: %w", pod.Name, err)
+		}
+	}
+	return ai, nil
+}
+
+// Delete 删除 AgentInstance；前台级联删除保证它在 StatefulSet、Pod 与 PVC 都删除后才消失。已不存在时返回 nil。
+func (k *Cluster) Delete(ctx context.Context, instanceID string) error {
+	ai, err := k.Find(ctx, instanceID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := k.c.Delete(ctx, ai, client.PropagationPolicy(metav1.DeletePropagationForeground)); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete %s: %w", ai.Name, err)
+	}
+	return nil
+}
+
+// WaitResult 等待 AgentInstance 回报 attemptID 的结果，直到 ctx 结束。
+func (k *Cluster) WaitResult(ctx context.Context, instanceID, attemptID string) (Result, error) {
+	t := time.NewTicker(pollInterval)
+	defer t.Stop()
+	for {
+		ai, err := k.Find(ctx, instanceID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return Result{}, err
+		}
+		if ai != nil && ai.Status.ObservedAttemptID == attemptID && settled(ai.Spec, ai.Status.Phase) {
+			return Result{Phase: ai.Status.Phase, Message: ai.Status.Message}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+// WaitGone 等待 AgentInstance 被删除。
+func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
+	t := time.NewTicker(pollInterval)
+	defer t.Stop()
+	for {
+		if _, err := k.Find(ctx, instanceID); errors.Is(err, ErrNotFound) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+// Find 按实例 ID 标签查找 AgentInstance（Stop / Delete 消息不带租户与项目，因此跨命名空间查找）。
+func (k *Cluster) Find(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {
+	list := &v1alpha1.AgentInstanceList{}
+	if err := k.c.List(ctx, list, client.MatchingLabels{LabelInstance: instanceID}); err != nil {
+		return nil, fmt.Errorf("find %s: %w", instanceID, err)
+	}
+	if len(list.Items) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, instanceID)
+	}
+	return &list.Items[0], nil
+}
+
+// List 返回集群中全部由 OpenGent 管理的实例。
+func (k *Cluster) List(ctx context.Context) ([]v1alpha1.AgentInstance, error) {
+	list := &v1alpha1.AgentInstanceList{}
+	if err := k.c.List(ctx, list, client.MatchingLabels{LabelManagedBy: ManagedBy}); err != nil {
+		return nil, fmt.Errorf("list agent instances: %w", err)
+	}
+	return list.Items, nil
+}
+
+// Dial 连到实例 Pod 的端口（Runtime Agent 的 mTLS 端口）。调用方需能直达 Pod 网络（Operator 在集群内运行）。
+func (k *Cluster) Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
+	ai, err := k.Find(ctx, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	pod := &corev1.Pod{}
+	if err := k.c.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, pod); err != nil {
+		return nil, fmt.Errorf("instance %s has no pod: %w", instanceID, err)
+	}
+	if pod.Status.Phase != corev1.PodRunning || pod.Status.PodIP == "" {
+		return nil, fmt.Errorf("instance %s is not running", instanceID)
+	}
+	var d net.Dialer
+	return d.DialContext(ctx, "tcp", net.JoinHostPort(pod.Status.PodIP, strconv.FormatUint(uint64(port), 10)))
+}
