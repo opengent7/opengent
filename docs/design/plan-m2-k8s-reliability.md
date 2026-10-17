@@ -1,7 +1,7 @@
 # M2 执行计划：K8s / K3s 目标、统一 Provider 与沙箱平台、数据可靠性
 
 > 状态：草稿
-> 最后核对：2026-10-17（基线提交 451a96b；H1 完成，第 1 步完成）
+> 最后核对：2026-10-17（基线提交 08c6697；H1 合并，第 1 步完成；第 9 项确认）
 > 关联代码：server/cmd/operator/、server/internal/provider/、server/internal/lifecycle/、server/internal/tunnel/、server/internal/gateway/、server/internal/runtimeagent/、server/internal/oginit/、server/proto/tunnel/v1/、deploy/
 
 本文把需求文档（`prd-opengent.md`）§17.1 中的 M2 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§8.1 统一 Provider 接口、§8.3 Kubernetes 目标、§8.6 沙箱与出站、§8.8 沙箱平台接入、§5.3.7 快照重建恢复、§7.5 隧道与多副本、§14 非功能需求），工程约定以 `AGENTS.md` 为准；Provider 接口与 `Capabilities` 见 `plan-execution-runtime.md` 第 1 节，K8s 资源映射的初版设计见第 3 节；沙箱平台的评估与接入门槛见 `research-sandbox-providers.md`（D-046）。M2 的前置是 M1a（已完成），可与 M1b、M3 并行；M3 的 R6（排空）已在 M2 之前完成，快照一致性直接复用。
@@ -12,9 +12,9 @@
 | --- | --- | --- | --- |
 | U1 | 已实现（控制器部分） | 主仓库 PR #52 | `lifecycle.Provider`（Ensure / Stop / Delete 异步下发、Dial、Capabilities）与共享类型 `internal/provider`；节点型实现 `provider/node` 包装原有的 EnsureInstance / StopInstance / DeleteInstance 控制消息与 `OpenStream`；控制器经 `Options.ProviderFor` 按实例选择实现，默认用 `Options.Nodes` 包装。现有测试未改断言全部通过；节点级的出站策略消息仍经 `NodeControl`。调度器与 Gateway 依据能力声明工作随 U3 / U5 |
 | U2 | 已完成（Docker） | 主仓库 PR #53 | `provider/providertest`：同一张用例表（能力声明、创建、同一次尝试重复下发幂等、`Dial` 到 Runtime Agent、写入家目录与 Workspace、停止后保留、再启动数据完整、删除后无残留），快照 / 恢复在 S3 / S4 前显式跳过；`TestProviderConformanceDockerNode` 经真实 Tunnel Hub 驱动真实 Node Agent（Docker）通过。后续 K8s 模式 A / B 与沙箱驱动各自提供 Harness |
-| K1 | 已完成 | 主仓库 PR #54 | CRD `AgentInstance`（`opengent.io/v1alpha1`，controller-gen 生成 DeepCopy 与 CRD，接入 `make gen`）；`provider/k8s` 纯函数渲染命名空间（`og-<租户>-<项目>`、Pod Security baseline、ResourceQuota）与实例资源（引导 Secret、PVC、Headless Service、NetworkPolicy、StatefulSet），加固与 Docker 目标一致；golden 测试；`OPENGENT_TEST_KUBECONTEXT` 集成测试在真实 API Server（OrbStack K8s 1.36）上验证 CRD 校验、资源被接受、Pod 通过 baseline、启停只改副本数。`runAsNonRoot` 与 og-init 的冲突见第二节第 9 项 |
+| K1 | 已完成 | 主仓库 PR #54 | CRD `AgentInstance`（`opengent.io/v1alpha1`，controller-gen 生成 DeepCopy 与 CRD，接入 `make gen`）；`provider/k8s` 纯函数渲染命名空间（`og-<租户>-<项目>`、Pod Security baseline、ResourceQuota）与实例资源（引导 Secret、PVC、Headless Service、NetworkPolicy、StatefulSet），加固与 Docker 目标一致；golden 测试；`OPENGENT_TEST_KUBECONTEXT` 集成测试在真实 API Server（OrbStack K8s 1.36）上验证 CRD 校验、资源被接受、Pod 通过 baseline、启停只改副本数。`runAsNonRoot` 的取舍见第六节第 9 项 |
 | S1 | 已完成 | 主仓库 PR #55 | `internal/objectstore`（`minio-go`，只用通用 S3 操作）：租户 / 平台作用域与键校验（跨租户、`..`、空段一律拒绝）、读写与元数据、未知大小的流式分片上传、按前缀列举、幂等删除、预签名 PUT / GET；`config.ObjectStore`（Endpoint、HTTPS、区域、桶、凭据、寻址风格、自定义 CA、预签名有效期）；Compose 可选 `objectstore` 服务（PGSTY Silo，D-049）。兼容用例在 Silo 上通过；阿里云 OSS 等真实服务的同一用例（`OPENGENT_TEST_S3_*`）待提供凭据后运行。控制面接入随 S2 |
-| H1 | 已完成（单副本 Gateway） | 主仓库 feat/m2-h1-helm | `deploy/helm/opengent`：server（可多副本，迁移加 PostgreSQL advisory lock）、Gateway、自带 PostgreSQL 或外部数据库、可选 Silo / 外部 S3、Ingress、节点注册与隧道的 TCP Service；密钥与 CA 首次生成、升级沿用（`lookup`，`pki.LoadCA` 增加 PKCS#1 / SEC1 私钥）；initContainer 等待数据库与迁移。OrbStack Kubernetes 1.36 安装 0 重启、登录通过、升级后 CA 与密钥不变。Gateway 多副本随 H2；Redis 子 Chart 随 H2 |
+| H1 | 已完成（单副本 Gateway） | 主仓库 PR #56 | `deploy/helm/opengent`：server（可多副本，迁移加 PostgreSQL advisory lock）、Gateway、自带 PostgreSQL 或外部数据库、可选 Silo / 外部 S3、Ingress、节点注册与隧道的 TCP Service；密钥与 CA 首次生成、升级沿用（`lookup`，`pki.LoadCA` 增加 PKCS#1 / SEC1 私钥）；initContainer 等待数据库与迁移。OrbStack Kubernetes 1.36 安装 0 重启、登录通过、升级后 CA 与密钥不变。Gateway 多副本随 H2；Redis 子 Chart 随 H2 |
 | — | 未开始 | — | 待确认事项已全部确认（2026-10-17），可以开始第 1 步。初稿（K、B、N、S、H、E 线）与按 D-046 增加的 U 线（统一 Provider 接口与沙箱平台驱动）已于 2026-10-17 合并为本文 |
 
 ## 一、目标与完成标准
@@ -79,11 +79,7 @@
 | 沙箱平台 | §8.8；OpenSandbox 与 E2B 兼容驱动 P1（M2），其余 P2（M7） | 首批只做两个驱动；只接自托管或租户显式开启的 SaaS；平台公开端口、`egress=platform`、Vercel / Daytona / SPACE 不做 |
 | 沙箱目标的出站 | §8.8.3 第 6 点 | 平台侧只放行 Gateway，出站经实例隧道交给平台侧 `opengent-egress`，复用规则、审批与拦截记录 |
 
-**待确认事项**：第 1–8 项均已于 2026-10-17 由产品负责人确认，见第六节（技术取舍记为 D-047）。
-
-**新的待决问题**：
-
-9. **Pod 是否设置 `runAsNonRoot`**：PRD §8.3.2 要求 `runAsNonRoot`，但 §7.3 的设计让 og-init 以 root 启动（只保留 SETUID / SETGID）以切换到 og-runtime 与 agent，Docker 目标即如此。K1 按 Docker 的加固渲染（不设 `runAsNonRoot`，`drop: [ALL]` 后只加 SETUID / SETGID，禁止提权，只读根文件系统，seccomp RuntimeDefault），命名空间的 Pod Security 为 baseline。可选：（a）接受，修订 PRD §8.3.2 的表述；（b）K8s 上改为两个容器分别以 og-runtime / agent 运行，去掉 og-init 的用户切换（Runtime Agent 与 T3 之间改用共享卷上的套接字），可达到 restricted。建议（a），gVisor（L2）下进一步缩小攻击面。
+**待确认事项**：第 1–9 项均已于 2026-10-17 由产品负责人确认，见第六节（技术取舍记为 D-047、D-050）。
 
 ## 三、任务清单
 
@@ -198,3 +194,4 @@ PR 策略沿用 M3：按开发线分别提交，每个 PR 合入后后续分支�
 | 6 | E2B 兼容驱动的验收环境 | 产品负责人另提供一台支持 KVM 的主机，在其上部署两套 E2B 协议的自托管环境：**E2B Embed**（官方单机版，`e2b-dev/runtime` 仓库的 `embed/compose`，原 `e2b-dev/infra`）作为官方行为基准，**CubeSandbox 单机版**验证兼容实现的方言差异。主机要求（取两者较高者）：x86-64（arm64 需内核 ≥ 6.10）、Ubuntu 24.04、内核 ≥ 6.8、cgroup v2、`/dev/kvm` 与 `/dev/net/tun`（虚拟机须开启嵌套虚拟化）、Docker Engine 27+ / Compose 2.24+、内存 ≥ 12 GiB、空闲磁盘 ≥ 20 GiB；两套不同时运行时可共用。E2B 云 Hobby 账号只在主机到位前用于开发期调试 | U7、E2 |
 | 7 | 沙箱目标的出站 | 接受：全部出站经实例隧道与 Gateway 交给平台侧出站代理（`egress=tunnel`），带宽与延迟由平台承担；平台自身白名单直连（`egress=platform`）留到 M7。Gateway 的出站流量计入用量计量（§6.9），便于后续核算 | U4、H2 |
 | 8 | 沙箱模板的构建 | 模板按目标构建：租户接入沙箱目标时，控制面用该目标的平台凭据（租户自己的账号）构建当前默认 Runtime 版本的模板；之后 Runtime 版本变更时，在该目标上首次启动新版本实例前补建（构建期间实例停在 `Starting` 并展示进度，失败按启动失败处理）。模板标识按"目标 × Runtime 版本"记录，平台不持有各沙箱平台的构建凭据，CI 只发布 OCI 镜像 | U5、U7 |
+| 9 | Pod 是否设置 `runAsNonRoot` | 按方案（a）：接受 og-init 以 root 启动（`drop: [ALL]` 后只保留 SETUID / SETGID，切换到 og-runtime 与 agent 后不再持有特权），不设 `runAsNonRoot`，命名空间 Pod Security 为 baseline；PRD §8.3.2 已修订。不采用（b）拆成两个非 root 容器（改动 og-init 与 Runtime Agent ↔ T3 的通信，且与 Docker 目标分叉）；需要更强隔离时用 L2 / L3 沙箱等级（D-050） | K1、K2 |

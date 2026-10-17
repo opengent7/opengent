@@ -1,7 +1,7 @@
 # OpenGent 远程 Coding Agent 控制平台：需求设计文档
 
 > 状态：有效
-> 最后核对：2026-10-17（基线提交 356d02c；沙箱平台接入与统一 Provider 接口）
+> 最后核对：2026-10-17（基线提交 08c6697；§8.3.2 Pod 非 root 要求按 D-050 修订）
 > 关联代码：server/、t3code/、deploy/
 
 | 项目 | 内容 |
@@ -927,7 +927,7 @@ Provider 的实现分两个家族（P0，M2 落地）：
 
 Operator 为每个实例生成的 K8s 资源（CRD、命名空间、StatefulSet、PVC、NetworkPolicy 等）见 [plan-execution-runtime.md](plan-execution-runtime.md) 第 3 节。
 
-Pod 规范要求：`runAsNonRoot`、`readOnlyRootFilesystem`（可写目录用 emptyDir/PVC）、`allowPrivilegeEscalation: false`、`capabilities.drop: [ALL]`、`seccompProfile: RuntimeDefault`；`runtimeClassName` 按实例规格的沙箱等级映射（见 8.6.3）；支持 `nodeSelector`、`tolerations`、`imagePullSecrets`、节点 Agent Package 缓存（hostPath 或共享 PVC，P1）。
+Pod 规范要求：容器内进程以非 root 用户运行（唯一例外是实例 init 进程 og-init：它以 root 启动，只保留 SETUID / SETGID 两项 capability，用于以 og-runtime 与 agent 身份启动进程，见 7.3；因此 Pod 不设置 `runAsNonRoot`，命名空间的 Pod Security 等级为 baseline，D-050）、`readOnlyRootFilesystem`（可写目录用 emptyDir/PVC）、`allowPrivilegeEscalation: false`、`capabilities.drop: [ALL]`（之后只为 og-init 加回 SETUID / SETGID）、`seccompProfile: RuntimeDefault`；`runtimeClassName` 按实例规格的沙箱等级映射（见 8.6.3）；支持 `nodeSelector`、`tolerations`、`imagePullSecrets`、节点 Agent Package 缓存（hostPath 或共享 PVC，P1）。
 
 无头 Chrome（T3 固定版本的 chrome-headless-shell）的沙箱依赖用户命名空间。M0 实测结论（`research-t3code-poc.md` 4.5）：L1（Docker 默认 seccomp）下 Chrome 沙箱无法启动，**默认设置 `T3CODE_SERVER_BROWSER_SANDBOX=0`**，依赖容器自身隔离；L2（gVisor）下 Chrome 沙箱可以正常运行，**保留 Chrome 沙箱**。基础镜像预装 Chrome 依赖库与固定版本的 chrome-headless-shell（见 9.6）。不采用定制 seccomp 放开用户命名空间（会扩大宿主内核攻击面）。
 
@@ -1027,7 +1027,7 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 - 建议部署形态：为 L2/L3 工作负载准备带标签与污点的专用节点池（如 `opengent.io/sandbox=gvisor:NoSchedule`），实例规格可带 `nodeSelector`/`tolerations`；小规模部署可混跑。
 - 前置条件：节点已部署 gVisor（`runsc` RuntimeClass）或 Kata（含 virtiofs/镜像快照支持）。平台不负责安装它们，但在目标详情页给出安装指引链接与检测结果。
 - 形态差异：裸金属自建集群可完整支持 L2/L3；云厂商托管集群的节点是 VPS，L3 需要嵌套虚拟化（通常不可用），且部分托管服务不允许注册自定义 RuntimeClass（此时只能到 L1）。Operator 预检按集群实际的 RuntimeClass 列表上报，Admin Web 显示该目标支持的最高等级。
-- L1 基线沿用 8.3.2 的 Pod 加固要求（`runAsNonRoot`、`readOnlyRootFilesystem`、`allowPrivilegeEscalation: false`、`capabilities.drop: [ALL]`、seccomp）。L2/L3 之下这些配置继续保留（纵深防御，沙箱本身也可能有漏洞）。
+- L1 基线沿用 8.3.2 的 Pod 加固要求（除 og-init 外以非 root 运行、`readOnlyRootFilesystem`、`allowPrivilegeEscalation: false`、`capabilities.drop: [ALL]`、seccomp）。L2/L3 之下这些配置继续保留（纵深防御，沙箱本身也可能有漏洞）。
 
 **Docker Host**
 

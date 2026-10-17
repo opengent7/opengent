@@ -1,10 +1,16 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-17（D-049：本地 S3 服务用 PGSTY Silo）
+> 最后核对：2026-10-17（D-050：K8s 实例 Pod 不设 runAsNonRoot）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-050 K8s 实例 Pod 不设 `runAsNonRoot`，Pod Security 为 baseline（2026-10-17，有效）
+
+- 背景：PRD §8.3.2 原要求 Pod 设置 `runAsNonRoot`，但 §7.3 的设计让 og-init 以 root 启动，以 og-runtime 与 agent 两个身份分别启动 Runtime Agent 与 T3（Docker 目标即如此）。两者冲突。
+- 决策（产品负责人确认方案 a）：K8s 目标沿用 Docker 目标的加固：不设 `runAsNonRoot`，`drop: [ALL]` 后只加 SETUID / SETGID，`allowPrivilegeEscalation: false`，只读根文件系统，seccomp RuntimeDefault；实例命名空间的 Pod Security 等级为 baseline。修订 PRD §8.3.2 的表述。
+- 放弃：K8s 上拆成两个分别以 og-runtime / agent 运行的容器、去掉 og-init 的用户切换以达到 restricted。代价是改动 og-init 与 Runtime Agent ↔ T3 的通信方式（改用共享卷上的套接字），并让 K8s 与 Docker 目标的实例布局分叉；需要更强隔离的租户使用 L2（gVisor）/ L3（Kata）沙箱等级。
 
 ## D-049 本地开发与测试的 S3 服务用 PGSTY Silo（2026-10-17，有效）
 

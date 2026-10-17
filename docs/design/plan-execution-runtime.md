@@ -92,7 +92,7 @@ Operator 管理 CRD `AgentInstance`（`opengent.io/v1alpha1`），每个实例�
 
 Pod 设置 `dnsPolicy: None` 与 `dnsConfig.nameservers`，DNS 直接指向出站代理（8.6.7）。
 
-渲染实现在 `server/internal/provider/k8s`（CRD 类型 `provider/k8s/api/v1alpha1`，CRD 清单 `provider/k8s/crd/`，由 `make gen` 生成）。资源名为 `ins-<实例 ULID>`（K8s 名称不允许下划线），引导 Secret、PVC 分别加 `-bootstrap`、`-home` 后缀；一个 PVC 以 `home`、`workspace` 两个子目录挂载到 `/home/agent` 与 `/workspace`。加固与 Docker 目标一致：`drop: [ALL]` 后只加 SETUID / SETGID、禁止提权、只读根文件系统、seccomp RuntimeDefault、`/tmp`、`/run`、`/var/lib/opengent-runtime`、`/run/opengent/secrets` 为内存卷、不挂载 ServiceAccount 令牌、`fsGroup` 为 agent。命名空间的 Pod Security 为 baseline（og-init 需要 SETUID / SETGID，`runAsNonRoot` 的取舍见 M2 计划第二节第 9 项）。
+渲染实现在 `server/internal/provider/k8s`（CRD 类型 `provider/k8s/api/v1alpha1`，CRD 清单 `provider/k8s/crd/`，由 `make gen` 生成）。资源名为 `ins-<实例 ULID>`（K8s 名称不允许下划线），引导 Secret、PVC 分别加 `-bootstrap`、`-home` 后缀；一个 PVC 以 `home`、`workspace` 两个子目录挂载到 `/home/agent` 与 `/workspace`。加固与 Docker 目标一致：`drop: [ALL]` 后只加 SETUID / SETGID、禁止提权、只读根文件系统、seccomp RuntimeDefault、`/tmp`、`/run`、`/var/lib/opengent-runtime`、`/run/opengent/secrets` 为内存卷、不挂载 ServiceAccount 令牌、`fsGroup` 为 agent。命名空间的 Pod Security 为 baseline（og-init 需要 SETUID / SETGID，不设 `runAsNonRoot`，见 D-050）。
 
 集群级组件（每个目标集群一套，部署在 `opengent-system` 命名空间）：
 
