@@ -27,6 +27,7 @@ const (
 
 // SnapshotObjects 删除快照在对象存储中的密文（*objectstore.Store 满足该接口）。
 type SnapshotObjects interface {
+	List(ctx context.Context, scope objectstore.Scope, prefix string) ([]objectstore.ObjectInfo, error)
 	Delete(ctx context.Context, scope objectstore.Scope, key string) error
 }
 
@@ -155,8 +156,15 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 		if err != nil {
 			return err
 		}
-		if err := s.objects.Delete(ctx, os, snap.ObjectKey); err != nil {
+		// 对象键是前缀，其下是各段（含上传失败留下的部分段）。
+		objs, err := s.objects.List(ctx, os, snap.ObjectKey)
+		if err != nil {
 			return errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
+		}
+		for _, o := range objs {
+			if err := s.objects.Delete(ctx, os, o.Key); err != nil {
+				return errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
+			}
 		}
 	}
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {

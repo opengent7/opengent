@@ -18,6 +18,8 @@ type InstanceService interface {
 	GetOperation(ctx context.Context, operationID string) (sqlc.Operation, error)
 	Create(ctx context.Context, in service.CreateInstanceInput) (*service.InstanceOp, error)
 	Act(ctx context.Context, instanceID string, action domain.InstanceAction, opts service.ActionOptions) (*service.InstanceOp, error)
+	Snapshot(ctx context.Context, instanceID, idempotencyKey string) (*service.InstanceOp, error)
+	Rebuild(ctx context.Context, instanceID string, in service.RebuildInput) (*service.InstanceOp, error)
 	Connect(ctx context.Context, instanceID string) (*service.ConnectResult, error)
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
@@ -221,6 +223,28 @@ func (a *API) WakeInstance(ctx context.Context, req gen.WakeInstanceRequestObjec
 	return gen.WakeInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
 }
 
+// SnapshotInstance 为实例创建手动快照。
+func (a *API) SnapshotInstance(ctx context.Context, req gen.SnapshotInstanceRequestObject) (gen.SnapshotInstanceResponseObject, error) {
+	out, err := a.Instances.Snapshot(ctx, req.Instance, deref(req.Params.IdempotencyKey))
+	if err != nil {
+		return nil, err
+	}
+	return gen.SnapshotInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
+}
+
+// RebuildInstance 重建实例。
+func (a *API) RebuildInstance(ctx context.Context, req gen.RebuildInstanceRequestObject) (gen.RebuildInstanceResponseObject, error) {
+	in := service.RebuildInput{IdempotencyKey: deref(req.Params.IdempotencyKey)}
+	if b := req.Body; b != nil {
+		in.SnapshotID, in.TargetID, in.SkipSnapshot = deref(b.SnapshotId), deref(b.TargetId), deref(b.SkipSnapshot)
+	}
+	out, err := a.Instances.Rebuild(ctx, req.Instance, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RebuildInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
+}
+
 // RestartInstance 重启实例。
 func (a *API) RestartInstance(ctx context.Context, req gen.RestartInstanceRequestObject) (gen.RestartInstanceResponseObject, error) {
 	out, err := a.Instances.Act(ctx, req.Instance, domain.ActionRestart, service.ActionOptions{IdempotencyKey: deref(req.Params.IdempotencyKey)})
@@ -285,6 +309,12 @@ func operationDTO(o sqlc.Operation) gen.Operation {
 	if o.FinishedAt.Valid {
 		t := o.FinishedAt.Time.UTC()
 		out.FinishedAt = &t
+	}
+	if o.SnapshotID.Valid {
+		out.SnapshotId = &o.SnapshotID.String
+	}
+	if o.RestoreSnapshotID.Valid {
+		out.RestoreSnapshotId = &o.RestoreSnapshotID.String
 	}
 	return out
 }

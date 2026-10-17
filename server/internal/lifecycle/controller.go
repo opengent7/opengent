@@ -99,6 +99,8 @@ type Options struct {
 	PlatformCert  tls.Certificate
 	PlatformCAPEM string
 	Config        ConfigSource
+	// Snapshots 签发快照的预签名地址并封装数据密钥（M2 S4）；为空时快照与重建失败。
+	Snapshots SnapshotStorage
 
 	// EnsureTimeout 是等待节点创建并启动容器（含拉取镜像）的上限，默认 15 分钟。
 	EnsureTimeout time.Duration
@@ -151,6 +153,9 @@ type EgressSyncer interface {
 	// NotifyEgressExpiry 提醒临时规则即将到期（规则已删除或到期时间已变时什么也不做）。
 	NotifyEgressExpiry(ctx context.Context, tenantID, ruleID string, expiresAt time.Time) error
 }
+
+// SetSnapshotStorage 设置快照的对象存储与密钥封装（应用组装时注入）。
+func (c *Controller) SetSnapshotStorage(s SnapshotStorage) { c.o.Snapshots = s }
 
 // SetEgressSyncer 设置出站策略下发（应用组装时注入）。
 func (c *Controller) SetEgressSyncer(s EgressSyncer) { c.egress = s }
@@ -380,6 +385,26 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 		return c.sendDelete(ctx, op, inst)
 	case phaseAwaitDelete:
 		return c.awaitNode(ctx, op, inst, c.o.StopTimeout, phaseDelete, c.purged)
+	case phaseDrainBeforeSnapshot:
+		return c.drainBeforeSnapshot(ctx, op, inst)
+	case phaseSnapshotEnsure:
+		return c.sendEnsureTo(ctx, op, inst, phaseSnapshotEnsure, phaseAwaitSnapshotEnsure)
+	case phaseAwaitSnapshotEnsure:
+		return c.awaitNode(ctx, op, inst, c.o.EnsureTimeout, phaseSnapshotEnsure, c.snapshotEnsured)
+	case phaseSnapshotUpload:
+		return c.startSnapshotUpload(ctx, op, inst)
+	case phaseAwaitSnapshot:
+		return c.awaitSnapshot(ctx, op, inst)
+	case phaseSnapshotResume:
+		return c.resumeAfterSnapshot(ctx, op, inst)
+	case phaseRebuildDelete:
+		return c.sendRebuildDelete(ctx, op, inst)
+	case phaseAwaitRebuildDelete:
+		return c.awaitNode(ctx, op, inst, c.o.StopTimeout, phaseRebuildDelete, c.rebuildDeleted)
+	case phaseRestore:
+		return c.startRestore(ctx, op, inst)
+	case phaseAwaitRestore:
+		return c.awaitRestore(ctx, op, inst)
 	}
 	return c.fail(ctx, op, inst, "INTERNAL", "unknown operation phase "+op.Phase)
 }
@@ -390,6 +415,10 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 // result cannot be mistaken for a successful Stop.
 func (c *Controller) redirectStartupForDesiredState(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, next, error) {
 	if inst.DesiredState != "stopped" && inst.DesiredState != "hibernated" {
+		return false, next{}, nil
+	}
+	// 重建在恢复数据之前不能停下：新卷是空的，此时结束会让实例以空数据停在 Stopped。恢复完成后（configure 起）照常转停止。
+	if op.Type == OpRebuild && (op.Phase == phaseEnsure || op.Phase == phaseAwaitEnsure) {
 		return false, next{}, nil
 	}
 	switch op.Phase {
@@ -519,6 +548,16 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 			return c.purged(ctx, op, inst)
 		}
 		return c.setPhase(ctx, op, phaseDelete, 0)
+	case OpSnapshot:
+		if !hasNode {
+			return c.snapshotFailed(ctx, op, inst, "the node holding this instance has been removed")
+		}
+		return c.beginSnapshotCapture(ctx, op)
+	case OpRebuild:
+		if op.SnapshotID.Valid && hasNode && op.ResumeState != string(domain.StateUnavailable) {
+			return c.beginSnapshotCapture(ctx, op)
+		}
+		return c.setPhase(ctx, op, phaseRebuildDelete, 0)
 	}
 	return c.fail(ctx, op, inst, "INTERNAL", "unknown operation type "+op.Type)
 }
@@ -623,10 +662,13 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		}); err != nil {
 			return err
 		}
-		if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
-			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateProvisioning),
-		}); err != nil {
-			return err
+		// 重建期间保持 Rebuilding，恢复数据后才转 Starting。
+		if op.Type != OpRebuild {
+			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+				TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateProvisioning),
+			}); err != nil {
+				return err
+			}
 		}
 		// 实例放到节点后立即下发出站策略（不等周期任务），容器启动时 Node Agent 即可写入它的规则。
 		if c.egress != nil {
@@ -673,7 +715,12 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 }
 
 func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	return c.send(ctx, op, inst, phaseEnsure, phaseAwaitEnsure, func(ctx context.Context, p Provider, attemptID string) error {
+	return c.sendEnsureTo(ctx, op, inst, phaseEnsure, phaseAwaitEnsure)
+}
+
+// sendEnsureTo 下发 Ensure；快照前启动已停止的实例时使用独立的阶段（之后不下发配置，T3 不启动）。
+func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
+	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		env := map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID}
 		if p.Capabilities().Access == provider.AccessInstanceTunnel {
 			if c.o.TunnelBootstrap == nil {
@@ -796,6 +843,10 @@ func (c *Controller) retryOrFail(ctx context.Context, op sqlc.Operation, inst sq
 
 // ensured 在容器已启动后进入配置阶段。
 func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	// 重建：在新卷上恢复数据后才下发配置。已转 Starting 表示恢复已完成（例如防火墙事件让启动回到 ensure）。
+	if op.Type == OpRebuild && inst.State == string(domain.StateRebuilding) {
+		return c.setPhase(ctx, op, phaseRestore, 0)
+	}
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if inst.State == string(domain.StateProvisioning) {
 			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
@@ -830,11 +881,17 @@ const drainCallTimeout = runtimeagent.DrainTimeout + 15*time.Second
 // 尽力而为：Runtime Agent 不可达、排空失败或超时只记录 Warn，随后照常停止，停止不能因此卡住。重复执行是安全的
 // （T3 的排空是幂等的），所以阶段推进前进程退出时重新排空即可。
 func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	c.drainRuntime(ctx, op, inst)
+	return c.setPhase(ctx, op, phaseStop, 0)
+}
+
+// drainRuntime 尽力排空 T3（见 drainBeforeStop），结果只记录日志。
+func (c *Controller) drainRuntime(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) {
 	// 节点已报告容器停止或不存在（例如对意外退出的实例做恢复重启）时没有可排空的 T3，不等待隧道超时。
 	if inst.ActualState == "stopped" || inst.ActualState == "missing" {
 		c.o.Logger.InfoContext(ctx, "skip drain: the runtime is not running", "instance_id", inst.ID, "operation_id", op.ID,
 			"actual_state", inst.ActualState)
-		return c.setPhase(ctx, op, phaseStop, 0)
+		return
 	}
 	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)
 	res, err := c.agent(inst).Drain(dctx)
@@ -849,7 +906,6 @@ func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, ins
 		c.o.Logger.InfoContext(ctx, "runtime drained", "instance_id", inst.ID, "operation_id", op.ID,
 			"runtime_running", res.RuntimeRunning)
 	}
-	return c.setPhase(ctx, op, phaseStop, 0)
 }
 
 // revokePendingSessions 消费授权撤销留下的实例级标记。停止前暂时不可达时保留标记并继续停止；
@@ -964,7 +1020,13 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		}); err != nil {
 			return err
 		}
-		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded}); err != nil {
+		status, code, msg, err := snapshotOutcome(ctx, q, op)
+		if err != nil {
+			return err
+		}
+		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
+			TenantID: op.TenantID, ID: op.ID, Status: status, ErrorCode: code, ErrorMessage: msg,
+		}); err != nil {
 			return err
 		}
 		switch cur.DesiredState {
@@ -995,7 +1057,9 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 			to = domain.StateStopped
 		case OpHibernate:
 			to = domain.StateHibernated
-		case OpCreate, OpRetry, OpStart, OpWake, OpRestart:
+		case OpSnapshot:
+			to = snapshotResumeState(op, inst)
+		case OpCreate, OpRetry, OpStart, OpWake, OpRestart, OpRebuild:
 			switch inst.DesiredState {
 			case "stopped":
 				to = domain.StateStopped
@@ -1012,7 +1076,13 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 				return err
 			}
 		}
-		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded}); err != nil {
+		status, code, msg, err := snapshotOutcome(ctx, q, op)
+		if err != nil {
+			return err
+		}
+		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
+			TenantID: op.TenantID, ID: op.ID, Status: status, ErrorCode: code, ErrorMessage: msg,
+		}); err != nil {
 			return err
 		}
 		if op.Type == OpHibernate && cur.DesiredState == "stopped" {
@@ -1049,12 +1119,21 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 // fail 使操作失败，并按操作类型更新实例：创建、启动、停止失败时实例转 Failed 并记录原因；
 // 删除时释放计算资源失败，实例保持 DeletePending，到期清除时再次删除。
 func (c *Controller) fail(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, code, msg string) (next, error) {
+	// 手动快照在打包上传期间失败时回到快照前的状态，而不是让实例转 Failed。
+	if op.Type == OpSnapshot && snapshotCapturePhase(op.Phase) {
+		return c.snapshotFailed(ctx, op, inst, code+": "+msg)
+	}
 	c.clearConfig(op.ID)
 	c.forgetStartupPause(op.ID)
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if op.SnapshotID.Valid {
+			if err := q.FailSnapshot(ctx, sqlc.FailSnapshotParams{TenantID: op.TenantID, ID: op.SnapshotID.String, Error: msg}); err != nil {
+				return err
+			}
 		}
 		if err == nil && domain.CanTransition(domain.InstanceState(cur.State), domain.StateFailed) {
 			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{

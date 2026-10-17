@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-16（基线提交 e61cd0a；含工作区修复）
+> 最后核对：2026-10-17（M2 S4：SNAPSHOT_FAILED、RESTORE_FAILED）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -62,6 +62,8 @@
 | `RUNTIME_NOT_READY` | 容器已启动，但 Runtime Agent 未接受配置或 T3 未在时限内就绪 |
 | `SESSION_REVOKE_FAILED` | 启动前未能在时限内吊销权限变更遗留的 Runtime 会话；保留待撤销标记，重试成功后才允许启动 T3 |
 | `NODE_REMOVED` | 实例所在节点已被移除 |
+| `SNAPSHOT_FAILED` | 快照未完成（打包、上传、节点或 Runtime Agent 不可达）；手动快照时实例回到原状态，重建时实例转 `failed` 且未删除数据。原因见快照记录的 `error` |
+| `RESTORE_FAILED` | 重建时未能在新卷上恢复快照（快照不可用、下载或解密失败、Runtime Agent 未接受）；可以再次重建 |
 | `INSTANCE_CLASS_DELETED` | 实例尚未放置到节点时，其规格已被删除，无法确定可用的目标类型；需用现有规格重新创建实例。已放置的实例不受影响，重试时回到原节点 |
 
 ## 维护规则

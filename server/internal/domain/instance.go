@@ -207,7 +207,7 @@ var instanceTransitions = map[InstanceState][]InstanceState{
 	StateArchived:      {StateProvisioning, StatePurged},
 	StateFailed:        {StatePending, StateSnapshotting, StateRebuilding, StateDeletePending},
 	StateUnavailable:   {StateRunning, StateHibernated, StateStopped, StateRebuilding, StateDeletePending},
-	StateSnapshotting:  {StateRunning, StateHibernated, StateStopped},
+	StateSnapshotting:  {StateRunning, StateHibernated, StateStopped, StateFailed},
 	StateRebuilding:    {StateStarting, StateFailed},
 	StateDeletePending: {StateStopped, StateDeleting},
 	StateDeleting:      {StatePurged},

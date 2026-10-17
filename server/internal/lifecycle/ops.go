@@ -30,6 +30,10 @@ const (
 	OpRestart = "restart"
 	// OpKeepAwake 记录"保持唤醒"设置（同步完成，不改变状态）。
 	OpKeepAwake = "keep_awake"
+	// OpSnapshot 创建手动快照，期间保持 Snapshotting，完成后回到快照前的状态（§5.3.7）。
+	OpSnapshot = "snapshot"
+	// OpRebuild 先快照，再销毁计算资源与卷、重新创建并恢复，期间保持 Rebuilding（§5.3.7）。
+	OpRebuild = "rebuild"
 )
 
 // 操作状态，与 operations.status 一致。

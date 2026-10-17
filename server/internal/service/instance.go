@@ -36,6 +36,8 @@ type InstanceService struct {
 	clock clock.Clock
 	queue *lifecycle.Queue
 	conn  ConnectOptions
+	// snapshots 表示平台配置了对象存储与主密钥，可以执行 :snapshot 与 :rebuild。
+	snapshots bool
 }
 
 // PairingIssuer 经实例内 Runtime Agent 签发一次性配对凭据（*lifecycle.Controller 满足）。

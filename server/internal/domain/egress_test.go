@@ -2,6 +2,8 @@ package domain
 
 import (
 	"errors"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -168,5 +170,37 @@ func TestCapabilityEgressTargets(t *testing.T) {
 	}
 	if got := EgressTargetStatus(EgressTarget{"github.com", 443}, PresetRules([]string{"github.com"}), now); got != EgressAllowed {
 		t.Errorf("preset: %s", got)
+	}
+}
+
+func TestObjectStoreEgressRules(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint string
+		secure   bool
+		want     []string // domain 或 cidr + ":" + 端口
+	}{
+		{"oss-cn-hangzhou.aliyuncs.com", true, []string{"oss-cn-hangzhou.aliyuncs.com:443", "snaps.oss-cn-hangzhou.aliyuncs.com:443"}},
+		{"MinIO.internal:9000", false, []string{"minio.internal:9000", "snaps.minio.internal:9000"}},
+		{"10.0.0.5:9000", false, []string{"10.0.0.5/32:9000"}},
+		{"169.254.169.254", false, nil},
+		{"bad:port", true, nil},
+	} {
+		var got []string
+		for _, r := range ObjectStoreEgressRules(tc.endpoint, tc.secure, "snaps") {
+			n, err := r.Normalize()
+			if err != nil {
+				t.Fatalf("%s: %v", tc.endpoint, err)
+			}
+			for _, p := range n.Ports {
+				target := n.Domain
+				if n.CIDR != "" {
+					target = n.CIDR
+				}
+				got = append(got, target+":"+strconv.Itoa(int(p)))
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.endpoint, got, tc.want)
+		}
 	}
 }

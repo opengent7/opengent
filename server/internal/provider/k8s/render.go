@@ -5,6 +5,8 @@ package k8s
 import (
 	"fmt"
 	"maps"
+	"net"
+	"strconv"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -265,6 +267,10 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 		// DNS 直接指向出站代理：只为允许的域名应答，应答地址是代理自身（需求文档 §8.6.7）。
 		pod.DNSPolicy = corev1.DNSNone
 		pod.DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{s.EgressProxy}, Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: ptr("1")}}}
+		// 显式代理地址供 Runtime Agent 上传 / 下载快照与 SSH 等使用（与 Docker 目标一致，D-027）。
+		pod.Containers[0].Env = append(pod.Containers[0].Env, corev1.EnvVar{
+			Name: "OPENGENT_EGRESS_PROXY", Value: "http://" + net.JoinHostPort(s.EgressProxy, strconv.Itoa(EgressConnectPort)),
+		})
 	}
 	return &appsv1.StatefulSet{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "StatefulSet"},

@@ -42,7 +42,12 @@ type EgressService struct {
 	nodes    NodeSender
 	notifier *notify.Notifier
 	logger   *slog.Logger
+	// platform 是平台为所有实例隐式放行的规则（对象存储等，M2 S4）。
+	platform []domain.EgressRule
 }
+
+// SetPlatformRules 设置平台为所有实例隐式放行的规则（应用组装时注入）。
+func (s *EgressService) SetPlatformRules(rules []domain.EgressRule) { s.platform = rules }
 
 // NewEgressService 创建 EgressService。nodes 为 nil 时只维护规则、不下发；notifier 为 nil 时不发通知。
 func NewEgressService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue, nodes NodeSender, n *notify.Notifier, logger *slog.Logger) *EgressService {
@@ -436,7 +441,7 @@ func (s *EgressService) nodePolicy(ctx context.Context, insts []sqlc.ListNodeEgr
 				}
 			}
 			for _, projectID := range projects {
-				var rules []domain.EgressRule
+				rules := slices.Clone(s.platform)
 				for _, r := range rows {
 					if !r.ProjectID.Valid || r.ProjectID.String == projectID {
 						rules = append(rules, ruleFromRow(r))

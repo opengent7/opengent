@@ -169,7 +169,10 @@ spec:
     spec:
       automountServiceAccountToken: false
       containers:
-      - envFrom:
+      - env:
+        - name: OPENGENT_EGRESS_PROXY
+          value: http://10.43.0.53:3128
+        envFrom:
         - secretRef:
             name: ins-01m53qq6ecc85a2rp0000000cc-bootstrap
         image: registry.example/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

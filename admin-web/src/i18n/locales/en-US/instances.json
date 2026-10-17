@@ -107,7 +107,9 @@
       "hibernate": "Hibernate",
       "wake": "Wake",
       "restart": "Restart",
-      "keep_awake": "Keep awake"
+      "keep_awake": "Keep awake",
+      "snapshot": "Snapshot",
+      "rebuild": "Rebuild"
     }
   },
   "noActions": "No actions available in this state",

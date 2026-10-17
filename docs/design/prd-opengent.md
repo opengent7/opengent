@@ -368,6 +368,7 @@ stateDiagram-v2
   Snapshotting --> Running: 完成（快照前为 Running）
   Snapshotting --> Hibernated: 完成（快照前为 Hibernated）
   Snapshotting --> Stopped: 完成（快照前为 Stopped / Failed）
+  Snapshotting --> Failed: 快照后未能恢复运行（例如 T3 未能重新启动）
   Running --> Rebuilding: 重建（先自动快照）
   Hibernated --> Rebuilding: 重建
   Stopped --> Rebuilding: 重建
