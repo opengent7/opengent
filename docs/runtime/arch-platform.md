@@ -1,8 +1,8 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-17（M2 K2：K8s / K3s Operator）
-> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
+> 最后核对：2026-10-17（M2 H2：Gateway 多副本的隧道路由）
+> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M1b 修复，2026-10-16）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
@@ -46,7 +46,7 @@ Node Agent ──TLS（固定 CA 指纹）──► 控制面注册服务（一�
 
 ### 控制面访问节点（D-021）
 
-Tunnel Hub 在 Gateway 中，控制面经 Gateway 的 NodeControlService 访问节点：`SendControl` 转发控制消息，`Dial` 打开到实例端口的数据流。该服务要求 mTLS，只接受平台组件证书（URI SAN `opengent://platform/<名称>`），节点证书即使由同一 CA 签发也被拒绝。多 Gateway 副本时需要按节点选择 Gateway（PRD §7.5，M2）。
+Tunnel Hub 在 Gateway 中，控制面经 Gateway 的 NodeControlService 访问节点：`SendControl` 转发控制消息，`Dial` 打开到实例端口的数据流。该服务要求 mTLS，只接受平台组件证书（URI SAN `opengent://platform/<名称>`），节点证书即使由同一 CA 签发也被拒绝。多副本时（D-053）每个副本的 Hub 把连在本副本上的节点写入隧道归属表（Redis，`节点 → 本副本 NodeControlService 地址`，45 秒有效、每 15 秒续期，会话结束时比较后删除）；`tunnel.Router` 让任一副本都能到达任意节点：节点在本副本时直接经 Hub，否则以平台组件证书转发到持有隧道的副本，转发请求带 `x-opengent-forwarded` 元数据，接收方只在本地处理。控制面的 NodeControlService 请求与 Gateway 的实例代理都经 Router。单副本时没有归属表，Router 等同于 Hub。
 
 生命周期控制器不直接发送控制消息，而是经 `lifecycle.Provider` 驱动实例所在的执行目标（PRD §8.1，D-046）：`Ensure` / `Stop` / `Delete` 只下发这一次尝试（`<操作 ID>.<发送次数>`），结果由节点经 NodeService 回报到操作记录，控制器在等待阶段读取；`Dial` 打开到实例端口的连接。Docker 节点由节点型实现 `provider/node` 承担，它把这些调用转为上面的 EnsureInstance / StopInstance / DeleteInstance 与 `Dial`。出站策略等节点级消息仍直接经 NodeControlService 下发。
 
@@ -151,4 +151,4 @@ K8s / K3s 目标（`targets.type = kubernetes`）在模式 A 中由 Operator 接
 | 审计 | 查询、筛选与跨租户审计 | 导出（P1） |
 | SDK | TypeScript SDK（`sdk/typescript`，Admin Web 使用） | Go、Python SDK（M5） |
 | 执行目标 | 只有 Docker | K8s / K3s、SSH（后续阶段） |
-| 部署 | 单机 Compose；单 Gateway | Helm 多副本（M2） |
+| 部署 | 单机 Compose；Helm（server 与 Gateway 可多副本，Gateway 多副本需要 Redis） | 高可用 PostgreSQL 与 Redis 的部署指引 |

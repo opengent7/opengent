@@ -63,7 +63,7 @@ func startLifecyclePlatform(t *testing.T) *lifecyclePlatform {
 		t.Fatal(err)
 	}
 	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, built.CA))...)
-	(&tunnel.ControlServer{Hub: np.hub, Logger: discard}).Register(gs)
+	(&tunnel.ControlServer{Nodes: np.hub, Logger: discard}).Register(gs)
 	go func() { _ = gs.Serve(controlLis) }()
 	t.Cleanup(gs.Stop)
 	startLifecycleWorkers(t, built)

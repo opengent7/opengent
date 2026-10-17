@@ -120,6 +120,9 @@ type Tunnel struct {
 	CAKeyFile            string        `koanf:"ca_key_file"`
 	NodeCertTTL          time.Duration `koanf:"node_cert_ttl"`
 	RegistrationTokenTTL time.Duration `koanf:"registration_token_ttl"`
+	// ControlAdvertiseAddr 是其他 Gateway 副本访问本副本 NodeControlService 的 host:port（多副本时为 Pod 地址，
+	// 例如 10.42.0.17:8445）。写入隧道归属表；为空时不记录归属，只能处理连在本副本上的节点。
+	ControlAdvertiseAddr string `koanf:"control_advertise_addr"`
 	// OperatorChart 覆盖 K8s / K3s 目标安装命令中的 Operator Chart（例如内网镜像的 Chart 仓库或 OCI 地址，安装命令固定为与
 	// 控制面同版本的 Chart，见 version.ChartVersion）。为空时使用 Gateway 提供的 {public_url}/install/opengent-operator.tgz。
 	OperatorChart string `koanf:"operator_chart"`
@@ -311,6 +314,17 @@ type Gateway struct {
 	Database Database    `koanf:"database"`
 	Log      Log         `koanf:"log"`
 	Tunnel   Tunnel      `koanf:"tunnel"`
+	// Cache 保存隧道归属（节点 → 持有其隧道的 Gateway 副本，需求文档 §7.5；M2 H2）。单副本用 memory；多副本必须用
+	// redis，并为每个副本设置 tunnel.control_advertise_addr。
+	Cache Cache `koanf:"cache"`
+}
+
+// Cache 是缓存配置（AGENTS.md §3.4）。
+type Cache struct {
+	// Driver 取 memory（默认）或 redis。
+	Driver string `koanf:"driver"`
+	// RedisURL 是 redis:// 或 rediss:// 地址，可含密码；只来自环境变量或配置文件，不写日志。
+	RedisURL string `koanf:"redis_url"`
 }
 
 // GatewayAuth 是 Gateway 校验平台 Access Token 所需的配置，与控制面的 auth.signing_key 相同。
@@ -378,6 +392,23 @@ func (c *Gateway) Validate() error {
 	}
 	if c.HTTP.ShutdownTimeout <= 0 {
 		errs = append(errs, errors.New("http.shutdown_timeout must be positive"))
+	}
+	switch c.Cache.Driver {
+	case "", "memory":
+	case "redis":
+		if c.Cache.RedisURL == "" {
+			errs = append(errs, errors.New("cache.redis_url is required when cache.driver is redis"))
+		}
+		if c.Tunnel.ControlAdvertiseAddr == "" || c.Tunnel.ControlListenAddr == "" {
+			errs = append(errs, errors.New("tunnel.control_listen_addr and tunnel.control_advertise_addr are required when cache.driver is redis (several Gateway replicas)"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("cache.driver must be memory or redis, got %q", c.Cache.Driver))
+	}
+	if c.Tunnel.ControlAdvertiseAddr != "" {
+		if _, _, err := net.SplitHostPort(c.Tunnel.ControlAdvertiseAddr); err != nil {
+			errs = append(errs, fmt.Errorf("tunnel.control_advertise_addr must be host:port: %w", err))
+		}
 	}
 	if (c.Tunnel.HubListenAddr != "" || c.Tunnel.ControlListenAddr != "") && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
 		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.hub_listen_addr or tunnel.control_listen_addr is set"))

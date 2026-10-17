@@ -32,10 +32,11 @@ var _ NodeControl = (*Hub)(nil)
 // dialOpenTimeout 是 Gateway 为控制面打开数据流的等待上限。
 const dialOpenTimeout = 15 * time.Second
 
-// ControlServer 在 Gateway 中实现 NodeControlService：只接受平台组件证书，把请求转给本进程的 Hub。
+// ControlServer 在 Gateway 中实现 NodeControlService：只接受平台组件证书，把请求交给 Nodes（本进程的 Hub，或多副本时
+// 的 Router：节点不在本副本时转发到持有它的副本；其他副本转发来的请求只在本地处理）。
 type ControlServer struct {
 	tunnelv1.UnimplementedNodeControlServiceServer
-	Hub    *Hub
+	Nodes  NodeControl
 	Logger *slog.Logger
 }
 
@@ -53,7 +54,7 @@ func (s *ControlServer) SendControl(ctx context.Context, req *tunnelv1.SendContr
 	if req.GetMessage().GetOpenStream() != nil || req.GetMessage().GetHelloAck() != nil {
 		return nil, status.Error(codes.InvalidArgument, "use Dial to open streams")
 	}
-	if err := s.Hub.Send(ctx, req.GetNodeId(), req.GetMessage()); err != nil {
+	if err := s.Nodes.Send(markForwarded(ctx), req.GetNodeId(), req.GetMessage()); err != nil {
 		if errors.Is(err, ErrNodeOffline) {
 			return nil, status.Error(codes.Unavailable, ErrNodeOffline.Error())
 		}
@@ -75,8 +76,8 @@ func (s *ControlServer) Dial(stream grpc.BidiStreamingServer[tunnelv1.DialFrame,
 	if target == nil || target.GetNodeId() == "" || target.GetInstanceId() == "" || target.GetPort() == 0 {
 		return status.Error(codes.InvalidArgument, "first frame must carry the dial target")
 	}
-	octx, cancel := context.WithTimeout(stream.Context(), dialOpenTimeout)
-	conn, err := s.Hub.OpenStream(octx, target.GetNodeId(), target.GetInstanceId(), target.GetPort())
+	octx, cancel := context.WithTimeout(markForwarded(stream.Context()), dialOpenTimeout)
+	conn, err := s.Nodes.OpenStream(octx, target.GetNodeId(), target.GetInstanceId(), target.GetPort())
 	cancel()
 	id := newStreamID()
 	if err != nil {

@@ -167,3 +167,48 @@ func TestGatewayDownloadsDirFromEnv(t *testing.T) {
 		t.Fatalf("downloads_dir: %v, %v", cfg, err)
 	}
 }
+
+func TestGatewayCacheValidation(t *testing.T) {
+	base := func() Gateway {
+		return Gateway{
+			Mode: ModeProduction, HTTP: GatewayHTTP{ShutdownTimeout: time.Second},
+			Database: Database{URL: "postgres://u:p@localhost/db", MaxConns: 1}, //nolint:gosec // 测试用连接串
+		}
+	}
+	cases := []struct {
+		name    string
+		mutate  func(*Gateway)
+		wantErr string
+	}{
+		{"memory by default", func(*Gateway) {}, ""},
+		{"redis with an advertised address", func(g *Gateway) {
+			g.Cache = Cache{Driver: "redis", RedisURL: "redis://redis:6379/0"}
+			g.Tunnel.HubListenAddr = "0.0.0.0:8444"
+			g.Tunnel.ControlListenAddr, g.Tunnel.ControlAdvertiseAddr = "0.0.0.0:8445", "10.42.0.17:8445"
+			g.Tunnel.CACertFile, g.Tunnel.CAKeyFile = "ca.pem", "ca.key"
+		}, ""},
+		{"redis without a url", func(g *Gateway) {
+			g.Cache = Cache{Driver: "redis"}
+			g.Tunnel.ControlListenAddr, g.Tunnel.ControlAdvertiseAddr = "0.0.0.0:8445", "10.42.0.17:8445"
+			g.Tunnel.CACertFile, g.Tunnel.CAKeyFile = "ca.pem", "ca.key"
+		}, "cache.redis_url"},
+		{"redis without an advertised address", func(g *Gateway) {
+			g.Cache = Cache{Driver: "redis", RedisURL: "redis://redis:6379/0"}
+		}, "tunnel.control_advertise_addr"},
+		{"bad advertised address", func(g *Gateway) { g.Tunnel.ControlAdvertiseAddr = "10.42.0.17" }, "host:port"},
+		{"unknown driver", func(g *Gateway) { g.Cache.Driver = "memcached" }, "cache.driver"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g := base()
+			c.mutate(&g)
+			err := g.Validate()
+			if c.wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
+				t.Fatalf("got %v, want an error mentioning %s", err, c.wantErr)
+			}
+		})
+	}
+}

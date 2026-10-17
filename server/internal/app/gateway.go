@@ -14,6 +14,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/cache"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/i18n"
@@ -51,10 +52,22 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	if err != nil {
 		return err
 	}
+	// 隧道归属表（M2 H2）：多副本时用 Redis，记录每个节点的隧道连在哪个副本上，其他副本据此转发。
+	owners, err := cache.New(cache.Config{Driver: cfg.Cache.Driver, RedisURL: cfg.Cache.RedisURL})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = owners.Close() }()
+	self := cfg.Tunnel.ControlAdvertiseAddr
 	hub := tunnel.NewHub(tunnel.HubConfig{
 		Logger: logger, Handler: service.NewNodeService(db, audit.NewRecorder(clk), clk, queue, tr, logger),
-		CA: ca, CertTTL: cfg.Tunnel.NodeCertTTL,
+		CA: ca, CertTTL: cfg.Tunnel.NodeCertTTL, Owners: owners, Self: self,
 	})
+	nodes, closePeers, err := gatewayRouter(hub, ca, cfg.Tunnel.ServerName, self, logger)
+	if err != nil {
+		return err
+	}
+	defer closePeers()
 	stop, errc, err := ServeHub(hub, ca, cfg.Tunnel.ServerName, cfg.Tunnel.HubListenAddr, logger)
 	if err != nil {
 		return err
@@ -62,7 +75,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	defer stop()
 	var controlErr <-chan error
 	if cfg.Tunnel.ControlListenAddr != "" {
-		stopControl, errc, err := ServeNodeControl(hub, ca, cfg.Tunnel.ServerName, cfg.Tunnel.ControlListenAddr, logger)
+		stopControl, errc, err := ServeNodeControl(nodes, ca, cfg.Tunnel.ServerName, cfg.Tunnel.ControlListenAddr, logger)
 		if err != nil {
 			return err
 		}
@@ -71,7 +84,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	}
 	var httpErr <-chan error
 	if cfg.HTTP.Addr != "" {
-		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: hub, CA: ca}, logger)
+		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: nodes, CA: ca}, logger)
 		if err != nil {
 			return err
 		}
@@ -93,6 +106,20 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	}
 	logger.Info("shutting down")
 	return nil
+}
+
+// gatewayRouter 返回本副本访问节点的入口：没有设置 tunnel.control_advertise_addr（单副本）时就是 Hub；多副本时是
+// Router，节点不在本副本时以平台组件证书转发到持有其隧道的副本。
+func gatewayRouter(hub *tunnel.Hub, ca *pki.CA, serverName, self string, logger *slog.Logger) (tunnel.NodeControl, func(), error) {
+	if self == "" || ca == nil {
+		return hub, func() {}, nil
+	}
+	cert, err := ca.IssuePlatformClient("gateway", 90*24*time.Hour)
+	if err != nil {
+		return nil, nil, err
+	}
+	peers := &tunnel.PeerClients{ServerName: serverName, Cert: cert, CA: ca}
+	return &tunnel.Router{Hub: hub, Peers: peers.Get, Self: self, Logger: logger}, peers.Close, nil
 }
 
 // ServeHub 在 addr 上启动 Tunnel Hub（服务端证书由平台 CA 签发，要求节点客户端证书），
@@ -117,7 +144,7 @@ func ServeHub(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog
 
 // ServeNodeControl 在 addr 上启动 NodeControlService：控制面经它向本 Gateway 上的节点下发指令、打开到实例端口的
 // 数据流（D-021）。要求 mTLS，只接受平台组件证书。
-func ServeNodeControl(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog.Logger) (func(), <-chan error, error) {
+func ServeNodeControl(nodes tunnel.NodeControl, ca *pki.CA, serverName, addr string, logger *slog.Logger) (func(), <-chan error, error) {
 	if ca == nil {
 		return nil, nil, errors.New("node control requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
@@ -130,7 +157,7 @@ func ServeNodeControl(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logg
 		return nil, nil, fmt.Errorf("listen %s: %w", addr, err)
 	}
 	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, ca))...)
-	(&tunnel.ControlServer{Hub: hub, Logger: logger}).Register(gs)
+	(&tunnel.ControlServer{Nodes: nodes, Logger: logger}).Register(gs)
 	stop, errc := serveGRPC(gs, lis, "node control", logger)
 	return stop, errc, nil
 }

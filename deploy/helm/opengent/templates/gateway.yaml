@@ -1,4 +1,7 @@
 {{- $fullname := include "opengent.fullname" . }}
+{{- if and (gt (int .Values.gateway.replicas) 1) (not (include "opengent.redisEnabled" .)) }}
+{{- fail "gateway.replicas > 1 requires redis (redis.url, redis.existingSecret or redis.bundled.enabled) for tunnel routing" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -55,6 +58,22 @@ spec:
               value: 0.0.0.0:8444
             - name: OPENGENT_TUNNEL__CONTROL_LISTEN_ADDR
               value: 0.0.0.0:8445
+            {{- if include "opengent.redisEnabled" . }}
+            # 多副本隧道路由（M2 H2）：本副本以 Pod 地址登记为节点隧道的持有者，其他副本经 8445 转发到这里。
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: OPENGENT_TUNNEL__CONTROL_ADVERTISE_ADDR
+              value: $(POD_IP):8445
+            - name: OPENGENT_CACHE__DRIVER
+              value: redis
+            - name: OPENGENT_CACHE__REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "opengent.redisSecretName" . }}
+                  key: redis-url
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080

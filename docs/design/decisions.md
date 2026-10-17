@@ -1,10 +1,20 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-17（D-052：Operator Chart 随 Gateway 分发）
+> 最后核对：2026-10-17（D-053：Gateway 多副本的隧道归属表）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-053 Gateway 多副本：Redis 隧道归属表 + 副本间转发；自带 Valkey（2026-10-17，有效）
+
+- 背景：M2 H2。节点只连一个 Gateway 副本，控制面与用户请求可能落到其他副本（PRD §7.5，AGENTS.md §3.4 规定多副本时隧道归属必须用 Redis）。
+- 决策：
+  - 新增 `internal/cache`（`Cache` 接口：Get / Set / CompareAndExpire / CompareAndDelete，带 TTL），进程内与 Redis 两种实现，按 `cache.driver` 选择；业务代码不直接引用 Redis 客户端。依赖 `github.com/redis/go-redis/v9`（官方客户端，支持 Redis 与 Valkey）。
+  - Hub 在会话期间维护 `opengent:tunnel:owner:<节点>` → 本副本 NodeControlService 地址（Pod IP:8445）：45 秒 TTL、每 15 秒比较后续期、结束时比较后删除，避免旧副本覆盖或删除新副本的记录。
+  - `tunnel.Router` 实现 `NodeControl`：本地有会话走 Hub，否则按归属转发到持有副本（平台组件证书 mTLS）；转发带 `x-opengent-forwarded` 元数据，接收方只在本地处理，杜绝循环。控制面不需要知道副本拓扑。
+  - Helm 自带的缓存用 **Valkey**（BSD-3-Clause，Redis 协议兼容）：Redis 7.4 起改为 RSALv2 / SSPL、8.x 为 AGPL，不适合随平台分发；外部可用任意 Redis 协议服务。归属记录可再生，自带实例不持久化。
+- 放弃：一致性哈希让节点直连指定副本（需要节点感知副本拓扑，副本伸缩时大量重连）；控制面直接连所有副本广播（控制面要做服务发现，且实例代理仍需转发）；PostgreSQL 记录归属（每 15 秒每节点一次写入，放大数据库写负载，AGENTS.md §3.4 也规定用 Redis）。
 
 ## D-052 Operator Chart 随 Gateway 分发；阿里云个人版仓库不发布 Helm Chart（2026-10-17，有效）
 

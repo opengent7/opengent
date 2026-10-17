@@ -296,7 +296,7 @@ func startNodeRecoveryPlatform(t *testing.T) *lifecyclePlatform {
 		t.Fatal(err)
 	}
 	server := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, built.CA))...)
-	(&tunnel.ControlServer{Hub: np.hub, Logger: discard}).Register(server)
+	(&tunnel.ControlServer{Nodes: np.hub, Logger: discard}).Register(server)
 	go func() { _ = server.Serve(controlLis) }()
 	t.Cleanup(server.Stop)
 	return &lifecyclePlatform{nodePlatform: np, c: c, w: setupWorld(t, c)}

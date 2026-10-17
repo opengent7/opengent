@@ -1,10 +1,10 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-10-17（M2 H3：镜像与 Chart 发布；本地 OrbStack Kubernetes 1.36 验证）
-> 关联代码：deploy/helm/opengent/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go
+> 最后核对：2026-10-17（M2 H2：Gateway 多副本与 Redis；本地 OrbStack Kubernetes 1.36 验证）
+> 关联代码：deploy/helm/opengent/、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go
 
-平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 是 `deploy/helm/opengent-operator`（见下文"执行目标集群：Operator"）；多副本 Gateway 的隧道路由随 H2 提供。
+平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 是 `deploy/helm/opengent-operator`（见下文"执行目标集群：Operator"）；Gateway 可以多副本（见下文"Gateway 多副本"）。
 
 ## 安装
 
@@ -33,6 +33,15 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 - Operator 镜像仓库 `opengent/operator` 必须是公开的（与其他平台镜像一致），否则集群匿名拉取失败（`ImagePullBackOff`）；私有仓库需要通过 `image.pullSecrets` 提供凭据。
 - 本地验证：OrbStack Kubernetes 1.36 上平台 Chart + Operator Chart，安装后 5 秒内机器 `Ready`；在其上创建实例（真实 Runtime 镜像）约 12 秒 `running`，停止、启动、休眠、唤醒、删除与到期清除均正常；删除主副本 Pod 后新的主副本接管，实例 Pod 不变、资源无重复。
 
+## Gateway 多副本
+
+`gateway.replicas` 大于 1 时必须配置 Redis 协议的缓存（Chart 在未配置时直接失败）：`redis.url`、`redis.existingSecret`（键 `redis-url`），或 `redis.bundled.enabled=true` 启用自带的 Valkey（BSD 许可的 Redis 分支，单实例、不持久化，密码由 Chart 生成）。
+
+- 节点（Node Agent、Operator）经 `<release>-hub` 连到任一副本；该副本把"节点 → 本副本 Pod 地址:8445"写入 Redis（45 秒有效、每 15 秒续期，会话结束时只删除自己写入的记录）。
+- 控制面经 `<release>-gateway-control`、用户经 HTTP 入口到达任一副本；节点不在本副本时，按归属记录以平台组件证书转发到持有隧道的副本（转发请求带标记，接收方只在本地处理，不会循环转发）。
+- 持有隧道的副本退出时，节点在其终止宽限期结束后重连到其他副本并覆盖记录；期间请求仍由正在终止的副本处理。Redis 重启后记录在下一次续期时恢复（最多 15 秒内转发失败，按节点离线重试）。
+- 本地验证：OrbStack Kubernetes 1.36，Gateway 2 副本 + 自带 Valkey + Operator：经不持有隧道的副本发送控制消息并打开到实例 Runtime Agent 的数据流成功；删除持有隧道的 Pod 后约 35 秒归属切到新副本，两个副本仍都能到达实例，停止 / 启动各 4 秒完成。
+
 ## 发布
 
 CI 工作流 `images` 在 main 与 `v*` 标签上把多架构镜像 `{server,gateway,node,egress,operator}:{版本}` 推送到 `registry.cn-hangzhou.aliyuncs.com/opengent`（D-047）。镜像标签即二进制版本：标签构建为 `v0.2.0`，main 上的构建为短提交号（另有 `latest`）。
@@ -57,6 +66,5 @@ server 与 Gateway 以 distroless nonroot 镜像运行：`runAsNonRoot`、只读
 
 ## 限制（当前）
 
-- `gateway.replicas` 保持 1：多副本需要 H2 的隧道归属路由（Redis）。
 - 桌面安装包目录是 emptyDir，S5 起改为对象存储。
 - 本地 / 测试验证：OrbStack Kubernetes 1.36 上 server 2 副本 + 自带 PostgreSQL + Silo 安装 0 重启，健康检查与登录通过，`helm upgrade` 后 CA 与密钥不变、原令牌仍有效。

@@ -30,7 +30,7 @@ func (p *platform) serveControl() string {
 		p.t.Fatal(err)
 	}
 	gs := grpc.NewServer(ServerOptions(ServerTLSConfig(cert, p.ca))...)
-	(&ControlServer{Hub: p.hub, Logger: quiet}).Register(gs)
+	(&ControlServer{Nodes: p.hub, Logger: quiet}).Register(gs)
 	go func() { _ = gs.Serve(lis) }()
 	p.t.Cleanup(gs.Stop)
 	return lis.Addr().String()
