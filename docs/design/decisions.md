@@ -1,10 +1,17 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-17（D-047：S3 兼容对象存储、快照格式、K8s 命名空间）
+> 最后核对：2026-10-17（D-048：K8s 目标的 Go 依赖与 controller-gen）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-048 K8s 目标的 Go 依赖：client-go 系列与 controller-gen（2026-10-17，有效）
+
+- 背景：M2 K1 需要 CRD `AgentInstance` 与 K8s 资源渲染，后续 Operator（K2）与 API 直连（B2）要访问集群。
+- 决策：引入 `k8s.io/api`、`k8s.io/apimachinery`、`k8s.io/client-go`（v0.37）与 `sigs.k8s.io/yaml`；`sigs.k8s.io/controller-tools` 以 Go tool 方式引入，`make gen` 用 controller-gen 生成 DeepCopy（`provider/k8s/api/v1alpha1/zz_generated.deepcopy.go`）与 CRD（`provider/k8s/crd/`），生成物入库、不手改。Operator 的控制循环（K2）再引入 `sigs.k8s.io/controller-runtime`（AGENTS 表中已定）。
+- 理由：这是访问 Kubernetes 的标准实现，Operator 与控制面共用同一套类型；CRD 由类型上的标记生成，避免手写 OpenAPI 校验。
+- 放弃：手写 DeepCopy 与 CRD YAML（容易与类型漂移）；动态客户端加非结构化对象（失去类型检查）。
 
 ## D-047 M2：S3 兼容对象存储、实例侧加密快照直传、按租户 + 项目划分 K8s 命名空间（2026-10-17，有效）
 

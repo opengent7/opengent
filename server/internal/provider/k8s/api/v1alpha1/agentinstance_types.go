@@ -1,0 +1,101 @@
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// AgentInstance 是一个 OpenGent 实例在集群中的期望状态；控制器把它调和为 StatefulSet、PVC、Service 与 NetworkPolicy。
+// 它位于实例所属租户 + 项目的命名空间中（D-047）。
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:shortName=ogi
+// +kubebuilder:printcolumn:name="Instance",type=string,JSONPath=`.spec.instanceID`
+// +kubebuilder:printcolumn:name="Running",type=boolean,JSONPath=`.spec.running`
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+type AgentInstance struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   AgentInstanceSpec   `json:"spec"`
+	Status AgentInstanceStatus `json:"status,omitempty"`
+}
+
+// AgentInstanceSpec 是实例的期望状态。
+type AgentInstanceSpec struct {
+	// InstanceID、TenantID、ProjectID 是平台中的 ID（带类型前缀）。
+	// +kubebuilder:validation:Pattern=`^ins_[0-9a-z]{26}$`
+	InstanceID string `json:"instanceID"`
+	// +kubebuilder:validation:Pattern=`^tnt_[0-9a-z]{26}$`
+	TenantID string `json:"tenantID"`
+	// +kubebuilder:validation:Pattern=`^prj_[0-9a-z]{26}$`
+	ProjectID string `json:"projectID"`
+	// Image 是 Runtime 镜像，必须以 digest 固定。
+	// +kubebuilder:validation:Pattern=`@sha256:[0-9a-f]{64}$`
+	Image     string            `json:"image"`
+	Resources InstanceResources `json:"resources"`
+	// Running 为 true 时 StatefulSet 为 1 副本，否则为 0（休眠与停止，PVC 保留）。
+	Running bool `json:"running"`
+	// AttemptID 是最近一次期望状态变化对应的操作尝试（"<操作 ID>.<发送次数>"）；控制器按它回报结果。
+	// +optional
+	AttemptID string `json:"attemptID,omitempty"`
+	// RuntimeClassName 由实例规格的沙箱等级映射（例如 gvisor）；为空使用集群默认运行时。
+	// +optional
+	RuntimeClassName string `json:"runtimeClassName,omitempty"`
+	// StorageClassName 是持久卷的 StorageClass；为空使用集群默认。
+	// +optional
+	StorageClassName string `json:"storageClassName,omitempty"`
+	// StopGraceSeconds 是停止时等待 T3 退出的时间（Pod terminationGracePeriodSeconds）。
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	StopGraceSeconds int32 `json:"stopGraceSeconds,omitempty"`
+	// BootstrapEnv 是启动引导变量（平台 CA、实例 ID），不含密钥；写入实例的引导 Secret。
+	// +optional
+	BootstrapEnv map[string]string `json:"bootstrapEnv,omitempty"`
+	// EgressProxy 是出站代理的地址：Pod 的 DNS 直接指向它（plan-execution-runtime 第 3 节，N1）。
+	// +optional
+	EgressProxy string `json:"egressProxy,omitempty"`
+	// +optional
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+}
+
+// InstanceResources 是实例的资源上限。
+type InstanceResources struct {
+	// +kubebuilder:validation:Minimum=1
+	CPUMillis int64 `json:"cpuMillis"`
+	// +kubebuilder:validation:Minimum=1
+	MemoryBytes int64 `json:"memoryBytes"`
+	// DiskBytes 是持久卷的大小。
+	// +kubebuilder:validation:Minimum=1
+	DiskBytes int64 `json:"diskBytes"`
+}
+
+// 实例阶段。
+const (
+	PhasePending = "Pending"
+	PhaseRunning = "Running"
+	PhaseStopped = "Stopped"
+	PhaseFailed  = "Failed"
+)
+
+// AgentInstanceStatus 是控制器观察到的状态。
+type AgentInstanceStatus struct {
+	// +optional
+	Phase string `json:"phase,omitempty"`
+	// ObservedAttemptID 是已完成调和的尝试；与 spec.attemptID 相同时该尝试的结果即为 Phase / Message。
+	// +optional
+	ObservedAttemptID string `json:"observedAttemptID,omitempty"`
+	// +optional
+	Message string `json:"message,omitempty"`
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// AgentInstanceList 是 AgentInstance 的列表。
+//
+// +kubebuilder:object:root=true
+type AgentInstanceList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []AgentInstance `json:"items"`
+}
