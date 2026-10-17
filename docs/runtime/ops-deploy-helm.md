@@ -1,8 +1,8 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-10-17（M2 H2：Gateway 多副本与 Redis；本地 OrbStack Kubernetes 1.36 验证）
-> 关联代码：deploy/helm/opengent/、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go
+> 最后核对：2026-10-17（平台 Chart 发布到 GitHub Releases）
+> 关联代码：deploy/helm/opengent/、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go
 
 平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 是 `deploy/helm/opengent-operator`（见下文"执行目标集群：Operator"）；Gateway 可以多副本（见下文"Gateway 多副本"）。
 
@@ -47,7 +47,8 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 CI 工作流 `images` 在 main 与 `v*` 标签上把多架构镜像 `{server,gateway,node,egress,operator}:{版本}` 推送到 `registry.cn-hangzhou.aliyuncs.com/opengent`（D-047）。镜像标签即二进制版本：标签构建为 `v0.2.0`，main 上的构建为短提交号（另有 `latest`）。
 
 - **Operator Chart** 在构建 Gateway 镜像时打包进 `/opt/opengent/install/opengent-operator.tgz`（由 `/install/opengent-operator.tgz` 提供）：Chart 版本 `v0.2.0` → `0.2.0`、提交号 → `0.0.0-g{提交号}`，appVersion 为镜像标签，因此 Operator 总是使用与平台同版本的镜像（D-052）。
-- **平台 Chart** 目前从仓库的 `deploy/helm/opengent` 安装，默认镜像标签为 Chart 的 appVersion，安装时用 `--set image.tag=<版本>` 指定已发布的镜像。阿里云个人版仓库不接受 Helm 的 OCI 制品，平台 Chart 的发布渠道待定（D-052）。
+- **平台 Chart 与 Operator Chart** 在打 `v*` 标签时由 CI 工作流 `charts` 打包（`scripts/package-charts.sh`：Chart 版本 = 标签去掉 `v`，appVersion = 标签），上传为 GitHub Release 附件，同时附 SHA-256 校验文件（D-054）。默认发布到本仓库的同名 Release；仓库变量 `CHART_RELEASE_REPO` 可改为公开的发布仓库（需要 Secret `CHART_RELEASE_TOKEN`）。本仓库是私有的，附件需要 GitHub 凭据才能下载：私有化交付前应启用公开的发布仓库，或把 Chart 随交付物一起提供。
+- 安装发布版：`helm install opengent https://github.com/<发布仓库>/releases/download/v0.2.0/opengent-0.2.0.tgz -n opengent --create-namespace …`（私有仓库可先 `gh release download v0.2.0 -R opengent7/opengent -p 'opengent-*.tgz'`）。开发中的版本从仓库目录 `deploy/helm/opengent` 安装，并用 `--set image.tag=<提交号>` 指定 main 上发布的镜像。
 
 ## 密钥与 CA
 
