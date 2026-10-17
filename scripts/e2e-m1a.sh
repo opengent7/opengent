@@ -15,6 +15,8 @@
 #                                 此时跳过依赖替身的 verify，可运行 M3、E2E_ACCEPT 或 E2E_BENCH
 #   E2E_OGCTL=PATH                使用预先编译的 ogctl（主机上没有 Go 时）
 #   E2E_ACCEPT=1                  与 E2E_RUNTIME_IMAGE 一起使用：测试主机验收（M1b E2），在真实镜像的实例中检查出站
+#   E2E_DESKTOP_ROOT=PATH         与 E2E_M3 一起使用：t3code 检出目录（已以 OPENGENT_REMOTE=1 构建 apps/server 与 apps/desktop），
+#                                 增加桌面端（Electron）用例 member-desktop.spec.ts，并让平台放行 t3code-dev://app
 #   E2E_STATE_FILE=PATH           状态文件（含测试账号密码，0600）写到这里并保留，供之后对同一环境运行 admin-web e2e:live
 #   E2E_BENCH=N                   验证后测量休眠 / 唤醒耗时，每种触发方式 N 次（M1b L5）；
 #                                 E2E_BENCH_PATH 为经 Gateway 探测的路径，E2E_BENCH_JSON 保存结果
@@ -94,6 +96,10 @@ cp deploy/compose/.env.example "$ENV_FILE"
     echo "OPENGENT_HTTP_PORT=$E2E_HTTP_PORT"
     echo "OPENGENT_ENV_PORT=$E2E_HTTP_PORT"
     echo "OPENGENT_PUBLIC_URL=http://localhost:$E2E_HTTP_PORT"
+  fi
+  # M3 桌面端用例以开发模式运行桌面端（来源 t3code-dev://app），平台需要放行该来源。
+  if [ -n "${E2E_DESKTOP_ROOT:-}" ]; then
+    echo "OPENGENT_ALLOWED_ORIGINS=http://localhost:${E2E_HTTP_PORT:-8080},t3code://app,t3code-dev://app"
   fi
 } >> "$ENV_FILE"
 chmod 600 "$ENV_FILE"

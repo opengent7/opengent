@@ -440,7 +440,13 @@ export async function newWorkspace(page: Page) {
   const create = dialog.getByRole("button", { name: "Create (Enter)", exact: true });
   await expect(create).toBeEnabled({ timeout: 30_000 });
   await create.click();
-  await expect(dialog).toBeHidden({ timeout: 60_000 });
+  try {
+    await expect(dialog).toBeHidden({ timeout: 60_000 });
+  } catch (error) {
+    // Surface what the palette shows (for example a creation error) instead of a bare timeout.
+    const shown = (await dialog.innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+    throw new Error(`New workspace dialog stayed open: ${shown}`, { cause: error });
+  }
   // New workspace opens a draft; explicitly open its composer if it is collapsed.
   if (!(await composer(page).isVisible()))
     await page.getByRole("button", { name: `New thread in ${name}` }).click();
