@@ -19,6 +19,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/node"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -83,8 +85,11 @@ type Options struct {
 	Logger *slog.Logger
 	Store  Store
 	Audit  *audit.Recorder
-	// Nodes 向节点下发指令、打开到实例端口的数据流（经 Gateway 的 NodeControlService，D-021）。
+	// Nodes 向节点下发指令、打开到实例端口的数据流（经 Gateway 的 NodeControlService，D-021）。未设置 ProviderFor 时，
+	// 控制器用它构造节点型 Provider；出站策略等节点级消息仍经它下发。
 	Nodes tunnel.NodeControl
+	// ProviderFor 选择实例所在目标的 Provider（§8.1）；为空时所有实例使用 Nodes 包装的节点型实现。
+	ProviderFor func(sqlc.AgentInstance) Provider
 	// PlatformCert 是访问实例 Runtime Agent 控制端口的平台组件证书；PlatformCAPEM 注入实例，
 	// Runtime Agent 只接受该 CA 签发的平台证书。
 	PlatformCert  tls.Certificate
@@ -114,10 +119,12 @@ type IdleSweeper interface {
 
 // Controller 推进实例操作。
 type Controller struct {
-	o          Options
-	queue      *Queue
-	configMu   sync.Mutex
-	configByOp map[string]*configEntry
+	o Options
+	// nodeProvider 是 Options.Nodes 包装的节点型 Provider（未设置 ProviderFor 时所有实例使用它）。
+	nodeProvider Provider
+	queue        *Queue
+	configMu     sync.Mutex
+	configByOp   map[string]*configEntry
 	// pausedOps 记录本进程已为哪些操作记过"因防火墙暂停"的 Warn 日志：暂停期间每个轮询周期都会经过
 	// 暂停检查，只在进入和恢复时各记一次，避免刷屏又不让操作无声地卡住。
 	pauseMu        sync.Mutex
@@ -179,7 +186,7 @@ func NewController(o Options) *Controller {
 			return runtimeagent.ConfigRequest{Env: map[string]string{}}, nil
 		}
 	}
-	return &Controller{o: o, configByOp: make(map[string]*configEntry)}
+	return &Controller{o: o, configByOp: make(map[string]*configEntry), nodeProvider: node.New(o.Nodes)}
 }
 
 // configFor returns one configuration snapshot for the configure phase. The
@@ -642,9 +649,9 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 // nodeOpID 把发送次数编入下发给节点的 operation_id，NodeService 只接受当前这一次发送的结果。
 func nodeOpID(op sqlc.Operation, attempt int32) string { return fmt.Sprintf("%s.%d", op.ID, attempt) }
 
-// send 进入等待阶段并向节点发送指令；发送失败时按重试规则处理。
+// send 进入等待阶段并经 Provider 下发这一次尝试；下发失败时按重试规则处理。
 func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string,
-	build func(opID string) *tunnelv1.ControlMessage,
+	dispatch func(ctx context.Context, p Provider, attemptID string) error,
 ) (next, error) {
 	attempt := op.Attempts + 1
 	if _, err := c.setPhase(ctx, op, awaitPhase, attempt); err != nil {
@@ -652,7 +659,7 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 	}
 	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := c.o.Nodes.Send(sctx, inst.NodeID.String, build(nodeOpID(op, attempt))); err != nil {
+	if err := dispatch(sctx, c.providerFor(inst), nodeOpID(op, attempt)); err != nil {
 		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
 			"node_id", inst.NodeID.String, "error", err)
 		op.Attempts = attempt
@@ -662,13 +669,13 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 }
 
 func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	return c.send(ctx, op, inst, phaseEnsure, phaseAwaitEnsure, func(id string) *tunnelv1.ControlMessage {
-		return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
-			OperationId: id, InstanceId: inst.ID, TenantId: inst.TenantID, Image: inst.Image,
-			Limits:         &tunnelv1.Resources{CpuMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
+	return c.send(ctx, op, inst, phaseEnsure, phaseAwaitEnsure, func(ctx context.Context, p Provider, attemptID string) error {
+		return p.Ensure(ctx, provider.EnsureRequest{
+			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image,
+			Resources:      provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
 			SandboxRuntime: inst.SandboxRuntime,
 			Env:            map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID},
-		}}}
+		})
 	})
 }
 
@@ -701,10 +708,10 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 	}); err != nil {
 		return next{}, fmt.Errorf("pin stop grace: %w", err)
 	}
-	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(id string) *tunnelv1.ControlMessage {
-		return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
-			OperationId: id, InstanceId: inst.ID, GraceSeconds: seconds.Int32,
-		}}}
+	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
+		return p.Stop(ctx, provider.StopRequest{
+			AttemptID: attemptID, Instance: instanceRef(inst), Grace: time.Duration(seconds.Int32) * time.Second,
+		})
 	})
 }
 
@@ -723,10 +730,8 @@ func (c *Controller) SetHibernateGraceSource(source func(context.Context, sqlc.A
 }
 
 func (c *Controller) sendDelete(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	return c.send(ctx, op, inst, phaseDelete, phaseAwaitDelete, func(id string) *tunnelv1.ControlMessage {
-		return &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
-			OperationId: id, InstanceId: inst.ID,
-		}}}
+	return c.send(ctx, op, inst, phaseDelete, phaseAwaitDelete, func(ctx context.Context, p Provider, attemptID string) error {
+		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst)})
 	})
 }
 
@@ -799,7 +804,7 @@ func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.A
 
 func (c *Controller) agent(inst sqlc.AgentInstance) *runtimeagent.Client {
 	return &runtimeagent.Client{Cert: c.o.PlatformCert, Dial: func(ctx context.Context) (net.Conn, error) {
-		return c.o.Nodes.OpenStream(ctx, inst.NodeID.String, inst.ID, runtimeagent.ControlPort)
+		return c.providerFor(inst).Dial(ctx, instanceRef(inst), runtimeagent.ControlPort)
 	}}
 }
 

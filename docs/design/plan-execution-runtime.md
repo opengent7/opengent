@@ -1,31 +1,28 @@
 # OpenGent 实施设计：执行层与 Runtime
 
 > 状态：进行中
-> 最后核对：2026-10-17（基线提交 b411429；K8s 命名空间改为每租户 + 项目，D-047）
+> 最后核对：2026-10-17（基线提交 c37c715；第 1 节按 U1 的实现更新 Provider 接口）
 > 关联代码：server/proto/、server/cmd/、server/internal/tunnel/、server/internal/lifecycle/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
 
 ## 1. Provider 接口（原 PRD §8.1）
 
-Provider 是控制面接口：定义在使用方 `lifecycle` 包（AGENTS §3.2），由生命周期控制器、调度器与 Gateway 调用。当前代码中控制器直接经 `tunnel.NodeControl` 向节点发送控制消息；M2 第 1 步（任务 U1）把它收敛为下面的接口，Docker 路径行为不变（D-046）。
+Provider 是控制面接口：定义在使用方 `lifecycle` 包（AGENTS §3.2），共享类型在 `internal/provider`，由生命周期控制器调用（调度器与 Gateway 在 U3 起改为依据能力声明）。M2 第 1 步（任务 U1，已实现）把控制器直接经 `tunnel.NodeControl` 发送控制消息的路径收敛为下面的接口，Docker 路径行为不变（D-046）。
 
 ```go
 type Provider interface {
-    Ensure(ctx, spec InstanceSpec) error                     // 创建或调和到期望状态（幂等）
-    Start(ctx, id) error
-    Stop(ctx, id, graceful time.Duration) error              // 休眠与停止共用，区别在控制面；hibernate=pause 时映射平台暂停
-    Delete(ctx, id, keepVolume bool) error
-    Snapshot(ctx, id, dst ObjectRef) (SnapshotInfo, error)   // P0，见 5.3.7；加密在实例内完成
-    Restore(ctx, id, src ObjectRef) error                    // P0，见 5.3.7
-    Status(ctx, id) (Status, error)
-    Dial(ctx, id, port int) (net.Conn, error)                // 连到实例端口：节点隧道或实例主动隧道（见 8.8.3）
-    Renew(ctx, id) error                                     // 单次运行时长有上限的平台在到期前续期；其余实现为空操作
-    Logs(ctx, id, opts LogOptions) (io.ReadCloser, error)    // Runtime 运行日志，不含会话正文
-    Capacity(ctx) (Capacity, error)
-    Capabilities(ctx) (Capabilities, error)                  // 能力声明，见下表
+    Ensure(ctx, provider.EnsureRequest) error                 // 创建或调和到期望状态（幂等）
+    Stop(ctx, provider.StopRequest) error                     // 休眠与停止共用，区别在控制面；hibernate=pause 时映射平台暂停
+    Delete(ctx, provider.DeleteRequest) error
+    Dial(ctx, inst provider.Instance, port uint32) (net.Conn, error) // 节点隧道或实例主动隧道（见 8.8.3）
+    Capabilities() provider.Capabilities                      // 能力声明，见下表
 }
 ```
+
+语义：`Ensure` / `Stop` / `Delete` 只下发这一次尝试（`AttemptID` 为 `<操作 ID>.<发送次数>`）并在受理后返回；执行结果按 `AttemptID` 异步回报到操作记录（节点经 NodeService 写入 `node_result`），控制器在等待阶段读取，控制面重启后操作仍能继续。返回错误表示目标暂时不可达，控制器按重试规则处理；同一个 `AttemptID` 可能被重复下发，实现必须幂等。API 型实现调用平台接口后经同一回报路径写入结果。控制器经 `Options.ProviderFor` 按实例选择实现，未设置时使用 `Options.Nodes` 包装的节点型实现。
+
+随后的任务按需扩展接口：`Snapshot` / `Restore`（S3、S4，加密在实例内完成）、`Status`（对账）、`Renew`（单次运行有上限的平台，U7）、`Logs`、`Capacity`（无节点目标的并发限额，U5）。
 
 实现：
 

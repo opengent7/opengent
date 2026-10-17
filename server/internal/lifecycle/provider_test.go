@@ -1,0 +1,79 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"net"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// recordingProvider 记录控制器经 Provider 接口发出的调用。
+type recordingProvider struct {
+	ensures []provider.EnsureRequest
+	stops   []provider.StopRequest
+	deletes []provider.DeleteRequest
+	dials   []uint32
+}
+
+func (p *recordingProvider) Ensure(_ context.Context, r provider.EnsureRequest) error {
+	p.ensures = append(p.ensures, r)
+	return nil
+}
+
+func (p *recordingProvider) Stop(_ context.Context, r provider.StopRequest) error {
+	p.stops = append(p.stops, r)
+	return nil
+}
+
+func (p *recordingProvider) Delete(_ context.Context, r provider.DeleteRequest) error {
+	p.deletes = append(p.deletes, r)
+	return nil
+}
+
+func (p *recordingProvider) Dial(_ context.Context, _ provider.Instance, port uint32) (net.Conn, error) {
+	p.dials = append(p.dials, port)
+	return nil, errors.New("unreachable in tests")
+}
+
+func (p *recordingProvider) Capabilities() provider.Capabilities { return provider.Capabilities{} }
+
+func TestControllerDispatchesThroughTheInstancesProvider(t *testing.T) {
+	c, st, _ := drainController(t, nil)
+	rec := &recordingProvider{}
+	var chosen []string
+	c.o.ProviderFor = func(inst sqlc.AgentInstance) Provider {
+		chosen = append(chosen, inst.ID)
+		return rec
+	}
+	inst := sqlc.AgentInstance{
+		ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true},
+		Image: "img@sha256:1", CpuMillis: 500, MemoryBytes: 1 << 30, SandboxRuntime: "runc",
+	}
+	op := sqlc.Operation{ID: "op_test", TenantID: "tnt_test", Type: OpDelete}
+	if _, err := c.sendDelete(context.Background(), op, inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.deletes) != 1 || rec.deletes[0].AttemptID != "op_test.1" ||
+		rec.deletes[0].Instance != (provider.Instance{ID: "ins_test", TenantID: "tnt_test", NodeID: "nod_test"}) {
+		t.Fatalf("deletes = %+v", rec.deletes)
+	}
+	if len(st.phases) != 1 || st.phases[0] != phaseAwaitDelete {
+		t.Fatalf("phases = %v, want [%s]", st.phases, phaseAwaitDelete)
+	}
+	// Runtime Agent 的控制端口同样经 Provider 打开。
+	if _, err := c.drainBeforeStop(context.Background(), sqlc.Operation{ID: "op_test", TenantID: "tnt_test", Phase: phaseDrainBeforeStop}, inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.dials) == 0 || rec.dials[0] != runtimeagent.ControlPort {
+		t.Fatalf("dials = %v, want the Runtime Agent control port", rec.dials)
+	}
+	if len(chosen) < 2 {
+		t.Fatalf("ProviderFor consulted %d times", len(chosen))
+	}
+}
