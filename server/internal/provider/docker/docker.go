@@ -784,6 +784,13 @@ func (p *Provider) requireRoutedGatewayPriority() error {
 	if p.opts.Egress == nil || !p.opts.Egress.Routed {
 		return nil
 	}
+	return p.CheckRoutedEgressSupport()
+}
+
+// CheckRoutedEgressSupport 检查 Docker Engine 是否支持路由出站模式（EndpointSettings.GwPriority）。
+// 版本在第一次请求时协商，调用前应已经向 Docker 发过请求（例如 RoutedEgressSubnets）。Node Agent 在安装
+// 宿主机防火墙之前调用它：版本不够时不能先留下一张默认拒绝的 nftables 表再退出。
+func (p *Provider) CheckRoutedEgressSupport() error {
 	if version := p.cli.ClientVersion(); versions.LessThan(version, gatewayPriorityAPIVersion) {
 		return fmt.Errorf(
 			"routed egress requires Docker API %s or newer for stable proxy gateway selection (negotiated %s); upgrade Docker or use host-firewall=off with internal instance networks",

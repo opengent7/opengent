@@ -119,6 +119,12 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 		return fmt.Errorf("enumerate routed instance networks: %w", err)
 	}
 	if firewall != nil {
+		// Docker 版本不支持路由模式时先退出，不能装好默认拒绝的表再退出：留下的表会挡住随后改用
+		// host-firewall=off 的 internal 网络。
+		if err := inspector.CheckRoutedEgressSupport(); err != nil {
+			_ = inspector.Close()
+			return err
+		}
 		firewall.Pools = routedSubnets
 		if err := firewall.Apply(ctx, nil); err != nil {
 			logger.ErrorContext(ctx, "initialize host firewall", "error", err)
@@ -141,6 +147,14 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 		}
 		_ = inspector.Close()
 		return errors.New("existing routed instance networks require the nftables host firewall; stop and migrate those instances before disabling it")
+	} else {
+		// 没有路由实例网络时不需要宿主机防火墙。之前 nftables 模式或上面的应急保护留下的表对整个地址池
+		// 默认拒绝，会挡住 internal 网络中实例与出站代理的通信，因此删除它；没有 nft 时只记录。
+		if err := (&nodeagent.HostFirewall{}).Remove(ctx); err != nil {
+			logger.WarnContext(ctx, "remove leftover host firewall table", "error", err)
+		} else {
+			logger.InfoContext(ctx, "no routed instance networks; host firewall table removed if present")
+		}
 	}
 	_ = inspector.Close()
 	prov, err := docker.New(dopts)

@@ -97,6 +97,27 @@ func (f *HostFirewall) Ensure(ctx context.Context) error {
 	return f.ensureHealthyLocked(ctx)
 }
 
+// Remove 删除 nftables 表（不存在时什么也不做）。host-firewall=off 且没有路由实例网络时，Node Agent 用它清理
+// 之前 nftables 模式或应急保护留下的表：表中对整个地址池的默认拒绝会挡住 internal 网络中实例与出站代理的通信。
+func (f *HostFirewall) Remove(ctx context.Context) error {
+	table, err := f.tableName()
+	if err != nil {
+		return err
+	}
+	run := f.Run
+	if run == nil {
+		run = runNft
+	}
+	// 先声明再删除：表不存在时 add 创建空表，delete 随即删除，整个事务总能成功。
+	if err := run(ctx, fmt.Sprintf("add table inet %s\ndelete table inet %s\n", table, table)); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.last, f.lastOwners, f.counters, f.lastCounts = "", "", nil, nil
+	f.mu.Unlock()
+	return nil
+}
+
 func pairOwners(pairs []Pair) string {
 	owners := make([]string, 0, len(pairs))
 	for _, p := range pairs {
