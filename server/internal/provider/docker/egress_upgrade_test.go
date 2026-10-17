@@ -85,6 +85,13 @@ func TestRoutedEgressRequiresGatewayPriorityAPI(t *testing.T) {
 	if err := boundary.requireRoutedGatewayPriority(); err != nil {
 		t.Fatalf("Docker API 1.48 rejected: %v", err)
 	}
+	// The Node Agent checks before installing the host firewall, with an inspector that has no egress options.
+	if err := (&Provider{cli: cli}).CheckRoutedEgressSupport(); err == nil || !strings.Contains(err.Error(), "Docker API 1.48") {
+		t.Fatalf("inspector check on Docker API 1.47 = %v", err)
+	}
+	if err := (&Provider{cli: boundaryClient}).CheckRoutedEgressSupport(); err != nil {
+		t.Fatalf("inspector check on Docker API 1.48 = %v", err)
+	}
 }
 
 func TestEgressNetworkingConfigPinsRoutedDefaultGateway(t *testing.T) {

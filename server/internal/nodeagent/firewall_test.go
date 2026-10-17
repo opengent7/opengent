@@ -331,3 +331,32 @@ func healthyNftJSON(counter string, elem *nftTestElement) []byte {
 	raw, _ := json.Marshal(map[string]any{"nftables": items})
 	return raw
 }
+
+func TestHostFirewallRemoveIsIdempotentAndResetsState(t *testing.T) {
+	var scripts []string
+	f := &HostFirewall{Pool: netip.MustParsePrefix("10.213.0.0/16"), Check: func(context.Context) error { return nil }, Run: func(_ context.Context, script string) error {
+		scripts = append(scripts, script)
+		return nil
+	}}
+	ctx := context.Background()
+	if err := f.Apply(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// 先声明再删除：表不存在时同样成功。
+	if got := scripts[len(scripts)-1]; got != "add table inet opengent\ndelete table inet opengent\n" {
+		t.Fatalf("remove script = %q", got)
+	}
+	// 删除后不再视为已初始化；之后的 Apply 会重新安装规则。
+	if err := f.Ensure(ctx); err == nil {
+		t.Fatal("Ensure after Remove must report an uninitialized firewall")
+	}
+	if err := f.Apply(ctx, nil); err != nil || len(scripts) != 3 {
+		t.Fatalf("apply after remove: err=%v runs=%d", err, len(scripts))
+	}
+	if err := (&HostFirewall{Table: "bad name"}).Remove(ctx); err == nil {
+		t.Fatal("invalid table names must be rejected")
+	}
+}
