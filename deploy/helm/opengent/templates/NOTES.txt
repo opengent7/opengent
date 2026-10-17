@@ -13,5 +13,5 @@ OpenGent {{ .Chart.AppVersion }} 已部署到命名空间 {{ .Release.Namespace 
 本地试用：kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "opengent.fullname" . }}-gateway 8080:{{ .Values.service.http.port }}
 {{- if gt (int .Values.gateway.replicas) 1 }}
 
-注意：gateway.replicas > 1 需要 M2 H2 的隧道归属路由（Redis），在此之前节点隧道与控制面可能落在不同副本上。
+Gateway {{ .Values.gateway.replicas }} 个副本：隧道归属记录在 Redis 中，节点连在任一副本上，请求落到其他副本时会转发过去。
 {{- end }}

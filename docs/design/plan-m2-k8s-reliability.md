@@ -1,7 +1,7 @@
 # M2 执行计划：K8s / K3s 目标、统一 Provider 与沙箱平台、数据可靠性
 
 > 状态：草稿
-> 最后核对：2026-10-17（基线提交 f9d35ce；K2、H3、S2 完成）
+> 最后核对：2026-10-17（基线提交 d11fa25；K2、H3、S2、H2 完成）
 > 关联代码：server/cmd/operator/、server/internal/provider/、server/internal/lifecycle/、server/internal/tunnel/、server/internal/gateway/、server/internal/runtimeagent/、server/internal/oginit/、server/proto/tunnel/v1/、deploy/
 
 本文把需求文档（`prd-opengent.md`）§17.1 中的 M2 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§8.1 统一 Provider 接口、§8.3 Kubernetes 目标、§8.6 沙箱与出站、§8.8 沙箱平台接入、§5.3.7 快照重建恢复、§7.5 隧道与多副本、§14 非功能需求），工程约定以 `AGENTS.md` 为准；Provider 接口与 `Capabilities` 见 `plan-execution-runtime.md` 第 1 节，K8s 资源映射的初版设计见第 3 节；沙箱平台的评估与接入门槛见 `research-sandbox-providers.md`（D-046）。M2 的前置是 M1a（已完成），可与 M1b、M3 并行；M3 的 R6（排空）已在 M2 之前完成，快照一致性直接复用。
@@ -18,6 +18,7 @@
 | K2 | 已完成 | 主仓库 PR #58 | `cmd/operator` + `internal/operator`：Lease 选主，主副本用注册令牌注册（身份存 Secret `opengent-operator-identity`）并以整个集群为一个节点连接 Tunnel Hub，复用节点控制消息（EnsureInstance 新增 `project_id`，NodeInfo 新增 `cluster`）；`provider/k8s` 的 `Reconciler` 与 `Cluster`（模式 B 共用）把指令写成 `AgentInstance` 并按尝试编号回报；控制面允许 `kubernetes` 目标，安装命令为 Helm；Operator Chart `deploy/helm/opengent-operator` 与镜像目标 `operator`（D-051）。OrbStack K8s 1.36 上平台 Chart + Operator Chart：安装后 5 秒目标 `Ready`；真实 Runtime 镜像实例约 12 秒 `running`，停止 / 启动 / 休眠 / 唤醒 / 删除 / 清除通过；删除主副本后新主接管，实例 Pod 与资源不重复。集群明细的存储与展示、接入向导留给 K5，出站代理留给 N1，空的租户 + 项目命名空间暂不回收 |
 | H3 | 已完成（平台 Chart 渠道待定） | 主仓库 feat/m2-h3-operator-publish | 镜像目标 `operator` 随 CI `images` 发布到阿里云；阿里云个人版仓库拒绝 Helm OCI 制品，因此 Operator Chart 打包进 Gateway 镜像，由 `/install/opengent-operator.tgz` 提供并与平台同版本；K8s 安装命令先用 `curl` 下载再从本地文件安装（helm 直接装 URL 会因本机仓库缺少索引缓存失败），`tunnel.operator_chart` 可改为自有仓库并按 `version.ChartVersion` 固定版本（D-052）。CI 不可用期间手动发布了 `229dbb3` 的五个多架构镜像，在 OrbStack 上用平台 Chart（`image.tag=229dbb3`）+ 新格式安装命令（下载 Gateway 中的 Chart、拉取已发布的 `operator` 镜像）验证目标 `Ready`。阿里云自动创建的 `opengent/operator` 仓库默认私有，需要改为公开。平台 Chart 的发布渠道见第二节第 10 项 |
 | S2 | 已完成（创建移到 S4） | 主仓库 feat/m2-s2-snapshots | `snapshots` 表（租户 / 项目 / 实例 / 所有者、类型、状态、对象键、密文大小、被封装的数据密钥、Runtime 版本、操作，RLS）；`GET /instances/{id}/snapshots`（倒序游标分页）、`GET /instances/{id}/snapshots/{snapshot}`、`DELETE …`（先标记 deleting 再删对象与记录，对象存储不可用时可重试）；快照密文大小计入三级 `storage_gib`（`domain.CheckSnapshotQuota` 供创建时使用）；语义见 `docs/runtime/spec-snapshots.md`。`POST /instances/{id}:snapshot` 需要实例侧打包（S3）与快照状态机（S4）才能执行，随 S4 一起交付，避免上线一个只会卡住的操作 |
+| H2 | 已完成 | 主仓库 feat/m2-h2-gateway-routing | `internal/cache`（进程内 / Redis，比较后续期与删除）；Hub 维护隧道归属（45 秒 TTL、15 秒续期、会话结束比较后删除）；`tunnel.Router` 让任一副本到达任意节点（本地 Hub 或以平台证书转发到持有副本，转发不再转发）；控制面的 NodeControlService 与实例代理都经 Router；Helm：`gateway.replicas > 1` 要求 Redis（外部地址或自带 Valkey），副本以 Pod IP 登记（D-053）。OrbStack K8s 上 2 副本 + Valkey + Operator：经非持有副本发送控制消息并打开到实例的数据流成功；删除持有副本后归属切换，两个副本仍可达，停止 / 启动正常 |
 | — | 未开始 | — | 待确认事项已全部确认（2026-10-17），可以开始第 1 步。初稿（K、B、N、S、H、E 线）与按 D-046 增加的 U 线（统一 Provider 接口与沙箱平台驱动）已于 2026-10-17 合并为本文 |
 
 ## 一、目标与完成标准

@@ -58,7 +58,29 @@ type HubConfig struct {
 	CertTTL time.Duration
 	// HeartbeatInterval 通过 HelloAck 下发给节点，默认 15 秒（需求文档 §8.7）。
 	HeartbeatInterval time.Duration
+	// Owners 非空时记录隧道归属：节点连上本 Hub 后写入"节点 → Self"，会话期间定期续期，结束时只删除自己写入的
+	// 记录（需求文档 §7.5；M2 H2）。其他 Gateway 副本据此把发给该节点的请求转发到本副本（见 Router）。
+	Owners OwnerStore
+	// Self 是本副本 NodeControlService 的地址（tunnel.control_advertise_addr）。
+	Self string
+	// OwnerTTL 是归属记录的有效期，默认 45 秒，每三分之一有效期续期一次；副本异常退出后最多这么久转发失败，
+	// 节点重连到其他副本时立即覆盖。
+	OwnerTTL time.Duration
 }
+
+// OwnerStore 是隧道归属表的存储（*cache.Redis 与 *cache.Memory 满足该接口）。
+type OwnerStore interface {
+	Get(ctx context.Context, key string) (string, bool, error)
+	Set(ctx context.Context, key, value string, ttl time.Duration) error
+	CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+	CompareAndDelete(ctx context.Context, key, value string) (bool, error)
+}
+
+// ownerKey 是节点在归属表中的键。
+func ownerKey(nodeID string) string { return "opengent:tunnel:owner:" + nodeID }
+
+// ownerOpTimeout 限制一次归属表读写的时间。
+const ownerOpTimeout = 3 * time.Second
 
 // Hub 是 Tunnel Hub：维护节点的控制通道，并按需打开到实例端口的数据流。
 type Hub struct {
@@ -94,6 +116,9 @@ func NewHub(cfg HubConfig) *Hub {
 	}
 	if cfg.CertTTL <= 0 {
 		cfg.CertTTL = 30 * 24 * time.Hour
+	}
+	if cfg.OwnerTTL <= 0 {
+		cfg.OwnerTTL = 45 * time.Second
 	}
 	return &Hub{cfg: cfg, sessions: map[string]*session{}, pending: map[string]*pendingStream{}}
 }
@@ -181,6 +206,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	h.sessions[nodeID] = s
 	h.mu.Unlock()
 	log.InfoContext(ctx, "node connected", "hostname", hello.GetNode().GetHostname(), "agent_version", hello.GetNode().GetAgentVersion())
+	ownerDone := h.claim(ctx, nodeID, log)
 	defer func() {
 		close(s.done)
 		h.mu.Lock()
@@ -188,6 +214,8 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			delete(h.sessions, nodeID)
 		}
 		h.mu.Unlock()
+		cancel() // 结束归属续期并删除本会话写入的记录（defer 按后进先出执行，这里不能等外层的 cancel）
+		<-ownerDone
 		disconnectCtx, disconnectCancel := context.WithTimeout(context.WithoutCancel(stream.Context()), disconnectTimeout)
 		h.cfg.Handler.NodeDisconnected(disconnectCtx, nodeID)
 		disconnectCancel()
@@ -232,6 +260,69 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			return status.Error(codes.Aborted, "session replaced or closed")
 		}
 	}
+}
+
+// claim 写入并续期本会话的归属记录，ctx 结束（会话结束）后删除自己写入的记录；返回的通道在删除完成后关闭。
+// 归属表不可用时只记录日志：连在本副本上的节点不受影响，只是其他副本暂时无法转发。
+func (h *Hub) claim(ctx context.Context, nodeID string, log *slog.Logger) <-chan struct{} {
+	done := make(chan struct{})
+	if h.cfg.Owners == nil || h.cfg.Self == "" {
+		close(done)
+		return done
+	}
+	key, ttl := ownerKey(nodeID), h.cfg.OwnerTTL
+	set := func() {
+		octx, cancel := context.WithTimeout(ctx, ownerOpTimeout)
+		defer cancel()
+		if err := h.cfg.Owners.Set(octx, key, h.cfg.Self, ttl); err != nil {
+			log.WarnContext(ctx, "record tunnel owner", "error", err)
+		}
+	}
+	set()
+	go func() {
+		defer close(done)
+		t := time.NewTicker(ttl / 3)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				if h.Connected(nodeID) {
+					return // 同一节点在本副本上的新会话已取代本会话，记录的值相同，不能删除
+				}
+				dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownerOpTimeout)
+				if _, err := h.cfg.Owners.CompareAndDelete(dctx, key, h.cfg.Self); err != nil {
+					log.Warn("release tunnel owner", "error", err)
+				}
+				cancel()
+				return
+			case <-t.C:
+				octx, cancel := context.WithTimeout(ctx, ownerOpTimeout)
+				ok, err := h.cfg.Owners.CompareAndExpire(octx, key, h.cfg.Self, ttl)
+				switch {
+				case err != nil:
+					log.WarnContext(ctx, "renew tunnel owner", "error", err)
+				case !ok:
+					// 记录已过期（例如归属表重启）或被节点在其他副本上的新会话覆盖。仍在本副本上时重新写入；被覆盖时
+					// 本会话很快会被节点关闭，不抢回。
+					if _, found, gerr := h.cfg.Owners.Get(octx, key); gerr == nil && !found {
+						set()
+					}
+				}
+				cancel()
+			}
+		}
+	}()
+	return done
+}
+
+// Owner 返回持有节点隧道的副本地址（Self 或其他副本）；没有记录时 ok 为 false。
+func (h *Hub) Owner(ctx context.Context, nodeID string) (string, bool, error) {
+	if h.cfg.Owners == nil {
+		return "", false, nil
+	}
+	octx, cancel := context.WithTimeout(ctx, ownerOpTimeout)
+	defer cancel()
+	return h.cfg.Owners.Get(octx, ownerKey(nodeID))
 }
 
 // OpenData 接收节点为 OpenStream 回连的数据流。

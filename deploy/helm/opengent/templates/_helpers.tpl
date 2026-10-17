@@ -94,3 +94,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
     capabilities:
       drop: ["ALL"]
 {{- end -}}
+
+{{- /* Redis 是否配置（外部地址、已有 Secret 或自带的 Valkey）。 */}}
+{{- define "opengent.redisEnabled" -}}
+{{- if or .Values.redis.url .Values.redis.existingSecret .Values.redis.bundled.enabled }}true{{ end }}
+{{- end -}}
+
+{{- define "opengent.redisSecretName" -}}
+{{- .Values.redis.existingSecret | default (printf "%s-redis" (include "opengent.fullname" .)) }}
+{{- end -}}
