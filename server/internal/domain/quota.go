@@ -149,7 +149,8 @@ func EffectiveMemberLimits(tenant Quotas, adminDefaults, member Limits) Limits {
 	return tenant.MemberDefaults().Overlay(adminDefaults).Overlay(member)
 }
 
-// ScopeUsage 是一级的当前用量：实例数、占用计算资源的实例数，以及运行中实例的 CPU / 内存与全部实例的磁盘之和。
+// ScopeUsage 是一级的当前用量：实例数、占用计算资源的实例数、运行中实例的 CPU / 内存之和，以及全部实例的磁盘与快照
+// 密文大小之和（存储配额，需求文档 §5.3.7）。
 type ScopeUsage struct {
 	Instances   int64
 	Running     int64
@@ -212,6 +213,22 @@ func checkScope(scope string, l Limits, u ScopeUsage, c InstanceClass, creating 
 	for _, ch := range checks {
 		if ch.limit != nil && exceedsLimit(*ch.limit, ch.current, ch.increment, ch.factor) {
 			return &QuotaExceededError{Scope: scope, Quota: ch.quota, Limit: *ch.limit}
+		}
+	}
+	return nil
+}
+
+// CheckSnapshotQuota 校验能否再创建一份快照：快照大小在打包完成前未知，因此只要求三级的存储用量（实例卷 + 已有快照）
+// 都还没有达到上限；完成后的实际大小计入之后的检查（需求文档 §5.3.7"配额"）。
+func CheckSnapshotQuota(tenant, project, member Limits, u InstanceUsage) error {
+	const gib = 1 << 30
+	for _, sc := range []struct {
+		name   string
+		limits Limits
+		usage  ScopeUsage
+	}{{"tenant", tenant, u.Tenant}, {"project", project, u.Project}, {"member", member, u.Member}} {
+		if l := sc.limits.StorageGiB; l != nil && exceedsLimit(*l, sc.usage.DiskBytes, 1, gib) {
+			return &QuotaExceededError{Scope: sc.name, Quota: "storage_gib", Limit: *l}
 		}
 	}
 	return nil

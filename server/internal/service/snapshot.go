@@ -1,0 +1,194 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/objectstore"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// 快照状态（需求文档 §5.3.7；与 snapshots.status 的 CHECK 约束一致）。
+const (
+	SnapshotPending   = "pending"
+	SnapshotUploading = "uploading"
+	SnapshotAvailable = "available"
+	SnapshotFailed    = "failed"
+	SnapshotDeleting  = "deleting"
+)
+
+// SnapshotObjects 删除快照在对象存储中的密文（*objectstore.Store 满足该接口）。
+type SnapshotObjects interface {
+	Delete(ctx context.Context, scope objectstore.Scope, key string) error
+}
+
+// SnapshotService 管理实例快照的记录（需求文档 §5.3.7；M2 S2）。快照的创建与恢复是实例生命周期操作（S4）；这里提供
+// 列表、详情与删除。权限与实例生命周期相同：实例所有者、所在项目的项目管理员或租户管理员，其他人 NOT_FOUND。
+type SnapshotService struct {
+	store   Store
+	audit   *audit.Recorder
+	objects SnapshotObjects
+}
+
+// NewSnapshotService 创建 SnapshotService。objects 为 nil 表示未配置对象存储：此时不会有带对象的快照。
+func NewSnapshotService(st Store, rec *audit.Recorder, objects SnapshotObjects) *SnapshotService {
+	return &SnapshotService{store: st, audit: rec, objects: objects}
+}
+
+// SnapshotPage 是一页快照。
+type SnapshotPage struct {
+	Items         []sqlc.Snapshot
+	NextPageToken string
+}
+
+// List 返回实例的快照，最新的在前。
+func (s *SnapshotService) List(ctx context.Context, instanceID string, pageSize int, pageToken string) (*SnapshotPage, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cur, err := pagination.Decode(pageToken)
+	if err != nil {
+		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+	}
+	beforeAt, beforeID, err := cursorArgs(cur)
+	if err != nil {
+		return nil, err
+	}
+	size := pagination.PageSize(pageSize)
+	page := &SnapshotPage{}
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if _, err := s.instance(ctx, q, sc.TenantID, instanceID); err != nil {
+			return err
+		}
+		params := sqlc.ListInstanceSnapshotsPageParams{
+			TenantID: sc.TenantID, InstanceID: instanceID, BeforeCreatedAt: beforeAt, BeforeID: beforeID,
+			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+		}
+		rows, err := q.ListInstanceSnapshotsPage(ctx, params)
+		if err != nil {
+			return err
+		}
+		if len(rows) > size {
+			last := rows[size-1]
+			rows = rows[:size]
+			page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
+		}
+		page.Items = rows
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list snapshots of %s: %w", instanceID, err)
+	}
+	return page, nil
+}
+
+// Get 返回快照详情。
+func (s *SnapshotService) Get(ctx context.Context, instanceID, snapshotID string) (sqlc.Snapshot, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return sqlc.Snapshot{}, err
+	}
+	var out sqlc.Snapshot
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if _, err := s.instance(ctx, q, sc.TenantID, instanceID); err != nil {
+			return err
+		}
+		out, err = q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: sc.TenantID, InstanceID: instanceID, ID: snapshotID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("snapshot")
+		}
+		return err
+	})
+	if err != nil {
+		return out, fmt.Errorf("get snapshot %s: %w", snapshotID, err)
+	}
+	return out, nil
+}
+
+// Delete 删除快照的密文与记录，释放存储配额。先把状态改为 deleting 并提交，再删除对象，最后删除记录：对象删除失败时
+// 记录保持 deleting，再次调用会重试（对象删除是幂等的）。
+func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID string) error {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
+	var snap sqlc.Snapshot
+	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := s.instance(ctx, q, sc.TenantID, instanceID); err != nil {
+			return err
+		}
+		snap, err = q.LockSnapshot(ctx, sqlc.LockSnapshotParams{TenantID: sc.TenantID, InstanceID: instanceID, ID: snapshotID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("snapshot")
+		}
+		if err != nil {
+			return err
+		}
+		switch snap.Status {
+		case SnapshotPending, SnapshotUploading:
+			return errs.New(errs.CodeInvalidState, "the snapshot is still being created").
+				WithDetails(map[string]any{"status": snap.Status})
+		case SnapshotDeleting:
+			return nil
+		}
+		snap, err = q.SetSnapshotStatus(ctx, sqlc.SetSnapshotStatusParams{TenantID: sc.TenantID, ID: snap.ID, Status: SnapshotDeleting, Error: snap.Error})
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
+	}
+	if snap.ObjectKey != "" {
+		if s.objects == nil {
+			return errs.New(errs.CodeUnavailable, "object storage is not configured")
+		}
+		os, err := objectstore.TenantScope(sc.TenantID)
+		if err != nil {
+			return err
+		}
+		if err := s.objects.Delete(ctx, os, snap.ObjectKey); err != nil {
+			return errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
+		}
+	}
+	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: sc.TenantID, ID: snap.ID}); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "deleteSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
+			Params: map[string]any{"instance_id": instanceID, "type": snap.Type, "size_bytes": snap.SizeBytes},
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
+	}
+	return nil
+}
+
+// instance 读取实例并校验调用者的访问（已清除的实例也可以查看与删除它留下的快照）。
+func (s *SnapshotService) instance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (sqlc.AgentInstance, error) {
+	_, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return sqlc.AgentInstance{}, err
+	}
+	inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return inst, errs.NotFound("instance")
+	}
+	if err != nil {
+		return inst, err
+	}
+	if _, err := instanceAccess(ctx, q, inst, p); err != nil {
+		return inst, err
+	}
+	return inst, nil
+}

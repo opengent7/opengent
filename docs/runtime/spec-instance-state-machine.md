@@ -1,8 +1,8 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-16（M3 R6 排空）
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go
+> 最后核对：2026-10-17（M2 S2：快照计入存储配额）
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -103,7 +103,7 @@
 
 ## 配额
 
-三级同时生效，任一级超限即拒绝；各级使用同一组配额键：`instances`（实例总数）、`running_instances`（同时运行数）、`cpu_cores`、`memory_gib`、`storage_gib`（运行中实例的规格资源合计；存储按全部计入总数的实例合计）。未设置的键表示不限制。
+三级同时生效，任一级超限即拒绝；各级使用同一组配额键：`instances`（实例总数）、`running_instances`（同时运行数）、`cpu_cores`、`memory_gib`、`storage_gib`（运行中实例的规格资源合计；存储按全部计入总数的实例卷加上快照密文大小合计，见 `spec-snapshots.md`）。未设置的键表示不限制。
 
 | 级别 | 来源 | 管理接口 |
 | --- | --- | --- |
