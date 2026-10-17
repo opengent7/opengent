@@ -23,6 +23,8 @@ export const LIFECYCLE: InstanceAction[] = [
   "stop",
   "retry",
   "keepAwake",
+  "snapshot",
+  "rebuild",
 ];
 
 type InstanceActionsMenuProps = {

@@ -172,6 +172,39 @@ test.describe("instances", () => {
     await expect.poll(() => state.instances.some((i) => i.id === "ins_bob-old")).toBe(false);
   });
 
+  test("instance detail lists snapshots, creates one and rebuilds from a chosen snapshot", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/instances/ins_bob-old");
+    const card = page.locator("[data-slot=card]").filter({ hasText: "实例持久卷的加密快照" });
+    await expect(card.getByRole("row")).toHaveCount(3);
+    await expect(card.getByText("pack volumes: disk read error")).toBeVisible();
+    await expect(card.getByText("3 GiB")).toBeVisible();
+
+    // 创建快照：确认后以 202 操作展示进度。
+    const toolbar = page.getByRole("toolbar", { name: "生命周期操作" });
+    await toolbar.getByRole("button", { name: "创建快照" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "创建快照" }).click();
+    await expect(page.getByText("bob-old 的快照已创建")).toBeVisible();
+
+    // 从可用的快照重建：确认对话框说明会回到该快照，请求带 snapshot_id。
+    await card.getByRole("button", { name: "快照 snp_1 的操作" }).click();
+    await page.getByRole("menuitem", { name: "从此快照重建" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("恢复到所选快照的数据");
+    await dialog.getByRole("button", { name: "重建" }).click();
+    await expect
+      .poll(() => state.writes.find((w) => w.key === "POST /instances/ins_bob-old:rebuild")?.body)
+      .toEqual({ skip_snapshot: false, snapshot_id: "snp_1" });
+
+    // 删除失败的快照（可用的与失败的都能删除，进行中的不能）。
+    await card.getByRole("button", { name: "快照 snp_2 的操作" }).click();
+    await page.getByRole("menuitem", { name: "删除" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "删除" }).click();
+    await expect.poll(() => state.snapshots["ins_bob-old"]?.length).toBe(1);
+  });
+
   test("project tabs show the project's machines and instances", async ({ page }) => {
     await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/projects/prj_api?tab=instances");

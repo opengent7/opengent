@@ -14,6 +14,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { canRun, type InstanceAction } from "~/features/instances/actions";
 import { instanceQuery } from "~/features/instances/api";
 import { LIFECYCLE } from "~/features/instances/components/InstanceActionsMenu";
+import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
 import { formatResources } from "~/features/instances/format";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
@@ -25,8 +26,8 @@ import { formatRelative } from "~/lib/format";
 type InstanceDetailPageProps = { tenant: string; instanceId: string };
 
 /**
- * 实例详情（需求文档 §10.2.3）：生命周期操作按状态启用、钉住、保持唤醒、删除与撤销删除。管理员界面没有
- * "进入实例"（§10.2.2.3）。事件时间线、快照与运行日志随对应后端提供。
+ * 实例详情（需求文档 §10.2.3）：生命周期操作按状态启用（含创建快照与重建）、钉住、保持唤醒、删除与撤销删除、
+ * 快照列表。管理员界面没有"进入实例"（§10.2.2.3）。事件时间线与运行日志随对应后端提供。
  */
 export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
@@ -193,6 +194,11 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           </CardContent>
         </Card>
       </div>
+      <InstanceSnapshotsCard
+        tenant={tenant}
+        instance={inst}
+        onRebuildFrom={(snap) => ui.request("rebuild", inst, { snapshotId: snap.id })}
+      />
       {ui.dialog}
     </div>
   );

@@ -8,6 +8,8 @@ export type InstanceAction =
   | "wake"
   | "restart"
   | "keepAwake"
+  | "snapshot"
+  | "rebuild"
   | "retry"
   | "delete"
   | "forceDelete"
@@ -35,6 +37,8 @@ const RULES: Record<InstanceAction, { allowed: InstanceState[]; adminOnly?: Inst
   wake: { allowed: ["hibernated"] },
   restart: { allowed: ["running"] },
   keepAwake: { allowed: ["running", "hibernated"] },
+  snapshot: { allowed: ["running", "hibernated", "stopped", "failed"] },
+  rebuild: { allowed: ["running", "hibernated", "stopped", "failed"], adminOnly: ["unavailable"] },
   retry: { allowed: ["failed"] },
   delete: {
     allowed: ["running", "hibernated", "stopped", "failed", "archived"],

@@ -43,6 +43,19 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
     refetchInterval: (q) => pollWhileTransitional((q.state.data?.items ?? []).map((i) => i.state)),
   });
 
+/** 实例的快照（最新的在前）；有快照在创建或删除中时每 3 秒刷新。 */
+export const instanceSnapshotsQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: [...instanceKeys.detail(tenant, id), "snapshots"] as const,
+    queryFn: () => api.snapshots.listInstance({ path: { instance: id }, query: { page_size: 50 } }),
+    refetchInterval: (q) =>
+      (q.state.data?.items ?? []).some((s) =>
+        ["pending", "uploading", "deleting"].includes(s.status),
+      )
+        ? 3000
+        : false,
+  });
+
 export const instanceQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: instanceKeys.detail(tenant, id),

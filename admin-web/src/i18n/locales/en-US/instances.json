@@ -83,6 +83,23 @@
       "running": "…",
       "done": "{name} unpinned",
       "failed": "Couldn't unpin"
+    },
+    "snapshot": {
+      "label": "Create snapshot",
+      "running": "Creating a snapshot of {name}…",
+      "done": "Snapshot of {name} created",
+      "failed": "Snapshot of {name} did not complete",
+      "title": "Create a snapshot?",
+      "description": "If {name} is running it is drained and its runtime briefly stopped, interrupting active sessions; it returns to its current state afterwards."
+    },
+    "rebuild": {
+      "label": "Rebuild",
+      "running": "Rebuilding {name}…",
+      "done": "{name} rebuilt",
+      "failed": "Rebuilding {name} failed",
+      "title": "Rebuild instance?",
+      "description": "{name} is snapshotted first, then its compute and volumes are destroyed, recreated with the current class and restored from the snapshot.",
+      "descriptionFrom": "{name} is snapshotted first, then its compute and volumes are destroyed, recreated and restored to the selected snapshot. Later changes are lost (they remain in the pre-rebuild snapshot)."
     }
   },
   "actionsFor": "Actions for {name}",
@@ -161,5 +178,30 @@
     "title": "No instances yet",
     "description": "Instances appear here once members create them in the client.",
     "filtered": "No instances match the filters"
+  },
+  "snapshots": {
+    "title": "Snapshots",
+    "description": "Encrypted snapshots of the instance volumes, used to restore when rebuilding.",
+    "empty": "No snapshots yet",
+    "columns": {
+      "created": "Created",
+      "type": "Type",
+      "status": "Status",
+      "size": "Size"
+    },
+    "types": {
+      "manual": "Manual",
+      "pre_rebuild": "Pre-rebuild",
+      "reclaim": "Before reclaim",
+      "scheduled": "Scheduled"
+    },
+    "rebuildFrom": "Rebuild from this snapshot",
+    "delete": {
+      "label": "Delete",
+      "title": "Delete snapshot?",
+      "description": "The instance can no longer be restored from this snapshot. The freed storage counts towards your quota.",
+      "done": "Snapshot deleted"
+    },
+    "actionsFor": "Actions for snapshot {id}"
   }
 }

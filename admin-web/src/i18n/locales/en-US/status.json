@@ -59,5 +59,12 @@
     "unknown": "Not reported",
     "healthy": "Healthy",
     "unhealthy": "Unhealthy"
+  },
+  "snapshot": {
+    "pending": "Pending",
+    "uploading": "Uploading",
+    "available": "Available",
+    "failed": "Failed",
+    "deleting": "Deleting"
   }
 }
