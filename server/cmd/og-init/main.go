@@ -8,7 +8,8 @@
 //
 // `og-init write-files` 是内部子命令：由 og-init 以 agent 身份执行，把配置文件写入 agent 家目录；
 // `og-init write-secrets` 同样以 agent 身份执行，把密钥文件写入 tmpfs（oginit.SecretsDir）；
-// `og-init write-capabilities` 以 agent 身份把 Skill、MCP 与插件写入各 Agent 的目录与配置。
+// `og-init write-capabilities` 以 agent 身份把 Skill、MCP 与插件写入各 Agent 的目录与配置；
+// `og-init snapshot-pack` / `snapshot-unpack` 以 agent 身份把家目录与工作区打包到标准输出或从标准输入恢复（快照，M2 S3）。
 package main
 
 import (
@@ -30,6 +31,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capapply"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
+	"github.com/opengent7/opengent/server/internal/snapshot"
 	"github.com/opengent7/opengent/server/internal/version"
 )
 
@@ -38,6 +40,7 @@ const (
 	agentUID, agentGID     = 10001, 10001
 	runtimeUID, runtimeGID = 10002, 10002
 	agentHome              = "/home/agent"
+	workspaceDir           = "/workspace"
 	t3Home                 = "/home/agent/.t3"
 	runDir                 = "/run/opengent"
 	socketPath             = runDir + "/init.sock"
@@ -65,6 +68,21 @@ func main() {
 		}
 		rep := capapply.Apply(context.Background(), agentHome, plan, nil)
 		_ = json.NewEncoder(os.Stdout).Encode(rep)
+		return
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "snapshot-pack" || os.Args[1] == "snapshot-unpack") {
+		// 内部子命令：以 agent 身份运行（由 og-init 启动），只有 agent 能读写 0700 的家目录。
+		roots := snapshot.Roots{"home": agentHome, "workspace": workspaceDir}
+		var err error
+		if os.Args[1] == "snapshot-pack" {
+			err = snapshot.Pack(os.Stdout, roots)
+		} else {
+			err = snapshot.Unpack(os.Stdin, roots)
+		}
+		if err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "write-secrets" {

@@ -47,6 +47,7 @@ func main() {
 		Version:     version.Version,
 		Logger:      logger,
 		AgentUID:    cfg.AgentUID,
+		EgressProxy: cfg.EgressProxy,
 	})
 	if err == nil {
 		err = agent.Listen()

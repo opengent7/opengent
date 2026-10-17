@@ -21,3 +21,6 @@ func (r *T3Runtime) Status() Status {
 	running, restarts := r.Proc.State()
 	return Status{RuntimeRunning: running, Restarts: restarts}
 }
+
+// Stop 停止 T3 Runtime（不再重启，直到下一次 Start）。
+func (r *T3Runtime) Stop() { r.Proc.Stop(r.Grace) }

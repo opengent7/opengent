@@ -49,6 +49,8 @@ type Config struct {
 	AgentUID int
 	// ProcRoot 是 /proc 的路径（测试可替换），默认 /proc。
 	ProcRoot string
+	// EgressProxy 是实例的出站代理（http://host:3128）；快照上传与下载对象存储时经它访问。为空时直连。
+	EgressProxy string
 }
 
 // Agent 是 Runtime Agent。
@@ -65,6 +67,9 @@ type Agent struct {
 	applyMu  sync.Mutex
 	runEnv   map[string]string
 	provider *capsync.CodexProvider
+
+	// jobs 是快照与恢复任务（M2 S3）。
+	jobs snapshotJobs
 }
 
 // New 创建 Agent：生成本进程的服务端证书，并只信任平台 CA 签发的客户端证书。
@@ -123,6 +128,10 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("GET /v1/status", a.status)
 	mux.HandleFunc("GET /v1/activity", a.platformOnly(a.getActivity))
 	mux.HandleFunc("POST /v1/drain", a.platformOnly(a.drainRuntime))
+	mux.HandleFunc("POST /v1/snapshot", a.platformOnly(a.startSnapshot))
+	mux.HandleFunc("GET /v1/snapshot", a.platformOnly(a.jobStatus("snapshot")))
+	mux.HandleFunc("POST /v1/restore", a.platformOnly(a.startRestore))
+	mux.HandleFunc("GET /v1/restore", a.platformOnly(a.jobStatus("restore")))
 	a.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 2)
 	go func() { errc <- a.http.Serve(a.ctl) }()

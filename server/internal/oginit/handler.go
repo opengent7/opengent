@@ -19,6 +19,8 @@ import (
 type Runtime interface {
 	// Start 以给定环境变量（重新）启动 T3 Runtime。
 	Start(env map[string]string) error
+	// Stop 停止 T3 Runtime，直到下一次 Start（快照打包前，M2 S3）。
+	Stop()
 	Status() Status
 }
 
@@ -34,6 +36,9 @@ type Agent interface {
 	IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error)
 	// SignalProviderReload 写入 ProviderReloadFile，通知 T3 在 Provider 会话空闲时重建会话（M3 R13）。
 	SignalProviderReload(ctx context.Context, revision int64) error
+	// PackVolumes / UnpackVolumes 以 agent 身份打包或恢复 /home/agent 与 /workspace（tar + zstd，M2 S3）。
+	PackVolumes(ctx context.Context, w io.Writer) error
+	UnpackVolumes(ctx context.Context, r io.Reader) error
 }
 
 // PeerUID 返回 Unix 套接字对端进程的 uid（Linux 上为 SO_PEERCRED）。
@@ -79,7 +84,12 @@ func (s *Server) handle(conn net.Conn) {
 		_ = json.NewEncoder(conn).Encode(Response{Error: "forbidden"})
 		return
 	}
-	line, err := bufio.NewReader(io.LimitReader(conn, MaxRequestBytes)).ReadBytes('\n')
+	// 解包请求的请求行之后紧跟数据流：后续读取必须继续使用同一个缓冲读取器。
+	br := bufio.NewReader(conn)
+	line, err := br.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		line, err = readLongLine(br, line)
+	}
 	if err != nil && len(line) == 0 {
 		return
 	}
@@ -88,9 +98,69 @@ func (s *Server) handle(conn net.Conn) {
 		_ = json.NewEncoder(conn).Encode(Response{Error: "invalid request"})
 		return
 	}
+	switch req.Op {
+	case OpPackVolumes, OpUnpackVolumes:
+		// 快照的流可能很大：不受 10 分钟的连接期限限制，由调用方的超时与连接关闭结束。
+		_ = conn.SetDeadline(time.Time{})
+		s.handleStream(conn, br, req.Op)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	_ = json.NewEncoder(conn).Encode(s.Handle(ctx, req))
+}
+
+// readLongLine 读完超过缓冲区大小的请求行（同步计划可能很大），总长不超过 MaxRequestBytes。
+func readLongLine(br *bufio.Reader, first []byte) ([]byte, error) {
+	line := append([]byte(nil), first...)
+	for {
+		chunk, err := br.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > MaxRequestBytes {
+			return nil, errors.New("request too large")
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err
+		}
+	}
+}
+
+// handleStream 处理打包与解包：T3 必须已停止（数据库 WAL 已合并、没有进程在写），明文只以分帧的流经过 init.sock。
+func (s *Server) handleStream(conn net.Conn, br *bufio.Reader, op string) {
+	ctx := context.Background()
+	respond := func(err error) {
+		if err != nil {
+			s.Logger.Warn("init.sock stream failed", "op", op, "error", err)
+			_ = json.NewEncoder(conn).Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = json.NewEncoder(conn).Encode(Response{OK: true})
+	}
+	if s.Runtime.Status().RuntimeRunning {
+		if op == OpPackVolumes {
+			_ = (FrameWriter{W: conn}).Close()
+		}
+		respond(errors.New("stop the runtime before packing or unpacking volumes"))
+		return
+	}
+	if op == OpPackVolumes {
+		fw := FrameWriter{W: conn}
+		err := s.Agent.PackVolumes(ctx, fw)
+		if cerr := fw.Close(); err == nil {
+			err = cerr
+		}
+		respond(err)
+		return
+	}
+	fr := &FrameReader{R: br}
+	err := s.Agent.UnpackVolumes(ctx, fr)
+	if err == nil {
+		// 子命令已读完归档；确认流以结束帧收尾（被截断的流不能当作成功）。
+		if _, rerr := io.Copy(io.Discard, fr); rerr != nil {
+			err = rerr
+		}
+	}
+	respond(err)
 }
 
 // Handle 执行一个请求。错误信息只包含原因，不包含任何密钥或凭据。
@@ -100,6 +170,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{Error: err.Error()}
 	}
 	switch req.Op {
+	case OpStopRuntime:
+		s.Runtime.Stop()
+		return Response{OK: true}
 	case OpStartRuntime:
 		if err := ValidateEnv(req.Env); err != nil {
 			return fail(err)
