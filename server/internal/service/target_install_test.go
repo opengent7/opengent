@@ -70,6 +70,11 @@ for a in "$@"; do
  case "$a" in registration.token=*) f="${a#registration.token=}"; cat "$f" > "$INSTALL_TEST_DIR/token";; esac
 done
 `
+	// The fake curl records its arguments and writes a chart to the -o target.
+	curl := `#!/bin/sh
+printf '%s\n' "$@" > "$INSTALL_TEST_DIR/curl-args"
+while [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then printf chart > "$2"; fi; shift; done
+`
 	token := "ogn_test'$(exit 8)"
 	base := InstallInfo{
 		PublicURL: "https://platform.example/", EnrollAddr: "platform.example:8443", HubAddr: "platform.example:8444",
@@ -83,7 +88,7 @@ done
 		chart   string
 	}{
 		// 默认：Gateway 随镜像提供的同版本 Chart，不需要 --version。
-		{"gateway chart", base, "upgrade\n--install\nopengent-operator\nhttps://platform.example/install/opengent-operator.tgz\n--namespace"},
+		{"gateway chart", base, "/opengent-operator.tgz\n--namespace"},
 		// 覆盖为其他 Chart 地址时固定为控制面的版本。
 		{"configured chart", mirror, "opengent-operator\noci://registry.example/charts/opengent-operator\n--version\n0.2.0\n--namespace"},
 	}
@@ -91,6 +96,9 @@ done
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "helm"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(curl), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			svc := &TargetService{install: c.install}
@@ -103,6 +111,11 @@ done
 			got, _ := os.ReadFile(filepath.Join(dir, "token"))
 			if strings.Contains(string(args), token) || string(got) != token {
 				t.Fatal("registration token leaked into arguments or was corrupted")
+			}
+			fetched, _ := os.ReadFile(filepath.Join(dir, "curl-args"))
+			if (c.install.OperatorChart == "") != strings.Contains(string(fetched), "https://platform.example/install/opengent-operator.tgz") ||
+				(c.install.OperatorChart == "" && !strings.Contains(string(fetched), "--proto\n=https\n")) {
+				t.Errorf("chart download: %q", fetched)
 			}
 			for _, want := range []string{
 				c.chart, "opengent-system", "platform.enrollAddr=platform.example:8443", "platform.hubAddr=platform.example:8444",

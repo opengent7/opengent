@@ -434,16 +434,20 @@ func (s *TargetService) installCommand(targetType, token string) string {
 	}
 	if targetType == "kubernetes" {
 		// 模式 A（需求文档 §8.3.1）：在能访问目标集群的终端执行 Helm。令牌经 --set-file 从临时文件读取，不出现在进程参数中。
-		// 默认使用 Gateway 随镜像提供的同版本 Chart；配置了其他 Chart 地址时固定为与控制面相同的版本。
-		chart := quote(strings.TrimRight(i.PublicURL, "/") + "/install/opengent-operator.tgz")
-		if i.OperatorChart != "" {
+		// 默认先用 curl 下载 Gateway 随镜像提供的同版本 Chart 再从本地文件安装：helm 直接安装 URL 时会先遍历本机配置的
+		// Chart 仓库，任一仓库缺少索引缓存就会失败。配置了其他 Chart 地址时由 helm 获取，并固定为与控制面相同的版本。
+		fetch, chart := "", `"$og_tmp/opengent-operator.tgz"`
+		if i.OperatorChart == "" {
+			fetch = fmt.Sprintf(`curl -fsSL --proto %s --proto-redir '=https' %s -o "$og_tmp/opengent-operator.tgz"; `,
+				quote(protocols), quote(strings.TrimRight(i.PublicURL, "/")+"/install/opengent-operator.tgz"))
+		} else {
 			chart = quote(i.OperatorChart)
 			if i.OperatorChartVersion != "" {
 				chart += " --version " + quote(i.OperatorChartVersion)
 			}
 		}
-		return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%%s' %s > "$og_token_file"; helm upgrade --install opengent-operator %s --namespace opengent-system --create-namespace --set-string platform.enrollAddr=%s --set-string platform.hubAddr=%s --set-string platform.serverName=%s --set-string platform.caFingerprint=%s --set-file registration.token="$og_token_file")`,
-			quote(token), chart, quote(i.EnrollAddr), quote(i.HubAddr), quote(i.ServerName), quote(i.CAFingerprint))
+		return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_tmp=$(mktemp -d); trap 'rm -rf "$og_tmp"' EXIT; printf '%%s' %s > "$og_tmp/token"; %shelm upgrade --install opengent-operator %s --namespace opengent-system --create-namespace --set-string platform.enrollAddr=%s --set-string platform.hubAddr=%s --set-string platform.serverName=%s --set-string platform.caFingerprint=%s --set-file registration.token="$og_tmp/token")`,
+			quote(token), fetch, chart, quote(i.EnrollAddr), quote(i.HubAddr), quote(i.ServerName), quote(i.CAFingerprint))
 	}
 	// printf is a shell builtin; the one-time token never becomes a subprocess argument.
 	return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%%s' %s > "$og_token_file"; curl -fsSL --proto %s --proto-redir '=https' %s | sudo bash -s -- --url %s --mode %s --enroll %s --hub %s --server-name %s --ca-fingerprint %s --token-file "$og_token_file"%s)`,
