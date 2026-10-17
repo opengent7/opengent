@@ -1,7 +1,7 @@
 # OpenGent 实施设计：接口与数据模型
 
 > 状态：进行中
-> 最后核对：2026-10-13（基线提交 4c04060）
+> 最后核对：2026-10-17（基线提交 356d02c；execution_targets 增加沙箱平台字段）
 > 关联代码：server/api/、server/proto/、server/internal/store/migrations/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。表中的 API 路径是相对 `/api/v1` 的简写，最终以 `server/api/openapi.yaml`、`server/proto/` 和迁移 SQL 为准，本文只保留它们表达不了的设计说明。
@@ -234,8 +234,9 @@ Runtime Agent 的 7444 端口只接受平台 CA 签发的客户端证书，配�
 | `auth_sessions` | id, user_id, refresh_token_hash, family_id, rotated_from, device, ip, user_agent, expires_at, revoked_at, created_at, updated_at（轮换令牌 30 秒宽限期外重放时吊销整个 family） |
 | `service_accounts`（P1） | id, tenant_id, name, role(tenant_admin/project_admin/project_member), project_ids, scopes, status, created_by, created_at |
 | `api_tokens` | id, owner_type(user/service_account), owner_id, tenant_id（服务账号时）, name, token_prefix, token_hash, scopes, expires_at, last_used_at, revoked_at |
-| `execution_targets` | id, tenant_id（P2 平台资源池为空）, visibility(tenant/projects), connection_mode(operator/api，仅 K8s), credential_secret_id（API 直连时）, credential_expires_at, class(self-managed/managed，P3), type(kubernetes/docker/ssh/e2b/daytona/…), name, min_sandbox_level, status, labels, config(jsonb), created_by |
+| `execution_targets` | id, tenant_id（P2 平台资源池为空）, visibility(tenant/projects), connection_mode(operator/api，仅 K8s), credential_secret_id（K8s API 直连或沙箱平台凭据）, credential_expires_at, type(kubernetes/docker/ssh/sandbox), driver（sandbox 时：opensandbox/e2b/vercel/daytona，D-046）, hosting(self-hosted/saas，sandbox 时), name, min_sandbox_level, status, labels, config(jsonb), created_by |
 | `target_nodes` | id, target_id, hostname, status, agent_version, arch, capacity(jsonb), allocated(jsonb), capabilities(jsonb: form_factor/kvm/sandbox_runtimes/storage), cordoned, last_heartbeat_at, cert_serial |
+| `sandbox_templates` | target_id, tenant_id, runtime_version_id, template_ref（平台侧模板标识）, status(building/ready/failed), error, built_at（D-046：控制面用目标凭据按需构建）|
 | `target_project_assignments` | target_id, project_id, tenant_id（visibility=projects 时生效） |
 | `registration_tokens` | id, target_id, token_hash, expires_at, used_at |
 | `agent_definitions` | id, key, display_name, t3_provider, source(jsonb), install_template, executable, env_requirements, auth_methods, enabled_by_default |

@@ -107,14 +107,16 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
-| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求设计文档 v1.23（已确认，当前需求基线，含 M0 结论） |
+| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求设计文档 v1.26（已确认，当前需求基线，含 M0 结论） |
 | [prd-opengent-overview.html](design/prd-opengent-overview.html) | 有效 | 需求概览页（单文件 HTML，浏览器直接打开）：系统是什么、架构、租户与角色、核心能力、生命周期、典型流程、推进计划；内容随 PRD 更新 |
 | [plan-api-and-data-model.md](design/plan-api-and-data-model.md) | 进行中 | 平台 API、Gateway 代理、隧道协议与数据模型初版设计（从 PRD §15–16 拆出） |
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |
+| [plan-m2-k8s-reliability.md](design/plan-m2-k8s-reliability.md) | 草稿 | M2 执行计划：统一 Provider 接口与沙箱平台驱动（U 线）、K8s / K3s 目标（Operator 与 API 直连）、K8s 出站与 gVisor、快照重建恢复、Helm 与多副本 Gateway 的任务清单、推进顺序与待确认事项 |
 | [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项 |
 | [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 草稿（评审中） | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
 | [plan-t3code-i18n.md](design/plan-t3code-i18n.md) | 草稿（评审中） | T3 Code 客户端国际化：OpenGent 新增界面、共享语言偏好、语言包与验收计划 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证结论：T3 Code 改造可行性、gVisor、出站代理、双模式；结论已回写当前 PRD v1.18 |
+| [research-sandbox-providers.md](design/research-sandbox-providers.md) | 草稿（评审中） | 沙箱平台接入评估：接入门槛、OpenSandbox / E2B / CubeSandbox / SPACE / Vercel / Daytona / Azure 动态会话对比、统一 Provider 接口与实例主动隧道（D-046） |
 | [decisions.md](design/decisions.md) | 有效 | 技术决策日志（D-001 起，只追加） |
 
 ### runtime/

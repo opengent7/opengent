@@ -1,0 +1,194 @@
+# M2 执行计划：K8s / K3s 目标、统一 Provider 与沙箱平台、数据可靠性
+
+> 状态：草稿
+> 最后核对：2026-10-17（基线提交 356d02c；合并 M2 初稿与 D-046 的 U 线）
+> 关联代码：server/cmd/operator/、server/internal/provider/、server/internal/lifecycle/、server/internal/tunnel/、server/internal/gateway/、server/internal/runtimeagent/、server/internal/oginit/、server/proto/tunnel/v1/、deploy/
+
+本文把需求文档（`prd-opengent.md`）§17.1 中的 M2 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§8.1 统一 Provider 接口、§8.3 Kubernetes 目标、§8.6 沙箱与出站、§8.8 沙箱平台接入、§5.3.7 快照重建恢复、§7.5 隧道与多副本、§14 非功能需求），工程约定以 `AGENTS.md` 为准；Provider 接口与 `Capabilities` 见 `plan-execution-runtime.md` 第 1 节，K8s 资源映射的初版设计见第 3 节；沙箱平台的评估与接入门槛见 `research-sandbox-providers.md`（D-046）。M2 的前置是 M1a（已完成），可与 M1b、M3 并行；M3 的 R6（排空）已在 M2 之前完成，快照一致性直接复用。
+
+## 〇、进度
+
+| 编号 | 状态 | 代码 / PR | 说明 |
+| --- | --- | --- | --- |
+| — | 未开始 | — | 本计划待评审；第二节第 1–5 项确认后开始第 1 步。初稿（K、B、N、S、H、E 线）与按 D-046 增加的 U 线（统一 Provider 接口与沙箱平台驱动）已于 2026-10-17 合并为本文 |
+
+## 一、目标与完成标准
+
+**目标**：租户管理员可以把 Kubernetes / K3s 集群接入为执行目标（Operator 出站隧道或 API 直连两种方式），成员在其上创建、休眠、唤醒、删除实例，行为与 Docker 目标一致；所有目标经同一个控制面 Provider 接口驱动，租户还可以接入自托管的 OpenSandbox、E2B 兼容平台（CubeSandbox、E2B）作为沙箱目标；实例数据可以快照到对象存储，并在重建（换规格、换版本、换机器或节点故障）后完整恢复；平台本身可以用 Helm 多副本部署。
+
+**完成标准**（PRD §17.1）：
+
+1. §8.3.3 验收全部通过，包括 **4C8G 单节点 K3s**：
+
+   | 场景 | 期望 |
+   | --- | --- |
+   | 模式 A：Helm 安装 Operator | 2 分钟内目标 `Ready` |
+   | 模式 B：填写 kubeconfig 或 API Server 地址 + Token | 权限校验逐项可见；通过后 2 分钟内集群内组件部署完成、目标 `Ready` |
+   | 模式 B：吊销 ServiceAccount Token | 5 分钟内目标 `NotReady` 并通知租户管理员，已运行实例不受影响 |
+   | 创建 / 删除实例 | PVC、StatefulSet、Service、NetworkPolicy 正确生成；宽限期后完全清理 |
+   | 休眠 / 唤醒 | 休眠后 Pod 删除、PVC 保留；唤醒后会话历史与 Workspace 完整 |
+   | 隧道断开后 5 分钟内恢复 | 状态自动对齐，无重复创建 |
+
+2. §5.3.7 重建后数据恢复验收通过：重建后线程列表与历史、检查点回滚、Workspace 文件、Agent CLI 会话恢复（如 `claude --resume`）全部可用；Docker 与 K8s 目标各跑一遍。
+
+3. 平台 Helm Chart 以 2 副本 Gateway 部署时，隧道连在任一副本上，请求落到另一副本仍能到达实例（§7.5）。
+
+4. 控制器只经 Provider 接口驱动目标（§8.1）：Docker、K8s 模式 A、K8s 模式 B 通过同一套 Provider 一致性测试；M1a 的 `make e2e-m1a` 回归通过。
+
+5. （P1，不阻塞首个可用版本）OpenSandbox 驱动与 E2B 兼容驱动通过一致性测试；成员在沙箱目标上创建、休眠、唤醒、删除实例，经实例主动隧道进入 T3 Web 对话，出站白名单经实例隧道生效；重建后数据恢复（完成标准第 2 项）在至少一个沙箱目标上通过。
+
+以上流程固化为 `make e2e-m2`（本机 K3s / OrbStack Kubernetes + Compose 平台，或 Helm 部署的平台），需要真实 T3 与模型的部分在测试主机验收。
+
+**负向验收**：
+
+| 场景 | 期望结果 |
+| --- | --- |
+| 实例之间互访（同命名空间） | NetworkPolicy 拒绝 |
+| 实例直连公网或云元数据地址 | 拒绝；只能经出站代理访问白名单域名（§8.6.7） |
+| 模式 B 保存跳过 TLS 校验的凭据（生产模式） | 服务端拒绝 |
+| API 返回集群凭据 | 只返回 API Server 地址与 Token 末 4 位 |
+| 对象存储或控制面数据库中出现快照明文 | 不允许：只有实例侧加密后的密文与被封装的数据密钥（D-017） |
+| 恢复快照到另一个租户的实例 | 拒绝（数据密钥与对象前缀都按租户隔离） |
+| Pod 安全设置 | `runAsNonRoot`、只读根文件系统、`drop: [ALL]`、`allowPrivilegeEscalation: false`、`seccompProfile: RuntimeDefault` |
+| 实例主动隧道的证书打开其他实例的数据流，或发送其他实例的事件 | Hub 拒绝（证书只对本实例有效） |
+| 引导令牌重放、过期后使用 | 拒绝 |
+| 沙箱目标上的实例绕过实例隧道直连公网 | 失败（平台侧出站只放行 Gateway） |
+| 租户未显式开启 SaaS 沙箱平台，或套餐未开放 | 不能创建该目标；已有目标上不能调度新实例 |
+| `user_isolation=false` 的目标注入租户 / 项目级密钥 | 拒绝，界面说明原因 |
+| API 返回沙箱平台凭据 | 只返回 Endpoint 与 API Key 末 4 位 |
+
+## 二、范围边界与待确认事项
+
+| 能力 | PRD 中的要求 | M2 的处理方式（建议） |
+| --- | --- | --- |
+| 接入方式 | 模式 A（Operator）与模式 B（API 直连）均为 P0 | 共用一套调和逻辑（`provider/k8s`），模式 A 在 Operator 进程中运行，模式 B 在控制面运行；先完成模式 A，再接模式 B |
+| 同集群模式 | P0 | Helm Chart 的开关：平台与 Operator 一起安装，Operator 以集群内地址连接 Tunnel Hub |
+| 沙箱 | gVisor（K8s / K3s）P0；Kata P2 | RuntimeClass `gvisor` 按实例规格映射；K3s 的 containerd 配置模板写入安装指引 |
+| 出站白名单 | K8s / K3s P0 | 出站代理 DaemonSet + NetworkPolicy（只放行代理与 DNS）+ Pod `dnsConfig` 指向代理；不依赖宿主机 nftables |
+| 快照存储 | 平台对象存储（S3 兼容）；租户自带 S3 为 P2 | Compose 增加可选的 MinIO，Helm 支持外部 S3；对象前缀 `tenants/{tenant}/instances/{instance}/snapshots/{snapshot}` |
+| 快照类型 | 手动、重建前 P0；回收前、定时 P1 | 只做手动与重建前；从快照新建实例（P1）不做 |
+| 多副本 Gateway | Redis 记录隧道归属（AGENTS §3.4） | 引入 Redis（`cache.Cache` / 归属表），单副本仍用内存；记一条决策 |
+| 更新源迁移 | M3 的 P4 先用本地目录 | 桌面端更新源改为对象存储，Gateway 保持 `/downloads/desktop/{channel}/` 路径不变 |
+| 节点 Agent Package 缓存 | P1 | 不做 |
+| 统一 Provider 接口 | §8.1，P0（v1.26） | 第 1 步先把现有控制器收敛到 Provider 接口（节点型实现包装现有隧道控制消息），K8s 模式 A / B 与沙箱驱动都在此之上实现 |
+| 沙箱平台 | §8.8；OpenSandbox 与 E2B 兼容驱动 P1（M2），其余 P2（M7） | 首批只做两个驱动；只接自托管或租户显式开启的 SaaS；平台公开端口、`egress=platform`、Vercel / Daytona / SPACE 不做 |
+| 沙箱目标的出站 | §8.8.3 第 6 点 | 平台侧只放行 Gateway，出站经实例隧道交给平台侧 `opengent-egress`，复用规则、审批与拦截记录 |
+
+**待确认**（需要产品负责人决定，确认后写入第六节）：
+
+1. **对象存储 SDK**：`minio-go`（轻量，S3 兼容）还是 `aws-sdk-go-v2`（官方，体积大）？建议 `minio-go`。
+2. **快照格式与加密**：建议 `tar` + `zstd` 流式打包，按块使用 AES-256-GCM（每个实例一个数据密钥，由控制面以租户主密钥信封封装），在 og-init 中以 agent 身份读取卷后加密上传；是否接受由 Runtime Agent 直接持有预签名上传 URL（不经控制面中转数据）？
+3. **开发与验收用的集群**：本机用 OrbStack 自带的 Kubernetes 和 K3s（容器内 k3d）；4C8G 单节点 K3s 验收需要一台 8 GB 的机器，测试主机是 4C6G。是否另备一台，或接受在测试主机上以较小规格验收？
+4. **命名空间策略**：默认每租户一个命名空间（`og-{tenant}`），每项目一个作为选项；是否 M2 只做每租户？
+5. **Operator 打包**：Operator 镜像发布到现有阿里云仓库（`opengent/operator`），Helm Chart 用 OCI 方式发布到同一仓库？
+
+第 6–8 项（E2B 兼容驱动的验收环境、沙箱目标的出站、沙箱模板的构建）已于 2026-10-17 确认，见第六节。
+
+## 三、任务清单
+
+任务编号用于提交信息与 PR 标题。每项任务都要求有对应的测试；新接口同时覆盖成功、无权限（403）与跨租户（404）。
+
+### U：统一 Provider 接口与沙箱平台（§8.1、§8.8）
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| U1 | 控制面 Provider 接口（`lifecycle` 中定义，见 `plan-execution-runtime.md` 第 1 节）与 `Capabilities`；节点型实现 `provider/node` 包装现有的隧道控制消息与轮询；控制器、调度器、Gateway 改为只经 Provider 与能力声明工作 | 现有 lifecycle 测试与 Docker 集成测试不改断言即通过；`make e2e-m1a` 回归通过 | — |
+| U2 | 一致性测试 `provider/providertest`：同一张用例表（创建、就绪、`Dial`、停止 / 启动后数据完整、快照、恢复、删除后无残留），能力不支持的用例显式跳过；先对 Docker 运行 | Docker 通过；快照、恢复用例在 S3 完成后启用 | U1 |
+| U3 | 实例主动隧道：一次性引导令牌（哈希存储、过期、单次使用）→ 只对本实例有效的 mTLS 证书 → Runtime Agent 主动连接 Tunnel Hub，以单实例虚拟节点注册；多副本归属表与节点隧道共用（H2） | 负向验收中隧道与令牌的条目通过；Gateway 经实例隧道进入 T3 Web | U1 |
+| U4 | 实例隧道出站：Runtime Agent 在回环地址提供 DNS 与 CONNECT 入口，经实例隧道交给平台侧 `opengent-egress`，拦截记录写入 `egress_blocks` | M1b 的出站负向验收在实例隧道上通过 | U3 |
+| U5 | 沙箱目标模型与接入：`execution_targets.type=sandbox`、`driver`、`hosting`；`sandbox_templates`（目标 × Runtime 版本 → 模板标识、构建状态）；平台凭据信封加密、只写不读；SaaS 托管由套餐开放 + 租户显式开启，标注数据处理方与驻留地域；无节点的容量（并发限额）参与调度；Admin Web 接入向导（选择驱动、填写 Endpoint 与 API Key、连通性与门槛检查） | 接口成功 / 403 / 404；未开启的 SaaS 平台不能创建；凭据只返回末 4 位 | U1 |
+| U6 | OpenSandbox 驱动（P1）：以 OpenGent Runtime 镜像创建沙箱，PVC / 命名卷挂载 `/home/agent` 与 `/workspace`，暂停 / 恢复映射休眠；验证 og-init 以 root 启动与平台注入的 execd 共存；出站只放行 Gateway | 自托管 OpenSandbox（Docker 后端，本机）通过一致性测试；K8s 后端 + gVisor 在本机 K3s 上通过 | U2–U5 |
+| U7 | E2B 兼容驱动（P1）：控制面用目标的平台凭据由 OCI 镜像构建模板（接入时构建默认版本，版本变更后首次启动前补建，见第六节第 8 项）；暂停（保留文件系统与内存）映射休眠；`Renew` 在单次运行上限前续期；CubeSandbox 的方言差异在驱动内处理 | KVM 主机上的 E2B Embed 与 CubeSandbox 各自通过一致性测试（第六节第 6 项）；E2B Embed 只提供 HTTP，驱动在生产模式下要求 HTTPS 或经内网地址访问，与 K8s 直连禁止跳过 TLS 的规则一致 | U2–U5 |
+
+### K：K8s Provider 与 Operator（模式 A）
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| K1 | CRD `AgentInstance`（`opengent.io/v1alpha1`，controller-gen 生成）与 `provider/k8s` 骨架：按 `plan-execution-runtime.md` 第 3 节把实例规格映射为 Namespace、StatefulSet（replicas 0/1）、PVC、Headless Service、NetworkPolicy、引导 Secret；Pod 安全设置与 `runtimeClassName` | 渲染结果的单元测试（快照比对）；envtest 中创建 / 更新 / 删除 CRD 后资源正确 | — |
+| K2 | Operator（`cmd/operator`，controller-runtime，选主）：注册令牌换 mTLS 证书、连接 Tunnel Hub，复用隧道协议中节点的那套控制消息（Ensure / Stop / Delete / 对账 / 心跳），把指令转为 CRD 期望状态；上报集群版本、节点、StorageClass、RuntimeClass、容量 | 本机 K3s 上 Helm 安装后 2 分钟内目标 `Ready`；隧道断开恢复后无重复创建 | K1 |
+| K3 | 实例端口访问：经 Operator 的隧道数据流转发到实例 Pod 的 Runtime Agent 转发端口（Headless Service）；Gateway、`:connect`、`og_ticket` 路径不变 | 成员 Web 进入 K8s 实例，M3 的 `member-web.spec.ts` 通过 | K2 |
+| K4 | 休眠 / 唤醒 / 重启 / 删除：replicas 0/1，PVC 保留；删除宽限后清理；排空（R6）在缩容前执行 | §8.3.3 的创建、休眠、唤醒、删除条目通过；R6 用例在 K8s 实例上通过 | K2 |
+| K5 | 调度与目标：`targets.type=k8s` 的注册、节点与容量模型（以集群为单位，节点只用于展示与 `nodeSelector`）、可见范围复用现有查询；Admin Web 接入向导（模式 A：生成 Helm 命令） | Admin Web 走查；调度器按 `allowed_target_types` 选择 K8s 目标 | K2 |
+
+### B：K8s API 直连（模式 B）
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| B1 | 凭据：kubeconfig 或 API Server + CA + Token，信封加密、只写不读（末 4 位）；生产模式拒绝跳过 TLS；逐项权限校验（SelfSubjectRulesReview）并在向导中展示缺失权限；最小权限 RBAC 清单 | 接口成功 / 403 / 404；跳过 TLS 被拒；缺权限逐项列出 | K1 |
+| B2 | 控制面运行 `provider/k8s` 调和（与 Operator 共用代码，作为 API 型 Provider 实现 U1 的接口）；自动部署集群内隧道 Deployment 与出站代理 DaemonSet，并负责其升级 | 填写凭据后 2 分钟内组件部署完成、目标 `Ready`；模式 A / B 均通过一致性测试（U2） | B1、K2、U2 |
+| B3 | 凭据健康检查：定期校验 Token 与权限，失效时目标 `NotReady` 并通知租户管理员；在线轮换（先校验新凭据） | 吊销 Token 后 5 分钟内 `NotReady`，已运行实例不受影响 | B2 |
+
+### N：K8s 上的网络与沙箱
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| N1 | 出站代理 DaemonSet（复用 `cmd/egress`）与策略下发；Pod `dnsPolicy: None` + `dnsConfig` 指向代理；NetworkPolicy 只放行代理与 DNS；拦截记录写入 `egress_blocks` | M1b 的出站负向验收在 K8s 上通过（白名单外域名失败、直连 IP 与元数据地址失败） | K1 |
+| N2 | gVisor：RuntimeClass 探测与上报，按实例规格的沙箱等级映射 `runtimeClassName`；K3s containerd 配置模板与安装指引 | gVisor 实例中 T3、Agent CLI、无头 Chrome 可用（§8.6.5、8.6.6）；未安装 RuntimeClass 的集群不能调度 L2 规格 | K4 |
+
+### S：快照、重建与恢复（§5.3.7）
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| S1 | 对象存储抽象（`internal/objectstore`，S3 兼容）与配置；Compose 增加可选 MinIO；预签名 URL；按租户前缀隔离 | 单元测试 + MinIO 集成测试；跨租户前缀拒绝 | — |
+| S2 | 快照数据模型与接口：`snapshots` 表（租户 / 项目 / 实例、类型、状态、大小、对象位置、被封装的数据密钥，RLS）、`POST /instances/{id}:snapshot`、列表 / 删除、配额计入存储 | 接口成功 / 403 / 404；配额超限拒绝 | S1 |
+| S3 | 实例侧打包与加密：og-init 以 agent 身份读取 `/home/agent` 与 `/workspace`，`tar` + `zstd` + 分块 AES-GCM，经 Runtime Agent 用预签名 URL 上传；恢复为逆过程；Docker 与 K8s 共用（K8s 在 Pod 内执行，Docker 在实例容器内执行） | 往返测试：恢复后文件、权限、符号链接、T3 home 一致；对象存储中只有密文 | S2 |
+| S4 | 快照与重建的生命周期操作：`snapshotting`（排空 → 停止 → 打包 → 恢复到原状态）、`:rebuild`（重建前快照 → 销毁计算资源与卷 → 按当前规格 / 版本 / 机器重建 → 恢复）；状态矩阵按 §5.2.1 | 状态机表驱动测试；重建后数据恢复验收（完成标准第 2 项） | S3、K4 |
+| S5 | 桌面端更新源迁到对象存储（M3 P4 的后续） | `/downloads/desktop/{channel}/` 行为不变，安装包来自对象存储 | S1 |
+
+### H：Helm 与高可用
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| H1 | 平台 Helm Chart（`deploy/helm/opengent`）：server、gateway（≥ 2 副本）、迁移 Job、可选 MinIO / Redis 子 Chart 或外部地址；同集群模式开关 | `helm install` 后平台可用；Admin Web 与用户 Web 可访问 | — |
+| H2 | Gateway 多副本隧道路由：Redis 记录 `target_id/node_id → gateway_pod`，非持有副本内部转发到持有副本；单副本仍用内存（AGENTS §3.4） | 2 副本时请求落到任一副本都能到达实例；持有副本重启后隧道重连、归属更新 | H1 |
+| H3 | Operator Helm Chart（`deploy/helm/opengent-operator`）与镜像发布（OCI） | §8.3.1 模式 A 的安装命令可直接使用 | K2 |
+
+### E：收尾
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| E1 | `make e2e-m2`：本机 K3s + 平台，覆盖接入（A / B）、实例生命周期、出站负向、快照 / 重建往返；M3 的成员 Web 用例对 K8s 实例运行一遍；本机 OpenSandbox 目标跑一遍成员 Web 与出站负向 | 本机通过 | 全部 |
+| E2 | 测试主机 / 4C8G K3s 验收：§8.3.3 全部条目、重建后数据恢复（真实 T3 与模型）、gVisor | 结果写入本文进度表 | 全部 |
+| E3 | 运行时文档：`arch-provider.md`（Provider 接口、能力声明、实例主动隧道、一致性测试）、`ops-sandbox-target.md`（沙箱平台接入、门槛检查、SaaS 开启）、`arch-k8s.md`（资源映射、两种模式、调和）、`ops-k8s-target.md`（接入、RBAC、K3s 与 gVisor 指引）、`ops-helm.md`、`spec-snapshot.md`（格式、加密、对象布局）；更新 `arch-platform.md`、`spec-instance-state-machine.md` | 文档与代码一致 | 全部 |
+
+## 四、推进顺序
+
+```text
+第 1 步（地基，可并行）：U1 → U2；K1、S1、H1
+第 2 步（四条线并行）：
+  ├─ K8s 线：K2 → K3、K4、K5 → N1、N2
+  ├─ 快照线：S2 → S3 → S4（K4 之后接 K8s）；S5
+  ├─ 部署线：H2；H3（K2 之后）
+  └─ 沙箱线：U3 → U4；U5
+第 3 步：B1 → B2 → B3（复用 K 线的调和代码与 U1 接口）；U6 → U7（P1，可与 B 线并行）
+第 4 步：E1 → E2、E3
+```
+
+PR 策略沿用 M3：按开发线分别提交，每个 PR 合入后后续分支从最新 `main` 开出；GitHub Actions 恢复前，合入前在本地跑完对应检查（含 Linux 容器中的集成测试）。
+
+## 五、风险
+
+| 风险 | 应对 |
+| --- | --- |
+| U1 重构影响已上线的 Docker 路径 | 节点型实现只包装现有控制消息，不改协议；lifecycle 测试不改断言、`make e2e-m1a` 作为合入门禁 |
+| 沙箱平台能力、价格、条款变化快；E2B 兼容实现之间有差异 | 驱动只依赖接入门槛条目；每个驱动与每个兼容实现各自跑一致性测试；开发前复核 `research-sandbox-providers.md` 平台表 |
+| 沙箱平台不允许 root init，用户隔离失效 | U6、U7 开始前先验证；不满足时声明 `user_isolation=false`，禁止注入租户 / 项目级密钥 |
+| 沙箱目标出站经 Gateway，带宽成本与延迟（已接受，第六节第 7 项） | Gateway 出站流量计入用量计量；能力标注；M7 评估 `egress=platform` |
+| 沙箱驱动拖慢 M2 的 P0 交付 | U6、U7 为 P1，不在完成标准第 1–4 项内；K8s 线优先 |
+| 两种接入模式的调和逻辑分叉 | `provider/k8s` 只依赖 `client.Client` 接口，Operator 与控制面各自注入；共用 envtest 测试 |
+| gVisor 下 T3、Agent CLI、Chrome 的兼容性与性能 | N2 逐项验证；不兼容时按 Agent 降级，L2 保持可选（PRD §18 风险表） |
+| K3s `local-path` 卷把实例固定在首次调度的节点 | 调度记录节点并在唤醒时固定；文档推荐 Longhorn 以支持漂移 |
+| 快照体积大、上传慢，影响停止耗时 | 流式打包上传；进度经操作详情展示；快照期间实例处于 `snapshotting`，不影响其他实例 |
+| 对象存储凭据与预签名 URL 泄露 | 预签名 URL 短时效、单对象、只写或只读；只在实例侧使用；日志不记录 URL |
+| 引入 Redis 增加运维负担 | 只有多副本 Gateway 需要；单机 Compose 保持纯 PostgreSQL（D-004） |
+| GitHub Actions 当前不运行 | 本地按 CI 步骤验证（`docs` 与记忆中的 Linux 容器跑法），恢复后补跑 |
+
+## 六、已确认事项
+
+第二节第 1–5 项仍待确认。
+
+| # | 事项 | 决定（2026-10-17，产品负责人） | 影响的任务 |
+| --- | --- | --- | --- |
+| 6 | E2B 兼容驱动的验收环境 | 产品负责人另提供一台支持 KVM 的主机，在其上部署两套 E2B 协议的自托管环境：**E2B Embed**（官方单机版，`e2b-dev/runtime` 仓库的 `embed/compose`，原 `e2b-dev/infra`）作为官方行为基准，**CubeSandbox 单机版**验证兼容实现的方言差异。主机要求（取两者较高者）：x86-64（arm64 需内核 ≥ 6.10）、Ubuntu 24.04、内核 ≥ 6.8、cgroup v2、`/dev/kvm` 与 `/dev/net/tun`（虚拟机须开启嵌套虚拟化）、Docker Engine 27+ / Compose 2.24+、内存 ≥ 12 GiB、空闲磁盘 ≥ 20 GiB；两套不同时运行时可共用。E2B 云 Hobby 账号只在主机到位前用于开发期调试 | U7、E2 |
+| 7 | 沙箱目标的出站 | 接受：全部出站经实例隧道与 Gateway 交给平台侧出站代理（`egress=tunnel`），带宽与延迟由平台承担；平台自身白名单直连（`egress=platform`）留到 M7。Gateway 的出站流量计入用量计量（§6.9），便于后续核算 | U4、H2 |
+| 8 | 沙箱模板的构建 | 模板按目标构建：租户接入沙箱目标时，控制面用该目标的平台凭据（租户自己的账号）构建当前默认 Runtime 版本的模板；之后 Runtime 版本变更时，在该目标上首次启动新版本实例前补建（构建期间实例停在 `Starting` 并展示进度，失败按启动失败处理）。模板标识按"目标 × Runtime 版本"记录，平台不持有各沙箱平台的构建凭据，CI 只发布 OCI 镜像 | U5、U7 |
