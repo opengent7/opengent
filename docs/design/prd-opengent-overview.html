@@ -266,7 +266,7 @@
           <div class="box">Kubernetes / K3s<small>Operator 安装或 API 直连（kubeconfig / API 地址 + Token），可选 gVisor</small></div>
           <div class="box">Docker Host<small>opengent-node，容器 + 卷，可选 gVisor</small></div>
           <div class="box">SSH Host <span class="tag p1">P1</span><small>Linux 用户 + systemd，弱隔离</small></div>
-          <div class="box">托管沙箱 <span class="tag">P3</span><small>E2B、Daytona 等，暂不排期</small></div>
+          <div class="box">沙箱平台 <span class="tag p1">P1</span><small>OpenSandbox、E2B / CubeSandbox，统一 Provider 接口 + 实例主动隧道</small></div>
         </div>
       </div>
       <div class="layer" style="border-style:solid">
@@ -416,12 +416,12 @@
       <div class="ms p0"><div class="id">M0</div><div><b>技术验证</b><br /><span class="muted">T3 Runtime 容器化、经代理访问、凭据签发、卷恢复、gVisor、出站代理、双模式切换</span></div><div class="dep">前置：无</div></div>
       <div class="ms p0"><div class="id">M1a</div><div><b>平台基础</b><br /><span class="muted">认证与 RBAC、租户与项目、通知、Docker 目标与隧道、实例生命周期、Gateway 鉴权、Compose 部署</span></div><div class="dep">前置：M0</div></div>
       <div class="ms p0"><div class="id">M1b</div><div><b>治理能力</b><br /><span class="muted">出站白名单与审批、Skill / MCP、三级配额、密钥、休眠唤醒、审计、i18n 与主题、Admin Web</span></div><div class="dep">前置：M1a</div></div>
-      <div class="ms p0"><div class="id">M2</div><div><b>K8s / K3s 与数据可靠性</b><br /><span class="muted">Operator、gVisor、快照与重建、Helm、Gateway 多副本</span></div><div class="dep">前置：M1a，可与 M1b 并行</div></div>
+      <div class="ms p0"><div class="id">M2</div><div><b>K8s / K3s 与数据可靠性</b><br /><span class="muted">统一 Provider 接口、Operator、gVisor、快照与重建、Helm、Gateway 多副本；沙箱平台驱动（P1）</span></div><div class="dep">前置：M1a，可与 M1b 并行</div></div>
       <div class="ms p0"><div class="id">M3</div><div><b>用户前端</b><br /><span class="muted">T3 Code 改造的 Web 与桌面端、本地模式、签名公证与自动更新</span></div><div class="dep">前置：M0，可与 M1 / M2 并行</div></div>
       <div class="divider">— 首个可用版本 —</div>
       <div class="ms"><div class="id">M4</div><div><b>SSH 与生命周期完善</b><br /><span class="muted">SSH 主机、长期未用回收、归档恢复、成员离职处理</span></div><div class="dep">前置：M1b</div></div>
       <div class="ms"><div class="id">M5</div><div><b>增强（P1）</b><br /><span class="muted">移动端、SDK 与服务账号、Break-glass、gVisor（Docker）、定时快照、灰度升级、自助注册、离线部署包……</span></div><div class="dep">前置：M0–M3</div></div>
-      <div class="ms"><div class="id">M6 / M7</div><div><b>P2 / P3</b><br /><span class="muted">平台资源池、Kata、LLM 代理、更多 Agent、端口预览、定时任务；托管沙箱平台接入</span></div><div class="dep">按需</div></div>
+      <div class="ms"><div class="id">M6 / M7</div><div><b>P2 / P3</b><br /><span class="muted">平台资源池、Kata、LLM 代理、更多 Agent、端口预览、定时任务；更多沙箱平台（Vercel、Daytona、SPACE）</span></div><div class="dep">按需</div></div>
     </div>
 
     <h3 style="margin:40px 0 14px" class="reveal">不在本期范围</h3>

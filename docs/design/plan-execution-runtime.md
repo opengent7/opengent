@@ -1,38 +1,58 @@
 # OpenGent 实施设计：执行层与 Runtime
 
 > 状态：进行中
-> 最后核对：2026-10-11（基线提交 f40a16d）
-> 关联代码：server/proto/、server/cmd/、server/internal/tunnel/
+> 最后核对：2026-10-17（基线提交 356d02c；第 1 节按 D-046 改为控制面 Provider 接口）
+> 关联代码：server/proto/、server/cmd/、server/internal/tunnel/、server/internal/lifecycle/
 
 本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
 
 ## 1. Provider 接口（原 PRD §8.1）
 
+Provider 是控制面接口：定义在使用方 `lifecycle` 包（AGENTS §3.2），由生命周期控制器、调度器与 Gateway 调用。当前代码中控制器直接经 `tunnel.NodeControl` 向节点发送控制消息；M2 第 1 步（任务 U1）把它收敛为下面的接口，Docker 路径行为不变（D-046）。
+
 ```go
 type Provider interface {
-    EnsureInstance(ctx, spec InstanceSpec) (Status, error)   // 创建或调和到期望状态
+    Ensure(ctx, spec InstanceSpec) error                     // 创建或调和到期望状态（幂等）
     Start(ctx, id) error
-    Stop(ctx, id, graceful time.Duration) error              // 休眠与停止共用，区别在控制面
+    Stop(ctx, id, graceful time.Duration) error              // 休眠与停止共用，区别在控制面；hibernate=pause 时映射平台暂停
     Delete(ctx, id, keepVolume bool) error
-    Snapshot(ctx, id, dst ObjectRef) (SnapshotInfo, error)   // P0，见 5.3.7
+    Snapshot(ctx, id, dst ObjectRef) (SnapshotInfo, error)   // P0，见 5.3.7；加密在实例内完成
     Restore(ctx, id, src ObjectRef) error                    // P0，见 5.3.7
     Status(ctx, id) (Status, error)
-    Dial(ctx, id, port int) (net.Conn, error)                // 连到实例端口：自有目标经隧道，托管目标经平台 SDK/代理（见 8.8）
+    Dial(ctx, id, port int) (net.Conn, error)                // 连到实例端口：节点隧道或实例主动隧道（见 8.8.3）
+    Renew(ctx, id) error                                     // 单次运行时长有上限的平台在到期前续期；其余实现为空操作
     Logs(ctx, id, opts LogOptions) (io.ReadCloser, error)    // Runtime 运行日志，不含会话正文
     Capacity(ctx) (Capacity, error)
-    Capabilities(ctx) (Capabilities, error)                  // 能力声明：持久化方式、休眠语义、访问方式、隔离等级等
+    Capabilities(ctx) (Capabilities, error)                  // 能力声明，见下表
 }
 ```
+
+实现：
+
+| 家族 | 包 | 目标 | 控制方式 | 实例访问 |
+| --- | --- | --- | --- | --- |
+| 节点型 | `provider/node` | Docker（现有 `provider/docker` 在节点侧执行）、SSH（M4）、K8s 模式 A | 经隧道向 Node Agent / Operator 下发期望状态并等待上报，即现有的控制消息与轮询 | 节点隧道 `OpenStream(node, instance, port)` |
+| API 型 | `provider/k8s` | K8s 模式 B | 控制面以 `client.Client` 直接调和（与 Operator 共用调和代码） | 集群内隧道组件 |
+| API 型 | `provider/sandbox/{opensandbox,e2b}`，后续 `vercel`、`daytona` | 沙箱平台 | 控制面调用平台 API；平台差异（E2B 兼容实现之间的方言）只在驱动内处理 | 实例主动隧道 |
+
+一致性测试 `provider/providertest`：同一张用例表对每个实现运行（创建 → 就绪 → `Dial` → 停止 → 启动后 `/home/agent` 与 `/workspace` 完整 → 快照 → 恢复 → 删除后无残留资源）；能力不支持的用例必须显式跳过并给出原因。
 
 `Capabilities` 的关键字段：
 
 | 字段 | 取值 | 说明 |
 | --- | --- | --- |
-| `persistence` | `disk` / `snapshot` / `none` | 实例数据如何持久化 |
+| `persistence` | `disk` / `pause` / `snapshot` | 数据如何跨停止保留：持久卷、平台暂停状态，或只靠 OpenGent 快照在启动时恢复 |
 | `hibernate` | `pause` / `stop` | 休眠是原生暂停（恢复快）还是停止后冷启动 |
-| `access` | `tunnel` / `platform` | 实例端口经隧道到达，还是经平台自身的访问机制 |
-| `isolation` | `l1` / `l2` / `l3` / `provider-managed` | 隔离等级；托管平台由平台负责隔离 |
+| `access` | `node-tunnel` / `instance-tunnel` | 实例端口经节点隧道还是实例主动隧道到达；平台公开端口不作为 P0 / P1 方式 |
+| `egress` | `proxy` / `tunnel` / `platform` / `none` | 出站控制：节点上的出站代理 + NetworkPolicy / nftables；经实例隧道回到平台出站代理；规则下发到平台（P2）；无法限制（租户策略默认禁用） |
+| `isolation` | `l1` / `l2` / `l3` / `provider-managed` | 隔离等级；沙箱平台为 `provider-managed`，另附 `isolation_tech`（如 `firecracker`） |
+| `user_isolation` | bool | 能否以 root 启动 og-init 并切换到 `og-runtime` / `agent`；为 false 时禁止注入租户 / 项目级密钥 |
+| `max_run` | 时长，0 = 不限 | 单次运行上限；非 0 时控制器周期调用 `Renew` |
+| `nodes` | bool | 是否有节点概念；沙箱平台为 false，容量以平台账号并发限额表示 |
+| `hosting` | `self-hosted` / `saas` | 托管方式；`saas` 受 PRD 8.8.4 约束 |
 | `exec` / `port_preview` / `custom_image` | bool | 是否支持执行命令、端口预览、自定义镜像 |
+
+实例主动隧道：实例创建时注入一次性引导令牌（与节点注册令牌同样的哈希存储与过期规则），Runtime Agent 换取只对本实例有效的 mTLS 证书（SAN 带实例 ID），主动连接 Tunnel Hub，以"单实例虚拟节点"注册；Hub 只允许该连接打开本实例的数据流，控制消息只接受本实例的生命周期事件与心跳。证书续期、吊销与节点证书相同；实例删除时吊销。
 
 ## 2. 实例内部布局（原 PRD §8.2）
 
