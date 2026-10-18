@@ -448,7 +448,7 @@ func (c *Controller) redirectStartupForDesiredState(ctx context.Context, op sqlc
 		return false, next{}, nil
 	}
 	// 重建在恢复数据之前不能停下：新卷是空的，此时结束会让实例以空数据停在 Stopped。恢复完成后（configure 起）照常转停止。
-	if op.Type == OpRebuild && (op.Phase == phaseEnsure || op.Phase == phaseAwaitEnsure) {
+	if (op.Type == OpRebuild || op.Type == OpRestore) && (op.Phase == phaseEnsure || op.Phase == phaseAwaitEnsure) {
 		return false, next{}, nil
 	}
 	switch op.Phase {
@@ -585,6 +585,9 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 		return c.beginSnapshotCapture(ctx, op)
 	case OpReclaim:
 		return c.beginReclaim(ctx, op, inst)
+	case OpRestore:
+		// 归档时已删除计算资源与卷：直接按指定目标重新调度。
+		return c.rebuildDeleted(ctx, op, inst)
 	case OpRebuild:
 		if op.SnapshotID.Valid && hasNode && op.ResumeState != string(domain.StateUnavailable) {
 			return c.beginSnapshotCapture(ctx, op)
@@ -916,6 +919,10 @@ func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	if op.Type == OpRebuild && inst.State == string(domain.StateRebuilding) {
 		return c.setPhase(ctx, op, phaseRestore, 0)
 	}
+	// 恢复归档：仍为 Provisioning 表示数据尚未恢复（恢复完成时转 Starting）。
+	if op.Type == OpRestore && inst.State == string(domain.StateProvisioning) {
+		return c.setPhase(ctx, op, phaseRestore, 0)
+	}
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if inst.State == string(domain.StateProvisioning) {
 			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
@@ -1159,7 +1166,7 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 			to = domain.StateHibernated
 		case OpSnapshot, OpReclaim:
 			to = snapshotResumeState(op, inst)
-		case OpCreate, OpRetry, OpStart, OpWake, OpRestart, OpRebuild:
+		case OpCreate, OpRetry, OpStart, OpWake, OpRestart, OpRebuild, OpRestore:
 			switch inst.DesiredState {
 			case "stopped":
 				to = domain.StateStopped

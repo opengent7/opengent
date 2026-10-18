@@ -85,6 +85,7 @@ export const operations = {
     pin: { method: "post", path: "/instances/{instance}:pin", operationId: "pinInstance" },
     rebuild: { method: "post", path: "/instances/{instance}:rebuild", operationId: "rebuildInstance" },
     restart: { method: "post", path: "/instances/{instance}:restart", operationId: "restartInstance" },
+    restore: { method: "post", path: "/instances/{instance}:restore", operationId: "restoreInstance" },
     retry: { method: "post", path: "/instances/{instance}:retry", operationId: "retryInstance" },
     snapshot: { method: "post", path: "/instances/{instance}:snapshot", operationId: "snapshotInstance" },
     start: { method: "post", path: "/instances/{instance}:start", operationId: "startInstance" },

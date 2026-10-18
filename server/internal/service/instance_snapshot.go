@@ -465,3 +465,100 @@ func instancePlaced(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstanc
 	}
 	return typ == "sandbox", nil
 }
+
+// RestoreInput 是 Restore 的参数。
+type RestoreInput struct {
+	TargetID       string
+	IdempotencyKey string
+}
+
+// Restore 恢复归档的实例（需求文档 §5.3.4；M4 R3）：重新调度、创建并从回收快照恢复。配额按新建实例校验（归档实例不计入
+// 实例数）；开始恢复后不再适用保留期，回收快照保留为普通快照（恢复失败时可以经 :rebuild 再次恢复）。
+func (s *InstanceService) Restore(ctx context.Context, instanceID string, in RestoreInput) (*InstanceOp, error) {
+	if err := validIdempotencyKey(in.IdempotencyKey); err != nil {
+		return nil, err
+	}
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	fingerprint := idempotencyFingerprint(struct {
+		InstanceID string
+		Action     domain.InstanceAction
+		TargetID   string
+	}{instanceID, domain.ActionRestore, in.TargetID})
+	var out *InstanceOp
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, in.IdempotencyKey, fingerprint); out != nil || err != nil {
+			if err != nil {
+				return err
+			}
+			return s.auditReplay(ctx, q, "restoreInstance", out)
+		}
+		inst, err := s.lockForAction(ctx, q, sc.TenantID, instanceID, domain.ActionRestore)
+		if err != nil {
+			return err
+		}
+		if err := s.requireSnapshots(); err != nil {
+			return err
+		}
+		project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
+		if err != nil {
+			return err
+		}
+		if err := projectActive(project); err != nil {
+			return err
+		}
+		var targetID pgtype.Text
+		if in.TargetID != "" {
+			if targetID, err = rebuildTarget(ctx, q, inst, in.TargetID); err != nil {
+				return err
+			}
+		}
+		if !inst.ArchiveSnapshotID.Valid {
+			return errs.New(errs.CodeInvalidState, "the archived instance has no reclaim snapshot").WithDetails(map[string]any{"state": inst.State})
+		}
+		snap, err := q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: inst.TenantID, InstanceID: inst.ID, ID: inst.ArchiveSnapshotID.String})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if errors.Is(err, pgx.ErrNoRows) || snap.Status != SnapshotAvailable {
+			return errs.New(errs.CodeInvalidState, "the reclaim snapshot is not available").
+				WithDetails(map[string]any{"snapshot_id": inst.ArchiveSnapshotID.String})
+		}
+		class := domain.InstanceClass{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
+		if err := s.checkQuota(ctx, q, project, inst.OwnerID, class, true); err != nil {
+			return err
+		}
+		if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "running"}); err != nil {
+			return err
+		}
+		if err := q.ClearInstanceArchive(ctx, sqlc.ClearInstanceArchiveParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+			return err
+		}
+		op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestore, domain.StateProvisioning,
+			lifecycle.Actor{UserID: p.UserID}, in.IdempotencyKey)
+		if err != nil {
+			return err
+		}
+		if op, err = q.SetOperationSnapshotParams(ctx, sqlc.SetOperationSnapshotParamsParams{
+			TenantID: op.TenantID, ID: op.ID, RestoreSnapshotID: text(snap.ID), ResumeState: string(domain.StateArchived),
+			RebuildTargetID: targetID,
+		}); err != nil {
+			return err
+		}
+		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
+			return err
+		}
+		inst.ArchiveSnapshotID, inst.ArchiveExpiresAt = pgtype.Text{}, pgtype.Timestamptz{}
+		out = &InstanceOp{Instance: inst, Operation: op}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "restoreInstance", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{"operation_id": op.ID, "snapshot_id": snap.ID, "target_id": in.TargetID},
+		})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("restore instance %s: %w", instanceID, instanceErr(err))
+	}
+	return out, nil
+}

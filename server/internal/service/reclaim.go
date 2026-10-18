@@ -39,6 +39,7 @@ type ReclaimService struct {
 	audit     *audit.Recorder
 	logger    *slog.Logger
 	snapshots bool
+	snapshot  *SnapshotService
 }
 
 // NewReclaimService 创建 ReclaimService。notifier 为 nil 时不发提醒（到期仍回收，见 PlanReclaim 的提醒规则）。
@@ -46,11 +47,15 @@ func NewReclaimService(s Store, q *lifecycle.Queue, n *notify.Notifier, rec *aud
 	return &ReclaimService{store: s, queue: q, notifier: n, audit: rec, logger: logger}
 }
 
-// EnableSnapshots 表示平台配置了对象存储与主密钥，可以做回收前快照。
-func (s *ReclaimService) EnableSnapshots() { s.snapshots = true }
+// EnableSnapshots 表示平台配置了对象存储与主密钥，可以做回收前快照；snap 用于在归档到期、实例清除后删除回收快照。
+func (s *ReclaimService) EnableSnapshots(snap *SnapshotService) { s.snapshots, s.snapshot = true, snap }
 
-// SweepReclaim 检查一次：休眠或停止、未钉住的实例按生效策略发提醒或开始回收。单个实例的失败只记录日志。
+// SweepReclaim 检查一次：先清除保留期已过的归档，再对休眠或停止、未钉住的实例按生效策略发提醒或开始回收。单个实例的
+// 失败只记录日志。
 func (s *ReclaimService) SweepReclaim(ctx context.Context, now time.Time) error {
+	if err := s.expireArchives(ctx, now); err != nil {
+		s.logger.WarnContext(ctx, "expire archived instances", "error", err)
+	}
 	// 提醒在到期前 reclaim_notice_days 天发出，可能早于 reclaim_after 的下限：预筛只排除最近一天内活跃过的实例
 	// （提醒天数不会超过回收天数），其余由策略判定。
 	arg := sqlc.ListReclaimCandidatesParams{Cutoff: ts(now.Add(-minReclaimRecent)), MaxRows: reclaimBatch}
@@ -132,7 +137,8 @@ func (s *ReclaimService) check(ctx context.Context, inst sqlc.AgentInstance, now
 				return err
 			}
 			return q.SetReclaimNotice(ctx, sqlc.SetReclaimNoticeParams{
-				TenantID: cur.TenantID, ID: cur.ID, Ref: ts(since), Day: pgtype.Int4{Int32: int32(min(day, 1<<30)), Valid: true}, //nolint:gosec // 已限制范围, At: ts(now),
+				TenantID: cur.TenantID, ID: cur.ID, Ref: ts(since), At: ts(now),
+				Day: pgtype.Int4{Int32: int32(min(day, 1<<30)), Valid: true}, //nolint:gosec // 已限制范围
 			})
 		case domain.ReclaimNow:
 			return s.begin(ctx, q, tx, cur, policy, now)
@@ -228,5 +234,59 @@ func (s *ReclaimService) begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, 
 			"operation_id": op.ID, "snapshot_id": snapID, "from_state": resume,
 			"reclaim_after_days": policy.ReclaimAfterDays, "archive_retention_days": policy.ArchiveRetentionDays,
 		},
+	})
+}
+
+// expireArchives 清除保留期已过的归档实例，并删除已清除实例留下的回收快照（M4 R4）。对象存储暂时不可用时快照保留为
+// deleting，下次检查重试。
+func (s *ReclaimService) expireArchives(ctx context.Context, now time.Time) error {
+	var rows []sqlc.AgentInstance
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		rows, err = q.ListExpiredArchives(ctx, ts(now))
+		return err
+	}); err != nil {
+		return fmt.Errorf("list expired archives: %w", err)
+	}
+	for _, inst := range rows {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if inst.State == string(domain.StateArchived) {
+			if err := s.purgeArchive(ctx, inst); err != nil {
+				s.logger.WarnContext(ctx, "purge expired archive", "instance_id", inst.ID, "error", err)
+				continue
+			}
+		}
+		if inst.ArchiveSnapshotID.Valid && s.snapshot != nil {
+			if err := s.snapshot.RemoveSystem(ctx, inst.TenantID, inst.ArchiveSnapshotID.String, "archive_expired"); err != nil {
+				s.logger.WarnContext(ctx, "delete reclaim snapshot", "instance_id", inst.ID, "snapshot_id", inst.ArchiveSnapshotID.String, "error", err)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *ReclaimService) purgeArchive(ctx context.Context, inst sqlc.AgentInstance) error {
+	return s.store.WithScopeTx(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if cur.State != string(domain.StateArchived) || !cur.ArchiveExpiresAt.Valid || cur.ArchiveExpiresAt.Time.After(inst.ArchiveExpiresAt.Time) {
+			return nil
+		}
+		if _, _, err := lifecycle.Complete(ctx, q, cur, lifecycle.OpPurge, domain.StatePurged, lifecycle.Actor{System: true}, ""); err != nil {
+			return err
+		}
+		s.logger.InfoContext(ctx, "archived instance expired", "instance_id", inst.ID)
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
+			Action: "purgeInstance", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{"reason": "archive_expired", "snapshot_id": cur.ArchiveSnapshotID.String},
+		})
 	})
 }

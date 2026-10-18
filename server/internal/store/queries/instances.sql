@@ -396,3 +396,16 @@ RETURNING *;
 -- name: SetArchiveExpiry :exec
 UPDATE agent_instances SET archive_expires_at = sqlc.narg('expires_at'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ClearInstanceArchive :exec
+-- 开始恢复归档的实例：不再适用保留期（回收快照保留为普通快照）。
+UPDATE agent_instances SET archive_snapshot_id = NULL, archive_expires_at = NULL, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ListExpiredArchives :many
+-- 归档保留期已过的实例，以及已清除但回收快照尚未删除干净的实例（平台作用域的系统任务）。
+SELECT * FROM agent_instances
+WHERE (state = 'archived' AND archive_expires_at < sqlc.arg('now'))
+   OR (state = 'purged' AND archive_snapshot_id IS NOT NULL)
+ORDER BY id
+LIMIT 500;

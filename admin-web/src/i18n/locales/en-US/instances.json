@@ -126,7 +126,9 @@
       "restart": "Restart",
       "keep_awake": "Keep awake",
       "snapshot": "Snapshot",
-      "rebuild": "Rebuild"
+      "rebuild": "Rebuild",
+      "reclaim": "Reclaim",
+      "restore": "Restore archive"
     }
   },
   "noActions": "No actions available in this state",

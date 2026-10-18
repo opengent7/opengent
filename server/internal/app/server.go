@@ -354,6 +354,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	tenants := service.NewTenantService(db, rec, hasher, lc.Queue)
 	bus := pubsub.NewPostgres(db.Pool(), logger)
 	policies := service.NewLifecyclePolicyService(db, rec, clk)
+	snapshots := service.NewSnapshotService(db, rec, snapshotObjects)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
@@ -368,7 +369,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 
 		ModelProviders:    providers,
 		Secrets:           service.NewSecretService(db, rec, box),
-		Snapshots:         service.NewSnapshotService(db, rec, snapshotObjects),
+		Snapshots:         snapshots,
 		Capabilities:      caps,
 		InstanceClasses:   service.NewInstanceClassService(db, rec),
 		Quotas:            service.NewQuotaService(db, rec),
@@ -410,7 +411,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
 	reclaim := service.NewReclaimService(db, lc.Queue, notifier, rec, logger.With("component", "reclaim"))
 	if snapshotStorage != nil {
-		reclaim.EnableSnapshots()
+		reclaim.EnableSnapshots(snapshots)
 	}
 	lc.Controller.SetReclaimSweeper(reclaim)
 	return &Server{Reclaim: reclaim, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil

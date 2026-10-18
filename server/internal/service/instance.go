@@ -677,6 +677,10 @@ func (s *InstanceService) delete(ctx context.Context, q *sqlc.Queries, tx pgx.Tx
 	if force && inst.State == string(domain.StateDeletePending) {
 		return lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpPurge, domain.StateDeleting, actor, key)
 	}
+	// 归档的实例没有计算资源与卷：直接清除，回收快照由回收检查删除（需求文档 §5.3.4，M4 R4）。
+	if inst.State == string(domain.StateArchived) {
+		return lifecycle.Complete(ctx, q, inst, lifecycle.OpPurge, domain.StatePurged, actor, key)
+	}
 	deleteAfter := s.clock.Now().UTC()
 	if !force {
 		policy, err := instanceLifecycle(ctx, q, inst)
@@ -836,15 +840,31 @@ func instanceErr(err error) error {
 	return err
 }
 
-// HibernateTimes 返回运行中实例按生效策略预计的自动休眠时间（实例响应的 hibernate_at，需求文档 §11.4.2）。
-// 只对运行中的实例计算；同一请求内按规格缓存规格查找。
-func (s *InstanceService) HibernateTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]time.Time, error) {
-	out := map[string]time.Time{}
-	running := false
-	for _, inst := range insts {
-		running = running || inst.State == string(domain.StateRunning)
+// InstanceTimes 是实例响应中按生效策略预计的时间。
+type InstanceTimes struct {
+	// Hibernate 是运行中实例预计自动休眠的时间（hibernate_at，需求文档 §11.4.2）。
+	Hibernate *time.Time
+	// Reclaim 是休眠或停止、未钉住的实例预计长期未用回收的时间（reclaim_at，§5.3.4）。
+	Reclaim *time.Time
+}
+
+// LifecycleTimes 返回实例按生效策略预计的休眠与回收时间。只对运行中、休眠或停止的实例计算；同一请求内缓存规格查找。
+func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]InstanceTimes, error) {
+	out := map[string]InstanceTimes{}
+	relevant := func(inst sqlc.AgentInstance) bool {
+		switch domain.InstanceState(inst.State) {
+		case domain.StateRunning:
+			return true
+		case domain.StateHibernated, domain.StateStopped:
+			return !inst.Pinned
+		}
+		return false
 	}
-	if !running {
+	need := false
+	for _, inst := range insts {
+		need = need || relevant(inst)
+	}
+	if !need {
 		return out, nil
 	}
 	sc, p, err := scopeAndPrincipal(ctx)
@@ -854,7 +874,7 @@ func (s *InstanceService) HibernateTimes(ctx context.Context, insts []sqlc.Agent
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		classIDs := map[string]string{}
 		for _, inst := range insts {
-			if inst.State != string(domain.StateRunning) {
+			if !relevant(inst) {
 				continue
 			}
 			classID, ok := classIDs[inst.InstanceClass]
@@ -871,14 +891,12 @@ func (s *InstanceService) HibernateTimes(ctx context.Context, insts []sqlc.Agent
 			if err != nil {
 				return err
 			}
-			if at := HibernateAt(inst, policy); at != nil {
-				out[inst.ID] = *at
-			}
+			out[inst.ID] = InstanceTimes{Hibernate: HibernateAt(inst, policy), Reclaim: ReclaimAt(inst, policy)}
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("hibernate times: %w", err)
+		return nil, fmt.Errorf("lifecycle times: %w", err)
 	}
 	return out, nil
 }
