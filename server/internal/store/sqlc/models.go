@@ -657,6 +657,19 @@ type RuntimeVersion struct {
 	UpdatedAt           pgtype.Timestamptz
 }
 
+type SandboxTemplate struct {
+	TargetID  string
+	TenantID  string
+	Name      string
+	Image     string
+	CpuCount  int32
+	MemoryMb  int32
+	Status    string
+	Error     string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
 type SchemaInfo struct {
 	Key       string
 	Value     string
@@ -826,6 +839,7 @@ type TargetSandboxConfig struct {
 	CreatedBy      pgtype.Text
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	SandboxUrl     string
 }
 
 type Tenant struct {

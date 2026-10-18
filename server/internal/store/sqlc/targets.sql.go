@@ -423,7 +423,7 @@ func (q *Queries) GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (T
 }
 
 const getTargetSandboxConfig = `-- name: GetTargetSandboxConfig :one
-SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
 `
 
 type GetTargetSandboxConfigParams struct {
@@ -451,12 +451,13 @@ func (q *Queries) GetTargetSandboxConfig(ctx context.Context, arg GetTargetSandb
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SandboxUrl,
 	)
 	return i, err
 }
 
 const getTargetSandboxConfigForUpdate = `-- name: GetTargetSandboxConfigForUpdate :one
-SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE
 `
 
 type GetTargetSandboxConfigForUpdateParams struct {
@@ -485,6 +486,7 @@ func (q *Queries) GetTargetSandboxConfigForUpdate(ctx context.Context, arg GetTa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SandboxUrl,
 	)
 	return i, err
 }
@@ -506,9 +508,10 @@ func (q *Queries) GetTargetType(ctx context.Context, arg GetTargetTypeParams) (s
 }
 
 const insertTargetSandboxConfig = `-- name: InsertTargetSandboxConfig :one
-INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at
+INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by,
+                                    sandbox_url)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url
 `
 
 type InsertTargetSandboxConfigParams struct {
@@ -521,6 +524,7 @@ type InsertTargetSandboxConfigParams struct {
 	DataProcessor  string
 	MaxConcurrency int32
 	CreatedBy      pgtype.Text
+	SandboxUrl     string
 }
 
 func (q *Queries) InsertTargetSandboxConfig(ctx context.Context, arg InsertTargetSandboxConfigParams) (TargetSandboxConfig, error) {
@@ -534,6 +538,7 @@ func (q *Queries) InsertTargetSandboxConfig(ctx context.Context, arg InsertTarge
 		arg.DataProcessor,
 		arg.MaxConcurrency,
 		arg.CreatedBy,
+		arg.SandboxUrl,
 	)
 	var i TargetSandboxConfig
 	err := row.Scan(
@@ -553,6 +558,7 @@ func (q *Queries) InsertTargetSandboxConfig(ctx context.Context, arg InsertTarge
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SandboxUrl,
 	)
 	return i, err
 }
@@ -668,6 +674,86 @@ func (q *Queries) ListNodesForTargets(ctx context.Context, arg ListNodesForTarge
 			&i.FirewallSequence,
 			&i.FirewallStatus,
 			&i.Cluster,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRenewableSandboxInstances = `-- name: ListRenewableSandboxInstances :many
+SELECT i.id, i.tenant_id, i.target_id::text AS target_id
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.state = ANY($1::text[]) AND c.driver = ANY($2::text[])
+ORDER BY i.id
+`
+
+type ListRenewableSandboxInstancesParams struct {
+	States  []string
+	Drivers []string
+}
+
+type ListRenewableSandboxInstancesRow struct {
+	ID       string
+	TenantID string
+	TargetID string
+}
+
+// 需要续期的实例（M2 U7）：运行中、位于指定驱动的沙箱目标上。跨租户，只在平台作用域中调用。
+func (q *Queries) ListRenewableSandboxInstances(ctx context.Context, arg ListRenewableSandboxInstancesParams) ([]ListRenewableSandboxInstancesRow, error) {
+	rows, err := q.db.Query(ctx, listRenewableSandboxInstances, arg.States, arg.Drivers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRenewableSandboxInstancesRow{}
+	for rows.Next() {
+		var i ListRenewableSandboxInstancesRow
+		if err := rows.Scan(&i.ID, &i.TenantID, &i.TargetID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxTemplates = `-- name: ListSandboxTemplates :many
+SELECT target_id, tenant_id, name, image, cpu_count, memory_mb, status, error, created_at, updated_at FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2 ORDER BY updated_at DESC LIMIT 50
+`
+
+type ListSandboxTemplatesParams struct {
+	TenantID string
+	TargetID string
+}
+
+func (q *Queries) ListSandboxTemplates(ctx context.Context, arg ListSandboxTemplatesParams) ([]SandboxTemplate, error) {
+	rows, err := q.db.Query(ctx, listSandboxTemplates, arg.TenantID, arg.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxTemplate{}
+	for rows.Next() {
+		var i SandboxTemplate
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.TenantID,
+			&i.Name,
+			&i.Image,
+			&i.CpuCount,
+			&i.MemoryMb,
+			&i.Status,
+			&i.Error,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1105,7 +1191,7 @@ func (q *Queries) SetTargetK8sCredentialCheck(ctx context.Context, arg SetTarget
 const setTargetSandboxCheck = `-- name: SetTargetSandboxCheck :one
 UPDATE target_sandbox_configs SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url
 `
 
 type SetTargetSandboxCheckParams struct {
@@ -1142,6 +1228,7 @@ func (q *Queries) SetTargetSandboxCheck(ctx context.Context, arg SetTargetSandbo
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SandboxUrl,
 	)
 	return i, err
 }
@@ -1150,7 +1237,7 @@ const setTargetSandboxCredential = `-- name: SetTargetSandboxCredential :one
 UPDATE target_sandbox_configs
 SET credential_enc = $3, key_last4 = $4, check_result = $5, checked_at = $6, healthy = $7, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url
 `
 
 type SetTargetSandboxCredentialParams struct {
@@ -1191,6 +1278,7 @@ func (q *Queries) SetTargetSandboxCredential(ctx context.Context, arg SetTargetS
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SandboxUrl,
 	)
 	return i, err
 }
@@ -1336,6 +1424,41 @@ func (q *Queries) UpdateTarget(ctx context.Context, arg UpdateTargetParams) (Exe
 		&i.AccessMode,
 	)
 	return i, err
+}
+
+const upsertSandboxTemplate = `-- name: UpsertSandboxTemplate :exec
+INSERT INTO sandbox_templates (target_id, tenant_id, name, image, cpu_count, memory_mb, status, error)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (target_id, name) DO UPDATE
+SET image = EXCLUDED.image, cpu_count = EXCLUDED.cpu_count, memory_mb = EXCLUDED.memory_mb, status = EXCLUDED.status,
+    error = EXCLUDED.error, updated_at = now()
+WHERE sandbox_templates.tenant_id = EXCLUDED.tenant_id
+`
+
+type UpsertSandboxTemplateParams struct {
+	TargetID string
+	TenantID string
+	Name     string
+	Image    string
+	CpuCount int32
+	MemoryMb int32
+	Status   string
+	Error    string
+}
+
+// 记录目标上模板的构建状态（M2 U7）。
+func (q *Queries) UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error {
+	_, err := q.db.Exec(ctx, upsertSandboxTemplate,
+		arg.TargetID,
+		arg.TenantID,
+		arg.Name,
+		arg.Image,
+		arg.CpuCount,
+		arg.MemoryMb,
+		arg.Status,
+		arg.Error,
+	)
+	return err
 }
 
 const upsertTargetK8sCredential = `-- name: UpsertTargetK8sCredential :one

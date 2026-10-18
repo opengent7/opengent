@@ -82,6 +82,7 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	defer built.Bus.Close()
 	go pruneEvents(ctx, built.DB, logger)
 	go built.K8sAPI.Run(ctx)
+	go built.SandboxRenewer.Run(ctx)
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
 		defer cancel()
@@ -131,6 +132,8 @@ type Server struct {
 	Targets *service.TargetService
 	// K8sAPI 驱动模式 B 的集群（调和与集群内组件，M2 B2）；RunServer 中运行。
 	K8sAPI *service.K8sAPIRunner
+	// SandboxRenewer 为单次运行有时长上限的沙箱平台续期（M2 U7）；RunServer 中运行。
+	SandboxRenewer *service.SandboxRenewer
 	// Bus 是事件广播（PostgreSQL LISTEN/NOTIFY）；RunServer 退出时关闭。
 	Bus *pubsub.Postgres
 	// DB 用于后台维护任务（事件清理）。
@@ -325,6 +328,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	osb := &opensandbox.Driver{Allow: allow}
 	lc.Sandboxes.Drivers[domain.SandboxDriverOpenSandbox] = osb
 	targets.SetSandboxDrivers(map[string]service.SandboxDriver{domain.SandboxDriverOpenSandbox: osb})
+	// E2B 协议的驱动（provider/sandbox/e2b，M2 U7）在 E2B Embed 与 CubeSandbox 上通过一致性测试后注册；续期器已就绪。
+	renewer := service.NewSandboxRenewer(db, []string{domain.SandboxDriverE2B}, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
 	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
 	if images.Operator == "" {
 		images.Operator = "registry.cn-hangzhou.aliyuncs.com/opengent/operator:" + version.Version
@@ -398,7 +403,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	api.Usage = usage
 	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)
 	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
-	return &Server{Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI}, nil
+	return &Server{Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。
@@ -450,6 +455,8 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 			return c.RecordProviderResult(ctx, attemptID, err)
 		},
 		Logger: logger.With("component", "sandbox"),
+		// 与控制器等待启动的上限一致：首次在 E2B 目标上启动某个 Runtime 版本时要先构建模板（接入时已预先构建默认版本）。
+		Timeout: cfg.Lifecycle.EnsureTimeout,
 	}
 	nodes := node.New(opts.Nodes)
 	types := &targetTypes{db: db, types: map[string]string{}}

@@ -1,0 +1,288 @@
+//go:build integration
+
+package test
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/instancetunnel"
+	"github.com/opengent7/opengent/server/internal/provider/providertest"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
+	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+)
+
+type e2bHarness struct {
+	p        lifecycle.Provider
+	target   sandbox.Target
+	cert     tls.Certificate
+	image    string
+	tenantID string
+	newEnv   func(t *testing.T, instanceID string) map[string]string
+}
+
+func (h *e2bHarness) Provider() lifecycle.Provider  { return h.p }
+func (h *e2bHarness) PlatformCert() tls.Certificate { return h.cert }
+
+// Timeout 包括首次由 Runtime 镜像构建模板。
+func (h *e2bHarness) Timeout() time.Duration { return 12 * time.Minute }
+
+func (h *e2bHarness) NewInstance(t *testing.T) provider.EnsureRequest {
+	id := ids.New(ids.Instance)
+	return provider.EnsureRequest{
+		Instance:  provider.Instance{ID: id, TenantID: h.tenantID, TargetID: h.target.ID},
+		Image:     h.image,
+		Resources: provider.Resources{CPUMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 4 << 30},
+		Env:       h.newEnv(t, id),
+	}
+}
+
+func (h *e2bHarness) api(ctx context.Context, method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequestWithContext(ctx, method, strings.TrimRight(h.target.Endpoint, "/")+path, rd)
+	req.Header.Set("X-API-KEY", h.target.APIKey)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("%s %s: HTTP %d %s", method, path, resp.StatusCode, raw)
+	}
+	if out != nil && len(raw) > 0 {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+// sandboxOf 按元数据找到实例的沙箱（经平台 API，不经 Provider）。
+func (h *e2bHarness) sandboxOf(ctx context.Context, inst provider.Instance) (id, state string, err error) {
+	q := url.Values{"metadata": {"opengent.instance=" + inst.ID}, "state": {"running", "paused"}}
+	var items []struct {
+		SandboxID string `json:"sandboxID"`
+		State     string `json:"state"`
+	}
+	if err := h.api(ctx, http.MethodGet, "/v2/sandboxes?"+q.Encode(), nil, &items); err != nil || len(items) == 0 {
+		return "", "", err
+	}
+	return items[0].SandboxID, items[0].State, nil
+}
+
+func (h *e2bHarness) Observe(ctx context.Context, inst provider.Instance) (providertest.Observation, error) {
+	id, state, err := h.sandboxOf(ctx, inst)
+	return providertest.Observation{Exists: id != "", Running: state == "running"}, err
+}
+
+// run 经 envd 以 agent 用户执行命令并返回标准输出。
+func (h *e2bHarness) run(ctx context.Context, inst provider.Instance, cmd string) (string, error) {
+	id, state, err := h.sandboxOf(ctx, inst)
+	if err != nil || id == "" || state != "running" {
+		return "", fmt.Errorf("no running sandbox for %s (%s): %v", inst.ID, state, err)
+	}
+	var sess struct {
+		EnvdAccessToken string `json:"envdAccessToken"`
+	}
+	if err := h.api(ctx, http.MethodPost, "/sandboxes/"+id+"/connect", map[string]any{"timeout": 600}, &sess); err != nil {
+		return "", err
+	}
+	msg, _ := json.Marshal(map[string]any{"process": map[string]any{"cmd": "/bin/sh", "args": []string{"-c", cmd}}})
+	var body bytes.Buffer
+	body.WriteByte(0)
+	_ = binary.Write(&body, binary.BigEndian, uint32(len(msg)))
+	body.Write(msg)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.target.SandboxURL+"/process.Process/Start", &body)
+	req.Header.Set("Content-Type", "application/connect+json")
+	req.Header.Set("E2b-Sandbox-Id", id)
+	req.Header.Set("E2b-Sandbox-Port", "49983")
+	req.Header.Set("X-Access-Token", sess.EnvdAccessToken)
+	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("agent:")))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out strings.Builder
+	for {
+		var head [5]byte
+		if _, err := io.ReadFull(resp.Body, head[:]); err != nil {
+			return out.String(), fmt.Errorf("stream ended: %w", err)
+		}
+		raw := make([]byte, binary.BigEndian.Uint32(head[1:]))
+		if _, err := io.ReadFull(resp.Body, raw); err != nil {
+			return out.String(), err
+		}
+		if head[0]&2 != 0 {
+			return out.String(), fmt.Errorf("stream ended before exit: %s", raw)
+		}
+		var ev struct {
+			Event struct {
+				Data *struct {
+					Stdout string `json:"stdout"`
+				} `json:"data"`
+				End *struct {
+					ExitCode int    `json:"exitCode"`
+					Status   string `json:"status"`
+				} `json:"end"`
+			} `json:"event"`
+		}
+		if err := json.Unmarshal(raw, &ev); err != nil {
+			return out.String(), err
+		}
+		if d := ev.Event.Data; d != nil && d.Stdout != "" {
+			b, _ := base64.StdEncoding.DecodeString(d.Stdout)
+			out.Write(b)
+		}
+		if e := ev.Event.End; e != nil {
+			if e.ExitCode != 0 {
+				return out.String(), fmt.Errorf("%s", e.Status)
+			}
+			return out.String(), nil
+		}
+	}
+}
+
+func (h *e2bHarness) WriteFile(ctx context.Context, inst provider.Instance, path, content string) error {
+	_, err := h.run(ctx, inst, fmt.Sprintf("printf %%s %q > %q", content, path))
+	return err
+}
+
+func (h *e2bHarness) ReadFile(ctx context.Context, inst provider.Instance, path string) (string, error) {
+	return h.run(ctx, inst, "cat "+path)
+}
+
+// TestE2BConformance 对 E2B 协议的平台（E2B Embed、CubeSandbox）运行 Provider 一致性测试（M2 U7）：由 Runtime 镜像构建
+// 模板，沙箱经 envd 以 root 启动 og-init，Runtime Agent 以实例证书经实例主动隧道连入，Dial 经隧道到达其控制端口；暂停后
+// 数据保留、恢复后家目录与 Workspace 完整；删除后沙箱不存在。需要可用的平台，通过环境变量指定：
+//
+//	OPENGENT_TEST_E2B_ENDPOINT     平台 API（例如 http://127.0.0.1:3000）
+//	OPENGENT_TEST_E2B_SANDBOX_URL  沙箱流量入口（例如 http://127.0.0.1:3002）
+//	OPENGENT_TEST_E2B_API_KEY      团队 API Key
+//	OPENGENT_TEST_E2B_IMAGE        平台能拉取的 Runtime 镜像
+//	OPENGENT_TEST_E2B_PLATFORM_HOST 沙箱访问测试平台（注册服务与 Hub）用的宿主机地址
+func TestE2BConformance(t *testing.T) {
+	endpoint, sandboxURL, apiKey, image, platformHost := os.Getenv("OPENGENT_TEST_E2B_ENDPOINT"), os.Getenv("OPENGENT_TEST_E2B_SANDBOX_URL"),
+		os.Getenv("OPENGENT_TEST_E2B_API_KEY"), os.Getenv("OPENGENT_TEST_E2B_IMAGE"), os.Getenv("OPENGENT_TEST_E2B_PLATFORM_HOST")
+	if endpoint == "" || apiKey == "" || image == "" || platformHost == "" {
+		t.Skip("set OPENGENT_TEST_E2B_{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST} to run against an E2B-compatible platform")
+	}
+	ctx := context.Background()
+	listenOn := func() (listen, public string) {
+		l, err := net.Listen("tcp", "0.0.0.0:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+		return fmt.Sprintf("0.0.0.0:%d", port), net.JoinHostPort(platformHost, fmt.Sprint(port))
+	}
+	enrollListen, enrollPublic := listenOn()
+	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.EnrollListenAddr = enrollListen })
+	hubListen, hubPublic := listenOn()
+	serveHubOn(t, lp, hubListen)
+
+	w := lp.w
+	rv := useDefaultRuntime(t, lp.c, w.super, image)
+	install := service.InstallInfo{
+		EnrollAddr: enrollPublic, HubAddr: hubPublic, ServerName: "localhost",
+		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()),
+	}
+	issuer := service.NewInstanceTunnelService(db, clock.Real{}, install, discard)
+	memberID := mustUserID(t, lp.c, w.memberA)
+	newEnv := func(t *testing.T, instanceID string) map[string]string {
+		t.Helper()
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
+				ID: instanceID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "conformance", InstanceClass: "standard-2c4g",
+				CpuMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 4 << 30, RuntimeVersionID: rv, Image: image, SandboxLevel: "standard",
+			}); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running' WHERE id = $1`, instanceID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		boot, err := issuer.BootstrapEnv(ctx, sqlc.AgentInstance{ID: instanceID, TenantID: w.tenantA}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: lp.built.CA.Certificate().Raw}))
+		env := map[string]string{"OPENGENT_PLATFORM_CA": caPEM, "OPENGENT_INSTANCE_ID": instanceID}
+		for k, v := range boot {
+			env[k] = v
+		}
+		return env
+	}
+
+	driver := &e2b.Driver{Allow: []string{enrollPublic, hubPublic}, TTL: 20 * time.Minute}
+	target := sandbox.Target{ID: ids.New(ids.Target), TenantID: w.tenantA, Driver: "e2b", Endpoint: endpoint, APIKey: apiKey, SandboxURL: sandboxURL}
+	if c := driver.Check(ctx, endpoint, apiKey); !c.OK() {
+		t.Fatalf("check: %+v", c)
+	}
+	if c := driver.Check(ctx, endpoint, "wrong-key"); c.OK() || c.Authorized {
+		t.Fatalf("check with a wrong key: %+v", c)
+	}
+	router := &sandbox.Router{
+		Drivers: map[string]sandbox.Driver{"e2b": driver},
+		Lookup:  func(context.Context, string, string) (sandbox.Target, error) { return target, nil },
+		Report: func(_ context.Context, attemptID string, err error) error {
+			if err != nil {
+				t.Logf("attempt %s failed: %v", attemptID, err)
+			}
+			return nil
+		},
+		Dialer:  instancetunnel.Dialer{Nodes: lp.hub},
+		Timeout: 15 * time.Minute,
+		Logger:  discard,
+	}
+	cert, err := lp.built.CA.IssuePlatformClient("conformance", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &e2bHarness{p: router, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv}
+	providertest.Run(t, h)
+
+	// 续期：运行中的沙箱剩余时长重置为 TTL（Run 结束时实例已删除，另起一个）。
+	req := h.NewInstance(t)
+	req.AttemptID = "op_conformance.renew"
+	if err := driver.Ensure(ctx, target, req); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = driver.Delete(context.Background(), target, provider.DeleteRequest{Instance: req.Instance}) })
+	if err := driver.Renew(ctx, target, req.Instance); err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+}

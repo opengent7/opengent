@@ -1,0 +1,407 @@
+package e2b
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+)
+
+// fakeE2B 是最小的 E2B API 与 envd：模板别名、构建与状态、沙箱的创建 / 列出 / connect / 暂停 / 续期 / 删除，以及
+// envd 的进程启动流。
+type fakeE2B struct {
+	mu         sync.Mutex
+	templates  map[string]*fakeTemplate // 按名称
+	sandboxes  map[string]*fakeSandbox
+	created    []map[string]any
+	starts     []fakeStart
+	renewed    []string
+	seq        int
+	buildPolls int // 构建在第几次查询状态时完成
+	buildFails bool
+	exitCode   int
+}
+
+type fakeTemplate struct {
+	id, build, status string
+	polls             int
+	created           time.Time
+}
+
+type fakeSandbox struct {
+	id, instance, state string
+}
+
+type fakeStart struct {
+	sandbox, token, auth string
+	script               string
+	env                  map[string]string
+}
+
+func newFake() *fakeE2B {
+	return &fakeE2B{templates: map[string]*fakeTemplate{}, sandboxes: map[string]*fakeSandbox{}, buildPolls: 2}
+}
+
+func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.URL.Path == "/process.Process/Start" {
+		f.serveStart(w, r)
+		return
+	}
+	if r.Header.Get(apiKeyHeader) != "key" {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"code":401,"message":"Invalid API key"}`))
+		return
+	}
+	var body map[string]any
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	p := r.URL.Path
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	writeJSON := func(code int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	notFound := func() { writeJSON(http.StatusNotFound, map[string]any{"code": 404, "message": "not found"}) }
+	session := func(s *fakeSandbox) map[string]any {
+		return map[string]any{"sandboxID": s.id, "templateID": "t", "clientID": "c", "envdVersion": "0.5.0", "envdAccessToken": "tok-" + s.id}
+	}
+	switch {
+	case p == "/v2/sandboxes" && r.Method == http.MethodGet:
+		want := strings.TrimPrefix(r.URL.Query().Get("metadata"), metaInstance+"=")
+		states := r.URL.Query()["state"]
+		items := []any{}
+		for _, s := range f.sandboxes {
+			if (want == "" || s.instance == want) && (len(states) == 0 || contains(states, s.state)) {
+				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state})
+			}
+		}
+		writeJSON(http.StatusOK, items)
+	case p == "/sandboxes" && r.Method == http.MethodPost:
+		tpl := body["templateID"].(string)
+		if t, ok := f.templates[tpl]; !ok || t.status != "ready" {
+			writeJSON(http.StatusBadRequest, map[string]any{"code": 400, "message": "template not ready"})
+			return
+		}
+		f.created = append(f.created, body)
+		f.seq++
+		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[metaInstance].(string), state: "running"}
+		f.sandboxes[s.id] = s
+		writeJSON(http.StatusCreated, session(s))
+	case len(parts) == 3 && parts[0] == "sandboxes" && r.Method == http.MethodPost:
+		s, ok := f.sandboxes[parts[1]]
+		if !ok {
+			notFound()
+			return
+		}
+		switch parts[2] {
+		case "connect":
+			code := http.StatusOK
+			if s.state == "paused" {
+				s.state, code = "running", http.StatusCreated
+			}
+			writeJSON(code, session(s))
+		case "pause":
+			if s.state == "paused" {
+				writeJSON(http.StatusConflict, map[string]any{"code": 409, "message": "already paused"})
+				return
+			}
+			s.state = "paused"
+			w.WriteHeader(http.StatusNoContent)
+		case "timeout":
+			f.renewed = append(f.renewed, s.id)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			notFound()
+		}
+	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
+		if _, ok := f.sandboxes[parts[1]]; !ok {
+			notFound()
+			return
+		}
+		delete(f.sandboxes, parts[1])
+		w.WriteHeader(http.StatusNoContent)
+	case len(parts) == 3 && parts[0] == "templates" && parts[1] == "aliases":
+		t, ok := f.templates[parts[2]]
+		if !ok {
+			notFound()
+			return
+		}
+		writeJSON(http.StatusOK, map[string]any{"templateID": t.id, "public": false})
+	case p == "/v3/templates" && r.Method == http.MethodPost:
+		name := body["name"].(string)
+		f.seq++
+		t := &fakeTemplate{id: fmt.Sprintf("tpl%d", f.seq), build: fmt.Sprintf("b%d", f.seq), status: "waiting", created: time.Now()}
+		f.templates[name] = t
+		writeJSON(http.StatusAccepted, map[string]any{"templateID": t.id, "buildID": t.build, "public": false, "names": []string{name}, "tags": []string{}, "aliases": []string{}})
+	case len(parts) == 5 && parts[0] == "v2" && parts[1] == "templates" && parts[3] == "builds" && r.Method == http.MethodPost:
+		t := f.byID(parts[2])
+		if t == nil || t.build != parts[4] || body["fromImage"] == "" {
+			notFound()
+			return
+		}
+		t.status = "building"
+		w.WriteHeader(http.StatusAccepted)
+	case len(parts) == 5 && parts[0] == "templates" && parts[2] == "builds" && parts[4] == "status":
+		t := f.byID(parts[1])
+		if t == nil {
+			notFound()
+			return
+		}
+		t.polls++
+		if t.status == "building" && t.polls >= f.buildPolls {
+			t.status = "ready"
+			if f.buildFails {
+				t.status = "error"
+			}
+		}
+		res := map[string]any{"templateID": t.id, "buildID": t.build, "status": t.status, "logs": []string{}, "logEntries": []any{}}
+		if t.status == "error" {
+			res["reason"] = map[string]any{"message": "image pull failed"}
+		}
+		writeJSON(http.StatusOK, res)
+	case len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodGet:
+		t := f.byID(parts[1])
+		if t == nil {
+			notFound()
+			return
+		}
+		writeJSON(http.StatusOK, map[string]any{"templateID": t.id, "builds": []any{
+			map[string]any{"buildID": t.build, "status": t.status, "createdAt": t.created.Format(time.RFC3339Nano)},
+		}})
+	default:
+		notFound()
+	}
+}
+
+func (f *fakeE2B) byID(id string) *fakeTemplate {
+	for _, t := range f.templates {
+		if t.id == id {
+			return t
+		}
+	}
+	return nil
+}
+
+func (f *fakeE2B) serveStart(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	if len(raw) < 5 || r.Header.Get("Content-Type") != "application/connect+json" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	var req struct {
+		Process struct {
+			Cmd  string            `json:"cmd"`
+			Args []string          `json:"args"`
+			Envs map[string]string `json:"envs"`
+		} `json:"process"`
+	}
+	_ = json.Unmarshal(raw[5:], &req)
+	id := r.Header.Get("E2b-Sandbox-Id")
+	if s, ok := f.sandboxes[id]; !ok || s.state != "running" || r.Header.Get("X-Access-Token") != "tok-"+id {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	f.starts = append(f.starts, fakeStart{
+		sandbox: id, token: r.Header.Get("X-Access-Token"), auth: r.Header.Get("Authorization"),
+		script: strings.Join(req.Process.Args, " "), env: req.Process.Envs,
+	})
+	w.Header().Set("Content-Type", "application/connect+json")
+	w.WriteHeader(http.StatusOK)
+	frame := func(flags byte, v any) {
+		b, _ := json.Marshal(v)
+		var buf bytes.Buffer
+		buf.WriteByte(flags)
+		_ = binary.Write(&buf, binary.BigEndian, uint32(len(b))) //nolint:gosec // 测试消息很小
+		buf.Write(b)
+		_, _ = w.Write(buf.Bytes())
+	}
+	frame(0, map[string]any{"event": map[string]any{"start": map[string]any{"pid": 7}}})
+	frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": f.exitCode, "exited": true, "status": fmt.Sprintf("exit status %d", f.exitCode)}}})
+	frame(2, map[string]any{})
+}
+
+func contains(list []string, v string) bool {
+	for _, s := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+type recorder struct {
+	mu   sync.Mutex
+	recs []sandbox.Template
+}
+
+func (r *recorder) RecordSandboxTemplate(_ context.Context, _ sandbox.Target, tpl sandbox.Template) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.recs = append(r.recs, tpl)
+	return nil
+}
+
+func setup(t *testing.T) (*fakeE2B, *Driver, sandbox.Target, *recorder) {
+	t.Helper()
+	f := newFake()
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	rec := &recorder{}
+	d := &Driver{Allow: []string{"gw.example.com:7443", "gw.example.com:7444", "10.0.0.5:7445"}, PollInterval: time.Millisecond, TTL: 30 * time.Minute, Templates: rec}
+	return f, d, sandbox.Target{Driver: "e2b", Endpoint: srv.URL, APIKey: "key", SandboxURL: srv.URL}, rec
+}
+
+func ensureReq(id string) provider.EnsureRequest {
+	return provider.EnsureRequest{
+		Instance: provider.Instance{ID: id, TenantID: "tnt_1"}, Image: "registry.example.com/opengent/runtime:1.2.3",
+		Resources: provider.Resources{CPUMillis: 1500, MemoryBytes: 2 << 30}, Env: map[string]string{"OPENGENT_INSTANCE_ID": id, "OPENGENT_BOOTSTRAP": "b"},
+	}
+}
+
+func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
+	f, d, tgt, rec := setup(t)
+	ctx := context.Background()
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
+
+	name, cpus, mem := TemplateName("registry.example.com/opengent/runtime:1.2.3", provider.Resources{CPUMillis: 1500, MemoryBytes: 2 << 30})
+	assert.Equal(t, int64(2), cpus)
+	assert.Equal(t, int64(2048), mem)
+	require.Contains(t, f.templates, name)
+	require.Len(t, f.created, 1)
+	c := f.created[0]
+	assert.Equal(t, name, c["templateID"])
+	assert.Equal(t, true, c["autoPause"])
+	assert.EqualValues(t, 1800, c["timeout"])
+	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"gw.example.com", "10.0.0.5"}}, c["network"])
+	assert.Equal(t, "ins_a", c["metadata"].(map[string]any)[metaInstance])
+	assert.NotContains(t, c, "envVars", "bootstrap variables go to og-init only")
+
+	require.Len(t, f.starts, 1)
+	s := f.starts[0]
+	assert.Equal(t, "Basic cm9vdDo=", s.auth, "og-init starts as root")
+	assert.Equal(t, "tok-sb2", s.token)
+	assert.Contains(t, s.script, "og-init")
+	assert.Equal(t, "b", s.env["OPENGENT_BOOTSTRAP"])
+
+	require.NotEmpty(t, rec.recs)
+	assert.Equal(t, "building", rec.recs[0].Status)
+	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
+
+	// 同一镜像与规格的第二个实例复用就绪的模板。
+	builds := len(f.templates)
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_b")))
+	assert.Len(t, f.templates, builds)
+	assert.Len(t, f.created, 2)
+}
+
+func TestEnsureIsIdempotentAndResumesPaused(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
+	assert.Len(t, f.created, 1, "a running sandbox is kept")
+	assert.Len(t, f.starts, 2, "og-init is ensured again (the script skips a running one)")
+
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_a"}}))
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_a"}}), "stopping a paused sandbox is a no-op")
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "paused", s.state)
+	}
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
+	assert.Len(t, f.created, 1)
+	for _, s := range f.sandboxes {
+		assert.Equal(t, "running", s.state)
+	}
+}
+
+func TestRenewOnlyRunning(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	inst := provider.Instance{ID: "ins_a"}
+	require.NoError(t, d.Renew(ctx, tgt, inst), "no sandbox: nothing to renew")
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
+	require.NoError(t, d.Renew(ctx, tgt, inst))
+	assert.Len(t, f.renewed, 1)
+	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
+	require.NoError(t, d.Renew(ctx, tgt, inst))
+	assert.Len(t, f.renewed, 1, "a paused sandbox is not renewed")
+}
+
+func TestDelete(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
+	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: provider.Instance{ID: "ins_a"}}))
+	assert.Empty(t, f.sandboxes)
+	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: provider.Instance{ID: "ins_a"}}))
+}
+
+func TestTemplateBuildFailure(t *testing.T) {
+	f, d, tgt, rec := setup(t)
+	f.buildFails = true
+	err := d.Ensure(context.Background(), tgt, ensureReq("ins_a"))
+	require.ErrorContains(t, err, "image pull failed")
+	assert.Empty(t, f.created)
+	assert.Equal(t, "failed", rec.recs[len(rec.recs)-1].Status)
+
+	// 最近一次构建失败时重新构建。
+	f.buildFails = false
+	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_a")))
+	assert.Len(t, f.created, 1)
+}
+
+func TestStartInitFailure(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	f.exitCode = 1
+	require.ErrorContains(t, d.Ensure(context.Background(), tgt, ensureReq("ins_a")), "exit status 1")
+}
+
+func TestCheck(t *testing.T) {
+	_, d, tgt, _ := setup(t)
+	ok := d.Check(context.Background(), tgt.Endpoint, "key")
+	assert.True(t, ok.Reachable && ok.Authorized)
+	bad := d.Check(context.Background(), tgt.Endpoint, "wrong")
+	assert.True(t, bad.Reachable)
+	assert.False(t, bad.Authorized)
+	down := d.Check(context.Background(), "http://127.0.0.1:1", "key")
+	assert.False(t, down.Reachable)
+}
+
+func TestEnvdURL(t *testing.T) {
+	dom := func(s string) *string { return &s }
+	for _, tc := range []struct {
+		name string
+		tgt  sandbox.Target
+		sess session
+		want string
+	}{
+		{"configured", sandbox.Target{Endpoint: "http://10.0.0.5:3000", SandboxURL: "http://10.0.0.5:3002/"}, session{SandboxID: "s1"}, "http://10.0.0.5:3002"},
+		{"cloud domain", sandbox.Target{Endpoint: "https://api.e2b.app"}, session{SandboxID: "s1", Domain: dom("e2b.app")}, "https://sandbox.e2b.app"},
+		{"cloud from endpoint", sandbox.Target{Endpoint: "https://api.e2b.app"}, session{SandboxID: "s1"}, "https://sandbox.e2b.app"},
+		{"other domain", sandbox.Target{Endpoint: "https://api.cube.example.com"}, session{SandboxID: "s1", Domain: dom("cube.example.com")}, "https://49983-s1.cube.example.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := envdURL(tc.tgt, tc.sess)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

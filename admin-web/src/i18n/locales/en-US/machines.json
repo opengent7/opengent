@@ -198,6 +198,9 @@
       "saas": "SaaS"
     },
     "endpoint": "Platform API URL",
+    "sandboxUrl": "Sandbox traffic URL",
+    "sandboxUrlHelp": "For a self-hosted E2B platform, enter its client-proxy address (http://<host>:3002 for E2B Embed); leave empty for E2B Cloud.",
+    "plainHttp": "E2B platforms must use https, or http on a private or loopback IP address.",
     "concurrency": "Concurrency limit",
     "concurrencyHelp": "Instances the platform account may run at once; instances go here only when your own machines are full.",
     "concurrencyValue": "{running} / {max}",
@@ -214,6 +217,9 @@
     "verify": "Check again",
     "verified": "Checked again",
     "replace": "Replace API key",
-    "noDriver": "No driver available"
+    "noDriver": "No driver available",
+    "templates": "Templates",
+    "templatesHelp": "Instances are created from templates built from the Runtime image. After a successful check, the template for the default version and class is built ahead; others are built on first start.",
+    "templateResources": "{cpu} vCPU · {memory} MiB"
   }
 }

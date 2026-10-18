@@ -20,6 +20,8 @@ type Target struct {
 	Driver   string
 	Endpoint string
 	APIKey   string
+	// SandboxURL 是沙箱流量入口（E2B 协议自托管时的 client-proxy；为空时由驱动按平台约定推导）。
+	SandboxURL string
 }
 
 // Driver 是一种沙箱平台协议的实现。Ensure 创建或恢复沙箱直到平台确认运行（幂等：同一实例已有沙箱时恢复或保持）；Stop
@@ -30,6 +32,32 @@ type Driver interface {
 	Ensure(ctx context.Context, t Target, r provider.EnsureRequest) error
 	Stop(ctx context.Context, t Target, r provider.StopRequest) error
 	Delete(ctx context.Context, t Target, r provider.DeleteRequest) error
+}
+
+// Template 是目标上由 Runtime 镜像构建的模板（需要模板的平台，如 E2B：CPU 与内存由模板决定，按"镜像 × 规格"命名）。
+type Template struct {
+	Name     string
+	Image    string
+	CPUCount int64
+	MemoryMB int64
+	// Status 取 building / ready / failed。
+	Status string
+	Error  string
+}
+
+// TemplateRecorder 记录目标上模板的构建状态（展示用；模板是否可用以平台为准）。
+type TemplateRecorder interface {
+	RecordSandboxTemplate(ctx context.Context, t Target, tpl Template) error
+}
+
+// TemplatePreparer 由需要模板的驱动实现：接入目标或默认 Runtime 版本变更后预先构建，首次启动不必等待构建。
+type TemplatePreparer interface {
+	Prepare(ctx context.Context, t Target, image string, res provider.Resources) error
+}
+
+// Renewer 由单次运行时长有上限的平台实现（E2B）：控制面在到期前定期续期运行中的沙箱。
+type Renewer interface {
+	Renew(ctx context.Context, t Target, inst provider.Instance) error
 }
 
 // Router 把 lifecycle 的 Provider 调用路由到目标的驱动。
@@ -77,6 +105,19 @@ func (r *Router) Delete(ctx context.Context, req provider.DeleteRequest) error {
 	return r.dispatch(ctx, req.Instance, req.AttemptID, "delete", func(ctx context.Context, d Driver, t Target) error {
 		return d.Delete(ctx, t, req)
 	})
+}
+
+// Renew 为运行中的实例续期（驱动不需要续期时什么也不做）。同步执行。
+func (r *Router) Renew(ctx context.Context, inst provider.Instance) error {
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
+	}
+	rn, ok := r.Drivers[t.Driver].(Renewer)
+	if !ok {
+		return nil
+	}
+	return rn.Renew(ctx, t, inst)
 }
 
 // Dial 实现 lifecycle.Provider：经实例主动隧道。

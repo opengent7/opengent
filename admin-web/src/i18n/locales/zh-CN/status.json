@@ -66,5 +66,10 @@
     "available": "可用",
     "failed": "失败",
     "deleting": "删除中"
+  },
+  "template": {
+    "building": "构建中",
+    "ready": "就绪",
+    "failed": "构建失败"
   }
 }

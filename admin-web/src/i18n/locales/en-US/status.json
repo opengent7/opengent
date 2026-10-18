@@ -66,5 +66,10 @@
     "available": "Available",
     "failed": "Failed",
     "deleting": "Deleting"
+  },
+  "template": {
+    "building": "Building",
+    "ready": "Ready",
+    "failed": "Build failed"
   }
 }

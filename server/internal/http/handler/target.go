@@ -44,7 +44,7 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 		in.Sandbox = &domain.SandboxTarget{
 			Driver: string(sb.Driver), Hosting: string(sb.Hosting), Endpoint: sb.Endpoint, Region: deref(sb.Region),
 			DataProcessor: deref(sb.DataProcessor), MaxConcurrency: int32(min(max(sb.MaxConcurrency, 0), 1<<20)), //nolint:gosec // 已截断
-			Acknowledged: deref(sb.AcknowledgeDataProcessing),
+			Acknowledged: deref(sb.AcknowledgeDataProcessing), SandboxURL: deref(sb.SandboxUrl),
 		}
 	}
 	v, err := a.Targets.Create(ctx, in)
@@ -213,6 +213,19 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 		if sb.Check != nil {
 			c := sandboxCheckDTO(*sb.Check)
 			cfg.Check = &c
+		}
+		if sb.SandboxUrl != "" {
+			cfg.SandboxUrl = &sb.SandboxUrl
+		}
+		if len(sb.Templates) > 0 {
+			tpls := make([]gen.SandboxTemplate, 0, len(sb.Templates))
+			for _, tp := range sb.Templates {
+				tpls = append(tpls, gen.SandboxTemplate{
+					Name: tp.Name, Image: tp.Image, CpuCount: int(tp.CpuCount), MemoryMb: int(tp.MemoryMb),
+					Status: gen.SandboxTemplateStatus(tp.Status), Error: tp.Error, UpdatedAt: tp.UpdatedAt.Time,
+				})
+			}
+			cfg.Templates = &tpls
 		}
 		out.Sandbox = cfg
 	}

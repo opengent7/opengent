@@ -80,6 +80,11 @@ export const STATUS_STYLES = {
     failed: { tone: "error", icon: CircleXIcon },
     deleting: { tone: "progress", icon: LoaderCircleIcon },
   },
+  template: {
+    building: { tone: "progress", icon: LoaderCircleIcon },
+    ready: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+  },
   operation: {
     pending: { tone: "progress", icon: LoaderCircleIcon },
     running: { tone: "progress", icon: LoaderCircleIcon },
