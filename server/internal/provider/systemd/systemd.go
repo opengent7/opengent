@@ -1,0 +1,478 @@
+package systemd
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/provider/docker"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
+)
+
+// Options 是 Provider 配置。
+type Options struct {
+	// DataDir 存放展平的 rootfs（runtimes/）、实例数据（instances/）与分配记录，默认 /var/lib/opengent。
+	DataDir string
+	// UnitDir 是单元文件目录，默认 /etc/systemd/system。
+	UnitDir string
+	// UIDBase 是实例主机 UID 的起点（每个实例两个），默认 200000；PortBase 是回环端口段的起点，默认 40000。
+	UIDBase, PortBase int
+	// MaxInstances 是本节点的实例上限（UID 与端口区间的大小），默认 1000。
+	MaxInstances int
+	// InsecureRegistries 是经明文 HTTP 拉取的仓库（回环与私有地址总是明文）。
+	InsecureRegistries []string
+	// StopGrace 是优雅停止的等待时间，默认 10 秒。
+	StopGrace time.Duration
+	// TasksMax 是实例的进程数上限，默认 4096。
+	TasksMax int64
+	// CreateUsers 为真时为每个实例创建主机用户 og-<短 ID>（便于在 ps 等工具中识别）；UID 不依赖它。
+	CreateUsers bool
+	// Run 执行主机命令（systemctl、useradd 等），测试中替换。
+	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// Pull 拉取镜像并返回 rootfs 路径，测试中替换。
+	Pull func(ctx context.Context, image string) (string, error)
+	// Chown 修改属主，默认 os.Chown（测试中替换：非 root 不能把目录交给其他 UID）。
+	Chown func(name string, uid, gid int) error
+}
+
+// record 是一个实例的分配与规格（持久化在 DataDir/systemd-instances.json）。
+type record struct {
+	Slot        int    `json:"slot"`
+	TenantID    string `json:"tenant_id"`
+	Image       string `json:"image"`
+	Rootfs      string `json:"rootfs"`
+	CPUMillis   int64  `json:"cpu_millis"`
+	MemoryBytes int64  `json:"memory_bytes"`
+}
+
+// Provider 实现 nodeagent.Provider（SSH 目标）。
+type Provider struct {
+	o         Options
+	mu        sync.Mutex
+	recs      map[string]record
+	stateFile string
+}
+
+// New 创建 Provider，读取已有的分配记录。
+func New(o Options) (*Provider, error) {
+	if o.DataDir == "" {
+		o.DataDir = "/var/lib/opengent"
+	}
+	if o.UnitDir == "" {
+		o.UnitDir = "/etc/systemd/system"
+	}
+	if o.UIDBase == 0 {
+		o.UIDBase = 200000
+	}
+	if o.PortBase == 0 {
+		o.PortBase = 40000
+	}
+	if o.MaxInstances == 0 {
+		o.MaxInstances = 1000
+	}
+	if o.StopGrace == 0 {
+		o.StopGrace = 10 * time.Second
+	}
+	if o.TasksMax == 0 {
+		o.TasksMax = 4096
+	}
+	if o.Run == nil {
+		o.Run = runCommand
+	}
+	if o.Chown == nil {
+		o.Chown = os.Chown
+	}
+	p := &Provider{o: o, recs: map[string]record{}, stateFile: filepath.Join(o.DataDir, "systemd-instances.json")}
+	if o.Pull == nil {
+		p.o.Pull = func(ctx context.Context, image string) (string, error) {
+			return pullRootfs(ctx, filepath.Join(o.DataDir, "runtimes"), image, o.InsecureRegistries)
+		}
+	}
+	b, err := os.ReadFile(p.stateFile)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		if err := json.Unmarshal(b, &p.recs); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", p.stateFile, err)
+		}
+	}
+	return p, nil
+}
+
+func runCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput() //nolint:gosec // 固定的系统命令
+	if err != nil {
+		return out, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return out, nil
+}
+
+// Close 实现与 docker.Provider 相同的接口。
+func (p *Provider) Close() error { return nil }
+
+func (p *Provider) identity(r record) Identity {
+	return Identity{AgentUID: p.o.UIDBase + 2*r.Slot, RuntimeUID: p.o.UIDBase + 2*r.Slot + 1, PortBase: p.o.PortBase + portsPerInstance*r.Slot}
+}
+
+func (p *Provider) instanceDir(id string) string { return filepath.Join(p.o.DataDir, "instances", id) }
+
+func (p *Provider) saveLocked() error {
+	b, err := json.MarshalIndent(p.recs, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := p.stateFile + ".tmp"
+	if err := os.MkdirAll(p.o.DataDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p.stateFile)
+}
+
+// allocate 返回实例的记录，没有时分配最小的空闲槽位。
+func (p *Provider) allocate(spec docker.Spec) (record, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, ok := p.recs[spec.InstanceID]
+	if !ok {
+		used := map[int]bool{}
+		for _, x := range p.recs {
+			used[x.Slot] = true
+		}
+		r.Slot = -1
+		for i := 0; i < p.o.MaxInstances; i++ {
+			if !used[i] {
+				r.Slot = i
+				break
+			}
+		}
+		if r.Slot < 0 {
+			return r, fmt.Errorf("the node has no free instance slot (max %d)", p.o.MaxInstances)
+		}
+	}
+	r.TenantID, r.Image, r.CPUMillis, r.MemoryBytes = spec.TenantID, spec.Image, spec.CPUMillis, spec.MemoryBytes
+	p.recs[spec.InstanceID] = r
+	return r, p.saveLocked()
+}
+
+func (p *Provider) lookup(id string) (record, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, ok := p.recs[id]
+	return r, ok
+}
+
+func shortName(instanceID string) string {
+	s := strings.ToLower(strings.TrimPrefix(instanceID, "ins_"))
+	if len(s) > 12 {
+		s = s[len(s)-12:]
+	}
+	return "og-" + s
+}
+
+// Ensure 创建或启动实例（幂等）：拉取并展平镜像，准备身份、目录、账户文件、环境文件与单元，然后启动单元。已在运行的
+// 实例只更新文件，不重启。
+func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
+	if len(spec.Cmd) > 0 {
+		return errors.New("custom commands are not supported on SSH targets")
+	}
+	r, err := p.allocate(spec)
+	if err != nil {
+		return err
+	}
+	rootfs, err := p.o.Pull(ctx, spec.Image)
+	if err != nil {
+		return err
+	}
+	id := p.identity(r)
+	dir := p.instanceDir(spec.InstanceID)
+	home, ws := filepath.Join(dir, "home"), filepath.Join(dir, "workspace")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	for _, d := range []string{home, ws} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+		if err := p.o.Chown(d, id.AgentUID, id.AgentUID); err != nil {
+			return fmt.Errorf("chown %s: %w", d, err)
+		}
+		if err := os.Chmod(d, 0o700); err != nil { //nolint:gosec // 实例目录
+			return err
+		}
+	}
+	if p.o.CreateUsers {
+		p.ensureUsers(ctx, spec.InstanceID, id)
+	}
+	for _, f := range []struct {
+		name  string
+		group bool
+	}{{"passwd", false}, {"group", true}} {
+		src, err := os.ReadFile(filepath.Join(rootfs, "etc", f.name)) //nolint:gosec // rootfs 由 Node Agent 自己展平
+		if err != nil {
+			return fmt.Errorf("read %s from the runtime image: %w", f.name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, f.name), RewriteAccounts(src, f.group, id), 0o644); err != nil { //nolint:gosec // 账户文件只读挂入
+			return err
+		}
+	}
+	envText, err := RenderEnv(spec.Env, id)
+	if err != nil {
+		return err
+	}
+	envFile := filepath.Join(dir, "env")
+	if err := os.WriteFile(envFile, []byte(envText), 0o600); err != nil {
+		return err
+	}
+	unit := RenderUnit(UnitSpec{
+		InstanceID: spec.InstanceID, Rootfs: rootfs, Home: home, Workspace: ws,
+		Passwd: filepath.Join(dir, "passwd"), Group: filepath.Join(dir, "group"), EnvFile: envFile,
+		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, TasksMax: p.o.TasksMax,
+		StopGraceSec: int(p.o.StopGrace / time.Second), Identity: id,
+	})
+	r.Rootfs = rootfs
+	p.mu.Lock()
+	p.recs[spec.InstanceID] = r
+	err = p.saveLocked()
+	p.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	name := UnitName(spec.InstanceID)
+	path := filepath.Join(p.o.UnitDir, name)
+	old, _ := os.ReadFile(path) //nolint:gosec // 单元目录中的本实例单元
+	if !bytes.Equal(old, []byte(unit)) {
+		if err := os.WriteFile(path, []byte(unit), 0o644); err != nil { //nolint:gosec // 单元文件
+			return err
+		}
+		if _, err := p.o.Run(ctx, "systemctl", "daemon-reload"); err != nil {
+			return err
+		}
+	}
+	if st, _ := p.unitState(ctx, name); st == "active" || st == "activating" {
+		return nil
+	}
+	_, err = p.o.Run(ctx, "systemctl", "start", name)
+	return err
+}
+
+// ensureUsers 创建实例的主机用户（已存在时忽略），失败只影响可读性，不影响隔离（UID 由单元决定）。
+func (p *Provider) ensureUsers(ctx context.Context, instanceID string, id Identity) {
+	n := shortName(instanceID)
+	for _, u := range []struct {
+		name string
+		uid  int
+	}{{n, id.AgentUID}, {n + "-rt", id.RuntimeUID}} {
+		_, _ = p.o.Run(ctx, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin",
+			"--uid", strconv.Itoa(u.uid), "--user-group", u.name)
+	}
+}
+
+func (p *Provider) unitState(ctx context.Context, name string) (string, error) {
+	out, err := p.o.Run(ctx, "systemctl", "show", "--property=ActiveState", "--value", name)
+	return strings.TrimSpace(string(out)), err
+}
+
+// Stop 停止单元（数据保留）。没有记录时视为已停止。
+func (p *Provider) Stop(ctx context.Context, instanceID string, _ time.Duration) error {
+	if _, ok := p.lookup(instanceID); !ok {
+		return nil
+	}
+	name := UnitName(instanceID)
+	if _, err := os.Stat(filepath.Join(p.o.UnitDir, name)); errors.Is(err, fs.ErrNotExist) {
+		return nil // 单元尚未写入（创建中途失败）：没有在运行的进程
+	}
+	_, err := p.o.Run(ctx, "systemctl", "stop", name)
+	return err
+}
+
+// Delete 停止并删除单元；keepVolume 为假时同时删除实例目录、主机用户与分配。
+func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume bool) error {
+	if _, ok := p.lookup(instanceID); !ok {
+		return nil
+	}
+	name := UnitName(instanceID)
+	_, _ = p.o.Run(ctx, "systemctl", "stop", name)
+	if err := os.Remove(filepath.Join(p.o.UnitDir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if _, err := p.o.Run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	_, _ = p.o.Run(ctx, "systemctl", "reset-failed", name)
+	if keepVolume {
+		return nil
+	}
+	if err := os.RemoveAll(p.instanceDir(instanceID)); err != nil {
+		return err
+	}
+	if p.o.CreateUsers {
+		n := shortName(instanceID)
+		_, _ = p.o.Run(ctx, "userdel", n)
+		_, _ = p.o.Run(ctx, "userdel", n+"-rt")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.recs, instanceID)
+	return p.saveLocked()
+}
+
+func statusOf(id, active string) docker.Status {
+	switch active {
+	case "active", "activating", "reloading":
+		return docker.Status{InstanceID: id, State: docker.StateRunning, Detail: active}
+	}
+	return docker.Status{InstanceID: id, State: docker.StateStopped, Detail: active}
+}
+
+// Status 返回实例的实际状态。
+func (p *Provider) Status(ctx context.Context, instanceID string) (docker.Status, error) {
+	if _, ok := p.lookup(instanceID); !ok {
+		return docker.Status{InstanceID: instanceID, State: docker.StateMissing}, nil
+	}
+	st, err := p.unitState(ctx, UnitName(instanceID))
+	if err != nil {
+		return docker.Status{}, err
+	}
+	return statusOf(instanceID, st), nil
+}
+
+// List 返回本节点上全部实例。
+func (p *Provider) List(ctx context.Context) ([]docker.Status, error) {
+	p.mu.Lock()
+	ids := make([]string, 0, len(p.recs))
+	for id := range p.recs {
+		ids = append(ids, id)
+	}
+	p.mu.Unlock()
+	sort.Strings(ids)
+	out := make([]docker.Status, 0, len(ids))
+	for _, id := range ids {
+		st, err := p.Status(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// Dial 连接实例的 Runtime Agent 端口（转发 / 控制端口映射到实例在主机回环上的端口）。
+func (p *Provider) Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
+	r, ok := p.lookup(instanceID)
+	if !ok {
+		return nil, docker.ErrNotFound
+	}
+	id := p.identity(r)
+	var hostPort int
+	switch port {
+	case runtimeagent.ForwardPort:
+		hostPort = id.ForwardPort()
+	case runtimeagent.ControlPort:
+		hostPort = id.ControlPort()
+	default:
+		return nil, fmt.Errorf("port %d is not exposed by SSH instances", port)
+	}
+	var d net.Dialer
+	return d.DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(hostPort))
+}
+
+// Info 读取节点资源与能力。
+func (p *Provider) Info(ctx context.Context) (docker.Capacity, error) {
+	c := docker.Capacity{CPUMillis: int64(runtime.NumCPU()) * 1000, Arch: runtime.GOARCH, OS: "linux", DockerRootDir: p.o.DataDir}
+	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
+		sc := bufio.NewScanner(bytes.NewReader(b))
+		for sc.Scan() {
+			f := strings.Fields(sc.Text())
+			if len(f) >= 2 && f[0] == "MemTotal:" {
+				kb, _ := strconv.ParseInt(f[1], 10, 64)
+				c.MemoryBytes = kb * 1024
+			}
+		}
+	}
+	if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); err == nil {
+		c.CgroupVersion = "2"
+	} else {
+		c.CgroupVersion = "1"
+	}
+	if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+		c.Kernel = strings.TrimSpace(string(b))
+	}
+	if b, err := os.ReadFile("/etc/os-release"); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
+				c.OS = strings.Trim(v, `"`)
+			}
+		}
+	}
+	if out, err := p.o.Run(ctx, "systemctl", "--version"); err == nil {
+		c.ServerVersion, _, _ = strings.Cut(strings.TrimSpace(string(out)), "\n")
+	}
+	return c, nil
+}
+
+// RunningUsage 返回运行中实例的资源之和。
+func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int64, running int, err error) {
+	p.mu.Lock()
+	recs := make(map[string]record, len(p.recs))
+	for k, v := range p.recs {
+		recs[k] = v
+	}
+	p.mu.Unlock()
+	for id, r := range recs {
+		st, err := p.unitState(ctx, UnitName(id))
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		if statusOf(id, st).State == docker.StateRunning {
+			cpuMillis += r.CPUMillis
+			memoryBytes += r.MemoryBytes
+			running++
+		}
+	}
+	return cpuMillis, memoryBytes, running, nil
+}
+
+// VolumeUsage 统计各实例目录的大小（用量计量）。
+func (p *Provider) VolumeUsage(ctx context.Context) ([]docker.VolumeUsage, error) {
+	p.mu.Lock()
+	recs := make(map[string]record, len(p.recs))
+	for k, v := range p.recs {
+		recs[k] = v
+	}
+	p.mu.Unlock()
+	out := make([]docker.VolumeUsage, 0, len(recs))
+	for id, r := range recs {
+		var size int64
+		_ = filepath.WalkDir(p.instanceDir(id), func(_ string, d fs.DirEntry, err error) error {
+			if err != nil || ctx.Err() != nil {
+				return nil //nolint:nilerr // 统计尽力而为
+			}
+			if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+				size += info.Size()
+			}
+			return nil
+		})
+		out = append(out, docker.VolumeUsage{InstanceID: id, TenantID: r.TenantID, Bytes: size})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].InstanceID < out[j].InstanceID })
+	return out, nil
+}

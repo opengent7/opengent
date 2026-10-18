@@ -44,6 +44,8 @@ func main() {
 		tokenFile := fs.String("token-file", "", "0600 file containing the one-time registration token")
 		tokenStdin := fs.Bool("token-stdin", false, "read the one-time registration token from stdin")
 		fs.StringVar(&r.StateDir, "state-dir", cfg.StateDir, "directory for the node identity and certificates")
+		fs.StringVar(&r.Mode, "mode", cfg.Mode, "instance implementation: docker or ssh (systemd units on hosts without Docker)")
+		fs.StringVar(&r.DataDir, "data-dir", cfg.DataDir, "ssh mode: directory for runtime images and instance data")
 		_ = fs.Parse(os.Args[2:])
 		token, err := registrationToken(*legacyToken, *tokenFile, *tokenStdin, os.Stdin)
 		if err != nil {
@@ -72,11 +74,20 @@ func main() {
 		egressDir := fs.String("egress-dir", cfg.EgressDir, "directory for the egress policy file")
 		hostFirewall := fs.String("host-firewall", cfg.HostFirewall, "host-side default deny for instance networks in egress proxy mode: nftables or off")
 		egressVolume := fs.String("egress-volume", cfg.EgressVolume, "Docker volume mounted at --egress-dir and shared with the egress proxy (when the node agent runs in a container)")
+		mode := fs.String("mode", cfg.Mode, "instance implementation: docker or ssh (systemd units on hosts without Docker)")
+		dataDir := fs.String("data-dir", cfg.DataDir, "ssh mode: directory for runtime images and instance data")
+		insecure := fs.String("insecure-registries", cfg.InsecureRegistries, "ssh mode: comma-separated registries pulled over plain HTTP (loopback and private addresses always are)")
 		_ = fs.Parse(os.Args[2:])
 		opts := app.NodeOptions{
 			StateDir: *stateDir, Egress: *egress, EgressImage: *egressImage, EgressDir: *egressDir, EgressVolume: *egressVolume,
 			HostFirewall: *hostFirewall,
 			Development:  cfg.Development,
+			Mode:         *mode, DataDir: *dataDir,
+		}
+		for _, r := range strings.Split(*insecure, ",") {
+			if r = strings.TrimSpace(r); r != "" {
+				opts.InsecureRegistries = append(opts.InsecureRegistries, r)
+			}
 		}
 		if *pool != "" {
 			p, err := netip.ParsePrefix(*pool)

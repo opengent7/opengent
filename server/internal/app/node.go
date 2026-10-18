@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/nodeagent"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
+	"github.com/opengent7/opengent/server/internal/provider/systemd"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	"github.com/opengent7/opengent/server/internal/version"
 )
@@ -22,11 +24,26 @@ type NodeRegistration struct {
 	CAFingerprint string
 	Token         string
 	StateDir      string
+	// Mode 是实例实现（docker / ssh），注册时上报对应的节点能力。
+	Mode    string
+	DataDir string
 }
 
 // RegisterNode 用注册令牌换取节点证书，并把身份写入状态目录（需求文档 §8.4.1）。
 func RegisterNode(ctx context.Context, r NodeRegistration, logger *slog.Logger) (string, error) {
-	prov, err := docker.New(docker.Options{})
+	var prov interface {
+		nodeagent.Provider
+		Close() error
+	}
+	var err error
+	switch r.Mode {
+	case "", ModeDocker:
+		prov, err = docker.New(docker.Options{})
+	case ModeSSH:
+		prov, err = systemd.New(systemd.Options{DataDir: r.DataDir})
+	default:
+		err = fmt.Errorf("unknown node mode %q", r.Mode)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -59,7 +76,17 @@ type NodeOptions struct {
 	HostFirewall string
 	// Development 为真时才允许 open 模式。
 	Development bool
+	// Mode 是实例实现：docker（默认）或 ssh（D-065）。DataDir 与 InsecureRegistries 只用于 ssh 模式。
+	Mode               string
+	DataDir            string
+	InsecureRegistries []string
 }
+
+// Node Agent 的实例实现。
+const (
+	ModeDocker = "docker"
+	ModeSSH    = "ssh"
+)
 
 // 出站模式。
 const (
@@ -79,6 +106,13 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	st, ca, certs, err := nodeagent.Load(opts.StateDir)
 	if err != nil {
 		return err
+	}
+	switch opts.Mode {
+	case "", ModeDocker:
+	case ModeSSH:
+		return runSSHNode(ctx, opts, st, ca, certs, logger)
+	default:
+		return fmt.Errorf("unknown node mode %q", opts.Mode)
 	}
 	dopts := docker.Options{ReadOnlyRootfs: true, SubnetPool: opts.SubnetPool}
 	var firewall *nodeagent.HostFirewall
@@ -233,5 +267,32 @@ func containRoutedInstances(ctx context.Context, stopper routedInstanceStopper, 
 	if stopped > 0 {
 		logger.ErrorContext(ctx, "stopped routed instances after host firewall failure", "instances", stopped)
 	}
+	return err
+}
+
+// runSSHNode 运行 ssh 模式的 Node Agent（M4 S2，D-065）：实例是 systemd 单元。出站代理（S3）完成之前只允许开发环境的
+// 开放出站。
+func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x509.Certificate, certs tunnel.CertStore, logger *slog.Logger) error {
+	if opts.Egress != EgressOpen || !opts.Development {
+		return errors.New("ssh mode does not enforce egress rules yet (M4 S3); run it only for development with OPENGENT_NODE_EGRESS=open and OPENGENT_NODE_DEV=1")
+	}
+	logger.Warn("ssh mode with open egress: instances can reach any address (development only)")
+	prov, err := systemd.New(systemd.Options{DataDir: opts.DataDir, InsecureRegistries: opts.InsecureRegistries, CreateUsers: true})
+	if err != nil {
+		return err
+	}
+	agent := nodeagent.New(prov, version.Version, logger.With("node_id", st.NodeID))
+	agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
+	tun := tunnel.NewAgent(tunnel.AgentConfig{
+		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,
+		Node: agent.NodeInfo, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
+		Handler: agent, Dial: agent.Dial, Logger: logger,
+	})
+	agent.SetSender(tun)
+	usage := &nodeagent.UsageReporter{Source: prov, Send: tun.Send, Logger: logger.With("component", "volume-usage")}
+	go usage.Run(ctx)
+	logger.Info("node agent started", "mode", ModeSSH, "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
+	err = tun.Run(ctx)
+	agent.Wait()
 	return err
 }

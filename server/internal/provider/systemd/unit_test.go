@@ -1,0 +1,66 @@
+package systemd
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRenderUnit(t *testing.T) {
+	id := Identity{AgentUID: 200010, RuntimeUID: 200011, PortBase: 40008}
+	u := RenderUnit(UnitSpec{
+		InstanceID: "ins_01ABC", Rootfs: "/var/lib/opengent/runtimes/sha256-x/rootfs",
+		Home: "/var/lib/opengent/instances/ins_01ABC/home", Workspace: "/var/lib/opengent/instances/ins_01ABC/workspace",
+		Passwd: "/p", Group: "/g", EnvFile: "/e", CPUMillis: 2000, MemoryBytes: 4 << 30, TasksMax: 4096, StopGraceSec: 10, Identity: id,
+	})
+	for _, want := range []string{
+		"RootDirectory=/var/lib/opengent/runtimes/sha256-x/rootfs",
+		"BindPaths=/var/lib/opengent/instances/ins_01ABC/home:/home/agent /var/lib/opengent/instances/ins_01ABC/workspace:/workspace",
+		"BindReadOnlyPaths=/p:/etc/passwd /g:/etc/group",
+		"/var/lib/opengent-runtime:mode=0700,uid=200011,gid=200011",
+		"ExecStart=/usr/bin/tini -- /opt/opengent/runtime/og-init",
+		"CPUQuota=200%", "MemoryMax=4294967296", "TasksMax=4096", "NoNewPrivileges=yes", "TimeoutStopSec=15",
+	} {
+		if !strings.Contains(u, want) {
+			t.Errorf("unit lacks %q:\n%s", want, u)
+		}
+	}
+	if UnitName("ins_01ABC") != "opengent-instance-ins-01abc.service" {
+		t.Fatal(UnitName("ins_01ABC"))
+	}
+}
+
+func TestRenderEnv(t *testing.T) {
+	id := Identity{AgentUID: 200010, RuntimeUID: 200011, PortBase: 40008}
+	env, err := RenderEnv(map[string]string{"OPENGENT_TUNNEL_TOKEN": `a"b$c\d`, "OPENGENT_T3_PORT": "1"}, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`OPENGENT_TUNNEL_TOKEN="a\"b\$c\\d"`, `OPENGENT_T3_PORT="40010"`, `OPENGENT_RUNTIME_ADDR="127.0.0.1:40010"`,
+		`OPENGENT_CONTROL_ADDR="127.0.0.1:40009"`, `OPENGENT_AGENT_UID="200010"`, `OPENGENT_RUNTIME_GID="200011"`,
+	} {
+		if !strings.Contains(env, want) {
+			t.Errorf("env lacks %s:\n%s", want, env)
+		}
+	}
+	pem, err := RenderEnv(map[string]string{"OPENGENT_PLATFORM_CA": "-----BEGIN-----\nabc\n-----END-----\n"}, id)
+	if err != nil || !strings.Contains(pem, "OPENGENT_PLATFORM_CA=\"-----BEGIN-----\nabc\n-----END-----\n\"") {
+		t.Fatalf("multi-line value: %v\n%s", err, pem)
+	}
+	if _, err := RenderEnv(map[string]string{"BAD KEY": "x"}, id); err == nil {
+		t.Fatal("invalid keys must be rejected")
+	}
+}
+
+func TestRewriteAccounts(t *testing.T) {
+	id := Identity{AgentUID: 200010, RuntimeUID: 200011}
+	passwd := "root:x:0:0:root:/root:/bin/bash\nagent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n" //nolint:gosec // 账户文件样例，不是凭据
+	got := string(RewriteAccounts([]byte(passwd), false, id))
+	if !strings.Contains(got, "agent:x:200010:200010::/home/agent") || !strings.Contains(got, "og-runtime:x:200011:200011:") || !strings.HasPrefix(got, "root:x:0:0") {
+		t.Fatal(got)
+	}
+	group := "root:x:0:\nagent:x:10001:\nog-runtime:x:10002:\n"
+	if g := string(RewriteAccounts([]byte(group), true, id)); !strings.Contains(g, "agent:x:200010:") || !strings.Contains(g, "og-runtime:x:200011:") {
+		t.Fatal(g)
+	}
+}

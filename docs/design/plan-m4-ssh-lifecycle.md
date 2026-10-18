@@ -17,6 +17,7 @@
 | O1 | 已完成 | 本项 | `POST /instances/{id}:archive`（项目管理员、租户管理员；`hibernated` / `stopped`；必须填写原因）：立即开始回收，总是先保存回收快照，保留期按生效策略 |
 | O2 | 已完成 | 本项 | `POST /instances/{id}:transfer`（租户管理员；只允许 `stopped` / `hibernated` / `failed` / `archived`）：新所有者必须是项目成员且账号未停用；原所有者立即失去访问，T3 会话在下次启动前清除，个人密钥绑定解除，快照随实例转移；同名冲突 409。`TestInstanceArchiveAndTransfer` |
 | R5 / O3 | 已完成（Admin Web） | 本项 | 实例操作增加恢复、归档（填写原因的确认对话框）、转移所有权（选择项目内其他成员）；实例列表与详情显示预计回收时间与归档保留期（Codex 实现、审核后合入）。客户端（t3code）的显示随下一次 t3code 更新 |
+| S2 | 进行中（开发模式可用） | 本项 | `provider/systemd`：拉取 Runtime 镜像并展平为共用 rootfs（go-containerregistry，经 `os.Root` 写入防止符号链接越界），每个实例分配主机 UID、回环端口段与 `og-<短 ID>` 用户，写入单元、账户文件与环境文件（0600）后启动；停止 / 删除 / 状态 / 用量；Node Agent `--mode ssh`（出站代理完成前只允许开发环境的开放出站）。2026-10-19 在家用测试机的 Ubuntu 24.04 虚拟机上以 ssh 模式接入：成员 Web、member-recovery（8 项，模型一次未按提示回复、重跑通过）、member-rebuild 全部通过（真实 T3 与模型） |
 
 ## 一、目标与完成标准
 
