@@ -21,6 +21,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
@@ -67,6 +68,9 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 			&appsv1.StatefulSet{}: {Label: managed},
 		}},
 		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
+		// 生产中一个进程只有一个 Operator；一致性测试在同一进程中先后运行模式 A 与模式 B 的 Operator，控制器名称不需要
+		// 全局唯一（与 RunPlatformReconciler 相同）。
+		Controller: ctrlconfig.Controller{SkipNameValidation: &skipControllerNameValidation},
 	})
 	if err != nil {
 		return fmt.Errorf("create manager: %w", err)
@@ -112,6 +116,8 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 	logger.Info("operator starting", "namespace", opts.Namespace, "leader_election", opts.LeaderElection, "tunnel_only", opts.TunnelOnly)
 	return mgr.Start(ctx)
 }
+
+var skipControllerNameValidation = true
 
 // operatorTunnel 是只在选主成功的副本上运行的隧道（未实现 LeaderElectionRunnable，manager 默认按需选主处理）。
 type operatorTunnel struct {

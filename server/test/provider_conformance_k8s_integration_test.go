@@ -118,6 +118,17 @@ func (h *k8sHarness) ReadFile(_ context.Context, inst provider.Instance, path st
 }
 
 func TestProviderConformanceKubernetesOperator(t *testing.T) {
+	runK8sConformance(t, false)
+}
+
+// TestProviderConformanceKubernetesAPI 对模式 B（API 直连，D-060）运行同一套一致性测试（完成标准第 4 项）：集群内的
+// 隧道组件是以 TunnelOnly 运行的 Operator（只写期望状态、回报结果、连到实例），调和由控制面的 RunPlatformReconciler
+// 完成（与 K8sAPIRunner 相同），两者都在测试进程中运行。
+func TestProviderConformanceKubernetesAPI(t *testing.T) {
+	runK8sConformance(t, true)
+}
+
+func runK8sConformance(t *testing.T, tunnelOnly bool) {
 	kubeContext := os.Getenv("OPENGENT_TEST_KUBECONTEXT")
 	if kubeContext == "" {
 		t.Skip("set OPENGENT_TEST_KUBECONTEXT to a disposable cluster context")
@@ -168,11 +179,19 @@ func TestProviderConformanceKubernetesOperator(t *testing.T) {
 		_ = app.RunOperatorWithConfig(runCtx, rest.CopyConfig(restCfg), config.OperatorEntrypoint{
 			Namespace: opNS, IdentitySecret: "identity", EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr, ServerName: "localhost",
 			CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), TokenFile: tokenFile, ClusterName: "conformance",
-			HealthAddr: "0", MetricsAddr: "0",
+			HealthAddr: "0", MetricsAddr: "0", TunnelOnly: tunnelOnly,
 		}, discard)
 		close(done)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
+	if tunnelOnly {
+		reconciled := make(chan struct{})
+		go func() {
+			_ = k8s.RunPlatformReconciler(runCtx, rest.CopyConfig(restCfg), opNS, discard)
+			close(reconciled)
+		}()
+		t.Cleanup(func() { cancel(); <-reconciled })
+	}
 	var nodeID string
 	eventually(t, "operator connected", func() bool {
 		items, _ := c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.adminA), h).body["items"].([]any)
