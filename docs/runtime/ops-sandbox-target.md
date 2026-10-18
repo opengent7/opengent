@@ -1,7 +1,7 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-19（M2 U7：CubeSandbox 方言，E2B Embed 与 CubeSandbox 均通过一致性测试）
+> 最后核对：2026-10-19（M2 E1：成员 Web 跑在 OpenSandbox 实例上；Agent 进程经 CONNECT 入口出站）
 > 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。
@@ -11,7 +11,7 @@
 平台以 OpenSandbox 的生命周期 API（`/v1/sandboxes`，认证头 `OPEN-SANDBOX-API-KEY`）管理沙箱：
 
 - 创建：镜像为实例的 Runtime 版本，入口与 Runtime 镜像相同（`tini -- og-init`，OpenSandbox 在其前注入 execd，两者共存）；资源上限按实例规格；元数据 `opengent.instance` 标记实例；家目录与 Workspace 是两个命名卷（`og-<实例 ULID>-home` / `-workspace`，随沙箱删除）；不设置自动过期。
-- 出站：创建时的网络策略为默认拒绝，只放行平台的注册服务、Tunnel Hub 与凭据代换端点（`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr`，按主机与端口）。实例的其他出站经实例主动隧道交给 Gateway。
+- 出站：创建时的网络策略为默认拒绝，只放行平台的注册服务、Tunnel Hub 与凭据代换端点（`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr`，按主机与端口）。实例的其他出站经实例主动隧道交给 Gateway：OpenSandbox 的出站组件会截走实例的 DNS，Agent 进程经 `HTTPS_PROXY`（Runtime Agent 的 CONNECT 入口）出站，明文 HTTP 的转发代理请求不可用（`arch-egress.md`）。
 - 休眠为暂停（`/pause`，进程与数据保留），唤醒为恢复；失败的沙箱在下一次启动时删除并重建（命名卷保留）；清除时删除沙箱与命名卷。
 
 OpenSandbox 服务端的要求（Docker 后端）：

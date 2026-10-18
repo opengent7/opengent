@@ -52,7 +52,8 @@ func main() {
 		Logger:      logger,
 		AgentUID:    cfg.AgentUID,
 		EgressProxy: cfg.EgressProxy,
-		ObjectProxy: objectProxy(cfg.InstanceTunnel, cfg.EgressProxy),
+		ObjectProxy: connectEntryProxy(cfg.InstanceTunnel, cfg.EgressProxy),
+		AgentProxy:  connectEntryProxy(cfg.InstanceTunnel, cfg.EgressProxy),
 		// 模型凭据代换（D-057）：回环上的本地模型端点，经实例证书转给 Gateway。
 		ModelAddr: cfg.ModelAddr, CredentialEndpoint: cfg.CredentialEndpoint, CredentialServerName: cfg.TunnelServerName,
 	})
@@ -160,9 +161,9 @@ func parseCA(s string) (*x509.Certificate, error) {
 	return x509.ParseCertificate(b.Bytes)
 }
 
-// objectProxy 返回访问对象存储的代理：实例主动隧道的实例经本地 CONNECT 入口（出站经隧道交给 Gateway），其余实例用
+// connectEntryProxy 返回访问对象存储与 Agent 进程出站的代理：实例主动隧道的实例经本地 CONNECT 入口（出站经隧道交给 Gateway），其余实例用
 // 执行目标注入的出站代理。
-func objectProxy(instanceTunnel bool, egressProxy string) string {
+func connectEntryProxy(instanceTunnel bool, egressProxy string) string {
 	if instanceTunnel && egressProxy == "" {
 		return "http://" + runtimeagent.DefaultConnectAddr
 	}

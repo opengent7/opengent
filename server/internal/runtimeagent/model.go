@@ -169,3 +169,16 @@ func noProxyLoopback(env map[string]string) {
 	}
 	env["NO_PROXY"] = strings.Join(parts, ",")
 }
+
+// agentProxyEnv 让 Agent 进程经 proxy 出站：管理员在环境变量中已设置的代理优先。Node.js 的 fetch 只在
+// NODE_USE_ENV_PROXY=1 时读取代理变量（T3 首次打开浏览器标签页时下载 chrome-headless-shell 用的就是它）。
+func agentProxyEnv(env map[string]string, proxy string) {
+	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY"} {
+		if env[k] == "" {
+			env[k] = proxy
+		}
+	}
+	if env["NODE_USE_ENV_PROXY"] == "" {
+		env["NODE_USE_ENV_PROXY"] = "1"
+	}
+}
