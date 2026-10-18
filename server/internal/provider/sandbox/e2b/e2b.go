@@ -191,7 +191,7 @@ type session struct {
 
 // find 返回实例的沙箱（运行中或暂停中）；没有时返回 nil。
 func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) (*listed, error) {
-	q := url.Values{"metadata": {url.QueryEscape(metaInstance) + "=" + url.QueryEscape(instanceID)}, "state": {"running", "paused"}}
+	q := url.Values{"metadata": {url.QueryEscape(metaInstance) + "=" + url.QueryEscape(instanceID)}, "state": {"running,paused"}} // 非 explode 的数组参数
 	var items []listed
 	if err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes?"+q.Encode(), nil, &items); err != nil {
 		return nil, err
@@ -219,7 +219,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 		if err != nil {
 			return err
 		}
-		if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(tpl, r), &sess); err != nil {
+		if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(tpl, r, d.allowHosts(ctx)), &sess); err != nil {
 			return err
 		}
 	}
@@ -229,14 +229,39 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	return d.startInit(ctx, t, sess, r.Env)
 }
 
-// createRequest 组装创建请求：模板、元数据、到期自动暂停（保留内存）与只放行 Gateway 的出站规则。
-func (d *Driver) createRequest(tpl string, r provider.EnsureRequest) map[string]any {
+// allowHosts 返回放行的主机：平台地址的主机名与其解析出的 IPv4 地址。E2B 按 SNI / Host 匹配域名规则，而实例连接
+// Hub 与注册服务时 TLS 的服务名是平台证书名（不一定等于主机名），所以同时按地址放行。E2B 固定拒绝私有地址段，平台
+// 地址必须解析为公网地址。
+func (d *Driver) allowHosts(ctx context.Context) []string {
 	var allow []string
-	for _, a := range d.Allow {
-		if host, _, err := net.SplitHostPort(a); err == nil && !slices.Contains(allow, host) {
-			allow = append(allow, host)
+	add := func(h string) {
+		if !slices.Contains(allow, h) {
+			allow = append(allow, h)
 		}
 	}
+	for _, a := range d.Allow {
+		host, _, err := net.SplitHostPort(a)
+		if err != nil {
+			continue
+		}
+		add(host)
+		if net.ParseIP(host) != nil {
+			continue
+		}
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		ips, err := net.DefaultResolver.LookupNetIP(rctx, "ip4", host)
+		cancel()
+		if err == nil {
+			for _, ip := range ips {
+				add(ip.String())
+			}
+		}
+	}
+	return allow
+}
+
+// createRequest 组装创建请求：模板、元数据、到期自动暂停（保留内存）与只放行 Gateway 的出站规则。
+func (d *Driver) createRequest(tpl string, r provider.EnsureRequest, allow []string) map[string]any {
 	return map[string]any{
 		"templateID": tpl,
 		"timeout":    d.ttlSeconds(),

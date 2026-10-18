@@ -148,5 +148,5 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | 密钥 | 实例启动或重启时注入（`/run/opengent/secrets` 与环境变量） | 不重启的热加载（P1） |
 | 审计 | 查询、筛选与跨租户审计 | 导出（P1） |
 | SDK | TypeScript SDK（`sdk/typescript`，Admin Web 使用） | Go、Python SDK（M5） |
-| 执行目标 | Docker、K8s / K3s（模式 A / B，`arch-k8s.md`）、沙箱平台（OpenSandbox；E2B 协议驱动待一致性测试，`arch-provider.md`） | SSH（M4）；其他沙箱平台（M7） |
+| 执行目标 | Docker、K8s / K3s（模式 A / B，`arch-k8s.md`）、沙箱平台（OpenSandbox、E2B 协议，`arch-provider.md`） | SSH（M4）；其他沙箱平台（M7） |
 | 部署 | 单机 Compose；Helm（server 与 Gateway 可多副本，Gateway 多副本需要 Redis） | 高可用 PostgreSQL 与 Redis 的部署指引 |

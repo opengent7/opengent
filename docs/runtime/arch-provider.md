@@ -48,7 +48,7 @@
 
 ## 沙箱平台目标（PRD §8.8；M2 U5–U7）
 
-`execution_targets.type=sandbox` 的目标没有节点与注册令牌。配置在 `target_sandbox_configs`（RLS）：驱动（`opensandbox` / `e2b`）、托管方式（`self-hosted` / `saas`，OpenSandbox 只有自托管）、Endpoint、数据驻留地域与数据处理方（SaaS 必填）、平台账号的并发限额；平台账号的 API Key 以主密钥信封加密、只写不读（只显示末 4 位），保存时立即由驱动校验连通性与授权（首次校验失败也保存，更换健康的 Key 时新 Key 必须通过校验）。目标状态按凭据判断：未填写为 `pending`，最近一次校验通过为 `ready`，否则 `not_ready`；`running_instances` 是占用计算资源的实例数。SaaS 托管默认关闭：套餐的 `allow_saas_sandbox` 开放后，租户管理员创建时须确认数据处理（`acknowledge_data_processing`）。驱动只有通过 Provider 一致性测试才注册（`GET /sandbox-drivers` 只列出已注册的驱动）：目前是 OpenSandbox（M2 U6）；E2B 协议驱动已实现，通过一致性测试后注册（M2 U7）。平台侧配置与限制见 `ops-sandbox-target.md`，接入向导见 `guide-admin-tenant.md`。
+`execution_targets.type=sandbox` 的目标没有节点与注册令牌。配置在 `target_sandbox_configs`（RLS）：驱动（`opensandbox` / `e2b`）、托管方式（`self-hosted` / `saas`，OpenSandbox 只有自托管）、Endpoint、数据驻留地域与数据处理方（SaaS 必填）、平台账号的并发限额；平台账号的 API Key 以主密钥信封加密、只写不读（只显示末 4 位），保存时立即由驱动校验连通性与授权（首次校验失败也保存，更换健康的 Key 时新 Key 必须通过校验）。目标状态按凭据判断：未填写为 `pending`，最近一次校验通过为 `ready`，否则 `not_ready`；`running_instances` 是占用计算资源的实例数。SaaS 托管默认关闭：套餐的 `allow_saas_sandbox` 开放后，租户管理员创建时须确认数据处理（`acknowledge_data_processing`）。驱动只有通过 Provider 一致性测试才注册（`GET /sandbox-drivers` 只列出已注册的驱动）：目前是 OpenSandbox（M2 U6）与 E2B 协议（M2 U7，E2B Embed 上通过）。平台侧配置与限制见 `ops-sandbox-target.md`，接入向导见 `guide-admin-tenant.md`。
 
 快照与重建（M2 完成标准第 5 项）与节点型目标相同，Runtime Agent 经实例主动隧道的出站访问对象存储（`spec-snapshots.md`）。
 
