@@ -19,6 +19,12 @@ type NodeEntrypoint struct {
 	EgressVolume string
 	HostFirewall string
 	Development  bool
+	// Mode 是实例实现：docker（默认）或 ssh（没有 Docker 的主机：systemd 单元，D-065）。
+	Mode string
+	// DataDir 是 ssh 模式下 rootfs 与实例数据的目录。
+	DataDir string
+	// InsecureRegistries 是 ssh 模式下经明文 HTTP 拉取镜像的仓库（逗号分隔；回环与私有地址总是明文）。
+	InsecureRegistries string
 }
 
 // LoadNodeEnv 读取 Node Agent 环境配置。defaultEgressImage 随构建版本变化，由入口传入。
@@ -32,6 +38,10 @@ func LoadNodeEnv(defaultEgressImage string) NodeEntrypoint {
 		EgressVolume: envValue("OPENGENT_NODE_EGRESS_VOLUME", ""),
 		HostFirewall: envValue("OPENGENT_NODE_HOST_FIREWALL", "nftables"),
 		Development:  envValue("OPENGENT_NODE_DEV", "0") == "1",
+		Mode:         envValue("OPENGENT_NODE_MODE", "docker"),
+		DataDir:      envValue("OPENGENT_NODE_DATA_DIR", "/var/lib/opengent"),
+
+		InsecureRegistries: envValue("OPENGENT_NODE_INSECURE_REGISTRIES", ""),
 	}
 }
 

@@ -1,0 +1,155 @@
+package systemd
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/opengent7/opengent/server/internal/provider/docker"
+)
+
+type fakeHost struct {
+	mu     sync.Mutex
+	calls  []string
+	active map[string]bool
+}
+
+func (h *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.calls = append(h.calls, name+" "+strings.Join(args, " "))
+	if name != "systemctl" || len(args) == 0 {
+		return nil, nil
+	}
+	unit := args[len(args)-1]
+	switch args[0] {
+	case "start":
+		h.active[unit] = true
+	case "stop":
+		h.active[unit] = false
+	case "show":
+		if h.active[unit] {
+			return []byte("active\n"), nil
+		}
+		return []byte("inactive\n"), nil
+	}
+	return nil, nil
+}
+
+func (h *fakeHost) count(prefix string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, c := range h.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestProviderLifecycle(t *testing.T) {
+	base := t.TempDir()
+	rootfs := filepath.Join(base, "rootfs")
+	if err := os.MkdirAll(filepath.Join(rootfs, "etc"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(rootfs, "etc", "passwd"), []byte("agent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(rootfs, "etc", "group"), []byte("agent:x:10001:\nog-runtime:x:10002:\n"), 0o600)
+	host := &fakeHost{active: map[string]bool{}}
+	var chowned []int
+	o := Options{
+		DataDir: filepath.Join(base, "data"), UnitDir: filepath.Join(base, "units"), Run: host.run, CreateUsers: true,
+		Pull:  func(context.Context, string) (string, error) { return rootfs, nil },
+		Chown: func(_ string, uid, _ int) error { chowned = append(chowned, uid); return nil },
+	}
+	_ = os.MkdirAll(o.UnitDir, 0o700)
+	p, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	spec := docker.Spec{
+		InstanceID: "ins_01AAA", TenantID: "tnt_1", Image: "reg/runtime@sha256:x", CPUMillis: 1000, MemoryBytes: 1 << 30,
+		Env: map[string]string{"OPENGENT_INSTANCE_ID": "ins_01AAA"},
+	}
+	if err := p.Ensure(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	second := spec
+	second.InstanceID = "ins_01BBB"
+	if err := p.Ensure(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	unit, err := os.ReadFile(filepath.Join(o.UnitDir, UnitName("ins_01BBB")))
+	if err != nil || !strings.Contains(string(unit), "uid=200003,gid=200003") {
+		t.Fatalf("second instance gets the next slot: %v\n%s", err, unit)
+	}
+	env, _ := os.ReadFile(filepath.Join(o.DataDir, "instances", "ins_01BBB", "env"))
+	if !strings.Contains(string(env), `OPENGENT_CONTROL_ADDR="127.0.0.1:40009"`) {
+		t.Fatalf("env: %s", env)
+	}
+	if st, _ := os.Stat(filepath.Join(o.DataDir, "instances", "ins_01BBB", "env")); st.Mode().Perm() != 0o600 {
+		t.Fatalf("env file mode %v", st.Mode())
+	}
+	passwd, _ := os.ReadFile(filepath.Join(o.DataDir, "instances", "ins_01AAA", "passwd"))
+	if !strings.Contains(string(passwd), "agent:x:200000:200000") {
+		t.Fatalf("passwd: %s", passwd)
+	}
+	if chowned[0] != 200000 || host.count("useradd") != 4 {
+		t.Fatalf("chown %v, useradd %d", chowned, host.count("useradd"))
+	}
+	// 运行中再次 Ensure 不重启；停止后再次 Ensure 启动。
+	starts := host.count("systemctl start")
+	if err := p.Ensure(ctx, spec); err != nil || host.count("systemctl start") != starts {
+		t.Fatalf("ensure on a running instance must not restart: %v", err)
+	}
+	if err := p.Stop(ctx, "ins_01AAA", 0); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := p.Status(ctx, "ins_01AAA"); st.State != docker.StateStopped {
+		t.Fatalf("status after stop: %+v", st)
+	}
+	if err := p.Ensure(ctx, spec); err != nil || host.count("systemctl start") != starts+1 {
+		t.Fatalf("ensure after stop starts the unit: %v", err)
+	}
+	cpu, mem, n, err := p.RunningUsage(ctx)
+	if err != nil || n != 2 || cpu != 2000 || mem != 2<<30 {
+		t.Fatalf("usage %d %d %d %v", cpu, mem, n, err)
+	}
+	// 分配持久化：重新创建 Provider 后保持槽位。
+	p2, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := p2.List(ctx); len(list) != 2 {
+		t.Fatalf("list after reload: %v", list)
+	}
+	// 删除：单元、目录、用户与分配都移除，槽位可以复用。
+	if err := p2.Delete(ctx, "ins_01AAA", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(o.UnitDir, UnitName("ins_01AAA"))); !os.IsNotExist(err) {
+		t.Fatal("unit file must be removed")
+	}
+	if _, err := os.Stat(filepath.Join(o.DataDir, "instances", "ins_01AAA")); !os.IsNotExist(err) {
+		t.Fatal("instance directory must be removed")
+	}
+	if st, _ := p2.Status(ctx, "ins_01AAA"); st.State != docker.StateMissing {
+		t.Fatalf("status after delete: %+v", st)
+	}
+	third := spec
+	third.InstanceID = "ins_01CCC"
+	if err := p2.Ensure(ctx, third); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := os.ReadFile(filepath.Join(o.UnitDir, UnitName("ins_01CCC"))); !strings.Contains(string(u), "uid=200001,gid=200001") {
+		t.Fatalf("freed slot is reused:\n%s", u)
+	}
+	if _, err := p2.Dial(ctx, "ins_01ZZZ", 7444); err != docker.ErrNotFound {
+		t.Fatalf("dial unknown instance: %v", err)
+	}
+}

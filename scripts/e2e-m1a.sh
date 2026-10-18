@@ -32,6 +32,8 @@
 #                                 成员 Web 用例，与 E2E_M2 一起在沙箱实例上检查出站负向用例、快照 / 重建往返与休眠唤醒；需要 Linux
 #                                 （沙箱经默认网桥的网关访问平台）。E2E_OPENSANDBOX_ENDPOINT + E2E_OPENSANDBOX_KEY_FILE 改用已部署的
 #                                 OpenSandbox（例如 K3s 上的 Kubernetes 后端，同时设置 E2E_K8S_PLATFORM_HOST 与 E2E_OPENSANDBOX_EXEC=opensandbox-k8s）
+#   E2E_NODE_EXTERNAL=1           与 E2E_TARGET=docker 一起使用：不在本机注册 Node Agent，把注册参数与令牌留在状态文件旁边
+#                                 （<state>.node-args / .node-token），由外部节点注册（例如虚拟机中的 ssh 模式）
 #   E2E_OBJECTSTORE=1             启用本地对象存储（E2E_M2 自动启用）：快照与重建，例如 Docker 目标上的重建用例
 #   E2E_K8S_API_SERVER=URL        与 E2E_M2 一起使用：控制面（Compose 容器中）访问集群 API Server 的 https 地址，默认取 kubeconfig
 #   E2E_SANDBOX_LEVEL=gvisor      与 E2E_TARGET=k8s 一起使用：实例规格的沙箱等级（M2 N2；集群需有 handler 为 runsc 的 RuntimeClass）
@@ -115,7 +117,8 @@ egress_diagnostics() {
 
 cleanup() {
   status=$?
-  rm -f "${STATE}.node-token"
+  # 外部节点（E2E_NODE_EXTERNAL）还要用这个令牌注册：保留环境时不删除。
+  if [ "${E2E_NODE_EXTERNAL:-}" != 1 ] || [ "${E2E_KEEP:-}" != 1 ]; then rm -f "${STATE}.node-token"; fi
   if [ $status -ne 0 ]; then
     echo "e2e failed; recent logs:" >&2
     compose --profile node logs --tail 80 server gateway node >&2 || true
@@ -329,6 +332,10 @@ if [ "$TARGET" = k8s ]; then
     # §8.3.3：安装 Operator 后 2 分钟内 Ready。
     "$WORK/ogctl" e2e-m1a target-ready --state "$STATE" --within 2m
   fi
+elif [ "$TARGET" = docker ] && [ "${E2E_NODE_EXTERNAL:-}" = 1 ]; then
+  # 节点在别处注册（例如虚拟机中的 ssh 模式 Node Agent，M4 S2）：保留一次性令牌与注册参数（0600）。
+  (umask 077; echo "$ARGS" > "${STATE}.node-args")
+  echo "==> register the external node with: opengent-node register $ARGS --token-file ${STATE}.node-token"
 elif [ "$TARGET" = docker ]; then
   echo "==> registering this host as a Docker machine"
   [ -n "${E2E_NO_BUILD:-}" ] || compose --profile node build -q node egress

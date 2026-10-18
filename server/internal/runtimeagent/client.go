@@ -15,6 +15,9 @@ import (
 // ControlPort 是 Runtime Agent 的 mTLS 控制端口。
 const ControlPort = 7444
 
+// ForwardPort 是 Runtime Agent 转发端口的默认值（Gateway 经它访问实例内的 T3）。
+const ForwardPort = 7443
+
 // ErrStaleConfiguration 表示实例已接受更新的能力计划，调用方必须重建完整配置后重试。
 var ErrStaleConfiguration = errors.New("stale runtime configuration")
 
