@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -46,6 +47,7 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<Credential | null>(null);
+  const rejected = rejectedCheck(error);
   const valid =
     kind === "kubeconfig"
       ? kubeconfig.trim() !== ""
@@ -173,7 +175,17 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
           </Field>
         </>
       )}
-      {error ? <ErrorAlert error={error} /> : null}
+      {rejected ? (
+        <>
+          <Alert variant="destructive">
+            <CircleAlertIcon />
+            <AlertTitle>{t("machines:k8sApi.rotationRejected")}</AlertTitle>
+          </Alert>
+          <K8sCheckResult check={rejected} />
+        </>
+      ) : error ? (
+        <ErrorAlert error={error} />
+      ) : null}
       <Button
         className="self-start"
         disabled={!valid || save.isPending}
@@ -188,6 +200,13 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
       {result ? <K8sCheckResult check={result.check} /> : null}
     </FieldGroup>
   );
+}
+
+/** 在线轮换被拒绝时（当前凭据健康而新凭据未通过校验）错误详情中带有新凭据的校验结果。 */
+function rejectedCheck(err: unknown): Check | null {
+  if (!isApiError(err, "INVALID_ARGUMENT")) return null;
+  const details = err.details as { field?: string; check?: Check } | undefined;
+  return details?.field === "credential" && details.check ? details.check : null;
 }
 
 type K8sCheckResultProps = { check: Check };

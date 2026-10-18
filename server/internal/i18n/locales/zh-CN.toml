@@ -87,6 +87,35 @@ other = """你好，
 请在管理控制台审批：
 {{.URL}}
 """
+
+[notification.k8s_credential_failed.title]
+other = "集群凭据失效：{{.Target}}"
+[notification.k8s_credential_failed.body]
+other = "平台无法再以保存的凭据管理集群「{{.Target}}」，机器已标记为不可用，不再调度新实例；已运行的实例不受影响。原因：{{.Reason}}"
+[mail.k8s_credential_failed.subject]
+other = "集群凭据失效：{{.Target}}"
+[mail.k8s_credential_failed.body]
+other = """你好，
+
+平台无法再以保存的凭据管理集群「{{.Target}}」。
+原因：{{.Reason}}
+
+机器已标记为不可用，不再调度新实例；已运行的实例不受影响。请检查集群中的 RBAC 清单与 ServiceAccount Token，或在管理控制台更换凭据：
+{{.URL}}
+"""
+[notification.k8s_credential_recovered.title]
+other = "集群凭据已恢复：{{.Target}}"
+[notification.k8s_credential_recovered.body]
+other = "集群「{{.Target}}」的凭据重新通过校验，机器恢复可用。"
+[mail.k8s_credential_recovered.subject]
+other = "集群凭据已恢复：{{.Target}}"
+[mail.k8s_credential_recovered.body]
+other = """你好，
+
+集群「{{.Target}}」的凭据重新通过校验，机器恢复可用。
+
+{{.URL}}
+"""
 [notification.egress_request_decided.title]
 other = "出站放行申请{{if .Approved}}已批准{{else}}被拒绝{{end}}：{{.Target}}"
 [notification.egress_request_decided.body]

@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 B2：K8s 模式 B）
+> 最后核对：2026-10-18（M2 B3：K8s 模式 B 凭据健康检查）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M1b 修复，2026-10-16）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -56,6 +56,8 @@ Node Agent ──TLS（固定 CA 指纹）──► 控制面注册服务（一�
 ### K8s 模式 B（API 直连，D-060）
 
 模式 B 的集群由控制面调和：`service.K8sAPIRunner` 每 30 秒读取凭据校验通过的 `access_mode=api` 目标，为每个集群运行一个与 Operator 相同 `Reconciler` 的 controller-runtime manager（平台账号，集群内 Lease `opengent-platform-reconciler` 选主），并以 server-side apply 部署 / 升级集群内组件：隧道组件（Deployment `opengent-tunnel`，Operator 以 `OPENGENT_OPERATOR_TUNNEL_ONLY=1` 运行，不调和）与出站代理（DaemonSet + Service `opengent-egress`）。隧道组件未注册时控制面签发注册令牌写入 Secret `opengent-tunnel-registration`，注册后身份保存在 `opengent-tunnel-identity`。隧道组件注册为集群节点，之后的指令、结果、对账、心跳、数据流与出站策略与模式 A 相同。组件的 ServiceAccount 与权限、AgentInstance CRD 由管理员随 RBAC 清单执行（`k8s.RBACManifest`）；组件镜像默认为与平台同版本的公开镜像，可用 `tunnel.k8s_operator_image` / `tunnel.k8s_egress_image` 覆盖。
+
+凭据健康检查（M2 B3）：`K8sAPIRunner` 对 `checked_at` 超过 2 分钟的凭据重新校验（并发最多 8 个集群，每个 30 秒超时），结果写入 `target_k8s_credentials.check_result` 与 `healthy`。`healthy=false` 的集群停止调和、不部署组件，调度查询 `ListSchedulableNodes` 排除它，目标状态由 `domain.APITargetStatus` 从 `ready` 降为 `not_ready`；隧道组件用自己的账号运行，已运行的 Pod 与端口访问不受影响。健康状态翻转时写系统审计 `k8sCredentialHealthChanged` 并给租户管理员发站内信与邮件（`k8s_credential_failed` / `k8s_credential_recovered`）；`RecordTargetK8sCredentialCheck` 在行锁下返回写入前的值，多个控制面副本只有翻转的那一次通知，校验期间凭据被更换时不写入。更换凭据时当前凭据健康而新凭据未通过校验，返回 `INVALID_ARGUMENT`（`details.check`），保留原凭据。
 
 ### 控制面访问节点（D-021）
 
@@ -151,7 +153,7 @@ K8s / K3s 目标（`targets.type = kubernetes`）在模式 A 中由 Operator 接
 
 | 能力 | 当前实现 | 计划 |
 | --- | --- | --- |
-| 管理界面 | Admin Web（`/admin/`）覆盖 PRD §10.2 的 P0 页面，含 K8s / K3s 接入向导（模式 A）与集群明细；K8s 模式 B、快照、对象存储与镜像仓库设置未提供 | 随 M2 能力补充 |
+| 管理界面 | Admin Web（`/admin/`）覆盖 PRD §10.2 的 P0 页面，含 K8s / K3s 接入向导（模式 A 与模式 B）与集群明细、实例快照列表与从快照重建；对象存储与镜像仓库设置未提供 | 随 M2 能力补充 |
 | 成员客户端 | M3 改造版用户 Web（Gateway 提供）与桌面端，经 OpenGent 线路访问实例（请求头 + 票据）；只有 Cookie 时只允许读取（D-038） | 其余 M3 客户端能力见 `design/plan-m3-client.md` |
 | 模型 Key | 租户级模型供应商（每种类型一条，可限定项目）引用租户级密钥；成员可绑定自己的 `env` 密钥覆盖同名变量 | 真实 Key 不进入实例的 LLM 代理（P2） |
 | Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M2，依赖对象存储） |

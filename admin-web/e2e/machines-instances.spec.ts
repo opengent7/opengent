@@ -95,6 +95,18 @@ test.describe("machines", () => {
     await expect(page.getByRole("button", { name: "生成安装命令" })).toHaveCount(0);
     await page.getByRole("button", { name: "重新校验" }).click();
     await expect(page.getByText("校验通过（v1.31.2）")).toBeVisible();
+
+    // 在线轮换：新凭据未通过校验时继续使用原凭据，并列出新凭据缺少的权限。
+    await page.getByRole("button", { name: "更换凭据" }).click();
+    await page.getByLabel("API Server 地址").fill("https://203.0.113.10:6443");
+    await page.getByLabel("CA 证书（PEM）").fill("-----BEGIN CERTIFICATE-----");
+    await page.getByLabel("ServiceAccount Token").fill("wrong-token-0000");
+    await page.getByRole("button", { name: "保存并校验" }).click();
+    await expect(page.getByText("新凭据未通过校验，继续使用原凭据。")).toBeVisible();
+    await expect(page.getByRole("list", { name: "缺少的权限" })).toContainText(
+      "create daemonsets.apps in opengent-system",
+    );
+    expect(state.k8sCredentials["tgt_direct"]?.token_last4).toBe("9xYz");
   });
 
   test("manages nodes, visibility and deletion of a machine", async ({ page }) => {

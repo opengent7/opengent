@@ -87,6 +87,35 @@ Note: this is a private address range; once approved, instances can reach these 
 Review it in the admin console:
 {{.URL}}
 """
+
+[notification.k8s_credential_failed.title]
+other = "Cluster credential failed: {{.Target}}"
+[notification.k8s_credential_failed.body]
+other = "The platform can no longer manage cluster {{.Target}} with the saved credential. The machine is marked not ready and receives no new instances; running instances are not affected. Reason: {{.Reason}}"
+[mail.k8s_credential_failed.subject]
+other = "Cluster credential failed: {{.Target}}"
+[mail.k8s_credential_failed.body]
+other = """Hello,
+
+The platform can no longer manage cluster {{.Target}} with the saved credential.
+Reason: {{.Reason}}
+
+The machine is marked not ready and receives no new instances; running instances are not affected. Check the RBAC manifest and the service account token in the cluster, or replace the credential in the admin console:
+{{.URL}}
+"""
+[notification.k8s_credential_recovered.title]
+other = "Cluster credential recovered: {{.Target}}"
+[notification.k8s_credential_recovered.body]
+other = "The credential of cluster {{.Target}} passes the check again and the machine is available."
+[mail.k8s_credential_recovered.subject]
+other = "Cluster credential recovered: {{.Target}}"
+[mail.k8s_credential_recovered.body]
+other = """Hello,
+
+The credential of cluster {{.Target}} passes the check again and the machine is available.
+
+{{.URL}}
+"""
 [notification.egress_request_decided.title]
 other = "Egress request {{if .Approved}}approved{{else}}rejected{{end}}: {{.Target}}"
 [notification.egress_request_decided.body]

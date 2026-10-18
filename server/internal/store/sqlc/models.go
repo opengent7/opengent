@@ -768,6 +768,7 @@ type TargetK8sCredential struct {
 	CreatedBy     pgtype.Text
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	Healthy       bool
 }
 
 type TargetNode struct {

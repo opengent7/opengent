@@ -3068,8 +3068,10 @@ paths:
         租户管理员。目标必须是 `access_mode=api` 的 `kubernetes` 目标。凭据为 kubeconfig（取当前上下文，只接受内嵌的
         ServiceAccount Token 与 CA，不接受 exec 插件与本机文件）或 API Server 地址 + CA + Token；以主密钥信封加密保存，只写不读。
         跳过 TLS 校验只在平台以开发模式运行时允许，否则返回 `INVALID_ARGUMENT`（`details.field=insecure_skip_tls_verify`）。
-        保存时立即校验：连通性、版本、逐项权限（缺少的权限列在 `check.missing`）、StorageClass 与 RuntimeClass；校验未通过也会
-        保存，以便管理员补齐权限后重新校验。
+        保存时立即校验：连通性、版本、逐项权限（缺少的权限列在 `check.missing`）、StorageClass 与 RuntimeClass。首次保存时校验未
+        通过也会保存，以便管理员补齐权限后重新校验；更换当前健康的凭据（在线轮换）时新凭据必须通过校验，否则返回
+        `INVALID_ARGUMENT`（`details.field=credential`，`details.check` 为新凭据的校验结果），继续使用原凭据。
+        平台每 2 分钟重新校验已保存的凭据；失效时机器显示 `not_ready`、不再调度新实例，并通知租户管理员，已运行的实例不受影响。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 API 直连的 K8s 目标）、`UNAVAILABLE`（未配置主密钥）。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"

@@ -298,7 +298,7 @@ func (q *Queries) GetTarget(ctx context.Context, arg GetTargetParams) (Execution
 }
 
 const getTargetK8sCredential = `-- name: GetTargetK8sCredential :one
-SELECT target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2
+SELECT target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at, healthy FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2
 `
 
 type GetTargetK8sCredentialParams struct {
@@ -322,6 +322,38 @@ func (q *Queries) GetTargetK8sCredential(ctx context.Context, arg GetTargetK8sCr
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Healthy,
+	)
+	return i, err
+}
+
+const getTargetK8sCredentialForUpdate = `-- name: GetTargetK8sCredentialForUpdate :one
+SELECT target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at, healthy FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE
+`
+
+type GetTargetK8sCredentialForUpdateParams struct {
+	TenantID string
+	TargetID string
+}
+
+// 更换凭据时锁定当前凭据，先校验新凭据再决定是否替换。
+func (q *Queries) GetTargetK8sCredentialForUpdate(ctx context.Context, arg GetTargetK8sCredentialForUpdateParams) (TargetK8sCredential, error) {
+	row := q.db.QueryRow(ctx, getTargetK8sCredentialForUpdate, arg.TenantID, arg.TargetID)
+	var i TargetK8sCredential
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Kind,
+		&i.ApiServer,
+		&i.TokenLast4,
+		&i.Insecure,
+		&i.CredentialEnc,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Healthy,
 	)
 	return i, err
 }
@@ -390,7 +422,7 @@ func (q *Queries) IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) 
 }
 
 const listK8sAPITargets = `-- name: ListK8sAPITargets :many
-SELECT t.id, t.tenant_id, t.name, c.credential_enc, c.check_result
+SELECT t.id, t.tenant_id, t.name, c.credential_enc, c.check_result, c.checked_at, c.healthy
 FROM execution_targets t
 JOIN target_k8s_credentials c ON c.tenant_id = t.tenant_id AND c.target_id = t.id
 WHERE t.access_mode = 'api'
@@ -403,9 +435,11 @@ type ListK8sAPITargetsRow struct {
 	Name          string
 	CredentialEnc []byte
 	CheckResult   []byte
+	CheckedAt     pgtype.Timestamptz
+	Healthy       bool
 }
 
-// 模式 B 的集群（平台作用域）：控制面为凭据校验通过的集群运行调和与组件部署。
+// 模式 B 的集群（平台作用域）：控制面定期重新校验凭据，为凭据健康的集群运行调和与组件部署。
 func (q *Queries) ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow, error) {
 	rows, err := q.db.Query(ctx, listK8sAPITargets)
 	if err != nil {
@@ -421,6 +455,8 @@ func (q *Queries) ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow
 			&i.Name,
 			&i.CredentialEnc,
 			&i.CheckResult,
+			&i.CheckedAt,
+			&i.Healthy,
 		); err != nil {
 			return nil, err
 		}
@@ -734,6 +770,40 @@ func (q *Queries) MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistr
 	return err
 }
 
+const recordTargetK8sCredentialCheck = `-- name: RecordTargetK8sCredentialCheck :one
+UPDATE target_k8s_credentials c
+SET check_result = $1, checked_at = $2, healthy = $3, updated_at = now()
+FROM (SELECT o.target_id, o.healthy FROM target_k8s_credentials o
+      WHERE o.tenant_id = $5 AND o.target_id = $6 FOR UPDATE) old
+WHERE c.target_id = old.target_id AND c.credential_enc = $4
+RETURNING old.healthy AS was_healthy
+`
+
+type RecordTargetK8sCredentialCheckParams struct {
+	CheckResult   []byte
+	CheckedAt     pgtype.Timestamptz
+	Healthy       bool
+	CredentialEnc []byte
+	TenantID      string
+	TargetID      string
+}
+
+// 定期校验的结果写入（平台作用域）。返回写入前的 healthy：与新结果不同说明由这一次翻转，由它负责通知；行锁让多个控制面副本
+// 串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
+func (q *Queries) RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (bool, error) {
+	row := q.db.QueryRow(ctx, recordTargetK8sCredentialCheck,
+		arg.CheckResult,
+		arg.CheckedAt,
+		arg.Healthy,
+		arg.CredentialEnc,
+		arg.TenantID,
+		arg.TargetID,
+	)
+	var was_healthy bool
+	err := row.Scan(&was_healthy)
+	return was_healthy, err
+}
+
 const setNodeScheduling = `-- name: SetNodeScheduling :one
 UPDATE target_nodes SET cordoned = $4, draining = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2 AND id = $3
@@ -790,9 +860,9 @@ func (q *Queries) SetNodeScheduling(ctx context.Context, arg SetNodeSchedulingPa
 }
 
 const setTargetK8sCredentialCheck = `-- name: SetTargetK8sCredentialCheck :one
-UPDATE target_k8s_credentials SET check_result = $3, checked_at = $4, updated_at = now()
+UPDATE target_k8s_credentials SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at
+RETURNING target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at, healthy
 `
 
 type SetTargetK8sCredentialCheckParams struct {
@@ -800,6 +870,7 @@ type SetTargetK8sCredentialCheckParams struct {
 	TargetID    string
 	CheckResult []byte
 	CheckedAt   pgtype.Timestamptz
+	Healthy     bool
 }
 
 func (q *Queries) SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error) {
@@ -808,6 +879,7 @@ func (q *Queries) SetTargetK8sCredentialCheck(ctx context.Context, arg SetTarget
 		arg.TargetID,
 		arg.CheckResult,
 		arg.CheckedAt,
+		arg.Healthy,
 	)
 	var i TargetK8sCredential
 	err := row.Scan(
@@ -823,6 +895,7 @@ func (q *Queries) SetTargetK8sCredentialCheck(ctx context.Context, arg SetTarget
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Healthy,
 	)
 	return i, err
 }
@@ -959,13 +1032,13 @@ func (q *Queries) UpdateTarget(ctx context.Context, arg UpdateTargetParams) (Exe
 }
 
 const upsertTargetK8sCredential = `-- name: UpsertTargetK8sCredential :one
-INSERT INTO target_k8s_credentials (target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO target_k8s_credentials (target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, healthy)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (target_id) DO UPDATE
 SET kind = excluded.kind, api_server = excluded.api_server, token_last4 = excluded.token_last4, insecure = excluded.insecure,
     credential_enc = excluded.credential_enc, check_result = excluded.check_result, checked_at = excluded.checked_at,
-    updated_at = now()
-RETURNING target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at
+    healthy = excluded.healthy, updated_at = now()
+RETURNING target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at, healthy
 `
 
 type UpsertTargetK8sCredentialParams struct {
@@ -979,6 +1052,7 @@ type UpsertTargetK8sCredentialParams struct {
 	CheckResult   []byte
 	CheckedAt     pgtype.Timestamptz
 	CreatedBy     pgtype.Text
+	Healthy       bool
 }
 
 func (q *Queries) UpsertTargetK8sCredential(ctx context.Context, arg UpsertTargetK8sCredentialParams) (TargetK8sCredential, error) {
@@ -993,6 +1067,7 @@ func (q *Queries) UpsertTargetK8sCredential(ctx context.Context, arg UpsertTarge
 		arg.CheckResult,
 		arg.CheckedAt,
 		arg.CreatedBy,
+		arg.Healthy,
 	)
 	var i TargetK8sCredential
 	err := row.Scan(
@@ -1008,6 +1083,7 @@ func (q *Queries) UpsertTargetK8sCredential(ctx context.Context, arg UpsertTarge
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Healthy,
 	)
 	return i, err
 }

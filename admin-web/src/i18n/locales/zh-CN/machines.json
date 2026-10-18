@@ -178,6 +178,7 @@
     "checkedAt": "最近校验",
     "verify": "重新校验",
     "verified": "已重新校验",
+    "rotationRejected": "新凭据未通过校验，继续使用原凭据。",
     "replace": "更换凭据"
   }
 }

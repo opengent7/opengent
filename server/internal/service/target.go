@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -54,6 +56,9 @@ type TargetService struct {
 	// box 加密 K8s API 直连凭据（模式 B）；k8sCheck 为空时用 k8s.Check 访问集群。
 	box      *secret.Box
 	k8sCheck K8sChecker
+	// notifier 在凭据失效 / 恢复时通知租户管理员（为空时只写审计）。
+	notifier *notify.Notifier
+	logger   *slog.Logger
 }
 
 // NewTargetService 创建 TargetService。
@@ -85,6 +90,13 @@ func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.Execut
 		return nil, err
 	}
 	s.fillNodes(v, nodes)
+	if t.AccessMode == AccessModeAPI {
+		c, err := q.GetTargetK8sCredential(ctx, sqlc.GetTargetK8sCredentialParams{TenantID: t.TenantID, TargetID: t.ID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		v.Status = domain.APITargetStatus(v.Status, err == nil && c.Healthy)
+	}
 	if t.Visibility == "projects" {
 		if v.ProjectIDs, err = q.ListTargetAssignments(ctx, sqlc.ListTargetAssignmentsParams{TenantID: t.TenantID, TargetID: t.ID}); err != nil {
 			return nil, err
