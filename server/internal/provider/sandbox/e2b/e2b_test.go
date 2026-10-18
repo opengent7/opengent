@@ -86,7 +86,14 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case p == "/v2/sandboxes" && r.Method == http.MethodGet:
 		want := strings.TrimPrefix(r.URL.Query().Get("metadata"), metaInstance+"=")
-		states := r.URL.Query()["state"]
+		var states []string
+		for _, v := range r.URL.Query()["state"] {
+			states = append(states, strings.Split(v, ",")...)
+		}
+		if len(r.URL.Query()["state"]) > 1 {
+			writeJSON(http.StatusBadRequest, map[string]any{"code": 400, "message": "parameter 'state' is not exploded, but is specified multiple times"})
+			return
+		}
 		items := []any{}
 		for _, s := range f.sandboxes {
 			if (want == "" || s.instance == want) && (len(states) == 0 || contains(states, s.state)) {
@@ -265,7 +272,7 @@ func setup(t *testing.T) (*fakeE2B, *Driver, sandbox.Target, *recorder) {
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	rec := &recorder{}
-	d := &Driver{Allow: []string{"gw.example.com:7443", "gw.example.com:7444", "10.0.0.5:7445"}, PollInterval: time.Millisecond, TTL: 30 * time.Minute, Templates: rec}
+	d := &Driver{Allow: []string{"localhost:7443", "localhost:7444", "10.0.0.5:7445"}, PollInterval: time.Millisecond, TTL: 30 * time.Minute, Templates: rec}
 	return f, d, sandbox.Target{Driver: "e2b", Endpoint: srv.URL, APIKey: "key", SandboxURL: srv.URL}, rec
 }
 
@@ -290,7 +297,8 @@ func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
 	assert.Equal(t, name, c["templateID"])
 	assert.Equal(t, true, c["autoPause"])
 	assert.EqualValues(t, 1800, c["timeout"])
-	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"gw.example.com", "10.0.0.5"}}, c["network"])
+	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"localhost", "127.0.0.1", "10.0.0.5"}}, c["network"],
+		"host names are allowed together with their addresses")
 	assert.Equal(t, "ins_a", c["metadata"].(map[string]any)[metaInstance])
 	assert.NotContains(t, c, "envVars", "bootstrap variables go to og-init only")
 

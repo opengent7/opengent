@@ -90,7 +90,7 @@ func (h *e2bHarness) api(ctx context.Context, method, path string, body, out any
 
 // sandboxOf 按元数据找到实例的沙箱（经平台 API，不经 Provider）。
 func (h *e2bHarness) sandboxOf(ctx context.Context, inst provider.Instance) (id, state string, err error) {
-	q := url.Values{"metadata": {"opengent.instance=" + inst.ID}, "state": {"running", "paused"}}
+	q := url.Values{"metadata": {"opengent.instance=" + inst.ID}, "state": {"running,paused"}}
 	var items []struct {
 		SandboxID string `json:"sandboxID"`
 		State     string `json:"state"`
@@ -225,7 +225,7 @@ func TestE2BConformance(t *testing.T) {
 		t.Helper()
 		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
-				ID: instanceID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "conformance", InstanceClass: "standard-2c4g",
+				ID: instanceID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "conformance-" + strings.ToLower(instanceID[len(instanceID)-6:]), InstanceClass: "standard-2c4g",
 				CpuMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 4 << 30, RuntimeVersionID: rv, Image: image, SandboxLevel: "standard",
 			}); err != nil {
 				return err

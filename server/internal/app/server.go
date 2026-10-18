@@ -38,6 +38,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/instancetunnel"
 	"github.com/opengent7/opengent/server/internal/provider/node"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/opensandbox"
 	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
@@ -326,9 +327,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 	}
 	osb := &opensandbox.Driver{Allow: allow}
+	// E2B 协议（M2 U7，E2B Embed 上通过一致性测试）：模板构建状态记录到目标上。
+	e2bd := &e2b.Driver{Allow: allow, Templates: targets}
 	lc.Sandboxes.Drivers[domain.SandboxDriverOpenSandbox] = osb
-	targets.SetSandboxDrivers(map[string]service.SandboxDriver{domain.SandboxDriverOpenSandbox: osb})
-	// E2B 协议的驱动（provider/sandbox/e2b，M2 U7）在 E2B Embed 与 CubeSandbox 上通过一致性测试后注册；续期器已就绪。
+	lc.Sandboxes.Drivers[domain.SandboxDriverE2B] = e2bd
+	targets.SetSandboxDrivers(map[string]service.SandboxDriver{domain.SandboxDriverOpenSandbox: osb, domain.SandboxDriverE2B: e2bd})
 	renewer := service.NewSandboxRenewer(db, []string{domain.SandboxDriverE2B}, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
 	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
 	if images.Operator == "" {
