@@ -38,6 +38,8 @@ const (
 	phaseAwaitRebuildDelete   = "await_rebuild_delete"
 	phaseRestore              = "restore"
 	phaseAwaitRestore         = "await_restore"
+	phaseReclaimDelete        = "reclaim_delete"
+	phaseAwaitReclaimDelete   = "await_reclaim_delete"
 	snapshotJobPollInterval   = 2 * time.Second
 	snapshotAgentCallTimeout  = 30 * time.Second
 	snapshotStatusCallTimeout = 15 * time.Second
@@ -272,8 +274,11 @@ func (c *Controller) awaitSnapshot(ctx context.Context, op sqlc.Operation, inst 
 		return c.snapshotFailed(ctx, op, inst, st.Error)
 	}
 	nextPhase := phaseSnapshotResume
-	if op.Type == OpRebuild {
+	switch op.Type {
+	case OpRebuild:
 		nextPhase = phaseRebuildDelete
+	case OpReclaim:
+		nextPhase = phaseReclaimDelete
 	}
 	snap, err := c.loadSnapshot(ctx, op.TenantID, op.SnapshotID.String)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -319,7 +324,8 @@ func (c *Controller) snapshotFailed(ctx context.Context, op sqlc.Operation, inst
 			c.cleanupSnapshotObjects(ctx, inst, snap)
 		}
 	}
-	if op.Type != OpSnapshot {
+	// 回收的快照失败时与手动快照相同：回到快照前的状态，不删除任何数据。
+	if op.Type != OpSnapshot && op.Type != OpReclaim {
 		return c.fail(ctx, op, inst, ReasonSnapshotFailed, msg)
 	}
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -350,7 +356,18 @@ func (c *Controller) resumeAfterSnapshot(ctx context.Context, op sqlc.Operation,
 
 // snapshotOutcome 返回快照操作的最终结果：快照可用为成功，否则为失败并带上快照记录的原因。
 func snapshotOutcome(ctx context.Context, q *sqlc.Queries, op sqlc.Operation) (status, code, msg string, err error) {
-	if op.Type != OpSnapshot {
+	switch op.Type {
+	case OpSnapshot:
+	case OpReclaim:
+		// 回收只有在快照失败、回到原状态时才经过这里。
+		msg := "the reclaim did not complete"
+		if op.SnapshotID.Valid {
+			if snap, err := q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{TenantID: op.TenantID, ID: op.SnapshotID.String}); err == nil && snap.Error != "" {
+				msg = snap.Error
+			}
+		}
+		return OpStatusFailed, ReasonSnapshotFailed, msg, nil
+	default:
 		return OpStatusSucceeded, "", "", nil
 	}
 	if !op.SnapshotID.Valid {
@@ -403,6 +420,49 @@ func (c *Controller) rebuildDeleted(ctx context.Context, op sqlc.Operation, inst
 		return next{}, fmt.Errorf("clear placement of %s: %w", inst.ID, err)
 	}
 	return proceed, nil
+}
+
+// beginReclaim 选择回收的第一个阶段：要快照的先打包（实例先启动容器），否则直接删除计算资源与卷。实例不在任何节点上
+// 时无法快照，回到原状态；不快照时直接完成回收。
+func (c *Controller) beginReclaim(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	placed := c.placed(ctx, inst)
+	switch {
+	case op.SnapshotID.Valid && !placed:
+		return c.snapshotFailed(ctx, op, inst, "the node holding this instance has been removed")
+	case op.SnapshotID.Valid:
+		return c.beginSnapshotCapture(ctx, op)
+	case !placed:
+		return c.reclaimDeleted(ctx, op, inst)
+	}
+	return c.setPhase(ctx, op, phaseReclaimDelete, 0)
+}
+
+func (c *Controller) sendReclaimDelete(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	if !c.placed(ctx, inst) {
+		return c.reclaimDeleted(ctx, op, inst)
+	}
+	return c.send(ctx, op, inst, phaseReclaimDelete, phaseAwaitReclaimDelete, func(ctx context.Context, p Provider, attemptID string) error {
+		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst)})
+	})
+}
+
+// reclaimDeleted 在计算资源与卷删除后完成回收：有回收快照时归档（保留期内可以恢复），否则清除。
+func (c *Controller) reclaimDeleted(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	if !op.SnapshotID.Valid {
+		return c.purged(ctx, op, inst)
+	}
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.ArchiveInstance(ctx, sqlc.ArchiveInstanceParams{TenantID: inst.TenantID, ID: inst.ID, SnapshotID: op.SnapshotID}); err != nil {
+			return err
+		}
+		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
+		return err
+	})
+	if err != nil {
+		return next{}, fmt.Errorf("archive instance %s: %w", inst.ID, err)
+	}
+	c.o.Logger.InfoContext(ctx, "instance archived", "instance_id", inst.ID, "operation_id", op.ID, "snapshot_id", op.SnapshotID.String)
+	return finished, nil
 }
 
 // restoreSnapshotID 是重建后恢复的快照：显式指定的，否则是重建前快照。

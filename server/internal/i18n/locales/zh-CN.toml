@@ -173,3 +173,19 @@ other = "节点 {{.Node}} 无法恢复出站防火墙。平台已暂停该节点
 other = "节点出站防火墙已恢复"
 [notification.node_firewall_recovered.body]
 other = "节点 {{.Node}} 的出站防火墙已恢复。平台将按实例的原有运行意图恢复意外停止的实例。"
+
+[notification.instance_reclaim_notice.title]
+other = "实例将被回收：{{.Instance}}"
+[notification.instance_reclaim_notice.body]
+other = "实例「{{.Instance}}」长期未使用，将在 {{.ReclaimAt}} 之后回收。{{if .Snapshot}}回收前会保存快照，{{.RetentionDays}} 天内可以恢复。{{else}}回收后数据将被删除，无法恢复。{{end}}继续使用（唤醒或启动并访问）即可取消本次回收。"
+[mail.instance_reclaim_notice.subject]
+other = "实例将被回收：{{.Instance}}"
+[mail.instance_reclaim_notice.body]
+other = """你好，
+
+你的实例「{{.Instance}}」长期未使用，将在 {{.ReclaimAt}} 之后回收（释放计算资源与存储）。
+{{if .Snapshot}}回收前会保存快照，{{.RetentionDays}} 天内可以一键恢复。{{else}}回收后数据将被删除，无法恢复。{{end}}
+
+继续使用（唤醒或启动并访问）即可取消本次回收：
+{{.URL}}
+"""

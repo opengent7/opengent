@@ -59,8 +59,10 @@ func (s InstanceState) CountsAsRunning() bool {
 	return false
 }
 
-// CountsAsInstance 报告该状态是否计入"实例总数"配额：已清除或正在清除的实例不计入。
-func (s InstanceState) CountsAsInstance() bool { return s != StatePurged && s != StateDeleting }
+// CountsAsInstance 报告该状态是否计入"实例总数"配额：已清除或正在清除的实例不计入。归档的实例已释放计算资源与卷（数据在回收快照中，快照大小计入存储配额），不计入实例数；恢复时按新建校验（D-064）。
+func (s InstanceState) CountsAsInstance() bool {
+	return s != StatePurged && s != StateDeleting && s != StateArchived
+}
 
 // RunningStates 返回计入运行配额与节点已分配资源的状态（字符串形式，供查询使用）。
 func RunningStates() []string { return statesWhere(InstanceState.CountsAsRunning) }
@@ -193,17 +195,18 @@ func CheckAction(s InstanceState, a InstanceAction, admin bool) error {
 
 // instanceTransitions 是需求文档 §5.2 状态图中的全部边。控制器只按这些边推进状态。
 var instanceTransitions = map[InstanceState][]InstanceState{
-	StatePending:       {StateProvisioning, StateFailed},
-	StateProvisioning:  {StateStarting, StateFailed},
-	StateStarting:      {StateRunning, StateFailed},
-	StateRunning:       {StateHibernating, StateRestarting, StateStopping, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
-	StateHibernating:   {StateHibernated, StateFailed},
-	StateHibernated:    {StateWaking, StateStopped, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
-	StateWaking:        {StateRunning, StateFailed},
-	StateRestarting:    {StateRunning, StateFailed},
-	StateStopping:      {StateStopped, StateFailed},
-	StateStopped:       {StateStarting, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
-	StateReclaiming:    {StateArchived},
+	StatePending:      {StateProvisioning, StateFailed},
+	StateProvisioning: {StateStarting, StateFailed},
+	StateStarting:     {StateRunning, StateFailed},
+	StateRunning:      {StateHibernating, StateRestarting, StateStopping, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
+	StateHibernating:  {StateHibernated, StateFailed},
+	StateHibernated:   {StateWaking, StateStopped, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
+	StateWaking:       {StateRunning, StateFailed},
+	StateRestarting:   {StateRunning, StateFailed},
+	StateStopping:     {StateStopped, StateFailed},
+	StateStopped:      {StateStarting, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
+	// 回收（需求文档 §5.3.4）：快照完成且资源删除后归档；不快照时删除后直接清除；快照或删除失败时回到回收前的状态。
+	StateReclaiming:    {StateArchived, StatePurged, StateHibernated, StateStopped, StateFailed},
 	StateArchived:      {StateProvisioning, StatePurged},
 	StateFailed:        {StatePending, StateSnapshotting, StateRebuilding, StateDeletePending},
 	StateUnavailable:   {StateRunning, StateHibernated, StateStopped, StateRebuilding, StateDeletePending},

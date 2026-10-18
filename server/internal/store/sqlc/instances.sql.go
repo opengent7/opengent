@@ -11,6 +11,68 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const archiveInstance = `-- name: ArchiveInstance :one
+UPDATE agent_instances
+SET state = 'archived', node_id = NULL, sandbox_runtime = '', archive_snapshot_id = $1,
+    archive_expires_at = coalesce(archive_expires_at, now() + interval '30 days'), state_changed_at = now(), updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at
+`
+
+type ArchiveInstanceParams struct {
+	SnapshotID pgtype.Text
+	TenantID   string
+	ID         string
+}
+
+// 回收完成：释放放置，记录回收快照；保留期截止时间在开始回收时按策略写入（SetArchiveExpiry）。
+func (q *Queries) ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, archiveInstance, arg.SnapshotID, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+	)
+	return i, err
+}
+
 const clearInstancePlacement = `-- name: ClearInstancePlacement :exec
 UPDATE agent_instances
 SET target_id = coalesce($1, target_id), node_id = NULL, sandbox_runtime = '', updated_at = now()
@@ -71,7 +133,7 @@ const createInstance = `-- name: CreateInstance :one
 INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class,
                              cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
 VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at
 `
 
 type CreateInstanceParams struct {
@@ -142,6 +204,11 @@ func (q *Queries) CreateInstance(ctx context.Context, arg CreateInstanceParams) 
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
 		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
 	)
 	return i, err
 }
@@ -318,7 +385,7 @@ func (q *Queries) GetActiveOperation(ctx context.Context, arg GetActiveOperation
 }
 
 const getInstance = `-- name: GetInstance :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged'
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged'
 `
 
 type GetInstanceParams struct {
@@ -364,12 +431,17 @@ func (q *Queries) GetInstance(ctx context.Context, arg GetInstanceParams) (Agent
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
 		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
 	)
 	return i, err
 }
 
 const getInstanceAnyState = `-- name: GetInstanceAnyState :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at FROM agent_instances WHERE tenant_id = $1 AND id = $2
 `
 
 type GetInstanceAnyStateParams struct {
@@ -416,6 +488,11 @@ func (q *Queries) GetInstanceAnyState(ctx context.Context, arg GetInstanceAnySta
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
 		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
 	)
 	return i, err
 }
@@ -709,7 +786,7 @@ func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (I
 }
 
 const listIdleCandidates = `-- name: ListIdleCandidates :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at FROM agent_instances
 WHERE state = 'running'
   AND GREATEST(coalesce(last_active_at, '-infinity'), state_changed_at, coalesce(keep_awake_until, '-infinity')) < $1
 AND ($2::timestamptz IS NULL
@@ -776,6 +853,11 @@ func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidates
 			&i.NodeRecoveryNotBefore,
 			&i.TunnelCertSerial,
 			&i.SnapshotKey,
+			&i.ReclaimNoticeRef,
+			&i.ReclaimNoticeDay,
+			&i.ReclaimNoticeAt,
+			&i.ArchiveSnapshotID,
+			&i.ArchiveExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -788,7 +870,7 @@ func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidates
 }
 
 const listInstancesPage = `-- name: ListInstancesPage :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key FROM agent_instances i
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at FROM agent_instances i
 WHERE i.tenant_id = $1
   AND i.state <> 'purged'
   AND ($2::text IS NULL OR i.project_id = $2)
@@ -877,6 +959,11 @@ func (q *Queries) ListInstancesPage(ctx context.Context, arg ListInstancesPagePa
 			&i.NodeRecoveryNotBefore,
 			&i.TunnelCertSerial,
 			&i.SnapshotKey,
+			&i.ReclaimNoticeRef,
+			&i.ReclaimNoticeDay,
+			&i.ReclaimNoticeAt,
+			&i.ArchiveSnapshotID,
+			&i.ArchiveExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -889,7 +976,7 @@ func (q *Queries) ListInstancesPage(ctx context.Context, arg ListInstancesPagePa
 }
 
 const listInstancesToDrain = `-- name: ListInstancesToDrain :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at FROM agent_instances
 WHERE tenant_id = $1 AND node_id = $2
   AND desired_state = 'running'
   AND state NOT IN ('hibernated', 'stopped', 'failed', 'archived', 'purged', 'delete_pending', 'deleting')
@@ -947,6 +1034,11 @@ func (q *Queries) ListInstancesToDrain(ctx context.Context, arg ListInstancesToD
 			&i.NodeRecoveryNotBefore,
 			&i.TunnelCertSerial,
 			&i.SnapshotKey,
+			&i.ReclaimNoticeRef,
+			&i.ReclaimNoticeDay,
+			&i.ReclaimNoticeAt,
+			&i.ArchiveSnapshotID,
+			&i.ArchiveExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -959,7 +1051,7 @@ func (q *Queries) ListInstancesToDrain(ctx context.Context, arg ListInstancesToD
 }
 
 const listInstancesToStop = `-- name: ListInstancesToStop :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at FROM agent_instances
 WHERE tenant_id = $1
   AND ($2::text IS NULL OR project_id = $2)
   AND ($3::text IS NULL OR owner_id = $3)
@@ -1020,6 +1112,88 @@ func (q *Queries) ListInstancesToStop(ctx context.Context, arg ListInstancesToSt
 			&i.NodeRecoveryNotBefore,
 			&i.TunnelCertSerial,
 			&i.SnapshotKey,
+			&i.ReclaimNoticeRef,
+			&i.ReclaimNoticeDay,
+			&i.ReclaimNoticeAt,
+			&i.ArchiveSnapshotID,
+			&i.ArchiveExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReclaimCandidates = `-- name: ListReclaimCandidates :many
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at FROM agent_instances
+WHERE state IN ('hibernated', 'stopped') AND NOT pinned
+  AND GREATEST(coalesce(last_active_at, '-infinity'), created_at) < $1
+  AND ($2::text IS NULL OR id > $2)
+ORDER BY id
+LIMIT $3
+`
+
+type ListReclaimCandidatesParams struct {
+	Cutoff  pgtype.Timestamptz
+	AfterID pgtype.Text
+	MaxRows int32
+}
+
+// 长期未用回收的候选（平台作用域的系统任务，跨租户）：休眠或停止、未钉住，最近活跃时间（访问或创建中较晚者）早于
+// cutoff。是否到期、发哪一次提醒由调用方按生效策略判定。
+func (q *Queries) ListReclaimCandidates(ctx context.Context, arg ListReclaimCandidatesParams) ([]AgentInstance, error) {
+	rows, err := q.db.Query(ctx, listReclaimCandidates, arg.Cutoff, arg.AfterID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentInstance{}
+	for rows.Next() {
+		var i AgentInstance
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.State,
+			&i.DesiredState,
+			&i.TargetID,
+			&i.NodeID,
+			&i.InstanceClass,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.DiskBytes,
+			&i.RuntimeVersionID,
+			&i.Image,
+			&i.SandboxRuntime,
+			&i.ActualState,
+			&i.ActualDetail,
+			&i.StatusReason,
+			&i.StatusMessage,
+			&i.DeleteAfter,
+			&i.Pinned,
+			&i.LastActiveAt,
+			&i.StateChangedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SandboxLevel,
+			&i.KeepAwakeUntil,
+			&i.SessionRevokeVersion,
+			&i.ActualStateChangedAt,
+			&i.NodeRecoveryAttempts,
+			&i.NodeRecoveryNotBefore,
+			&i.TunnelCertSerial,
+			&i.SnapshotKey,
+			&i.ReclaimNoticeRef,
+			&i.ReclaimNoticeDay,
+			&i.ReclaimNoticeAt,
+			&i.ArchiveSnapshotID,
+			&i.ArchiveExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1138,7 +1312,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 }
 
 const lockInstance = `-- name: LockInstance :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR UPDATE
 `
 
 type LockInstanceParams struct {
@@ -1184,6 +1358,11 @@ func (q *Queries) LockInstance(ctx context.Context, arg LockInstanceParams) (Age
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
 		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
 	)
 	return i, err
 }
@@ -1489,7 +1668,7 @@ func (q *Queries) RecordOperationProviderResult(ctx context.Context, arg RecordO
 const renameInstance = `-- name: RenameInstance :one
 UPDATE agent_instances SET name = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at
 `
 
 type RenameInstanceParams struct {
@@ -1536,6 +1715,11 @@ func (q *Queries) RenameInstance(ctx context.Context, arg RenameInstanceParams) 
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
 		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
 	)
 	return i, err
 }
@@ -1569,6 +1753,22 @@ func (q *Queries) ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) 
 		arg.InstanceClass,
 		arg.ID,
 	)
+	return err
+}
+
+const setArchiveExpiry = `-- name: SetArchiveExpiry :exec
+UPDATE agent_instances SET archive_expires_at = $1, updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+`
+
+type SetArchiveExpiryParams struct {
+	ExpiresAt pgtype.Timestamptz
+	TenantID  string
+	ID        string
+}
+
+func (q *Queries) SetArchiveExpiry(ctx context.Context, arg SetArchiveExpiryParams) error {
+	_, err := q.db.Exec(ctx, setArchiveExpiry, arg.ExpiresAt, arg.TenantID, arg.ID)
 	return err
 }
 
@@ -1607,7 +1807,7 @@ func (q *Queries) SetInstanceDesiredState(ctx context.Context, arg SetInstanceDe
 const setInstanceKeepAwake = `-- name: SetInstanceKeepAwake :one
 UPDATE agent_instances SET keep_awake_until = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at
 `
 
 type SetInstanceKeepAwakeParams struct {
@@ -1654,6 +1854,11 @@ func (q *Queries) SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepA
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
 		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
 	)
 	return i, err
 }
@@ -1661,7 +1866,7 @@ func (q *Queries) SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepA
 const setInstancePinned = `-- name: SetInstancePinned :one
 UPDATE agent_instances SET pinned = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at
 `
 
 type SetInstancePinnedParams struct {
@@ -1708,6 +1913,11 @@ func (q *Queries) SetInstancePinned(ctx context.Context, arg SetInstancePinnedPa
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
 		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
 	)
 	return i, err
 }
@@ -1889,6 +2099,31 @@ func (q *Queries) SetOperationSnapshotParams(ctx context.Context, arg SetOperati
 	return i, err
 }
 
+const setReclaimNotice = `-- name: SetReclaimNotice :exec
+UPDATE agent_instances
+SET reclaim_notice_ref = $1, reclaim_notice_day = $2, reclaim_notice_at = $3, updated_at = now()
+WHERE tenant_id = $4 AND id = $5
+`
+
+type SetReclaimNoticeParams struct {
+	Ref      pgtype.Timestamptz
+	Day      pgtype.Int4
+	At       pgtype.Timestamptz
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) SetReclaimNotice(ctx context.Context, arg SetReclaimNoticeParams) error {
+	_, err := q.db.Exec(ctx, setReclaimNotice,
+		arg.Ref,
+		arg.Day,
+		arg.At,
+		arg.TenantID,
+		arg.ID,
+	)
+	return err
+}
+
 const touchInstanceActivity = `-- name: TouchInstanceActivity :exec
 UPDATE agent_instances SET last_active_at = $1
 WHERE tenant_id = $2 AND id = $3
@@ -1915,7 +2150,7 @@ SET state = $1,
     state_changed_at = now(),
     updated_at = now()
 WHERE tenant_id = $4 AND id = $5
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at
 `
 
 type UpdateInstanceStateParams struct {
@@ -1970,6 +2205,11 @@ func (q *Queries) UpdateInstanceState(ctx context.Context, arg UpdateInstanceSta
 		&i.NodeRecoveryNotBefore,
 		&i.TunnelCertSerial,
 		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
 	)
 	return i, err
 }

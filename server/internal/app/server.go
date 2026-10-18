@@ -139,6 +139,8 @@ type Server struct {
 	Bus *pubsub.Postgres
 	// DB 用于后台维护任务（事件清理）。
 	DB *store.Store
+	// Reclaim 是长期未用回收的检查（由生命周期队列周期执行；测试中可直接调用）。
+	Reclaim *service.ReclaimService
 }
 
 // eventPruneInterval 是清理过期事件的间隔。
@@ -406,7 +408,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	api.Usage = usage
 	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)
 	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
-	return &Server{Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
+	reclaim := service.NewReclaimService(db, lc.Queue, notifier, rec, logger.With("component", "reclaim"))
+	if snapshotStorage != nil {
+		reclaim.EnableSnapshots()
+	}
+	lc.Controller.SetReclaimSweeper(reclaim)
+	return &Server{Reclaim: reclaim, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

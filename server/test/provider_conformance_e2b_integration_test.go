@@ -300,7 +300,9 @@ func TestE2BConformance(t *testing.T) {
 	if err := driver.Ensure(ctx, target, req); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = driver.Delete(context.Background(), target, provider.DeleteRequest{Instance: req.Instance}) })
+	t.Cleanup(func() {
+		_ = driver.Delete(context.Background(), target, provider.DeleteRequest{Instance: req.Instance})
+	})
 	if err := driver.Renew(ctx, target, req.Instance); err != nil {
 		t.Fatalf("renew: %v", err)
 	}

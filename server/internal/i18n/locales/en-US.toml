@@ -173,3 +173,19 @@ other = "Node {{.Node}} cannot restore its egress firewall. New instance placeme
 other = "Node egress firewall restored"
 [notification.node_firewall_recovered.body]
 other = "The egress firewall on node {{.Node}} is healthy again. Unexpectedly stopped instances will be recovered according to their existing desired state."
+
+[notification.instance_reclaim_notice.title]
+other = "Instance will be reclaimed: {{.Instance}}"
+[notification.instance_reclaim_notice.body]
+other = "Instance {{.Instance}} has not been used for a long time and will be reclaimed after {{.ReclaimAt}}. {{if .Snapshot}}A snapshot is taken first; you can restore it within {{.RetentionDays}} days.{{else}}Its data will be deleted and cannot be recovered.{{end}} Using it again (wake or start it and open it) cancels this reclaim."
+[mail.instance_reclaim_notice.subject]
+other = "Instance will be reclaimed: {{.Instance}}"
+[mail.instance_reclaim_notice.body]
+other = """Hello,
+
+Your instance {{.Instance}} has not been used for a long time and will be reclaimed (compute and storage released) after {{.ReclaimAt}}.
+{{if .Snapshot}}A snapshot is taken first; you can restore it within {{.RetentionDays}} days.{{else}}Its data will be deleted and cannot be recovered.{{end}}
+
+Using it again (wake or start it and open it) cancels this reclaim:
+{{.URL}}
+"""
