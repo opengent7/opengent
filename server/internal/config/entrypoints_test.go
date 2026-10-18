@@ -79,9 +79,29 @@ func TestLoadRuntimeEntrypointEnv(t *testing.T) {
 		runtime.InitSocket != "/tmp/init.sock" || runtime.AgentUID != 20002 {
 		t.Fatalf("runtime-agent config: %+v, err %v", runtime, err)
 	}
-	init := LoadOGInitEnv()
-	if init.LogLevel != "warn" || init.T3Bin != "/opt/t3" || init.RuntimeAgentBin != "/opt/runtime-agent" {
-		t.Fatalf("og-init config: %+v", init)
+	init, err := LoadOGInitEnv()
+	if err != nil || init.LogLevel != "warn" || init.T3Bin != "/opt/t3" || init.RuntimeAgentBin != "/opt/runtime-agent" ||
+		init.AgentUID != 20002 || init.AgentGID != 20002 || init.RuntimeUID != 10002 || init.T3Port != 3773 {
+		t.Fatalf("og-init config: %+v, err %v", init, err)
+	}
+}
+
+func TestLoadOGInitEnvPerInstanceIdentity(t *testing.T) {
+	t.Setenv("OPENGENT_AGENT_UID", "200010")
+	t.Setenv("OPENGENT_RUNTIME_UID", "200011")
+	t.Setenv("OPENGENT_T3_PORT", "40002")
+	c, err := LoadOGInitEnv()
+	if err != nil || c.AgentUID != 200010 || c.AgentGID != 200010 || c.RuntimeUID != 200011 || c.RuntimeGID != 200011 || c.T3Port != 40002 {
+		t.Fatalf("og-init config: %+v, err %v", c, err)
+	}
+	t.Setenv("OPENGENT_RUNTIME_UID", "200010")
+	if _, err := LoadOGInitEnv(); err == nil {
+		t.Fatal("agent and og-runtime must differ")
+	}
+	t.Setenv("OPENGENT_RUNTIME_UID", "200011")
+	t.Setenv("OPENGENT_T3_PORT", "70000")
+	if _, err := LoadOGInitEnv(); err == nil {
+		t.Fatal("the T3 port must be a TCP port")
 	}
 }
 
