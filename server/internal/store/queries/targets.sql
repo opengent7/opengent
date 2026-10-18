@@ -124,25 +124,39 @@ UPDATE target_nodes SET used = $2, running_instances = $3, last_heartbeat_at = $
 UPDATE target_nodes SET connected_at = NULL, updated_at = now() WHERE id = $1;
 
 -- name: UpsertTargetK8sCredential :one
-INSERT INTO target_k8s_credentials (target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO target_k8s_credentials (target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, healthy)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (target_id) DO UPDATE
 SET kind = excluded.kind, api_server = excluded.api_server, token_last4 = excluded.token_last4, insecure = excluded.insecure,
     credential_enc = excluded.credential_enc, check_result = excluded.check_result, checked_at = excluded.checked_at,
-    updated_at = now()
+    healthy = excluded.healthy, updated_at = now()
 RETURNING *;
 
 -- name: GetTargetK8sCredential :one
 SELECT * FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2;
 
 -- name: SetTargetK8sCredentialCheck :one
-UPDATE target_k8s_credentials SET check_result = $3, checked_at = $4, updated_at = now()
+UPDATE target_k8s_credentials SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
 RETURNING *;
 
+-- name: GetTargetK8sCredentialForUpdate :one
+-- 更换凭据时锁定当前凭据，先校验新凭据再决定是否替换。
+SELECT * FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE;
+
+-- name: RecordTargetK8sCredentialCheck :one
+-- 定期校验的结果写入（平台作用域）。返回写入前的 healthy：与新结果不同说明由这一次翻转，由它负责通知；行锁让多个控制面副本
+-- 串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
+UPDATE target_k8s_credentials c
+SET check_result = sqlc.arg('check_result'), checked_at = sqlc.arg('checked_at'), healthy = sqlc.arg('healthy'), updated_at = now()
+FROM (SELECT o.target_id, o.healthy FROM target_k8s_credentials o
+      WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.target_id = sqlc.arg('target_id') FOR UPDATE) old
+WHERE c.target_id = old.target_id AND c.credential_enc = sqlc.arg('credential_enc')
+RETURNING old.healthy AS was_healthy;
+
 -- name: ListK8sAPITargets :many
--- 模式 B 的集群（平台作用域）：控制面为凭据校验通过的集群运行调和与组件部署。
-SELECT t.id, t.tenant_id, t.name, c.credential_enc, c.check_result
+-- 模式 B 的集群（平台作用域）：控制面定期重新校验凭据，为凭据健康的集群运行调和与组件部署。
+SELECT t.id, t.tenant_id, t.name, c.credential_enc, c.check_result, c.checked_at, c.healthy
 FROM execution_targets t
 JOIN target_k8s_credentials c ON c.tenant_id = t.tenant_id AND c.target_id = t.id
 WHERE t.access_mode = 'api'

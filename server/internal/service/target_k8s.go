@@ -78,7 +78,7 @@ func apiTarget(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) 
 }
 
 // SetK8sCredential 保存（或更换）模式 B 的集群凭据并立即校验（租户管理员，需求文档 §8.3.1）。生产模式拒绝跳过 TLS 校验；
-// 校验未通过也保存，管理员补齐权限后可以重新校验。
+// 首次保存时校验未通过也保存，管理员补齐权限后可以重新校验；更换健康的凭据时新凭据必须通过校验。
 func (s *TargetService) SetK8sCredential(ctx context.Context, targetID string, in K8sCredentialInput) (*K8sCredentialView, error) {
 	if s.box == nil || !s.box.Configured() {
 		return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
@@ -102,16 +102,26 @@ func (s *TargetService) SetK8sCredential(ctx context.Context, targetID string, i
 		if err != nil {
 			return err
 		}
+		current, err := q.GetTargetK8sCredentialForUpdate(ctx, sqlc.GetTargetK8sCredentialForUpdateParams{TenantID: sc.tenantID, TargetID: t.ID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		enc, err := s.box.Seal(raw, k8sCredentialPurpose(sc.tenantID, t.ID))
 		if err != nil {
 			return err
 		}
 		// 校验访问外部集群，可能较慢；在事务中进行，保证保存的结果与凭据一致。
 		res := s.checkK8s(ctx, parsed)
+		// 在线轮换（M2 B3）：当前凭据健康时，新凭据必须先通过校验才替换，避免一次填错让集群停止调和。
+		if err == nil && current.Healthy && !res.OK() {
+			return errs.New(errs.CodeInvalidArgument, "the new credential failed the check; the current credential is kept").
+				WithDetails(map[string]any{"field": "credential", "check": res})
+		}
 		check, _ := json.Marshal(res)
 		row, err := q.UpsertTargetK8sCredential(ctx, sqlc.UpsertTargetK8sCredentialParams{
 			TargetID: t.ID, TenantID: sc.tenantID, Kind: in.Kind, ApiServer: parsed.APIServer, TokenLast4: parsed.TokenLast4,
 			Insecure: parsed.Insecure, CredentialEnc: enc, CheckResult: check, CheckedAt: ts(res.CheckedAt), CreatedBy: text(sc.userID),
+			Healthy: res.OK(),
 		})
 		if err != nil {
 			return err
@@ -145,7 +155,7 @@ func (s *TargetService) GetK8sCredential(ctx context.Context, targetID string) (
 	return out, err
 }
 
-// VerifyK8sCredential 用已保存的凭据重新校验（租户管理员；凭据健康检查 B3 复用 RecheckK8sCredential）。
+// VerifyK8sCredential 用已保存的凭据重新校验（租户管理员；定期健康检查见 K8sAPIRunner）。
 func (s *TargetService) VerifyK8sCredential(ctx context.Context, targetID string) (*K8sCredentialView, error) {
 	var out *K8sCredentialView
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
@@ -163,7 +173,7 @@ func (s *TargetService) VerifyK8sCredential(ctx context.Context, targetID string
 		res := s.checkK8s(ctx, parsed)
 		check, _ := json.Marshal(res)
 		if row, err = q.SetTargetK8sCredentialCheck(ctx, sqlc.SetTargetK8sCredentialCheckParams{
-			TenantID: sc.tenantID, TargetID: targetID, CheckResult: check, CheckedAt: ts(res.CheckedAt),
+			TenantID: sc.tenantID, TargetID: targetID, CheckResult: check, CheckedAt: ts(res.CheckedAt), Healthy: res.OK(),
 		}); err != nil {
 			return err
 		}

@@ -1304,6 +1304,16 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         },
         updated_at: now,
       };
+      // 在线轮换：当前凭据健康时，未通过校验的新凭据不替换（错误详情带新凭据的校验结果）。
+      if (stored?.check.ok === true)
+        return json(route, 400, {
+          error: {
+            code: "INVALID_ARGUMENT",
+            message: "rejected",
+            request_id: "req_test",
+            details: { field: "credential", check: cred.check },
+          },
+        });
       state.k8sCredentials[id!] = cred;
       return json(route, 200, cred);
     }

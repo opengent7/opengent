@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -22,14 +22,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// K8sAPIRunner 在控制面驱动模式 B 的集群（需求文档 §8.3.1；M2 B2）：为每个凭据校验通过的集群运行 AgentInstance 的调和
+// K8sAPIRunner 在控制面驱动模式 B 的集群（需求文档 §8.3.1；M2 B2、B3）：定期重新校验凭据，为每个凭据健康的集群运行 AgentInstance 的调和
 // （与 Operator 共用 Reconciler，在集群中以 Lease 选主，多个控制面副本只有一个在调和），并部署 / 升级集群内组件
 // （隧道组件与出站代理）。隧道组件尚未注册时为它签发注册令牌。
 type K8sAPIRunner struct {
 	targets  *TargetService
 	images   K8sComponentImages
 	interval time.Duration
-	logger   *slog.Logger
+	// recheck 是凭据健康检查的间隔（M2 B3：吊销后 5 分钟内 NotReady）。
+	recheck time.Duration
+	logger  *slog.Logger
 	// reconcile 运行一个集群的调和直到 ctx 取消（默认 k8s.RunPlatformReconciler）。
 	reconcile func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error
 
@@ -55,11 +57,16 @@ const registrationRetry = 30 * time.Minute
 // NewK8sAPIRunner 创建 K8sAPIRunner。
 func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, logger *slog.Logger) *K8sAPIRunner {
 	return &K8sAPIRunner{
-		targets: targets, images: images, interval: 30 * time.Second, logger: logger, running: map[string]*apiCluster{},
+		targets: targets, images: images, interval: 30 * time.Second, recheck: 2 * time.Minute, logger: logger, running: map[string]*apiCluster{},
 		reconcile: func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error {
 			return k8s.RunPlatformReconciler(ctx, p.Config, "", logger)
 		},
 	}
+}
+
+// SetIntervals 调整同步与凭据健康检查的间隔（在 Run 之前调用；测试用）。
+func (r *K8sAPIRunner) SetIntervals(sync, recheck time.Duration) {
+	r.interval, r.recheck = sync, recheck
 }
 
 // Run 定期同步直到 ctx 取消，退出前停止全部调和。
@@ -89,21 +96,41 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	desired := map[string]bool{}
-	for _, row := range rows {
-		var check k8s.CheckResult
-		if err := json.Unmarshal(row.CheckResult, &check); err != nil || !check.OK() {
-			continue
-		}
-		parsed, err := r.targets.openK8sCredential(sqlc.TargetK8sCredential{TargetID: row.ID, TenantID: row.TenantID, CredentialEnc: row.CredentialEnc})
+	// 凭据到期重新校验（并发进行，每个集群最多 30 秒），再为健康的集群运行调和与部署组件。凭据失效时停止调和，
+	// 已运行的 Pod 与隧道组件不受影响。
+	parsed := make([]*k8s.Parsed, len(rows))
+	healthy := make([]bool, len(rows))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(8)
+	for i, row := range rows {
+		p, err := r.targets.openK8sCredential(sqlc.TargetK8sCredential{TargetID: row.ID, TenantID: row.TenantID, CredentialEnc: row.CredentialEnc})
 		if err != nil {
 			r.logger.WarnContext(ctx, "open kubernetes credential", "target_id", row.ID, "error", err)
 			continue
 		}
+		parsed[i], healthy[i] = p, row.Healthy
+		if row.CheckedAt.Valid && time.Since(row.CheckedAt.Time) < r.recheck {
+			continue
+		}
+		g.Go(func() error {
+			h, err := r.targets.RecheckK8sCredential(gctx, row, p)
+			if err != nil {
+				r.logger.WarnContext(gctx, "recheck kubernetes credential", "target_id", row.ID, "error", err)
+			}
+			healthy[i] = h
+			return nil
+		})
+	}
+	_ = g.Wait()
+	desired := map[string]bool{}
+	for i, row := range rows {
+		if parsed[i] == nil || !healthy[i] {
+			continue
+		}
 		desired[row.ID] = true
 		sum := sha256.Sum256(row.CredentialEnc)
-		r.ensureReconciling(row.ID, hex.EncodeToString(sum[:8]), parsed)
-		if err := r.deploy(ctx, row, parsed); err != nil {
+		r.ensureReconciling(row.ID, hex.EncodeToString(sum[:8]), parsed[i])
+		if err := r.deploy(ctx, row, parsed[i]); err != nil {
 			r.logger.WarnContext(ctx, "deploy in-cluster components", "target_id", row.ID, "error", err)
 		}
 	}

@@ -202,6 +202,8 @@ type Querier interface {
 	GetSnapshotByID(ctx context.Context, arg GetSnapshotByIDParams) (Snapshot, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
 	GetTargetK8sCredential(ctx context.Context, arg GetTargetK8sCredentialParams) (TargetK8sCredential, error)
+	// 更换凭据时锁定当前凭据，先校验新凭据再决定是否替换。
+	GetTargetK8sCredentialForUpdate(ctx context.Context, arg GetTargetK8sCredentialForUpdateParams) (TargetK8sCredential, error)
 	GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (TargetNode, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	// 设置租户品牌时校验 Logo 属于本租户。
@@ -287,7 +289,7 @@ type Querier interface {
 	// 停用租户、归档项目、移出成员、停用账号时需要停止的实例（需求文档 §5.3.5、§6.8.2）：仍可能占用计算资源的实例。
 	// project_id / owner_id 为空表示不按该条件过滤。
 	ListInstancesToStop(ctx context.Context, arg ListInstancesToStopParams) ([]AgentInstance, error)
-	// 模式 B 的集群（平台作用域）：控制面为凭据校验通过的集群运行调和与组件部署。
+	// 模式 B 的集群（平台作用域）：控制面定期重新校验凭据，为凭据健康的集群运行调和与组件部署。
 	ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow, error)
 	// 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
 	ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvider, error)
@@ -411,6 +413,9 @@ type Querier interface {
 	// 节点回报指令结果。operation_id 中带有发送时的 attempts，只接受当前这一次发送的结果；
 	// 并且只接受实例放置在该节点上的操作（平台作用域，按节点限定）。
 	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)
+	// 定期校验的结果写入（平台作用域）。返回写入前的 healthy：与新结果不同说明由这一次翻转，由它负责通知；行锁让多个控制面副本
+	// 串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
+	RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (bool, error)
 	RemoveProjectMember(ctx context.Context, arg RemoveProjectMemberParams) (int64, error)
 	RenameInstance(ctx context.Context, arg RenameInstanceParams) (AgentInstance, error)
 	// 证书续期：只有当前证书可以换新，且实例未处于删除流程。

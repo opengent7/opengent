@@ -178,6 +178,7 @@
     "checkedAt": "Last checked",
     "verify": "Check again",
     "verified": "Checked again",
+    "rotationRejected": "The new credential failed the check; the current credential is kept.",
     "replace": "Replace credentials"
   }
 }

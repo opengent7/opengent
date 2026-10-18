@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,7 @@ func TestKubernetesAPIMode(t *testing.T) {
 	// 控制面同步：部署集群内组件（平台账号）、签发注册令牌、开始调和。
 	runCtx, stopRunner := context.WithCancel(ctx)
 	runnerDone := make(chan struct{})
+	lp.built.K8sAPI.SetIntervals(3*time.Second, 3*time.Second)
 	go func() { lp.built.K8sAPI.Run(runCtx); close(runnerDone) }()
 	t.Cleanup(func() { stopRunner(); <-runnerDone })
 	var token string
@@ -163,6 +165,39 @@ func TestKubernetesAPIMode(t *testing.T) {
 		tenantID: w.tenantA, projectID: w.p1, nodeID: nodeID,
 		caPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: lp.built.CA.Certificate().Raw})),
 	})
+
+	// 在线轮换（M2 B3）：当前凭据健康时，未通过校验的新凭据不替换。
+	r = c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
+		"kind": "token", "api_server": adminCfg.Host, "ca_pem": caPEM, "token": "not-a-valid-token-0000",
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
+	if last4 := c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), h).str("token_last4"); last4 == "0000" {
+		t.Fatal("a failing credential replaced the healthy one")
+	}
+
+	// 吊销平台账号的权限：定期校验发现后目标 NotReady 并通知租户管理员；隧道组件保持在线。
+	if out, err := exec.Command("kubectl", "--context", kubeContext, "delete", "clusterrolebinding/opengent-platform").CombinedOutput(); err != nil { //nolint:gosec // test-owned names
+		t.Fatalf("revoke: %v\n%s", err, out)
+	}
+	eventually(t, "target not ready after revocation", func() bool {
+		return c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).str("status") == "not_ready"
+	})
+	if !slices.Contains(notificationTypes(t, c, w.adminA), "k8s.credential.failed") {
+		t.Fatal("tenant admins must be notified when the credential fails")
+	}
+	if !lp.hub.Connected(nodeID) {
+		t.Fatal("the tunnel component must stay connected")
+	}
+	// 恢复权限：重新 Ready，并通知恢复。
+	if out, err := exec.Command("kubectl", "--context", kubeContext, "apply", "-f", manifest).CombinedOutput(); err != nil { //nolint:gosec // test-owned file
+		t.Fatalf("restore: %v\n%s", err, out)
+	}
+	eventually(t, "target ready after restoring permissions", func() bool {
+		return c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).str("status") == "ready"
+	})
+	if !slices.Contains(notificationTypes(t, c, w.adminA), "k8s.credential.recovered") {
+		t.Fatal("tenant admins must be notified when the credential recovers")
+	}
 }
 
 func ptrInt64(v int64) *int64 { return &v }

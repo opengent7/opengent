@@ -57,3 +57,20 @@ func TestNodeAndTargetStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestAPITargetStatus(t *testing.T) {
+	for _, tc := range []struct {
+		nodes   string
+		healthy bool
+		want    string
+	}{
+		{TargetReady, true, TargetReady},
+		{TargetReady, false, TargetNotReady},
+		{TargetPending, false, TargetPending},
+		{TargetNotReady, true, TargetNotReady},
+	} {
+		if got := APITargetStatus(tc.nodes, tc.healthy); got != tc.want {
+			t.Errorf("APITargetStatus(%s, %v) = %s, want %s", tc.nodes, tc.healthy, got, tc.want)
+		}
+	}
+}

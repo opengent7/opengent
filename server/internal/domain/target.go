@@ -89,3 +89,12 @@ func TargetStatus(nodes []NodeView) string {
 	}
 	return TargetNotReady
 }
+
+// APITargetStatus 叠加模式 B 的凭据健康（需求文档 §8.3.1；M2 B3）：凭据失效时控制面无法调和，节点（隧道组件）仍在线也显示
+// NotReady 且不调度；已运行的实例不受影响。
+func APITargetStatus(nodesStatus string, credentialHealthy bool) string {
+	if !credentialHealthy && nodesStatus == TargetReady {
+		return TargetNotReady
+	}
+	return nodesStatus
+}

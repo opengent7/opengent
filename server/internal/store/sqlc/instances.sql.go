@@ -1040,6 +1040,11 @@ SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch
 FROM target_nodes n
 WHERE n.tenant_id = $2 AND n.target_id = ANY($3::text[])
   AND n.firewall_healthy
+  -- 模式 B 的集群凭据不健康时控制面停止调和，不调度新实例（M2 B3）。
+  AND NOT EXISTS (
+      SELECT 1 FROM execution_targets t
+      WHERE t.tenant_id = n.tenant_id AND t.id = n.target_id AND t.access_mode = 'api'
+        AND NOT EXISTS (SELECT 1 FROM target_k8s_credentials c WHERE c.tenant_id = t.tenant_id AND c.target_id = t.id AND c.healthy))
 ORDER BY n.created_at, n.id
 `
 
