@@ -207,12 +207,13 @@ func UnpackTar(r io.Reader, roots Roots) error {
 		}
 	}
 	// 目录的权限与时间最后设置：先设置会妨碍写入其中的文件（只读目录）或被写入改掉修改时间。
+	// 卷的根目录属于平台的卷布局（K8s 的 subPath 目录由 kubelet 以 root 创建，agent 只有组写权限），不能修改时保持原样。
 	for i := len(dirs) - 1; i >= 0; i-- {
 		d := dirs[i]
-		if err := d.root.Chmod(d.rel, d.mode); err != nil {
+		if err := d.root.Chmod(d.rel, d.mode); err != nil && (d.rel != "." || !errors.Is(err, fs.ErrPermission)) {
 			return err
 		}
-		if err := d.root.Chtimes(d.rel, d.mtime, d.mtime); err != nil {
+		if err := d.root.Chtimes(d.rel, d.mtime, d.mtime); err != nil && (d.rel != "." || !errors.Is(err, fs.ErrPermission)) {
 			return err
 		}
 	}

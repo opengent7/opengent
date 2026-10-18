@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 K3：e2e 的 Kubernetes 目标、可配置的隧道端口与网段）
+> 最后核对：2026-10-18（M2 E1：make e2e-m2）
 > 关联代码：deploy/compose/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
@@ -79,7 +79,7 @@ make runtime-image-push       # 输出 localhost:5000/opengent/runtime@sha256:�
 docker compose --profile objectstore up -d objectstore   # S3 API 127.0.0.1:9100，控制台 127.0.0.1:9101
 ```
 
-凭据取 `OPENGENT_OBJECTSTORE__ACCESS_KEY` / `OPENGENT_OBJECTSTORE__SECRET_KEY`（未设置时为开发默认值，生产必须改掉）。控制面从 S2 起读取 `OPENGENT_OBJECTSTORE__*`（`ENDPOINT` 为空表示未启用，示例见 `.env.example`）；改用外部服务时不启用本 profile，把 `ENDPOINT`、`SECURE`、`BUCKET`、`ADDRESSING_STYLE`（自建服务常用 `path`，云服务常用 `virtual`）指向它即可，桶需预先创建。
+凭据取 `OPENGENT_OBJECTSTORE__ACCESS_KEY` / `OPENGENT_OBJECTSTORE__SECRET_KEY`（未设置时为开发默认值，生产必须改掉）。实例按预签名 URL 直接上传 / 下载快照，URL 的主机就是 `ENDPOINT`，所以它必须在实例中也能访问：本地服务在 Compose 网络中的固定地址为 `<网段>.12:9000`（K8s 集群能直接访问 Compose 网络时使用它）。控制面从 S2 起读取 `OPENGENT_OBJECTSTORE__*`（`ENDPOINT` 为空表示未启用，示例见 `.env.example`）；改用外部服务时不启用本 profile，把 `ENDPOINT`、`SECURE`、`BUCKET`、`ADDRESSING_STYLE`（自建服务常用 `path`，云服务常用 `virtual`）指向它即可，桶需预先创建。
 
 ## 使用实例
 
@@ -94,6 +94,7 @@ docker compose --profile objectstore up -d objectstore   # S3 API 127.0.0.1:9100
 ```bash
 make e2e-m1a      # 独立的 Compose 项目 opengent-e2e 与临时 .env，结束后清理（E2E_KEEP=1 保留）
 E2E_RUNTIME_IMAGE=opengent/runtime:<版本> make e2e-m3 # M3 成员 Web（真实 Runtime）
+E2E_KUBECONTEXT=<一次性集群> E2E_RUNTIME_IMAGE=opengent/runtime:<版本> make e2e-m2 # M2：K8s 集群上的成员 Web 与 M2 检查
 make e2e-m1b      # 在 e2e-m1a 之上增加 M1b 检查（CI 运行这一项）
 ```
 
@@ -123,7 +124,7 @@ make e2e-m1b      # 在 e2e-m1a 之上增加 M1b 检查（CI 运行这一项）
 
 休眠 / 唤醒耗时（G5）：`E2E_BENCH=20` 在验证之后测量每种触发方式（经 Gateway 访问唤醒、`:wake`）各 20 次，并输出 P50 / P95 与阶段拆分（排队、启动到就绪、Runtime 首个响应）。用真实 Runtime 镜像测量时加上 `E2E_RUNTIME_IMAGE=opengent/runtime:<版本>`（`make runtime-image` 构建）与 `E2E_BENCH_PATH=/`，此时跳过依赖替身的验证。测试主机验收（M1b E2）：同时设置 `E2E_RUNTIME_IMAGE` 与 `E2E_ACCEPT=1`，在真实镜像的实例中检查 git、npm、PyPI、Go 模块代理、Debian 源与模型供应商可达，白名单外域名、直连 IP 与元数据地址不可达；`E2E_STATE_FILE`（与 `E2E_KEEP=1` 一起）保留状态文件，之后可对同一环境运行 `E2E_BASE_URL=… OPENGENT_E2E_STATE=… pnpm -C admin-web e2e:live`。其他选项：`E2E_HTTP_PORT`（8080 被占用时）、`E2E_REGISTRY_PORT`（5000 被占用时，例如 macOS 的 AirPlay 接收器）、`E2E_OGCTL`（主机上没有 Go 时使用预先编译的 ogctl），见脚本头部。
 
-Kubernetes 目标（M2 K3）：`E2E_TARGET=k8s E2E_KUBECONTEXT=<一次性集群上下文>` 与 `E2E_M3=1`、`E2E_RUNTIME_IMAGE` 一起使用时，准备阶段创建 Kubernetes 机器并让全部实例规格只允许 Kubernetes，然后以本地构建的 `opengent-e2e/{operator,egress}:<标签>` 镜像（`pullPolicy=Never`）在该集群中 Helm 安装 Operator Chart（模式 A，单副本），代替 Docker 机器注册；平台的注册、Tunnel Hub 与凭据代换地址改为 Compose 网络中 server / gateway 的容器地址（集群需能直接访问，OrbStack Kubernetes 满足），模型凭据走代换。结束时卸载 Chart，删除 `opengent-system` 与本次新建的实例命名空间。与本机另一套平台（如 `make dev`）同时运行时，用 `E2E_PROJECT`、`E2E_HTTP_PORT`、`E2E_REGISTRY_PORT`、`E2E_DB_PORT`、`E2E_MAILPIT_PORT`、`E2E_ENROLL_PORT`、`E2E_HUB_PORT`、`E2E_CREDENTIAL_PORT`、`E2E_SUBNET_PREFIX`（Compose 网段前三段）与 `E2E_IMAGE_TAG`（本地平台镜像标签）避开冲突；Docker 目标的 Node Agent 维护宿主机 nftables 表与 `opengent-egress` 容器，不能与另一套 Docker 机器同机运行。集群不能直接访问 Compose 容器地址时（Linux 主机上 Docker 拦截来自 Pod 网段的转发），设 `E2E_K8S_PLATFORM_HOST`（例如 K3s 的 cni0 网关 `10.42.0.1`），隧道端口发布在该地址并作为平台公开地址；集群不共用本机 Docker 的镜像时（K3s 的 containerd），用 `E2E_K8S_IMPORT="k3s ctr -n k8s.io images import -"` 导入 Operator 与出站代理镜像，Runtime 镜像经本地仓库拉取（K3s 需在 registries.yaml 中把 `127.0.0.1:<E2E_REGISTRY_PORT>` 配为 http 镜像源）。`E2E_SANDBOX_LEVEL=gvisor` 让规格使用 gVisor（集群配置见 `ops-k8s-target.md`）；`E2E_NO_BUILD=1` 使用已加载的平台镜像（在别处构建后 `docker load`）。对应的 Compose 变量（`OPENGENT_ENROLL_PORT`、`OPENGENT_HUB_PORT`、`OPENGENT_CREDENTIAL_PORT`、`OPENGENT_COMPOSE_SUBNET_PREFIX`、`OPENGENT_IMAGE_TAG`）见 `.env.example`。
+Kubernetes 目标（M2 K3）：`E2E_TARGET=k8s E2E_KUBECONTEXT=<一次性集群上下文>` 与 `E2E_M3=1`、`E2E_RUNTIME_IMAGE` 一起使用时，准备阶段创建 Kubernetes 机器并让全部实例规格只允许 Kubernetes，然后以本地构建的 `opengent-e2e/{operator,egress}:<标签>` 镜像（`pullPolicy=Never`）在该集群中 Helm 安装 Operator Chart（模式 A，单副本），代替 Docker 机器注册；平台的注册、Tunnel Hub 与凭据代换地址改为 Compose 网络中 server / gateway 的容器地址（集群需能直接访问，OrbStack Kubernetes 满足），模型凭据走代换。结束时卸载 Chart，删除 `opengent-system` 与本次新建的实例命名空间。与本机另一套平台（如 `make dev`）同时运行时，用 `E2E_PROJECT`、`E2E_HTTP_PORT`、`E2E_REGISTRY_PORT`、`E2E_DB_PORT`、`E2E_MAILPIT_PORT`、`E2E_ENROLL_PORT`、`E2E_HUB_PORT`、`E2E_CREDENTIAL_PORT`、`E2E_SUBNET_PREFIX`（Compose 网段前三段）与 `E2E_IMAGE_TAG`（本地平台镜像标签）避开冲突；Docker 目标的 Node Agent 维护宿主机 nftables 表与 `opengent-egress` 容器，不能与另一套 Docker 机器同机运行。集群不能直接访问 Compose 容器地址时（Linux 主机上 Docker 拦截来自 Pod 网段的转发），设 `E2E_K8S_PLATFORM_HOST`（例如 K3s 的 cni0 网关 `10.42.0.1`），隧道端口发布在该地址并作为平台公开地址；集群不共用本机 Docker 的镜像时（K3s 的 containerd），用 `E2E_K8S_IMPORT="k3s ctr -n k8s.io images import -"` 导入 Operator 与出站代理镜像，Runtime 镜像经本地仓库拉取（K3s 需在 registries.yaml 中把 `127.0.0.1:<E2E_REGISTRY_PORT>` 配为 http 镜像源）。`make e2e-m2`（`E2E_M2=1`，需要 `E2E_TARGET=k8s` 与 `E2E_M3=1`）另启用本地对象存储（`<网段>.12:9000`，自动建桶），在成员 Web 用例之后用 `ogctl e2e-m1a m2` 在 K8s 实例上检查：租户放行规则生效（国内镜像站，与测试环境到境外站点的连通性无关），白名单外域名、直连 IP 与元数据地址被拦截；写入家目录与 Workspace 后重建（重建前快照 → 删除并重新创建 → 恢复），数据完整；休眠、唤醒后数据仍在。`E2E_SANDBOX_LEVEL=gvisor` 让规格使用 gVisor（集群配置见 `ops-k8s-target.md`）；`E2E_NO_BUILD=1` 使用已加载的平台镜像（在别处构建后 `docker load`）。对应的 Compose 变量（`OPENGENT_ENROLL_PORT`、`OPENGENT_HUB_PORT`、`OPENGENT_CREDENTIAL_PORT`、`OPENGENT_COMPOSE_SUBNET_PREFIX`、`OPENGENT_IMAGE_TAG`）见 `.env.example`。
 
 ## 对外部署注意事项
 

@@ -79,6 +79,10 @@ func e2e(c *client, args []string) error {
 	trigger := fs.String("trigger", "both", "wake trigger: access, api or both (bench)")
 	path := fs.String("path", "/api/ping", "path requested through the gateway (bench)")
 	out := fs.String("json", "", "write the bench samples and summary to this file (bench)")
+	execMode := fs.String("exec", "k8s", "how to run commands in instances: k8s (kubectl exec) or docker (m2)")
+	kubeContext := fs.String("kube-context", "", "kubectl context of the cluster with the instances (m2)")
+	onTarget := fs.String("target", "", "create the instance on this target instead of letting the scheduler choose (m2)")
+	skipRebuild := fs.Bool("skip-rebuild", false, "skip the snapshot and rebuild round trip, e.g. without object storage (m2)")
 	_ = fs.Parse(args[1:])
 	if *stateFile == "" {
 		return errors.New("--state is required")
@@ -93,7 +97,7 @@ func e2e(c *client, args []string) error {
 			return err
 		}
 		return prepare(c, *stateFile, *image, *mailpit, *superEmail, *targetType, *sandboxLevel, initial)
-	case "verify", "bench", "accept":
+	case "verify", "bench", "accept", "m2":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
 		if err != nil {
@@ -104,6 +108,9 @@ func e2e(c *client, args []string) error {
 		}
 		if args[0] == "accept" {
 			return accept(c, &s)
+		}
+		if args[0] == "m2" {
+			return verifyM2(c, &s, m2Options{Exec: *execMode, KubeContext: *kubeContext, Target: *onTarget, SkipRebuild: *skipRebuild})
 		}
 		if args[0] == "bench" {
 			return benchE2E(c, &s, *samples, *trigger, *path, *out)

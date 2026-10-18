@@ -60,6 +60,11 @@ services:
       - "127.0.0.1:${OPENGENT_OBJECTSTORE_CONSOLE_PORT:-9101}:9001"
     volumes:
       - objectstore:/data
+    # 固定地址：实例按预签名 URL 直接上传 / 下载快照，URL 的主机就是 OPENGENT_OBJECTSTORE__ENDPOINT，
+    # 需要在实例中也能访问（例如 K8s 集群直接访问 Compose 网络时设为 <网段>.12:9000）。
+    networks:
+      default:
+        ipv4_address: ${OPENGENT_COMPOSE_SUBNET_PREFIX:-172.30.42}.12
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
       interval: 5s

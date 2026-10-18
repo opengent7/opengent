@@ -25,6 +25,8 @@
 #                                 用该命令从标准输入导入 docker save 的镜像，例如 "k3s ctr images import -"
 #   E2E_K8S_PLATFORM_HOST=ADDR    与 E2E_TARGET=k8s 一起使用：集群不能直接访问 Compose 容器地址时（Linux 上 Docker 拦截转发），
 #                                 把隧道端口发布在该宿主机地址（例如 K3s 的 cni0 网关 10.42.0.1）并作为平台公开地址
+#   E2E_M2=1                      与 E2E_TARGET=k8s、E2E_M3 一起使用（make e2e-m2）：启用对象存储，成员 Web 用例之后在 K8s 实例上
+#                                 检查出站负向用例、快照 / 重建往返与休眠唤醒（ogctl e2e-m1a m2）
 #   E2E_SANDBOX_LEVEL=gvisor      与 E2E_TARGET=k8s 一起使用：实例规格的沙箱等级（M2 N2；集群需有 handler 为 runsc 的 RuntimeClass）
 #   E2E_NO_BUILD=1                不构建平台镜像，使用已存在的 opengent/{server,gateway}:<E2E_IMAGE_TAG> 与
 #                                 opengent-e2e/{operator,egress}:<E2E_IMAGE_TAG>（例如在别处构建后 docker load 到测试机）
@@ -63,6 +65,10 @@ case "$TARGET" in
     ;;
   *) echo "E2E_TARGET must be docker or k8s" >&2; exit 1 ;;
 esac
+if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" != k8s ]; then
+  echo "E2E_M2 requires E2E_TARGET=k8s." >&2
+  exit 1
+fi
 SUBNET_PREFIX=${E2E_SUBNET_PREFIX:-172.30.42}
 IMAGE_TAG=${E2E_IMAGE_TAG:-local}
 kube() { kubectl --context "$E2E_KUBECONTEXT" "$@"; }
@@ -108,7 +114,7 @@ cleanup() {
     kube delete ns opengent-system --wait=false >/dev/null 2>&1 || true
   fi
   if [ "${E2E_KEEP:-}" != 1 ]; then
-    compose --profile node down -v >/dev/null 2>&1 || true
+    compose --profile node --profile objectstore down -v >/dev/null 2>&1 || true
     # 失败时实例可能残留。只在 CI 或显式同意时清理本机全部 OpenGent 实例，避免误删 make dev 环境中的实例。
     if [ "${CI:-}" = true ] || [ "${E2E_CLEAN_INSTANCES:-}" = 1 ]; then
       docker ps -aq --filter label=opengent.managed=true | xargs -r docker rm -f >/dev/null 2>&1 || true
@@ -154,6 +160,17 @@ cp deploy/compose/.env.example "$ENV_FILE"
     echo "OPENGENT_ENROLL_PUBLIC_ADDR=127.0.0.1:${E2E_ENROLL_PORT:-8443}"
     echo "OPENGENT_HUB_PUBLIC_ADDR=127.0.0.1:${E2E_HUB_PORT:-8444}"
   fi
+  if [ "${E2E_M2:-}" = 1 ]; then
+    # 快照经预签名 URL 在实例中直接上传 / 下载：对象存储使用 Compose 网络中的固定地址（K8s 集群可直接访问）。
+    echo "OPENGENT_OBJECTSTORE__ENDPOINT=$SUBNET_PREFIX.12:9000"
+    echo "OPENGENT_OBJECTSTORE__SECURE=false"
+    echo "OPENGENT_OBJECTSTORE__BUCKET=opengent"
+    echo "OPENGENT_OBJECTSTORE__ACCESS_KEY=opengent"
+    echo "OPENGENT_OBJECTSTORE__SECRET_KEY=$(openssl rand -hex 16)"
+    echo "OPENGENT_OBJECTSTORE__ADDRESSING_STYLE=path"
+    echo "OPENGENT_OBJECTSTORE_PORT=${E2E_OBJECTSTORE_PORT:-9100}"
+    echo "OPENGENT_OBJECTSTORE_CONSOLE_PORT=${E2E_OBJECTSTORE_CONSOLE_PORT:-9101}"
+  fi
   echo "GOPROXY=${GOPROXY:-https://proxy.golang.org,direct}"
   if [ -n "${E2E_HTTP_PORT:-}" ]; then
     echo "OPENGENT_HTTP_PORT=$E2E_HTTP_PORT"
@@ -170,6 +187,12 @@ chmod 600 "$ENV_FILE"
 echo "==> starting the platform (Compose project $PROJECT)"
 BUILD_FLAG=--build
 [ -z "${E2E_NO_BUILD:-}" ] || BUILD_FLAG=--no-build
+if [ "${E2E_M2:-}" = 1 ]; then
+  echo "==> starting the object store and creating the bucket"
+  compose --profile objectstore up -d --wait objectstore
+  secret=$(grep '^OPENGENT_OBJECTSTORE__SECRET_KEY=' "$ENV_FILE" | cut -d= -f2-)
+  compose exec -T -e MC_HOST_s="http://opengent:$secret@127.0.0.1:9000" objectstore mc mb -p s/opengent >/dev/null
+fi
 compose up -d "$BUILD_FLAG" --wait postgres mailpit registry server gateway
 
 if [ -n "${E2E_RUNTIME_IMAGE:-}" ]; then
@@ -200,6 +223,8 @@ ARGS=$(compose cp server:/var/lib/opengent/initial-admin-password - 2>/dev/null 
 if [ "$TARGET" = k8s ]; then
   echo "==> installing the Operator (mode A) into $E2E_KUBECONTEXT"
   kube get ns -l app.kubernetes.io/managed-by=opengent -o name | sort > "$WORK/ns-before"
+  # 上一次运行的清理不等待命名空间删除完成；仍在终止时 helm --create-namespace 会失败。
+  kube wait --for=delete ns/opengent-system --timeout=300s >/dev/null 2>&1 || true
   for c in operator egress; do
     [ -n "${E2E_NO_BUILD:-}" ] || docker build -q -f deploy/docker/Dockerfile --target $c --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
       -t "opengent-e2e/$c:$IMAGE_TAG" . >/dev/null
@@ -243,6 +268,11 @@ fi
 if [ "${E2E_M3:-}" = 1 ]; then
   echo "==> member Web against the real Runtime (Playwright)"
   E2E_BASE_URL="$OPENGENT_BASE_URL" E2E_STATE_FILE="$STATE" pnpm -C admin-web e2e:live
+fi
+
+if [ "${E2E_M2:-}" = 1 ]; then
+  echo "==> M2: egress negative cases, snapshot / rebuild round trip, hibernate and wake on a K8s instance"
+  "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec k8s --kube-context "$E2E_KUBECONTEXT"
 fi
 
 if [ -n "${E2E_ACCEPT:-}" ]; then
