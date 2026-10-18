@@ -128,6 +128,7 @@ flowchart LR
 | [ops-local-dev.md](runtime/ops-local-dev.md) | 有效 | 本地开发：工具链、常用命令、go run 调试、集成测试注意事项 |
 | [ops-deploy-compose.md](runtime/ops-deploy-compose.md) | 有效 | 单机 Compose 部署：首次启动、接入同机 Docker 机器、Runtime 镜像、使用实例、端到端检查、排障 |
 | [ops-deploy-helm.md](runtime/ops-deploy-helm.md) | 有效 | 平台 Helm Chart：安装、对外暴露（HTTP、节点注册与隧道）、数据库与对象存储、密钥与 CA 的生成与沿用、安全设置与当前限制 |
+| [ops-k8s-target.md](runtime/ops-k8s-target.md) | 有效 | K8s / K3s 执行目标的集群侧配置：K3s 上启用 gVisor（runsc 运行时、RuntimeClass）与已知限制 |
 | [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、配额、策略触发的停止 |
 | [spec-api-errors.md](runtime/spec-api-errors.md) | 有效 | 平台 API 与 Gateway 的错误格式、错误码与实例失败原因 |
 | [spec-usage-metering.md](runtime/spec-usage-metering.md) | 有效 | 用量计量口径：原始事件、小时汇总、指标与维度、保留期 |

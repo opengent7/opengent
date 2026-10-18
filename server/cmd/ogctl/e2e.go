@@ -71,6 +71,7 @@ func e2e(c *client, args []string) error {
 	image := fs.String("runtime-image", "", "digest-pinned Runtime image (prepare)")
 	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
 	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
+	sandboxLevel := fs.String("sandbox-level", "standard", "sandbox level of the instance classes when --target-type=kubernetes, e.g. gvisor (prepare)")
 	targetType := fs.String("target-type", "docker", "machine type to connect: docker (prints opengent-node register arguments) or kubernetes (prints helm --set-string arguments for the Operator chart; M2 K3) (prepare)")
 	checkEgress := fs.Bool("check-egress", false, "verify the egress proxy inside the instance with docker exec (verify)")
 	m1b := fs.Bool("m1b", false, "also run the M1b checks: admin web, scopes, egress rules and requests, forged names, hibernate and wake (verify; implies --check-egress)")
@@ -91,7 +92,7 @@ func e2e(c *client, args []string) error {
 		if err != nil {
 			return err
 		}
-		return prepare(c, *stateFile, *image, *mailpit, *superEmail, *targetType, initial)
+		return prepare(c, *stateFile, *image, *mailpit, *superEmail, *targetType, *sandboxLevel, initial)
 	case "verify", "bench", "accept":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
@@ -145,7 +146,7 @@ func createTenant(c *client, super, slug string) (adminEmail, adminPassword stri
 	return adminEmail, adminPassword, err
 }
 
-func prepare(c *client, stateFile, image, mailpit, superEmail, targetType, initial string) error {
+func prepare(c *client, stateFile, image, mailpit, superEmail, targetType, sandboxLevel, initial string) error {
 	s := e2eState{SuperEmail: superEmail}
 	suffix := randHex(3)
 
@@ -219,8 +220,8 @@ func prepare(c *client, stateFile, image, mailpit, superEmail, targetType, initi
 	}
 
 	if targetType == "kubernetes" {
-		step("tenant admin allows Kubernetes in every instance class")
-		if err := allowKubernetes(c, as(admin, s.Tenant)); err != nil {
+		step("tenant admin allows Kubernetes in every instance class (sandbox " + sandboxLevel + ")")
+		if err := allowKubernetes(c, as(admin, s.Tenant), sandboxLevel); err != nil {
 			return err
 		}
 	}
@@ -318,8 +319,8 @@ func helmArgs(install string) (string, error) {
 	return strings.Join(out, " "), nil
 }
 
-// allowKubernetes 让租户的全部实例规格允许 Kubernetes 目标（默认规格只允许 Docker）。
-func allowKubernetes(c *client, o opt) error {
+// allowKubernetes 让租户的全部实例规格只允许 Kubernetes 目标（默认规格只允许 Docker），并设置沙箱等级。
+func allowKubernetes(c *client, o opt, sandboxLevel string) error {
 	r := c.call(http.MethodGet, "/instance-classes", nil, o)
 	if err := expect("list instance classes", r, http.StatusOK, ""); err != nil {
 		return err
@@ -328,6 +329,7 @@ func allowKubernetes(c *client, o opt) error {
 	for _, it := range items {
 		cls, _ := it.(map[string]any)
 		cls["allowed_target_types"] = []string{"kubernetes"}
+		cls["sandbox_level"] = sandboxLevel
 		id, _ := cls["id"].(string)
 		if err := expect("update instance class "+id, c.call(http.MethodPut, "/instance-classes/"+id, cls, o), http.StatusOK, ""); err != nil {
 			return err

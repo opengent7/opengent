@@ -21,6 +21,13 @@
 #   E2E_TARGET=k8s                机器改为 Kubernetes 集群（M2 K3）：在 E2E_KUBECONTEXT 指定的一次性集群中以本地构建的镜像安装
 #                                 Operator Chart（模式 A），实例规格改为只允许 Kubernetes；集群需能直接访问 Compose 网络中的容器
 #                                 地址（OrbStack Kubernetes 满足）。与 E2E_M3 一起运行成员 Web 用例
+#   E2E_K8S_IMPORT=CMD            与 E2E_TARGET=k8s 一起使用：集群不共用本机 Docker 的镜像（如 K3s 的 containerd）时，
+#                                 用该命令从标准输入导入 docker save 的镜像，例如 "k3s ctr images import -"
+#   E2E_K8S_PLATFORM_HOST=ADDR    与 E2E_TARGET=k8s 一起使用：集群不能直接访问 Compose 容器地址时（Linux 上 Docker 拦截转发），
+#                                 把隧道端口发布在该宿主机地址（例如 K3s 的 cni0 网关 10.42.0.1）并作为平台公开地址
+#   E2E_SANDBOX_LEVEL=gvisor      与 E2E_TARGET=k8s 一起使用：实例规格的沙箱等级（M2 N2；集群需有 handler 为 runsc 的 RuntimeClass）
+#   E2E_NO_BUILD=1                不构建平台镜像，使用已存在的 opengent/{server,gateway}:<E2E_IMAGE_TAG> 与
+#                                 opengent-e2e/{operator,egress}:<E2E_IMAGE_TAG>（例如在别处构建后 docker load 到测试机）
 #   E2E_ENROLL_PORT / E2E_HUB_PORT / E2E_CREDENTIAL_PORT / E2E_MAILPIT_PORT / E2E_SUBNET_PREFIX / E2E_IMAGE_TAG
 #                                 与本机另一套平台（make dev）同时运行时改用的端口、Compose 网段前三段与本地镜像标签
 #   E2E_BENCH=N                   验证后测量休眠 / 唤醒耗时，每种触发方式 N 次（M1b L5）；
@@ -132,7 +139,12 @@ cp deploy/compose/.env.example "$ENV_FILE"
   echo "OPENGENT_ENROLL_PORT=${E2E_ENROLL_PORT:-8443}"
   echo "OPENGENT_HUB_PORT=${E2E_HUB_PORT:-8444}"
   echo "OPENGENT_CREDENTIAL_PORT=${E2E_CREDENTIAL_PORT:-8446}"
-  if [ "$TARGET" = k8s ]; then
+  if [ "$TARGET" = k8s ] && [ -n "${E2E_K8S_PLATFORM_HOST:-}" ]; then
+    echo "OPENGENT_TUNNEL_BIND=$E2E_K8S_PLATFORM_HOST"
+    echo "OPENGENT_ENROLL_PUBLIC_ADDR=$E2E_K8S_PLATFORM_HOST:${E2E_ENROLL_PORT:-8443}"
+    echo "OPENGENT_HUB_PUBLIC_ADDR=$E2E_K8S_PLATFORM_HOST:${E2E_HUB_PORT:-8444}"
+    echo "OPENGENT_CREDENTIAL_PUBLIC_ADDR=$E2E_K8S_PLATFORM_HOST:${E2E_CREDENTIAL_PORT:-8446}"
+  elif [ "$TARGET" = k8s ]; then
     # 集群内的 Operator 与出站代理直接访问 Compose 网络中的 server / gateway（容器端口）。
     echo "OPENGENT_ENROLL_PUBLIC_ADDR=$SUBNET_PREFIX.10:8443"
     echo "OPENGENT_HUB_PUBLIC_ADDR=$SUBNET_PREFIX.11:8444"
@@ -156,7 +168,9 @@ cp deploy/compose/.env.example "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 
 echo "==> starting the platform (Compose project $PROJECT)"
-compose up -d --build --wait postgres mailpit registry server gateway
+BUILD_FLAG=--build
+[ -z "${E2E_NO_BUILD:-}" ] || BUILD_FLAG=--no-build
+compose up -d "$BUILD_FLAG" --wait postgres mailpit registry server gateway
 
 if [ -n "${E2E_RUNTIME_IMAGE:-}" ]; then
   echo "==> pushing the Runtime image $E2E_RUNTIME_IMAGE to the local registry"
@@ -181,14 +195,17 @@ export OPENGENT_BASE_URL=http://localhost:${E2E_HTTP_PORT:-8080}
 echo "==> prepare: tenants, project, member invitation, Runtime version, model provider, machine"
 ARGS=$(compose cp server:/var/lib/opengent/initial-admin-password - 2>/dev/null | tar -xO | \
   "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" --mailpit "http://localhost:${E2E_MAILPIT_PORT:-8025}" \
-    --target-type "$([ "$TARGET" = k8s ] && echo kubernetes || echo docker)")
+    --target-type "$([ "$TARGET" = k8s ] && echo kubernetes || echo docker)" --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}")
 
 if [ "$TARGET" = k8s ]; then
   echo "==> installing the Operator (mode A) into $E2E_KUBECONTEXT"
   kube get ns -l app.kubernetes.io/managed-by=opengent -o name | sort > "$WORK/ns-before"
   for c in operator egress; do
-    docker build -q -f deploy/docker/Dockerfile --target $c --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
+    [ -n "${E2E_NO_BUILD:-}" ] || docker build -q -f deploy/docker/Dockerfile --target $c --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
       -t "opengent-e2e/$c:$IMAGE_TAG" . >/dev/null
+    if [ -n "${E2E_K8S_IMPORT:-}" ]; then
+      docker save "opengent-e2e/$c:$IMAGE_TAG" | sh -c "$E2E_K8S_IMPORT" >/dev/null
+    fi
   done
   # shellcheck disable=SC2086 # ARGS 是多个参数
   helm --kube-context "$E2E_KUBECONTEXT" upgrade --install opengent-operator deploy/helm/opengent-operator \
