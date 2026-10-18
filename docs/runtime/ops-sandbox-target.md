@@ -1,10 +1,10 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 U7：E2B 协议驱动在 E2B Embed 上通过一致性测试并注册）
+> 最后核对：2026-10-19（M2 U7：CubeSandbox 方言，E2B Embed 与 CubeSandbox 均通过一致性测试）
 > 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go
 
-沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 上通过；CubeSandbox 的方言差异待验证）。
+沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。
 
 ## OpenSandbox（自托管）
 
@@ -45,10 +45,20 @@ OpenSandbox 服务端的要求（Docker 后端）：
 - 休眠为暂停（保留文件系统与内存），唤醒为恢复；删除即删除沙箱与数据，没有独立的数据卷。
 - 续期：控制面每 5 分钟把运行中实例的剩余时长重置为 1 小时；续期失败时平台到期自动暂停，下一次进入实例时唤醒。
 
+### CubeSandbox（E2B 兼容实现）
+
+驱动自动识别 CubeSandbox 的方言，目标的驱动仍是 `e2b`：
+
+- 模板：CubeSandbox 没有 E2B 的 `/v3/templates`；返回 404 时改用它的 `POST /templates`（CPU 毫核、内存 MiB、可写层按磁盘规格，主进程为镜像中的 envd，探针 `49983 /health`），模板详情只有 `status`。CubeSandbox 不会为镜像注入 envd，Runtime 镜像自带一份（`/usr/bin/envd`，取自 `cubesandbox-base`，E2B 上会被 E2B 自己的 envd 覆盖）。明文仓库在 CubeSandbox 中需要 `http://` 前缀，驱动只对回环地址上的仓库自动加（开发与测试用）。
+- 沙箱流量：目标的 `sandbox_url` 填 CubeProxy 的明文入口（单机版为宿主机的 80 端口，例如 `http://<主机>:80`）。CubeProxy 当前版本对 `E2b-Sandbox-*` 请求头路由返回 400，驱动在 400 且平台返回了沙箱域名时改按 `Host: 49983-<沙箱>.<域名>` 重试。
+- 出站：CubeSandbox 同样默认拒绝私有地址段，但显式的放行规则可以覆盖，因此平台地址可以是内网地址（与 E2B 不同）。
+- 鉴权：CubeSandbox 默认不启用鉴权，任何 Key 都能通过；生产环境用 `AUTH_CALLBACK_URL` 接入鉴权回调后再填写 API Key。
+- 单机版的 `cube-dev` 网卡占用 `192.168.0.0/18`，与使用该网段的局域网冲突（宿主机访问不到这些地址）；部署前确认网段。
+
 E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：模板构建使用 overlayfs 的 `lowerdir+`，6.1 内核上构建失败）。
 
 ### 验证
 
-2026-10-18：在家用测试机上的 Ubuntu 24.04 虚拟机（内核 6.8，嵌套 KVM，6 vCPU / 10 GiB）中部署 E2B Embed（v0.14 API、编排器 v0.16），`TestE2BConformance` 全部通过（快照步骤同其他目标跳过）：由 Runtime 镜像构建模板（首次约数分钟）、创建（之后约 0.5 秒）、幂等、经实例主动隧道访问 Runtime Agent、暂停后数据保留、恢复后数据完整、删除与续期。测试平台以 E2B 不拒绝的地址（虚拟机上的 `198.18.0.1`）公布。
+2026-10-18：在家用测试机上的 Ubuntu 24.04 虚拟机（内核 6.8，嵌套 KVM，6 vCPU / 10 GiB）中部署 E2B Embed（v0.14 API、编排器 v0.16），`TestE2BConformance` 全部通过（快照步骤同其他目标跳过）：由 Runtime 镜像构建模板（首次约数分钟）、创建（之后约 0.5 秒）、幂等、经实例主动隧道访问 Runtime Agent、暂停后数据保留、恢复后数据完整、删除与续期。测试平台以 E2B 不拒绝的地址（虚拟机上的 `198.18.0.1`）公布。2026-10-19：同一台虚拟机中部署 CubeSandbox 单机版（v0.7.3，`/data/cubelet` 为 80 GB XFS 数据盘，启用鉴权回调），`TestE2BConformance` 全部通过（模板经 CubeSandbox 的模板接口由 Runtime 镜像构建，约 1 分钟；平台地址为虚拟机的内网地址并显式放行）；随后 E2B Embed 用同一份驱动与镜像重跑，仍全部通过。
 
 `TestE2BConformance`：环境变量 `OPENGENT_TEST_E2B_ENDPOINT`、`OPENGENT_TEST_E2B_SANDBOX_URL`、`OPENGENT_TEST_E2B_API_KEY`、`OPENGENT_TEST_E2B_IMAGE`（平台能拉取的 Runtime 镜像）与 `OPENGENT_TEST_E2B_PLATFORM_HOST`（沙箱访问测试平台用的宿主机地址）指定平台时运行，覆盖创建（含模板构建）、幂等、经实例主动隧道访问、暂停后数据保留、恢复后数据完整、删除与续期。

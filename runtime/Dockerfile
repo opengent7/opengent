@@ -12,6 +12,10 @@
 # 基础镜像按多架构 index digest 固定，保证同一份 Dockerfile 重建出相同的基础层。升级时标签与 digest 一起改：
 #   docker buildx imagetools inspect node:24-trixie-slim   # 取顶部 Digest（index，不是单架构 manifest）
 
+# CubeSandbox 的 envd（沙箱内执行命令 / 写文件的数据面，Apache-2.0）：E2B 协议的沙箱平台经 envd 以 root 启动 og-init。
+# E2B 在构建模板时注入自己的 envd（覆盖同一路径）；CubeSandbox 的公开 API 不注入，镜像必须自带（M2 U7）。
+FROM ghcr.io/tencentcloud/cubesandbox-base:2026.16@sha256:a1dd972a4eef85448f967daed3bda42c6be2b7f42bf64c1f4d38e63b3e935472 AS cube-envd
+
 FROM node:24-trixie-slim@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
 ARG T3_VERSION=0.0.46-nightly.20261013.3042
 ARG CODEX_VERSION=0.162.1
@@ -49,5 +53,6 @@ RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-a
 # Agent 包装脚本（R8）：拒绝订阅登录子命令；og-init 让 agent 的 PATH 以 /opt/opengent/bin 开头。
 COPY --chmod=0755 bin/ /opt/opengent/bin/
 COPY .build/og-init .build/runtime-agent /opt/opengent/runtime/
+COPY --from=cube-envd /usr/bin/envd /usr/bin/envd
 ENV OPENGENT_T3_BIN=/usr/local/bin/t3
 ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]

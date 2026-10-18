@@ -365,9 +365,20 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 	if err == nil {
 		var tpl struct {
 			Builds []templateBuild `json:"builds"`
+			// Status 只有 CubeSandbox 返回（模板详情没有构建列表）。
+			Status string `json:"status"`
 		}
 		if err := d.do(ctx, t, http.MethodGet, "/templates/"+url.PathEscape(alias.TemplateID), nil, &tpl); err != nil {
 			return "", err
+		}
+		if len(tpl.Builds) == 0 && tpl.Status != "" {
+			switch strings.ToLower(tpl.Status) {
+			case "ready":
+				return name, nil
+			case "failed", "error":
+			default:
+				return name, d.waitCubeTemplate(ctx, t, alias.TemplateID, rec)
+			}
 		}
 		slices.SortFunc(tpl.Builds, func(a, b templateBuild) int { return b.CreatedAt.Compare(a.CreatedAt) })
 		if len(tpl.Builds) > 0 {
@@ -383,7 +394,12 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 		TemplateID string `json:"templateID"`
 		BuildID    string `json:"buildID"`
 	}
-	if err := d.do(ctx, t, http.MethodPost, "/v3/templates", map[string]any{"name": name, "cpuCount": cpus, "memoryMB": memMB}, &created); err != nil {
+	err = d.do(ctx, t, http.MethodPost, "/v3/templates", map[string]any{"name": name, "cpuCount": cpus, "memoryMB": memMB}, &created)
+	if notFound(err) || methodNotAllowed(err) {
+		// CubeSandbox：没有 E2B 的模板构建接口，用它自己的 POST /templates。
+		return name, d.buildCubeTemplate(ctx, t, image, res, rec)
+	}
+	if err != nil {
 		return "", d.recordFailure(ctx, t, rec, err)
 	}
 	rec.Status = "building"
@@ -393,6 +409,73 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 		return "", d.recordFailure(ctx, t, rec, err)
 	}
 	return name, d.waitBuild(ctx, t, created.TemplateID, created.BuildID, rec)
+}
+
+// cubeEnvdCommand 是 CubeSandbox 模板的主进程：镜像中自带的 envd（CubeSandbox 的公开接口不注入 envd）。模板在 envd
+// 就绪（49983 /health 返回 2xx）后冻结快照；og-init 与 E2B 上一样在沙箱创建后经 envd 启动。
+var cubeEnvdCommand = []string{"/usr/bin/envd"}
+
+// buildCubeTemplate 以 CubeSandbox 的模板接口构建模板（CPU 为毫核，内存为 MiB，可写层按磁盘规格）。
+func (d *Driver) buildCubeTemplate(ctx context.Context, t sandbox.Target, image string, res provider.Resources, rec sandbox.Template) error {
+	disk := max((res.DiskBytes+(1<<30)-1)>>30, 1)
+	var job struct {
+		JobID      string `json:"jobID"`
+		TemplateID string `json:"templateID"`
+	}
+	body := map[string]any{
+		"name": rec.Name, "image": cubeImageRef(image), "cpu": rec.CPUCount * 1000, "memory": rec.MemoryMB,
+		"writableLayerSize": fmt.Sprintf("%dG", disk), "command": cubeEnvdCommand,
+		"exposedPorts": []int{envdPort}, "probePort": envdPort, "probePath": "/health",
+	}
+	if err := d.do(ctx, t, http.MethodPost, "/templates", body, &job); err != nil {
+		return d.recordFailure(ctx, t, rec, err)
+	}
+	rec.Status = "building"
+	d.record(ctx, t, rec)
+	return d.waitBuild(ctx, t, job.TemplateID, job.JobID, rec)
+}
+
+// waitCubeTemplate 等待 CubeSandbox 上正在构建的模板（模板详情的 status）就绪。
+func (d *Driver) waitCubeTemplate(ctx context.Context, t sandbox.Target, templateID string, rec sandbox.Template) error {
+	for {
+		var tpl struct {
+			Status string `json:"status"`
+		}
+		if err := d.do(ctx, t, http.MethodGet, "/templates/"+url.PathEscape(templateID), nil, &tpl); err != nil {
+			return err
+		}
+		switch strings.ToLower(tpl.Status) {
+		case "ready":
+			rec.Status = "ready"
+			d.record(ctx, t, rec)
+			return nil
+		case "failed", "error":
+			return d.recordFailure(ctx, t, rec, fmt.Errorf("e2b: template %s is %s", rec.Name, tpl.Status))
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("e2b: waiting for template %s: %w", rec.Name, ctx.Err())
+		case <-time.After(d.interval()):
+		}
+	}
+}
+
+// cubeImageRef 为回环地址上的明文仓库加 http:// 前缀（CubeSandbox 默认按 https 拉取；只用于开发与测试环境）。
+func cubeImageRef(image string) string {
+	host, _, _ := strings.Cut(image, "/")
+	h, _, err := net.SplitHostPort(host)
+	if err != nil {
+		h = host
+	}
+	if h == "localhost" || strings.HasPrefix(h, "127.") {
+		return "http://" + image
+	}
+	return image
+}
+
+func methodNotAllowed(err error) bool {
+	var e *apiError
+	return errors.As(err, &e) && e.Status == http.StatusMethodNotAllowed
 }
 
 // waitBuild 轮询构建状态直到就绪或失败。
@@ -408,7 +491,7 @@ func (d *Driver) waitBuild(ctx context.Context, t sandbox.Target, templateID, bu
 			rec.Status = "ready"
 			d.record(ctx, t, rec)
 			return nil
-		case "error":
+		case "error", "failed":
 			msg := "template build failed"
 			if st.Reason != nil && st.Reason.Message != "" {
 				msg = st.Reason.Message
@@ -458,7 +541,9 @@ func envdURL(t sandbox.Target, sess session) (string, error) {
 	return "https://" + strconv.Itoa(envdPort) + "-" + sess.SandboxID + "." + domain, nil
 }
 
-// startInit 经 envd 的进程接口（Connect 协议的服务端流）以 root 运行 startScript 并等待其退出。
+// startInit 经 envd 的进程接口（Connect 协议的服务端流）以 root 运行 startScript 并等待其退出。沙箱流量入口按
+// E2b-Sandbox-* 请求头路由；入口拒绝请求头路由（CubeProxy 返回 400）且平台给出了沙箱域名时，改按
+// Host <端口>-<沙箱>.<域名> 路由重试一次。
 func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sess session, env map[string]string) error {
 	base, err := envdURL(t, sess)
 	if err != nil {
@@ -470,15 +555,38 @@ func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sess session, 
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	err = d.startProcess(ctx, base, "", sess, msg)
+	var re *routeError
+	if errors.As(err, &re) && re.status == http.StatusBadRequest && sess.Domain != nil && *sess.Domain != "" {
+		err = d.startProcess(ctx, base, strconv.Itoa(envdPort)+"-"+sess.SandboxID+"."+*sess.Domain, sess, msg)
+	}
+	return err
+}
+
+// routeError 是沙箱流量入口或 envd 返回的非 200 应答。
+type routeError struct {
+	status int
+	body   string
+}
+
+func (e *routeError) Error() string {
+	return fmt.Sprintf("e2b: start og-init: HTTP %d %s", e.status, e.body)
+}
+
+// startProcess 发出一次进程启动请求；host 非空时按 Host 路由。
+func (d *Driver) startProcess(ctx context.Context, base, host string, sess session, msg []byte) error {
 	var body bytes.Buffer
 	body.WriteByte(0)
 	_ = binary.Write(&body, binary.BigEndian, uint32(len(msg))) //nolint:gosec // 请求只有几 KB
 	body.Write(msg)
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/process.Process/Start", &body)
 	if err != nil {
 		return err
+	}
+	if host != "" {
+		req.Host = host
 	}
 	req.Header.Set("Content-Type", "application/connect+json")
 	req.Header.Set("Connect-Protocol-Version", "1")
@@ -495,7 +603,7 @@ func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sess session, 
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return fmt.Errorf("e2b: start og-init: HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return &routeError{status: resp.StatusCode, body: strings.TrimSpace(string(raw))}
 	}
 	return readStartStream(resp.Body)
 }

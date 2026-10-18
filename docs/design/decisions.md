@@ -1,10 +1,17 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-18（D-061：实例主动隧道的出站）
+> 最后核对：2026-10-19（D-062：E2B 协议驱动的方言与 Runtime 镜像中的 envd）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-062 E2B 协议驱动：按 E2B 官方行为实现、方言在驱动内识别，Runtime 镜像自带 CubeSandbox 的 envd（2026-10-19，有效）
+
+- 背景：M2 U7。E2B 协议的平台（E2B 云 / Embed、CubeSandbox）在模板构建接口、沙箱流量路由与 envd 注入上有差异；模板的启动命令在构建期执行并随快照保存，看不到创建时的变量，og-init 只能在沙箱创建后经沙箱内的 envd 以 root 启动。E2B 构建模板时注入自己的 envd，CubeSandbox 的公开接口不注入（只有它的命令行工具能注入）。
+- 决策：一个 `e2b` 驱动，按 E2B 官方行为实现；方言按平台的应答自动识别（`/v3/templates` 不存在时改用 CubeSandbox 的 `POST /templates`，沙箱流量入口拒绝请求头路由时改按 Host 路由），不增加目标配置项。Runtime 镜像自带 CubeSandbox 的 envd（`ghcr.io/tencentcloud/cubesandbox-base` 中的 `/usr/bin/envd`，Apache-2.0，按 digest 固定），E2B 上被 E2B 的 envd 覆盖。
+- 理由：方言只有两处、都能从应答判断，增加配置项会让租户管理员需要了解实现差异；为 CubeSandbox 单独发布镜像要多维护一条发布线，而 envd 只有约 10 MB 且不在其他目标上运行。
+- 影响：E2B 固定拒绝沙箱访问私有地址段（放行规则不能覆盖），平台地址必须是公网地址；CubeSandbox 的私有地址段可被显式放行。两者都在 Ubuntu 24.04 虚拟机（嵌套 KVM）上通过 Provider 一致性测试。CubeSandbox 的 envd 版本随基础镜像 digest 升级。
 
 ## D-061 实例主动隧道的出站：实例内只做引流，规则在持有隧道的 Gateway 上执行（2026-10-18，有效）
 
