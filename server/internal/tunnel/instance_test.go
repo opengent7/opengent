@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -243,5 +245,125 @@ func TestInstanceTunnelsDisabled(t *testing.T) {
 	case id := <-p.instances.connected:
 		t.Fatalf("instance %s connected although instance tunnels are disabled", id)
 	case <-time.After(time.Second):
+	}
+}
+
+// fakeEgress 记录策略并回显出站流的方式与数据。
+type fakeEgress struct {
+	mu       sync.Mutex
+	policies map[string]string // 实例 ID → 版本
+	forgot   chan string
+}
+
+func (f *fakeEgress) SetPolicy(id string, p *tunnelv1.EgressPolicy) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.policies[id] = p.GetVersion()
+	return nil
+}
+
+func (f *fakeEgress) Forget(id string) { f.forgot <- id }
+
+func (f *fakeEgress) Serve(_ context.Context, id, mode string, port uint16, conn net.Conn) {
+	_, _ = io.WriteString(conn, id+" "+mode+" "+strconv.Itoa(int(port))+"\n")
+	_, _ = io.Copy(conn, conn)
+}
+
+func TestInstanceTunnelEgress(t *testing.T) {
+	p := startPlatform(t)
+	fe := &fakeEgress{policies: map[string]string{}, forgot: make(chan string, 4)}
+	p.hub.cfg.Egress = fe
+	self := ids.New(ids.Instance)
+	e := p.enrollInstance(t, self)
+	ctl := make(controls, 16)
+	a := NewAgent(AgentConfig{
+		Address: p.hubAddr, ServerName: "localhost", CA: e.CA, Certs: NewMemoryCertStore(e.Cert),
+		Node: func() *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{Hostname: self} }, Handler: ctl, Logger: quiet,
+	})
+	actx, stopAgent := context.WithCancel(context.Background())
+	agentDone := make(chan struct{})
+	go func() { _ = a.Run(actx); close(agentDone) }()
+	t.Cleanup(func() { stopAgent(); <-agentDone })
+	waitFor(t, p.instances.connected, "instance connect")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// 出站策略交给 Gateway 的出站执行，不转发给实例。
+	if err := p.hub.Send(ctx, self, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: &tunnelv1.EgressPolicy{Version: "v2"}}}); err != nil {
+		t.Fatal(err)
+	}
+	fe.mu.Lock()
+	got := fe.policies[self]
+	fe.mu.Unlock()
+	if got != "v2" {
+		t.Fatalf("policy recorded as %q", got)
+	}
+	select {
+	case m := <-ctl:
+		t.Fatalf("the policy reached the instance: %v", m)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	open := func(mode string) (string, error) {
+		var conn net.Conn
+		var err error
+		for conn == nil {
+			if conn, err = a.OpenEgress(ctx, mode); errors.Is(err, ErrNotConnected) && ctx.Err() == nil {
+				time.Sleep(20 * time.Millisecond)
+				continue
+			} else if err != nil {
+				return "", err
+			}
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = io.WriteString(conn, "ping")
+		buf := make([]byte, 64)
+		n, err := io.ReadAtLeast(conn, buf, len(self)+1)
+		for err == nil && !strings.HasSuffix(string(buf[:n]), "ping") {
+			var m int
+			m, err = conn.Read(buf[n:])
+			n += m
+		}
+		return string(buf[:n]), err
+	}
+	if out, err := open("transparent:443"); err != nil || out != self+" transparent 443\nping" {
+		t.Fatalf("transparent egress: %q %v", out, err)
+	}
+	if out, err := open("connect"); err != nil || out != self+" connect 0\nping" {
+		t.Fatalf("connect egress: %q %v", out, err)
+	}
+	if _, err := open("smtp:25"); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("invalid mode: %v", err)
+	}
+
+	// 节点证书不能打开出站流。
+	node, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	na, _, _ := p.startAgent(node, nil, nil)
+	waitFor(t, p.rec.connected, "node connect")
+	var nerr error
+	for {
+		var c net.Conn
+		if c, nerr = na.OpenEgress(ctx, "connect"); errors.Is(nerr, ErrNotConnected) && ctx.Err() == nil {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		if nerr == nil {
+			_, nerr = c.Read(make([]byte, 1))
+			_ = c.Close()
+		}
+		break
+	}
+	if status.Code(nerr) != codes.PermissionDenied {
+		t.Fatalf("node egress: %v", nerr)
+	}
+
+	// 会话结束时清除策略。
+	stopAgent()
+	<-agentDone
+	if id := waitFor(t, fe.forgot, "policy forgotten"); id != self {
+		t.Fatalf("forgot %s", id)
 	}
 }

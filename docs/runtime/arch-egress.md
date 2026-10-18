@@ -1,8 +1,8 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 V4：代换方式的供应商不进入模型供应商预设；平台隐式放行的地址）
-> 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/internal/app/egress_k8s.go、server/internal/operator/egress.go、server/internal/operator/egressblocks.go、server/internal/provider/k8s/render.go、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）、deploy/helm/opengent-operator/templates/egress.yaml
+> 最后核对：2026-10-18（M2 U4：实例主动隧道的出站）
+> 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/internal/app/egress_k8s.go、server/internal/operator/egress.go、server/internal/operator/egressblocks.go、server/internal/provider/k8s/render.go、server/internal/egress/tunnel.go、server/internal/runtimeagent/egress.go、server/internal/tunnel/hub.go（`Egress`）、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）、deploy/helm/opengent-operator/templates/egress.yaml
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）、D-041 / D-042（路由隔离与故障保护）。
 
@@ -24,6 +24,15 @@
 - 实例：Operator 在 Ensure 时把 Service 的 ClusterIP 写入 `AgentInstance.spec.egressProxy`，实例 Pod 设置 `dnsPolicy: None` 并只用它做 DNS；实例 NetworkPolicy 的出站只放行代理 Pod 的上述端口（按目标 Pod 端口匹配），其余地址（直连 IP、云元数据、集群 DNS、其他 Pod）一律不可达。
 - 策略：Operator 把控制面下发的 `EgressPolicy` 中的实例 ID 换成实例 Pod 的地址（`egress.BuildPolicyFile`，与 Node Agent 相同），以 server-side apply 写入 ConfigMap `opengent-egress-policy`（键 `policy.json`），策略或实例 Pod 地址变化时重写；代理以 `--policy-configmap` 直接 watch 该 ConfigMap（不经卷挂载，没有 kubelet 同步延迟），以 `--proxy-ip service:<ns>/opengent-egress` 取 DNS 应答地址。Operator 重启后保留原 ConfigMap，控制面在同步周期内重新下发策略。
 - 拦截记录：Operator 跟随各代理 Pod 的日志（`pods/log`），经 `egress.BlockBatcher` 合并后上报。直连 IP 被 NetworkPolicy 丢弃，不经过代理，因此 K8s 上不记录这类拦截（Docker 节点由宿主机 nftables 计数记录）。
+
+## 实例主动隧道上的接入（M2 U4，D-061）
+
+沙箱目标上的实例只能访问 Gateway，出站经实例隧道交给平台，执行规则的一方在实例之外：
+
+- 实例内：Runtime Agent（`OPENGENT_INSTANCE_TUNNEL=1`）在回环上提供 DNS `127.0.0.53:53`（所有 A 查询应答 `127.0.0.2`，AAAA 返回空结果）、透明入口 `127.0.0.2:80` / `:443` 与 CONNECT 入口 `127.0.0.1:3128`，连接一律经 `TunnelService.Egress` 流交给持有隧道会话的 Gateway（元数据 `og-egress`：`connect` 或 `transparent:<端口>`），实例内不判定规则。沙箱驱动负责把实例的 DNS 设为 `127.0.0.53`、只放行 Gateway；沙箱不允许绑定低端口时对应入口不可用（记录错误，其余入口照常）。
+- Gateway：进程内的 `egress.TunnelEgress` 以证书中的实例 ID 识别客户端，判定与转发复用代理代码（`Proxy.ConnectAs` / `TransparentAs`），放行后由 Gateway 解析域名并连接目标。只接受实例证书，且实例的控制通道必须连在同一副本上。
+- 规则：控制面的出站同步为每个运行中的隧道实例（没有节点、持有实例证书）生成只含本实例的 `EgressPolicy`，经 `SendControl` 发到持有会话的副本；Hub 截下交给 `TunnelEgress`，不转发给实例。实例隧道连上时立即触发一次同步，收到策略之前拒绝一切出站；会话结束时清除策略。
+- 拦截记录：`TunnelEgress` 经 `BlockBatcher` 合并后每 10 秒直接写入 `egress_blocks`（只接受没有节点的实例）。实例内的 DNS 不按规则应答，因此不存在的域名也会解析，连接时被拒并记录 `domain_not_allowed`，不产生 `dns_not_allowed`。
 
 ## 规则与下发（N3）
 
@@ -87,6 +96,7 @@
 ## 验证
 
 - 判定与代理：`server/internal/egress` 的单元测试（白名单内外、直连 IP、伪造 SNI、元数据地址、私有地址段）；规则、申请与下发：`server/test/egress_integration_test.go`。
+- 实例主动隧道：`server/test/instance_tunnel_egress_integration_test.go`（真实的隧道客户端与出站入口：白名单内域名经 SNI 与 CONNECT 可达，白名单外域名、直连 IP、云元数据与私有地址被拒并写入 `/egress-blocks`，删除规则后不再放行）；Hub 的出站流与策略截取见 `server/internal/tunnel` 的单元测试。
 - K8s：OrbStack Kubernetes 1.36 + 平台 Chart + Operator Chart（含代理 DaemonSet）+ 真实 Runtime 实例：白名单内 `https://example.com` 经 DNS 引流与 CONNECT 均 200，白名单外域名 DNS 失败、CONNECT 被拒，直连 IP、`169.254.169.254` 与集群 DNS Pod 不可达，拦截记录出现在 `/egress-blocks`（M2 N1，2026-10-17）。
 - 真实 Docker 节点：`make e2e-m1b` 在实例内检查 DNS 引流、白名单外域名与直连 IP / 元数据地址 / 宿主机端口不可达、租户规则 60 秒内生效与撤回、项目申请审批前不生效、伪造 SNI 与 Host 被拦截并出现在 `/egress-blocks`（`ops-deploy-compose.md`）。
 

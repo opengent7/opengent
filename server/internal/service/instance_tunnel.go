@@ -53,6 +53,19 @@ type InstanceTunnelService struct {
 	clock   clock.Clock
 	install InstallInfo
 	logger  *slog.Logger
+	// egressSync 在实例隧道连上后立即触发一次出站策略同步（D-061；收到策略之前出站全部拒绝）。
+	egressSync func(ctx context.Context) error
+}
+
+// SetEgressSync 设置实例隧道连上后触发出站策略同步的函数（Gateway 组装时注入）。
+func (s *InstanceTunnelService) SetEgressSync(f func(ctx context.Context) error) { s.egressSync = f }
+
+// RecordEgressBlocks 保存 Gateway 在实例主动隧道上拦截的出站记录（D-061）：只接受没有节点的实例。
+func (s *InstanceTunnelService) RecordEgressBlocks(ctx context.Context, msg *tunnelv1.AgentMessage) error {
+	return storeEgressBlocks(ctx, s.store, msg.GetEgressBlocks(), func(q *sqlc.Queries, tenantID, instanceID string) (blockInstance, error) {
+		r, err := q.GetTunnelInstanceForBlock(ctx, sqlc.GetTunnelInstanceForBlockParams{TenantID: tenantID, ID: instanceID})
+		return blockInstance(r), err
+	})
 }
 
 // NewInstanceTunnelService 创建 InstanceTunnelService。install 给出实例访问注册服务与 Tunnel Hub 的地址（与节点安装命令
@@ -161,6 +174,11 @@ func (s *InstanceTunnelService) InstanceConnected(ctx context.Context, instanceI
 		return fmt.Errorf("%w: certificate of %s was replaced", errInstanceTunnelClosed, instanceID)
 	}
 	s.logger.InfoContext(ctx, "instance tunnel connected", "instance_id", instanceID, "tenant_id", inst.TenantID)
+	if s.egressSync != nil {
+		if err := s.egressSync(ctx); err != nil {
+			s.logger.WarnContext(ctx, "trigger egress policy sync", "instance_id", instanceID, "error", err)
+		}
+	}
 	return nil
 }
 

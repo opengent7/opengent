@@ -137,6 +137,7 @@ const (
 	TunnelService_Connect_FullMethodName          = "/tunnel.v1.TunnelService/Connect"
 	TunnelService_OpenData_FullMethodName         = "/tunnel.v1.TunnelService/OpenData"
 	TunnelService_RenewCertificate_FullMethodName = "/tunnel.v1.TunnelService/RenewCertificate"
+	TunnelService_Egress_FullMethodName           = "/tunnel.v1.TunnelService/Egress"
 )
 
 // TunnelServiceClient is the client API for TunnelService service.
@@ -151,6 +152,10 @@ type TunnelServiceClient interface {
 	OpenData(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DataFrame, DataFrame], error)
 	// RenewCertificate 用当前有效证书换取新证书（证书 30 天有效，自动轮换）。
 	RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error)
+	// Egress 是实例主动隧道上实例发起的出站连接（D-061）：只接受实例证书，且实例的控制通道必须连在本 Hub 上。
+	// 元数据 og-egress 给出方式：connect（流内是客户端的 HTTP CONNECT 请求）或 transparent:<端口>（按 SNI / Host
+	// 判定，端口是实例连接的目标端口）。帧语义同 OpenData，stream_id 由客户端生成。
+	Egress(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DataFrame, DataFrame], error)
 }
 
 type tunnelServiceClient struct {
@@ -197,6 +202,19 @@ func (c *tunnelServiceClient) RenewCertificate(ctx context.Context, in *RenewCer
 	return out, nil
 }
 
+func (c *tunnelServiceClient) Egress(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DataFrame, DataFrame], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &TunnelService_ServiceDesc.Streams[2], TunnelService_Egress_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[DataFrame, DataFrame]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type TunnelService_EgressClient = grpc.BidiStreamingClient[DataFrame, DataFrame]
+
 // TunnelServiceServer is the server API for TunnelService service.
 // All implementations must embed UnimplementedTunnelServiceServer
 // for forward compatibility.
@@ -209,6 +227,10 @@ type TunnelServiceServer interface {
 	OpenData(grpc.BidiStreamingServer[DataFrame, DataFrame]) error
 	// RenewCertificate 用当前有效证书换取新证书（证书 30 天有效，自动轮换）。
 	RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error)
+	// Egress 是实例主动隧道上实例发起的出站连接（D-061）：只接受实例证书，且实例的控制通道必须连在本 Hub 上。
+	// 元数据 og-egress 给出方式：connect（流内是客户端的 HTTP CONNECT 请求）或 transparent:<端口>（按 SNI / Host
+	// 判定，端口是实例连接的目标端口）。帧语义同 OpenData，stream_id 由客户端生成。
+	Egress(grpc.BidiStreamingServer[DataFrame, DataFrame]) error
 	mustEmbedUnimplementedTunnelServiceServer()
 }
 
@@ -227,6 +249,9 @@ func (UnimplementedTunnelServiceServer) OpenData(grpc.BidiStreamingServer[DataFr
 }
 func (UnimplementedTunnelServiceServer) RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RenewCertificate not implemented")
+}
+func (UnimplementedTunnelServiceServer) Egress(grpc.BidiStreamingServer[DataFrame, DataFrame]) error {
+	return status.Error(codes.Unimplemented, "method Egress not implemented")
 }
 func (UnimplementedTunnelServiceServer) mustEmbedUnimplementedTunnelServiceServer() {}
 func (UnimplementedTunnelServiceServer) testEmbeddedByValue()                       {}
@@ -281,6 +306,13 @@ func _TunnelService_RenewCertificate_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TunnelService_Egress_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(TunnelServiceServer).Egress(&grpc.GenericServerStream[DataFrame, DataFrame]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type TunnelService_EgressServer = grpc.BidiStreamingServer[DataFrame, DataFrame]
+
 // TunnelService_ServiceDesc is the grpc.ServiceDesc for TunnelService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -303,6 +335,12 @@ var TunnelService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "OpenData",
 			Handler:       _TunnelService_OpenData_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "Egress",
+			Handler:       _TunnelService_Egress_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
 		},

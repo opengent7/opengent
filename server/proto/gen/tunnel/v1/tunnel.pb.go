@@ -2767,11 +2767,12 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt2X\n" +
 	"\x11EnrollmentService\x12C\n" +
-	"\bRegister\x12\x1a.tunnel.v1.RegisterRequest\x1a\x1b.tunnel.v1.RegisterResponse2\xeb\x01\n" +
+	"\bRegister\x12\x1a.tunnel.v1.RegisterRequest\x1a\x1b.tunnel.v1.RegisterResponse2\xa5\x02\n" +
 	"\rTunnelService\x12A\n" +
 	"\aConnect\x12\x17.tunnel.v1.AgentMessage\x1a\x19.tunnel.v1.ControlMessage(\x010\x01\x12:\n" +
 	"\bOpenData\x12\x14.tunnel.v1.DataFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x01\x12[\n" +
-	"\x10RenewCertificate\x12\".tunnel.v1.RenewCertificateRequest\x1a#.tunnel.v1.RenewCertificateResponse2\x9a\x01\n" +
+	"\x10RenewCertificate\x12\".tunnel.v1.RenewCertificateRequest\x1a#.tunnel.v1.RenewCertificateResponse\x128\n" +
+	"\x06Egress\x12\x14.tunnel.v1.DataFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x012\x9a\x01\n" +
 	"\x12NodeControlService\x12L\n" +
 	"\vSendControl\x12\x1d.tunnel.v1.SendControlRequest\x1a\x1e.tunnel.v1.SendControlResponse\x126\n" +
 	"\x04Dial\x12\x14.tunnel.v1.DialFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x01BCZAgithub.com/opengent7/opengent/server/proto/gen/tunnel/v1;tunnelv1b\x06proto3"
@@ -2874,16 +2875,18 @@ var file_tunnel_v1_tunnel_proto_depIdxs = []int32{
 	12, // 39: tunnel.v1.TunnelService.Connect:input_type -> tunnel.v1.AgentMessage
 	33, // 40: tunnel.v1.TunnelService.OpenData:input_type -> tunnel.v1.DataFrame
 	34, // 41: tunnel.v1.TunnelService.RenewCertificate:input_type -> tunnel.v1.RenewCertificateRequest
-	2,  // 42: tunnel.v1.NodeControlService.SendControl:input_type -> tunnel.v1.SendControlRequest
-	5,  // 43: tunnel.v1.NodeControlService.Dial:input_type -> tunnel.v1.DialFrame
-	1,  // 44: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
-	23, // 45: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
-	33, // 46: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
-	35, // 47: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
-	3,  // 48: tunnel.v1.NodeControlService.SendControl:output_type -> tunnel.v1.SendControlResponse
-	33, // 49: tunnel.v1.NodeControlService.Dial:output_type -> tunnel.v1.DataFrame
-	44, // [44:50] is the sub-list for method output_type
-	38, // [38:44] is the sub-list for method input_type
+	33, // 42: tunnel.v1.TunnelService.Egress:input_type -> tunnel.v1.DataFrame
+	2,  // 43: tunnel.v1.NodeControlService.SendControl:input_type -> tunnel.v1.SendControlRequest
+	5,  // 44: tunnel.v1.NodeControlService.Dial:input_type -> tunnel.v1.DialFrame
+	1,  // 45: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
+	23, // 46: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
+	33, // 47: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
+	35, // 48: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
+	33, // 49: tunnel.v1.TunnelService.Egress:output_type -> tunnel.v1.DataFrame
+	3,  // 50: tunnel.v1.NodeControlService.SendControl:output_type -> tunnel.v1.SendControlResponse
+	33, // 51: tunnel.v1.NodeControlService.Dial:output_type -> tunnel.v1.DataFrame
+	45, // [45:52] is the sub-list for method output_type
+	38, // [38:45] is the sub-list for method input_type
 	38, // [38:38] is the sub-list for extension type_name
 	38, // [38:38] is the sub-list for extension extendee
 	0,  // [0:38] is the sub-list for field type_name

@@ -35,6 +35,12 @@ ON CONFLICT (tenant_id, preset) DO UPDATE SET enabled = EXCLUDED.enabled, update
 SELECT id, tenant_id, project_id FROM agent_instances
 WHERE node_id = sqlc.arg('node_id') AND state = ANY(sqlc.arg('states')::text[]);
 
+-- name: ListTunnelEgressInstances :many
+-- 经实例主动隧道出站的实例（没有节点、持有实例证书，D-061）：每个实例单独生成策略，发给持有其隧道会话的 Gateway。
+SELECT id, tenant_id, project_id FROM agent_instances
+WHERE node_id IS NULL AND tunnel_cert_serial <> '' AND state = ANY(sqlc.arg('states')::text[])
+ORDER BY id;
+
 -- name: ListEgressNodes :many
 -- 需要下发出站策略的节点：有心跳（cutoff 之后）的节点（平台作用域的系统任务）。
 SELECT id, tenant_id, egress_policy_hash FROM target_nodes WHERE last_heartbeat_at > sqlc.arg('cutoff');
@@ -81,6 +87,11 @@ WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u
 -- 拦截记录对应的实例必须在上报的节点上（节点不能伪造其他节点或租户的记录）。
 SELECT id, tenant_id, project_id, owner_id FROM agent_instances
 WHERE tenant_id = $1 AND id = $2 AND node_id = $3;
+
+-- name: GetTunnelInstanceForBlock :one
+-- 实例主动隧道的拦截记录只属于没有节点的实例（Gateway 按隧道会话的实例 ID 写入）。
+SELECT id, tenant_id, project_id, owner_id FROM agent_instances
+WHERE tenant_id = $1 AND id = $2 AND node_id IS NULL;
 
 -- name: InsertEgressBlock :exec
 INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at)

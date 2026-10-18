@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/opengent7/opengent/server/internal/pki"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -110,6 +111,7 @@ type Agent struct {
 
 	mu      sync.Mutex
 	current *agentSession
+	client  tunnelv1.TunnelServiceClient
 }
 
 // agentSession 是一次控制通道。done 在会话结束时关闭，使排队中或等待写入结果的 Send 立即返回 ErrNotConnected。
@@ -162,6 +164,24 @@ func (a *Agent) Send(ctx context.Context, msg *tunnelv1.AgentMessage) error {
 	}
 }
 
+// OpenEgress 经当前连接打开一条出站流（实例主动隧道，D-061）：mode 为 connect 或 transparent:<端口>。返回的连接
+// 在 ctx 结束或 Close 时中止；控制通道未连接时返回 ErrNotConnected。
+func (a *Agent) OpenEgress(ctx context.Context, mode string) (net.Conn, error) {
+	a.mu.Lock()
+	client, connected := a.client, a.current != nil
+	a.mu.Unlock()
+	if client == nil || !connected {
+		return nil, ErrNotConnected
+	}
+	sctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(ctx, egressMetadata, mode))
+	stream, err := client.Egress(sctx)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("open egress stream: %w", err)
+	}
+	return newStreamConn(newStreamID(), stream, cancel, func() { _ = stream.CloseSend() }), nil
+}
+
 // Run 连接 Hub 并保持连接，直到 ctx 取消。
 func (a *Agent) Run(ctx context.Context) error {
 	pool := x509.NewCertPool()
@@ -182,6 +202,14 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	defer func() { _ = conn.Close() }()
 	client := tunnelv1.NewTunnelServiceClient(conn)
+	a.mu.Lock()
+	a.client = client
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.client = nil
+		a.mu.Unlock()
+	}()
 	log := a.cfg.Logger.With("hub", a.cfg.Address)
 	bo := a.cfg.Backoff
 	for {
