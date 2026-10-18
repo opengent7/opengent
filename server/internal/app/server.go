@@ -38,6 +38,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/instancetunnel"
 	"github.com/opengent7/opengent/server/internal/provider/node"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/opensandbox"
 	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
@@ -313,7 +314,17 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	targets.SetNotifier(notifier, logger.With("component", "targets"))
 	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点；M2 U6 起）。
 	lc.Sandboxes.Lookup = targets.SandboxTarget
-	targets.SetSandboxDrivers(map[string]service.SandboxDriver{})
+	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点）：OpenSandbox（M2 U6）。实例只能访问
+	// Gateway 的注册服务、Tunnel Hub 与凭据代换端点。
+	var allow []string
+	for _, a := range []string{install.EnrollAddr, install.HubAddr, cfg.Tunnel.CredentialPublicAddr} {
+		if a != "" {
+			allow = append(allow, a)
+		}
+	}
+	osb := &opensandbox.Driver{Allow: allow}
+	lc.Sandboxes.Drivers[domain.SandboxDriverOpenSandbox] = osb
+	targets.SetSandboxDrivers(map[string]service.SandboxDriver{domain.SandboxDriverOpenSandbox: osb})
 	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
 	if images.Operator == "" {
 		images.Operator = "registry.cn-hangzhou.aliyuncs.com/opengent/operator:" + version.Version

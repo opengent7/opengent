@@ -42,6 +42,7 @@ func TestSandboxTargets(t *testing.T) {
 	}
 
 	// 没有注册的驱动：不能创建。
+	built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{})
 	expect(t, create(w.adminA, map[string]any{"name": "osb", "type": "sandbox", "sandbox": osb}, h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": fakeSandboxDriver{}, "e2b": fakeSandboxDriver{}})
 
