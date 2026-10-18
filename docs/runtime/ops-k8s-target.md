@@ -1,10 +1,42 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 N2：K3s 上启用 gVisor）
-> 关联代码：server/internal/provider/k8s/、server/internal/operator/clusterinfo.go、server/internal/domain/instance.go、deploy/helm/opengent-operator/
+> 最后核对：2026-10-18（M2 E3：集群要求、接入与排障）
+> 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/internal/service/k8s_api.go、server/internal/domain/instance.go、deploy/helm/opengent-operator/
 
-接入方式（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，平台侧原理见 `arch-platform.md`。本文记录集群侧需要管理员完成的配置；资源映射、两种模式的完整运维说明随 M2 E3 补充。
+接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
+
+## 集群要求
+
+- **存储**：默认 StorageClass，支持动态供给 ReadWriteOnce 卷。每个实例一个 PVC（容量为规格的磁盘），停止与休眠时保留。
+- **网络策略**：CNI 必须执行 NetworkPolicy。实例的出站隔离完全依赖 NetworkPolicy（只放行集群内的出站代理），不执行策略的 CNI 上实例可以直接访问外网。K3s 内置的网络策略控制器默认开启；只装 Flannel、关闭了策略控制器的集群不满足。
+- **可达性**：Operator（模式 A）或隧道组件（模式 B）能访问平台的注册服务与 Tunnel Hub；出站代理能访问外网与平台的凭据代换端点、对象存储（快照）；节点能拉取 Runtime 镜像与组件镜像。
+- **安全**：实例命名空间的 Pod Security 为 `baseline`（og-init 需要 SETUID / SETGID，`restricted` 不满足）。gVisor 等沙箱等级见下文。
+- 已验证：OrbStack Kubernetes（模式 A，成员 Web 端到端）、K3s 1.36（模式 A，含 gVisor）。
+
+## 接入、升级与移除
+
+- 模式 A：机器向导给出的 `helm upgrade --install` 命令（注册令牌经 `--set-file` 从临时文件读取，或预先放进 Secret 用 `registration.existingSecret`）。注册令牌只在首次注册时使用，之后身份保存在 `opengent-operator-identity`；升级时去掉令牌参数重新执行同一命令。内网环境把 `image.registry` 指向镜像仓库的同步副本（Operator 与出站代理共用）。移除：`helm uninstall opengent-operator -n opengent-system` 后删除命名空间；实例命名空间（`og-<租户>-<项目>`）与其中的 PVC 不归 Chart 管理，卸载 Chart 不会删除实例数据；先在平台中删除实例（调和会删除实例资源），再卸载。
+- 模式 B：在集群中执行向导给出的 RBAC 清单，再提交 Token 与 CA。隧道组件与出站代理由平台部署和升级，镜像默认与平台同版本；内网环境由平台运维设置 `tunnel.k8s_operator_image` / `tunnel.k8s_egress_image`。移除机器后平台停止调和，`opengent-system` 中的组件与 RBAC 由管理员删除。
+
+## 排障
+
+```bash
+kubectl get agentinstances -A                                   # 期望状态与阶段（Running / Stopped / Failed）
+kubectl get pods -A -l app.kubernetes.io/managed-by=opengent -o wide
+kubectl -n opengent-system logs deploy/opengent-operator        # 模式 A；模式 B 为 deploy/opengent-tunnel
+kubectl -n opengent-system logs ds/opengent-egress              # 出站代理：被拦截的请求
+kubectl -n og-<租户>-<项目> describe pod ins-<实例 ULID>-0
+```
+
+| 现象 | 原因与处理 |
+| --- | --- |
+| 实例失败，原因为镜像拉取失败 | 节点不能拉取 Runtime 镜像：检查镜像仓库可达性与凭据 |
+| 实例一直在启动中，PVC 为 Pending | 没有默认 StorageClass 或供给失败 |
+| 实例失败，原因为无法调度 | 规格的资源超过节点可分配量，或沙箱等级要求的 RuntimeClass 不存在 |
+| 机器一直未就绪（模式 A） | Operator 不能访问注册服务 / Tunnel Hub，或注册令牌已过期（24 小时）：重新生成安装命令 |
+| 机器变为未就绪（模式 B） | 凭据校验失败（Token 吊销、权限收回）：按机器详情列出的缺少权限补齐后重新校验 |
+| 实例能直接访问外网 | CNI 没有执行 NetworkPolicy（见"集群要求"） |
 
 ## gVisor（沙箱等级 L2）
 
