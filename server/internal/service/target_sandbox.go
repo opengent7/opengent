@@ -1,0 +1,274 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// SandboxDriver 是沙箱平台驱动在目标管理中需要的能力（M2 U5）：用平台账号的 API Key 校验连通性与授权。
+// 只有通过 Provider 一致性测试的驱动才注册（需求文档 §8.8.3 第 8 点）。
+type SandboxDriver interface {
+	Check(ctx context.Context, endpoint, apiKey string) provider.SandboxCheck
+}
+
+// SetSandboxDrivers 注册可用的沙箱平台驱动（应用组装时注入；键为驱动名）。
+func (s *TargetService) SetSandboxDrivers(drivers map[string]SandboxDriver) {
+	s.sandboxDrivers = drivers
+}
+
+// SandboxTargetView 是沙箱目标的配置摘要（不含 API Key）。
+type SandboxTargetView struct {
+	sqlc.TargetSandboxConfig
+	RunningInstances int64
+	Check            *provider.SandboxCheck
+}
+
+// SandboxDriverView 是可用的驱动与当前租户可用的托管方式。
+type SandboxDriverView struct {
+	Driver  string
+	Hosting []string
+}
+
+// SandboxCredentialView 是沙箱平台凭据摘要。
+type SandboxCredentialView struct {
+	KeyLast4  string
+	Check     provider.SandboxCheck
+	UpdatedAt time.Time
+}
+
+func sandboxCredentialPurpose(tenantID, targetID string) string {
+	return "target_sandbox_credential:" + tenantID + ":" + targetID
+}
+
+// ListSandboxDrivers 返回已注册的驱动；套餐未开放 SaaS 时不列出 saas 托管方式（租户管理员）。
+func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriverView, error) {
+	var out []SandboxDriverView
+	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		saas, err := q.TenantAllowsSaaSSandbox(ctx, sc.tenantID)
+		if err != nil {
+			return err
+		}
+		names := make([]string, 0, len(s.sandboxDrivers))
+		for name := range s.sandboxDrivers {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			var hostings []string
+			for _, h := range domain.SandboxHostings(name) {
+				if h != domain.SandboxSaaS || saas {
+					hostings = append(hostings, h)
+				}
+			}
+			out = append(out, SandboxDriverView{Driver: name, Hosting: hostings})
+		}
+		return nil
+	})
+	return out, err
+}
+
+// createSandboxConfig 在创建目标的事务中保存沙箱配置：驱动必须已注册；SaaS 托管需要套餐开放（§8.8.4）。
+func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries, sc tenantScope, targetID string, in domain.SandboxTarget) error {
+	if in.Hosting == domain.SandboxSaaS {
+		allowed, err := q.TenantAllowsSaaSSandbox(ctx, sc.tenantID)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return errs.New(errs.CodeInvalidState, "the tenant's plan does not allow SaaS-hosted sandbox platforms").
+				WithDetails(map[string]any{"reason": "saas_not_allowed"})
+		}
+	}
+	_, err := q.InsertTargetSandboxConfig(ctx, sqlc.InsertTargetSandboxConfigParams{
+		TargetID: targetID, TenantID: sc.tenantID, Driver: in.Driver, Hosting: in.Hosting, Endpoint: in.Endpoint,
+		Region: in.Region, DataProcessor: in.DataProcessor, MaxConcurrency: in.MaxConcurrency, CreatedBy: text(sc.userID),
+	})
+	return err
+}
+
+// validateSandboxInput 校验沙箱目标配置并确认驱动可用。
+func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
+	if in == nil {
+		return invalidArgument("sandbox", errors.New("sandbox configuration is required for sandbox targets"))
+	}
+	if err := in.Validate(); err != nil {
+		return invalidArgument("sandbox", err)
+	}
+	if _, ok := s.sandboxDrivers[in.Driver]; !ok {
+		return invalidArgument("sandbox.driver", fmt.Errorf("driver %s is not available on this platform", in.Driver))
+	}
+	return nil
+}
+
+// fillSandbox 为沙箱目标加载配置、并发占用与状态（没有节点，按凭据健康判断）。
+func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *TargetView) error {
+	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: v.TenantID, TargetID: v.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		v.Status = domain.TargetNotReady
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	running, err := q.CountTargetInstances(ctx, sqlc.CountTargetInstancesParams{TenantID: v.TenantID, TargetID: text(v.ID), States: domain.RunningStates()})
+	if err != nil {
+		return err
+	}
+	sv := &SandboxTargetView{TargetSandboxConfig: cfg, RunningInstances: running}
+	if cfg.CheckedAt.Valid {
+		var c provider.SandboxCheck
+		if json.Unmarshal(cfg.CheckResult, &c) == nil {
+			sv.Check = &c
+		}
+	}
+	v.Sandbox = sv
+	v.Status = domain.SandboxTargetStatus(cfg.KeyLast4 != "", cfg.Healthy)
+	return nil
+}
+
+// sandboxTarget 读取沙箱目标的配置（目标不存在为 404，不是沙箱目标为 INVALID_STATE）。
+func sandboxTarget(ctx context.Context, q *sqlc.Queries, tenantID, targetID string, lock bool) (sqlc.TargetSandboxConfig, error) {
+	t, err := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: tenantID, ID: targetID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sqlc.TargetSandboxConfig{}, errs.NotFound("target")
+	}
+	if err != nil {
+		return sqlc.TargetSandboxConfig{}, err
+	}
+	if t.Type != "sandbox" {
+		return sqlc.TargetSandboxConfig{}, errs.New(errs.CodeInvalidState, "the target is not a sandbox platform").WithDetails(map[string]any{"type": t.Type})
+	}
+	get := q.GetTargetSandboxConfig
+	if lock {
+		get = func(ctx context.Context, arg sqlc.GetTargetSandboxConfigParams) (sqlc.TargetSandboxConfig, error) {
+			return q.GetTargetSandboxConfigForUpdate(ctx, sqlc.GetTargetSandboxConfigForUpdateParams(arg))
+		}
+	}
+	return get(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: tenantID, TargetID: targetID})
+}
+
+func (s *TargetService) checkSandbox(ctx context.Context, cfg sqlc.TargetSandboxConfig, apiKey string) provider.SandboxCheck {
+	d, ok := s.sandboxDrivers[cfg.Driver]
+	if !ok {
+		return provider.SandboxCheck{Error: "driver " + cfg.Driver + " is not available on this platform", CheckedAt: s.clock.Now()}
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	res := d.Check(cctx, cfg.Endpoint, apiKey)
+	res.CheckedAt = s.clock.Now()
+	return res
+}
+
+// SetSandboxCredential 保存（或更换）沙箱平台的 API Key 并立即校验（租户管理员）。首次保存时校验未通过也保存；
+// 更换健康的 Key 时新 Key 必须通过校验（与 K8s 凭据的在线轮换一致）。
+func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiKey string) (*SandboxCredentialView, error) {
+	if s.box == nil || !s.box.Configured() {
+		return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
+	}
+	if apiKey == "" || len(apiKey) > 4096 {
+		return nil, invalidArgument("api_key", errors.New("api_key is required"))
+	}
+	var out *SandboxCredentialView
+	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		cfg, err := sandboxTarget(ctx, q, sc.tenantID, targetID, true)
+		if err != nil {
+			return err
+		}
+		res := s.checkSandbox(ctx, cfg, apiKey)
+		if cfg.Healthy && !res.OK() {
+			return errs.New(errs.CodeInvalidArgument, "the new API key failed the check; the current key is kept").
+				WithDetails(map[string]any{"field": "api_key", "check": res})
+		}
+		enc, err := s.box.Seal([]byte(apiKey), sandboxCredentialPurpose(sc.tenantID, targetID))
+		if err != nil {
+			return err
+		}
+		check, _ := json.Marshal(res)
+		row, err := q.SetTargetSandboxCredential(ctx, sqlc.SetTargetSandboxCredentialParams{
+			TenantID: sc.tenantID, TargetID: targetID, CredentialEnc: enc, KeyLast4: last4(apiKey), CheckResult: check,
+			CheckedAt: ts(res.CheckedAt), Healthy: res.OK(),
+		})
+		if err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "setTargetSandboxCredential", ResourceType: "target", ResourceID: targetID,
+			Params: map[string]any{"driver": cfg.Driver, "check_ok": res.OK()},
+		}); err != nil {
+			return err
+		}
+		out = &SandboxCredentialView{KeyLast4: row.KeyLast4, Check: res, UpdatedAt: row.UpdatedAt.Time}
+		return nil
+	})
+	return out, err
+}
+
+// GetSandboxCredential 返回凭据摘要（租户管理员）。
+func (s *TargetService) GetSandboxCredential(ctx context.Context, targetID string) (*SandboxCredentialView, error) {
+	var out *SandboxCredentialView
+	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		cfg, err := sandboxTarget(ctx, q, sc.tenantID, targetID, false)
+		if err != nil {
+			return err
+		}
+		if cfg.KeyLast4 == "" {
+			return errs.NotFound("sandbox credential")
+		}
+		var c provider.SandboxCheck
+		_ = json.Unmarshal(cfg.CheckResult, &c)
+		out = &SandboxCredentialView{KeyLast4: cfg.KeyLast4, Check: c, UpdatedAt: cfg.UpdatedAt.Time}
+		return nil
+	})
+	return out, err
+}
+
+// VerifySandboxCredential 用已保存的 API Key 重新校验（租户管理员）。
+func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID string) (*SandboxCredentialView, error) {
+	var out *SandboxCredentialView
+	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		cfg, err := sandboxTarget(ctx, q, sc.tenantID, targetID, false)
+		if err != nil {
+			return err
+		}
+		if cfg.KeyLast4 == "" || cfg.CredentialEnc == nil {
+			return errs.NotFound("sandbox credential")
+		}
+		key, err := s.box.Open(cfg.CredentialEnc, sandboxCredentialPurpose(sc.tenantID, targetID))
+		if err != nil {
+			return fmt.Errorf("decrypt sandbox credential of %s: %w", targetID, err)
+		}
+		res := s.checkSandbox(ctx, cfg, string(key))
+		check, _ := json.Marshal(res)
+		row, err := q.SetTargetSandboxCheck(ctx, sqlc.SetTargetSandboxCheckParams{
+			TenantID: sc.tenantID, TargetID: targetID, CheckResult: check, CheckedAt: ts(res.CheckedAt), Healthy: res.OK(),
+		})
+		if err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "verifyTargetSandboxCredential", ResourceType: "target", ResourceID: targetID, Params: map[string]any{"check_ok": res.OK()},
+		}); err != nil {
+			return err
+		}
+		out = &SandboxCredentialView{KeyLast4: row.KeyLast4, Check: res, UpdatedAt: row.UpdatedAt.Time}
+		return nil
+	})
+	return out, err
+}
+
+func last4(s string) string {
+	r := []rune(s)
+	return string(r[max(0, len(r)-4):])
+}

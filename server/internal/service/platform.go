@@ -175,6 +175,8 @@ type PlanUpdate struct {
 	Name          *string
 	DefaultQuotas *domain.Quotas
 	MaxProjects   *int32
+	// AllowSaaSSandbox 开放或关闭 SaaS 托管的沙箱平台（§8.8.4）。
+	AllowSaaSSandbox *bool
 }
 
 // UpdatePlan 修改套餐（超级管理员），对使用该套餐的租户立即生效。
@@ -199,6 +201,9 @@ func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in Plan
 			return sqlc.Plan{}, invalidArgument("max_projects", errors.New("max_projects must not be negative"))
 		}
 		arg.MaxProjects, changed["max_projects"] = pgtype.Int4{Int32: *in.MaxProjects, Valid: true}, *in.MaxProjects
+	}
+	if in.AllowSaaSSandbox != nil {
+		arg.AllowSaasSandbox, changed["allow_saas_sandbox"] = pgtype.Bool{Bool: *in.AllowSaaSSandbox, Valid: true}, *in.AllowSaaSSandbox
 	}
 	var out sqlc.Plan
 	err := s.platform(ctx, authz.PlatformManagePlans, func(q *sqlc.Queries, _ string) error {

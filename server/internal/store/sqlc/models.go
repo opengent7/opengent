@@ -542,15 +542,16 @@ type Operation struct {
 }
 
 type Plan struct {
-	ID            string
-	Key           string
-	Name          string
-	DefaultQuotas []byte
-	MaxProjects   pgtype.Int4
-	Features      []byte
-	IsDefault     bool
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
+	ID               string
+	Key              string
+	Name             string
+	DefaultQuotas    []byte
+	MaxProjects      pgtype.Int4
+	Features         []byte
+	IsDefault        bool
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	AllowSaasSandbox bool
 }
 
 type PlatformSetting struct {
@@ -806,6 +807,25 @@ type TargetProjectAssignment struct {
 	ProjectID string
 	TenantID  string
 	CreatedAt pgtype.Timestamptz
+}
+
+type TargetSandboxConfig struct {
+	TargetID       string
+	TenantID       string
+	Driver         string
+	Hosting        string
+	Endpoint       string
+	Region         string
+	DataProcessor  string
+	MaxConcurrency int32
+	CredentialEnc  []byte
+	KeyLast4       string
+	CheckResult    []byte
+	CheckedAt      pgtype.Timestamptz
+	Healthy        bool
+	CreatedBy      pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type Tenant struct {

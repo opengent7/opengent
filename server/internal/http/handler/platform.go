@@ -56,7 +56,7 @@ func (a *API) UpdatePlan(ctx context.Context, req gen.UpdatePlanRequestObject) (
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	in := service.PlanUpdate{Name: req.Body.Name}
+	in := service.PlanUpdate{Name: req.Body.Name, AllowSaaSSandbox: req.Body.AllowSaasSandbox}
 	if req.Body.DefaultQuotas != nil {
 		q := quotasFromDTO(*req.Body.DefaultQuotas)
 		in.DefaultQuotas = &q

@@ -145,6 +145,10 @@ type TargetService interface {
 	SetK8sCredential(ctx context.Context, targetID string, in service.K8sCredentialInput) (*service.K8sCredentialView, error)
 	GetK8sCredential(ctx context.Context, targetID string) (*service.K8sCredentialView, error)
 	VerifyK8sCredential(ctx context.Context, targetID string) (*service.K8sCredentialView, error)
+	ListSandboxDrivers(ctx context.Context) ([]service.SandboxDriverView, error)
+	SetSandboxCredential(ctx context.Context, targetID, apiKey string) (*service.SandboxCredentialView, error)
+	GetSandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
+	VerifySandboxCredential(ctx context.Context, targetID string) (*service.SandboxCredentialView, error)
 	K8sRBACManifest(ctx context.Context, targetID string) (string, error)
 }
 

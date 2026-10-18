@@ -44,6 +44,10 @@ Node Agent ──TLS（固定 CA 指纹）──► 控制面注册服务（一�
 - 被移除的节点即使证书有效也被拒绝连接；已在线的会话在下一次心跳时断开。
 - 数据流：Hub 发 OpenStream，节点连到实例端口后回连一条 OpenData 流（HTTP/2 多路复用），两端适配为 `net.Conn`；关闭有界（发送 fin 后最多等待 2 秒）。
 
+### 沙箱平台目标（PRD §8.8；M2 U5 进行中）
+
+`execution_targets.type=sandbox` 的目标没有节点与注册令牌。配置在 `target_sandbox_configs`（RLS）：驱动（`opensandbox` / `e2b`）、托管方式（`self-hosted` / `saas`，OpenSandbox 只有自托管）、Endpoint、数据驻留地域与数据处理方（SaaS 必填）、平台账号的并发限额；平台账号的 API Key 以主密钥信封加密、只写不读（只显示末 4 位），保存时立即由驱动校验连通性与授权（首次校验失败也保存，更换健康的 Key 时新 Key 必须通过校验）。目标状态按凭据判断：未填写为 `pending`，最近一次校验通过为 `ready`，否则 `not_ready`；`running_instances` 是占用计算资源的实例数。SaaS 托管默认关闭：套餐的 `allow_saas_sandbox` 开放后，租户管理员创建时须确认数据处理（`acknowledge_data_processing`）。驱动只有通过 Provider 一致性测试才注册到 `TargetService`（`GET /sandbox-drivers` 只列出已注册的驱动），目前尚无驱动注册；调度与生命周期接入、OpenSandbox 驱动与接入向导随 U5 后续步骤与 U6 提供。
+
 ### 实例证书与实例主动隧道（PRD §8.8.3、§6.5）
 
 所有目标的实例都持有实例证书（M2 V1）：没有节点的目标（沙箱平台等 API 型目标，Provider 声明 `access=instance-tunnel`）用它主动连入 Tunnel Hub；节点型与 K8s 目标的实例不建立隧道，证书用于访问模型凭据代换端点（D-057）。

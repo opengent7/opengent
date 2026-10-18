@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -71,6 +72,47 @@ func TestAPITargetStatus(t *testing.T) {
 	} {
 		if got := APITargetStatus(tc.nodes, tc.healthy); got != tc.want {
 			t.Errorf("APITargetStatus(%s, %v) = %s, want %s", tc.nodes, tc.healthy, got, tc.want)
+		}
+	}
+}
+
+func TestSandboxTargetValidation(t *testing.T) {
+	ok := SandboxTarget{Driver: "opensandbox", Hosting: "self-hosted", Endpoint: "http://10.0.0.5:8090", MaxConcurrency: 4}
+	saas := SandboxTarget{Driver: "e2b", Hosting: "saas", Endpoint: "https://api.e2b.dev", Region: "us-west", DataProcessor: "E2B Inc.", MaxConcurrency: 20, Acknowledged: true}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*SandboxTarget)
+		base   SandboxTarget
+		want   error
+	}{
+		{"self-hosted opensandbox", nil, ok, nil},
+		{"saas e2b", nil, saas, nil},
+		{"self-hosted e2b", func(s *SandboxTarget) { s.Hosting = "self-hosted" }, saas, nil},
+		{"unknown driver", func(s *SandboxTarget) { s.Driver = "vercel" }, ok, ErrInvalidSandboxDriver},
+		{"opensandbox as saas", func(s *SandboxTarget) { s.Hosting = "saas" }, ok, ErrInvalidSandboxHosting},
+		{"saas without acknowledgement", func(s *SandboxTarget) { s.Acknowledged = false }, saas, ErrSandboxSaaSLabels},
+		{"saas without region", func(s *SandboxTarget) { s.Region = " " }, saas, ErrSandboxSaaSLabels},
+		{"saas without processor", func(s *SandboxTarget) { s.DataProcessor = "" }, saas, ErrSandboxSaaSLabels},
+		{"endpoint with credentials", func(s *SandboxTarget) { s.Endpoint = "https://user:pw@api.e2b.dev" }, saas, ErrInvalidSandboxEndpoint},
+		{"endpoint without scheme", func(s *SandboxTarget) { s.Endpoint = "10.0.0.5:8090" }, ok, ErrInvalidSandboxEndpoint},
+		{"zero concurrency", func(s *SandboxTarget) { s.MaxConcurrency = 0 }, ok, ErrInvalidConcurrency},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := tc.base
+			if tc.mutate != nil {
+				tc.mutate(&s)
+			}
+			if err := s.Validate(); !errors.Is(err, tc.want) {
+				t.Fatalf("Validate() = %v, want %v", err, tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		cred, healthy bool
+		want          string
+	}{{false, false, TargetPending}, {true, true, TargetReady}, {true, false, TargetNotReady}} {
+		if got := SandboxTargetStatus(tc.cred, tc.healthy); got != tc.want {
+			t.Errorf("SandboxTargetStatus(%v, %v) = %s", tc.cred, tc.healthy, got)
 		}
 	}
 }

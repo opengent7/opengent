@@ -18,7 +18,8 @@
   "types": {
     "docker": "Docker 主机",
     "kubernetes": "Kubernetes / K3s",
-    "ssh": "SSH 主机"
+    "ssh": "SSH 主机",
+    "sandbox": "沙箱平台"
   },
   "typeHelp": {
     "docker": "在 Linux 主机上安装 Node Agent，实例以容器运行。",

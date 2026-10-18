@@ -57,7 +57,7 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) (Ten
 }
 
 const getDefaultPlan = `-- name: GetDefaultPlan :one
-SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at FROM plans WHERE is_default
+SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox FROM plans WHERE is_default
 `
 
 func (q *Queries) GetDefaultPlan(ctx context.Context) (Plan, error) {
@@ -73,12 +73,13 @@ func (q *Queries) GetDefaultPlan(ctx context.Context) (Plan, error) {
 		&i.IsDefault,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowSaasSandbox,
 	)
 	return i, err
 }
 
 const getPlan = `-- name: GetPlan :one
-SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at FROM plans WHERE id = $1
+SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox FROM plans WHERE id = $1
 `
 
 func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
@@ -94,6 +95,7 @@ func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
 		&i.IsDefault,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowSaasSandbox,
 	)
 	return i, err
 }
@@ -164,7 +166,7 @@ func (q *Queries) GetTenantSecurityPolicy(ctx context.Context, id string) ([]byt
 }
 
 const listPlans = `-- name: ListPlans :many
-SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at FROM plans ORDER BY is_default DESC, key
+SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox FROM plans ORDER BY is_default DESC, key
 `
 
 func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
@@ -186,6 +188,7 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 			&i.IsDefault,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AllowSaasSandbox,
 		); err != nil {
 			return nil, err
 		}

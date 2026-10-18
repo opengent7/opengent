@@ -26,6 +26,25 @@ func (q *Queries) AddTargetAssignment(ctx context.Context, arg AddTargetAssignme
 	return err
 }
 
+const countTargetInstances = `-- name: CountTargetInstances :one
+SELECT count(*) FROM agent_instances
+WHERE tenant_id = $1 AND target_id = $2 AND state = ANY($3::text[])
+`
+
+type CountTargetInstancesParams struct {
+	TenantID string
+	TargetID pgtype.Text
+	States   []string
+}
+
+// 沙箱目标上占用计算资源的实例数（并发限额，M2 U5）。
+func (q *Queries) CountTargetInstances(ctx context.Context, arg CountTargetInstancesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTargetInstances, arg.TenantID, arg.TargetID, arg.States)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countTargetNodes = `-- name: CountTargetNodes :one
 SELECT count(*) FROM target_nodes WHERE tenant_id = $1 AND target_id = $2
 `
@@ -399,6 +418,125 @@ func (q *Queries) GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (T
 		&i.FirewallSequence,
 		&i.FirewallStatus,
 		&i.Cluster,
+	)
+	return i, err
+}
+
+const getTargetSandboxConfig = `-- name: GetTargetSandboxConfig :one
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
+`
+
+type GetTargetSandboxConfigParams struct {
+	TenantID string
+	TargetID string
+}
+
+func (q *Queries) GetTargetSandboxConfig(ctx context.Context, arg GetTargetSandboxConfigParams) (TargetSandboxConfig, error) {
+	row := q.db.QueryRow(ctx, getTargetSandboxConfig, arg.TenantID, arg.TargetID)
+	var i TargetSandboxConfig
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Driver,
+		&i.Hosting,
+		&i.Endpoint,
+		&i.Region,
+		&i.DataProcessor,
+		&i.MaxConcurrency,
+		&i.CredentialEnc,
+		&i.KeyLast4,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.Healthy,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getTargetSandboxConfigForUpdate = `-- name: GetTargetSandboxConfigForUpdate :one
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE
+`
+
+type GetTargetSandboxConfigForUpdateParams struct {
+	TenantID string
+	TargetID string
+}
+
+// 更换 API Key 时锁定当前配置，先校验新 Key 再决定是否替换。
+func (q *Queries) GetTargetSandboxConfigForUpdate(ctx context.Context, arg GetTargetSandboxConfigForUpdateParams) (TargetSandboxConfig, error) {
+	row := q.db.QueryRow(ctx, getTargetSandboxConfigForUpdate, arg.TenantID, arg.TargetID)
+	var i TargetSandboxConfig
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Driver,
+		&i.Hosting,
+		&i.Endpoint,
+		&i.Region,
+		&i.DataProcessor,
+		&i.MaxConcurrency,
+		&i.CredentialEnc,
+		&i.KeyLast4,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.Healthy,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertTargetSandboxConfig = `-- name: InsertTargetSandboxConfig :one
+INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at
+`
+
+type InsertTargetSandboxConfigParams struct {
+	TargetID       string
+	TenantID       string
+	Driver         string
+	Hosting        string
+	Endpoint       string
+	Region         string
+	DataProcessor  string
+	MaxConcurrency int32
+	CreatedBy      pgtype.Text
+}
+
+func (q *Queries) InsertTargetSandboxConfig(ctx context.Context, arg InsertTargetSandboxConfigParams) (TargetSandboxConfig, error) {
+	row := q.db.QueryRow(ctx, insertTargetSandboxConfig,
+		arg.TargetID,
+		arg.TenantID,
+		arg.Driver,
+		arg.Hosting,
+		arg.Endpoint,
+		arg.Region,
+		arg.DataProcessor,
+		arg.MaxConcurrency,
+		arg.CreatedBy,
+	)
+	var i TargetSandboxConfig
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Driver,
+		&i.Hosting,
+		&i.Endpoint,
+		&i.Region,
+		&i.DataProcessor,
+		&i.MaxConcurrency,
+		&i.CredentialEnc,
+		&i.KeyLast4,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.Healthy,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -900,6 +1038,99 @@ func (q *Queries) SetTargetK8sCredentialCheck(ctx context.Context, arg SetTarget
 	return i, err
 }
 
+const setTargetSandboxCheck = `-- name: SetTargetSandboxCheck :one
+UPDATE target_sandbox_configs SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at
+`
+
+type SetTargetSandboxCheckParams struct {
+	TenantID    string
+	TargetID    string
+	CheckResult []byte
+	CheckedAt   pgtype.Timestamptz
+	Healthy     bool
+}
+
+func (q *Queries) SetTargetSandboxCheck(ctx context.Context, arg SetTargetSandboxCheckParams) (TargetSandboxConfig, error) {
+	row := q.db.QueryRow(ctx, setTargetSandboxCheck,
+		arg.TenantID,
+		arg.TargetID,
+		arg.CheckResult,
+		arg.CheckedAt,
+		arg.Healthy,
+	)
+	var i TargetSandboxConfig
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Driver,
+		&i.Hosting,
+		&i.Endpoint,
+		&i.Region,
+		&i.DataProcessor,
+		&i.MaxConcurrency,
+		&i.CredentialEnc,
+		&i.KeyLast4,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.Healthy,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const setTargetSandboxCredential = `-- name: SetTargetSandboxCredential :one
+UPDATE target_sandbox_configs
+SET credential_enc = $3, key_last4 = $4, check_result = $5, checked_at = $6, healthy = $7, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at
+`
+
+type SetTargetSandboxCredentialParams struct {
+	TenantID      string
+	TargetID      string
+	CredentialEnc []byte
+	KeyLast4      string
+	CheckResult   []byte
+	CheckedAt     pgtype.Timestamptz
+	Healthy       bool
+}
+
+func (q *Queries) SetTargetSandboxCredential(ctx context.Context, arg SetTargetSandboxCredentialParams) (TargetSandboxConfig, error) {
+	row := q.db.QueryRow(ctx, setTargetSandboxCredential,
+		arg.TenantID,
+		arg.TargetID,
+		arg.CredentialEnc,
+		arg.KeyLast4,
+		arg.CheckResult,
+		arg.CheckedAt,
+		arg.Healthy,
+	)
+	var i TargetSandboxConfig
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Driver,
+		&i.Hosting,
+		&i.Endpoint,
+		&i.Region,
+		&i.DataProcessor,
+		&i.MaxConcurrency,
+		&i.CredentialEnc,
+		&i.KeyLast4,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.Healthy,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const setTargetVisibility = `-- name: SetTargetVisibility :exec
 UPDATE execution_targets SET visibility = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2
 `
@@ -913,6 +1144,18 @@ type SetTargetVisibilityParams struct {
 func (q *Queries) SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error {
 	_, err := q.db.Exec(ctx, setTargetVisibility, arg.TenantID, arg.ID, arg.Visibility)
 	return err
+}
+
+const tenantAllowsSaaSSandbox = `-- name: TenantAllowsSaaSSandbox :one
+SELECT p.allow_saas_sandbox FROM tenants t JOIN plans p ON p.id = t.plan_id WHERE t.id = $1
+`
+
+// 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。
+func (q *Queries) TenantAllowsSaaSSandbox(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRow(ctx, tenantAllowsSaaSSandbox, id)
+	var allow_saas_sandbox bool
+	err := row.Scan(&allow_saas_sandbox)
+	return allow_saas_sandbox, err
 }
 
 const updateNodeHeartbeat = `-- name: UpdateNodeHeartbeat :execrows

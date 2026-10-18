@@ -6,6 +6,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -38,6 +39,13 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 	}
 	if b.MinSandboxLevel != nil {
 		in.MinSandboxLevel = string(*b.MinSandboxLevel)
+	}
+	if sb := b.Sandbox; sb != nil {
+		in.Sandbox = &domain.SandboxTarget{
+			Driver: string(sb.Driver), Hosting: string(sb.Hosting), Endpoint: sb.Endpoint, Region: deref(sb.Region),
+			DataProcessor: deref(sb.DataProcessor), MaxConcurrency: int32(min(max(sb.MaxConcurrency, 0), 1<<20)), //nolint:gosec // 已截断
+			Acknowledged: deref(sb.AcknowledgeDataProcessing),
+		}
 	}
 	v, err := a.Targets.Create(ctx, in)
 	if err != nil {
@@ -191,11 +199,83 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			ready++
 		}
 	}
-	return gen.Target{
+	out := gen.Target{
 		Id: v.ID, Name: v.Name, Type: gen.TargetType(v.Type), AccessMode: gen.TargetAccessMode(v.AccessMode), Visibility: gen.TargetVisibility(v.Visibility),
 		ProjectIds: v.ProjectIDs, MinSandboxLevel: gen.TargetMinSandboxLevel(v.MinSandboxLevel), Labels: labels,
 		Status: gen.TargetStatus(v.Status), NodesTotal: len(v.Nodes), NodesReady: ready, CreatedAt: v.CreatedAt.Time,
-	}, nil
+	}
+	if sb := v.Sandbox; sb != nil {
+		cfg := &gen.SandboxTargetConfig{
+			Driver: gen.SandboxTargetConfigDriver(sb.Driver), Hosting: gen.SandboxTargetConfigHosting(sb.Hosting), Endpoint: sb.Endpoint,
+			Region: sb.Region, DataProcessor: sb.DataProcessor, MaxConcurrency: int(sb.MaxConcurrency),
+			RunningInstances: int(sb.RunningInstances), KeyLast4: sb.KeyLast4,
+		}
+		if sb.Check != nil {
+			c := sandboxCheckDTO(*sb.Check)
+			cfg.Check = &c
+		}
+		out.Sandbox = cfg
+	}
+	return out, nil
+}
+
+func sandboxCheckDTO(c provider.SandboxCheck) gen.SandboxCheck {
+	out := gen.SandboxCheck{Ok: c.OK(), Reachable: c.Reachable, Authorized: c.Authorized, CheckedAt: c.CheckedAt}
+	if c.Error != "" {
+		out.Error = &c.Error
+	}
+	return out
+}
+
+func sandboxCredentialDTO(v *service.SandboxCredentialView) gen.SandboxCredential {
+	return gen.SandboxCredential{KeyLast4: v.KeyLast4, Check: sandboxCheckDTO(v.Check), UpdatedAt: v.UpdatedAt}
+}
+
+// ListSandboxDrivers 返回可用的沙箱平台驱动。
+func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRequestObject) (gen.ListSandboxDriversResponseObject, error) {
+	drivers, err := a.Targets.ListSandboxDrivers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.SandboxDriverList{Items: []gen.SandboxDriver{}}
+	for _, d := range drivers {
+		item := gen.SandboxDriver{Driver: gen.SandboxDriverDriver(d.Driver), Hosting: []gen.SandboxDriverHosting{}}
+		for _, h := range d.Hosting {
+			item.Hosting = append(item.Hosting, gen.SandboxDriverHosting(h))
+		}
+		out.Items = append(out.Items, item)
+	}
+	return gen.ListSandboxDrivers200JSONResponse(out), nil
+}
+
+// SetTargetSandboxCredential 填写或更换沙箱平台的 API Key。
+func (a *API) SetTargetSandboxCredential(ctx context.Context, req gen.SetTargetSandboxCredentialRequestObject) (gen.SetTargetSandboxCredentialResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	v, err := a.Targets.SetSandboxCredential(ctx, req.Target, deref(req.Body.ApiKey))
+	if err != nil {
+		return nil, err
+	}
+	return gen.SetTargetSandboxCredential200JSONResponse(sandboxCredentialDTO(v)), nil
+}
+
+// GetTargetSandboxCredential 返回沙箱平台凭据摘要。
+func (a *API) GetTargetSandboxCredential(ctx context.Context, req gen.GetTargetSandboxCredentialRequestObject) (gen.GetTargetSandboxCredentialResponseObject, error) {
+	v, err := a.Targets.GetSandboxCredential(ctx, req.Target)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetTargetSandboxCredential200JSONResponse(sandboxCredentialDTO(v)), nil
+}
+
+// VerifyTargetSandboxCredential 重新校验沙箱平台凭据。
+func (a *API) VerifyTargetSandboxCredential(ctx context.Context, req gen.VerifyTargetSandboxCredentialRequestObject) (gen.VerifyTargetSandboxCredentialResponseObject, error) {
+	v, err := a.Targets.VerifySandboxCredential(ctx, req.Target)
+	if err != nil {
+		return nil, err
+	}
+	return gen.VerifyTargetSandboxCredential200JSONResponse(sandboxCredentialDTO(v)), nil
 }
 
 func nodeDTO(n service.NodeInfo) (gen.Node, error) {

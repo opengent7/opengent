@@ -18,7 +18,8 @@
   "types": {
     "docker": "Docker host",
     "kubernetes": "Kubernetes / K3s",
-    "ssh": "SSH host"
+    "ssh": "SSH host",
+    "sandbox": "Sandbox platform"
   },
   "typeHelp": {
     "docker": "Install the Node Agent on a Linux host; instances run as containers.",

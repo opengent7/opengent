@@ -2,6 +2,9 @@ package domain
 
 import (
 	"errors"
+	"net/url"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -24,13 +27,82 @@ var (
 	ErrTargetHasNodes        = errors.New("remove all nodes before deleting the target")
 )
 
-// ValidateTargetType 校验目标类型：Docker 与 K8s / K3s（M2 K2，模式 A 由 Operator 接入）；SSH 在 M4。
+// ValidateTargetType 校验目标类型：Docker、K8s / K3s（M2 K2）与沙箱平台（M2 U5）；SSH 在 M4。
 func ValidateTargetType(t string) error {
 	switch t {
-	case "docker", "kubernetes":
+	case "docker", "kubernetes", "sandbox":
 		return nil
 	}
 	return ErrUnsupportedTargetType
+}
+
+// 沙箱平台目标的驱动与托管方式（需求文档 §8.8.2）。
+const (
+	SandboxDriverOpenSandbox = "opensandbox"
+	SandboxDriverE2B         = "e2b"
+	SandboxSelfHosted        = "self-hosted"
+	SandboxSaaS              = "saas"
+)
+
+// SandboxTarget 是沙箱平台目标的配置。
+type SandboxTarget struct {
+	Driver, Hosting, Endpoint, Region, DataProcessor string
+	MaxConcurrency                                   int32
+	// Acknowledged 表示租户管理员确认数据进入第三方平台（SaaS 必须为 true，§8.8.4）。
+	Acknowledged bool
+}
+
+// 沙箱目标的校验错误。
+var (
+	ErrInvalidSandboxDriver   = errors.New("driver must be opensandbox or e2b")
+	ErrInvalidSandboxHosting  = errors.New("hosting must be self-hosted or saas; opensandbox is self-hosted only")
+	ErrInvalidSandboxEndpoint = errors.New("endpoint must be an http(s) URL without credentials")
+	ErrSandboxSaaSLabels      = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
+	ErrInvalidConcurrency     = errors.New("max_concurrency must be between 1 and 10000")
+)
+
+// SandboxHostings 返回驱动支持的托管方式。
+func SandboxHostings(driver string) []string {
+	switch driver {
+	case SandboxDriverOpenSandbox:
+		return []string{SandboxSelfHosted}
+	case SandboxDriverE2B:
+		return []string{SandboxSelfHosted, SandboxSaaS}
+	}
+	return nil
+}
+
+// Validate 校验沙箱目标配置（需求文档 §8.8.3、§8.8.4）。
+func (t SandboxTarget) Validate() error {
+	hostings := SandboxHostings(t.Driver)
+	if hostings == nil {
+		return ErrInvalidSandboxDriver
+	}
+	if !slices.Contains(hostings, t.Hosting) {
+		return ErrInvalidSandboxHosting
+	}
+	u, err := url.Parse(t.Endpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || len(t.Endpoint) > 500 {
+		return ErrInvalidSandboxEndpoint
+	}
+	if t.Hosting == SandboxSaaS && (strings.TrimSpace(t.Region) == "" || strings.TrimSpace(t.DataProcessor) == "" || !t.Acknowledged) {
+		return ErrSandboxSaaSLabels
+	}
+	if t.MaxConcurrency < 1 || t.MaxConcurrency > 10000 {
+		return ErrInvalidConcurrency
+	}
+	return nil
+}
+
+// SandboxTargetStatus 汇总沙箱目标的状态：没有节点，按平台凭据判断——尚未填写为 pending，最近一次校验通过为 ready。
+func SandboxTargetStatus(hasCredential, healthy bool) string {
+	switch {
+	case !hasCredential:
+		return TargetPending
+	case healthy:
+		return TargetReady
+	}
+	return TargetNotReady
 }
 
 // ValidateSandboxLevel 校验沙箱等级（需求文档 §8.6.2）。

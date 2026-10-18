@@ -90,3 +90,14 @@ type Capabilities struct {
 	PortPreview bool
 	CustomImage bool
 }
+
+// SandboxCheck 是沙箱平台凭据的连通性与授权校验结果（M2 U5）。错误写入结果，不返回。
+type SandboxCheck struct {
+	Reachable  bool      `json:"reachable"`
+	Authorized bool      `json:"authorized"`
+	Error      string    `json:"error,omitempty"`
+	CheckedAt  time.Time `json:"checked_at"`
+}
+
+// OK 报告凭据可以使用。
+func (c SandboxCheck) OK() bool { return c.Reachable && c.Authorized && c.Error == "" }
