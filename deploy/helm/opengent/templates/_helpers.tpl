@@ -103,3 +103,29 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "opengent.redisSecretName" -}}
 {{- .Values.redis.existingSecret | default (printf "%s-redis" (include "opengent.fullname" .)) }}
 {{- end -}}
+
+{{/* 对象存储的环境变量（控制面：快照；Gateway：桌面端更新源，M2 S5）。 */}}
+{{- define "opengent.objectstoreEnv" -}}
+{{- if or .Values.objectstore.endpoint .Values.objectstore.silo.enabled }}
+- name: OPENGENT_OBJECTSTORE__ENDPOINT
+  value: {{ .Values.objectstore.endpoint | default (printf "%s-silo:9000" (include "opengent.fullname" .)) | quote }}
+- name: OPENGENT_OBJECTSTORE__SECURE
+  value: {{ ternary "false" (toString .Values.objectstore.secure) (and .Values.objectstore.silo.enabled (not .Values.objectstore.endpoint)) | quote }}
+- name: OPENGENT_OBJECTSTORE__REGION
+  value: {{ .Values.objectstore.region | quote }}
+- name: OPENGENT_OBJECTSTORE__BUCKET
+  value: {{ .Values.objectstore.bucket | quote }}
+- name: OPENGENT_OBJECTSTORE__ADDRESSING_STYLE
+  value: {{ ternary "path" .Values.objectstore.addressingStyle (and .Values.objectstore.silo.enabled (not .Values.objectstore.endpoint)) | quote }}
+- name: OPENGENT_OBJECTSTORE__ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ (include "opengent.fullname" .) }}-objectstore
+      key: access-key
+- name: OPENGENT_OBJECTSTORE__SECRET_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ (include "opengent.fullname" .) }}-objectstore
+      key: secret-key
+{{- end }}
+{{- end }}

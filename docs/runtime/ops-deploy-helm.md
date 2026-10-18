@@ -1,7 +1,7 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-10-17（平台 Chart 发布到 GitHub Releases）
+> 最后核对：2026-10-18（M2 S5：Gateway 读取对象存储）
 > 关联代码：deploy/helm/opengent/、scripts/package-charts.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go
 
 平台 Chart `deploy/helm/opengent` 部署控制面（server）、Gateway（含 Tunnel Hub 与 NodeControlService、Admin Web、用户 Web），以及可选的自带 PostgreSQL 与对象存储。执行目标集群的 Operator Chart 是 `deploy/helm/opengent-operator`（见下文"执行目标集群：Operator"）；Gateway 可以多副本（见下文"Gateway 多副本"）。
@@ -20,7 +20,7 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 - **HTTP 入口**：平台域名与实例泛域名（`*.{envDomain}`）都指向 Service `<release>-gateway`。可用 `ingress.enabled` + `ingress.hosts`，或把 `service.http.type` 设为 LoadBalancer；TLS 在 Ingress 终止时 `envScheme` 仍为 `https`。
 - **节点接入**：注册（8443，`<release>-enroll`，指向 server）与隧道（8444，`<release>-hub`，指向 Gateway）是 TCP，默认 `service.tunnel.type=LoadBalancer`；节点访问到的地址写入 `tunnel.enrollPublicAddr` / `tunnel.hubPublicAddr`，`tunnel.serverName` 为节点校验的证书名。
 - **数据库**：默认带一个单实例 PostgreSQL（`postgresql.enabled`）；生产建议外部高可用 PostgreSQL ≥ 15，设置 `database.url`（或放进 `secrets.existingSecret` 的 `database-url`）。server 启动时迁移，迁移由 PostgreSQL advisory lock 串行化，`server.replicas` 可以大于 1；server 与 Gateway 的 initContainer 分别等待数据库可连接、迁移创建应用角色，避免启动顺序导致的重启。
-- **对象存储**：`objectstore.endpoint` 指向任意 S3 兼容服务（D-047），或 `objectstore.silo.enabled` 启用自带的 PGSTY Silo（AGPL-3.0，独立服务，D-049）。
+- **对象存储**：`objectstore.endpoint` 指向任意 S3 兼容服务（D-047），或 `objectstore.silo.enabled` 启用自带的 PGSTY Silo（AGPL-3.0，独立服务，D-049）。控制面（快照）与 Gateway（桌面端更新源）使用同一组配置。
 
 ## 执行目标集群：Operator
 
@@ -68,5 +68,5 @@ server 与 Gateway 以 distroless nonroot 镜像运行：`runAsNonRoot`、只读
 
 ## 限制（当前）
 
-- 桌面安装包目录是 emptyDir，S5 起改为对象存储。
+- 桌面端更新源：配置对象存储后 Gateway 从桶中的 `platform/downloads/desktop/` 提供（M2 S5，发布方法见 `ops-desktop-release.md`）；Gateway 的本地下载目录仍是 emptyDir，只作为回退。
 - 本地 / 测试验证：OrbStack Kubernetes 1.36 上 server 2 副本 + 自带 PostgreSQL + Silo 安装 0 重启，健康检查与登录通过，`helm upgrade` 后 CA 与密钥不变、原令牌仍有效。

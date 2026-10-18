@@ -1,8 +1,8 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-10-15（基线提交 d663dae；M3 P4）
-> 关联代码：server/internal/gateway/downloads.go、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/desktop-dev-signing.sh、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts
+> 最后核对：2026-10-18（M2 S5：更新源迁到对象存储）
+> 关联代码：server/internal/gateway/downloads.go、server/internal/app/gateway.go、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/desktop-dev-signing.sh、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，决策见 D-037。
 
@@ -80,9 +80,18 @@ Windows 打包验证与签名一起暂缓（2026-10-14 决定）。开发阶段�
 
 ## 桌面端版本与更新源
 
-M3 的更新源由 Gateway 从本地目录提供，M2 再接入对象存储。配置 `http.downloads_dir`（环境变量 `OPENGENT_HTTP__DOWNLOADS_DIR`）；默认空字符串，禁用下载。Compose 已配置 `/srv/opengent/downloads`，对应 `downloads` 命名卷，在 Gateway 中只读挂载。发布时将该命名卷以可写方式挂载到发布工具容器，Gateway 保持只读。
+更新源由 Gateway 在 `/downloads/desktop/{channel}/{file}` 提供，文件优先来自对象存储（M2 S5）：Gateway 配置了 `objectstore.*`（与控制面相同的 `OPENGENT_OBJECTSTORE__*`，Compose 与 Helm 已同时传给控制面与 Gateway）时，从桶中的 `platform/downloads/desktop/<channel>/<file>` 读取并经 Gateway 转发（不重定向到预签名地址：URL、缓存头与 Range 行为不变，对象存储不必对客户端可达）；桶中没有的文件回退到本地目录 `http.downloads_dir`（`OPENGENT_HTTP__DOWNLOADS_DIR`，迁移期间两处并存；Compose 已配置 `/srv/opengent/downloads` 只读命名卷）。对象存储读取失败时返回 502，不回退到本地目录，避免客户端拿到过时的清单。两者都未配置时禁用下载。
 
-1. 将 electron-builder 的安装包、更新所需的 zip、blockmap 与 `latest*.yml`（例如 `latest-mac.yml`、`latest-linux.yml`、`latest.yml`；若构建器输出 `beta*.yml`，也一并保留）复制到 `<downloads_dir>/desktop/<channel>/`。通道只有 `stable` / `beta`；文件名必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`，不能有空格或子目录，构建时应按此设置 artifactName。先发布安装包和 blockmap，最后原子替换 YAML，避免客户端下载尚不存在的文件。macOS 自动更新还需要 zip，只发布 dmg 不够。
+发布到对象存储：用任意 S3 客户端写入上述前缀，先上传安装包、zip 与 blockmap，最后上传 `latest*.yml`。例如（MinIO 客户端，`og` 为已配置的别名）：
+
+```bash
+mc cp dist/OpenGent-1.2.3-arm64.dmg dist/OpenGent-1.2.3-arm64-mac.zip dist/*.blockmap og/<bucket>/platform/downloads/desktop/stable/
+mc cp dist/latest-mac.yml og/<bucket>/platform/downloads/desktop/stable/
+```
+
+AWS CLI 对应 `aws s3 cp … s3://<bucket>/platform/downloads/desktop/stable/ --endpoint-url …`。仍使用本地目录时，将命名卷以可写方式挂载到发布工具容器，Gateway 保持只读。
+
+1. 将 electron-builder 的安装包、更新所需的 zip、blockmap 与 `latest*.yml`（例如 `latest-mac.yml`、`latest-linux.yml`、`latest.yml`；若构建器输出 `beta*.yml`，也一并保留）上传到对象存储的 `platform/downloads/desktop/<channel>/`（或复制到 `<downloads_dir>/desktop/<channel>/`）。通道只有 `stable` / `beta`；文件名必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`，不能有空格或子目录，构建时应按此设置 artifactName。先发布安装包和 blockmap，最后原子替换 YAML，避免客户端下载尚不存在的文件。macOS 自动更新还需要 zip，只发布 dmg 不够。
 2. 分批发布在 YAML 中设置 `stagingPercentage: 25`（0–100），由 electron-updater 执行分批选择；完整发布设为 100。保留 electron-builder 生成的版本、文件大小与 SHA-512 字段；安装包内容变更后必须重新生成清单，不手改摘要。
 3. 超级管理员调用 `POST /api/v1/desktop-releases` 登记元数据。`version` 是不带 `v` 的严格 SemVer，`platform` 是 `mac` / `win` / `linux`，`arch` 例如 `arm64` / `x64`。`files` 填写文件的 `name`、字节数 `size`、Base64 SHA-512 `sha512`；`sha256` 为主安装包的 64 位十六进制 SHA-256。`staging_percentage` 记录与 YAML 相同的比例（省略默认 100）；API 不生成或改写 YAML，也不上传文件。通道、平台、架构和版本重复时返回 `CONFLICT`。
 4. 在 Admin Web → 平台 → 系统设置 → 桌面端版本，查看登记列表并分别设置 stable / beta 的推荐版本与最低版本。两者都设置时最低版本不能高于推荐版本；留空可清除。公开的 `GET /api/v1/desktop-releases/policy` 返回两个通道及更新地址，使用控制面的 `http.public_url`，未配置地址时返回相对路径。
