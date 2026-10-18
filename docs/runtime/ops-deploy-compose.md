@@ -79,7 +79,7 @@ make runtime-image-push       # 输出 localhost:5000/opengent/runtime@sha256:�
 docker compose --profile objectstore up -d objectstore   # S3 API 127.0.0.1:9100，控制台 127.0.0.1:9101
 ```
 
-凭据取 `OPENGENT_OBJECTSTORE__ACCESS_KEY` / `OPENGENT_OBJECTSTORE__SECRET_KEY`（未设置时为开发默认值，生产必须改掉）。实例按预签名 URL 直接上传 / 下载快照，URL 的主机就是 `ENDPOINT`，所以它必须在实例中也能访问：本地服务在 Compose 网络中的固定地址为 `<网段>.12:9000`（K8s 集群能直接访问 Compose 网络时使用它）。控制面从 S2 起读取 `OPENGENT_OBJECTSTORE__*`（`ENDPOINT` 为空表示未启用，示例见 `.env.example`）；改用外部服务时不启用本 profile，把 `ENDPOINT`、`SECURE`、`BUCKET`、`ADDRESSING_STYLE`（自建服务常用 `path`，云服务常用 `virtual`）指向它即可，桶需预先创建。
+凭据取 `OPENGENT_OBJECTSTORE__ACCESS_KEY` / `OPENGENT_OBJECTSTORE__SECRET_KEY`（未设置时为开发默认值，生产必须改掉）。实例按预签名 URL 直接上传 / 下载快照，URL 的主机就是 `ENDPOINT`，所以它必须在实例中也能访问：本地服务在 Compose 网络中的固定地址为 `<网段>.12:9000`（K8s 集群能直接访问 Compose 网络时使用它）。同机的 Docker 机器上，实例经节点出站代理访问对象存储，而出站代理在自己的网桥上、访问不到 Compose 网络（也解析不到 `objectstore`）：把对象存储发布在宿主机默认网桥的网关地址上（`OPENGENT_OBJECTSTORE_BIND=172.17.0.1`），`ENDPOINT` 填 `172.17.0.1:<端口>`。控制面从 S2 起读取 `OPENGENT_OBJECTSTORE__*`（`ENDPOINT` 为空表示未启用，示例见 `.env.example`）；改用外部服务时不启用本 profile，把 `ENDPOINT`、`SECURE`、`BUCKET`、`ADDRESSING_STYLE`（自建服务常用 `path`，云服务常用 `virtual`）指向它即可，桶需预先创建。
 
 ## 使用实例
 

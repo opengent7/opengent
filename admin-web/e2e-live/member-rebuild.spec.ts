@@ -22,6 +22,11 @@ test.skip(
 );
 test.setTimeout(900_000);
 
+// §5.3.7 rebuild recovery: thread history, Workspace files, T3 checkpoints (hidden git refs in the
+// workspace repository) and Agent CLI sessions (what `codex resume` / `claude --resume` read) survive.
+const sessionFiles = "find ~/.codex/sessions ~/.claude/projects -type f 2>/dev/null | wc -l";
+const refCount = "git for-each-ref | wc -l";
+
 test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, recovery }) => {
   test.skip(
     !recovery.providers.length,
@@ -30,6 +35,13 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
   // The client fixture enters a new workspace; recovery registers and purges its instance.
   const page = client.page;
   const reply = marker("REBUILDREPLY");
+  // A git repository lets T3 record the turn's checkpoint as a hidden ref.
+  await runTerminalCommand(
+    page,
+    "git init -q && git -c user.email=e2e@opengent.local -c user.name=e2e commit -q --allow-empty -m init",
+    marker("GITINIT"),
+  );
+  await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
   await pickModel(page, recovery.providers[0]!);
   await send(page, replyPrompt(reply));
   await expect(page).toHaveURL(threadURL, { timeout: 60_000 });
@@ -40,6 +52,13 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
   const content = marker("REBUILDWORKSPACE");
   const file = `rebuild-${content}.txt`;
   await runTerminalCommand(page, `printf '%s' '${content}' > '${file}'`, marker("FILECREATED"));
+  // Wait for the turn's checkpoint ref and the agent's session file, then remember both counts.
+  await runTerminalCommand(
+    page,
+    `for i in $(seq 60); do [ "$(${refCount})" -ge 2 ] && [ "$(${sessionFiles})" -ge 1 ] && break; sleep 1; done; ` +
+      `[ "$(${refCount})" -ge 2 ] && [ "$(${sessionFiles})" -ge 1 ] && ${refCount} > .og-rebuild-refs && ${sessionFiles} > .og-rebuild-sessions`,
+    marker("CHECKPOINTSEEN"),
+  );
   // The drawer state is remembered per thread; close it so the reopened page starts closed and the
   // terminal helper's toggle opens it rather than closing it.
   await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
@@ -77,5 +96,10 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
     reopened,
     `test "$(cat '${file}')" = '${content}'`,
     marker("FILERESTORED"),
+  );
+  await runTerminalCommand(
+    reopened,
+    `test "$(${refCount})" = "$(cat .og-rebuild-refs)" && test "$(${sessionFiles})" = "$(cat .og-rebuild-sessions)"`,
+    marker("CHECKPOINTSRESTORED"),
   );
 });
