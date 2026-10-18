@@ -10,7 +10,15 @@ export const machineKeys = {
   target: (tenant: string, id: string) => [...machineKeys.targets(tenant), "detail", id] as const,
   nodes: (tenant: string, target: string) =>
     [...machineKeys.targets(tenant), "nodes", target] as const,
+  sandboxDrivers: (tenant: string) => [...machineKeys.targets(tenant), "sandbox-drivers"] as const,
 };
+
+/** 可用的沙箱平台驱动（只有通过一致性测试的驱动，需求文档 §8.8.3）与当前租户可用的托管方式。 */
+export const sandboxDriversQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: machineKeys.sandboxDrivers(tenant),
+    queryFn: () => api.targets.listSandboxDrivers(),
+  });
 
 /** 机器列表；指定项目时只返回该项目可用的机器（租户共享 + 指定给该项目）。 */
 export const targetsQuery = (tenant: string, project?: string) =>

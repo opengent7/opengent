@@ -24,7 +24,8 @@
   "typeHelp": {
     "docker": "在 Linux 主机上安装 Node Agent，实例以容器运行。",
     "kubernetes": "用 Helm 在集群中安装 Operator，实例以 Pod 运行（API 直连方式后续提供）。",
-    "ssh": "在主机上以 systemd 服务运行实例。"
+    "ssh": "在主机上以 systemd 服务运行实例。",
+    "sandbox": "实例运行在 OpenSandbox 等沙箱平台上（需要可用的驱动）。"
   },
   "labelsHelp": "用逗号分隔的 key=value，例如 env=prod, zone=sh-a。",
   "settingsDescription": "最低沙箱等级：{level}。",
@@ -181,5 +182,38 @@
     "verified": "已重新校验",
     "rotationRejected": "新凭据未通过校验，继续使用原凭据。",
     "replace": "更换凭据"
+  },
+  "sandbox": {
+    "title": "沙箱平台",
+    "description": "实例运行在第三方沙箱平台上，经实例主动隧道访问；平台账号的 API Key 只写不读。",
+    "driver": "驱动",
+    "driverHelp": "只列出已通过一致性测试的驱动。",
+    "drivers": {
+      "opensandbox": "OpenSandbox",
+      "e2b": "E2B 兼容"
+    },
+    "hosting": "托管方式",
+    "hostings": {
+      "self-hosted": "自托管",
+      "saas": "SaaS"
+    },
+    "endpoint": "平台 API 地址",
+    "concurrency": "并发限额",
+    "concurrencyHelp": "平台账号可同时运行的实例数；自有机器没有容量时实例才调度到这里。",
+    "concurrencyValue": "{running} / {max}",
+    "region": "数据驻留地域",
+    "dataProcessor": "数据处理方",
+    "acknowledge": "我确认实例中的代码、会话与密钥将进入该第三方平台。",
+    "apiKey": "API Key",
+    "apiKeyHelp": "保存后只显示末 4 位。",
+    "saveAndCheck": "保存并校验",
+    "checkOk": "校验通过",
+    "checkUnauthorized": "API Key 被拒绝",
+    "checkUnreachable": "无法连接平台",
+    "rotationRejected": "新 Key 未通过校验，继续使用原 Key。",
+    "verify": "重新校验",
+    "verified": "已重新校验",
+    "replace": "更换 API Key",
+    "noDriver": "暂无可用驱动"
   }
 }

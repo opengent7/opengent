@@ -109,6 +109,51 @@ test.describe("machines", () => {
     expect(state.k8sCredentials["tgt_direct"]?.token_last4).toBe("9xYz");
   });
 
+  test("connects a sandbox platform and checks its API key", async ({ page }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/targets");
+    await page.getByRole("button", { name: "接入机器" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /沙箱平台/ }).click();
+    await dialog.getByRole("button", { name: "OpenSandbox", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "下一步" })).toBeDisabled();
+    await dialog.getByLabel("平台 API 地址").fill("http://10.0.0.5:8090");
+    await dialog.getByLabel("并发限额").fill("3");
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByLabel("名称").fill("osb");
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
+    expect(state.writes.find((w) => w.key === "POST /targets")?.body).toMatchObject({
+      type: "sandbox",
+      sandbox: {
+        driver: "opensandbox",
+        hosting: "self-hosted",
+        endpoint: "http://10.0.0.5:8090",
+        max_concurrency: 3,
+      },
+    });
+
+    await dialog.getByLabel("API Key").fill("bad-key-1111");
+    await dialog.getByRole("button", { name: "保存并校验" }).click();
+    await expect(dialog.getByText("API Key 被拒绝")).toBeVisible();
+    await dialog.getByLabel("API Key").fill("good-key");
+    await dialog.getByRole("button", { name: "保存并校验" }).click();
+    await expect(dialog.getByText("校验通过")).toBeVisible();
+    await dialog.getByRole("button", { name: "查看机器" }).click();
+
+    // 详情页：平台配置与并发占用，没有节点与安装命令；健康时失败的新 Key 不替换。
+    await expect(page).toHaveURL(/targets\/tgt_osb/);
+    await expect(page.getByText("http://10.0.0.5:8090")).toBeVisible();
+    await expect(page.getByText("0 / 3")).toBeVisible();
+    await expect(page.getByText("••••-key")).toBeVisible();
+    await expect(page.getByRole("button", { name: "添加节点" })).toHaveCount(0);
+    await page.getByRole("button", { name: "更换 API Key" }).click();
+    await page.getByLabel("API Key").fill("wrong-key-2222");
+    await page.getByRole("button", { name: "保存并校验" }).click();
+    await expect(page.getByText("新 Key 未通过校验，继续使用原 Key。")).toBeVisible();
+    expect(state.targets.find((x) => x.id === "tgt_osb")?.sandbox?.key_last4).toBe("-key");
+  });
+
   test("manages nodes, visibility and deletion of a machine", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/targets/tgt_main");

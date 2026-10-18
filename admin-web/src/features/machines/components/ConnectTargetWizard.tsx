@@ -22,8 +22,16 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { machineKeys, nodesQuery } from "~/features/machines/api";
+import { machineKeys, nodesQuery, sandboxDriversQuery } from "~/features/machines/api";
 import { K8sCredentialForm } from "~/features/machines/components/K8sCredentialForm";
+import { SandboxCredentialForm } from "~/features/machines/components/SandboxCredentialForm";
+import {
+  emptySandboxInput,
+  sandboxBody,
+  sandboxInputValid,
+  SandboxTargetFields,
+  type SandboxInput,
+} from "~/features/machines/components/SandboxTargetFields";
 import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
 import { parseLabels } from "~/features/machines/labels";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -34,13 +42,9 @@ type Target = components["schemas"]["Target"];
 type Token = components["schemas"]["RegistrationToken"];
 type Step = "type" | "basics" | "visibility" | "install";
 const STEPS: Step[] = ["type", "basics", "visibility", "install"];
-/** 本版本可接入的类型：Docker 与 K8s / K3s（模式 A：Operator，M2 K5）；SSH 后续提供（需求文档 §17.1）。 */
-const TYPES = [
-  { value: "docker", available: true },
-  { value: "kubernetes", available: true },
-  { value: "ssh", available: false },
-] as const;
-type TargetType = "docker" | "kubernetes";
+/** 可接入的类型：Docker、K8s / K3s 与沙箱平台（有可用驱动时，M2 U5）；SSH 后续提供（需求文档 §17.1）。 */
+const TYPES = ["docker", "kubernetes", "sandbox", "ssh"] as const;
+type TargetType = "docker" | "kubernetes" | "sandbox";
 
 type ConnectTargetWizardProps = {
   tenant: string;
@@ -67,6 +71,11 @@ export function ConnectTargetWizard({
   // K8s 的接入方式（需求文档 §8.3.1）：agent 为模式 A（Operator 安装命令），api 为模式 B（填写集群凭据）。
   const [accessMode, setAccessMode] = useState<"agent" | "api">("agent");
   const [credentialOk, setCredentialOk] = useState(false);
+  const [sandbox, setSandbox] = useState<SandboxInput>(emptySandboxInput);
+  const drivers = useQuery({ ...sandboxDriversQuery(tenant), enabled: open && !existing });
+  const driverList = drivers.data?.items ?? [];
+  const available = (x: (typeof TYPES)[number]) =>
+    x === "docker" || x === "kubernetes" || (x === "sandbox" && driverList.length > 0);
   const kind: TargetType =
     existing?.type === "kubernetes" ? "kubernetes" : existing ? "docker" : type;
   const [name, setName] = useState("");
@@ -97,14 +106,15 @@ export function ConnectTargetWizard({
             min_sandbox_level: "standard",
             labels: labels.labels,
             access_mode: type === "kubernetes" ? accessMode : "agent",
+            ...(type === "sandbox" ? { sandbox: sandboxBody(sandbox) } : {}),
           },
         }));
       setTarget(created);
       if (visibility.mode === "projects") {
         await api.targets.setVisibility({ path: { target: created.id }, body: visibility });
       }
-      // API 直连不注册节点：下一步填写集群凭据。
-      if (created.access_mode === "api") return null;
+      // API 直连与沙箱平台不注册节点：下一步填写凭据。
+      if (created.access_mode === "api" || created.type === "sandbox") return null;
       return api.targets.createRegistrationToken({ path: { target: created.id } });
     },
     invalidate: [machineKeys.targets(tenant)],
@@ -124,6 +134,7 @@ export function ConnectTargetWizard({
       setType("docker");
       setAccessMode("agent");
       setCredentialOk(false);
+      setSandbox(emptySandboxInput);
       setName("");
       setLabelsText("");
       setVisibility({ mode: "tenant", project_ids: [] });
@@ -190,24 +201,28 @@ export function ConnectTargetWizard({
             value={[type]}
             onValueChange={(v) => {
               const next = v[0];
-              if (next === "docker" || next === "kubernetes") setType(next);
+              if (next === "docker" || next === "kubernetes" || next === "sandbox") setType(next);
             }}
           >
             {TYPES.map((x) => (
               <ToggleGroupItem
-                key={x.value}
-                value={x.value}
-                disabled={!x.available}
+                key={x}
+                value={x}
+                disabled={!available(x)}
                 className="h-auto justify-start py-2"
               >
                 <div className="flex w-full items-center justify-between gap-2 text-left">
                   <div className="flex flex-col">
-                    <span className="font-medium">{t(`machines:types.${x.value}`)}</span>
+                    <span className="font-medium">{t(`machines:types.${x}`)}</span>
                     <span className="font-normal text-muted-foreground">
-                      {t(`machines:typeHelp.${x.value}`)}
+                      {t(`machines:typeHelp.${x}`)}
                     </span>
                   </div>
-                  {x.available ? null : <Badge variant="outline">{t("machines:comingSoon")}</Badge>}
+                  {available(x) ? null : (
+                    <Badge variant="outline">
+                      {x === "sandbox" ? t("machines:sandbox.noDriver") : t("machines:comingSoon")}
+                    </Badge>
+                  )}
                 </div>
               </ToggleGroupItem>
             ))}
@@ -233,6 +248,10 @@ export function ConnectTargetWizard({
             </ToggleGroup>
             <FieldDescription>{t(`machines:k8sApi.accessModeHelp.${accessMode}`)}</FieldDescription>
           </Field>
+        ) : null}
+
+        {step === "type" && type === "sandbox" ? (
+          <SandboxTargetFields drivers={driverList} value={sandbox} onChange={setSandbox} />
         ) : null}
 
         {step === "basics" ? (
@@ -269,7 +288,13 @@ export function ConnectTargetWizard({
           <VisibilityEditor tenant={tenant} value={visibility} onChange={setVisibility} />
         ) : null}
 
-        {step === "install" && target?.access_mode === "api" ? (
+        {step === "install" && target?.type === "sandbox" ? (
+          <SandboxCredentialForm
+            tenant={tenant}
+            targetId={target.id}
+            onSaved={(c) => setCredentialOk(c.check.ok)}
+          />
+        ) : step === "install" && target?.access_mode === "api" ? (
           <K8sCredentialForm
             tenant={tenant}
             targetId={target.id}
@@ -354,7 +379,12 @@ export function ConnectTargetWizard({
             </Button>
           ) : null}
           {step === "type" ? (
-            <Button onClick={() => setStep("basics")}>{t("common:actions.next")}</Button>
+            <Button
+              disabled={type === "sandbox" && !sandboxInputValid(sandbox)}
+              onClick={() => setStep("basics")}
+            >
+              {t("common:actions.next")}
+            </Button>
           ) : null}
           {step === "basics" ? (
             <Button
@@ -373,7 +403,7 @@ export function ConnectTargetWizard({
               }}
             >
               {create.isPending ? <Spinner data-icon="inline-start" /> : null}
-              {type === "kubernetes" && accessMode === "api"
+              {(type === "kubernetes" && accessMode === "api") || type === "sandbox"
                 ? t("machines:wizard.createApi")
                 : t("machines:wizard.create")}
             </Button>
