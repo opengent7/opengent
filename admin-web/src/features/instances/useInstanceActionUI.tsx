@@ -14,6 +14,8 @@ import {
 } from "~/components/ui/dialog";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import type { InstanceAction } from "~/features/instances/actions";
+import { ArchiveInstanceDialog } from "~/features/instances/components/ArchiveInstanceDialog";
+import { TransferInstanceDialog } from "~/features/instances/components/TransferInstanceDialog";
 import { type RunOptions, useInstanceAction } from "~/features/instances/useInstanceAction";
 
 type Instance = components["schemas"]["Instance"];
@@ -42,7 +44,8 @@ export function useInstanceActionUI(tenant: string) {
   const [hours, setHours] = useState<number>(8);
 
   const request = (action: InstanceAction, inst: Instance, opts: RunOptions = {}) => {
-    if (CONFIRM[action] || action === "keepAwake") setPending({ action, inst, opts });
+    if (CONFIRM[action] || action === "keepAwake" || action === "archive" || action === "transfer")
+      setPending({ action, inst, opts });
     else void run(action, inst, opts).catch(() => undefined);
   };
 
@@ -89,6 +92,27 @@ export function useInstanceActionUI(tenant: string) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    );
+  } else if (pending?.action === "archive") {
+    const { inst } = pending;
+    dialog = (
+      <ArchiveInstanceDialog
+        key={inst.id}
+        name={inst.name}
+        onClose={close}
+        onConfirm={(reason) => run("archive", inst, { reason })}
+      />
+    );
+  } else if (pending?.action === "transfer") {
+    const { inst } = pending;
+    dialog = (
+      <TransferInstanceDialog
+        key={inst.id}
+        tenant={tenant}
+        instance={inst}
+        onClose={close}
+        onConfirm={(ownerId) => run("transfer", inst, { ownerId })}
+      />
     );
   } else if (pending) {
     const c = CONFIRM[pending.action]!;

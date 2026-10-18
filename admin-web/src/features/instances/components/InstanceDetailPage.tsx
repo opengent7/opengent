@@ -11,6 +11,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
+import { can, isTenantAdmin } from "~/features/access/permissions";
 import { canRun, type InstanceAction } from "~/features/instances/actions";
 import { instanceQuery } from "~/features/instances/api";
 import { LIFECYCLE } from "~/features/instances/components/InstanceActionsMenu";
@@ -19,6 +20,7 @@ import { formatResources } from "~/features/instances/format";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
 import { allTenantMembersQuery } from "~/features/projects/api";
+import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
@@ -32,6 +34,7 @@ type InstanceDetailPageProps = { tenant: string; instanceId: string };
 export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["instances", "nav"]);
+  const access = useCurrentAccess();
   const query = useQuery(instanceQuery(tenant, instanceId));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const members = useQuery(allTenantMembersQuery(tenant));
@@ -67,13 +70,19 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   }
   const inst = query.data;
   const s = inst.state;
+  const admin = access !== null && can(access, "project.manage", { projectId: inst.project_id });
+  const tenantAdmin = access !== null && isTenantAdmin(access);
   const owner = members.data?.find((m) => m.user_id === inst.owner_id);
   const target = targets.data?.items.find((x) => x.id === inst.target_id);
   const project = projects.data?.find((p) => p.id === inst.project_id);
-  const actions = LIFECYCLE.filter((a) => canRun(s, a));
+  const actions = LIFECYCLE.filter((a) => canRun(s, a, admin, tenantAdmin));
   const extra: InstanceAction[] = [
-    ...(inst.pinned ? (["unpin"] as const) : (["pin"] as const)).filter((a) => canRun(s, a)),
-    ...(["undelete", "delete", "forceDelete"] as const).filter((a) => canRun(s, a)),
+    ...(inst.pinned ? (["unpin"] as const) : (["pin"] as const)).filter((a) =>
+      canRun(s, a, admin, tenantAdmin),
+    ),
+    ...(["undelete", "delete", "forceDelete"] as const).filter((a) =>
+      canRun(s, a, admin, tenantAdmin),
+    ),
   ];
 
   return (
@@ -155,6 +164,14 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               <Row label={t("instances:fields.keepAwakeUntil")}>
                 {inst.keep_awake_until ? formatDateTime(inst.keep_awake_until) : "—"}
               </Row>
+              {inst.reclaim_at ? (
+                <Row label={t("instances:fields.reclaimAt")}>{formatDateTime(inst.reclaim_at)}</Row>
+              ) : null}
+              {inst.archive_expires_at ? (
+                <Row label={t("instances:fields.archiveExpiresAt")}>
+                  {formatDateTime(inst.archive_expires_at)}
+                </Row>
+              ) : null}
             </dl>
           </CardContent>
         </Card>

@@ -100,6 +100,35 @@
       "title": "Rebuild instance?",
       "description": "{name} is snapshotted first, then its compute and volumes are destroyed, recreated with the current class and restored from the snapshot.",
       "descriptionFrom": "{name} is snapshotted first, then its compute and volumes are destroyed, recreated and restored to the selected snapshot. Later changes are lost (they remain in the pre-rebuild snapshot)."
+    },
+    "restore": {
+      "label": "Restore",
+      "running": "Restoring {name}…",
+      "done": "{name} restored",
+      "failed": "Couldn't restore {name}"
+    },
+    "archive": {
+      "label": "Archive",
+      "running": "Archiving {name}…",
+      "done": "{name} archived",
+      "failed": "Couldn't archive {name}",
+      "title": "Archive instance?",
+      "description": "A snapshot of {name} is taken first, then its compute resources are released. The instance can be restored within the archive retention period.",
+      "reasonLabel": "Archive reason",
+      "reasonRequired": "Enter an archive reason",
+      "reasonTooLong": "The archive reason must be 500 characters or fewer"
+    },
+    "transfer": {
+      "label": "Transfer ownership",
+      "running": "Transferring {name}…",
+      "done": "Ownership of {name} transferred",
+      "failed": "Couldn't transfer {name}",
+      "title": "Transfer instance?",
+      "description": "Choose another member of this project to take ownership of {name}. The current owner will lose access to the instance.",
+      "ownerLabel": "New owner",
+      "ownerPlaceholder": "Select a project member",
+      "ownerRequired": "Select a project member",
+      "noCandidates": "No project members are available to take ownership of this instance"
     }
   },
   "actionsFor": "Actions for {name}",
@@ -147,7 +176,9 @@
     "deleteAfter": "Purge at",
     "created": "Created",
     "keepAwakeUntil": "Kept awake until",
-    "desired": "Desired state"
+    "desired": "Desired state",
+    "reclaimAt": "Reclaim at",
+    "archiveExpiresAt": "Archived until"
   },
   "desired": {
     "hibernated": "Hibernated",

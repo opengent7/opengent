@@ -11,6 +11,9 @@ const ACTIONS: InstanceAction[] = [
   "keepAwake",
   "snapshot",
   "rebuild",
+  "restore",
+  "archive",
+  "transfer",
   "retry",
   "delete",
   "forceDelete",
@@ -38,10 +41,36 @@ const cases: [InstanceState, InstanceAction[]][] = [
   ],
   [
     "hibernated",
-    ["stop", "wake", "keepAwake", "snapshot", "rebuild", "delete", "forceDelete", "pin", "unpin"],
+    [
+      "stop",
+      "wake",
+      "keepAwake",
+      "snapshot",
+      "rebuild",
+      "archive",
+      "transfer",
+      "delete",
+      "forceDelete",
+      "pin",
+      "unpin",
+    ],
   ],
-  ["stopped", ["start", "snapshot", "rebuild", "delete", "forceDelete", "pin", "unpin"]],
-  ["failed", ["snapshot", "rebuild", "retry", "delete", "forceDelete", "pin", "unpin"]],
+  [
+    "stopped",
+    [
+      "start",
+      "snapshot",
+      "rebuild",
+      "archive",
+      "transfer",
+      "delete",
+      "forceDelete",
+      "pin",
+      "unpin",
+    ],
+  ],
+  ["failed", ["snapshot", "rebuild", "transfer", "retry", "delete", "forceDelete", "pin", "unpin"]],
+  ["archived", ["restore", "transfer", "delete", "forceDelete", "pin", "unpin"]],
   ["unavailable", ["rebuild", "delete", "forceDelete", "pin", "unpin"]],
   ["snapshotting", ["pin", "unpin"]],
   ["delete_pending", ["forceDelete", "undelete"]],
@@ -52,12 +81,23 @@ const cases: [InstanceState, InstanceAction[]][] = [
 
 describe("canRun", () => {
   it.each(cases)("%s", (state, allowed) => {
-    expect(ACTIONS.filter((a) => canRun(state, a))).toEqual(allowed);
+    expect(ACTIONS.filter((a) => canRun(state, a, true, true))).toEqual(allowed);
   });
 
   it("keeps admin-only actions from members", () => {
     expect(canRun("unavailable", "delete", false)).toBe(false);
     expect(canRun("running", "forceDelete", false)).toBe(false);
     expect(canRun("unavailable", "rebuild", false)).toBe(false);
+    expect(canRun("hibernated", "archive", false)).toBe(false);
+    expect(canRun("hibernated", "archive", true, false)).toBe(true);
+  });
+
+  it("keeps transfers exclusive to tenant and super administrators", () => {
+    expect(canRun("stopped", "transfer")).toBe(false);
+    expect(canRun("stopped", "transfer", true, false)).toBe(false);
+    expect(canRun("hibernated", "transfer", true, false)).toBe(false);
+    expect(canRun("failed", "transfer", true, false)).toBe(false);
+    expect(canRun("archived", "transfer", true, false)).toBe(false);
+    expect(canRun("stopped", "transfer", true, true)).toBe(true);
   });
 });
