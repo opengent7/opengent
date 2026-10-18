@@ -12,6 +12,7 @@ export default defineConfig({
       ? [
           "member-web.spec.ts",
           "member-recovery.spec.ts",
+          "member-rebuild.spec.ts",
           "member-runtime-sync.spec.ts",
           "member-desktop.spec.ts",
         ]

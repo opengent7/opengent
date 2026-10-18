@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -74,13 +75,29 @@ func verifyM2(c *client, s *e2eState, o m2Options) error {
 	if err := waitState("running", 10*time.Minute); err != nil {
 		return err
 	}
+	purged := false
+	purge := func() error {
+		step("delete the instance (member), then delete it immediately (admin)")
+		if err := waitDeleted(c, s, member, id); err != nil {
+			return err
+		}
+		if err := expect("immediate delete", c.call(http.MethodDelete, "/instances/"+id+"?force=true", nil, as(admin, s.Tenant)), http.StatusAccepted, ""); err != nil {
+			return err
+		}
+		if err := wait("instance purged", 5*time.Minute, func() (bool, string) {
+			r := c.call(http.MethodGet, "/instances/"+id, nil, as(admin, s.Tenant))
+			return r.status == http.StatusNotFound, fmt.Sprintf("HTTP %d %s", r.status, r.str("state"))
+		}); err != nil {
+			return err
+		}
+		purged = true
+		return nil
+	}
 	defer func() {
-		step("cleanup: delete the instance")
-		_ = c.call(http.MethodDelete, "/instances/"+id, nil, as(member, s.Tenant))
-		_ = wait("immediate delete accepted", 3*time.Minute, func() (bool, string) {
-			r := c.call(http.MethodDelete, "/instances/"+id+"?force=true", nil, as(admin, s.Tenant))
-			return r.status == http.StatusAccepted, fmt.Sprintf("HTTP %d %s", r.status, r.code())
-		})
+		if !purged {
+			step("cleanup: delete the instance")
+			_ = purge()
+		}
 	}()
 	run, err := m2Executor(o, id)
 	if err != nil {
@@ -92,6 +109,20 @@ func verifyM2(c *client, s *e2eState, o m2Options) error {
 		return err == nil && out == "agent", out
 	}); err != nil {
 		return err
+	}
+
+	if o.Exec == "k8s" {
+		step("instance resources in the cluster")
+		res, err := k8sResources(o, id)
+		if err != nil {
+			return err
+		}
+		for _, kind := range []string{"persistentvolumeclaim", "statefulset.apps", "service", "networkpolicy.networking.k8s.io"} {
+			if res[kind] != 1 {
+				return fmt.Errorf("want one %s for the instance, got %v", kind, res)
+			}
+		}
+		step("  PVC, StatefulSet, Service and NetworkPolicy present")
 	}
 
 	step("egress from the instance (negative cases)")
@@ -175,6 +206,14 @@ func verifyM2(c *client, s *e2eState, o m2Options) error {
 	if err := waitState("hibernated", 5*time.Minute); err != nil {
 		return err
 	}
+	if o.Exec == "k8s" {
+		if err := wait("pod deleted and PVC kept while hibernated", 3*time.Minute, func() (bool, string) {
+			res, err := k8sResources(o, id)
+			return err == nil && res["pod"] == 0 && res["persistentvolumeclaim"] == 1, fmt.Sprint(res)
+		}); err != nil {
+			return err
+		}
+	}
 	if err := expect("wake", c.call(http.MethodPost, "/instances/"+id+":wake", nil, as(member, s.Tenant)), http.StatusAccepted, ""); err != nil {
 		return err
 	}
@@ -186,6 +225,17 @@ func verifyM2(c *client, s *e2eState, o m2Options) error {
 	}
 	if err := checkMarkers("after wake"); err != nil {
 		return err
+	}
+	if err := purge(); err != nil {
+		return err
+	}
+	if o.Exec == "k8s" {
+		if err := wait("instance resources removed from the cluster", 3*time.Minute, func() (bool, string) {
+			res, err := k8sResources(o, id)
+			return err == nil && len(res) == 0, fmt.Sprint(res)
+		}); err != nil {
+			return err
+		}
 	}
 	step("M2 checks passed")
 	return nil
@@ -274,8 +324,243 @@ func setK8sAPICredential(c *client, s *e2eState, target, apiServer, tokenFile, c
 	if chk, _ := r.body["check"].(map[string]any); chk["ok"] != true {
 		return fmt.Errorf("credential check failed: %s", truncate(string(r.raw), 400))
 	}
-	return wait("API target ready (tunnel component deployed and registered)", 5*time.Minute, func() (bool, string) {
+	// §8.3.3：校验通过后 2 分钟内集群内组件部署完成、目标 Ready。
+	start := time.Now()
+	if err := wait("API target ready (tunnel component deployed and registered)", 2*time.Minute, func() (bool, string) {
 		st := c.call(http.MethodGet, "/targets/"+target, nil, as(admin, s.Tenant)).str("status")
 		return st == "ready", st
+	}); err != nil {
+		return err
+	}
+	step("  API target ready after %s (limit 2m)", time.Since(start).Round(time.Second))
+	return nil
+}
+
+// kubectl 在 KubeContext 指定的集群上执行 kubectl。
+func kubectl(kubeContext string, args ...string) ([]byte, error) {
+	if kubeContext != "" {
+		args = append([]string{"--context", kubeContext}, args...)
+	}
+	return osexec.Command("kubectl", args...).CombinedOutput() //nolint:gosec // 测试工具
+}
+
+// k8sResources 统计带实例标签的资源（按 kind，例如 persistentvolumeclaim、statefulset.apps、pod）。
+func k8sResources(o m2Options, id string) (map[string]int, error) {
+	out, err := kubectl(o.KubeContext, "get", "pods,pvc,statefulsets,services,networkpolicies,agentinstances", "-A",
+		"-l", "opengent.io/instance-id="+id, "-o", "name")
+	if err != nil {
+		return nil, fmt.Errorf("kubectl get: %w: %s", err, truncate(string(out), 200))
+	}
+	res := map[string]int{}
+	for _, line := range strings.Fields(string(out)) {
+		kind, _, _ := strings.Cut(line, "/")
+		res[kind]++
+	}
+	return res, nil
+}
+
+// targetReady 等待机器就绪并报告耗时（§8.3.3：安装 Operator 或提交凭据后 2 分钟内 Ready）。
+func targetReady(c *client, s *e2eState, target string, within time.Duration) error {
+	admin, err := c.login(s.AdminEmail, s.AdminPassword)
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	if err := wait("target "+target+" ready", within, func() (bool, string) {
+		st := c.call(http.MethodGet, "/targets/"+target, nil, as(admin, s.Tenant)).str("status")
+		return st == "ready", st
+	}); err != nil {
+		return err
+	}
+	step("  target ready after %s (limit %s)", time.Since(start).Round(time.Second), within)
+	return nil
+}
+
+// revokeK8sAPIToken 验证模式 B 凭据被吊销（§8.3.3）：成员在机器上有运行中的实例时删除 ServiceAccount 的 Token Secret，
+// 5 分钟内机器变为未就绪且租户管理员收到通知，实例仍在运行、可以执行命令；随后重新执行 RBAC 清单并提交新 Token，
+// 机器恢复就绪。
+func revokeK8sAPIToken(c *client, s *e2eState, o m2Options, rbac, apiServer string) error {
+	admin, err := c.login(s.AdminEmail, s.AdminPassword)
+	if err != nil {
+		return err
+	}
+	member, err := c.login(s.MemberEmail, s.MemberPass)
+	if err != nil {
+		return err
+	}
+	step("member runs an instance on the API target")
+	r := c.call(http.MethodPost, "/instances", map[string]any{"name": "revoke-" + randHex(3), "project_id": s.Project, "target_id": o.Target}, as(member, s.Tenant))
+	if err := expect("create instance", r, http.StatusAccepted, ""); err != nil {
+		return err
+	}
+	inst, _ := r.body["instance"].(map[string]any)
+	id, _ := inst["id"].(string)
+	defer func() {
+		_ = waitDeleted(c, s, member, id)
+		_ = c.call(http.MethodDelete, "/instances/"+id+"?force=true", nil, as(admin, s.Tenant))
+	}()
+	if err := wait("instance running", 10*time.Minute, func() (bool, string) {
+		st := c.call(http.MethodGet, "/instances/"+id, nil, as(member, s.Tenant)).str("state")
+		return st == "running", st
+	}); err != nil {
+		return err
+	}
+	since := time.Now().UTC().Add(-time.Minute)
+	step("revoke the ServiceAccount token (delete its Secret)")
+	if out, err := kubectl(o.KubeContext, "-n", "opengent-system", "delete", "secret", "opengent-platform-token"); err != nil {
+		return fmt.Errorf("delete token secret: %w: %s", err, out)
+	}
+	start := time.Now()
+	if err := wait("target not ready", 5*time.Minute, func() (bool, string) {
+		st := c.call(http.MethodGet, "/targets/"+o.Target, nil, as(admin, s.Tenant)).str("status")
+		return st == "not_ready", st
+	}); err != nil {
+		return err
+	}
+	step("  target not ready after %s (limit 5m)", time.Since(start).Round(time.Second))
+	if err := wait("tenant admin notified", 2*time.Minute, func() (bool, string) {
+		r := c.call(http.MethodGet, "/me/notifications", nil, as(admin, s.Tenant))
+		items, _ := r.body["items"].([]any)
+		for _, it := range items {
+			n, _ := it.(map[string]any)
+			created, _ := time.Parse(time.RFC3339Nano, fmt.Sprint(n["created_at"]))
+			if fmt.Sprint(n["type"]) == "k8s.credential.failed" && created.After(since) {
+				return true, fmt.Sprint(n["type"])
+			}
+		}
+		return false, fmt.Sprintf("%d notifications", len(items))
+	}); err != nil {
+		return err
+	}
+	if st := c.call(http.MethodGet, "/instances/"+id, nil, as(member, s.Tenant)).str("state"); st != "running" {
+		return fmt.Errorf("the running instance must not be affected, state %s", st)
+	}
+	run, err := m2Executor(o, id)
+	if err != nil {
+		return err
+	}
+	if out, err := run("id -un"); err != nil || out != "agent" {
+		return fmt.Errorf("exec in the running instance after revocation: %q %v", out, err)
+	}
+	step("  the running instance is unaffected")
+
+	step("restore: apply the RBAC manifest again and submit the new token")
+	if out, err := kubectl(o.KubeContext, "apply", "-f", rbac); err != nil {
+		return fmt.Errorf("apply RBAC: %w: %s", err, out)
+	}
+	var token, ca string
+	if err := wait("new token", 2*time.Minute, func() (bool, string) {
+		t, err1 := kubectl(o.KubeContext, "-n", "opengent-system", "get", "secret", "opengent-platform-token", "-o", "jsonpath={.data.token}")
+		k, err2 := kubectl(o.KubeContext, "-n", "opengent-system", "get", "secret", "opengent-platform-token", "-o", "jsonpath={.data.ca\\.crt}")
+		if err1 != nil || err2 != nil || len(t) == 0 {
+			return false, "pending"
+		}
+		tb, _ := base64.StdEncoding.DecodeString(string(t))
+		kb, _ := base64.StdEncoding.DecodeString(string(k))
+		token, ca = string(tb), string(kb)
+		return token != "", "issued"
+	}); err != nil {
+		return err
+	}
+	r = c.call(http.MethodPut, "/targets/"+o.Target+"/k8s-credential", map[string]any{"kind": "token", "api_server": apiServer, "token": token, "ca_pem": ca}, as(admin, s.Tenant))
+	if err := expect("replace credential", r, http.StatusOK, ""); err != nil {
+		return err
+	}
+	return wait("target ready again", 5*time.Minute, func() (bool, string) {
+		st := c.call(http.MethodGet, "/targets/"+o.Target, nil, as(admin, s.Tenant)).str("status")
+		return st == "ready", st
+	})
+}
+
+// tunnelOutage 验证隧道断开后恢复（§8.3.3）：机器上有运行中的实例时把隧道组件缩容为 0（断开 outage），再恢复；5 分钟内
+// 机器就绪，实例仍在运行、数据完整，没有重复创建的 Pod 或 AgentInstance。
+func tunnelOutage(c *client, s *e2eState, o m2Options, deployment string, outage time.Duration) error {
+	admin, err := c.login(s.AdminEmail, s.AdminPassword)
+	if err != nil {
+		return err
+	}
+	member, err := c.login(s.MemberEmail, s.MemberPass)
+	if err != nil {
+		return err
+	}
+	target := o.Target
+	if target == "" {
+		target = s.Target
+	}
+	r := c.call(http.MethodPost, "/instances", map[string]any{"name": "outage-" + randHex(3), "project_id": s.Project, "target_id": target}, as(member, s.Tenant))
+	if err := expect("create instance", r, http.StatusAccepted, ""); err != nil {
+		return err
+	}
+	inst, _ := r.body["instance"].(map[string]any)
+	id, _ := inst["id"].(string)
+	defer func() {
+		_ = waitDeleted(c, s, member, id)
+		_ = c.call(http.MethodDelete, "/instances/"+id+"?force=true", nil, as(admin, s.Tenant))
+	}()
+	if err := wait("instance running", 10*time.Minute, func() (bool, string) {
+		st := c.call(http.MethodGet, "/instances/"+id, nil, as(member, s.Tenant)).str("state")
+		return st == "running", st
+	}); err != nil {
+		return err
+	}
+	run, err := m2Executor(o, id)
+	if err != nil {
+		return err
+	}
+	marker := "outage-" + randHex(6)
+	if out, err := run("printf %s " + marker + " > /workspace/.og-outage"); err != nil {
+		return fmt.Errorf("write marker: %w: %s", err, out)
+	}
+	step("tunnel outage: scale %s to 0 for %s", deployment, outage)
+	if out, err := kubectl(o.KubeContext, "-n", "opengent-system", "scale", "deploy/"+deployment, "--replicas=0"); err != nil {
+		return fmt.Errorf("scale down: %w: %s", err, out)
+	}
+	time.Sleep(outage)
+	// 模式 B 的组件由平台每 30 秒重新部署，缩容会被平台恢复（自愈），此时观察不到断开。
+	during := c.call(http.MethodGet, "/targets/"+target, nil, as(admin, s.Tenant)).str("status")
+	replicas, _ := kubectl(o.KubeContext, "-n", "opengent-system", "get", "deploy/"+deployment, "-o", "jsonpath={.spec.replicas}")
+	step("  at the end of the outage: target %s, %s replicas %s", during, deployment, strings.TrimSpace(string(replicas)))
+	if out, err := kubectl(o.KubeContext, "-n", "opengent-system", "scale", "deploy/"+deployment, "--replicas=1"); err != nil {
+		return fmt.Errorf("scale up: %w: %s", err, out)
+	}
+	start := time.Now()
+	if err := wait("target ready after the outage", 5*time.Minute, func() (bool, string) {
+		st := c.call(http.MethodGet, "/targets/"+target, nil, as(admin, s.Tenant)).str("status")
+		return st == "ready", st
+	}); err != nil {
+		return err
+	}
+	step("  target ready %s after the tunnel came back", time.Since(start).Round(time.Second))
+	if st := c.call(http.MethodGet, "/instances/"+id, nil, as(member, s.Tenant)).str("state"); st != "running" {
+		return fmt.Errorf("instance after the outage: %s", st)
+	}
+	res, err := k8sResources(o, id)
+	if err != nil {
+		return err
+	}
+	if res["pod"] != 1 || res["agentinstance.opengent.io"] != 1 || res["statefulset.apps"] != 1 {
+		return fmt.Errorf("duplicate or missing resources after the outage: %v", res)
+	}
+	if run, err = m2Executor(o, id); err != nil {
+		return err
+	}
+	if out, err := run("cat /workspace/.og-outage"); err != nil || out != marker {
+		return fmt.Errorf("marker after the outage: %q %v", out, err)
+	}
+	step("  instance still running with its data; no duplicates")
+	return nil
+}
+
+// waitDeleted 由所有者删除实例并等待删除操作完成（实例进入删除宽限；之后管理员才能立即删除）。
+func waitDeleted(c *client, s *e2eState, member, id string) error {
+	r := c.call(http.MethodDelete, "/instances/"+id, nil, as(member, s.Tenant))
+	if r.status != http.StatusAccepted {
+		return expect("delete instance", r, http.StatusAccepted, "")
+	}
+	op, _ := r.body["operation"].(map[string]any)
+	opID, _ := op["id"].(string)
+	return wait("delete operation", 5*time.Minute, func() (bool, string) {
+		st := c.call(http.MethodGet, "/operations/"+opID, nil, as(member, s.Tenant)).str("status")
+		return st == "succeeded" || st == "failed", st
 	})
 }

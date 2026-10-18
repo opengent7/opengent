@@ -1,7 +1,7 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 E1：模式 B 端到端）
+> 最后核对：2026-10-19（M2 E2：K3s + gVisor 验收）
 > 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/internal/service/k8s_api.go、server/internal/domain/instance.go、deploy/helm/opengent-operator/
 
 接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
@@ -12,7 +12,7 @@
 - **网络策略**：CNI 必须执行 NetworkPolicy。实例的出站隔离完全依赖 NetworkPolicy（只放行集群内的出站代理），不执行策略的 CNI 上实例可以直接访问外网。K3s 内置的网络策略控制器默认开启；只装 Flannel、关闭了策略控制器的集群不满足。
 - **可达性**：Operator（模式 A）或隧道组件（模式 B）能访问平台的注册服务与 Tunnel Hub；出站代理能访问外网与平台的凭据代换端点、对象存储（快照）；节点能拉取 Runtime 镜像与组件镜像。
 - **安全**：实例命名空间的 Pod Security 为 `baseline`（og-init 需要 SETUID / SETGID，`restricted` 不满足）。gVisor 等沙箱等级见下文。
-- 已验证：OrbStack Kubernetes（模式 A 与模式 B，`make e2e-m2`）、K3s 1.36（模式 A，含 gVisor）。
+- 已验证：OrbStack Kubernetes（模式 A 与模式 B，`make e2e-m2`）、K3s 1.36 单节点（模式 A 与模式 B，gVisor，§8.3.3 全部条目，2026-10-19）。
 
 ## 接入、升级与移除
 

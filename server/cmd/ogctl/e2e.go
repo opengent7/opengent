@@ -87,6 +87,9 @@ func e2e(c *client, args []string) error {
 	apiServer := fs.String("api-server", "", "https:// address of the cluster API server as the platform reaches it (k8s-api-credential)")
 	tokenFile := fs.String("token-file", "", "file with the ServiceAccount token (k8s-api-credential)")
 	caFile := fs.String("ca-file", "", "file with the cluster CA (k8s-api-credential)")
+	within := fs.Duration("within", 2*time.Minute, "limit for the target to become ready (target-ready)")
+	deployment := fs.String("deployment", "opengent-operator", "tunnel deployment in opengent-system to stop (k8s-tunnel-outage)")
+	outage := fs.Duration("outage", 3*time.Minute, "how long the tunnel stays down (k8s-tunnel-outage)")
 	_ = fs.Parse(args[1:])
 	if *stateFile == "" {
 		return errors.New("--state is required")
@@ -101,7 +104,7 @@ func e2e(c *client, args []string) error {
 			return err
 		}
 		return prepare(c, *stateFile, *image, *mailpit, *superEmail, *targetType, *sandboxLevel, initial)
-	case "verify", "bench", "accept", "m2", "k8s-api-target", "k8s-api-credential":
+	case "verify", "bench", "accept", "m2", "k8s-api-target", "k8s-api-credential", "target-ready", "k8s-api-revoke", "k8s-tunnel-outage":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
 		if err != nil {
@@ -122,6 +125,18 @@ func e2e(c *client, args []string) error {
 		}
 		if args[0] == "k8s-api-credential" {
 			return setK8sAPICredential(c, &s, *onTarget, *apiServer, *tokenFile, *caFile)
+		}
+		if args[0] == "target-ready" {
+			if *onTarget == "" {
+				*onTarget = s.Target
+			}
+			return targetReady(c, &s, *onTarget, *within)
+		}
+		if args[0] == "k8s-tunnel-outage" {
+			return tunnelOutage(c, &s, m2Options{Exec: "k8s", KubeContext: *kubeContext, Target: *onTarget}, *deployment, *outage)
+		}
+		if args[0] == "k8s-api-revoke" {
+			return revokeK8sAPIToken(c, &s, m2Options{Exec: "k8s", KubeContext: *kubeContext, Target: *onTarget}, *rbacOut, *apiServer)
 		}
 		if args[0] == "m2" {
 			return verifyM2(c, &s, m2Options{Exec: *execMode, KubeContext: *kubeContext, Target: *onTarget, SkipRebuild: *skipRebuild})
