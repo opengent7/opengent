@@ -1,0 +1,85 @@
+# M4 执行计划：SSH 主机目标与生命周期完善
+
+> 状态：进行中
+> 最后核对：2026-10-19（基线提交 9bba38a；M2 已完成）
+> 关联代码：server/internal/lifecycle/、server/internal/domain/instance.go、server/internal/domain/lifecycle_policy.go、server/internal/service/、server/internal/snapshot/、server/cmd/node/、server/internal/provider/、deploy/scripts/、runtime/
+
+本文把需求文档（`prd-opengent.md`）§17.1 中的 M4 阶段拆成可执行的任务。需求与验收口径以 PRD 为准（§5.2 状态机与操作矩阵、§5.3.4 长期未用回收、§5.3.5 删除与成员离职、§5.3.7 快照与恢复、§8.5 SSH Host 目标、§8.6 沙箱隔离、§10.2 Admin Web），工程约定以 `AGENTS.md` 为准。前置 M1b 已完成；M2 的快照与重建（S1–S6）、统一 Provider 接口（U1、U2）是本阶段的基础。
+
+## 〇、进度
+
+| 编号 | 状态 | PR | 说明 |
+| --- | --- | --- | --- |
+| R1 | 未开始 | — | — |
+
+## 一、目标与完成标准
+
+**目标**：长期不用的实例在通知所有者后自动回收（先快照、再释放计算与存储），保留期内可以一键恢复；成员被移出项目或停用后，管理员可以把其实例归档或删除；租户管理员可以把没有 Docker 的 Linux 主机作为 SSH 目标接入，每个实例是独立的 Linux 用户与 systemd 单元。
+
+**完成标准**（PRD §17.1）：
+
+1. 长期未用回收（§5.3.4）：`Hibernated` / `Stopped` 实例自 `last_active_at` 起超过 `reclaim_after` 后进入 `Reclaiming`，提前 `reclaim_notice`（默认 7 天、1 天）以站内信与邮件通知所有者；`snapshot_on_reclaim` 开启时先快照，快照完成且资源删除后进入 `Archived`；被钉住（`pinned`）的实例豁免。
+2. 归档恢复：`Archived` 实例在 `archive_retention` 内可以恢复（重新调度、创建、恢复快照），恢复后满足 §5.3.7 的验收（线程与历史、检查点、Workspace、Agent CLI 会话）；保留期到期或手动删除后 `Purged`，快照与对象一并删除。
+3. 成员离职处理（§5.3.5）：成员被移出项目、账号停用后其实例转 `Stopped`（已实现）；租户管理员可以对这些实例执行"归档"（立即回收）或"删除"；转移所有权为 P1，本阶段一并交付（见第二节第 3 项）。
+4. SSH 目标（§8.5.4）：在 Ubuntu 22.04 / 24.04、Debian 12、Rocky 9 上安装成功；实例用户之间无法读取对方目录；休眠 = 停止 systemd 单元，唤醒后会话与文件恢复；通过 Provider 一致性测试；实例经隧道进入 T3 Web 对话，出站白名单生效。
+
+以上流程固化为 `make e2e-m4`（Compose 平台 + 本机或测试主机上的虚拟机），需要真实 T3 与模型的部分在测试主机验收。
+
+## 二、范围边界与待确认事项
+
+| 能力 | PRD 中的要求 | M4 的处理方式（建议） |
+| --- | --- | --- |
+| 回收快照 | P1，随回收交付 | 复用 S4 的快照流程（实例必须能启动以打包数据：`Stopped` 实例回收时先以无会话方式启动、快照、再删除；`Hibernated` 同理） |
+| 不快照的回收 | `snapshot_on_reclaim=false` | 直接删除资源与数据，进入 `Purged`（没有快照就没有可恢复的归档）；通知文案写明数据将被删除 |
+| 恢复 | 保留期内一键恢复 | 与重建相同：重新调度（可选机器）、创建、恢复最近的回收快照；状态 `Archived → Provisioning → Running` |
+| 配额 | 三级配额（§6.6） | `Archived` 实例不计入运行中与实例数配额（资源已释放）；恢复时按新建校验 |
+| 转移所有权 | P1 | 本阶段交付：租户管理员把实例转给同项目的其他成员；吊销原所有者的全部 T3 会话与平台访问，密钥绑定解除（新所有者重新绑定） |
+| SSH 接入 | 平台经 SSH 安装（P1）与手动脚本 | 先做手动安装脚本（复用 `install-node.sh`，`--mode ssh`），再做平台经 SSH 预检与安装（凭据默认装完即删） |
+| SSH 实例 | 每实例一个 Linux 用户 + systemd 单元 | `plan-execution-runtime.md` 第 5 节；Runtime 以 tarball 分发（从 Runtime 镜像导出），og-init 的职责由 Node Agent 与 systemd 承担 |
+| SSH 出站 | P1（§8.6.7） | 每实例用户的 nftables `skuid` 规则把出站导向本机出站代理（复用 Docker 目标的代理与策略下发） |
+| SSH 隔离等级 | L1（弱化） | Admin Web 标注"可信主机"；租户最低沙箱等级为 gvisor / kata 时不调度 |
+
+**待确认事项**：按"推荐方案先推进、记录待审核"的方式处理，记录在仓库根目录的 `用户待确认下.md`（第 16 项起）。
+
+## 三、任务清单
+
+任务编号用于提交信息与 PR 标题。每项任务都要求有对应的测试；新接口同时覆盖成功、无权限（403）与跨租户（404）。
+
+### R：长期未用回收与归档（§5.3.4、§5.3.7）
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| R1 | 回收调度：生命周期控制器按生效策略（六级合并）找出到期的 `Hibernated` / `Stopped` 实例（排除钉住的），到期前按 `reclaim_notice_days` 发通知（每个提醒点只发一次，记录在实例上），到期后创建 `reclaim` 操作 | 用 `pkg/clock` 的表驱动测试覆盖：通知时间点、钉住豁免、策略修改后重新计算、活跃后清除提醒记录 | — |
+| R2 | 回收执行：`Reclaiming` 中启动（不放行成员访问）→ 快照（类型 `reclaim`）→ 删除计算与持久卷 → `Archived`（记录快照与到期时间）；不快照时删除后 `Purged`；失败时回到原状态并通知管理员 | Docker 与 K8s 目标的集成测试：归档后没有容器 / Pod / 卷，快照在对象存储 | R1、S4 |
+| R3 | 恢复：`POST /instances/{id}:restore`（所有者与管理员；可选机器），按新建校验配额与可见范围，重新创建并恢复回收快照 | 恢复后标记文件完整；保留期外 409；跨租户 404 | R2 |
+| R4 | 清除：保留期到期或删除 `Archived` 实例时删除快照与对象，进入 `Purged` | 对象存储中不再有该实例的 pack 与索引 | R2 |
+| R5 | Admin Web 与客户端：实例列表与详情显示即将回收、已归档、到期时间；恢复与钉住入口；策略页回收参数（已有表单核对） | 组件测试 + Playwright | R1–R4 |
+
+### O：成员离职处理（§5.3.5）
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| O1 | 管理员"归档"：对 `Stopped` / `Hibernated` 实例立即执行回收（R2），需要填写原因并写审计 | 成员被移出项目后，管理员归档其实例，所有者无法访问 | R2 |
+| O2 | 转移所有权：`POST /instances/{id}:transfer`（租户管理员；目标必须是同项目成员），吊销原所有者的平台访问与 T3 会话，解除个人密钥绑定 | 原所有者访问 404，新所有者可以进入；审计记录双方 | — |
+| O3 | Admin Web：成员移出 / 停用后显示其实例与可选操作（归档 / 删除 / 转移） | Playwright | O1、O2 |
+
+### S：SSH Host 目标（§8.5）
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| S1 | Runtime tarball：从 Runtime 镜像导出 T3、Agent Package、og-init 等到 `opengent-runtime-{version}-{arch}.tar.zst`，随 Runtime 版本登记并由 Gateway 下载端点提供 | 解压后 `t3 serve` 能在 Ubuntu 24.04 上以普通用户运行 | — |
+| S2 | Node Agent `--mode ssh`：每实例 Linux 用户 `og-{shortId}`、目录 0700、systemd 模板单元（cgroup 限制与沙箱选项）、Runtime Agent 由 Node Agent 代为承担（平台凭据不落入实例用户可读的位置） | Provider 一致性测试（SSH 目标，在虚拟机中运行）；实例用户之间互读失败 | S1 |
+| S3 | 出站：每实例用户的 nftables 规则导向本机出站代理，复用策略下发 | 白名单外域名、直连 IP、元数据地址被拒 | S2 |
+| S4 | 接入：手动安装脚本 `--mode ssh`；平台经 SSH 预检（发行版、systemd、cgroup v2、磁盘、架构）与安装，默认装完删除凭据；已装 Docker 时提示改用 Docker 模式 | 四个发行版的虚拟机上安装成功 | S2 |
+| S5 | 调度与界面：SSH 目标标注"可信主机"、最低沙箱等级高于 standard 时不调度；Admin Web 接入向导 | 组件测试 + Playwright | S4 |
+
+### E：验收与文档
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| E1 | `make e2e-m4`：回收（缩短时钟）→ 归档 → 恢复后数据完整；成员移出 → 管理员归档 / 转移；SSH 目标上成员 Web 用例 | 本机或测试主机通过 | R、O、S |
+| E2 | 运行时文档：`arch-lifecycle`（回收与归档）、`ops-ssh-target.md`、管理员指南 | 与代码一致 | 全部 |
+
+## 四、推进顺序
+
+R1 → R2 → R3 / R4 → O1 → O2 → R5 / O3 → S1 → S2 → S3 → S4 → S5 → E1 / E2。回收与归档依赖已有的快照能力、改动集中在控制面，先做；SSH 目标需要虚拟机环境（家用测试机的 libvirt），放在后面。
