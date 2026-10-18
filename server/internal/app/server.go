@@ -122,6 +122,8 @@ type Server struct {
 	CA *pki.CA
 	// Lifecycle 是实例生命周期控制器。
 	Lifecycle *Lifecycle
+	// Targets 管理执行目标（测试中注入沙箱平台驱动）。
+	Targets *service.TargetService
 	// K8sAPI 驱动模式 B 的集群（调和与集群内组件，M2 B2）；RunServer 中运行。
 	K8sAPI *service.K8sAPIRunner
 	// Bus 是事件广播（PostgreSQL LISTEN/NOTIFY）；RunServer 退出时关闭。
@@ -305,6 +307,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	targets := service.NewTargetService(db, rec, clk, install, lc.Queue)
 	targets.SetK8sCredentials(box)
 	targets.SetNotifier(notifier, logger.With("component", "targets"))
+	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点；M2 U6 起）。
+	targets.SetSandboxDrivers(map[string]service.SandboxDriver{})
 	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
 	if images.Operator == "" {
 		images.Operator = "registry.cn-hangzhou.aliyuncs.com/opengent/operator:" + version.Version
@@ -378,7 +382,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	api.Usage = usage
 	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)
 	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
-	return &Server{Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI}, nil
+	return &Server{Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

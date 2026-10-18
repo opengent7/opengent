@@ -1308,8 +1308,9 @@ export interface paths {
          * 接入机器
          * @description 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
          *     安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-         *     按机器类型生成。
-         *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）。
+         *     按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
+         *     （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+         *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
          */
         post: operations["createTarget"];
         delete?: never;
@@ -1434,6 +1435,86 @@ export interface paths {
          * @description 租户管理员。用已保存的凭据重新校验连通性与权限。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写凭据）。
          */
         post: operations["verifyTargetK8sCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandbox-drivers": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 可用的沙箱平台驱动
+         * @description 租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式。
+         *     错误码：`PERMISSION_DENIED`。
+         */
+        get: operations["listSandboxDrivers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/targets/{target}/sandbox-credential": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 沙箱平台凭据摘要
+         * @description 租户管理员。只返回 API Key 末 4 位与最近一次校验结果。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写）、`INVALID_STATE`（不是沙箱目标）。
+         */
+        get: operations["getTargetSandboxCredential"];
+        /**
+         * 填写或更换沙箱平台的 API Key
+         * @description 租户管理员。以主密钥信封加密保存，只写不读；保存时立即用驱动校验连通性与授权。首次填写时校验未通过也保存；更换当前健康的 Key 时
+         *     新 Key 必须通过校验，否则返回 `INVALID_ARGUMENT`（`details.field=api_key`，`details.check`），继续使用原 Key。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是沙箱目标）、`UNAVAILABLE`（未配置主密钥）。
+         */
+        put: operations["setTargetSandboxCredential"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/targets/{target}/sandbox-credential:verify": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重新校验沙箱平台凭据
+         * @description 租户管理员。用已保存的 API Key 重新校验。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写）、`INVALID_STATE`。
+         */
+        post: operations["verifyTargetSandboxCredential"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4106,12 +4187,15 @@ export interface components {
             /** @description 项目数上限；缺省表示不限 */
             max_projects?: number;
             is_default: boolean;
+            /** @description 是否允许本套餐的租户接入 SaaS 托管的沙箱平台（需求文档 §8.8.4，默认关闭） */
+            allow_saas_sandbox?: boolean;
         };
         PlanUpdate: {
             name?: string;
             default_quotas?: components["schemas"]["Quotas"];
             /** @description 项目数上限；0 表示不限 */
             max_projects?: number;
+            allow_saas_sandbox?: boolean;
         };
         PlatformProject: {
             id: string;
@@ -4456,7 +4540,7 @@ export interface components {
             id: string;
             name: string;
             /** @enum {string} */
-            type: "docker" | "kubernetes" | "ssh";
+            type: "docker" | "kubernetes" | "ssh" | "sandbox";
             /**
              * @description `agent`：在机器 / 集群上运行的 Node Agent 或 Operator 经出站隧道接入（注册令牌）；`api`：K8s API 直连（模式 B），平台以受限 ServiceAccount 管理集群
              * @enum {string}
@@ -4478,13 +4562,14 @@ export interface components {
             status: "pending" | "ready" | "not_ready";
             nodes_total: number;
             nodes_ready: number;
+            sandbox?: components["schemas"]["SandboxTargetConfig"];
             /** Format: date-time */
             created_at: string;
         };
         CreateTargetRequest: {
             name: string;
             /** @enum {string} */
-            type: "docker" | "kubernetes" | "ssh";
+            type: "docker" | "kubernetes" | "ssh" | "sandbox";
             /**
              * @description `api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
              * @default agent
@@ -4499,6 +4584,71 @@ export interface components {
             labels?: {
                 [key: string]: string;
             };
+            sandbox?: components["schemas"]["SandboxTargetInput"];
+        };
+        /** @description `type=sandbox` 时必填（需求文档 §8.8.3）。创建后驱动与托管方式不能修改；API Key 另行填写（`setTargetSandboxCredential`）。 */
+        SandboxTargetInput: {
+            /**
+             * @description 只接受已通过一致性测试的驱动（`listSandboxDrivers`）
+             * @enum {string}
+             */
+            driver: "opensandbox" | "e2b";
+            /**
+             * @description `opensandbox` 只支持 `self-hosted`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
+             * @enum {string}
+             */
+            hosting: "self-hosted" | "saas";
+            /** @description 平台 API 地址（http(s) URL） */
+            endpoint: string;
+            /** @description 数据驻留地域（`saas` 必填） */
+            region?: string;
+            /** @description 数据处理方（`saas` 必填） */
+            data_processor?: string;
+            /** @description 平台账号的并发限额（同时占用计算资源的实例数上限，调度按它计算容量） */
+            max_concurrency: number;
+            /** @description `saas` 必须为 true：租户管理员确认代码与密钥将进入第三方平台（§8.8.4） */
+            acknowledge_data_processing?: boolean;
+        };
+        SandboxTargetConfig: {
+            /** @enum {string} */
+            driver: "opensandbox" | "e2b";
+            /** @enum {string} */
+            hosting: "self-hosted" | "saas";
+            endpoint: string;
+            region: string;
+            data_processor: string;
+            max_concurrency: number;
+            /** @description 当前占用计算资源的实例数 */
+            running_instances: number;
+            /** @description API Key 末 4 位；空表示尚未填写 */
+            key_last4: string;
+            check?: components["schemas"]["SandboxCheck"];
+        };
+        SandboxCheck: {
+            ok: boolean;
+            reachable: boolean;
+            authorized: boolean;
+            error?: string;
+            /** Format: date-time */
+            checked_at: string;
+        };
+        SandboxCredentialInput: {
+            api_key: string;
+        };
+        SandboxCredential: {
+            key_last4: string;
+            check: components["schemas"]["SandboxCheck"];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SandboxDriver: {
+            /** @enum {string} */
+            driver: "opensandbox" | "e2b";
+            /** @description 该驱动支持、且当前租户可以使用的托管方式（套餐未开放时不含 saas） */
+            hosting: ("self-hosted" | "saas")[];
+        };
+        SandboxDriverList: {
+            items: components["schemas"]["SandboxDriver"][];
         };
         K8sCredentialInput: {
             /** @enum {string} */
@@ -8961,6 +9111,157 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    listSandboxDrivers: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 驱动列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "driver": "opensandbox",
+                     *           "hosting": [
+                     *             "self-hosted"
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SandboxDriverList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    getTargetSandboxCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 凭据摘要 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxCredential"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    setTargetSandboxCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "api_key": "osb-0123456789abcdef"
+                 *     }
+                 */
+                "application/json": components["schemas"]["SandboxCredentialInput"];
+            };
+        };
+        responses: {
+            /** @description 已保存，附校验结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "key_last4": "cdef",
+                     *       "check": {
+                     *         "ok": true,
+                     *         "reachable": true,
+                     *         "authorized": true,
+                     *         "checked_at": "2026-10-18T08:00:00Z"
+                     *       },
+                     *       "updated_at": "2026-10-18T08:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SandboxCredential"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    verifyTargetSandboxCredential: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 校验结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxCredential"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     getTargetK8sRbac: {

@@ -42,6 +42,8 @@ type Querier interface {
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
 	CountProvidersUsingSecret(ctx context.Context, arg CountProvidersUsingSecretParams) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
+	// 沙箱目标上占用计算资源的实例数（并发限额，M2 U5）。
+	CountTargetInstances(ctx context.Context, arg CountTargetInstancesParams) (int64, error)
 	CountTargetNodes(ctx context.Context, arg CountTargetNodesParams) (int64, error)
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)
 	CreateAgentPlugin(ctx context.Context, arg CreateAgentPluginParams) (AgentPlugin, error)
@@ -205,6 +207,9 @@ type Querier interface {
 	// 更换凭据时锁定当前凭据，先校验新凭据再决定是否替换。
 	GetTargetK8sCredentialForUpdate(ctx context.Context, arg GetTargetK8sCredentialForUpdateParams) (TargetK8sCredential, error)
 	GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (TargetNode, error)
+	GetTargetSandboxConfig(ctx context.Context, arg GetTargetSandboxConfigParams) (TargetSandboxConfig, error)
+	// 更换 API Key 时锁定当前配置，先校验新 Key 再决定是否替换。
+	GetTargetSandboxConfigForUpdate(ctx context.Context, arg GetTargetSandboxConfigForUpdateParams) (TargetSandboxConfig, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	// 设置租户品牌时校验 Logo 属于本租户。
 	GetTenantBrandAssetMeta(ctx context.Context, arg GetTenantBrandAssetMetaParams) (string, error)
@@ -223,6 +228,7 @@ type Querier interface {
 	// 用量计量（M1b G7，需求文档 §6.9）。
 	// 卷用量采样：实例必须在上报的节点上（节点不能伪造其他节点或租户的用量）。
 	InsertStorageSample(ctx context.Context, arg InsertStorageSampleParams) (int64, error)
+	InsertTargetSandboxConfig(ctx context.Context, arg InsertTargetSandboxConfigParams) (TargetSandboxConfig, error)
 	// 续传位置是否仍在保留期内。
 	InstanceEventExists(ctx context.Context, arg InstanceEventExistsParams) (bool, error)
 	// 已完成调度的创建/重试会离开 schedule 阶段；用于节点记录缺失时阻止本地卷被误迁移。
@@ -462,6 +468,8 @@ type Querier interface {
 	SetSnapshotFormat(ctx context.Context, arg SetSnapshotFormatParams) error
 	SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusParams) (Snapshot, error)
 	SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error)
+	SetTargetSandboxCheck(ctx context.Context, arg SetTargetSandboxCheckParams) (TargetSandboxConfig, error)
+	SetTargetSandboxCredential(ctx context.Context, arg SetTargetSandboxCredentialParams) (TargetSandboxConfig, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
 	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
@@ -473,6 +481,8 @@ type Querier interface {
 	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
 	// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
 	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)
+	// 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。
+	TenantAllowsSaaSSandbox(ctx context.Context, id string) (bool, error)
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)

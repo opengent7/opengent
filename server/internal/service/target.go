@@ -56,6 +56,8 @@ type TargetService struct {
 	// box 加密 K8s API 直连凭据（模式 B）；k8sCheck 为空时用 k8s.Check 访问集群。
 	box      *secret.Box
 	k8sCheck K8sChecker
+	// sandboxDrivers 是已通过一致性测试的沙箱平台驱动（M2 U5）。
+	sandboxDrivers map[string]SandboxDriver
 	// notifier 在凭据失效 / 恢复时通知租户管理员（为空时只写审计）。
 	notifier *notify.Notifier
 	logger   *slog.Logger
@@ -81,6 +83,8 @@ type TargetView struct {
 	ProjectIDs []string
 	Nodes      []NodeInfo
 	Status     string
+	// Sandbox 是沙箱平台目标的配置摘要（其他类型为 nil）。
+	Sandbox *SandboxTargetView
 }
 
 func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget) (*TargetView, error) {
@@ -96,6 +100,11 @@ func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.Execut
 			return nil, err
 		}
 		v.Status = domain.APITargetStatus(v.Status, err == nil && c.Healthy)
+	}
+	if t.Type == "sandbox" {
+		if err := s.fillSandbox(ctx, q, v); err != nil {
+			return nil, err
+		}
 	}
 	if t.Visibility == "projects" {
 		if v.ProjectIDs, err = q.ListTargetAssignments(ctx, sqlc.ListTargetAssignmentsParams{TenantID: t.TenantID, TargetID: t.ID}); err != nil {
@@ -226,6 +235,8 @@ type CreateTargetInput struct {
 	Labels          map[string]string
 	// AccessMode 为 agent（默认）或 api（K8s API 直连，只适用于 kubernetes）。
 	AccessMode string
+	// Sandbox 是沙箱平台目标的配置（type=sandbox 时必填）。
+	Sandbox *domain.SandboxTarget
 }
 
 // Create 新建执行目标（租户管理员），默认租户共享。
@@ -244,6 +255,14 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 	}
 	if in.AccessMode != AccessModeAgent && (in.AccessMode != AccessModeAPI || in.Type != "kubernetes") {
 		return nil, invalidArgument("access_mode", errors.New("access_mode must be agent, or api for kubernetes targets"))
+	}
+	switch {
+	case in.Type == "sandbox":
+		if err := s.validateSandboxInput(in.Sandbox); err != nil {
+			return nil, err
+		}
+	case in.Sandbox != nil:
+		return nil, invalidArgument("sandbox", errors.New("sandbox configuration is only for sandbox targets"))
 	}
 	name, err := domain.NormalizeName(in.Name)
 	if err != nil {
@@ -265,8 +284,16 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 		if err != nil {
 			return err
 		}
+		params := map[string]any{"name": name, "type": in.Type, "access_mode": in.AccessMode}
+		if in.Sandbox != nil {
+			if err := s.createSandboxConfig(ctx, q, sc, t.ID, *in.Sandbox); err != nil {
+				return err
+			}
+			params["driver"], params["hosting"], params["endpoint"] = in.Sandbox.Driver, in.Sandbox.Hosting, in.Sandbox.Endpoint
+			params["region"], params["data_processor"] = in.Sandbox.Region, in.Sandbox.DataProcessor
+		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
-			Action: "createTarget", ResourceType: "target", ResourceID: t.ID, Params: map[string]any{"name": name, "type": in.Type, "access_mode": in.AccessMode},
+			Action: "createTarget", ResourceType: "target", ResourceID: t.ID, Params: params,
 		}); err != nil {
 			return err
 		}
@@ -426,6 +453,9 @@ func (s *TargetService) CreateRegistrationToken(ctx context.Context, targetID st
 		}
 		if err != nil {
 			return err
+		}
+		if t.Type == "sandbox" {
+			return errs.New(errs.CodeInvalidState, "sandbox platforms have no nodes to register").WithDetails(map[string]any{"type": t.Type})
 		}
 		if t.AccessMode == AccessModeAPI {
 			// 同一个集群只能选择一种接入方式（需求文档 §8.3.1）。

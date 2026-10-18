@@ -161,3 +161,35 @@ FROM execution_targets t
 JOIN target_k8s_credentials c ON c.tenant_id = t.tenant_id AND c.target_id = t.id
 WHERE t.access_mode = 'api'
 ORDER BY t.id;
+
+-- name: InsertTargetSandboxConfig :one
+INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING *;
+
+-- name: GetTargetSandboxConfig :one
+SELECT * FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2;
+
+-- name: GetTargetSandboxConfigForUpdate :one
+-- 更换 API Key 时锁定当前配置，先校验新 Key 再决定是否替换。
+SELECT * FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE;
+
+-- name: SetTargetSandboxCredential :one
+UPDATE target_sandbox_configs
+SET credential_enc = $3, key_last4 = $4, check_result = $5, checked_at = $6, healthy = $7, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING *;
+
+-- name: SetTargetSandboxCheck :one
+UPDATE target_sandbox_configs SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+RETURNING *;
+
+-- name: CountTargetInstances :one
+-- 沙箱目标上占用计算资源的实例数（并发限额，M2 U5）。
+SELECT count(*) FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = sqlc.arg('target_id') AND state = ANY(sqlc.arg('states')::text[]);
+
+-- name: TenantAllowsSaaSSandbox :one
+-- 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。
+SELECT p.allow_saas_sandbox FROM tenants t JOIN plans p ON p.id = t.plan_id WHERE t.id = $1;

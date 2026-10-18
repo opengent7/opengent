@@ -178,16 +178,18 @@ SET name = coalesce($1, name),
     max_projects = CASE WHEN $3::integer IS NULL THEN max_projects
                         WHEN $3::integer = 0 THEN NULL
                         ELSE $3::integer END,
+    allow_saas_sandbox = coalesce($4, allow_saas_sandbox),
     updated_at = now()
-WHERE id = $4
-RETURNING id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at
+WHERE id = $5
+RETURNING id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox
 `
 
 type UpdatePlanParams struct {
-	Name          pgtype.Text
-	DefaultQuotas []byte
-	MaxProjects   pgtype.Int4
-	ID            string
+	Name             pgtype.Text
+	DefaultQuotas    []byte
+	MaxProjects      pgtype.Int4
+	AllowSaasSandbox pgtype.Bool
+	ID               string
 }
 
 // 修改套餐；参数为 NULL 的字段保持不变。max_projects 为 0 表示不限（存为 NULL）。
@@ -196,6 +198,7 @@ func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, e
 		arg.Name,
 		arg.DefaultQuotas,
 		arg.MaxProjects,
+		arg.AllowSaasSandbox,
 		arg.ID,
 	)
 	var i Plan
@@ -209,6 +212,7 @@ func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, e
 		&i.IsDefault,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AllowSaasSandbox,
 	)
 	return i, err
 }

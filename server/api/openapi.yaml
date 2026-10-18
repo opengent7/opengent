@@ -2815,8 +2815,9 @@ paths:
       description: |
         租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
         安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-        按机器类型生成。
-        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）。
+        按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
+        （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`（名称已存在）。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -3130,6 +3131,139 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+
+  /sandbox-drivers:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listSandboxDrivers
+      tags: [targets]
+      summary: 可用的沙箱平台驱动
+      description: |
+        租户管理员。只列出已通过 Provider 一致性测试的驱动（需求文档 §8.8.3 第 8 点）与当前租户可以使用的托管方式。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 驱动列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxDriverList"
+              example:
+                items:
+                  - driver: opensandbox
+                    hosting: [self-hosted]
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/sandbox-credential:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getTargetSandboxCredential
+      tags: [targets]
+      summary: 沙箱平台凭据摘要
+      description: 租户管理员。只返回 API Key 末 4 位与最近一次校验结果。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写）、`INVALID_STATE`（不是沙箱目标）。
+      responses:
+        "200":
+          description: 凭据摘要
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxCredential"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setTargetSandboxCredential
+      tags: [targets]
+      summary: 填写或更换沙箱平台的 API Key
+      description: |
+        租户管理员。以主密钥信封加密保存，只写不读；保存时立即用驱动校验连通性与授权。首次填写时校验未通过也保存；更换当前健康的 Key 时
+        新 Key 必须通过校验，否则返回 `INVALID_ARGUMENT`（`details.field=api_key`，`details.check`），继续使用原 Key。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是沙箱目标）、`UNAVAILABLE`（未配置主密钥）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SandboxCredentialInput"
+            example:
+              api_key: osb-0123456789abcdef
+      responses:
+        "200":
+          description: 已保存，附校验结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxCredential"
+              example:
+                key_last4: cdef
+                check:
+                  ok: true
+                  reachable: true
+                  authorized: true
+                  checked_at: "2026-10-18T08:00:00Z"
+                updated_at: "2026-10-18T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/sandbox-credential:verify:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: verifyTargetSandboxCredential
+      tags: [targets]
+      summary: 重新校验沙箱平台凭据
+      description: 租户管理员。用已保存的 API Key 重新校验。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（目标不存在或尚未填写）、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 校验结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxCredential"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 
   /targets/{target}/k8s-rbac:
@@ -8821,6 +8955,9 @@ components:
           description: 项目数上限；缺省表示不限
         is_default:
           type: boolean
+        allow_saas_sandbox:
+          type: boolean
+          description: 是否允许本套餐的租户接入 SaaS 托管的沙箱平台（需求文档 §8.8.4，默认关闭）
 
     PlanUpdate:
       type: object
@@ -8835,6 +8972,8 @@ components:
           type: integer
           minimum: 0
           description: 项目数上限；0 表示不限
+        allow_saas_sandbox:
+          type: boolean
 
     PlatformProject:
       type: object
@@ -9538,7 +9677,7 @@ components:
           type: string
         type:
           type: string
-          enum: [docker, kubernetes, ssh]
+          enum: [docker, kubernetes, ssh, sandbox]
         access_mode:
           type: string
           enum: [agent, api]
@@ -9566,6 +9705,8 @@ components:
           type: integer
         nodes_ready:
           type: integer
+        sandbox:
+          $ref: "#/components/schemas/SandboxTargetConfig"
         created_at:
           type: string
           format: date-time
@@ -9580,7 +9721,7 @@ components:
           maxLength: 100
         type:
           type: string
-          enum: [docker, kubernetes, ssh]
+          enum: [docker, kubernetes, ssh, sandbox]
         access_mode:
           type: string
           enum: [agent, api]
@@ -9594,6 +9735,130 @@ components:
           type: object
           additionalProperties:
             type: string
+        sandbox:
+          $ref: "#/components/schemas/SandboxTargetInput"
+
+    SandboxTargetInput:
+      type: object
+      description: "`type=sandbox` 时必填（需求文档 §8.8.3）。创建后驱动与托管方式不能修改；API Key 另行填写（`setTargetSandboxCredential`）。"
+      required: [driver, hosting, endpoint, max_concurrency]
+      properties:
+        driver:
+          type: string
+          enum: [opensandbox, e2b]
+          description: 只接受已通过一致性测试的驱动（`listSandboxDrivers`）
+        hosting:
+          type: string
+          enum: [self-hosted, saas]
+          description: "`opensandbox` 只支持 `self-hosted`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理"
+        endpoint:
+          type: string
+          maxLength: 500
+          description: 平台 API 地址（http(s) URL）
+        region:
+          type: string
+          maxLength: 100
+          description: 数据驻留地域（`saas` 必填）
+        data_processor:
+          type: string
+          maxLength: 200
+          description: 数据处理方（`saas` 必填）
+        max_concurrency:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: 平台账号的并发限额（同时占用计算资源的实例数上限，调度按它计算容量）
+        acknowledge_data_processing:
+          type: boolean
+          description: "`saas` 必须为 true：租户管理员确认代码与密钥将进入第三方平台（§8.8.4）"
+
+    SandboxTargetConfig:
+      type: object
+      required: [driver, hosting, endpoint, region, data_processor, max_concurrency, running_instances, key_last4]
+      properties:
+        driver:
+          type: string
+          enum: [opensandbox, e2b]
+        hosting:
+          type: string
+          enum: [self-hosted, saas]
+        endpoint:
+          type: string
+        region:
+          type: string
+        data_processor:
+          type: string
+        max_concurrency:
+          type: integer
+        running_instances:
+          type: integer
+          description: 当前占用计算资源的实例数
+        key_last4:
+          type: string
+          description: API Key 末 4 位；空表示尚未填写
+        check:
+          $ref: "#/components/schemas/SandboxCheck"
+
+    SandboxCheck:
+      type: object
+      required: [ok, reachable, authorized, checked_at]
+      properties:
+        ok:
+          type: boolean
+        reachable:
+          type: boolean
+        authorized:
+          type: boolean
+        error:
+          type: string
+        checked_at:
+          type: string
+          format: date-time
+
+    SandboxCredentialInput:
+      type: object
+      required: [api_key]
+      properties:
+        api_key:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          writeOnly: true
+
+    SandboxCredential:
+      type: object
+      required: [key_last4, check, updated_at]
+      properties:
+        key_last4:
+          type: string
+        check:
+          $ref: "#/components/schemas/SandboxCheck"
+        updated_at:
+          type: string
+          format: date-time
+
+    SandboxDriver:
+      type: object
+      required: [driver, hosting]
+      properties:
+        driver:
+          type: string
+          enum: [opensandbox, e2b]
+        hosting:
+          type: array
+          items:
+            type: string
+            enum: [self-hosted, saas]
+          description: 该驱动支持、且当前租户可以使用的托管方式（套餐未开放时不含 saas）
+
+    SandboxDriverList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SandboxDriver"
 
     K8sCredentialInput:
       type: object
