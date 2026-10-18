@@ -45,7 +45,7 @@
 
 5. 验证：以 `runtimeClassName: gvisor` 运行一个 busybox Pod，`uname -r` 输出 `4.19.0-gvisor`、`dmesg` 第一行为 `Starting gVisor...`。Operator 在下一次集群信息上报（1 分钟内）后，机器详情的 RuntimeClass 列表出现 `gvisor (runsc)`。
 
-### 已知限制
+### 验证情况
 
-- Codex 在 `workspaceWrite` 沙箱中执行命令使用 bubblewrap，gVisor 中无法配置其网络命名空间（`bwrap: loopback: Failed RTM_NEWADDR`），这类命令失败；T3 的"完全访问"模式与逐条审批后执行的命令不受影响。降级方式待决定（`plan-m2-k8s-reliability.md` 第六节事项 13）。
-- T3、Claude Code、git、Python、Node、无头 Chrome（浏览器预览）在 gVisor 中可用（2026-10-18，gVisor release-20260727，systrap）。
+- T3、Claude Code、Codex、git、Python、Node、无头 Chrome（浏览器预览）在 gVisor 中可用（2026-10-18，gVisor release-20260727，systrap）。
+- 平台模式下 T3 不启用 Agent 自带的内层沙箱（Codex 的 bubblewrap 在容器与 gVisor 中都无法创建所需的命名空间），隔离由实例边界提供，因此不受 gVisor 影响；T3 的审批模式照常生效。
