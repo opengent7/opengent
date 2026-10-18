@@ -164,8 +164,8 @@ ORDER BY t.id;
 
 -- name: InsertTargetSandboxConfig :one
 INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by,
-                                    sandbox_url)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                    sandbox_url, egress_policy)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING *;
 
 -- name: GetTargetSandboxConfig :one

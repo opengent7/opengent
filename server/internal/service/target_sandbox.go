@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,7 +101,7 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 	_, err := q.InsertTargetSandboxConfig(ctx, sqlc.InsertTargetSandboxConfigParams{
 		TargetID: targetID, TenantID: sc.tenantID, Driver: in.Driver, Hosting: in.Hosting, Endpoint: in.Endpoint,
 		Region: in.Region, DataProcessor: in.DataProcessor, MaxConcurrency: in.MaxConcurrency, CreatedBy: text(sc.userID),
-		SandboxUrl: in.SandboxURL,
+		SandboxUrl: in.SandboxURL, EgressPolicy: cmp.Or(in.EgressPolicy, domain.SandboxEgressSandbox),
 	})
 	return err
 }
@@ -380,5 +381,6 @@ func (s *TargetService) SandboxTarget(ctx context.Context, tenantID, targetID st
 	}
 	return sandbox.Target{
 		ID: targetID, TenantID: tenantID, Driver: cfg.Driver, Endpoint: cfg.Endpoint, APIKey: string(key), SandboxURL: cfg.SandboxUrl,
+		ClusterEgress: cfg.EgressPolicy == domain.SandboxEgressCluster,
 	}, nil
 }

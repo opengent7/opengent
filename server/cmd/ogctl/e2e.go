@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -358,9 +359,9 @@ func helmArgs(install string) (string, error) {
 	return strings.Join(out, " "), nil
 }
 
-// allowTargetType 让租户的全部实例规格只允许指定类型的目标（默认规格只允许 Docker），并设置沙箱等级。
 // prepareSandbox 接入本机的 OpenSandbox 作为沙箱平台目标（M2 完成标准第 5 项）：Endpoint 与 API Key 取自环境变量
 // OPENGENT_E2E_SANDBOX_ENDPOINT / OPENGENT_E2E_SANDBOX_KEY（Key 不进入进程参数），保存后立即校验。
+// OPENGENT_E2E_SANDBOX_EGRESS_POLICY=cluster 时出站的网络层限制由集群执行（OpenSandbox 的 gVisor 运行时）。
 func prepareSandbox(c *client, admin string, s *e2eState, stateFile string) error {
 	endpoint, key := os.Getenv("OPENGENT_E2E_SANDBOX_ENDPOINT"), os.Getenv("OPENGENT_E2E_SANDBOX_KEY")
 	if endpoint == "" || key == "" {
@@ -369,6 +370,7 @@ func prepareSandbox(c *client, admin string, s *e2eState, stateFile string) erro
 	step("tenant admin connects an OpenSandbox platform")
 	r := c.call(http.MethodPost, "/targets", map[string]any{"name": "local-opensandbox", "type": "sandbox", "sandbox": map[string]any{
 		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": endpoint, "max_concurrency": 5,
+		"egress_policy": cmp.Or(os.Getenv("OPENGENT_E2E_SANDBOX_EGRESS_POLICY"), "sandbox"),
 	}}, as(admin, s.Tenant))
 	if err := expect("create sandbox target", r, http.StatusCreated, ""); err != nil {
 		return err
@@ -385,6 +387,7 @@ func prepareSandbox(c *client, admin string, s *e2eState, stateFile string) erro
 	return os.WriteFile(stateFile, b, 0o600)
 }
 
+// allowTargetType 让租户的全部实例规格只允许指定类型的目标（默认规格只允许 Docker），并设置沙箱等级。
 func allowTargetType(c *client, o opt, targetType, sandboxLevel string) error {
 	r := c.call(http.MethodGet, "/instance-classes", nil, o)
 	if err := expect("list instance classes", r, http.StatusOK, ""); err != nil {

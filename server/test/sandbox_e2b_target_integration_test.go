@@ -70,11 +70,20 @@ func TestE2BSandboxTarget(t *testing.T) {
 	expect(t, create("osb-sandbox-url", map[string]any{
 		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8090", "sandbox_url": "http://10.0.0.5:3002", "max_concurrency": 1,
 	}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	// 由集群限制出站只用于 OpenSandbox（M2 U6）。
+	expect(t, create("e2b-cluster-egress", with("egress_policy", "cluster")), http.StatusBadRequest, "INVALID_ARGUMENT")
+	r := create("osb-cluster-egress", map[string]any{
+		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8090", "max_concurrency": 1, "egress_policy": "cluster",
+	})
+	expect(t, r, http.StatusCreated, "")
+	if sb := r.body["sandbox"].(map[string]any); sb["egress_policy"] != "cluster" {
+		t.Fatalf("created opensandbox target: %v", r.body)
+	}
 
-	r := create("embed", embed)
+	r = create("embed", embed)
 	expect(t, r, http.StatusCreated, "")
 	target := r.str("id")
-	if sb := r.body["sandbox"].(map[string]any); sb["sandbox_url"] != "http://192.168.31.234:3002" || sb["templates"] != nil {
+	if sb := r.body["sandbox"].(map[string]any); sb["sandbox_url"] != "http://192.168.31.234:3002" || sb["templates"] != nil || sb["egress_policy"] != "sandbox" {
 		t.Fatalf("created e2b target: %v", r.body)
 	}
 

@@ -4608,6 +4608,12 @@ export interface components {
             max_concurrency: number;
             /** @description `saas` 必须为 true：租户管理员确认代码与密钥将进入第三方平台（§8.8.4） */
             acknowledge_data_processing?: boolean;
+            /**
+             * @description 实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
+             * @default sandbox
+             * @enum {string}
+             */
+            egress_policy: "sandbox" | "cluster";
             /** @description 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http */
             sandbox_url?: string;
         };
@@ -4627,6 +4633,11 @@ export interface components {
             check?: components["schemas"]["SandboxCheck"];
             /** @description 沙箱流量入口（`e2b`）；空表示按平台约定推导 */
             sandbox_url?: string;
+            /**
+             * @description 实例出站的网络层限制由谁执行（见 `SandboxTargetInput.egress_policy`）
+             * @enum {string}
+             */
+            egress_policy: "sandbox" | "cluster";
             /** @description 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建 */
             templates?: components["schemas"]["SandboxTemplate"][];
         };

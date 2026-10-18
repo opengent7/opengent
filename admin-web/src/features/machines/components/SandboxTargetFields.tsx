@@ -12,6 +12,7 @@ export type SandboxInput = {
   hosting: "self-hosted" | "saas";
   endpoint: string;
   sandboxUrl: string;
+  egressPolicy: "sandbox" | "cluster";
   maxConcurrency: string;
   region: string;
   dataProcessor: string;
@@ -23,6 +24,7 @@ export const emptySandboxInput: SandboxInput = {
   hosting: "self-hosted",
   endpoint: "",
   sandboxUrl: "",
+  egressPolicy: "sandbox",
   maxConcurrency: "5",
   region: "",
   dataProcessor: "",
@@ -73,6 +75,7 @@ export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTarg
     hosting: v.hosting,
     endpoint: v.endpoint.trim(),
     ...(v.driver === "e2b" && v.sandboxUrl !== "" ? { sandbox_url: v.sandboxUrl } : {}),
+    egress_policy: v.driver === "opensandbox" ? v.egressPolicy : "sandbox",
     max_concurrency: Number(v.maxConcurrency),
     ...(v.hosting === "saas"
       ? {
@@ -167,6 +170,27 @@ export function SandboxTargetFields({ drivers, value, onChange }: SandboxTargetF
             onChange={(e) => set({ sandboxUrl: e.target.value.trim() })}
           />
           <FieldDescription>{t("sandbox.sandboxUrlHelp")}</FieldDescription>
+        </Field>
+      ) : null}
+      {value.driver === "opensandbox" ? (
+        <Field>
+          <FieldLabel>{t("sandbox.egressPolicy")}</FieldLabel>
+          <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-label={t("sandbox.egressPolicy")}
+            value={[value.egressPolicy]}
+            onValueChange={(v) => {
+              if (v[0] === "sandbox" || v[0] === "cluster") set({ egressPolicy: v[0] });
+            }}
+          >
+            {(["sandbox", "cluster"] as const).map((p) => (
+              <ToggleGroupItem key={p} value={p}>
+                {t(`sandbox.egressPolicies.${p}`)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <FieldDescription>{t(`sandbox.egressPolicyHelp.${value.egressPolicy}`)}</FieldDescription>
         </Field>
       ) : null}
       <Field>

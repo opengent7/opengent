@@ -55,6 +55,8 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
               <dd className="font-mono break-all">{sb.sandbox_url}</dd>
             </>
           ) : null}
+          <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
+          <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
           {sb.hosting === "saas" ? (
             <>
               <dt className="text-muted-foreground">{t("machines:sandbox.region")}</dt>

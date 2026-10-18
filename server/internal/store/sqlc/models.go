@@ -840,6 +840,7 @@ type TargetSandboxConfig struct {
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
 	SandboxUrl     string
+	EgressPolicy   string
 }
 
 type Tenant struct {

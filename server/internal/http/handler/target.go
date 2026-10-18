@@ -46,6 +46,9 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 			DataProcessor: deref(sb.DataProcessor), MaxConcurrency: int32(min(max(sb.MaxConcurrency, 0), 1<<20)), //nolint:gosec // 已截断
 			Acknowledged: deref(sb.AcknowledgeDataProcessing), SandboxURL: deref(sb.SandboxUrl),
 		}
+		if sb.EgressPolicy != nil {
+			in.Sandbox.EgressPolicy = string(*sb.EgressPolicy)
+		}
 	}
 	v, err := a.Targets.Create(ctx, in)
 	if err != nil {
@@ -208,7 +211,7 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 		cfg := &gen.SandboxTargetConfig{
 			Driver: gen.SandboxTargetConfigDriver(sb.Driver), Hosting: gen.SandboxTargetConfigHosting(sb.Hosting), Endpoint: sb.Endpoint,
 			Region: sb.Region, DataProcessor: sb.DataProcessor, MaxConcurrency: int(sb.MaxConcurrency),
-			RunningInstances: int(sb.RunningInstances), KeyLast4: sb.KeyLast4,
+			RunningInstances: int(sb.RunningInstances), KeyLast4: sb.KeyLast4, EgressPolicy: gen.SandboxTargetConfigEgressPolicy(sb.EgressPolicy),
 		}
 		if sb.Check != nil {
 			c := sandboxCheckDTO(*sb.Check)

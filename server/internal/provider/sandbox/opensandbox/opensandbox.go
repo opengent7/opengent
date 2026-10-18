@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -41,6 +43,8 @@ type Driver struct {
 	PollInterval time.Duration
 	// Entrypoint 为空时使用 Runtime 镜像的入口（tini + og-init）。
 	Entrypoint []string
+	// ExecdPort 是沙箱内 execd 的端口，默认 44772（恢复后经服务端代理写入引导令牌）。
+	ExecdPort int
 }
 
 var _ sandbox.Driver = (*Driver)(nil)
@@ -163,12 +167,14 @@ func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) 
 	return nil, nil
 }
 
-// wait 轮询沙箱直到进入 want；进入 Failed 或消失时返回错误。
+// wait 轮询沙箱直到进入 want；进入 Failed 或消失时返回错误。等待暂停时，经过 Pausing 后又回到 Running 表示暂停失败
+// （Kubernetes 后端提交镜像失败时恢复运行，状态里没有失败原因），立即返回错误，不等到操作超时。
 func (d *Driver) wait(ctx context.Context, t sandbox.Target, id, want string) error {
 	interval := d.PollInterval
 	if interval <= 0 {
 		interval = time.Second
 	}
+	pausing := false
 	for {
 		var s sandboxInfo
 		if err := d.do(ctx, t, http.MethodGet, "/sandboxes/"+url.PathEscape(id), nil, &s); err != nil {
@@ -179,6 +185,12 @@ func (d *Driver) wait(ctx context.Context, t sandbox.Target, id, want string) er
 			return nil
 		case "Failed", "Terminated":
 			return fmt.Errorf("opensandbox: sandbox %s is %s: %s %s", id, s.Status.State, s.Status.Reason, s.Status.Message)
+		case "Pausing":
+			pausing = true
+		case "Running":
+			if want == "Paused" && pausing {
+				return fmt.Errorf("opensandbox: pausing sandbox %s failed; the platform resumed it", id)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -207,7 +219,10 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 			if err := d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.ID)+"/resume", nil, nil); err != nil {
 				return err
 			}
-			return d.wait(ctx, t, s.ID, "Running")
+			if err := d.wait(ctx, t, s.ID, "Running"); err != nil {
+				return err
+			}
+			return d.deliverToken(ctx, t, s.ID, r.Env[sandbox.TokenEnv])
 		case "Pending", "Resuming":
 			return d.wait(ctx, t, s.ID, "Running")
 		default: // Failed：删除后重建，数据在命名卷中
@@ -217,7 +232,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 		}
 	}
 	var created sandboxInfo
-	if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(r), &created); err != nil {
+	if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(t, r), &created); err != nil {
 		return err
 	}
 	if created.Status.State == "Running" {
@@ -226,8 +241,70 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	return d.wait(ctx, t, created.ID, "Running")
 }
 
-// createRequest 组装创建请求：Runtime 镜像、引导环境、资源上限、两个命名卷与只放行 Gateway 的出站策略。
-func (d *Driver) createRequest(r provider.EnsureRequest) map[string]any {
+// deliverToken 经服务端代理调用沙箱内的 execd（root），把这次启动签发的引导令牌写入 og-runtime 的私有目录：Kubernetes
+// 后端恢复时重新创建容器，实例证书与创建时的令牌都不可用（sandbox.TokenFile）。Docker 后端恢复后进程仍在、证书仍有效，
+// 文件不会被使用，Runtime Agent 下次启动时删除它。
+func (d *Driver) deliverToken(ctx context.Context, t sandbox.Target, id, token string) error {
+	if token == "" {
+		return nil
+	}
+	port := d.ExecdPort
+	if port == 0 {
+		port = 44772
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	meta, _ := json.Marshal(map[string]any{"path": sandbox.TokenFile, "owner": "og-runtime", "group": "og-runtime", "mode": 600})
+	part, err := mw.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": {`form-data; name="metadata"; filename="metadata.json"`}, "Content-Type": {"application/json"},
+	})
+	if err == nil {
+		_, _ = part.Write(meta)
+		part, err = mw.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition": {`form-data; name="file"; filename="bootstrap-token"`}, "Content-Type": {"application/octet-stream"},
+		})
+	}
+	if err != nil {
+		return err
+	}
+	_, _ = part.Write([]byte(token))
+	if err := mw.Close(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	u := fmt.Sprintf("%s/v1/sandboxes/%s/proxy/%d/files/upload", strings.TrimRight(t.Endpoint, "/"), url.PathEscape(id), port)
+	// execd 刚随容器启动时代理可能暂时不通：短暂重试。
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body.Bytes()))
+		if err != nil {
+			return err
+		}
+		req.Header.Set(apiKeyHeader, t.APIKey)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		resp, err := d.client().Do(req)
+		if err == nil {
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			if resp.StatusCode < 300 {
+				return nil
+			}
+			err = fmt.Errorf("HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		}
+		if attempt >= 9 {
+			return fmt.Errorf("opensandbox: deliver the bootstrap token to %s: %w", id, err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("opensandbox: deliver the bootstrap token to %s: %w", id, ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// createRequest 组装创建请求：Runtime 镜像、引导环境、资源上限、两个命名卷与只放行 Gateway 的出站策略（目标选择由集群
+// 限制出站时不下发：OpenSandbox 的 gVisor 运行时拒绝网络策略）。
+func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[string]any {
 	vol := strings.ToLower(strings.TrimPrefix(r.Instance.ID, "ins_"))
 	volume := func(name, path string) map[string]any {
 		return map[string]any{
@@ -248,17 +325,20 @@ func (d *Driver) createRequest(r provider.EnsureRequest) map[string]any {
 	if len(entry) == 0 {
 		entry = defaultEntrypoint
 	}
-	return map[string]any{
+	req := map[string]any{
 		"image":      map[string]any{"uri": r.Image},
 		"entrypoint": entry,
 		"env":        r.Env,
 		"resourceLimits": map[string]any{
 			"cpu": strconv.FormatInt(r.Resources.CPUMillis, 10) + "m", "memory": strconv.FormatInt(r.Resources.MemoryBytes>>20, 10) + "Mi",
 		},
-		"metadata":      map[string]string{metaInstance: r.Instance.ID, "opengent.tenant": r.Instance.TenantID},
-		"volumes":       []any{volume("home", "/home/agent"), volume("workspace", "/workspace")},
-		"networkPolicy": map[string]any{"defaultAction": "deny", "egress": egress},
+		"metadata": map[string]string{metaInstance: r.Instance.ID, "opengent.tenant": r.Instance.TenantID},
+		"volumes":  []any{volume("home", "/home/agent"), volume("workspace", "/workspace")},
 	}
+	if !t.ClusterEgress {
+		req["networkPolicy"] = map[string]any{"defaultAction": "deny", "egress": egress}
+	}
+	return req
 }
 
 // Stop 实现 sandbox.Driver：暂停沙箱（进程与数据保留）。没有沙箱时视为已停止。
