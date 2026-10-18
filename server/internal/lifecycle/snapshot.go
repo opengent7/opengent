@@ -340,7 +340,7 @@ func (c *Controller) snapshotFailed(ctx context.Context, op sqlc.Operation, inst
 // resumeAfterSnapshot 让实例回到快照前的状态：运行中的重新下发配置启动 T3，其他的释放计算资源。
 func (c *Controller) resumeAfterSnapshot(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	switch {
-	case !inst.NodeID.Valid:
+	case !c.placed(ctx, inst):
 		return c.stopped(ctx, op, inst)
 	case op.ResumeState == string(domain.StateRunning) && inst.DesiredState == "running":
 		return c.setPhase(ctx, op, phaseConfigure, 0)
@@ -378,7 +378,7 @@ func snapshotOutcome(ctx context.Context, q *sqlc.Queries, op sqlc.Operation) (s
 
 func (c *Controller) sendRebuildDelete(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	// 节点失联或已移除时无法删除旧的计算资源与卷，直接重建到其他节点（需求文档 §5.3.7）。
-	if !inst.NodeID.Valid || op.ResumeState == string(domain.StateUnavailable) {
+	if !c.placed(ctx, inst) || op.ResumeState == string(domain.StateUnavailable) {
 		c.o.Logger.WarnContext(ctx, "rebuilding without deleting the old instance resources", "instance_id", inst.ID,
 			"operation_id", op.ID, "node_id", inst.NodeID.String)
 		return c.rebuildDeleted(ctx, op, inst)

@@ -127,8 +127,12 @@ func (s *InstanceService) Snapshot(ctx context.Context, instanceID, idempotencyK
 		if err := s.requireSnapshots(); err != nil {
 			return err
 		}
-		if !inst.NodeID.Valid {
-			return errs.New(errs.CodeInvalidState, "the instance has no node holding its volumes").
+		placed, err := instancePlaced(ctx, q, inst)
+		if err != nil {
+			return err
+		}
+		if !placed {
+			return errs.New(errs.CodeInvalidState, "the instance has no node or sandbox holding its data").
 				WithDetails(map[string]any{"state": inst.State})
 		}
 		project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
@@ -220,7 +224,11 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 			}
 		}
 		// 节点失联或已移除时无法打包，只能从已有快照重建。
-		takeSnapshot := !in.SkipSnapshot && inst.NodeID.Valid && inst.State != string(domain.StateUnavailable)
+		placed, err := instancePlaced(ctx, q, inst)
+		if err != nil {
+			return err
+		}
+		takeSnapshot := !in.SkipSnapshot && placed && inst.State != string(domain.StateUnavailable)
 		var restore pgtype.Text
 		switch {
 		case in.SnapshotID != "":
@@ -438,4 +446,22 @@ func (s *SnapshotStorage) WrapKey(tenantID, snapshotID string, key []byte) ([]by
 // UnwrapKey 解开快照的数据密钥。
 func (s *SnapshotStorage) UnwrapKey(tenantID, snapshotID string, wrapped []byte) ([]byte, error) {
 	return s.box.Open(wrapped, snapshotKeyPurpose(tenantID, snapshotID))
+}
+
+// instancePlaced 报告实例的数据在某处：有节点的目标看节点，沙箱平台目标（没有节点）看目标。
+func instancePlaced(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
+	if inst.NodeID.Valid {
+		return true, nil
+	}
+	if !inst.TargetID.Valid {
+		return false, nil
+	}
+	typ, err := q.GetTargetType(ctx, sqlc.GetTargetTypeParams{TenantID: inst.TenantID, ID: inst.TargetID.String})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return typ == "sandbox", nil
 }
