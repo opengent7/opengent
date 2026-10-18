@@ -76,7 +76,7 @@ services:
         NPM_CONFIG_REGISTRY: ${NPM_CONFIG_REGISTRY:-https://registry.npmjs.org/}
         # 用户 Web 的制品镜像（Gateway 用，M3 P2），make dev 按子模块提交设置；默认不带用户 Web。
         T3_ARTIFACT: ${T3_ARTIFACT:-no-t3-artifact}
-    image: opengent/server:local
+    image: opengent/server:${OPENGENT_IMAGE_TAG:-local}
     depends_on:
       postgres:
         condition: service_healthy
@@ -84,7 +84,7 @@ services:
       <<: *platform-env
       OPENGENT_HTTP__ADDR: 0.0.0.0:8081
       OPENGENT_HTTP__PUBLIC_URL: ${OPENGENT_PUBLIC_URL:-http://localhost:8080}
-      OPENGENT_HTTP__TRUSTED_PROXIES: 172.30.42.0/24
+      OPENGENT_HTTP__TRUSTED_PROXIES: ${OPENGENT_COMPOSE_SUBNET_PREFIX:-172.30.42}.0/24
       OPENGENT_HTTP__ENV_DOMAIN: ${OPENGENT_ENV_DOMAIN:-env.localhost}
       OPENGENT_HTTP__ENV_SCHEME: ${OPENGENT_PUBLIC_SCHEME:-http}
       OPENGENT_HTTP__ENV_PORT: ${OPENGENT_ENV_PORT:-8080}
@@ -100,12 +100,12 @@ services:
       OPENGENT_TUNNEL__CREDENTIAL_PUBLIC_ADDR: ${OPENGENT_CREDENTIAL_PUBLIC_ADDR:-}
       OPENGENT_TUNNEL__CONTROL_ADDR: gateway:8445
     ports:
-      - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:8443:8443"
+      - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:${OPENGENT_ENROLL_PORT:-8443}:8443"
     volumes:
       - platform:/var/lib/opengent
     networks:
       default:
-        ipv4_address: 172.30.42.10
+        ipv4_address: ${OPENGENT_COMPOSE_SUBNET_PREFIX:-172.30.42}.10
 
   gateway:
     build:
@@ -113,7 +113,7 @@ services:
       dockerfile: deploy/docker/Dockerfile
       target: gateway
       args: *build-args
-    image: opengent/gateway:local
+    image: opengent/gateway:${OPENGENT_IMAGE_TAG:-local}
     depends_on:
       - server
     environment:
@@ -134,15 +134,15 @@ services:
       OPENGENT_SECRETS__MASTER_KEY: ${OPENGENT_SECRETS__MASTER_KEY:?请在 deploy/compose/.env 中设置 OPENGENT_SECRETS__MASTER_KEY}
     ports:
       - "${OPENGENT_HTTP_BIND:-127.0.0.1}:${OPENGENT_HTTP_PORT:-8080}:8080"
-      - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:8444:8444"
-      - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:8446:8446"
+      - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:${OPENGENT_HUB_PORT:-8444}:8444"
+      - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:${OPENGENT_CREDENTIAL_PORT:-8446}:8446"
     volumes:
       - platform:/var/lib/opengent:ro
       - downloads:/srv/opengent/downloads:ro
     restart: on-failure
     networks:
       default:
-        ipv4_address: 172.30.42.11
+        ipv4_address: ${OPENGENT_COMPOSE_SUBNET_PREFIX:-172.30.42}.11
 
   # 同机 Docker 机器（可选，profile node）：Node Agent 使用宿主机网络（需要直接访问实例网络中的实例）与 Docker 套接字；
   # NET_ADMIN 用于在宿主机上维护 nftables 表 inet opengent（路由实例出站隔离的主边界）。
@@ -153,7 +153,7 @@ services:
       dockerfile: deploy/docker/Dockerfile
       target: node
       args: *build-args
-    image: opengent/node:local
+    image: opengent/node:${OPENGENT_IMAGE_TAG:-local}
     profiles: ["node"]
     network_mode: host
     cap_add: [NET_ADMIN]
@@ -163,7 +163,7 @@ services:
       # 实例只经本机的 opengent-egress 容器出站；host-firewall=off 时改用 Docker internal 网络。
       # 策略目录是与代理容器共用的命名卷（卷名见下方 volumes.egress）。
       OPENGENT_NODE_EGRESS: ${OPENGENT_NODE_EGRESS:-proxy}
-      OPENGENT_NODE_EGRESS_IMAGE: opengent/egress:local
+      OPENGENT_NODE_EGRESS_IMAGE: opengent/egress:${OPENGENT_IMAGE_TAG:-local}
       OPENGENT_NODE_EGRESS_DIR: /var/lib/opengent-egress
       OPENGENT_NODE_EGRESS_VOLUME: ${OPENGENT_EGRESS_VOLUME:-opengent-egress}
       OPENGENT_NODE_HOST_FIREWALL: ${OPENGENT_NODE_HOST_FIREWALL:-nftables}
@@ -181,7 +181,7 @@ services:
       dockerfile: deploy/docker/Dockerfile
       target: egress
       args: *build-args
-    image: opengent/egress:local
+    image: opengent/egress:${OPENGENT_IMAGE_TAG:-local}
     profiles: ["node"]
     command: ["version"]
     restart: "no"
@@ -190,7 +190,7 @@ networks:
   default:
     ipam:
       config:
-        - subnet: 172.30.42.0/24
+        - subnet: ${OPENGENT_COMPOSE_SUBNET_PREFIX:-172.30.42}.0/24
 
 volumes:
   downloads:

@@ -1,8 +1,8 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-10-17（基线提交 6a807ed；镜像增加 operator）
-> 关联代码：deploy/compose/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
+> 最后核对：2026-10-18（M2 K3：e2e 的 Kubernetes 目标、可配置的隧道端口与网段）
+> 关联代码：deploy/compose/、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/
 
 单机部署包含 PostgreSQL、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
 
@@ -122,6 +122,8 @@ make e2e-m1b      # 在 e2e-m1a 之上增加 M1b 检查（CI 运行这一项）
 复用保留的环境可运行 `E2E_M3=1 E2E_BASE_URL=… E2E_STATE_FILE=… E2E_MODEL_PROVIDERS=/安全路径/providers.json pnpm -C admin-web e2e:live`；状态文件包含密码，供应商文件包含 Key，两者都应保持 0600。同一状态文件不要并发运行多个 E2E；运行前应预留一个实例的配额，用例不会删除已有实例。 API 辅助请求复用角色会话，过期仅刷新，不在每次轮询或每个场景重新登录；会话撤销用例只吊销本次创建的浏览器会话。恢复测试中的正常关闭会触发草稿持久化，审批完成以实际文件副作用验证；预览通过右侧 Browser B 打开，观测真实 `/api/preview-stream/ws` 控制消息和 JPEG 帧，失败只记录脱敏状态码与计数。`e2e-m3` 只在开发机或测试主机按需运行，**不在 GitHub Actions / CI 中运行**。用例实现和本地静态检查不代表真实 Runtime、真实模型、桌面端或 E1 的完整验收已经完成。
 
 休眠 / 唤醒耗时（G5）：`E2E_BENCH=20` 在验证之后测量每种触发方式（经 Gateway 访问唤醒、`:wake`）各 20 次，并输出 P50 / P95 与阶段拆分（排队、启动到就绪、Runtime 首个响应）。用真实 Runtime 镜像测量时加上 `E2E_RUNTIME_IMAGE=opengent/runtime:<版本>`（`make runtime-image` 构建）与 `E2E_BENCH_PATH=/`，此时跳过依赖替身的验证。测试主机验收（M1b E2）：同时设置 `E2E_RUNTIME_IMAGE` 与 `E2E_ACCEPT=1`，在真实镜像的实例中检查 git、npm、PyPI、Go 模块代理、Debian 源与模型供应商可达，白名单外域名、直连 IP 与元数据地址不可达；`E2E_STATE_FILE`（与 `E2E_KEEP=1` 一起）保留状态文件，之后可对同一环境运行 `E2E_BASE_URL=… OPENGENT_E2E_STATE=… pnpm -C admin-web e2e:live`。其他选项：`E2E_HTTP_PORT`（8080 被占用时）、`E2E_REGISTRY_PORT`（5000 被占用时，例如 macOS 的 AirPlay 接收器）、`E2E_OGCTL`（主机上没有 Go 时使用预先编译的 ogctl），见脚本头部。
+
+Kubernetes 目标（M2 K3）：`E2E_TARGET=k8s E2E_KUBECONTEXT=<一次性集群上下文>` 与 `E2E_M3=1`、`E2E_RUNTIME_IMAGE` 一起使用时，准备阶段创建 Kubernetes 机器并让全部实例规格只允许 Kubernetes，然后以本地构建的 `opengent-e2e/{operator,egress}:<标签>` 镜像（`pullPolicy=Never`）在该集群中 Helm 安装 Operator Chart（模式 A，单副本），代替 Docker 机器注册；平台的注册、Tunnel Hub 与凭据代换地址改为 Compose 网络中 server / gateway 的容器地址（集群需能直接访问，OrbStack Kubernetes 满足），模型凭据走代换。结束时卸载 Chart，删除 `opengent-system` 与本次新建的实例命名空间。与本机另一套平台（如 `make dev`）同时运行时，用 `E2E_PROJECT`、`E2E_HTTP_PORT`、`E2E_REGISTRY_PORT`、`E2E_DB_PORT`、`E2E_MAILPIT_PORT`、`E2E_ENROLL_PORT`、`E2E_HUB_PORT`、`E2E_CREDENTIAL_PORT`、`E2E_SUBNET_PREFIX`（Compose 网段前三段）与 `E2E_IMAGE_TAG`（本地平台镜像标签）避开冲突；Docker 目标的 Node Agent 维护宿主机 nftables 表与 `opengent-egress` 容器，不能与另一套 Docker 机器同机运行。对应的 Compose 变量（`OPENGENT_ENROLL_PORT`、`OPENGENT_HUB_PORT`、`OPENGENT_CREDENTIAL_PORT`、`OPENGENT_COMPOSE_SUBNET_PREFIX`、`OPENGENT_IMAGE_TAG`）见 `.env.example`。
 
 ## 对外部署注意事项
 
