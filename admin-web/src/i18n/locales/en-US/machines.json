@@ -24,7 +24,8 @@
   "typeHelp": {
     "docker": "Install the Node Agent on a Linux host; instances run as containers.",
     "kubernetes": "Install the operator in the cluster with Helm; instances run as pods (API access comes later).",
-    "ssh": "Run instances as systemd services on a host."
+    "ssh": "Run instances as systemd services on a host.",
+    "sandbox": "Instances run on sandbox platforms such as OpenSandbox (needs an available driver)."
   },
   "labelsHelp": "Comma-separated key=value pairs, for example env=prod, zone=sh-a.",
   "settingsDescription": "Minimum sandbox level: {level}.",
@@ -181,5 +182,38 @@
     "verified": "Checked again",
     "rotationRejected": "The new credential failed the check; the current credential is kept.",
     "replace": "Replace credentials"
+  },
+  "sandbox": {
+    "title": "Sandbox platform",
+    "description": "Instances run on a third-party sandbox platform and are reached through instance tunnels; the platform API key is write-only.",
+    "driver": "Driver",
+    "driverHelp": "Only drivers that passed the conformance tests are listed.",
+    "drivers": {
+      "opensandbox": "OpenSandbox",
+      "e2b": "E2B-compatible"
+    },
+    "hosting": "Hosting",
+    "hostings": {
+      "self-hosted": "Self-hosted",
+      "saas": "SaaS"
+    },
+    "endpoint": "Platform API URL",
+    "concurrency": "Concurrency limit",
+    "concurrencyHelp": "Instances the platform account may run at once; instances go here only when your own machines are full.",
+    "concurrencyValue": "{running} / {max}",
+    "region": "Data residency region",
+    "dataProcessor": "Data processor",
+    "acknowledge": "I understand that code, sessions and secrets in instances will be sent to this third-party platform.",
+    "apiKey": "API key",
+    "apiKeyHelp": "Only the last 4 characters are shown after saving.",
+    "saveAndCheck": "Save and check",
+    "checkOk": "Check passed",
+    "checkUnauthorized": "API key rejected",
+    "checkUnreachable": "Cannot reach the platform",
+    "rotationRejected": "The new key failed the check; the current key is kept.",
+    "verify": "Check again",
+    "verified": "Checked again",
+    "replace": "Replace API key",
+    "noDriver": "No driver available"
   }
 }

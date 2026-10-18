@@ -28,6 +28,7 @@ import { machineKeys, nodesQuery, targetQuery } from "~/features/machines/api";
 import { ClusterCard } from "~/features/machines/components/ClusterCard";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { K8sCredentialCard } from "~/features/machines/components/K8sCredentialCard";
+import { SandboxTargetCard } from "~/features/machines/components/SandboxTargetCard";
 import { NodesTable } from "~/features/machines/components/NodesTable";
 import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
 import { formatLabels, parseLabels } from "~/features/machines/labels";
@@ -91,7 +92,12 @@ export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProp
             {query.data.access_mode === "api" ? (
               <K8sCredentialCard tenant={tenant} targetId={targetId} />
             ) : null}
+            {/* 沙箱平台没有节点：只显示平台配置与凭据。 */}
+            {query.data.type === "sandbox" ? (
+              <SandboxTargetCard tenant={tenant} target={query.data} />
+            ) : null}
             {query.data.access_mode !== "api" &&
+            query.data.type !== "sandbox" &&
             (query.data.type !== "kubernetes" || (nodes.data && nodes.data.items.length === 0)) ? (
               <div>
                 <Button size="sm" onClick={() => setAddNode(true)}>
@@ -102,21 +108,23 @@ export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProp
                 </Button>
               </div>
             ) : null}
-            <NodesTable
-              tenant={tenant}
-              targetId={targetId}
-              nodes={nodes.data?.items}
-              isPending={nodes.isPending}
-              error={nodes.error}
-              onRetry={() => void nodes.refetch()}
-              empty={{
-                title: t("machines:emptyNodes.title"),
-                description:
-                  query.data.type === "kubernetes"
-                    ? t("machines:emptyNodes.kubernetesDescription")
-                    : t("machines:emptyNodes.description"),
-              }}
-            />
+            {query.data.type === "sandbox" ? null : (
+              <NodesTable
+                tenant={tenant}
+                targetId={targetId}
+                nodes={nodes.data?.items}
+                isPending={nodes.isPending}
+                error={nodes.error}
+                onRetry={() => void nodes.refetch()}
+                empty={{
+                  title: t("machines:emptyNodes.title"),
+                  description:
+                    query.data.type === "kubernetes"
+                      ? t("machines:emptyNodes.kubernetesDescription")
+                      : t("machines:emptyNodes.description"),
+                }}
+              />
+            )}
             {nodes.data?.items[0]?.cluster ? (
               <ClusterCard cluster={nodes.data.items[0].cluster} />
             ) : null}

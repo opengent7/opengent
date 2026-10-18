@@ -54,8 +54,9 @@ type ProjectMemberRow = {
 type TargetRow = {
   id: string;
   name: string;
-  type: "docker" | "kubernetes";
+  type: "docker" | "kubernetes" | "sandbox";
   access_mode?: "agent" | "api";
+  sandbox?: Record<string, unknown> & { key_last4: string; check?: Record<string, unknown> };
   visibility: "tenant" | "projects";
   project_ids: string[];
   min_sandbox_level: "standard";
@@ -1269,6 +1270,45 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         : state.targets;
       return json(route, 200, { items });
     }
+    if (key === "GET /sandbox-drivers") {
+      return json(route, 200, { items: [{ driver: "opensandbox", hosting: ["self-hosted"] }] });
+    }
+    // 沙箱平台凭据（M2 U5）：Key "good-key" 通过校验；当前 Key 健康时失败的新 Key 不替换。
+    const sbCred = /^(GET|PUT|POST) \/targets\/([^/:]+)\/sandbox-credential(:verify)?$/.exec(key);
+    if (sbCred) {
+      const [, method, id, verify] = sbCred;
+      const x = state.targets.find((t) => t.id === id);
+      if (!x?.sandbox) return error(route, 404, "NOT_FOUND");
+      const sb = x.sandbox;
+      const view = () => ({ key_last4: sb.key_last4, check: sb.check, updated_at: now });
+      if (method === "GET" && !verify)
+        return sb.key_last4 ? json(route, 200, view()) : error(route, 404, "NOT_FOUND");
+      if (method === "POST" && verify) return json(route, 200, view());
+      const body = req.postDataJSON() as { api_key: string };
+      state.writes.push({ key, body: { api_key_last4: body.api_key.slice(-4) } });
+      const ok = body.api_key === "good-key";
+      const check = {
+        ok,
+        reachable: true,
+        authorized: ok,
+        checked_at: now,
+        ...(ok ? {} : { error: "401 unauthorized" }),
+      };
+      if (sb.check?.ok === true && !ok) {
+        return json(route, 400, {
+          error: {
+            code: "INVALID_ARGUMENT",
+            message: "rejected",
+            request_id: "req_test",
+            details: { field: "api_key", check },
+          },
+        });
+      }
+      sb.key_last4 = body.api_key.slice(-4);
+      sb.check = check;
+      x.status = ok ? "ready" : "not_ready";
+      return json(route, 200, view());
+    }
     const k8sCred = /^(GET|PUT|POST) \/targets\/([^/:]+)\/k8s-(credential|rbac)(:verify)?$/.exec(
       key,
     );
@@ -1323,7 +1363,9 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         type: TargetRow["type"];
         labels: Record<string, string>;
         access_mode?: "agent" | "api";
+        sandbox?: Record<string, unknown>;
       };
+      if (body.sandbox) state.writes.push({ key, body });
       const x: TargetRow = {
         id: `tgt_${body.name}`,
         name: body.name,
@@ -1337,6 +1379,17 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         nodes_total: 0,
         nodes_ready: 0,
         created_at: now,
+        ...(body.sandbox
+          ? {
+              sandbox: {
+                region: "",
+                data_processor: "",
+                ...body.sandbox,
+                running_instances: 0,
+                key_last4: "",
+              },
+            }
+          : {}),
       };
       state.targets.push(x);
       state.nodes[x.id] = [];
