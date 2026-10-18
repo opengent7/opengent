@@ -1,0 +1,49 @@
+# K8s / K3s 执行目标
+
+> 状态：有效
+> 最后核对：2026-10-18（M2 E3）
+> 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/cmd/operator/、server/internal/service/k8s_api.go、server/internal/service/target_k8s_health.go、deploy/helm/opengent-operator/
+
+需求来源：PRD §8.3；决策 D-051（Operator 接入）、D-060（API 直连）。集群侧的配置（RBAC、gVisor）与排障见 `ops-k8s-target.md`，接入步骤见 `guide-admin-tenant.md`，出站见 `arch-egress.md`"K8s / K3s 集群上的接入"，Provider 的统一语义见 `arch-provider.md`。
+
+## 两种接入方式
+
+| | 模式 A：Operator（`access_mode=agent`） | 模式 B：API 直连（`access_mode=api`） |
+| --- | --- | --- |
+| 谁调和 | 集群内的 Operator（`cmd/operator`，Lease 选主） | 控制面的 `K8sAPIRunner`，每个集群一个 controller-runtime manager |
+| 平台怎么连到集群 | Operator 主动连入 Tunnel Hub（出站） | 控制面用租户提交的 kubeconfig / 令牌访问 API Server；数据流仍经集群内的隧道组件 |
+| 安装 | 管理员执行 `helm upgrade --install`（Chart `deploy/helm/opengent-operator`） | 管理员执行平台生成的 RBAC 清单，平台部署隧道组件与出站代理 |
+| 凭据 | 注册令牌换取的节点证书（Secret `opengent-operator-identity`） | 信封加密保存的集群凭据，定期校验健康 |
+
+两种方式在平台中都表现为"一个节点 = 一个集群"：指令、结果、对账、心跳、数据流与出站策略的协议相同，调和逻辑是同一个 `provider/k8s.Reconciler`。同一个集群只能用一种方式接入（两者都在 `opengent-system` 部署组件并调和同一类资源）。
+
+## 资源映射
+
+实例在租户 + 项目命名空间 `og-<租户 ULID>-<项目 ULID>` 中（Pod Security `baseline`：og-init 需要 SETUID / SETGID），资源名为 `ins-<实例 ULID>`，标签 `opengent.io/instance-id`、`opengent.io/tenant-id`、`opengent.io/project-id` 与 `app.kubernetes.io/managed-by=opengent`：
+
+| 资源 | 名称 | 内容 |
+| --- | --- | --- |
+| `AgentInstance`（CRD `opengent.io/v1alpha1`） | `ins-<ULID>` | 期望状态（是否运行）、尝试编号、镜像、资源、RuntimeClass、引导变量、出站代理地址；状态回写阶段与结果 |
+| Secret | `ins-<ULID>-bootstrap` | 引导变量（平台 CA、实例 ID、实例证书的引导令牌），以环境变量注入 |
+| PersistentVolumeClaim | `ins-<ULID>-home` | 单个卷（集群默认 StorageClass，ReadWriteOnce，容量为规格磁盘），子路径 `home` 挂到 `/home/agent`、`workspace` 挂到 `/workspace` |
+| Service（Headless） | `ins-<ULID>` | Runtime Agent 的 7443 / 7444；不暴露 T3 端口 |
+| NetworkPolicy | `ins-<ULID>` | 入站只允许 `opengent-system` 访问 7443 / 7444；出站只允许出站代理（DNS、CONNECT、80 / 443 透明入口） |
+| StatefulSet | `ins-<ULID>`（Pod `ins-<ULID>-0`） | 副本 1（运行）或 0（停止 / 休眠）；容器 `runtime`：只读根文件系统，只加 SETUID / SETGID，`/tmp`、`/run`、`/var/lib/opengent-runtime`、`/run/opengent/secrets` 为内存 emptyDir；DNS 指向出站代理；规格的沙箱等级映射为 RuntimeClass（`gvisor` → handler 为 `runsc` 的 RuntimeClass）；停止宽限 120 秒 |
+
+停止只把副本数降为 0，PVC 保留；删除时前台级联删除 `AgentInstance`，StatefulSet、Pod 与 PVC 都删除后它才消失。
+
+## 模式 A：Operator
+
+K8s / K3s 目标（`targets.type = kubernetes`）在模式 A 中由 Operator 接入（PRD §8.3.1；D-051）。安装命令是 `helm upgrade --install opengent-operator … --namespace opengent-system`（Chart `deploy/helm/opengent-operator`，令牌经 `--set-file` 从临时文件读取）。
+
+- 身份：选主成功的副本首次启动时用注册令牌注册（与 Node Agent 相同的 CSR 流程），身份、平台 CA、证书与私钥保存在 Secret `opengent-operator-identity` 中，证书轮换后写回；换 Pod 或换主后沿用。只有主副本连接 Tunnel Hub。
+- 节点模型：整个集群是一个节点。Hello 上报集群版本、各节点（就绪、架构、内核、可分配资源、标签）、StorageClass 与 RuntimeClass（`ClusterInfo`）；容量为就绪节点可分配 CPU / 内存之和，沙箱运行时为 `runc` 加各 RuntimeClass 的 handler。控制面把集群信息保存在 `target_nodes.cluster`（JSONB，限制条目数），节点接口以 `cluster` 字段返回，Admin Web 在机器详情中展示（M2 K5）。心跳的宿主防火墙状态固定为不需要（隔离由 NetworkPolicy 保证）。
+- 指令：控制面仍用节点型 Provider 下发 EnsureInstance / StopInstance / DeleteInstance（EnsureInstance 带 `project_id`）。Operator 在租户 + 项目命名空间 `og-<租户>-<项目>` 中以 server-side apply 写入 `AgentInstance`（期望状态与尝试编号），调和器（`provider/k8s.Reconciler`，模式 B 共用）渲染并 apply 引导 Secret、PVC、Headless Service、NetworkPolicy 与 StatefulSet（属主为 `AgentInstance`），并回写阶段：Pod 就绪且来自当前模板版本为 `Running`，副本为 0 且 Pod 已删除为 `Stopped`，镜像拉取失败、配置错误、反复崩溃或无法调度为 `Failed`。Operator 按尝试编号等待阶段后回报结果；停止时按请求的宽限时间删除 Pod（模板宽限为 120 秒），删除用前台级联，`AgentInstance` 在 StatefulSet、Pod 与 PVC 都删除后消失。同一实例的操作串行执行；重复下发同一实例只会更新同名资源，隧道断开或换主后不会重复创建。
+- 对账与数据流：全量对账以 `AgentInstance` 为准（删除中的不上报）；OpenStream 由 Operator 直连实例 Pod 的地址与端口（Runtime Agent 的 7443 / 7444），实例 NetworkPolicy 只放行来自 `opengent-system` 的入站。
+- 权限：ClusterRole 管理命名空间、`AgentInstance`、StatefulSet、Service、PVC、NetworkPolicy 与 Pod；Secret 只能创建与 apply，不能跨命名空间读取或列举；身份 Secret 与 Lease 的读写权限只在 `opengent-system`。只缓存带 `app.kubernetes.io/managed-by=opengent` 标签的 Pod 与 StatefulSet。
+
+## 模式 B：API 直连
+
+模式 B 的集群由控制面调和：`service.K8sAPIRunner` 每 30 秒读取凭据校验通过的 `access_mode=api` 目标，为每个集群运行一个与 Operator 相同 `Reconciler` 的 controller-runtime manager（平台账号，集群内 Lease `opengent-platform-reconciler` 选主），并以 server-side apply 部署 / 升级集群内组件：隧道组件（Deployment `opengent-tunnel`，Operator 以 `OPENGENT_OPERATOR_TUNNEL_ONLY=1` 运行，不调和）与出站代理（DaemonSet + Service `opengent-egress`）。隧道组件未注册时控制面签发注册令牌写入 Secret `opengent-tunnel-registration`，注册后身份保存在 `opengent-tunnel-identity`。隧道组件注册为集群节点，之后的指令、结果、对账、心跳、数据流与出站策略与模式 A 相同。组件的 ServiceAccount 与权限、AgentInstance CRD 由管理员随 RBAC 清单执行（`k8s.RBACManifest`）；组件镜像默认为与平台同版本的公开镜像，可用 `tunnel.k8s_operator_image` / `tunnel.k8s_egress_image` 覆盖。
+
+凭据健康检查（M2 B3）：`K8sAPIRunner` 对 `checked_at` 超过 2 分钟的凭据重新校验（并发最多 8 个集群，每个 30 秒超时），结果写入 `target_k8s_credentials.check_result` 与 `healthy`。`healthy=false` 的集群停止调和、不部署组件，调度查询 `ListSchedulableNodes` 排除它，目标状态由 `domain.APITargetStatus` 从 `ready` 降为 `not_ready`；隧道组件用自己的账号运行，已运行的 Pod 与端口访问不受影响。健康状态翻转时写系统审计 `k8sCredentialHealthChanged` 并给租户管理员发站内信与邮件（`k8s_credential_failed` / `k8s_credential_recovered`）；`RecordTargetK8sCredentialCheck` 在行锁下返回写入前的值，多个控制面副本只有翻转的那一次通知，校验期间凭据被更换时不写入。更换凭据时当前凭据健康而新凭据未通过校验，返回 `INVALID_ARGUMENT`（`details.check`），保留原凭据。

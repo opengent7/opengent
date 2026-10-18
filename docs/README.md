@@ -128,14 +128,16 @@ flowchart LR
 | [ops-local-dev.md](runtime/ops-local-dev.md) | 有效 | 本地开发：工具链、常用命令、go run 调试、集成测试注意事项 |
 | [ops-deploy-compose.md](runtime/ops-deploy-compose.md) | 有效 | 单机 Compose 部署：首次启动、接入同机 Docker 机器、Runtime 镜像、使用实例、端到端检查、排障 |
 | [ops-deploy-helm.md](runtime/ops-deploy-helm.md) | 有效 | 平台 Helm Chart：安装、对外暴露（HTTP、节点注册与隧道）、数据库与对象存储、密钥与 CA 的生成与沿用、安全设置与当前限制 |
-| [ops-k8s-target.md](runtime/ops-k8s-target.md) | 有效 | K8s / K3s 执行目标的集群侧配置：K3s 上启用 gVisor（runsc 运行时、RuntimeClass）与已知限制 |
-| [ops-sandbox-target.md](runtime/ops-sandbox-target.md) | 有效 | 沙箱平台目标：OpenSandbox 驱动的创建方式、出站策略、服务端要求与已知限制 |
+| [ops-k8s-target.md](runtime/ops-k8s-target.md) | 有效 | K8s / K3s 执行目标的集群侧运维：接入（Operator / API 直连）与权限、K3s 上启用 gVisor、排障与已知限制 |
+| [ops-sandbox-target.md](runtime/ops-sandbox-target.md) | 有效 | 沙箱平台目标：OpenSandbox 与 E2B 协议驱动的创建方式、模板、出站策略、平台侧要求、已知限制与一致性测试 |
 | [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、配额、策略触发的停止 |
 | [spec-api-errors.md](runtime/spec-api-errors.md) | 有效 | 平台 API 与 Gateway 的错误格式、错误码与实例失败原因 |
 | [spec-usage-metering.md](runtime/spec-usage-metering.md) | 有效 | 用量计量口径：原始事件、小时汇总、指标与维度、保留期 |
-| [spec-snapshots.md](runtime/spec-snapshots.md) | 进行中 | 实例快照：数据驻留、状态、权限、删除与存储配额（创建与恢复随 M2 S3 / S4 补充） |
+| [spec-snapshots.md](runtime/spec-snapshots.md) | 有效 | 实例快照：数据驻留、实例侧格式（v1 / v2 去重）与流程、快照与重建操作、状态、权限、删除与存储配额 |
 | [spec-access-control.md](runtime/spec-access-control.md) | 有效 | 角色与权限矩阵、跨租户与成员私有规则、审计、凭据与日志、生产模式启动检查、安全矩阵 |
 | [arch-platform.md](runtime/arch-platform.md) | 有效 | 平台组件与通信路径、节点隧道、实例容器、模型供应商、认证与数据、当前范围与限制 |
+| [arch-provider.md](runtime/arch-provider.md) | 有效 | 执行目标与 Provider：接口与尝试、能力声明、沙箱平台目标与驱动（续期、模板）、实例证书与实例主动隧道、一致性测试 |
+| [arch-k8s.md](runtime/arch-k8s.md) | 有效 | K8s / K3s 执行目标：Operator 与 API 直连两种接入、资源映射、调和、凭据健康检查 |
 | [arch-egress.md](runtime/arch-egress.md) | 有效 | 出站代理：DNS 引流、SNI / Host 判定、CONNECT、规则判定、策略文件、拦截记录与已知限制 |
 | [arch-client.md](runtime/arch-client.md) | 有效 | 成员客户端：分发形态、登录与令牌、OpenGent 线路、双模式与数据分区、实例内平台模式限制、桌面端更新 |
 | [arch-gateway-auth.md](runtime/arch-gateway-auth.md) | 有效 | Gateway 路由、实例访问的两层鉴权（请求头、一次性票据、og_gw）、转发与 CORS |

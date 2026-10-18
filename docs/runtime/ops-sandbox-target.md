@@ -4,7 +4,7 @@
 > 最后核对：2026-10-18（M2 U7：E2B 协议驱动，尚未注册）
 > 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go
 
-沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-platform.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前只有 `opensandbox`（自托管）；`e2b` 已实现，在 E2B Embed 与 CubeSandbox 上通过一致性测试后注册。
+沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前只有 `opensandbox`（自托管）；`e2b` 已实现，在 E2B Embed 与 CubeSandbox 上通过一致性测试后注册。
 
 ## OpenSandbox（自托管）
 

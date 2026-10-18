@@ -1,0 +1,80 @@
+# 执行目标与 Provider
+
+> 状态：有效
+> 最后核对：2026-10-18（M2 E3）
+> 关联代码：server/internal/lifecycle/provider.go、server/internal/provider/、server/internal/provider/node/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/provider/providertest/、server/internal/app/server.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/instance_tunnel.go、server/test/provider_conformance_*_integration_test.go
+
+需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
+
+## Provider 接口
+
+生命周期控制器只经 `lifecycle.Provider` 驱动实例所在的执行目标，不判断目标类型：
+
+| 方法 | 语义 |
+| --- | --- |
+| `Ensure` | 让实例达到运行状态（创建或调和，幂等）：镜像、资源、沙箱运行时与引导变量（平台 CA、实例 ID、实例证书的引导令牌） |
+| `Stop` | 停止实例并保留持久数据（休眠与停止共用，区别只在控制面） |
+| `Delete` | 删除实例的计算资源与持久数据 |
+| `Dial` | 打开到实例端口（Runtime Agent 的 7443 / 7444）的连接：节点隧道或实例主动隧道 |
+| `Capabilities` | 目标的能力声明（下表） |
+
+每次 `Ensure` / `Stop` / `Delete` 只下发一次尝试，尝试编号为 `<操作 ID>.<发送次数>`。实现可以异步执行：节点型目标由节点经 NodeService 回报结果，沙箱平台由 Router 在后台调用平台后以 `Controller.RecordProviderResult` 写回；两者都写到操作记录（只接受当前这一次发送），控制器在等待阶段读取，超过上限（`lifecycle.ensure_timeout`，默认 15 分钟）按失败处理。重复下发同一次尝试不改变结果。
+
+控制器的 `ProviderFor` 按实例的位置选择实现：有节点、尚未放置或目标不是沙箱平台时用节点型实现 `provider/node`；没有节点且目标类型为 `sandbox` 时用 `provider/sandbox.Router`（目标类型在进程内缓存）。"已放置"对有节点的目标看节点，对没有节点的目标看目标。
+
+| 实现 | 目标 | 方式 |
+| --- | --- | --- |
+| `provider/node` | Docker（Node Agent）、K8s / K3s 模式 A（Operator）与模式 B（隧道组件） | 经 Gateway 的 NodeControlService 把调用转为隧道上的 EnsureInstance / StopInstance / DeleteInstance；节点或集群在本地执行并回报（`arch-platform.md`"控制面访问节点"） |
+| `provider/sandbox.Router` | 沙箱平台（`type=sandbox`） | 每次调用前读取目标的驱动、Endpoint 与解密后的 API Key（不缓存 Key），按驱动调用平台 API；`Dial` 经实例主动隧道 |
+
+## 能力声明
+
+`provider.Capabilities` 是控制器、调度与 Gateway 区分目标的唯一依据：
+
+| 字段 | 取值 | 含义 |
+| --- | --- | --- |
+| `Persistence` | `disk` / `pause` / `snapshot` | 停止后数据保存在哪里：持久卷、平台暂停、只能靠快照 |
+| `Hibernate` | `pause` / `stop` | 休眠是平台暂停（保留内存）还是停止 |
+| `Access` | `node-tunnel` / `instance-tunnel` | 访问实例的路径：节点隧道，或实例自己连入 Tunnel Hub |
+| `Egress` | `proxy` / `tunnel` / `platform` / `none` | 出站方式：节点或集群的出站代理、经实例主动隧道交给 Gateway（`arch-egress.md`） |
+| `Isolation` | `l1` / `l2` / `l3` / `provider-managed` | 隔离等级由平台控制还是由沙箱平台提供 |
+| `Hosting` | `self-hosted` / `saas` | 自托管或 SaaS |
+| `UserIsolation` | 布尔 | 能否以 root 启动 og-init 并切换到 og-runtime / agent；为 false 的目标不能注入租户 / 项目级密钥（模型 Key 只能代换） |
+| `Nodes` | 布尔 | 目标有没有节点（容量按节点计算）；沙箱平台为 false，容量是并发限额 |
+| `MaxRun` | 时长 | 单次运行上限的声明（保留字段；当前续期由驱动的 `Renewer` 完成，见下文） |
+| `Exec` / `PortPreview` / `CustomImage` | 布尔 | 预留：执行命令、端口预览、自定义镜像 |
+
+当前实现：Docker 与 K8s 的节点型实现为 `disk` / `stop` / `node-tunnel` / `proxy` / `l1`、`Nodes=true`、`Exec=true`（沙箱等级由实例规格映射为运行时，见 `arch-k8s.md`）；沙箱平台为 `pause` / `pause` / `instance-tunnel` / `tunnel` / `provider-managed`、`Nodes=false`、`UserIsolation=true`（OpenSandbox 与 E2B 都能以 root 启动 og-init）。
+
+## 沙箱平台目标（PRD §8.8；M2 U5–U7）
+
+`execution_targets.type=sandbox` 的目标没有节点与注册令牌。配置在 `target_sandbox_configs`（RLS）：驱动（`opensandbox` / `e2b`）、托管方式（`self-hosted` / `saas`，OpenSandbox 只有自托管）、Endpoint、数据驻留地域与数据处理方（SaaS 必填）、平台账号的并发限额；平台账号的 API Key 以主密钥信封加密、只写不读（只显示末 4 位），保存时立即由驱动校验连通性与授权（首次校验失败也保存，更换健康的 Key 时新 Key 必须通过校验）。目标状态按凭据判断：未填写为 `pending`，最近一次校验通过为 `ready`，否则 `not_ready`；`running_instances` 是占用计算资源的实例数。SaaS 托管默认关闭：套餐的 `allow_saas_sandbox` 开放后，租户管理员创建时须确认数据处理（`acknowledge_data_processing`）。驱动只有通过 Provider 一致性测试才注册（`GET /sandbox-drivers` 只列出已注册的驱动）：目前是 OpenSandbox（M2 U6）；E2B 协议驱动已实现，通过一致性测试后注册（M2 U7）。平台侧配置与限制见 `ops-sandbox-target.md`，接入向导见 `guide-admin-tenant.md`。
+
+生命周期（U5 第二步）：调度先在自有机器上选节点，没有容量时才使用沙箱目标（§8.8.1：自有基础设施是默认形态，沙箱平台应对弹性峰值）——候选是规格允许、凭据健康且未达并发限额的沙箱目标，负载比例最低者优先（`domain.PickSandboxTarget`）；要求 gVisor 及以上的规格暂不调度到沙箱目标。放置后 `node_id` 为空、`target_id` 为沙箱目标；已放置的实例只回到原目标。控制器的 `ProviderFor` 按目标类型选择 Provider（类型缓存），沙箱目标交给 `provider/sandbox.Router`：每次调用前读取目标的驱动、Endpoint 与解密后的 API Key（不缓存 Key），在后台调用驱动（创建 / 恢复、暂停、删除），完成后以 `Controller.RecordProviderResult` 写回本次尝试的结果（只接受当前这一次发送、且实例没有节点），控制器在等待阶段读取，与节点回报相同；`Dial` 经实例主动隧道。休眠映射为平台暂停，删除先停止、清除时删除平台上的沙箱。
+
+驱动接口 `sandbox.Driver`：`Check`（用 API Key 校验连通性与授权）、`Ensure`（创建或恢复直到平台确认运行，幂等）、`Stop`（暂停）、`Delete`；方法同步执行到平台给出结果，Router 在后台调用并回报，单次调用的上限与控制器的启动上限一致。驱动可以另外实现：
+
+- `sandbox.Renewer`：单次运行有时长上限的平台（E2B）。`service.SandboxRenewer` 每 5 分钟跨租户列出运行中、位于这些驱动目标上的实例（只取实例与目标 ID），逐个续期；失败只记录，平台到期自动暂停，下一次进入实例时唤醒。
+- `sandbox.TemplatePreparer` 与 `sandbox.TemplateRecorder`：需要模板的平台（E2B）。凭据校验通过后，目标服务在后台为默认 Runtime 版本 × 租户默认规格构建模板；构建状态写入 `sandbox_templates`（RLS），机器详情展示。模板是否可用以平台为准。
+
+## 实例证书与实例主动隧道（PRD §8.8.3、§6.5）
+
+所有目标的实例都持有实例证书（M2 V1）：没有节点的目标（沙箱平台等 API 型目标，Provider 声明 `access=instance-tunnel`）用它主动连入 Tunnel Hub；节点型与 K8s 目标的实例不建立隧道，证书用于访问模型凭据代换端点（D-057）。
+
+- 签发：生命周期控制器每次下发 Ensure 时为实例签发一次性引导令牌（前缀 `ogi_`，只保存哈希，30 分钟有效，单次使用），连同注册服务地址、证书名、平台 CA 指纹作为 `OPENGENT_TUNNEL_*` 注入实例；`access=instance-tunnel` 时另加 Hub 地址与 `OPENGENT_INSTANCE_TUNNEL=1`。og-init 只把 `OPENGENT_*` 交给 Runtime Agent，T3 拿不到。平台未配置注册地址（`tunnel.enroll_public_addr`、`tunnel.server_name`、CA）时，节点型目标照常启动、没有实例证书，没有节点的目标启动失败。
+- 注册：Runtime Agent 用令牌换取只对本实例有效的证书（CommonName 与 URI SAN `opengent://instance/<实例 ID>`），保存在 `og-runtime` 的 0700 目录 `/var/lib/opengent-runtime/identity`（tmpfs，私钥 0600：Runtime Agent 重启后沿用，容器重启后消失，不进入快照；agent 用户读不到）。节点型与 K8s 实例只能经出站代理访问平台，注册经 `OPENGENT_EGRESS_PROXY` 的 HTTP CONNECT 进行，平台为所有实例隐式放行注册服务地址（与对象存储相同，D-056）。控制面在同一事务中登记证书序列号（`agent_instances.tunnel_cert_serial`），重新签发即取代旧证书，实例进入删除流程后拒绝连接、心跳时结束已有会话。续期时只有当前证书可以换新（实例隧道经 Hub 续期；节点型实例的续期随凭据代换端点提供）。Runtime Agent 的 `GET /v1/status` 以 `identity` 报告是否已持有证书。
+- 会话：Hub 以实例 ID 为会话键（"单实例虚拟节点"），与节点隧道共用 H2 的归属表与 Router。实例会话只能打开本实例的数据流，只能接收数据流消息（出站策略由 Hub 截下交给 Gateway 的出站执行，见 `arch-egress.md`"实例主动隧道上的接入"）；实例可以经 `TunnelService.Egress` 发起出站流（D-061）；实例只能发送本实例的心跳、状态、对账与拦截记录，发送其他实例的事件时 Hub 关闭会话。Runtime Agent 只允许数据流到达自己的转发端口与控制端口。
+- 访问：Gateway 与控制面不区分目标类型，实例没有节点时以实例 ID 作为隧道键（`gateway.Route.tunnelKey`），API 型 Provider 的 `Dial` 用 `provider/instancetunnel`。
+
+## 一致性测试
+
+每个执行目标的实现都必须通过同一组 Provider 一致性测试（`provider/providertest.Run`，PRD §8.8.3 第 8 点）；沙箱平台驱动通过后才注册。用例按顺序共用一个实例：能力声明完整 → `Ensure` 使实例运行 → 同一次尝试重复下发结果不变 → `Dial` 到达 Runtime Agent 的控制端口（mTLS，`/v1/status` 带版本）→ 以 agent 写入家目录与 Workspace → `Stop` 后实例仍存在 → 再次 `Ensure` 后两处数据完整 → `Delete` 后什么也不留下。快照与恢复不经 Provider（经 Runtime Agent 的控制 API，见 `spec-snapshots.md`），这一步跳过。
+
+| 实现 | 测试 | 运行条件 |
+| --- | --- | --- |
+| Docker 节点 | `TestProviderConformanceDockerNode` | 集成测试默认运行（Linux 测试容器） |
+| K8s 模式 A | `TestProviderConformanceKubernetesOperator` | `OPENGENT_TEST_KUBECONTEXT` 指向一次性集群 |
+| OpenSandbox | `TestOpenSandboxConformance` | `OPENGENT_TEST_OPENSANDBOX=1`（本机 Docker 后端） |
+| E2B 协议 | `TestE2BConformance` | `OPENGENT_TEST_E2B_*` 指定平台（`ops-sandbox-target.md`） |
+
+每个测试实现一个 Harness：从目标侧观察实例（不经 Provider）、以 agent 读写文件、提供访问 Runtime Agent 的平台组件证书。
