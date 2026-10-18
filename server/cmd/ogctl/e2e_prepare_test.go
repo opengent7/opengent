@@ -19,6 +19,21 @@ func TestRegisterArgsUsesStdinToken(t *testing.T) {
 	}
 }
 
+func TestHelmArgsLeaveTheTokenOut(t *testing.T) {
+	install := `(set +x; printf '%s' 'ogn_secret' > "$og_tmp/token"; helm upgrade --install opengent-operator "$og_tmp/opengent-operator.tgz" --namespace opengent-system --create-namespace --set-string platform.enrollAddr='host.docker.internal:18443' --set-string platform.hubAddr='host.docker.internal:18444' --set-string platform.serverName='localhost' --set-string platform.caFingerprint='abc123' --set-file registration.token="$og_tmp/token")`
+	got, err := helmArgs(install)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "--set-string platform.enrollAddr=host.docker.internal:18443 --set-string platform.hubAddr=host.docker.internal:18444 --set-string platform.serverName=localhost --set-string platform.caFingerprint=abc123"
+	if got != want || strings.Contains(got, "ogn_secret") {
+		t.Fatalf("helm args = %q, want %q", got, want)
+	}
+	if _, err := helmArgs("helm upgrade --install x"); err == nil {
+		t.Fatal("a command without platform values must fail")
+	}
+}
+
 func TestWriteNodeTokenIsOwnerOnly(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "node-token")
 	if err := os.WriteFile(path, []byte("stale"), 0o644); err != nil { //nolint:gosec // 测试旧的不安全权限会被替换

@@ -71,6 +71,7 @@ func e2e(c *client, args []string) error {
 	image := fs.String("runtime-image", "", "digest-pinned Runtime image (prepare)")
 	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
 	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
+	targetType := fs.String("target-type", "docker", "machine type to connect: docker (prints opengent-node register arguments) or kubernetes (prints helm --set-string arguments for the Operator chart; M2 K3) (prepare)")
 	checkEgress := fs.Bool("check-egress", false, "verify the egress proxy inside the instance with docker exec (verify)")
 	m1b := fs.Bool("m1b", false, "also run the M1b checks: admin web, scopes, egress rules and requests, forged names, hibernate and wake (verify; implies --check-egress)")
 	samples := fs.Int("samples", 20, "samples per wake trigger (bench)")
@@ -90,7 +91,7 @@ func e2e(c *client, args []string) error {
 		if err != nil {
 			return err
 		}
-		return prepare(c, *stateFile, *image, *mailpit, *superEmail, initial)
+		return prepare(c, *stateFile, *image, *mailpit, *superEmail, *targetType, initial)
 	case "verify", "bench", "accept":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
@@ -144,7 +145,7 @@ func createTenant(c *client, super, slug string) (adminEmail, adminPassword stri
 	return adminEmail, adminPassword, err
 }
 
-func prepare(c *client, stateFile, image, mailpit, superEmail, initial string) error {
+func prepare(c *client, stateFile, image, mailpit, superEmail, targetType, initial string) error {
 	s := e2eState{SuperEmail: superEmail}
 	suffix := randHex(3)
 
@@ -217,8 +218,14 @@ func prepare(c *client, stateFile, image, mailpit, superEmail, initial string) e
 		return err
 	}
 
-	step("tenant admin connects a Docker machine")
-	r = c.call(http.MethodPost, "/targets", map[string]any{"name": "local-docker", "type": "docker"}, as(admin, s.Tenant))
+	if targetType == "kubernetes" {
+		step("tenant admin allows Kubernetes in every instance class")
+		if err := allowKubernetes(c, as(admin, s.Tenant)); err != nil {
+			return err
+		}
+	}
+	step("tenant admin connects a " + targetType + " machine")
+	r = c.call(http.MethodPost, "/targets", map[string]any{"name": "local-" + targetType, "type": targetType}, as(admin, s.Tenant))
 	if err := expect("create target", r, http.StatusCreated, ""); err != nil {
 		return err
 	}
@@ -231,7 +238,11 @@ func prepare(c *client, stateFile, image, mailpit, superEmail, initial string) e
 	if err := os.WriteFile(stateFile, b, 0o600); err != nil {
 		return err
 	}
-	args, err := registerArgs(r.str("install_command"))
+	parse := registerArgs
+	if targetType == "kubernetes" {
+		parse = helmArgs
+	}
+	args, err := parse(r.str("install_command"))
 	if err != nil {
 		return err
 	}
@@ -240,7 +251,7 @@ func prepare(c *client, stateFile, image, mailpit, superEmail, initial string) e
 	if err := writeNodeToken(tokenFile, r.str("token")); err != nil {
 		return err
 	}
-	// 标准输出只有 opengent-node register 的参数，供脚本执行注册。
+	// 标准输出只有 opengent-node register（或 helm）的参数，供脚本执行注册。
 	fmt.Println(args)
 	return nil
 }
@@ -283,6 +294,46 @@ func registerArgs(install string) (string, error) {
 		return "", fmt.Errorf("install command is missing node registration arguments: %v", keep)
 	}
 	return strings.Join(append(out, "--token-stdin"), " "), nil
+}
+
+// helmArgs 从 K8s 安装命令中取出 Operator Chart 的平台参数（注册令牌由脚本经 --set-file 从令牌文件传入）。
+func helmArgs(install string) (string, error) {
+	keys := []string{"platform.enrollAddr", "platform.hubAddr", "platform.serverName", "platform.caFingerprint"}
+	f := strings.Fields(install)
+	var out []string
+	for _, k := range keys {
+		found := false
+		for i := 0; i+1 < len(f); i++ {
+			if f[i] == "--set-string" && strings.HasPrefix(f[i+1], k+"=") {
+				value := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(f[i+1], k+"="), "'"), "'")
+				out = append(out, "--set-string", k+"="+value)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", fmt.Errorf("install command is missing %s", k)
+		}
+	}
+	return strings.Join(out, " "), nil
+}
+
+// allowKubernetes 让租户的全部实例规格允许 Kubernetes 目标（默认规格只允许 Docker）。
+func allowKubernetes(c *client, o opt) error {
+	r := c.call(http.MethodGet, "/instance-classes", nil, o)
+	if err := expect("list instance classes", r, http.StatusOK, ""); err != nil {
+		return err
+	}
+	items, _ := r.body["items"].([]any)
+	for _, it := range items {
+		cls, _ := it.(map[string]any)
+		cls["allowed_target_types"] = []string{"kubernetes"}
+		id, _ := cls["id"].(string)
+		if err := expect("update instance class "+id, c.call(http.MethodPut, "/instance-classes/"+id, cls, o), http.StatusOK, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // invitationToken 从 Mailpit 中读取发给 email 的邀请邮件，取出链接中的令牌。

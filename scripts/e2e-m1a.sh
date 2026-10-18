@@ -18,6 +18,11 @@
 #   E2E_DESKTOP_ROOT=PATH         与 E2E_M3 一起使用：t3code 检出目录（已以 OPENGENT_REMOTE=1 构建 apps/server 与 apps/desktop），
 #                                 增加桌面端（Electron）用例 member-desktop.spec.ts，并让平台放行 t3code-dev://app
 #   E2E_STATE_FILE=PATH           状态文件（含测试账号密码，0600）写到这里并保留，供之后对同一环境运行 admin-web e2e:live
+#   E2E_TARGET=k8s                机器改为 Kubernetes 集群（M2 K3）：在 E2E_KUBECONTEXT 指定的一次性集群中以本地构建的镜像安装
+#                                 Operator Chart（模式 A），实例规格改为只允许 Kubernetes；集群需能直接访问 Compose 网络中的容器
+#                                 地址（OrbStack Kubernetes 满足）。与 E2E_M3 一起运行成员 Web 用例
+#   E2E_ENROLL_PORT / E2E_HUB_PORT / E2E_CREDENTIAL_PORT / E2E_MAILPIT_PORT / E2E_SUBNET_PREFIX / E2E_IMAGE_TAG
+#                                 与本机另一套平台（make dev）同时运行时改用的端口、Compose 网段前三段与本地镜像标签
 #   E2E_BENCH=N                   验证后测量休眠 / 唤醒耗时，每种触发方式 N 次（M1b L5）；
 #                                 E2E_BENCH_PATH 为经 Gateway 探测的路径，E2E_BENCH_JSON 保存结果
 set -euo pipefail
@@ -35,6 +40,25 @@ if [ "${E2E_M3:-}" = 1 ]; then
     exit 1
   fi
 fi
+
+TARGET=${E2E_TARGET:-docker}
+case "$TARGET" in
+  docker) ;;
+  k8s)
+    if [ -z "${E2E_KUBECONTEXT:-}" ]; then
+      echo "E2E_TARGET=k8s requires E2E_KUBECONTEXT (a disposable cluster context)." >&2
+      exit 1
+    fi
+    if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
+      echo "E2E_TARGET=k8s runs only the member Web checks; set E2E_RUNTIME_IMAGE (and E2E_M3=1)." >&2
+      exit 1
+    fi
+    ;;
+  *) echo "E2E_TARGET must be docker or k8s" >&2; exit 1 ;;
+esac
+SUBNET_PREFIX=${E2E_SUBNET_PREFIX:-172.30.42}
+IMAGE_TAG=${E2E_IMAGE_TAG:-local}
+kube() { kubectl --context "$E2E_KUBECONTEXT" "$@"; }
 
 PROJECT=${E2E_PROJECT:-opengent-e2e}
 REGISTRY=localhost:${E2E_REGISTRY_PORT:-5000}
@@ -63,7 +87,18 @@ cleanup() {
   if [ $status -ne 0 ]; then
     echo "e2e failed; recent logs:" >&2
     compose --profile node logs --tail 80 server gateway node >&2 || true
-    egress_diagnostics >&2 || true
+    if [ "$TARGET" = docker ]; then egress_diagnostics >&2 || true; fi
+  fi
+  if [ "$TARGET" = k8s ] && [ $status -ne 0 ]; then
+    kube -n opengent-system logs deploy/opengent-operator --tail 60 >&2 || true
+    kube get pods -A -l app.kubernetes.io/managed-by=opengent -o wide >&2 || true
+  fi
+  if [ "$TARGET" = k8s ] && [ "${E2E_KEEP:-}" != 1 ]; then
+    # 只删除本次运行新建的实例命名空间。
+    kube get ns -l app.kubernetes.io/managed-by=opengent -o name 2>/dev/null | sort > "$WORK/ns-after" || true
+    comm -13 "$WORK/ns-before" "$WORK/ns-after" 2>/dev/null | xargs -r kubectl --context "$E2E_KUBECONTEXT" delete --wait=false >/dev/null 2>&1 || true
+    helm --kube-context "$E2E_KUBECONTEXT" uninstall opengent-operator -n opengent-system >/dev/null 2>&1 || true
+    kube delete ns opengent-system --wait=false >/dev/null 2>&1 || true
   fi
   if [ "${E2E_KEEP:-}" != 1 ]; then
     compose --profile node down -v >/dev/null 2>&1 || true
@@ -91,6 +126,22 @@ cp deploy/compose/.env.example "$ENV_FILE"
   echo "OPENGENT_DB_PORT=${E2E_DB_PORT:-55432}"
   echo "OPENGENT_EGRESS_VOLUME=${PROJECT}-egress"
   echo "OPENGENT_REGISTRY_PORT=${E2E_REGISTRY_PORT:-5000}"
+  echo "OPENGENT_COMPOSE_SUBNET_PREFIX=$SUBNET_PREFIX"
+  echo "OPENGENT_IMAGE_TAG=$IMAGE_TAG"
+  echo "OPENGENT_MAILPIT_PORT=${E2E_MAILPIT_PORT:-8025}"
+  echo "OPENGENT_ENROLL_PORT=${E2E_ENROLL_PORT:-8443}"
+  echo "OPENGENT_HUB_PORT=${E2E_HUB_PORT:-8444}"
+  echo "OPENGENT_CREDENTIAL_PORT=${E2E_CREDENTIAL_PORT:-8446}"
+  if [ "$TARGET" = k8s ]; then
+    # 集群内的 Operator 与出站代理直接访问 Compose 网络中的 server / gateway（容器端口）。
+    echo "OPENGENT_ENROLL_PUBLIC_ADDR=$SUBNET_PREFIX.10:8443"
+    echo "OPENGENT_HUB_PUBLIC_ADDR=$SUBNET_PREFIX.11:8444"
+    # 模型凭据默认经 Gateway 代换（D-057），实例经出站代理访问代换端点。
+    echo "OPENGENT_CREDENTIAL_PUBLIC_ADDR=$SUBNET_PREFIX.11:8446"
+  else
+    echo "OPENGENT_ENROLL_PUBLIC_ADDR=127.0.0.1:${E2E_ENROLL_PORT:-8443}"
+    echo "OPENGENT_HUB_PUBLIC_ADDR=127.0.0.1:${E2E_HUB_PORT:-8444}"
+  fi
   echo "GOPROXY=${GOPROXY:-https://proxy.golang.org,direct}"
   if [ -n "${E2E_HTTP_PORT:-}" ]; then
     echo "OPENGENT_HTTP_PORT=$E2E_HTTP_PORT"
@@ -129,14 +180,36 @@ export OPENGENT_BASE_URL=http://localhost:${E2E_HTTP_PORT:-8080}
 
 echo "==> prepare: tenants, project, member invitation, Runtime version, model provider, machine"
 ARGS=$(compose cp server:/var/lib/opengent/initial-admin-password - 2>/dev/null | tar -xO | \
-  "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" --mailpit "http://localhost:${OPENGENT_MAILPIT_PORT:-8025}")
+  "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" --mailpit "http://localhost:${E2E_MAILPIT_PORT:-8025}" \
+    --target-type "$([ "$TARGET" = k8s ] && echo kubernetes || echo docker)")
 
-echo "==> registering this host as a Docker machine"
-compose --profile node build -q node egress
-# shellcheck disable=SC2086 # ARGS 是多个参数
-cat "${STATE}.node-token" | compose --profile node run -T --rm --no-deps node register --state-dir /var/lib/opengent-node $ARGS
-rm -f "${STATE}.node-token"
-compose --profile node up -d node
+if [ "$TARGET" = k8s ]; then
+  echo "==> installing the Operator (mode A) into $E2E_KUBECONTEXT"
+  kube get ns -l app.kubernetes.io/managed-by=opengent -o name | sort > "$WORK/ns-before"
+  for c in operator egress; do
+    docker build -q -f deploy/docker/Dockerfile --target $c --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
+      -t "opengent-e2e/$c:$IMAGE_TAG" . >/dev/null
+  done
+  # shellcheck disable=SC2086 # ARGS 是多个参数
+  helm --kube-context "$E2E_KUBECONTEXT" upgrade --install opengent-operator deploy/helm/opengent-operator \
+    --namespace opengent-system --create-namespace $ARGS --set-file registration.token="${STATE}.node-token" \
+    --set image.registry=opengent-e2e --set-string image.tag="$IMAGE_TAG" --set image.pullPolicy=Never --set replicaCount=1 \
+    --wait --timeout 5m >/dev/null
+  rm -f "${STATE}.node-token"
+  echo "==> waiting for the Operator to register"
+  for _ in $(seq 60); do
+    kube -n opengent-system get secret opengent-operator-identity >/dev/null 2>&1 && break
+    sleep 2
+  done
+  kube -n opengent-system get secret opengent-operator-identity >/dev/null
+else
+  echo "==> registering this host as a Docker machine"
+  compose --profile node build -q node egress
+  # shellcheck disable=SC2086 # ARGS 是多个参数
+  cat "${STATE}.node-token" | compose --profile node run -T --rm --no-deps node register --state-dir /var/lib/opengent-node $ARGS
+  rm -f "${STATE}.node-token"
+  compose --profile node up -d node
+fi
 
 # verify 依赖 T3 替身的响应与 busybox 工具；使用真实 Runtime 镜像时只做性能测量。
 if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
