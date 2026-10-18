@@ -130,6 +130,9 @@ type Tunnel struct {
 	// 不提供。CredentialPublicAddr 是实例访问它的 host:port，由控制面注入实例并隐式放行出站；为空时实例不使用代换。
 	CredentialListenAddr string `koanf:"credential_listen_addr"`
 	CredentialPublicAddr string `koanf:"credential_public_addr"`
+	// K8sOperatorImage / K8sEgressImage 覆盖模式 B 集群内组件的镜像（默认为与平台同版本的公开镜像，D-052）。
+	K8sOperatorImage string `koanf:"k8s_operator_image"`
+	K8sEgressImage   string `koanf:"k8s_egress_image"`
 }
 
 // Secrets 是密钥加密配置。MasterKey 是 32 字节主密钥（标准 Base64），用于信封加密（internal/secret）；

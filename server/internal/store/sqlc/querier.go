@@ -287,6 +287,8 @@ type Querier interface {
 	// 停用租户、归档项目、移出成员、停用账号时需要停止的实例（需求文档 §5.3.5、§6.8.2）：仍可能占用计算资源的实例。
 	// project_id / owner_id 为空表示不按该条件过滤。
 	ListInstancesToStop(ctx context.Context, arg ListInstancesToStopParams) ([]AgentInstance, error)
+	// 模式 B 的集群（平台作用域）：控制面为凭据校验通过的集群运行调和与组件部署。
+	ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow, error)
 	// 尚未迁移为密钥的旧供应商（平台作用域，控制面启动时迁移一次）。
 	ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvider, error)
 	ListLifecyclePolicies(ctx context.Context, arg ListLifecyclePoliciesParams) ([]LifecyclePolicy, error)

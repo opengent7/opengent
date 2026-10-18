@@ -79,6 +79,7 @@ func TestRBACManifestGrantsEveryRequiredPermission(t *testing.T) {
 		var obj struct {
 			Kind     string `json:"kind"`
 			Metadata struct {
+				Name      string `json:"name"`
 				Namespace string `json:"namespace"`
 			} `json:"metadata"`
 			Rules []struct {
@@ -89,6 +90,9 @@ func TestRBACManifestGrantsEveryRequiredPermission(t *testing.T) {
 		}
 		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
 			t.Fatalf("manifest is not valid YAML: %v\n%s", err, doc)
+		}
+		if obj.Metadata.Name != "opengent-platform" {
+			continue
 		}
 		ns := ""
 		if obj.Kind == "Role" {
@@ -107,6 +111,11 @@ func TestRBACManifestGrantsEveryRequiredPermission(t *testing.T) {
 	for _, p := range RequiredPermissions() {
 		if !granted[p] {
 			t.Errorf("manifest does not grant %s", p)
+		}
+	}
+	for _, kind := range []string{"kind: CustomResourceDefinition", "name: " + TunnelServiceAccount, "name: " + EgressServiceAccount} {
+		if !strings.Contains(RBACManifest(), kind) {
+			t.Errorf("manifest lacks %q", kind)
 		}
 	}
 	if strings.Contains(RBACManifest(), "\"*\"") {

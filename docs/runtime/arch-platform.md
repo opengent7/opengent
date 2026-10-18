@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-17（M2 V1：所有目标的实例证书）
+> 最后核对：2026-10-18（M2 B2：K8s 模式 B）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M1b 修复，2026-10-16）。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -52,6 +52,10 @@ Node Agent ──TLS（固定 CA 指纹）──► 控制面注册服务（一�
 - 注册：Runtime Agent 用令牌换取只对本实例有效的证书（CommonName 与 URI SAN `opengent://instance/<实例 ID>`），保存在 `og-runtime` 的 0700 目录 `/var/lib/opengent-runtime/identity`（tmpfs，私钥 0600：Runtime Agent 重启后沿用，容器重启后消失，不进入快照；agent 用户读不到）。节点型与 K8s 实例只能经出站代理访问平台，注册经 `OPENGENT_EGRESS_PROXY` 的 HTTP CONNECT 进行，平台为所有实例隐式放行注册服务地址（与对象存储相同，D-056）。控制面在同一事务中登记证书序列号（`agent_instances.tunnel_cert_serial`），重新签发即取代旧证书，实例进入删除流程后拒绝连接、心跳时结束已有会话。续期时只有当前证书可以换新（实例隧道经 Hub 续期；节点型实例的续期随凭据代换端点提供）。Runtime Agent 的 `GET /v1/status` 以 `identity` 报告是否已持有证书。
 - 会话：Hub 以实例 ID 为会话键（"单实例虚拟节点"），与节点隧道共用 H2 的归属表与 Router。实例会话只能打开本实例的数据流，只能接收数据流与出站策略消息；实例只能发送本实例的心跳、状态、对账与拦截记录，发送其他实例的事件时 Hub 关闭会话。Runtime Agent 只允许数据流到达自己的转发端口与控制端口。
 - 访问：Gateway 与控制面不区分目标类型，实例没有节点时以实例 ID 作为隧道键（`gateway.Route.tunnelKey`），API 型 Provider 的 `Dial` 用 `provider/instancetunnel`。
+
+### K8s 模式 B（API 直连，D-060）
+
+模式 B 的集群由控制面调和：`service.K8sAPIRunner` 每 30 秒读取凭据校验通过的 `access_mode=api` 目标，为每个集群运行一个与 Operator 相同 `Reconciler` 的 controller-runtime manager（平台账号，集群内 Lease `opengent-platform-reconciler` 选主），并以 server-side apply 部署 / 升级集群内组件：隧道组件（Deployment `opengent-tunnel`，Operator 以 `OPENGENT_OPERATOR_TUNNEL_ONLY=1` 运行，不调和）与出站代理（DaemonSet + Service `opengent-egress`）。隧道组件未注册时控制面签发注册令牌写入 Secret `opengent-tunnel-registration`，注册后身份保存在 `opengent-tunnel-identity`。隧道组件注册为集群节点，之后的指令、结果、对账、心跳、数据流与出站策略与模式 A 相同。组件的 ServiceAccount 与权限、AgentInstance CRD 由管理员随 RBAC 清单执行（`k8s.RBACManifest`）；组件镜像默认为与平台同版本的公开镜像，可用 `tunnel.k8s_operator_image` / `tunnel.k8s_egress_image` 覆盖。
 
 ### 控制面访问节点（D-021）
 

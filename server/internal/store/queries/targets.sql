@@ -139,3 +139,11 @@ SELECT * FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2;
 UPDATE target_k8s_credentials SET check_result = $3, checked_at = $4, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
 RETURNING *;
+
+-- name: ListK8sAPITargets :many
+-- 模式 B 的集群（平台作用域）：控制面为凭据校验通过的集群运行调和与组件部署。
+SELECT t.id, t.tenant_id, t.name, c.credential_enc, c.check_result
+FROM execution_targets t
+JOIN target_k8s_credentials c ON c.tenant_id = t.tenant_id AND c.target_id = t.id
+WHERE t.access_mode = 'api'
+ORDER BY t.id;
