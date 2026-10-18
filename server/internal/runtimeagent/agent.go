@@ -56,6 +56,10 @@ type Config struct {
 	// ObjectProxy 是访问对象存储（快照）的代理，为空时用 EgressProxy。实例主动隧道的实例没有出站代理，经本地的
 	// CONNECT 入口（D-061）把对象存储的流量交给 Gateway。
 	ObjectProxy string
+	// AgentProxy 是 Agent 进程（T3、终端、Agent CLI）的代理，写入 HTTPS_PROXY / HTTP_PROXY。实例主动隧道的实例经它
+	// 使用本地 CONNECT 入口：沙箱里实例的 DNS 不一定能指向 Runtime Agent（OpenSandbox 的出站组件截走 53 端口，E2B 不能改
+	// DNS），透明入口因此收不到连接。为空时不设置。
+	AgentProxy string
 	// ModelAddr 是本地模型端点的回环监听地址（D-057）；CredentialEndpoint 是 Gateway 凭据代换端点（host:port），
 	// CredentialServerName 是其证书名。CredentialEndpoint 为空表示不使用代换。
 	ModelAddr            string
@@ -291,7 +295,10 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if substituted {
+	if a.cfg.AgentProxy != "" {
+		agentProxyEnv(ex.Env, a.cfg.AgentProxy)
+	}
+	if substituted || a.cfg.AgentProxy != "" {
 		noProxyLoopback(ex.Env)
 	}
 	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))

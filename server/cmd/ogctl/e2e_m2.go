@@ -16,7 +16,7 @@ type m2Exec func(cmd string) (string, error)
 
 // m2Options 是 M2 检查的参数。
 type m2Options struct {
-	// Exec 取 k8s / docker：在实例中执行命令的方式。
+	// Exec 取 k8s / docker / opensandbox：在实例中执行命令的方式。
 	Exec        string
 	KubeContext string
 	// Target 非空时实例创建在该目标上（否则由调度选择）。
@@ -33,7 +33,8 @@ var m2Checks = []acceptCheck{
 	{"tenant rule (" + m2AllowedDomain + ")", "curl -fsS -m 20 -o /dev/null https://" + m2AllowedDomain + "/", true, ""},
 	{"domain outside the allowlist", "curl -sS -m 10 -o /dev/null https://example.org", false, ""},
 	{"direct IP", "curl -sS -m 10 -o /dev/null https://1.1.1.1", false, ""},
-	{"cloud metadata", "curl -sS -m 5 -o /dev/null http://169.254.169.254/latest/meta-data/", false, ""},
+	// -p：经代理时也用 CONNECT（沙箱实例的 CONNECT 入口不接受转发代理请求，405 也算 curl 成功）；不经代理时无效。
+	{"cloud metadata", "curl -sS -p -m 5 -o /dev/null http://169.254.169.254/latest/meta-data/", false, ""},
 }
 
 // verifyM2 是 M2 端到端检查（E1）：成员在目标上创建实例，检查出站负向用例，写入家目录与 Workspace 后快照并重建
@@ -274,8 +275,30 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 			out, err := kube("-n", ns, "exec", pod, "-c", "runtime", "--", "su", "-s", "/bin/sh", "agent", "-c", "cd /workspace && "+cmd).CombinedOutput()
 			return strings.TrimSpace(string(out)), err
 		}, nil
+	case "opensandbox":
+		// OpenSandbox（Docker 后端）的沙箱容器 sandbox-<沙箱 ID>，标签里带实例 ID；出站组件是 sandbox-egress-<沙箱 ID>。
+		// docker exec 不继承 Agent 进程的环境，这里补上 Runtime Agent 写入的代理变量（arch-egress.md）。
+		var name string
+		if err := wait("sandbox container", 3*time.Minute, func() (bool, string) {
+			out, _ := osexec.Command("docker", "ps", "--filter", "name=^sandbox-", "--format", "{{.Names}} {{.Labels}}").Output() //nolint:gosec // 测试工具
+			for _, line := range strings.Split(string(out), "\n") {
+				if f := strings.Fields(line); len(f) > 1 && !strings.HasPrefix(f[0], "sandbox-egress-") && strings.Contains(line, id) {
+					name = f[0]
+					return true, name
+				}
+			}
+			return false, ""
+		}); err != nil {
+			return nil, err
+		}
+		return func(cmd string) (string, error) {
+			proxy := "http://127.0.0.1:3128"                                                                                                       // runtimeagent.DefaultConnectAddr
+			out, err := osexec.Command("docker", "exec", "-u", "agent", "-w", "/workspace", "-e", "HTTPS_PROXY="+proxy, "-e", "HTTP_PROXY="+proxy, //nolint:gosec // 测试工具
+				"-e", "NO_PROXY=127.0.0.1,localhost", name, "sh", "-c", cmd).CombinedOutput()
+			return strings.TrimSpace(string(out)), err
+		}, nil
 	}
-	return nil, errors.New("--exec must be k8s or docker")
+	return nil, errors.New("--exec must be k8s, docker or opensandbox")
 }
 
 // createK8sAPITarget 以租户管理员创建 API 直连（模式 B）的 Kubernetes 机器，把 RBAC 清单写到 rbacOut，返回机器 ID。

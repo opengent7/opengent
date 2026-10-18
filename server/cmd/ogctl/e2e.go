@@ -72,7 +72,7 @@ func e2e(c *client, args []string) error {
 	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
 	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
 	sandboxLevel := fs.String("sandbox-level", "standard", "sandbox level of the instance classes when --target-type=kubernetes, e.g. gvisor (prepare)")
-	targetType := fs.String("target-type", "docker", "machine type to connect: docker (prints opengent-node register arguments) or kubernetes (prints helm --set-string arguments for the Operator chart; M2 K3) (prepare)")
+	targetType := fs.String("target-type", "docker", "machine type to connect: docker (prints opengent-node register arguments), kubernetes (prints helm --set-string arguments for the Operator chart; M2 K3) or sandbox (connects OPENGENT_E2E_SANDBOX_ENDPOINT as an OpenSandbox target; prints nothing) (prepare)")
 	checkEgress := fs.Bool("check-egress", false, "verify the egress proxy inside the instance with docker exec (verify)")
 	m1b := fs.Bool("m1b", false, "also run the M1b checks: admin web, scopes, egress rules and requests, forged names, hibernate and wake (verify; implies --check-egress)")
 	samples := fs.Int("samples", 20, "samples per wake trigger (bench)")
@@ -255,11 +255,14 @@ func prepare(c *client, stateFile, image, mailpit, superEmail, targetType, sandb
 		return err
 	}
 
-	if targetType == "kubernetes" {
-		step("tenant admin allows Kubernetes in every instance class (sandbox " + sandboxLevel + ")")
-		if err := allowKubernetes(c, as(admin, s.Tenant), sandboxLevel); err != nil {
+	if targetType == "kubernetes" || targetType == "sandbox" {
+		step("tenant admin allows only " + targetType + " in every instance class (sandbox " + sandboxLevel + ")")
+		if err := allowTargetType(c, as(admin, s.Tenant), targetType, sandboxLevel); err != nil {
 			return err
 		}
+	}
+	if targetType == "sandbox" {
+		return prepareSandbox(c, admin, &s, stateFile)
 	}
 	step("tenant admin connects a " + targetType + " machine")
 	r = c.call(http.MethodPost, "/targets", map[string]any{"name": "local-" + targetType, "type": targetType}, as(admin, s.Tenant))
@@ -355,8 +358,34 @@ func helmArgs(install string) (string, error) {
 	return strings.Join(out, " "), nil
 }
 
-// allowKubernetes 让租户的全部实例规格只允许 Kubernetes 目标（默认规格只允许 Docker），并设置沙箱等级。
-func allowKubernetes(c *client, o opt, sandboxLevel string) error {
+// allowTargetType 让租户的全部实例规格只允许指定类型的目标（默认规格只允许 Docker），并设置沙箱等级。
+// prepareSandbox 接入本机的 OpenSandbox 作为沙箱平台目标（M2 完成标准第 5 项）：Endpoint 与 API Key 取自环境变量
+// OPENGENT_E2E_SANDBOX_ENDPOINT / OPENGENT_E2E_SANDBOX_KEY（Key 不进入进程参数），保存后立即校验。
+func prepareSandbox(c *client, admin string, s *e2eState, stateFile string) error {
+	endpoint, key := os.Getenv("OPENGENT_E2E_SANDBOX_ENDPOINT"), os.Getenv("OPENGENT_E2E_SANDBOX_KEY")
+	if endpoint == "" || key == "" {
+		return errors.New("set OPENGENT_E2E_SANDBOX_ENDPOINT and OPENGENT_E2E_SANDBOX_KEY for --target-type sandbox")
+	}
+	step("tenant admin connects an OpenSandbox platform")
+	r := c.call(http.MethodPost, "/targets", map[string]any{"name": "local-opensandbox", "type": "sandbox", "sandbox": map[string]any{
+		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": endpoint, "max_concurrency": 5,
+	}}, as(admin, s.Tenant))
+	if err := expect("create sandbox target", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	s.Target = r.str("id")
+	r = c.call(http.MethodPut, "/targets/"+s.Target+"/sandbox-credential", map[string]any{"api_key": key}, as(admin, s.Tenant))
+	if err := expect("sandbox credential", r, http.StatusOK, ""); err != nil {
+		return err
+	}
+	if chk, _ := r.body["check"].(map[string]any); chk["ok"] != true {
+		return fmt.Errorf("sandbox credential check failed: %s", truncate(string(r.raw), 300))
+	}
+	b, _ := json.Marshal(s)
+	return os.WriteFile(stateFile, b, 0o600)
+}
+
+func allowTargetType(c *client, o opt, targetType, sandboxLevel string) error {
 	r := c.call(http.MethodGet, "/instance-classes", nil, o)
 	if err := expect("list instance classes", r, http.StatusOK, ""); err != nil {
 		return err
@@ -364,7 +393,7 @@ func allowKubernetes(c *client, o opt, sandboxLevel string) error {
 	items, _ := r.body["items"].([]any)
 	for _, it := range items {
 		cls, _ := it.(map[string]any)
-		cls["allowed_target_types"] = []string{"kubernetes"}
+		cls["allowed_target_types"] = []string{targetType}
 		cls["sandbox_level"] = sandboxLevel
 		id, _ := cls["id"].(string)
 		if err := expect("update instance class "+id, c.call(http.MethodPut, "/instance-classes/"+id, cls, o), http.StatusOK, ""); err != nil {

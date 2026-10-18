@@ -147,3 +147,16 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 		t.Fatalf("direct provider changed: %+v %v", direct, err)
 	}
 }
+
+func TestAgentProxyEnvKeepsAdminProxies(t *testing.T) {
+	env := map[string]string{"HTTP_PROXY": "http://corp:8080"}
+	agentProxyEnv(env, "http://127.0.0.1:3128")
+	noProxyLoopback(env)
+	if env["HTTPS_PROXY"] != "http://127.0.0.1:3128" || env["HTTP_PROXY"] != "http://corp:8080" ||
+		env["NODE_USE_ENV_PROXY"] != "1" || env["NO_PROXY"] != "127.0.0.1,localhost" {
+		t.Fatalf("agent environment: %v", env)
+	}
+	if err := oginit.ValidateEnv(env); err != nil {
+		t.Fatalf("og-init would reject the environment: %v", err)
+	}
+}

@@ -28,6 +28,9 @@
 #   E2E_M2=1                      与 E2E_TARGET=k8s、E2E_M3 一起使用（make e2e-m2）：启用对象存储，成员 Web 用例之后在 K8s 实例上
 #                                 检查出站负向用例、快照 / 重建往返与休眠唤醒（ogctl e2e-m1a m2）；随后卸载 Operator，把同一集群
 #                                 以 API 直连（模式 B）接入，对模式 B 的实例再检查一遍
+#   E2E_TARGET=opensandbox        机器改为本机启动的 OpenSandbox（Docker 后端，M2 E1）：实例规格只允许 sandbox；与 E2E_M3 一起运行
+#                                 成员 Web 用例，与 E2E_M2 一起在沙箱实例上检查出站负向用例、快照 / 重建往返与休眠唤醒；需要 Linux
+#                                 （沙箱经默认网桥的网关访问平台）
 #   E2E_OBJECTSTORE=1             启用本地对象存储（E2E_M2 自动启用）：快照与重建，例如 Docker 目标上的重建用例
 #   E2E_K8S_API_SERVER=URL        与 E2E_M2 一起使用：控制面（Compose 容器中）访问集群 API Server 的 https 地址，默认取 kubeconfig
 #   E2E_SANDBOX_LEVEL=gvisor      与 E2E_TARGET=k8s 一起使用：实例规格的沙箱等级（M2 N2；集群需有 handler 为 runsc 的 RuntimeClass）
@@ -66,10 +69,22 @@ case "$TARGET" in
       exit 1
     fi
     ;;
-  *) echo "E2E_TARGET must be docker or k8s" >&2; exit 1 ;;
+  opensandbox)
+    if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
+      echo "E2E_TARGET=opensandbox runs only the member Web checks; set E2E_RUNTIME_IMAGE (and E2E_M3=1)." >&2
+      exit 1
+    fi
+    ;;
+  *) echo "E2E_TARGET must be docker, k8s or opensandbox" >&2; exit 1 ;;
 esac
-if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" != k8s ]; then
-  echo "E2E_M2 requires E2E_TARGET=k8s." >&2
+# 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）用的宿主机地址：K8s 集群访问不到 Compose 容器地址时由
+# E2E_K8S_PLATFORM_HOST 指定；OpenSandbox 的沙箱在默认网桥上，用该网桥的网关地址。
+PLATFORM_HOST=${E2E_K8S_PLATFORM_HOST:-}
+if [ "$TARGET" = opensandbox ]; then
+  PLATFORM_HOST=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+fi
+if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = docker ]; then
+  echo "E2E_M2 requires E2E_TARGET=k8s or opensandbox." >&2
   exit 1
 fi
 SUBNET_PREFIX=${E2E_SUBNET_PREFIX:-172.30.42}
@@ -119,6 +134,10 @@ cleanup() {
     kube delete ns opengent-system --wait=false >/dev/null 2>&1 || true
   fi
   if [ "${E2E_KEEP:-}" != 1 ]; then
+    if [ "$TARGET" = opensandbox ]; then
+      # 平台删除实例时已删除沙箱；残留的沙箱容器由 OpenSandbox 创建，名称以 sandbox- 开头。
+      docker rm -f "${PROJECT}-opensandbox" >/dev/null 2>&1 || true
+    fi
     compose --profile node --profile objectstore down -v >/dev/null 2>&1 || true
     # 失败时实例可能残留。只在 CI 或显式同意时清理本机全部 OpenGent 实例，避免误删 make dev 环境中的实例。
     if [ "${CI:-}" = true ] || [ "${E2E_CLEAN_INSTANCES:-}" = 1 ]; then
@@ -150,11 +169,11 @@ cp deploy/compose/.env.example "$ENV_FILE"
   echo "OPENGENT_ENROLL_PORT=${E2E_ENROLL_PORT:-8443}"
   echo "OPENGENT_HUB_PORT=${E2E_HUB_PORT:-8444}"
   echo "OPENGENT_CREDENTIAL_PORT=${E2E_CREDENTIAL_PORT:-8446}"
-  if [ "$TARGET" = k8s ] && [ -n "${E2E_K8S_PLATFORM_HOST:-}" ]; then
-    echo "OPENGENT_TUNNEL_BIND=$E2E_K8S_PLATFORM_HOST"
-    echo "OPENGENT_ENROLL_PUBLIC_ADDR=$E2E_K8S_PLATFORM_HOST:${E2E_ENROLL_PORT:-8443}"
-    echo "OPENGENT_HUB_PUBLIC_ADDR=$E2E_K8S_PLATFORM_HOST:${E2E_HUB_PORT:-8444}"
-    echo "OPENGENT_CREDENTIAL_PUBLIC_ADDR=$E2E_K8S_PLATFORM_HOST:${E2E_CREDENTIAL_PORT:-8446}"
+  if [ -n "$PLATFORM_HOST" ]; then
+    echo "OPENGENT_TUNNEL_BIND=$PLATFORM_HOST"
+    echo "OPENGENT_ENROLL_PUBLIC_ADDR=$PLATFORM_HOST:${E2E_ENROLL_PORT:-8443}"
+    echo "OPENGENT_HUB_PUBLIC_ADDR=$PLATFORM_HOST:${E2E_HUB_PORT:-8444}"
+    echo "OPENGENT_CREDENTIAL_PUBLIC_ADDR=$PLATFORM_HOST:${E2E_CREDENTIAL_PORT:-8446}"
   elif [ "$TARGET" = k8s ]; then
     # 集群内的 Operator 与出站代理直接访问 Compose 网络中的 server / gateway（容器端口）。
     echo "OPENGENT_ENROLL_PUBLIC_ADDR=$SUBNET_PREFIX.10:8443"
@@ -167,10 +186,10 @@ cp deploy/compose/.env.example "$ENV_FILE"
   fi
   if [ "${E2E_M2:-}" = 1 ] || [ "${E2E_OBJECTSTORE:-}" = 1 ]; then
     # 快照经预签名 URL 在实例中直接上传 / 下载：对象存储使用 Compose 网络中的固定地址（K8s 集群可直接访问）。
-    if [ -n "${E2E_K8S_PLATFORM_HOST:-}" ]; then
-      # 集群不能访问 Compose 容器地址时（同 E2E_K8S_PLATFORM_HOST），对象存储也发布在该宿主机地址上。
-      echo "OPENGENT_OBJECTSTORE__ENDPOINT=$E2E_K8S_PLATFORM_HOST:${E2E_OBJECTSTORE_PORT:-9100}"
-      echo "OPENGENT_OBJECTSTORE_BIND=$E2E_K8S_PLATFORM_HOST"
+    if [ -n "$PLATFORM_HOST" ]; then
+      # 实例访问不到 Compose 容器地址时（同上），对象存储也发布在该宿主机地址上。
+      echo "OPENGENT_OBJECTSTORE__ENDPOINT=$PLATFORM_HOST:${E2E_OBJECTSTORE_PORT:-9100}"
+      echo "OPENGENT_OBJECTSTORE_BIND=$PLATFORM_HOST"
     elif [ "$TARGET" = docker ]; then
       # Docker 机器的出站代理在自己的网桥上，访问不到 Compose 网络；对象存储发布在宿主机默认网桥的网关地址上。
       gw=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
@@ -227,6 +246,41 @@ IMAGE=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}
 # Node Agent 在宿主机网络中拉取镜像，仓库地址使用回环地址。
 IMAGE=${IMAGE/localhost:/127.0.0.1:}
 
+if [ "$TARGET" = opensandbox ]; then
+  # 本机 Docker 后端的 OpenSandbox（M2 完成标准第 5 项）：服务端经宿主机在默认网桥上的地址访问沙箱发布的端口。
+  echo "==> starting OpenSandbox (Docker backend) on $PLATFORM_HOST:${E2E_OPENSANDBOX_PORT:-18090}"
+  OSB_KEY=$(openssl rand -hex 16)
+  cat > "$WORK/opensandbox.toml" <<OSB
+[server]
+host = "0.0.0.0"
+port = 8090
+api_key = "$OSB_KEY"
+
+[runtime]
+type = "docker"
+execd_image = "sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/execd:v1.1.0"
+
+[egress]
+image = "opensandbox/egress:v1.1.7"
+readiness_timeout_seconds = 60.0
+
+[docker]
+network_mode = "bridge"
+host_ip = "$PLATFORM_HOST"
+no_new_privileges = true
+pids_limit = 4096
+
+[ingress]
+mode = "direct"
+OSB
+  docker rm -f "${PROJECT}-opensandbox" >/dev/null 2>&1 || true
+  docker run -d --name "${PROJECT}-opensandbox" -p "$PLATFORM_HOST:${E2E_OPENSANDBOX_PORT:-18090}:8090" \
+    -v /var/run/docker.sock:/var/run/docker.sock -v "$WORK/opensandbox.toml:/etc/opensandbox/config.toml:ro" \
+    -e SANDBOX_CONFIG_PATH=/etc/opensandbox/config.toml opensandbox/server:release-1.1.1 >/dev/null
+  for _ in $(seq 60); do curl -fsS "http://$PLATFORM_HOST:${E2E_OPENSANDBOX_PORT:-18090}/health" >/dev/null 2>&1 && break; sleep 2; done
+  export OPENGENT_E2E_SANDBOX_ENDPOINT="http://$PLATFORM_HOST:${E2E_OPENSANDBOX_PORT:-18090}" OPENGENT_E2E_SANDBOX_KEY="$OSB_KEY"
+fi
+
 if [ -n "${E2E_OGCTL:-}" ]; then
   cp "$E2E_OGCTL" "$WORK/ogctl"
 else
@@ -237,7 +291,8 @@ export OPENGENT_BASE_URL=http://localhost:${E2E_HTTP_PORT:-8080}
 echo "==> prepare: tenants, project, member invitation, Runtime version, model provider, machine"
 ARGS=$(compose cp server:/var/lib/opengent/initial-admin-password - 2>/dev/null | tar -xO | \
   "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" --mailpit "http://localhost:${E2E_MAILPIT_PORT:-8025}" \
-    --target-type "$([ "$TARGET" = k8s ] && echo kubernetes || echo docker)" --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}")
+    --target-type "$(case "$TARGET" in k8s) echo kubernetes ;; opensandbox) echo sandbox ;; *) echo docker ;; esac)" \
+    --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}")
 
 if [ "$TARGET" = k8s ]; then
   echo "==> installing the Operator (mode A) into $E2E_KUBECONTEXT"
@@ -267,7 +322,7 @@ if [ "$TARGET" = k8s ]; then
     # §8.3.3：安装 Operator 后 2 分钟内 Ready。
     "$WORK/ogctl" e2e-m1a target-ready --state "$STATE" --within 2m
   fi
-else
+elif [ "$TARGET" = docker ]; then
   echo "==> registering this host as a Docker machine"
   [ -n "${E2E_NO_BUILD:-}" ] || compose --profile node build -q node egress
   # shellcheck disable=SC2086 # ARGS 是多个参数
@@ -293,7 +348,10 @@ if [ "${E2E_M3:-}" = 1 ]; then
   E2E_BASE_URL="$OPENGENT_BASE_URL" E2E_STATE_FILE="$STATE" pnpm -C admin-web e2e:live
 fi
 
-if [ "${E2E_M2:-}" = 1 ]; then
+if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = opensandbox ]; then
+  echo "==> M2: egress negative cases, snapshot / rebuild round trip, hibernate and wake on an OpenSandbox instance"
+  "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec opensandbox
+elif [ "${E2E_M2:-}" = 1 ]; then
   echo "==> M2: egress negative cases, snapshot / rebuild round trip, hibernate and wake on a K8s instance"
   "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec k8s --kube-context "$E2E_KUBECONTEXT"
   echo "==> M2: tunnel outage under 5 minutes realigns without duplicates (mode A)"
