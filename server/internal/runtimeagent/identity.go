@@ -97,6 +97,16 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 	if cfg.Token == "" {
 		return nil, errors.New("no instance certificate and no bootstrap token")
 	}
+	// 先确认能保存证书再兑换令牌：令牌只能使用一次，兑换后保存失败会让之后的重试全部被拒。
+	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
+		return nil, fmt.Errorf("prepare identity directory: %w", err)
+	}
+	probe, err := os.CreateTemp(cfg.Dir, ".probe-")
+	if err != nil {
+		return nil, fmt.Errorf("identity directory is not writable: %w", err)
+	}
+	_ = probe.Close()
+	_ = os.Remove(probe.Name())
 	var opts []grpc.DialOption
 	if cfg.EgressProxy != "" {
 		proxy, err := url.Parse(cfg.EgressProxy)

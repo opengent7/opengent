@@ -21,6 +21,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -136,6 +137,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint) error {
 	t3.Signal = oginit.SignalAs(self)
 	runtime := &oginit.T3Runtime{Proc: t3, Agent: agent, Grace: 10 * time.Second}
 
+	prepareRuntimeState(logger)
 	// /run 是 tmpfs，属 root；套接字对所有人可连接，授权依据是内核提供的对端 uid（没有 CAP_CHOWN，无法改属组）。
 	if err := os.MkdirAll(runDir, 0o755); err != nil { //nolint:gosec // 目录本身不含敏感内容
 		return err
@@ -203,5 +205,37 @@ func scrubSubscriptions(ctx context.Context, agent *oginit.AgentExec, logger *sl
 			return
 		case <-ticker.C:
 		}
+	}
+}
+
+// runtimeStateDir 是 og-runtime 的私有目录（实例证书等）。Docker 与 K8s 目标挂载为 og-runtime 所有的 tmpfs；沙箱平台
+// （M2 U6）没有这个挂载，og-init 在启动时创建并交给 og-runtime（尽力而为：没有 CAP_CHOWN 时只记录，Runtime Agent 会报告
+// 无法保存证书）。
+const runtimeStateDir = "/var/lib/opengent-runtime"
+
+func prepareRuntimeState(logger *slog.Logger) {
+	// 父目录（/var/lib）可能不存在：以 0755 创建，否则 og-runtime 无法进入。
+	if err := os.MkdirAll(filepath.Dir(runtimeStateDir), 0o755); err != nil { //nolint:gosec // 公共父目录
+		logger.Warn("create runtime state parent directory", "dir", filepath.Dir(runtimeStateDir), "error", err)
+		return
+	}
+	if err := os.Mkdir(runtimeStateDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		logger.Warn("create runtime state directory", "dir", runtimeStateDir, "error", err)
+		return
+	}
+	info, err := os.Stat(runtimeStateDir)
+	if err != nil {
+		logger.Warn("stat runtime state directory", "dir", runtimeStateDir, "error", err)
+		return
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid == runtimeUID {
+		return // 执行目标已挂载为 og-runtime 所有（Docker、K8s 的 tmpfs）
+	}
+	if err := os.Chown(runtimeStateDir, runtimeUID, runtimeGID); err != nil {
+		logger.Warn("hand the runtime state directory to og-runtime", "dir", runtimeStateDir, "error", err)
+		return
+	}
+	if err := os.Chmod(runtimeStateDir, 0o700); err != nil { //nolint:gosec // 目录需要可进入（0700）
+		logger.Warn("restrict the runtime state directory", "dir", runtimeStateDir, "error", err)
 	}
 }
