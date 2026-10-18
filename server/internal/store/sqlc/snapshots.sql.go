@@ -805,3 +805,20 @@ func (q *Queries) StartSnapshotUpload(ctx context.Context, arg StartSnapshotUplo
 	)
 	return i, err
 }
+
+const transferInstanceSnapshots = `-- name: TransferInstanceSnapshots :exec
+UPDATE snapshots SET owner_id = $1, updated_at = now()
+WHERE tenant_id = $2 AND instance_id = $3
+`
+
+type TransferInstanceSnapshotsParams struct {
+	OwnerID    string
+	TenantID   string
+	InstanceID string
+}
+
+// 快照随实例转给新所有者（存储配额按所有者计算）。
+func (q *Queries) TransferInstanceSnapshots(ctx context.Context, arg TransferInstanceSnapshotsParams) error {
+	_, err := q.db.Exec(ctx, transferInstanceSnapshots, arg.OwnerID, arg.TenantID, arg.InstanceID)
+	return err
+}

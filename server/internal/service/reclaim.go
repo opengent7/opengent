@@ -197,35 +197,15 @@ func (s *ReclaimService) begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, 
 		s.logger.WarnContext(ctx, "reclaim skipped: the policy requires a snapshot but object storage is not configured", "instance_id", inst.ID)
 		return nil
 	}
-	resume := inst.State
-	op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpReclaim, domain.StateReclaiming, lifecycle.Actor{System: true}, "")
+	op, inst, snapID, err := startReclaim(ctx, q, tx, s.queue, inst, policy.SnapshotOnReclaim, policy.ArchiveRetentionDays,
+		lifecycle.Actor{System: true}, "", now)
 	if errors.Is(err, domain.ErrOperationInProgress) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var snapID string
-	if policy.SnapshotOnReclaim {
-		snap, err := newSnapshot(ctx, q, inst, SnapshotReclaim, op.ID, "")
-		if err != nil {
-			return err
-		}
-		snapID = snap.ID
-	}
-	// 保留期从回收开始起算（回收本身只需几分钟）；不快照时没有归档，不设置。
-	expires := pgtype.Timestamptz{}
-	if snapID != "" {
-		expires = ts(now.Add(time.Duration(policy.ArchiveRetentionDays) * 24 * time.Hour))
-	}
-	if err := q.SetArchiveExpiry(ctx, sqlc.SetArchiveExpiryParams{TenantID: inst.TenantID, ID: inst.ID, ExpiresAt: expires}); err != nil {
-		return err
-	}
-	if _, err := q.SetOperationSnapshotParams(ctx, sqlc.SetOperationSnapshotParamsParams{
-		TenantID: op.TenantID, ID: op.ID, SnapshotID: optText(snapID), ResumeState: resume,
-	}); err != nil {
-		return err
-	}
+	resume := op.ResumeState
 	s.logger.InfoContext(ctx, "reclaiming unused instance", "instance_id", inst.ID, "operation_id", op.ID, "snapshot_id", snapID)
 	return s.audit.Record(ctx, q, audit.Entry{
 		TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
@@ -289,4 +269,34 @@ func (s *ReclaimService) purgeArchive(ctx context.Context, inst sqlc.AgentInstan
 			Params: map[string]any{"reason": "archive_expired", "snapshot_id": cur.ArchiveSnapshotID.String},
 		})
 	})
+}
+
+// startReclaim 在调用方的事务中开始回收操作（自动回收与管理员归档共用）：snapshot 为 true 时登记回收快照并按保留天数
+// 写入归档截止时间。
+func startReclaim(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *lifecycle.Queue, inst sqlc.AgentInstance, snapshot bool,
+	retentionDays int64, actor lifecycle.Actor, userID string, now time.Time,
+) (sqlc.Operation, sqlc.AgentInstance, string, error) {
+	resume := inst.State
+	op, inst, err := lifecycle.Begin(ctx, q, tx, queue, inst, lifecycle.OpReclaim, domain.StateReclaiming, actor, "")
+	if err != nil {
+		return op, inst, "", err
+	}
+	var snapID string
+	expires := pgtype.Timestamptz{}
+	if snapshot {
+		snap, err := newSnapshot(ctx, q, inst, SnapshotReclaim, op.ID, userID)
+		if err != nil {
+			return op, inst, "", err
+		}
+		snapID = snap.ID
+		// 保留期从回收开始起算（回收本身只需几分钟）；不快照时没有归档。
+		expires = ts(now.Add(time.Duration(retentionDays) * 24 * time.Hour))
+	}
+	if err := q.SetArchiveExpiry(ctx, sqlc.SetArchiveExpiryParams{TenantID: inst.TenantID, ID: inst.ID, ExpiresAt: expires}); err != nil {
+		return op, inst, "", err
+	}
+	op, err = q.SetOperationSnapshotParams(ctx, sqlc.SetOperationSnapshotParamsParams{
+		TenantID: op.TenantID, ID: op.ID, SnapshotID: optText(snapID), ResumeState: resume,
+	})
+	return op, inst, snapID, err
 }

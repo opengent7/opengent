@@ -2203,6 +2203,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/instances/{instance}:archive": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 归档实例
+         * @description 管理员（项目管理员、租户管理员）立即回收 `hibernated` 或 `stopped` 的实例（需求文档 §5.3.5，例如成员离职后）：
+         *     先保存回收快照（不受 `snapshot_on_reclaim` 影响），再删除计算资源与卷，实例转为 `archived`，保留期按生效的
+         *     `archive_retention_days` 计算，期间可以经 `:restore` 恢复。必须填写原因（写入审计）。
+         *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`（非管理员）、`INVALID_STATE`、`OPERATION_IN_PROGRESS`、`INVALID_ARGUMENT`（缺少原因）、
+         *     `UNAVAILABLE`（未配置对象存储）。
+         */
+        post: operations["archiveInstance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/instances/{instance}:transfer": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 转移实例所有权
+         * @description 租户管理员把实例转给同一项目中的其他成员（需求文档 §5.3.5，成员被移出项目或离职后）。只允许不占用计算资源的实例
+         *     （`stopped`、`hibernated`、`failed`、`archived`）：原所有者立即失去访问，实例中的 T3 会话在下次启动前清除，原所有者的
+         *     个人密钥绑定被解除，实例的快照随实例转给新所有者（计入新所有者的存储配额）。新所有者在该项目中已有同名实例时返回
+         *     `CONFLICT`。
+         *     错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员）、`INVALID_STATE`、`CONFLICT`、
+         *     `INVALID_ARGUMENT`。
+         */
+        post: operations["transferInstance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/instances/{instance}:connect": {
         parameters: {
             query?: never;
@@ -5103,6 +5166,13 @@ export interface components {
              * @default false
              */
             skip_snapshot: boolean;
+        };
+        ArchiveInstanceRequest: {
+            reason: string;
+        };
+        TransferInstanceRequest: {
+            /** @description 新所有者（同一项目的成员，账号未停用） */
+            owner_id: string;
         };
         RestoreInstanceRequest: {
             /** @description 恢复到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标 */
@@ -10532,6 +10602,81 @@ export interface operations {
             409: components["responses"]["Error"];
             422: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    archiveInstance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "reason": "成员离职，保留数据 30 天"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ArchiveInstanceRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["InstanceOperation"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    transferInstance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "owner_id": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                 *     }
+                 */
+                "application/json": components["schemas"]["TransferInstanceRequest"];
+            };
+        };
+        responses: {
+            /** @description 转移后的实例 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instance"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     connectInstance: {

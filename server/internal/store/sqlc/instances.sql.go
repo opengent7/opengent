@@ -2227,6 +2227,67 @@ func (q *Queries) TouchInstanceActivity(ctx context.Context, arg TouchInstanceAc
 	return err
 }
 
+const transferInstance = `-- name: TransferInstance :one
+UPDATE agent_instances
+SET owner_id = $1, session_revoke_version = session_revoke_version + 1, updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at
+`
+
+type TransferInstanceParams struct {
+	OwnerID  string
+	TenantID string
+	ID       string
+}
+
+// 转移所有权：原所有者的 T3 会话在下次启动前清除（与移出项目相同的吊销标记）。
+func (q *Queries) TransferInstance(ctx context.Context, arg TransferInstanceParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, transferInstance, arg.OwnerID, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+	)
+	return i, err
+}
+
 const updateInstanceState = `-- name: UpdateInstanceState :one
 UPDATE agent_instances
 SET state = $1,

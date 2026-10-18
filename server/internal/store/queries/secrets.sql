@@ -56,3 +56,10 @@ SELECT EXISTS (
     SELECT 1 FROM agent_plugins
     WHERE tenant_id = sqlc.arg('tenant_id') AND sqlc.arg('secret_id')::text = ANY (secret_ids)
 );
+
+-- name: DeleteInstanceUserSecretBindings :exec
+-- 转移实例所有权时解除原所有者个人密钥的绑定。
+DELETE FROM instance_secret_bindings b
+USING secrets s
+WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.instance_id = sqlc.arg('instance_id')
+  AND s.tenant_id = b.tenant_id AND s.id = b.secret_id AND s.scope = 'user' AND s.owner_id = sqlc.arg('owner_id');

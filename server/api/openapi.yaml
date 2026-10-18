@@ -4421,6 +4421,85 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /instances/{instance}:archive:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: archiveInstance
+      tags: [instances]
+      summary: 归档实例
+      description: |
+        管理员（项目管理员、租户管理员）立即回收 `hibernated` 或 `stopped` 的实例（需求文档 §5.3.5，例如成员离职后）：
+        先保存回收快照（不受 `snapshot_on_reclaim` 影响），再删除计算资源与卷，实例转为 `archived`，保留期按生效的
+        `archive_retention_days` 计算，期间可以经 `:restore` 恢复。必须填写原因（写入审计）。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`（非管理员）、`INVALID_STATE`、`OPERATION_IN_PROGRESS`、`INVALID_ARGUMENT`（缺少原因）、
+        `UNAVAILABLE`（未配置对象存储）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveInstanceRequest"
+            example: {reason: 成员离职，保留数据 30 天}
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:transfer:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: transferInstance
+      tags: [instances]
+      summary: 转移实例所有权
+      description: |
+        租户管理员把实例转给同一项目中的其他成员（需求文档 §5.3.5，成员被移出项目或离职后）。只允许不占用计算资源的实例
+        （`stopped`、`hibernated`、`failed`、`archived`）：原所有者立即失去访问，实例中的 T3 会话在下次启动前清除，原所有者的
+        个人密钥绑定被解除，实例的快照随实例转给新所有者（计入新所有者的存储配额）。新所有者在该项目中已有同名实例时返回
+        `CONFLICT`。
+        错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员）、`INVALID_STATE`、`CONFLICT`、
+        `INVALID_ARGUMENT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferInstanceRequest"
+            example: {owner_id: usr_01j9z3k6x8q2w5e7r9t1y3u5i7}
+      responses:
+        "200":
+          description: 转移后的实例
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instance"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /instances/{instance}:connect:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -10604,6 +10683,21 @@ components:
           type: boolean
           default: false
           description: 不创建重建前快照
+    ArchiveInstanceRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    TransferInstanceRequest:
+      type: object
+      required: [owner_id]
+      properties:
+        owner_id:
+          type: string
+          description: 新所有者（同一项目的成员，账号未停用）
     RestoreInstanceRequest:
       type: object
       properties:

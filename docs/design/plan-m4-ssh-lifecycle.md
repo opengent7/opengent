@@ -14,6 +14,8 @@
 | R2 | 已完成 | 本项 | 控制器的 `reclaim` 操作：回收快照（类型 `reclaim`，沿用快照打包阶段：先启动容器）→ 删除计算资源与卷 → `Archived`（记录回收快照与保留期截止时间）；不快照时删除后 `Purged`；快照失败时回到原状态、操作失败。归档实例不计入实例数配额。`TestInstanceReclaim`（模拟节点与 Runtime Agent）覆盖提醒时间点、钉住豁免、归档、快照失败、不快照清除 |
 | R3 | 已完成 | 本项 | `POST /instances/{id}:restore`（所有者、项目管理员、租户管理员；可选 `target_id`）：配额按新建校验，`restore` 操作重新调度、创建并从回收快照恢复（与重建共用后半段），开始后不再适用保留期，回收快照保留为普通快照 |
 | R4 | 已完成 | 本项 | 回收检查先清除保留期已过的归档（`purgeInstance`，系统审计）并删除回收快照（对象存储暂时不可用时保留为 deleting，下次重试）；删除归档的实例直接清除。实例响应增加 `reclaim_at`、`archive_expires_at` |
+| O1 | 已完成 | 本项 | `POST /instances/{id}:archive`（项目管理员、租户管理员；`hibernated` / `stopped`；必须填写原因）：立即开始回收，总是先保存回收快照，保留期按生效策略 |
+| O2 | 已完成 | 本项 | `POST /instances/{id}:transfer`（租户管理员；只允许 `stopped` / `hibernated` / `failed` / `archived`）：新所有者必须是项目成员且账号未停用；原所有者立即失去访问，T3 会话在下次启动前清除，个人密钥绑定解除，快照随实例转移；同名冲突 409。`TestInstanceArchiveAndTransfer` |
 
 ## 一、目标与完成标准
 
