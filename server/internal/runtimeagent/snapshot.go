@@ -269,8 +269,12 @@ func (a *Agent) jobStatus(kind string) http.HandlerFunc {
 func (a *Agent) objectClient() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
-	if a.cfg.EgressProxy != "" {
-		if u, err := url.Parse(a.cfg.EgressProxy); err == nil && u.Host != "" {
+	proxy := a.cfg.ObjectProxy
+	if proxy == "" {
+		proxy = a.cfg.EgressProxy
+	}
+	if proxy != "" {
+		if u, err := url.Parse(proxy); err == nil && u.Host != "" {
 			tr.DialContext = connectDialer(u.Host)
 		}
 	}

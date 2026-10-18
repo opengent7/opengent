@@ -1,8 +1,8 @@
 # 实例快照
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 E3）
-> 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/store/migrations/20261018120000_snapshot_v2.sql、server/internal/snapshot/cdc.go、server/internal/snapshot/v2.go、server/internal/lifecycle/snapshot.go、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、cmd/og-init（snapshot-pack / snapshot-unpack）
+> 最后核对：2026-10-18（M2：沙箱平台目标上的快照与重建）
+> 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/store/migrations/20261018120000_snapshot_v2.sql、server/internal/snapshot/cdc.go、server/internal/snapshot/v2.go、server/internal/lifecycle/snapshot.go、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、cmd/runtime-agent/main.go、cmd/og-init（snapshot-pack / snapshot-unpack）
 
 需求来源：PRD §5.3.7；数据驻留规则见 D-017、D-047。接口以 `openapi.yaml` 的 `snapshots` 标签为准，表结构以迁移为准。本文只写语义。实例侧的打包、加密与直传（S3）见下文"实例侧格式与流程"；`:snapshot`、`:rebuild` 的生命周期操作（S4）见"快照与重建操作"。
 
@@ -39,7 +39,7 @@
 
 两者都是异步生命周期操作（`202` + Operation），同一实例同时只有一个变更类操作；状态矩阵见 PRD §5.2.1。需要平台配置对象存储与 `secrets.master_key`，否则返回 `503 UNAVAILABLE`。权限与其他生命周期操作相同；成功的请求写审计 `snapshotInstance` / `rebuildInstance`。
 
-- **`POST /instances/{id}:snapshot`**（`running` / `hibernated` / `stopped` / `failed`，实例必须有所在节点）：登记一份 `manual` 快照（操作的 `snapshot_id`），实例转 `snapshotting`。创建时要求三级存储用量都未达到上限。
+- **`POST /instances/{id}:snapshot`**（`running` / `hibernated` / `stopped` / `failed`，实例必须有所在节点或沙箱目标）：登记一份 `manual` 快照（操作的 `snapshot_id`），实例转 `snapshotting`。创建时要求三级存储用量都未达到上限。
   - 运行中：排空 T3 → Runtime Agent 停止 T3、打包上传 → 重新下发配置启动 T3，回到 `running`。
   - 其他状态：只启动容器（不下发配置，T3 不启动）→ 打包上传 → 停止容器，回到快照前的状态（`failed` 回到 `stopped`）。
   - 快照失败（打包、上传、节点或 Runtime Agent 不可达）时同样回到原状态：快照记录为 `failed` 并带原因，操作为 failed（`SNAPSHOT_FAILED`）。回到原状态本身失败（例如 T3 未能重新启动）时实例转 `failed`。
@@ -51,7 +51,7 @@
 - **上传与恢复**：控制面为每份快照生成数据密钥，以主密钥封装后写入 `wrapped_key`（重试沿用同一密钥），按实例磁盘规格（1.25 倍，至少 1 GiB）签发预签名 PUT 地址（段默认 32 MiB，地址约 4000 个以内，磁盘更大时增大段），有效期覆盖整个任务（2.5 小时）；恢复按记录的段数签发 GET 地址。完成后写入密文大小与段数（`segments`）。Runtime Agent 重启导致任务丢失时重新发起，次数用完后失败。
 - **出站**：平台为所有实例隐式放行对象存储的地址（端点域名与 `<bucket>.<端点>` 两种寻址风格；IP 端点按单地址放行），与租户 / 项目规则一起下发。K8s 实例 Pod 与 Docker 实例一样注入 `OPENGENT_EGRESS_PROXY`。端点是解析到私有地址的域名时代理仍会拒绝，此时用 IP 端点或公网地址。
 - **限制**：从 `unavailable` 或节点已移除的状态重建时，旧节点恢复后其上的容器与卷不会自动清理（后续由节点对账清理迁走的实例）。
-- **限制**：沙箱平台目标上的实例没有节点，暂不能快照，重建时也不创建重建前快照（只能从已有快照恢复）；沙箱实例的数据靠平台暂停保留。
+- **沙箱平台目标**：快照、重建前快照与恢复的流程与节点型目标相同（启动 / 恢复沙箱、停止 T3、打包上传、暂停或回到运行）。实例的出站只能经实例主动隧道，Runtime Agent 经本地 CONNECT 入口（`127.0.0.1:3128`，D-061）访问对象存储，由 Gateway 按同一组隐式规则放行。重建删除平台上的沙箱与其数据后重新创建并恢复。
 
 ## 状态
 

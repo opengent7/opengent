@@ -15,6 +15,9 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+// DefaultConnectAddr 是出站入口的 HTTP CONNECT 地址（显式使用代理的工具与 Runtime Agent 自身访问对象存储时使用）。
+const DefaultConnectAddr = "127.0.0.1:3128"
+
 // EgressEntryConfig 是实例主动隧道的出站入口（D-061）：实例内只做引流，连接一律经隧道交给持有会话的 Gateway，
 // 规则在那里执行。沙箱驱动把实例的 DNS 设为 DNSAddr，并只放行 Gateway。
 type EgressEntryConfig struct {
@@ -43,7 +46,7 @@ func (c *EgressEntryConfig) defaults() {
 		c.Ports = map[uint16]uint16{80: 80, 443: 443}
 	}
 	if c.ConnectAddr == "" {
-		c.ConnectAddr = "127.0.0.1:3128"
+		c.ConnectAddr = DefaultConnectAddr
 	}
 }
 

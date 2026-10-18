@@ -53,6 +53,9 @@ type Config struct {
 	ProcRoot string
 	// EgressProxy 是实例的出站代理（http://host:3128）；快照上传与下载对象存储、访问凭据代换端点时经它访问。为空时直连。
 	EgressProxy string
+	// ObjectProxy 是访问对象存储（快照）的代理，为空时用 EgressProxy。实例主动隧道的实例没有出站代理，经本地的
+	// CONNECT 入口（D-061）把对象存储的流量交给 Gateway。
+	ObjectProxy string
 	// ModelAddr 是本地模型端点的回环监听地址（D-057）；CredentialEndpoint 是 Gateway 凭据代换端点（host:port），
 	// CredentialServerName 是其证书名。CredentialEndpoint 为空表示不使用代换。
 	ModelAddr            string
