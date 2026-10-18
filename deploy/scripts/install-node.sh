@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# OpenGent Node Agent 安装脚本（Docker 模式，需求文档 §8.4.1）。由 Admin Web / API 生成的安装命令调用：
+# OpenGent Node Agent 安装脚本（Docker 模式与 SSH 模式，需求文档 §8.4.1、§8.5.2）。由 Admin Web / API 生成的安装命令调用：
 #
 #   curl -fsSL https://{domain}/install/node.sh | sudo bash -s -- \
-#     --url https://{domain} --mode docker --enroll HOST:PORT --hub HOST:PORT \
+#     --url https://{domain} --mode docker|ssh --enroll HOST:PORT --hub HOST:PORT \
 #     --server-name NAME --ca-fingerprint HEX --token-file /root/opengent-node.token
 #
 # 步骤：环境检查 → 下载 opengent-node → 用一次性令牌注册（换取 mTLS 证书）→ 安装并启动 systemd 服务。
@@ -12,7 +12,7 @@ set -euo pipefail
 URL="" MODE="docker" ENROLL="" HUB="" SERVER_NAME="" CA_FP="" TOKEN="" TOKEN_FILE="" DEVELOPMENT=0
 BINARY="" FORCE=0 STATE_DIR="/var/lib/opengent-node" SUBNET_POOL="" EGRESS_IMAGE=""
 BIN_PATH="/usr/local/bin/opengent-node" UNIT="/etc/systemd/system/opengent-node.service"
-MIN_DOCKER_MAJOR=28 MIN_DOCKER_API_MINOR=48 MIN_FREE_GB=20
+MIN_DOCKER_MAJOR=28 MIN_DOCKER_API_MINOR=48 MIN_FREE_GB=20 MIN_SYSTEMD=245 DATA_DIR="/var/lib/opengent"
 
 log()  { printf '\033[1;34m[opengent]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[opengent] error:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -32,6 +32,7 @@ while [ $# -gt 0 ]; do
     --subnet-pool) SUBNET_POOL="$2"; shift 2 ;; # 租户网络地址池，避免与宿主机所在网段冲突（例如 10.213.0.0/16）
     --state-dir) STATE_DIR="$2"; shift 2 ;;
     --egress-image) EGRESS_IMAGE="$2"; shift 2 ;; # 出站代理镜像（需求文档 §8.6.7），节点需要能拉取
+    --data-dir) DATA_DIR="$2"; shift 2 ;;      # SSH 模式：Runtime 镜像与实例数据目录
     --force) FORCE=1; shift ;;                 # 已注册时重新注册（需要新的令牌）
     -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) fail "unknown option: $1" ;;
@@ -41,8 +42,22 @@ done
 # ---------- 环境检查 ----------
 [ "$(id -u)" -eq 0 ] || fail "must run as root (use sudo)"
 [ "$(uname -s)" = "Linux" ] || fail "only Linux hosts are supported"
-[ "$MODE" = "docker" ] || fail "unsupported mode '$MODE' (this release supports --mode docker)"
+case "$MODE" in docker|ssh) ;; *) fail "unsupported mode '$MODE' (use --mode docker or --mode ssh)" ;; esac
 command -v systemctl >/dev/null || fail "systemd is required"
+
+# ---------- SSH 模式的环境检查（D-065：实例是 systemd 单元，各自在独立的网络命名空间中）----------
+if [ "$MODE" = "ssh" ]; then
+  systemd_version="$(systemctl --version | awk 'NR == 1 { print $2 }')"
+  [ "${systemd_version:-0}" -ge "$MIN_SYSTEMD" ] 2>/dev/null || fail "systemd >= ${MIN_SYSTEMD} is required (found ${systemd_version:-unknown})"
+  [ -f /sys/fs/cgroup/cgroup.controllers ] || fail "cgroup v2 (unified hierarchy) is required for SSH mode"
+  command -v unshare >/dev/null && { unshare --net true 2>/dev/null || fail "cannot create network namespaces on this host (container-based VPS without the required privileges?)"; }
+  command -v docker >/dev/null && log "Docker is installed on this host; consider --mode docker for stronger isolation"
+  mkdir -p "$DATA_DIR"
+  free_gb="$(df -Pk "$DATA_DIR" | awk 'NR==2 {print int($4/1024/1024)}')"
+  [ "${free_gb:-0}" -ge "$MIN_FREE_GB" ] || fail "at least ${MIN_FREE_GB} GiB free space is required under ${DATA_DIR} (found ${free_gb} GiB)"
+  log "host checks passed: systemd ${systemd_version}, cgroup v2, ${free_gb} GiB free, virt=$(systemd-detect-virt 2>/dev/null || echo unknown)"
+fi
+if [ "$MODE" = "docker" ]; then
 # 路由实例的主隔离边界（nftables 表 inet opengent）需要 nft；缺少时尝试用系统包管理器安装。
 if ! command -v nft >/dev/null; then
   if command -v apt-get >/dev/null; then apt-get install -y -q nftables >/dev/null
@@ -82,6 +97,7 @@ free_gb="$(df -Pk "$docker_root" | awk 'NR==2 {print int($4/1024/1024)}')"
 runtimes="$(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}' 2>/dev/null || true)"
 log "host checks passed: docker ${docker_version}, cgroup v${cgroup}, ${free_gb} GiB free, virt=${virt:-unknown}, runtimes: ${runtimes:-runc}"
 [ -e /dev/kvm ] && log "/dev/kvm is available"
+fi
 
 # ---------- 安装二进制 ----------
 arch="$(uname -m)"
@@ -137,11 +153,31 @@ else
   fi
   [ "$FORCE" -eq 1 ] && rm -rf "${STATE_DIR}"
   "$BIN_PATH" register --enroll "$ENROLL" --hub "$HUB" --server-name "$SERVER_NAME" \
-    --ca-fingerprint "$CA_FP" "${token_args[@]}" --state-dir "$STATE_DIR"
+    --ca-fingerprint "$CA_FP" "${token_args[@]}" --state-dir "$STATE_DIR" --mode "$MODE" --data-dir "$DATA_DIR"
 fi
 chmod 0700 "$STATE_DIR"
 
 # ---------- systemd 服务 ----------
+if [ "$MODE" = "ssh" ]; then
+cat > "$UNIT" <<UNIT
+[Unit]
+Description=OpenGent Node Agent (SSH mode)
+Documentation=https://github.com/opengent7/opengent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=${BIN_PATH} run --mode ssh --state-dir ${STATE_DIR} --data-dir ${DATA_DIR}
+Restart=always
+RestartSec=5
+# 只终止 Node Agent 进程：实例是独立的 systemd 单元，Node Agent 重启后恢复它们的出站入口。
+KillMode=process
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+else
 cat > "$UNIT" <<UNIT
 [Unit]
 Description=OpenGent Node Agent
@@ -161,6 +197,7 @@ LimitNOFILE=65536
 [Install]
 WantedBy=multi-user.target
 UNIT
+fi
 systemctl daemon-reload
 systemctl enable opengent-node >/dev/null
 systemctl restart opengent-node

@@ -309,7 +309,8 @@ func ValidateInstanceClass(key string, c InstanceClass, level string, targetType
 			return ErrInvalidTargetTypes
 		}
 	}
-	if slices.Contains(targetTypes, "docker") && level != "standard" {
+	// Docker 目标暂不提供 gVisor（M5），SSH 主机只有 L1 隔离（§8.5.3）。
+	if (slices.Contains(targetTypes, "docker") || slices.Contains(targetTypes, "ssh")) && level != "standard" {
 		return ErrSandboxNotSupported
 	}
 	if SandboxRank(level) < SandboxRank(tenantMinLevel) {

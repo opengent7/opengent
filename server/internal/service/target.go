@@ -250,6 +250,10 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 	if err := domain.ValidateSandboxLevel(in.MinSandboxLevel); err != nil {
 		return nil, invalidArgument("min_sandbox_level", err)
 	}
+	if in.Type == "ssh" && in.MinSandboxLevel != "standard" {
+		// SSH 主机只有 L1 隔离（§8.5.3），不能声明更高的沙箱等级。
+		return nil, invalidArgument("min_sandbox_level", errors.New("ssh targets only provide the standard sandbox level"))
+	}
 	if in.AccessMode == "" {
 		in.AccessMode = AccessModeAgent
 	}

@@ -7,7 +7,7 @@ import (
 )
 
 func TestTargetValidation(t *testing.T) {
-	for typ, ok := range map[string]bool{"docker": true, "kubernetes": true, "ssh": false, "lambda": false} {
+	for typ, ok := range map[string]bool{"docker": true, "kubernetes": true, "ssh": true, "lambda": false} {
 		if (ValidateTargetType(typ) == nil) != ok {
 			t.Errorf("target type %s: want accepted=%v", typ, ok)
 		}

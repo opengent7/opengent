@@ -22,16 +22,16 @@ const (
 
 // 目标与节点规则错误。
 var (
-	ErrUnsupportedTargetType = errors.New("only docker and kubernetes targets are supported in this release")
+	ErrUnsupportedTargetType = errors.New("target type must be docker, kubernetes, ssh or sandbox")
 	ErrInvalidSandboxLevel   = errors.New("sandbox level must be standard, gvisor or kata")
 	ErrInvalidVisibility     = errors.New("visibility must be tenant or projects; projects requires at least one project")
 	ErrTargetHasNodes        = errors.New("remove all nodes before deleting the target")
 )
 
-// ValidateTargetType 校验目标类型：Docker、K8s / K3s（M2 K2）与沙箱平台（M2 U5）；SSH 在 M4。
+// ValidateTargetType 校验目标类型：Docker、K8s / K3s（M2 K2）、沙箱平台（M2 U5）与 SSH 主机（M4 S4，D-065）。
 func ValidateTargetType(t string) error {
 	switch t {
-	case "docker", "kubernetes", "sandbox":
+	case "docker", "kubernetes", "sandbox", "ssh":
 		return nil
 	}
 	return ErrUnsupportedTargetType
