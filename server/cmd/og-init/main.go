@@ -36,15 +36,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/version"
 )
 
-// 与 Runtime 镜像中的用户一致（runtime/Dockerfile）。
+// 路径与 Runtime 镜像一致（runtime/Dockerfile）；agent 与 og-runtime 的 UID 来自配置（默认与镜像中的用户一致，SSH 目标
+// 每个实例不同，D-065）。
 const (
-	agentUID, agentGID     = 10001, 10001
-	runtimeUID, runtimeGID = 10002, 10002
-	agentHome              = "/home/agent"
-	workspaceDir           = "/workspace"
-	t3Home                 = "/home/agent/.t3"
-	runDir                 = "/run/opengent"
-	socketPath             = runDir + "/init.sock"
+	agentHome    = "/home/agent"
+	workspaceDir = "/workspace"
+	t3Home       = "/home/agent/.t3"
+	runDir       = "/run/opengent"
+	socketPath   = runDir + "/init.sock"
 )
 
 func main() {
@@ -115,8 +114,12 @@ func main() {
 		}
 		return
 	}
-	cfg := config.LoadOGInitEnv()
+	cfg, cfgErr := config.LoadOGInitEnv()
 	logger := logx.New(os.Stdout, "json", cfg.LogLevel).With("component", "og-init")
+	if cfgErr != nil {
+		logger.Error("invalid configuration", "error", cfgErr)
+		os.Exit(2)
+	}
 	logger.Info("starting", "version", version.Version)
 	if err := run(logger, cfg); err != nil {
 		logger.Error("og-init exited", "error", err)
@@ -130,14 +133,14 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint) error {
 		return err
 	}
 	agent := &oginit.AgentExec{
-		UID: agentUID, GID: agentGID, Home: agentHome, T3Home: t3Home,
-		T3Bin: cfg.T3Bin, Self: self,
+		UID: uint32(cfg.AgentUID), GID: uint32(cfg.AgentGID), Home: agentHome, T3Home: t3Home, //nolint:gosec // 已校验范围
+		T3Bin: cfg.T3Bin, Self: self, Port: cfg.T3Port,
 	}
 	t3 := oginit.NewProc("t3", oginit.Stdout, logger)
 	t3.Signal = oginit.SignalAs(self)
 	runtime := &oginit.T3Runtime{Proc: t3, Agent: agent, Grace: 10 * time.Second}
 
-	prepareRuntimeState(logger)
+	prepareRuntimeState(logger, cfg.RuntimeUID, cfg.RuntimeGID)
 	// /run 是 tmpfs，属 root；套接字对所有人可连接，授权依据是内核提供的对端 uid（没有 CAP_CHOWN，无法改属组）。
 	if err := os.MkdirAll(runDir, 0o755); err != nil { //nolint:gosec // 目录本身不含敏感内容
 		return err
@@ -151,7 +154,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint) error {
 	if err := os.Chmod(socketPath, 0o666); err != nil { //nolint:gosec // 见上：按对端 uid 授权
 		return err
 	}
-	srv := &oginit.Server{Runtime: runtime, Agent: agent, PeerUID: oginit.UnixPeerUID, AllowedUID: runtimeUID, Logger: logger}
+	srv := &oginit.Server{Runtime: runtime, Agent: agent, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger} //nolint:gosec // 已校验范围
 	go func() {
 		if err := srv.Serve(lis); err != nil {
 			logger.Error("init.sock stopped", "error", err)
@@ -162,7 +165,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint) error {
 	ra.Signal = oginit.SignalAs(self)
 	ra.Run(oginit.ProcSpec{
 		Path: cfg.RuntimeAgentBin,
-		Env:  runtimeAgentEnv(), UID: runtimeUID, GID: runtimeGID, Dir: "/",
+		Env:  runtimeAgentEnv(), UID: uint32(cfg.RuntimeUID), GID: uint32(cfg.RuntimeGID), Dir: "/", //nolint:gosec // 已校验范围
 	}, 0)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -213,7 +216,7 @@ func scrubSubscriptions(ctx context.Context, agent *oginit.AgentExec, logger *sl
 // 无法保存证书）。
 const runtimeStateDir = "/var/lib/opengent-runtime"
 
-func prepareRuntimeState(logger *slog.Logger) {
+func prepareRuntimeState(logger *slog.Logger, runtimeUID, runtimeGID int) {
 	// 父目录（/var/lib）可能不存在：以 0755 创建，否则 og-runtime 无法进入。
 	if err := os.MkdirAll(filepath.Dir(runtimeStateDir), 0o755); err != nil { //nolint:gosec // 公共父目录
 		logger.Warn("create runtime state parent directory", "dir", filepath.Dir(runtimeStateDir), "error", err)
@@ -228,7 +231,7 @@ func prepareRuntimeState(logger *slog.Logger) {
 		logger.Warn("stat runtime state directory", "dir", runtimeStateDir, "error", err)
 		return
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid == runtimeUID {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) == runtimeUID {
 		return // 执行目标已挂载为 og-runtime 所有（Docker、K8s 的 tmpfs）
 	}
 	if err := os.Chown(runtimeStateDir, runtimeUID, runtimeGID); err != nil {

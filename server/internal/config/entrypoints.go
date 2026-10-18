@@ -166,15 +166,41 @@ type OGInitEntrypoint struct {
 	LogLevel        string
 	T3Bin           string
 	RuntimeAgentBin string
+	// AgentUID / AgentGID 与 RuntimeUID / RuntimeGID 是 agent 与 og-runtime 的身份。容器目标使用镜像中的 10001 / 10002；
+	// SSH 目标的实例共用主机内核，每个实例分配独立的主机 UID（D-065）。
+	AgentUID, AgentGID     int
+	RuntimeUID, RuntimeGID int
+	// T3Port 是 T3 Runtime 在回环上的端口（SSH 目标的实例共用主机网络，每个实例一个端口）。
+	T3Port int
 }
 
 // LoadOGInitEnv 读取 og-init 环境配置。
-func LoadOGInitEnv() OGInitEntrypoint {
-	return OGInitEntrypoint{
+func LoadOGInitEnv() (OGInitEntrypoint, error) {
+	c := OGInitEntrypoint{
 		LogLevel:        envValue("OPENGENT_LOG_LEVEL", "info"),
 		T3Bin:           envValue("OPENGENT_T3_BIN", "/usr/local/bin/t3"),
 		RuntimeAgentBin: envValue("OPENGENT_RUNTIME_AGENT_BIN", "/opt/opengent/runtime/runtime-agent"),
 	}
+	var errsList []error
+	get := func(key string, fallback int) int {
+		v, err := envUID(key, fallback)
+		if err != nil {
+			errsList = append(errsList, err)
+		}
+		return v
+	}
+	c.AgentUID = get("OPENGENT_AGENT_UID", 10001)
+	c.AgentGID = get("OPENGENT_AGENT_GID", c.AgentUID)
+	c.RuntimeUID = get("OPENGENT_RUNTIME_UID", 10002)
+	c.RuntimeGID = get("OPENGENT_RUNTIME_GID", c.RuntimeUID)
+	c.T3Port = get("OPENGENT_T3_PORT", 3773)
+	if c.T3Port < 1 || c.T3Port > 65535 {
+		errsList = append(errsList, fmt.Errorf("OPENGENT_T3_PORT=%d is not a TCP port", c.T3Port))
+	}
+	if c.AgentUID == 0 || c.RuntimeUID == 0 || c.AgentUID == c.RuntimeUID {
+		errsList = append(errsList, errors.New("agent and og-runtime must be distinct non-root users"))
+	}
+	return c, errors.Join(errsList...)
 }
 
 // OGCTLEntrypoint 是命令行客户端的环境配置。

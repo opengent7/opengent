@@ -2,6 +2,7 @@ package oginit
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +27,8 @@ type AgentExec struct {
 	T3Bin    string
 	// Self 是 og-init 自身路径，用于以 agent 身份执行 write-files 子命令。
 	Self string
+	// Port 是 T3 在回环上的端口，为 0 时使用 3773。
+	Port int
 }
 
 // CapabilityApplyError 表示计划已被正确解析，但一个或多个 Agent 适配器未能达到期望状态。
@@ -58,7 +62,7 @@ func (a *AgentExec) RuntimeSpec(env map[string]string) ProcSpec {
 	e = append(e, "T3CODE_SERVER_BROWSER_SANDBOX=0")
 	e = append(e, "T3CODE_OPENGENT_PLATFORM=1")
 	return ProcSpec{
-		Path: a.T3Bin, Args: []string{"serve", "--host", "127.0.0.1", "--port", "3773", "--no-browser"},
+		Path: a.T3Bin, Args: []string{"serve", "--host", "127.0.0.1", "--port", strconv.Itoa(cmp.Or(a.Port, 3773)), "--no-browser"},
 		Env: e, UID: a.UID, GID: a.GID, Dir: a.Home, DropLine: dropSecretLine,
 	}
 }
