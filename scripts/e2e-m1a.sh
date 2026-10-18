@@ -28,6 +28,7 @@
 #   E2E_M2=1                      与 E2E_TARGET=k8s、E2E_M3 一起使用（make e2e-m2）：启用对象存储，成员 Web 用例之后在 K8s 实例上
 #                                 检查出站负向用例、快照 / 重建往返与休眠唤醒（ogctl e2e-m1a m2）；随后卸载 Operator，把同一集群
 #                                 以 API 直连（模式 B）接入，对模式 B 的实例再检查一遍
+#   E2E_OBJECTSTORE=1             启用本地对象存储（E2E_M2 自动启用）：快照与重建，例如 Docker 目标上的重建用例
 #   E2E_K8S_API_SERVER=URL        与 E2E_M2 一起使用：控制面（Compose 容器中）访问集群 API Server 的 https 地址，默认取 kubeconfig
 #   E2E_SANDBOX_LEVEL=gvisor      与 E2E_TARGET=k8s 一起使用：实例规格的沙箱等级（M2 N2；集群需有 handler 为 runsc 的 RuntimeClass）
 #   E2E_NO_BUILD=1                不构建平台镜像，使用已存在的 opengent/{server,gateway}:<E2E_IMAGE_TAG> 与
@@ -164,12 +165,17 @@ cp deploy/compose/.env.example "$ENV_FILE"
     echo "OPENGENT_ENROLL_PUBLIC_ADDR=127.0.0.1:${E2E_ENROLL_PORT:-8443}"
     echo "OPENGENT_HUB_PUBLIC_ADDR=127.0.0.1:${E2E_HUB_PORT:-8444}"
   fi
-  if [ "${E2E_M2:-}" = 1 ]; then
+  if [ "${E2E_M2:-}" = 1 ] || [ "${E2E_OBJECTSTORE:-}" = 1 ]; then
     # 快照经预签名 URL 在实例中直接上传 / 下载：对象存储使用 Compose 网络中的固定地址（K8s 集群可直接访问）。
     if [ -n "${E2E_K8S_PLATFORM_HOST:-}" ]; then
       # 集群不能访问 Compose 容器地址时（同 E2E_K8S_PLATFORM_HOST），对象存储也发布在该宿主机地址上。
       echo "OPENGENT_OBJECTSTORE__ENDPOINT=$E2E_K8S_PLATFORM_HOST:${E2E_OBJECTSTORE_PORT:-9100}"
       echo "OPENGENT_OBJECTSTORE_BIND=$E2E_K8S_PLATFORM_HOST"
+    elif [ "$TARGET" = docker ]; then
+      # Docker 机器的出站代理在自己的网桥上，访问不到 Compose 网络；对象存储发布在宿主机默认网桥的网关地址上。
+      gw=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+      echo "OPENGENT_OBJECTSTORE__ENDPOINT=$gw:${E2E_OBJECTSTORE_PORT:-9100}"
+      echo "OPENGENT_OBJECTSTORE_BIND=$gw"
     else
       echo "OPENGENT_OBJECTSTORE__ENDPOINT=$SUBNET_PREFIX.12:9000"
     fi
@@ -200,7 +206,7 @@ chmod 600 "$ENV_FILE"
 echo "==> starting the platform (Compose project $PROJECT)"
 BUILD_FLAG=--build
 [ -z "${E2E_NO_BUILD:-}" ] || BUILD_FLAG=--no-build
-if [ "${E2E_M2:-}" = 1 ]; then
+if [ "${E2E_M2:-}" = 1 ] || [ "${E2E_OBJECTSTORE:-}" = 1 ]; then
   echo "==> starting the object store and creating the bucket"
   compose --profile objectstore up -d --wait objectstore
   secret=$(grep '^OPENGENT_OBJECTSTORE__SECRET_KEY=' "$ENV_FILE" | cut -d= -f2-)
@@ -263,7 +269,7 @@ if [ "$TARGET" = k8s ]; then
   fi
 else
   echo "==> registering this host as a Docker machine"
-  compose --profile node build -q node egress
+  [ -n "${E2E_NO_BUILD:-}" ] || compose --profile node build -q node egress
   # shellcheck disable=SC2086 # ARGS 是多个参数
   cat "${STATE}.node-token" | compose --profile node run -T --rm --no-deps node register --state-dir /var/lib/opengent-node $ARGS
   rm -f "${STATE}.node-token"
