@@ -4,7 +4,7 @@
 > 最后核对：2026-10-17（基线提交 356d02c；平台能力为当日公开文档与报道，接入前须复核）
 > 关联代码：server/internal/lifecycle/、server/internal/tunnel/、server/internal/provider/
 
-本文评估"保留自研 K8s / K3s 沙箱能力，同时接入 OpenSandbox、E2B、CubeSandbox、Perplexity SPACE、Vercel Sandbox、微软沙箱（Azure Container Apps 动态会话）等第三方沙箱平台，并抽象统一接口"的提议，给出结论、接入门槛、首批范围与架构改动。需求口径以 PRD §8.1、§8.8 为准，决策见 `decisions.md` D-046，任务拆分见 `plan-m2-k8s-reliability.md` U 线。
+本文评估"保留自研 K8s / K3s 沙箱能力，同时接入 OpenSandbox、E2B、CubeSandbox、Perplexity SPACE、Vercel Sandbox、微软沙箱（Azure Container Apps 动态会话）等第三方沙箱平台，并抽象统一接口"的提议，给出结论、接入门槛、首批范围与架构改动。需求口径以 PRD §8.1、§8.8 为准，决策见 `decisions.md` D-046，任务拆分见 `archive/plan-m2-k8s-reliability.md` U 线。
 
 ## 一、结论
 

@@ -28,7 +28,7 @@
 
 ### 1.1 推荐的最小实现
 
-> 2026-10-17 补充（D-057）：M2 先交付"模型凭据代换"最小版（`plan-m2-k8s-reliability.md` V 线）：Runtime Agent 在实例回环地址提供模型端点、Key 为占位值，Gateway 凭据代换端点只改写认证头后转发到供应商。本方案在其上演进：实例内端点、占位凭据与适配器保持不变，平台侧由 Model Gateway 接管（占位凭据换成虚拟 Key，增加路由、账户池与用量）。下文"只下发 Gateway URL 和虚拟 Key"的要求，在最小版中由本地端点 + 占位凭据满足。
+> 2026-10-17 补充（D-057）：M2 先交付"模型凭据代换"最小版（`archive/plan-m2-k8s-reliability.md` V 线）：Runtime Agent 在实例回环地址提供模型端点、Key 为占位值，Gateway 凭据代换端点只改写认证头后转发到供应商。本方案在其上演进：实例内端点、占位凭据与适配器保持不变，平台侧由 Model Gateway 接管（占位凭据换成虚拟 Key，增加路由、账户池与用量）。下文"只下发 Gateway URL 和虚拟 Key"的要求，在最小版中由本地端点 + 占位凭据满足。
 
 - 新增 OpenGent Model Gateway，统一虚拟 Key 校验、租户/项目/成员授权、路由和 LLM 用量事件；fork Magpie 的协议、供应商适配、账户调度等核心作为自有 Provider 的实现基础。
 - 定义 **OpenGent Model Gateway Plugin Contract**，区分 `native` 与 `external_connector`；首批稳定 `plugin_key` 为 `opengent`、`cliproxyapi`、`new-api`、`sub2api`，数据库资源 ID 另用 `mgp_` 前缀。该契约与 T3 的 `ProviderDriver` / `ProviderAdapterV2` 分开。自有插件编译进受控 Gateway，三个 connector 通过受限通道调用外部服务。
