@@ -198,6 +198,9 @@
       "saas": "SaaS"
     },
     "endpoint": "平台 API 地址",
+    "sandboxUrl": "沙箱流量地址",
+    "sandboxUrlHelp": "自托管的 E2B 平台填写其 client-proxy 地址（E2B Embed 为 http://<主机>:3002）；E2B 云留空。",
+    "plainHttp": "E2B 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。",
     "concurrency": "并发限额",
     "concurrencyHelp": "平台账号可同时运行的实例数；自有机器没有容量时实例才调度到这里。",
     "concurrencyValue": "{running} / {max}",
@@ -214,6 +217,9 @@
     "verify": "重新校验",
     "verified": "已重新校验",
     "replace": "更换 API Key",
-    "noDriver": "暂无可用驱动"
+    "noDriver": "暂无可用驱动",
+    "templates": "模板",
+    "templatesHelp": "实例由 Runtime 镜像构建的模板创建。校验通过后预先构建默认版本与默认规格的模板，其余在首次启动时构建。",
+    "templateResources": "{cpu} vCPU · {memory} MiB"
   }
 }

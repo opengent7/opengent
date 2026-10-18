@@ -343,9 +343,12 @@ type Querier interface {
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]ListProjectsForMemberPageRow, error)
 	// 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error)
+	// 需要续期的实例（M2 U7）：运行中、位于指定驱动的沙箱目标上。跨租户，只在平台作用域中调用。
+	ListRenewableSandboxInstances(ctx context.Context, arg ListRenewableSandboxInstancesParams) ([]ListRenewableSandboxInstancesRow, error)
 	// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
 	ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error)
 	ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error)
+	ListSandboxTemplates(ctx context.Context, arg ListSandboxTemplatesParams) ([]SandboxTemplate, error)
 	// 调度候选：指定目标下的节点及其已分配资源（占用计算资源的实例之和）。
 	ListSchedulableNodes(ctx context.Context, arg ListSchedulableNodesParams) ([]ListSchedulableNodesRow, error)
 	// 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）。
@@ -523,6 +526,8 @@ type Querier interface {
 	UpsertCapabilityAssignment(ctx context.Context, arg UpsertCapabilityAssignmentParams) error
 	UpsertInstanceCapability(ctx context.Context, arg UpsertInstanceCapabilityParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
+	// 记录目标上模板的构建状态（M2 U7）。
+	UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 	UpsertTargetK8sCredential(ctx context.Context, arg UpsertTargetK8sCredentialParams) (TargetK8sCredential, error)
 	UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantSSOProviderParams) (TenantSsoProvider, error)

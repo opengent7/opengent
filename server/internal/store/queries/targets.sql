@@ -163,8 +163,9 @@ WHERE t.access_mode = 'api'
 ORDER BY t.id;
 
 -- name: InsertTargetSandboxConfig :one
-INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by,
+                                    sandbox_url)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING *;
 
 -- name: GetTargetSandboxConfig :one
@@ -205,3 +206,23 @@ ORDER BY c.target_id;
 
 -- name: GetTargetType :one
 SELECT type FROM execution_targets WHERE tenant_id = $1 AND id = $2;
+
+-- name: UpsertSandboxTemplate :exec
+-- 记录目标上模板的构建状态（M2 U7）。
+INSERT INTO sandbox_templates (target_id, tenant_id, name, image, cpu_count, memory_mb, status, error)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (target_id, name) DO UPDATE
+SET image = EXCLUDED.image, cpu_count = EXCLUDED.cpu_count, memory_mb = EXCLUDED.memory_mb, status = EXCLUDED.status,
+    error = EXCLUDED.error, updated_at = now()
+WHERE sandbox_templates.tenant_id = EXCLUDED.tenant_id;
+
+-- name: ListSandboxTemplates :many
+SELECT * FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2 ORDER BY updated_at DESC LIMIT 50;
+
+-- name: ListRenewableSandboxInstances :many
+-- 需要续期的实例（M2 U7）：运行中、位于指定驱动的沙箱目标上。跨租户，只在平台作用域中调用。
+SELECT i.id, i.tenant_id, i.target_id::text AS target_id
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.state = ANY(sqlc.arg('states')::text[]) AND c.driver = ANY(sqlc.arg('drivers')::text[])
+ORDER BY i.id;

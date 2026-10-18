@@ -1,0 +1,525 @@
+// Package e2b 是 E2B 协议的沙箱驱动（需求文档 §8.8.2；M2 U7）：E2B 云、E2B Embed（官方单机版）与 CubeSandbox 等兼容实现
+// 共用，各实现的差异在驱动内处理。实例由 OpenGent Runtime 镜像构建的模板创建（模板按"镜像 × 规格"命名，首次需要时
+// 用目标自己的平台凭据构建）；模板的启动命令在构建期执行并随快照保存，看不到创建时的变量，因此沙箱创建或恢复后经 envd
+// 以 root 启动 og-init（幂等）。休眠映射为平台暂停（保留文件系统与内存）；单次运行有时长上限，控制面定期续期，到期未续
+// 时平台自动暂停而不是销毁。出站只放行 Gateway（实例经实例主动隧道访问与出站）。
+package e2b
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+)
+
+const (
+	// apiKeyHeader 是 E2B API 的认证头。
+	apiKeyHeader = "X-API-KEY"
+	// envdPort 是沙箱内 envd 的端口；平台的沙箱流量入口按请求头路由到它。
+	envdPort = 49983
+	// metaInstance 是标记沙箱所属实例的元数据键。
+	metaInstance = "opengent.instance"
+	// callTimeout 是单次平台调用的上限（模板构建与等待另有总上限：调用方 ctx）。
+	callTimeout = 60 * time.Second
+)
+
+// startScript 以 root 在沙箱中启动 og-init：已在运行时不重复启动（恢复的内存快照中进程仍在）；冷启动后 /run 为空，重新启动。
+// og-init 脱离 envd 的会话，tini（镜像中有时）作为子进程回收者。
+const startScript = `p=/run/opengent-init.pid
+if [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null; then exit 0; fi
+init=/opt/opengent/runtime/og-init
+if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- "$init"; fi
+setsid "$@" </dev/null >>/var/log/opengent-init.log 2>&1 &
+echo $! >"$p"`
+
+// supportedDomains 是 E2B 云的沙箱域名，沙箱流量经统一入口 sandbox.<domain>（与官方 SDK 一致）。
+var supportedDomains = []string{"e2b.app", "e2b.dev", "e2b.pro", "e2b-staging.dev"}
+
+// Driver 实现 sandbox.Driver、sandbox.Renewer 与 sandbox.TemplatePreparer。
+type Driver struct {
+	// Allow 是实例可以访问的平台地址（host:port：注册服务、Tunnel Hub、凭据代换端点）；其余出站一律拒绝。E2B 的出站规则
+	// 不区分端口，按主机放行。
+	Allow []string
+	// HTTP 为空时使用默认客户端。
+	HTTP *http.Client
+	// PollInterval 是等待模板构建与状态变化的轮询间隔，默认 2 秒。
+	PollInterval time.Duration
+	// TTL 是每次创建、恢复与续期设置的剩余运行时长，默认 1 小时；控制面在到期前续期（Renew）。
+	TTL time.Duration
+	// Templates 记录模板构建状态（展示用，可为空）；模板是否可用以平台为准。
+	Templates sandbox.TemplateRecorder
+}
+
+var (
+	_ sandbox.Driver           = (*Driver)(nil)
+	_ sandbox.Renewer          = (*Driver)(nil)
+	_ sandbox.TemplatePreparer = (*Driver)(nil)
+)
+
+// Capabilities 实现 sandbox.Driver。
+func (d *Driver) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
+		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSelfHosted,
+		UserIsolation: true, CustomImage: true,
+	}
+}
+
+// apiError 是平台返回的错误。
+type apiError struct {
+	Status    int
+	Code      int    `json:"code"`
+	ErrorCode string `json:"error_code"`
+	Message   string `json:"message"`
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("e2b: HTTP %d %s", e.Status, strings.TrimSpace(e.ErrorCode+" "+e.Message))
+}
+
+func notFound(err error) bool {
+	var e *apiError
+	return errors.As(err, &e) && e.Status == http.StatusNotFound
+}
+
+func conflict(err error) bool {
+	var e *apiError
+	return errors.As(err, &e) && e.Status == http.StatusConflict
+}
+
+func (d *Driver) client() *http.Client {
+	if d.HTTP != nil {
+		return d.HTTP
+	}
+	return http.DefaultClient
+}
+
+func (d *Driver) ttlSeconds() int {
+	if d.TTL <= 0 {
+		return 3600
+	}
+	return int(d.TTL / time.Second)
+}
+
+func (d *Driver) interval() time.Duration {
+	if d.PollInterval <= 0 {
+		return 2 * time.Second
+	}
+	return d.PollInterval
+}
+
+func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, body, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(t.Endpoint, "/")+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set(apiKeyHeader, t.APIKey)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := d.client().Do(req)
+	if err != nil {
+		return fmt.Errorf("e2b: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode >= 300 {
+		e := &apiError{Status: resp.StatusCode}
+		_ = json.Unmarshal(raw, e)
+		return e
+	}
+	if out != nil && len(raw) > 0 {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+// Check 实现 sandbox.Driver：列出沙箱以校验 Endpoint 与 API Key。
+func (d *Driver) Check(ctx context.Context, endpoint, apiKey string) provider.SandboxCheck {
+	err := d.do(ctx, sandbox.Target{Endpoint: endpoint, APIKey: apiKey}, http.MethodGet, "/v2/sandboxes?limit=1", nil, nil)
+	var e *apiError
+	switch {
+	case err == nil:
+		return provider.SandboxCheck{Reachable: true, Authorized: true}
+	case errors.As(err, &e) && (e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden):
+		return provider.SandboxCheck{Reachable: true, Error: "the API key was rejected"}
+	case errors.As(err, &e):
+		return provider.SandboxCheck{Reachable: true, Error: e.Error()}
+	}
+	return provider.SandboxCheck{Error: err.Error()}
+}
+
+// listed 是列表中的沙箱（只取用到的字段）。
+type listed struct {
+	SandboxID string `json:"sandboxID"`
+	State     string `json:"state"`
+}
+
+// session 是创建、恢复返回的沙箱：envd 的访问令牌与沙箱流量的域名。
+type session struct {
+	SandboxID       string  `json:"sandboxID"`
+	EnvdAccessToken string  `json:"envdAccessToken"`
+	Domain          *string `json:"domain"`
+}
+
+// find 返回实例的沙箱（运行中或暂停中）；没有时返回 nil。
+func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) (*listed, error) {
+	q := url.Values{"metadata": {url.QueryEscape(metaInstance) + "=" + url.QueryEscape(instanceID)}, "state": {"running", "paused"}}
+	var items []listed
+	if err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes?"+q.Encode(), nil, &items); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	return &items[0], nil
+}
+
+// Ensure 实现 sandbox.Driver：已有沙箱时恢复（暂停中）或保持，没有时由模板创建；随后确保 og-init 在运行。
+func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
+	s, err := d.find(ctx, t, r.Instance.ID)
+	if err != nil {
+		return err
+	}
+	var sess session
+	if s != nil {
+		// connect 恢复暂停的沙箱并只延长剩余时长；返回 envd 令牌。
+		if err := d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/connect", map[string]any{"timeout": d.ttlSeconds()}, &sess); err != nil {
+			return err
+		}
+	} else {
+		tpl, err := d.template(ctx, t, r.Image, r.Resources)
+		if err != nil {
+			return err
+		}
+		if err := d.do(ctx, t, http.MethodPost, "/sandboxes", d.createRequest(tpl, r), &sess); err != nil {
+			return err
+		}
+	}
+	if sess.SandboxID == "" && s != nil {
+		sess.SandboxID = s.SandboxID
+	}
+	return d.startInit(ctx, t, sess, r.Env)
+}
+
+// createRequest 组装创建请求：模板、元数据、到期自动暂停（保留内存）与只放行 Gateway 的出站规则。
+func (d *Driver) createRequest(tpl string, r provider.EnsureRequest) map[string]any {
+	var allow []string
+	for _, a := range d.Allow {
+		if host, _, err := net.SplitHostPort(a); err == nil && !slices.Contains(allow, host) {
+			allow = append(allow, host)
+		}
+	}
+	return map[string]any{
+		"templateID": tpl,
+		"timeout":    d.ttlSeconds(),
+		"autoPause":  true,
+		"metadata":   map[string]string{metaInstance: r.Instance.ID, "opengent.tenant": r.Instance.TenantID},
+		"network":    map[string]any{"denyOut": []string{"0.0.0.0/0"}, "allowOut": allow},
+	}
+}
+
+// Stop 实现 sandbox.Driver：暂停沙箱（进程、内存与文件系统保留）。没有沙箱或已暂停时视为已停止。
+func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	s, err := d.find(ctx, t, r.Instance.ID)
+	if err != nil || s == nil || s.State == "paused" {
+		return err
+	}
+	err = d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/pause", nil, nil)
+	if err != nil && !conflict(err) {
+		return err
+	}
+	return d.waitState(ctx, t, r.Instance.ID, "paused")
+}
+
+// waitState 轮询实例的沙箱直到进入 want。
+func (d *Driver) waitState(ctx context.Context, t sandbox.Target, instanceID, want string) error {
+	for {
+		s, err := d.find(ctx, t, instanceID)
+		if err != nil {
+			return err
+		}
+		if s == nil {
+			return fmt.Errorf("e2b: the sandbox of %s disappeared while waiting for %s", instanceID, want)
+		}
+		if s.State == want {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("e2b: waiting for the sandbox of %s to become %s: %w", instanceID, want, ctx.Err())
+		case <-time.After(d.interval()):
+		}
+	}
+}
+
+// Delete 实现 sandbox.Driver：删除沙箱与其数据。没有沙箱时视为已删除。
+func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
+	s, err := d.find(ctx, t, r.Instance.ID)
+	if err != nil || s == nil {
+		return err
+	}
+	if err := d.do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(s.SandboxID), nil, nil); err != nil && !notFound(err) {
+		return err
+	}
+	return nil
+}
+
+// Renew 实现 sandbox.Renewer：把运行中沙箱的剩余时长重置为 TTL。没有沙箱或已暂停时不处理（由下一次启动恢复）。
+func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Instance) error {
+	s, err := d.find(ctx, t, inst.ID)
+	if err != nil || s == nil || s.State != "running" {
+		return err
+	}
+	return d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/timeout", map[string]any{"timeout": d.ttlSeconds()}, nil)
+}
+
+// TemplateName 是镜像与规格对应的模板名：E2B 的 CPU 与内存由模板决定，不同规格需要不同模板。
+func TemplateName(image string, res provider.Resources) (name string, cpus, memMB int64) {
+	cpus = max((res.CPUMillis+999)/1000, 1)
+	memMB = max(res.MemoryBytes>>20, 512)
+	memMB += memMB % 2 // 平台要求偶数
+	sum := sha256.Sum256([]byte(image))
+	return fmt.Sprintf("opengent-%s-c%d-m%d", hex.EncodeToString(sum[:6]), cpus, memMB), cpus, memMB
+}
+
+// templateBuild 是模板的一次构建（只取用到的字段）。
+type templateBuild struct {
+	BuildID   string    `json:"buildID"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"createdAt"`
+	Reason    *struct {
+		Message string `json:"message"`
+	} `json:"reason"`
+}
+
+// Prepare 确保目标上存在镜像与规格对应的模板（接入目标或 Runtime 版本变更后预先构建）。
+func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, res provider.Resources) error {
+	_, err := d.template(ctx, t, image, res)
+	return err
+}
+
+// template 返回可用的模板名：已有就绪的构建时直接使用，构建中时等待，没有或最近一次构建失败时构建。
+func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, res provider.Resources) (string, error) {
+	name, cpus, memMB := TemplateName(image, res)
+	rec := sandbox.Template{Name: name, Image: image, CPUCount: cpus, MemoryMB: memMB}
+	var alias struct {
+		TemplateID string `json:"templateID"`
+	}
+	err := d.do(ctx, t, http.MethodGet, "/templates/aliases/"+url.PathEscape(name), nil, &alias)
+	if err != nil && !notFound(err) {
+		return "", err
+	}
+	if err == nil {
+		var tpl struct {
+			Builds []templateBuild `json:"builds"`
+		}
+		if err := d.do(ctx, t, http.MethodGet, "/templates/"+url.PathEscape(alias.TemplateID), nil, &tpl); err != nil {
+			return "", err
+		}
+		slices.SortFunc(tpl.Builds, func(a, b templateBuild) int { return b.CreatedAt.Compare(a.CreatedAt) })
+		if len(tpl.Builds) > 0 {
+			switch b := tpl.Builds[0]; b.Status {
+			case "ready":
+				return name, nil
+			case "building", "waiting":
+				return name, d.waitBuild(ctx, t, alias.TemplateID, b.BuildID, rec)
+			}
+		}
+	}
+	var created struct {
+		TemplateID string `json:"templateID"`
+		BuildID    string `json:"buildID"`
+	}
+	if err := d.do(ctx, t, http.MethodPost, "/v3/templates", map[string]any{"name": name, "cpuCount": cpus, "memoryMB": memMB}, &created); err != nil {
+		return "", d.recordFailure(ctx, t, rec, err)
+	}
+	rec.Status = "building"
+	d.record(ctx, t, rec)
+	start := map[string]any{"fromImage": image}
+	if err := d.do(ctx, t, http.MethodPost, "/v2/templates/"+url.PathEscape(created.TemplateID)+"/builds/"+url.PathEscape(created.BuildID), start, nil); err != nil {
+		return "", d.recordFailure(ctx, t, rec, err)
+	}
+	return name, d.waitBuild(ctx, t, created.TemplateID, created.BuildID, rec)
+}
+
+// waitBuild 轮询构建状态直到就绪或失败。
+func (d *Driver) waitBuild(ctx context.Context, t sandbox.Target, templateID, buildID string, rec sandbox.Template) error {
+	for {
+		var st templateBuild
+		path := "/templates/" + url.PathEscape(templateID) + "/builds/" + url.PathEscape(buildID) + "/status?limit=0"
+		if err := d.do(ctx, t, http.MethodGet, path, nil, &st); err != nil {
+			return err
+		}
+		switch st.Status {
+		case "ready":
+			rec.Status = "ready"
+			d.record(ctx, t, rec)
+			return nil
+		case "error":
+			msg := "template build failed"
+			if st.Reason != nil && st.Reason.Message != "" {
+				msg = st.Reason.Message
+			}
+			return d.recordFailure(ctx, t, rec, fmt.Errorf("e2b: build of template %s: %s", rec.Name, msg))
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("e2b: waiting for template %s: %w", rec.Name, ctx.Err())
+		case <-time.After(d.interval()):
+		}
+	}
+}
+
+func (d *Driver) record(ctx context.Context, t sandbox.Target, rec sandbox.Template) {
+	if d.Templates != nil {
+		_ = d.Templates.RecordSandboxTemplate(ctx, t, rec)
+	}
+}
+
+func (d *Driver) recordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error) error {
+	rec.Status, rec.Error = "failed", err.Error()
+	d.record(ctx, t, rec)
+	return err
+}
+
+// envdURL 返回沙箱流量入口：目标显式配置的地址（自托管的 client-proxy）优先；E2B 云的域名经统一入口，其余按
+// <端口>-<沙箱>.<域名>。
+func envdURL(t sandbox.Target, sess session) (string, error) {
+	if t.SandboxURL != "" {
+		return strings.TrimRight(t.SandboxURL, "/"), nil
+	}
+	domain := ""
+	if sess.Domain != nil {
+		domain = *sess.Domain
+	}
+	if domain == "" {
+		u, err := url.Parse(t.Endpoint)
+		if err != nil {
+			return "", err
+		}
+		domain = strings.TrimPrefix(u.Hostname(), "api.")
+	}
+	if slices.Contains(supportedDomains, domain) {
+		return "https://sandbox." + domain, nil
+	}
+	return "https://" + strconv.Itoa(envdPort) + "-" + sess.SandboxID + "." + domain, nil
+}
+
+// startInit 经 envd 的进程接口（Connect 协议的服务端流）以 root 运行 startScript 并等待其退出。
+func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sess session, env map[string]string) error {
+	base, err := envdURL(t, sess)
+	if err != nil {
+		return err
+	}
+	msg, err := json.Marshal(map[string]any{
+		"process": map[string]any{"cmd": "/bin/sh", "args": []string{"-c", startScript}, "envs": maps.Clone(env), "cwd": "/"},
+	})
+	if err != nil {
+		return err
+	}
+	var body bytes.Buffer
+	body.WriteByte(0)
+	_ = binary.Write(&body, binary.BigEndian, uint32(len(msg))) //nolint:gosec // 请求只有几 KB
+	body.Write(msg)
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/process.Process/Start", &body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/connect+json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	req.Header.Set("E2b-Sandbox-Id", sess.SandboxID)
+	req.Header.Set("E2b-Sandbox-Port", strconv.Itoa(envdPort))
+	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("root:")))
+	if sess.EnvdAccessToken != "" {
+		req.Header.Set("X-Access-Token", sess.EnvdAccessToken)
+	}
+	resp, err := d.client().Do(req)
+	if err != nil {
+		return fmt.Errorf("e2b: start og-init: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return fmt.Errorf("e2b: start og-init: HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return readStartStream(resp.Body)
+}
+
+// readStartStream 读取进程事件流，直到进程结束；退出码非 0 或流以错误结束时返回错误。
+func readStartStream(r io.Reader) error {
+	for {
+		var head [5]byte
+		if _, err := io.ReadFull(r, head[:]); err != nil {
+			return fmt.Errorf("e2b: start og-init: the stream ended before the process exited: %w", err)
+		}
+		n := binary.BigEndian.Uint32(head[1:])
+		if n > 1<<20 {
+			return errors.New("e2b: start og-init: oversized stream message")
+		}
+		raw := make([]byte, n)
+		if _, err := io.ReadFull(r, raw); err != nil {
+			return fmt.Errorf("e2b: start og-init: %w", err)
+		}
+		if head[0]&0x02 != 0 { // 流结束消息：成功时没有 error
+			var end struct {
+				Error *struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			_ = json.Unmarshal(raw, &end)
+			if end.Error != nil {
+				return fmt.Errorf("e2b: start og-init: %s %s", end.Error.Code, end.Error.Message)
+			}
+			return errors.New("e2b: start og-init: the stream ended before the process exited")
+		}
+		var ev struct {
+			Event struct {
+				End *struct {
+					ExitCode int    `json:"exitCode"`
+					Status   string `json:"status"`
+					Error    string `json:"error"`
+				} `json:"end"`
+			} `json:"event"`
+		}
+		if err := json.Unmarshal(raw, &ev); err != nil {
+			return fmt.Errorf("e2b: start og-init: %w", err)
+		}
+		if e := ev.Event.End; e != nil {
+			if e.ExitCode != 0 || e.Error != "" {
+				return fmt.Errorf("e2b: start og-init: %s %s", e.Status, e.Error)
+			}
+			return nil
+		}
+	}
+}

@@ -154,6 +154,51 @@ test.describe("machines", () => {
     expect(state.targets.find((x) => x.id === "tgt_osb")?.sandbox?.key_last4).toBe("-key");
   });
 
+  test("connects a self-hosted E2B platform with its sandbox URL and shows templates", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/targets");
+    await page.getByRole("button", { name: "接入机器" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /沙箱平台/ }).click();
+    await dialog.getByRole("button", { name: "E2B 兼容", exact: true }).click();
+    // E2B Embed 只提供 HTTP：只允许私有 / 回环 IP。
+    await dialog.getByLabel("平台 API 地址").fill("http://e2b.example.com:3000");
+    await expect(
+      dialog.getByText("E2B 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。"),
+    ).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "下一步" })).toBeDisabled();
+    await dialog.getByLabel("平台 API 地址").fill("http://192.168.31.234:3000");
+    await dialog.getByLabel("沙箱流量地址").fill("http://192.168.31.234:3002");
+    await dialog.getByLabel("并发限额").fill("4");
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByLabel("名称").fill("embed");
+    await dialog.getByRole("button", { name: "下一步" }).click();
+    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
+    expect(state.writes.find((w) => w.key === "POST /targets")?.body).toMatchObject({
+      type: "sandbox",
+      sandbox: {
+        driver: "e2b",
+        endpoint: "http://192.168.31.234:3000",
+        sandbox_url: "http://192.168.31.234:3002",
+        max_concurrency: 4,
+      },
+    });
+    await dialog.getByLabel("API Key").fill("good-key");
+    await dialog.getByRole("button", { name: "保存并校验" }).click();
+    await expect(dialog.getByText("校验通过")).toBeVisible();
+    await dialog.getByRole("button", { name: "查看机器" }).click();
+
+    await expect(page).toHaveURL(/targets\/tgt_embed/);
+    await expect(page.getByText("http://192.168.31.234:3002")).toBeVisible();
+    const template = page
+      .getByRole("listitem")
+      .filter({ hasText: "registry.example.com/opengent/runtime:1.0.0" });
+    await expect(template.getByText("2 vCPU · 4096 MiB")).toBeVisible();
+    await expect(template.getByText("就绪", { exact: true })).toBeVisible();
+  });
+
   test("manages nodes, visibility and deletion of a machine", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/targets/tgt_main");

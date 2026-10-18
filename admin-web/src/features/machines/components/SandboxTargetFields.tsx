@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useTranslation } from "react-i18next";
 
 import { Checkbox } from "~/components/ui/checkbox";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 
@@ -11,6 +11,7 @@ export type SandboxInput = {
   driver: Driver["driver"] | "";
   hosting: "self-hosted" | "saas";
   endpoint: string;
+  sandboxUrl: string;
   maxConcurrency: string;
   region: string;
   dataProcessor: string;
@@ -21,11 +22,27 @@ export const emptySandboxInput: SandboxInput = {
   driver: "",
   hosting: "self-hosted",
   endpoint: "",
+  sandboxUrl: "",
   maxConcurrency: "5",
   region: "",
   dataProcessor: "",
   acknowledged: false,
 };
+
+/** E2B 平台的地址只允许 https，或私有 / 回环 IPv4 上的 http（与服务端一致；E2B Embed 只提供 HTTP）。 */
+export function secureOrPrivate(raw: string): boolean {
+  if (raw === "") return true;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol === "https:") return true;
+  return /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)\d{1,3}\.\d{1,3}(\.\d{1,3})?$/.test(
+    u.hostname,
+  );
+}
 
 /** 沙箱配置是否可以提交（与服务端的校验一致，需求文档 §8.8.3、§8.8.4）。 */
 export function sandboxInputValid(v: SandboxInput): boolean {
@@ -33,10 +50,14 @@ export function sandboxInputValid(v: SandboxInput): boolean {
   if (
     v.driver === "" ||
     !/^https?:\/\/\S+$/.test(v.endpoint) ||
+    (v.sandboxUrl !== "" && !/^https?:\/\/\S+$/.test(v.sandboxUrl)) ||
     !Number.isInteger(n) ||
     n < 1 ||
     n > 10000
   ) {
+    return false;
+  }
+  if (v.driver === "e2b" && (!secureOrPrivate(v.endpoint) || !secureOrPrivate(v.sandboxUrl))) {
     return false;
   }
   return (
@@ -51,6 +72,7 @@ export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTarg
     driver: v.driver as Driver["driver"],
     hosting: v.hosting,
     endpoint: v.endpoint.trim(),
+    ...(v.driver === "e2b" && v.sandboxUrl !== "" ? { sandbox_url: v.sandboxUrl } : {}),
     max_concurrency: Number(v.maxConcurrency),
     ...(v.hosting === "saas"
       ? {
@@ -73,6 +95,10 @@ export function SandboxTargetFields({ drivers, value, onChange }: SandboxTargetF
   const { t } = useTranslation("machines");
   const driver = drivers.find((d) => d.driver === value.driver);
   const set = (patch: Partial<SandboxInput>) => onChange({ ...value, ...patch });
+  const plainHttp =
+    value.driver === "e2b" &&
+    /^https?:\/\/\S+$/.test(value.endpoint) &&
+    (!secureOrPrivate(value.endpoint) || !secureOrPrivate(value.sandboxUrl));
   return (
     <FieldGroup>
       <Field>
@@ -128,7 +154,21 @@ export function SandboxTargetFields({ drivers, value, onChange }: SandboxTargetF
           value={value.endpoint}
           onChange={(e) => set({ endpoint: e.target.value.trim() })}
         />
+        {plainHttp ? <FieldError>{t("sandbox.plainHttp")}</FieldError> : null}
       </Field>
+      {value.driver === "e2b" ? (
+        <Field>
+          <FieldLabel htmlFor="sandbox-url">{t("sandbox.sandboxUrl")}</FieldLabel>
+          <Input
+            id="sandbox-url"
+            className="font-mono"
+            placeholder="http://10.0.0.5:3002"
+            value={value.sandboxUrl}
+            onChange={(e) => set({ sandboxUrl: e.target.value.trim() })}
+          />
+          <FieldDescription>{t("sandbox.sandboxUrlHelp")}</FieldDescription>
+        </Field>
+      ) : null}
       <Field>
         <FieldLabel htmlFor="sandbox-concurrency">{t("sandbox.concurrency")}</FieldLabel>
         <Input

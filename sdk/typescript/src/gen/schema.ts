@@ -4608,6 +4608,8 @@ export interface components {
             max_concurrency: number;
             /** @description `saas` 必须为 true：租户管理员确认代码与密钥将进入第三方平台（§8.8.4） */
             acknowledge_data_processing?: boolean;
+            /** @description 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http */
+            sandbox_url?: string;
         };
         SandboxTargetConfig: {
             /** @enum {string} */
@@ -4623,6 +4625,22 @@ export interface components {
             /** @description API Key 末 4 位；空表示尚未填写 */
             key_last4: string;
             check?: components["schemas"]["SandboxCheck"];
+            /** @description 沙箱流量入口（`e2b`）；空表示按平台约定推导 */
+            sandbox_url?: string;
+            /** @description 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建 */
+            templates?: components["schemas"]["SandboxTemplate"][];
+        };
+        SandboxTemplate: {
+            name: string;
+            image: string;
+            cpu_count: number;
+            memory_mb: number;
+            /** @enum {string} */
+            status: "building" | "ready" | "failed";
+            /** @description 构建失败的原因（平台返回） */
+            error: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         SandboxCheck: {
             ok: boolean;

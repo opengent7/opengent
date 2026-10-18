@@ -1,10 +1,10 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 U6：OpenSandbox 驱动）
-> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go
+> 最后核对：2026-10-18（M2 U7：E2B 协议驱动，尚未注册）
+> 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go
 
-沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-platform.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前只有 `opensandbox`（自托管）。
+沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-platform.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前只有 `opensandbox`（自托管）；`e2b` 已实现，在 E2B Embed 与 CubeSandbox 上通过一致性测试后注册。
 
 ## OpenSandbox（自托管）
 
@@ -31,3 +31,21 @@ OpenSandbox 服务端的要求（Docker 后端）：
 ### 验证
 
 `TestOpenSandboxConformance`（`OPENGENT_TEST_OPENSANDBOX=1`，在 Linux 测试容器中运行）：以 Docker 后端的 OpenSandbox release-1.1.1 运行 Provider 一致性测试——创建、幂等、经实例主动隧道访问 Runtime Agent、暂停后数据保留、恢复后家目录与 Workspace 完整、删除后沙箱与命名卷都不存在。
+
+## E2B 协议（E2B 云、E2B Embed、CubeSandbox；驱动尚未注册）
+
+平台以 E2B API（认证头 `X-API-KEY`）管理沙箱，按 E2B 官方行为实现，兼容实现的差异在驱动内处理：
+
+- 模板：E2B 的沙箱由模板创建，CPU 与内存由模板决定。平台按"Runtime 镜像 × 规格"命名模板（`opengent-<镜像摘要>-c<vCPU>-m<MiB>`），用目标自己的 API Key 构建（平台不持有各沙箱平台的构建凭据）：凭据校验通过后后台构建默认 Runtime 版本 × 租户默认规格；其他组合在实例首次启动时构建，构建期间实例停在启动中，失败按启动失败处理。构建状态显示在机器详情中。Runtime 镜像必须能被平台拉取。
+- 启动：沙箱以 `autoPause` 创建（单次运行到期时暂停而不是销毁），元数据 `opengent.instance` 标记实例。模板的启动命令在构建期执行并随快照保存，看不到创建时的变量，因此平台在创建或恢复后经 envd（沙箱内 49983 端口，经平台的沙箱流量入口）以 root 启动 og-init，已在运行时不重复启动。
+- 沙箱流量入口：E2B 云按官方约定推导（`https://sandbox.<域名>`）；自托管平台必须在目标上填写 `sandbox_url`（E2B Embed 为 client-proxy 的 `http://<主机>:3002`）。
+- 传输安全：E2B Embed 只提供 HTTP。`e2b` 目标的 Endpoint 与沙箱流量地址只允许 https，或私有 / 回环 IP 上的 http（平台 API Key 与 envd 令牌不经公网明文传输）。
+- 出站：`denyOut 0.0.0.0/0`，只放行平台的注册服务、Tunnel Hub 与凭据代换端点的主机（E2B 的出站规则不区分端口）。
+- 休眠为暂停（保留文件系统与内存），唤醒为恢复；删除即删除沙箱与数据，没有独立的数据卷。
+- 续期：控制面每 5 分钟把运行中实例的剩余时长重置为 1 小时；续期失败时平台到期自动暂停，下一次进入实例时唤醒。
+
+E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：模板构建使用 overlayfs 的 `lowerdir+`，6.1 内核上构建失败）。
+
+### 验证
+
+`TestE2BConformance`：环境变量 `OPENGENT_TEST_E2B_ENDPOINT`、`OPENGENT_TEST_E2B_SANDBOX_URL`、`OPENGENT_TEST_E2B_API_KEY`、`OPENGENT_TEST_E2B_IMAGE`（平台能拉取的 Runtime 镜像）与 `OPENGENT_TEST_E2B_PLATFORM_HOST`（沙箱访问测试平台用的宿主机地址）指定平台时运行，覆盖创建（含模板构建）、幂等、经实例主动隧道访问、暂停后数据保留、恢复后数据完整、删除与续期。尚未在真实平台上通过。

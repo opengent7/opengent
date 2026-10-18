@@ -161,6 +161,20 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 		t.Fatalf("running instances on the target: %v", got)
 	}
 
+	// 续期：只处理运行中、位于需要续期的驱动上的实例。
+	var renewed []provider.Instance
+	renew := func(_ context.Context, inst provider.Instance) error {
+		renewed = append(renewed, inst)
+		return nil
+	}
+	if err := service.NewSandboxRenewer(db, []string{"e2b"}, renew, discard).RenewOnce(ctx); err != nil || len(renewed) != 0 {
+		t.Fatalf("renew on other drivers: %v %v", renewed, err)
+	}
+	if err := service.NewSandboxRenewer(db, []string{"opensandbox"}, renew, discard).RenewOnce(ctx); err != nil ||
+		len(renewed) != 1 || renewed[0].ID != id || renewed[0].TargetID != target || renewed[0].TenantID != w.tenantA {
+		t.Fatalf("renew running instance: %v %v", renewed, err)
+	}
+
 	// 并发限额：第二个实例没有容量。
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "sb2", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")

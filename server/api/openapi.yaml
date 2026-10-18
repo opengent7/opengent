@@ -9771,6 +9771,10 @@ components:
         acknowledge_data_processing:
           type: boolean
           description: "`saas` 必须为 true：租户管理员确认代码与密钥将进入第三方平台（§8.8.4）"
+        sandbox_url:
+          type: string
+          maxLength: 500
+          description: "只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http"
 
     SandboxTargetConfig:
       type: object
@@ -9798,6 +9802,36 @@ components:
           description: API Key 末 4 位；空表示尚未填写
         check:
           $ref: "#/components/schemas/SandboxCheck"
+        sandbox_url:
+          type: string
+          description: 沙箱流量入口（`e2b`）；空表示按平台约定推导
+        templates:
+          type: array
+          description: 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建
+          items:
+            $ref: "#/components/schemas/SandboxTemplate"
+
+    SandboxTemplate:
+      type: object
+      required: [name, image, cpu_count, memory_mb, status, error, updated_at]
+      properties:
+        name:
+          type: string
+        image:
+          type: string
+        cpu_count:
+          type: integer
+        memory_mb:
+          type: integer
+        status:
+          type: string
+          enum: [building, ready, failed]
+        error:
+          type: string
+          description: 构建失败的原因（平台返回）
+        updated_at:
+          type: string
+          format: date-time
 
     SandboxCheck:
       type: object

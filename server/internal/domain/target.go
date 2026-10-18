@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
@@ -50,6 +51,8 @@ type SandboxTarget struct {
 	MaxConcurrency                                   int32
 	// Acknowledged 表示租户管理员确认数据进入第三方平台（SaaS 必须为 true，§8.8.4）。
 	Acknowledged bool
+	// SandboxURL 是 E2B 协议平台的沙箱流量入口（自托管时为 client-proxy；为空时按平台约定推导）。
+	SandboxURL string
 }
 
 // 沙箱目标的校验错误。
@@ -59,6 +62,8 @@ var (
 	ErrInvalidSandboxEndpoint = errors.New("endpoint must be an http(s) URL without credentials")
 	ErrSandboxSaaSLabels      = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
 	ErrInvalidConcurrency     = errors.New("max_concurrency must be between 1 and 10000")
+	ErrInvalidSandboxURL      = errors.New("sandbox_url must be an http(s) URL without credentials and is only used by e2b")
+	ErrSandboxPlainHTTP       = errors.New("e2b platforms must use https unless reached at a private IP address")
 )
 
 // SandboxHostings 返回驱动支持的托管方式。
@@ -85,6 +90,16 @@ func (t SandboxTarget) Validate() error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || len(t.Endpoint) > 500 {
 		return ErrInvalidSandboxEndpoint
 	}
+	if t.SandboxURL != "" {
+		su, err := url.Parse(t.SandboxURL)
+		if t.Driver != SandboxDriverE2B || err != nil || (su.Scheme != "http" && su.Scheme != "https") || su.Host == "" || su.User != nil || len(t.SandboxURL) > 500 {
+			return ErrInvalidSandboxURL
+		}
+	}
+	// E2B Embed 只提供 HTTP：平台 API Key 与 envd 令牌只允许经内网明文传输（与 K8s 直连禁止跳过 TLS 一致）。
+	if t.Driver == SandboxDriverE2B && (!secureOrPrivate(t.Endpoint) || !secureOrPrivate(t.SandboxURL)) {
+		return ErrSandboxPlainHTTP
+	}
 	if t.Hosting == SandboxSaaS && (strings.TrimSpace(t.Region) == "" || strings.TrimSpace(t.DataProcessor) == "" || !t.Acknowledged) {
 		return ErrSandboxSaaSLabels
 	}
@@ -92,6 +107,22 @@ func (t SandboxTarget) Validate() error {
 		return ErrInvalidConcurrency
 	}
 	return nil
+}
+
+// secureOrPrivate 判断地址是 https，或者是私有 / 回环 IP 上的 http（空地址视为满足）。
+func secureOrPrivate(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	ip := net.ParseIP(u.Hostname())
+	return ip != nil && (ip.IsPrivate() || ip.IsLoopback())
 }
 
 // SandboxTargetStatus 汇总沙箱目标的状态：没有节点，按平台凭据判断——尚未填写为 pending，最近一次校验通过为 ready。

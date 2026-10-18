@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Spinner } from "~/components/ui/spinner";
 import { machineKeys } from "~/features/machines/api";
 import {
@@ -48,6 +49,12 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
           <dd>{t(`machines:sandbox.hostings.${sb.hosting}`)}</dd>
           <dt className="text-muted-foreground">{t("machines:sandbox.endpoint")}</dt>
           <dd className="font-mono break-all">{sb.endpoint}</dd>
+          {sb.sandbox_url ? (
+            <>
+              <dt className="text-muted-foreground">{t("machines:sandbox.sandboxUrl")}</dt>
+              <dd className="font-mono break-all">{sb.sandbox_url}</dd>
+            </>
+          ) : null}
           {sb.hosting === "saas" ? (
             <>
               <dt className="text-muted-foreground">{t("machines:sandbox.region")}</dt>
@@ -76,6 +83,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             </>
           ) : null}
         </dl>
+        {sb.templates?.length ? <SandboxTemplates templates={sb.templates} /> : null}
         {missing || replacing ? (
           <SandboxCredentialForm
             tenant={tenant}
@@ -103,5 +111,38 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+type SandboxTemplatesProps = { templates: Array<components["schemas"]["SandboxTemplate"]> };
+
+/** 目标上由 Runtime 镜像构建的模板（E2B 协议）：规格、状态与失败原因。 */
+function SandboxTemplates({ templates }: SandboxTemplatesProps) {
+  const { t } = useTranslation("machines");
+  const { formatDateTime } = useTimeZoneFormats();
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <p className="text-xs font-medium">{t("sandbox.templates")}</p>
+        <p className="text-xs text-muted-foreground">{t("sandbox.templatesHelp")}</p>
+      </div>
+      <ul className="flex flex-col divide-y rounded-md border text-xs">
+        {templates.map((tpl) => (
+          <li key={tpl.name} className="flex flex-col gap-1 px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono break-all">{tpl.image}</span>
+              <StatusBadge kind="template" status={tpl.status} />
+            </div>
+            <div className="flex justify-between gap-2 text-muted-foreground tabular-nums">
+              <span>
+                {t("sandbox.templateResources", { cpu: tpl.cpu_count, memory: tpl.memory_mb })}
+              </span>
+              <span>{formatDateTime(tpl.updated_at)}</span>
+            </div>
+            {tpl.error ? <p className="break-all text-destructive">{tpl.error}</p> : null}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

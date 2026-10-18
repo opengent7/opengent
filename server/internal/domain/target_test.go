@@ -96,6 +96,14 @@ func TestSandboxTargetValidation(t *testing.T) {
 		{"endpoint with credentials", func(s *SandboxTarget) { s.Endpoint = "https://user:pw@api.e2b.dev" }, saas, ErrInvalidSandboxEndpoint},
 		{"endpoint without scheme", func(s *SandboxTarget) { s.Endpoint = "10.0.0.5:8090" }, ok, ErrInvalidSandboxEndpoint},
 		{"zero concurrency", func(s *SandboxTarget) { s.MaxConcurrency = 0 }, ok, ErrInvalidConcurrency},
+		{"e2b embed over private http", func(s *SandboxTarget) {
+			s.Hosting, s.Endpoint, s.SandboxURL = "self-hosted", "http://192.168.31.234:3000", "http://192.168.31.234:3002"
+		}, saas, nil},
+		{"e2b over public http", func(s *SandboxTarget) { s.Endpoint = "http://api.e2b.dev" }, saas, ErrSandboxPlainHTTP},
+		{"e2b sandbox url over public http", func(s *SandboxTarget) { s.SandboxURL = "http://sandbox.example.com" }, saas, ErrSandboxPlainHTTP},
+		{"e2b over loopback http", func(s *SandboxTarget) { s.Hosting, s.Endpoint = "self-hosted", "http://127.0.0.1:3000" }, saas, nil},
+		{"sandbox url for opensandbox", func(s *SandboxTarget) { s.SandboxURL = "http://10.0.0.5:3002" }, ok, ErrInvalidSandboxURL},
+		{"sandbox url without scheme", func(s *SandboxTarget) { s.SandboxURL = "10.0.0.5:3002" }, saas, ErrInvalidSandboxURL},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := tc.base

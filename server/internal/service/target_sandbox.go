@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 // SandboxDriver 是沙箱平台驱动在目标管理中需要的能力（M2 U5）：用平台账号的 API Key 校验连通性与授权。
@@ -35,6 +37,8 @@ type SandboxTargetView struct {
 	sqlc.TargetSandboxConfig
 	RunningInstances int64
 	Check            *provider.SandboxCheck
+	// Templates 是目标上的模板构建记录（需要模板的驱动，M2 U7）。
+	Templates []sqlc.SandboxTemplate
 }
 
 // SandboxDriverView 是可用的驱动与当前租户可用的托管方式。
@@ -96,6 +100,7 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 	_, err := q.InsertTargetSandboxConfig(ctx, sqlc.InsertTargetSandboxConfigParams{
 		TargetID: targetID, TenantID: sc.tenantID, Driver: in.Driver, Hosting: in.Hosting, Endpoint: in.Endpoint,
 		Region: in.Region, DataProcessor: in.DataProcessor, MaxConcurrency: in.MaxConcurrency, CreatedBy: text(sc.userID),
+		SandboxUrl: in.SandboxURL,
 	})
 	return err
 }
@@ -128,7 +133,11 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	if err != nil {
 		return err
 	}
-	sv := &SandboxTargetView{TargetSandboxConfig: cfg, RunningInstances: running}
+	templates, err := q.ListSandboxTemplates(ctx, sqlc.ListSandboxTemplatesParams{TenantID: v.TenantID, TargetID: v.ID})
+	if err != nil {
+		return err
+	}
+	sv := &SandboxTargetView{TargetSandboxConfig: cfg, RunningInstances: running, Templates: templates}
 	if cfg.CheckedAt.Valid {
 		var c provider.SandboxCheck
 		if json.Unmarshal(cfg.CheckResult, &c) == nil {
@@ -214,6 +223,9 @@ func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiK
 		out = &SandboxCredentialView{KeyLast4: row.KeyLast4, Check: res, UpdatedAt: row.UpdatedAt.Time}
 		return nil
 	})
+	if err == nil && out.Check.OK() {
+		s.prepareSandboxTemplate(ctx, targetID)
+	}
 	return out, err
 }
 
@@ -267,7 +279,80 @@ func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID st
 		out = &SandboxCredentialView{KeyLast4: row.KeyLast4, Check: res, UpdatedAt: row.UpdatedAt.Time}
 		return nil
 	})
+	if err == nil && out.Check.OK() {
+		s.prepareSandboxTemplate(ctx, targetID)
+	}
 	return out, err
+}
+
+// sandboxPrepareTimeout 是预先构建模板的上限（首次拉取 Runtime 镜像并转换为模板较慢）。
+const sandboxPrepareTimeout = 30 * time.Minute
+
+// prepareSandboxTemplate 在凭据校验通过后，后台为默认 Runtime 版本 × 租户默认规格构建模板（需要模板的驱动，M2 U7；
+// 计划第六节第 8 项）。已就绪时驱动直接返回；失败只记录，实例首次启动时会再次构建。
+func (s *TargetService) prepareSandboxTemplate(ctx context.Context, targetID string) {
+	sc, ok := tenant.FromContext(ctx)
+	if !ok {
+		return
+	}
+	tenantID := sc.TenantID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxPrepareTimeout)
+		defer cancel()
+		if err := s.PrepareSandboxTemplate(ctx, tenantID, targetID); err != nil {
+			s.log().WarnContext(ctx, "prepare sandbox template", "tenant_id", tenantID, "target_id", targetID, "error", err)
+		}
+	}()
+}
+
+// PrepareSandboxTemplate 为默认 Runtime 版本 × 租户默认规格构建模板（驱动不需要模板时什么也不做）。同步执行。
+func (s *TargetService) PrepareSandboxTemplate(ctx context.Context, tenantID, targetID string) error {
+	t, err := s.SandboxTarget(ctx, tenantID, targetID)
+	if err != nil {
+		return err
+	}
+	p, ok := s.sandboxDrivers[t.Driver].(sandbox.TemplatePreparer)
+	if !ok {
+		return nil
+	}
+	var image string
+	var res provider.Resources
+	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		rv, err := q.GetDefaultRuntimeVersion(ctx)
+		if err != nil {
+			return fmt.Errorf("default runtime version: %w", err)
+		}
+		if err := seedInstanceClasses(ctx, q, tenantID); err != nil {
+			return err
+		}
+		cls, err := q.GetDefaultInstanceClass(ctx, tenantID)
+		if err != nil {
+			return fmt.Errorf("default instance class: %w", err)
+		}
+		image, res = rv.ImageRef, provider.Resources{CPUMillis: cls.CpuMillis, MemoryBytes: cls.MemoryBytes, DiskBytes: cls.DiskBytes}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return p.Prepare(ctx, t, image, res)
+}
+
+// RecordSandboxTemplate 实现 sandbox.TemplateRecorder：保存模板的构建状态（平台组件调用）。
+func (s *TargetService) RecordSandboxTemplate(ctx context.Context, t sandbox.Target, tpl sandbox.Template) error {
+	return s.store.WithScope(ctx, store.Scope{TenantID: t.TenantID}, func(q *sqlc.Queries) error {
+		return q.UpsertSandboxTemplate(ctx, sqlc.UpsertSandboxTemplateParams{
+			TargetID: t.ID, TenantID: t.TenantID, Name: tpl.Name, Image: tpl.Image, CpuCount: int32(min(tpl.CPUCount, 1<<20)), //nolint:gosec // 已截断
+			MemoryMb: int32(min(tpl.MemoryMB, 1<<30)), Status: tpl.Status, Error: truncate(tpl.Error, 2000), //nolint:gosec // 已截断
+		})
+	})
+}
+
+func (s *TargetService) log() *slog.Logger {
+	if s.logger != nil {
+		return s.logger
+	}
+	return slog.Default()
 }
 
 func last4(s string) string {
@@ -293,5 +378,7 @@ func (s *TargetService) SandboxTarget(ctx context.Context, tenantID, targetID st
 	if err != nil {
 		return sandbox.Target{}, fmt.Errorf("decrypt sandbox credential of %s: %w", targetID, err)
 	}
-	return sandbox.Target{ID: targetID, TenantID: tenantID, Driver: cfg.Driver, Endpoint: cfg.Endpoint, APIKey: string(key)}, nil
+	return sandbox.Target{
+		ID: targetID, TenantID: tenantID, Driver: cfg.Driver, Endpoint: cfg.Endpoint, APIKey: string(key), SandboxURL: cfg.SandboxUrl,
+	}, nil
 }

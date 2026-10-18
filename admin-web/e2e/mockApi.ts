@@ -1271,7 +1271,12 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       return json(route, 200, { items });
     }
     if (key === "GET /sandbox-drivers") {
-      return json(route, 200, { items: [{ driver: "opensandbox", hosting: ["self-hosted"] }] });
+      return json(route, 200, {
+        items: [
+          { driver: "e2b", hosting: ["self-hosted"] },
+          { driver: "opensandbox", hosting: ["self-hosted"] },
+        ],
+      });
     }
     // 沙箱平台凭据（M2 U5）：Key "good-key" 通过校验；当前 Key 健康时失败的新 Key 不替换。
     const sbCred = /^(GET|PUT|POST) \/targets\/([^/:]+)\/sandbox-credential(:verify)?$/.exec(key);
@@ -1307,6 +1312,20 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       sb.key_last4 = body.api_key.slice(-4);
       sb.check = check;
       x.status = ok ? "ready" : "not_ready";
+      // E2B：校验通过后预先构建默认版本与默认规格的模板（M2 U7）。
+      if (ok && sb.driver === "e2b") {
+        sb.templates = [
+          {
+            name: "opengent-0a1b2c3d4e5f-c2-m4096",
+            image: "registry.example.com/opengent/runtime:1.0.0",
+            cpu_count: 2,
+            memory_mb: 4096,
+            status: "ready",
+            error: "",
+            updated_at: now,
+          },
+        ];
+      }
       return json(route, 200, view());
     }
     const k8sCred = /^(GET|PUT|POST) \/targets\/([^/:]+)\/k8s-(credential|rbac)(:verify)?$/.exec(
