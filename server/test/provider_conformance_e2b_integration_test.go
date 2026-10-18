@@ -114,10 +114,20 @@ func (h *e2bHarness) run(ctx context.Context, inst provider.Instance, cmd string
 	}
 	var sess struct {
 		EnvdAccessToken string `json:"envdAccessToken"`
+		Domain          string `json:"domain"`
 	}
 	if err := h.api(ctx, http.MethodPost, "/sandboxes/"+id+"/connect", map[string]any{"timeout": 600}, &sess); err != nil {
 		return "", err
 	}
+	out, status, err := h.runOnce(ctx, id, "", sess.EnvdAccessToken, cmd)
+	if status == http.StatusBadRequest && sess.Domain != "" {
+		// CubeProxy 只认 Host 路由（与驱动相同的回退）。
+		out, _, err = h.runOnce(ctx, id, "49983-"+id+"."+sess.Domain, sess.EnvdAccessToken, cmd)
+	}
+	return out, err
+}
+
+func (h *e2bHarness) runOnce(ctx context.Context, id, host, token, cmd string) (string, int, error) {
 	msg, _ := json.Marshal(map[string]any{"process": map[string]any{"cmd": "/bin/sh", "args": []string{"-c", cmd}}})
 	var body bytes.Buffer
 	body.WriteByte(0)
@@ -127,25 +137,34 @@ func (h *e2bHarness) run(ctx context.Context, inst provider.Instance, cmd string
 	req.Header.Set("Content-Type", "application/connect+json")
 	req.Header.Set("E2b-Sandbox-Id", id)
 	req.Header.Set("E2b-Sandbox-Port", "49983")
-	req.Header.Set("X-Access-Token", sess.EnvdAccessToken)
+	if token != "" {
+		req.Header.Set("X-Access-Token", token)
+	}
+	if host != "" {
+		req.Host = host
+	}
 	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("agent:")))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return "", resp.StatusCode, fmt.Errorf("envd: HTTP %d %s", resp.StatusCode, raw)
+	}
 	var out strings.Builder
 	for {
 		var head [5]byte
 		if _, err := io.ReadFull(resp.Body, head[:]); err != nil {
-			return out.String(), fmt.Errorf("stream ended: %w", err)
+			return out.String(), http.StatusOK, fmt.Errorf("stream ended: %w", err)
 		}
 		raw := make([]byte, binary.BigEndian.Uint32(head[1:]))
 		if _, err := io.ReadFull(resp.Body, raw); err != nil {
-			return out.String(), err
+			return out.String(), http.StatusOK, err
 		}
 		if head[0]&2 != 0 {
-			return out.String(), fmt.Errorf("stream ended before exit: %s", raw)
+			return out.String(), http.StatusOK, fmt.Errorf("stream ended before exit: %s", raw)
 		}
 		var ev struct {
 			Event struct {
@@ -159,7 +178,7 @@ func (h *e2bHarness) run(ctx context.Context, inst provider.Instance, cmd string
 			} `json:"event"`
 		}
 		if err := json.Unmarshal(raw, &ev); err != nil {
-			return out.String(), err
+			return out.String(), http.StatusOK, err
 		}
 		if d := ev.Event.Data; d != nil && d.Stdout != "" {
 			b, _ := base64.StdEncoding.DecodeString(d.Stdout)
@@ -167,9 +186,9 @@ func (h *e2bHarness) run(ctx context.Context, inst provider.Instance, cmd string
 		}
 		if e := ev.Event.End; e != nil {
 			if e.ExitCode != 0 {
-				return out.String(), fmt.Errorf("%s", e.Status)
+				return out.String(), http.StatusOK, fmt.Errorf("%s", e.Status)
 			}
-			return out.String(), nil
+			return out.String(), http.StatusOK, nil
 		}
 	}
 }

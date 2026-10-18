@@ -34,6 +34,9 @@ type fakeE2B struct {
 	buildPolls int // 构建在第几次查询状态时完成
 	buildFails bool
 	exitCode   int
+	// cube 模拟 CubeSandbox 的方言：没有 /v3/templates，用 POST /templates 构建，模板详情只有 status。
+	cube      bool
+	cubeBuild map[string]any
 }
 
 type fakeTemplate struct {
@@ -81,7 +84,11 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	notFound := func() { writeJSON(http.StatusNotFound, map[string]any{"code": 404, "message": "not found"}) }
 	session := func(s *fakeSandbox) map[string]any {
-		return map[string]any{"sandboxID": s.id, "templateID": "t", "clientID": "c", "envdVersion": "0.5.0", "envdAccessToken": "tok-" + s.id}
+		res := map[string]any{"sandboxID": s.id, "templateID": "t", "clientID": "c", "envdVersion": "0.5.0", "envdAccessToken": "tok-" + s.id}
+		if f.cube {
+			res["domain"] = "cube.app"
+		}
+		return res
 	}
 	switch {
 	case p == "/v2/sandboxes" && r.Method == http.MethodGet:
@@ -152,6 +159,22 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(http.StatusOK, map[string]any{"templateID": t.id, "public": false})
+	case f.cube && p == "/v3/templates":
+		notFound()
+	case f.cube && p == "/templates" && r.Method == http.MethodPost:
+		name := body["name"].(string)
+		f.cubeBuild = body
+		f.seq++
+		t := &fakeTemplate{id: fmt.Sprintf("tpl-%d", f.seq), build: fmt.Sprintf("job%d", f.seq), status: "building", created: time.Now()}
+		f.templates[name] = t
+		writeJSON(http.StatusAccepted, map[string]any{"jobID": t.build, "templateID": t.id, "status": "PENDING"})
+	case f.cube && len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodGet:
+		t := f.byID(parts[1])
+		if t == nil {
+			notFound()
+			return
+		}
+		writeJSON(http.StatusOK, map[string]any{"templateID": t.id, "status": strings.ToUpper(t.status)})
 	case p == "/v3/templates" && r.Method == http.MethodPost:
 		name := body["name"].(string)
 		f.seq++
@@ -222,6 +245,17 @@ func (f *fakeE2B) serveStart(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.Unmarshal(raw[5:], &req)
 	id := r.Header.Get("E2b-Sandbox-Id")
+	if f.cube {
+		// CubeProxy：请求头路由返回 400，只认 Host <端口>-<沙箱>.<域名>。
+		host, _, _ := strings.Cut(r.Host, ".")
+		port, sid, ok := strings.Cut(host, "-")
+		if !ok || port != "49983" {
+			writeErr := func() { w.WriteHeader(http.StatusBadRequest); _, _ = w.Write([]byte(`{"error":"bad request"}`)) }
+			writeErr()
+			return
+		}
+		id = sid
+	}
 	if s, ok := f.sandboxes[id]; !ok || s.state != "running" || r.Header.Get("X-Access-Token") != "tok-"+id {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -412,4 +446,37 @@ func TestEnvdURL(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestCubeSandboxDialectBuildsTemplatesThroughItsOwnAPI(t *testing.T) {
+	f, d, tgt, rec := setup(t)
+	f.cube = true
+	req := ensureReq("ins_a")
+	req.Image = "localhost:5000/opengent/runtime@sha256:abc"
+	req.Resources.DiskBytes = 10 << 30
+	require.NoError(t, d.Ensure(context.Background(), tgt, req))
+	b := f.cubeBuild
+	require.NotNil(t, b, "the template is built with POST /templates")
+	assert.Equal(t, "http://localhost:5000/opengent/runtime@sha256:abc", b["image"], "loopback plain registries get http://")
+	assert.EqualValues(t, 2000, b["cpu"])
+	assert.EqualValues(t, 2048, b["memory"])
+	assert.Equal(t, "10G", b["writableLayerSize"])
+	assert.Equal(t, []any{"/usr/bin/envd"}, b["command"])
+	assert.EqualValues(t, 49983, b["probePort"])
+	assert.Len(t, f.created, 1)
+	assert.Len(t, f.starts, 1)
+	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
+
+	// 已就绪的模板（详情只有 status）直接复用。
+	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_b")))
+	assert.Len(t, f.templates, 2, "ins_b has a different image, so a second template")
+	req.Instance.ID = "ins_c"
+	f.cubeBuild = nil
+	require.NoError(t, d.Ensure(context.Background(), tgt, req))
+	assert.Nil(t, f.cubeBuild, "the ready template is reused")
+}
+
+func TestCubeImageRef(t *testing.T) {
+	assert.Equal(t, "http://127.0.0.1:5000/a/b:1", cubeImageRef("127.0.0.1:5000/a/b:1"))
+	assert.Equal(t, "registry.example.com/a/b@sha256:1", cubeImageRef("registry.example.com/a/b@sha256:1"))
 }
