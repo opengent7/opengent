@@ -55,6 +55,8 @@ func usage() {
   ogctl e2e-m1a verify --state FILE [--check-egress] [--m1b]
   ogctl e2e-m1a accept --state FILE
   ogctl e2e-m1a m2 --state FILE [--exec k8s|docker] [--kube-context CTX] [--target ID] [--skip-rebuild]
+  ogctl e2e-m1a k8s-api-target --state FILE --rbac-out FILE          (prints the target ID)
+  ogctl e2e-m1a k8s-api-credential --state FILE --target ID --api-server URL --token-file FILE --ca-file FILE
   ogctl e2e-m1a bench --state FILE [--samples 20] [--trigger both] [--path /api/ping] [--json FILE]
   ogctl bench-wake --email EMAIL --tenant TENANT --instance ID [--samples 20] [--trigger both|access|api] [--path /] [--json FILE]
                                        (owner password from stdin; hibernate / wake P95, M1b L5)`)
