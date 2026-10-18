@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -170,4 +171,35 @@ func TestCheckListsMissingPermissions(t *testing.T) {
 	if res := Check(context.Background(), bad.Config, time.Now()); res.Reachable || res.Error == "" {
 		t.Fatalf("unreachable: %+v", res)
 	}
+}
+
+// TestRBACManifestLetsTheTunnelStopInstances：模式 B 中停止实例由隧道组件按宽限时间删除实例 Pod（与 Operator Chart
+// 相同），它的 ClusterRole 必须能删除 Pod。
+func TestRBACManifestLetsTheTunnelStopInstances(t *testing.T) {
+	for _, doc := range strings.Split(RBACManifest(), "\n---\n") {
+		var obj struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Rules []struct {
+				APIGroups []string `json:"apiGroups"`
+				Resources []string `json:"resources"`
+				Verbs     []string `json:"verbs"`
+			} `json:"rules"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+			t.Fatal(err)
+		}
+		if obj.Kind != "ClusterRole" || obj.Metadata.Name != TunnelServiceAccount {
+			continue
+		}
+		for _, r := range obj.Rules {
+			if slices.Contains(r.APIGroups, "") && slices.Contains(r.Resources, "pods") && slices.Contains(r.Verbs, "delete") {
+				return
+			}
+		}
+		t.Fatal("the tunnel ClusterRole cannot delete pods")
+	}
+	t.Fatal("no tunnel ClusterRole in the manifest")
 }

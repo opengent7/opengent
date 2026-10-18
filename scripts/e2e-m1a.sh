@@ -26,7 +26,9 @@
 #   E2E_K8S_PLATFORM_HOST=ADDR    与 E2E_TARGET=k8s 一起使用：集群不能直接访问 Compose 容器地址时（Linux 上 Docker 拦截转发），
 #                                 把隧道端口发布在该宿主机地址（例如 K3s 的 cni0 网关 10.42.0.1）并作为平台公开地址
 #   E2E_M2=1                      与 E2E_TARGET=k8s、E2E_M3 一起使用（make e2e-m2）：启用对象存储，成员 Web 用例之后在 K8s 实例上
-#                                 检查出站负向用例、快照 / 重建往返与休眠唤醒（ogctl e2e-m1a m2）
+#                                 检查出站负向用例、快照 / 重建往返与休眠唤醒（ogctl e2e-m1a m2）；随后卸载 Operator，把同一集群
+#                                 以 API 直连（模式 B）接入，对模式 B 的实例再检查一遍
+#   E2E_K8S_API_SERVER=URL        与 E2E_M2 一起使用：控制面（Compose 容器中）访问集群 API Server 的 https 地址，默认取 kubeconfig
 #   E2E_SANDBOX_LEVEL=gvisor      与 E2E_TARGET=k8s 一起使用：实例规格的沙箱等级（M2 N2；集群需有 handler 为 runsc 的 RuntimeClass）
 #   E2E_NO_BUILD=1                不构建平台镜像，使用已存在的 opengent/{server,gateway}:<E2E_IMAGE_TAG> 与
 #                                 opengent-e2e/{operator,egress}:<E2E_IMAGE_TAG>（例如在别处构建后 docker load 到测试机）
@@ -111,6 +113,8 @@ cleanup() {
     kube get ns -l app.kubernetes.io/managed-by=opengent -o name 2>/dev/null | sort > "$WORK/ns-after" || true
     comm -13 "$WORK/ns-before" "$WORK/ns-after" 2>/dev/null | xargs -r kubectl --context "$E2E_KUBECONTEXT" delete --wait=false >/dev/null 2>&1 || true
     helm --kube-context "$E2E_KUBECONTEXT" uninstall opengent-operator -n opengent-system >/dev/null 2>&1 || true
+    # 模式 B（E2E_M2）：管理员执行过的 RBAC 清单含集群级对象。
+    [ ! -f "$WORK/rbac.yaml" ] || kube delete -f "$WORK/rbac.yaml" --wait=false >/dev/null 2>&1 || true
     kube delete ns opengent-system --wait=false >/dev/null 2>&1 || true
   fi
   if [ "${E2E_KEEP:-}" != 1 ]; then
@@ -170,6 +174,9 @@ cp deploy/compose/.env.example "$ENV_FILE"
     echo "OPENGENT_OBJECTSTORE__ADDRESSING_STYLE=path"
     echo "OPENGENT_OBJECTSTORE_PORT=${E2E_OBJECTSTORE_PORT:-9100}"
     echo "OPENGENT_OBJECTSTORE_CONSOLE_PORT=${E2E_OBJECTSTORE_CONSOLE_PORT:-9101}"
+    # 模式 B 的集群内组件使用本地构建的镜像（集群共用本机 Docker 的镜像，或经 E2E_K8S_IMPORT 导入）。
+    echo "OPENGENT_K8S_OPERATOR_IMAGE=opengent-e2e/operator:$IMAGE_TAG"
+    echo "OPENGENT_K8S_EGRESS_IMAGE=opengent-e2e/egress:$IMAGE_TAG"
   fi
   echo "GOPROXY=${GOPROXY:-https://proxy.golang.org,direct}"
   if [ -n "${E2E_HTTP_PORT:-}" ]; then
@@ -273,6 +280,23 @@ fi
 if [ "${E2E_M2:-}" = 1 ]; then
   echo "==> M2: egress negative cases, snapshot / rebuild round trip, hibernate and wake on a K8s instance"
   "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec k8s --kube-context "$E2E_KUBECONTEXT"
+
+  echo "==> M2 mode B: removing the Operator and connecting the same cluster through the API"
+  helm --kube-context "$E2E_KUBECONTEXT" uninstall opengent-operator -n opengent-system --wait >/dev/null
+  kube delete ns opengent-system --timeout=300s >/dev/null
+  TARGET_B=$("$WORK/ogctl" e2e-m1a k8s-api-target --state "$STATE" --rbac-out "$WORK/rbac.yaml")
+  kube apply -f "$WORK/rbac.yaml" >/dev/null
+  for _ in $(seq 60); do
+    [ -n "$(kube -n opengent-system get secret opengent-platform-token -o jsonpath='{.data.token}' 2>/dev/null)" ] && break
+    sleep 2
+  done
+  (umask 077
+   kube -n opengent-system get secret opengent-platform-token -o jsonpath='{.data.token}' | base64 -d > "$WORK/k8s-token"
+   kube -n opengent-system get secret opengent-platform-token -o jsonpath='{.data.ca\.crt}' | base64 -d > "$WORK/k8s-ca")
+  "$WORK/ogctl" e2e-m1a k8s-api-credential --state "$STATE" --target "$TARGET_B" --token-file "$WORK/k8s-token" --ca-file "$WORK/k8s-ca" \
+    --api-server "${E2E_K8S_API_SERVER:-$(kube config view --minify -o jsonpath='{.clusters[0].cluster.server}')}"
+  rm -f "$WORK/k8s-token"
+  "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec k8s --kube-context "$E2E_KUBECONTEXT" --target "$TARGET_B"
 fi
 
 if [ -n "${E2E_ACCEPT:-}" ]; then

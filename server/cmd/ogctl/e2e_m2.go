@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	osexec "os/exec"
 	"strings"
 	"time"
@@ -225,4 +226,56 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 		}, nil
 	}
 	return nil, errors.New("--exec must be k8s or docker")
+}
+
+// createK8sAPITarget 以租户管理员创建 API 直连（模式 B）的 Kubernetes 机器，把 RBAC 清单写到 rbacOut，返回机器 ID。
+func createK8sAPITarget(c *client, s *e2eState, rbacOut string) (string, error) {
+	admin, err := c.login(s.AdminEmail, s.AdminPassword)
+	if err != nil {
+		return "", err
+	}
+	step("tenant admin connects a kubernetes machine through the API (mode B)")
+	r := c.call(http.MethodPost, "/targets", map[string]any{"name": "k8s-api-" + randHex(3), "type": "kubernetes", "access_mode": "api"}, as(admin, s.Tenant))
+	if err := expect("create API target", r, http.StatusCreated, ""); err != nil {
+		return "", err
+	}
+	id := r.str("id")
+	r = c.call(http.MethodGet, "/targets/"+id+"/k8s-rbac", nil, as(admin, s.Tenant))
+	if err := expect("RBAC manifest", r, http.StatusOK, ""); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(rbacOut, []byte(r.str("manifest")), 0o600); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// setK8sAPICredential 提交 API Server、Token 与 CA（从文件读取，不出现在参数中），等待校验通过、隧道组件连上后机器就绪。
+func setK8sAPICredential(c *client, s *e2eState, target, apiServer, tokenFile, caFile string) error {
+	admin, err := c.login(s.AdminEmail, s.AdminPassword)
+	if err != nil {
+		return err
+	}
+	token, err := os.ReadFile(tokenFile) //nolint:gosec // 测试工具读取调用方指定的文件
+	if err != nil {
+		return err
+	}
+	ca, err := os.ReadFile(caFile) //nolint:gosec // 同上
+	if err != nil {
+		return err
+	}
+	step("tenant admin submits the cluster credential; the platform checks it")
+	r := c.call(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
+		"kind": "token", "api_server": apiServer, "token": strings.TrimSpace(string(token)), "ca_pem": string(ca),
+	}, as(admin, s.Tenant))
+	if err := expect("set credential", r, http.StatusOK, ""); err != nil {
+		return err
+	}
+	if chk, _ := r.body["check"].(map[string]any); chk["ok"] != true {
+		return fmt.Errorf("credential check failed: %s", truncate(string(r.raw), 400))
+	}
+	return wait("API target ready (tunnel component deployed and registered)", 5*time.Minute, func() (bool, string) {
+		st := c.call(http.MethodGet, "/targets/"+target, nil, as(admin, s.Tenant)).str("status")
+		return st == "ready", st
+	})
 }

@@ -83,6 +83,10 @@ func e2e(c *client, args []string) error {
 	kubeContext := fs.String("kube-context", "", "kubectl context of the cluster with the instances (m2)")
 	onTarget := fs.String("target", "", "create the instance on this target instead of letting the scheduler choose (m2)")
 	skipRebuild := fs.Bool("skip-rebuild", false, "skip the snapshot and rebuild round trip, e.g. without object storage (m2)")
+	rbacOut := fs.String("rbac-out", "", "write the RBAC manifest of the new API target here (k8s-api-target)")
+	apiServer := fs.String("api-server", "", "https:// address of the cluster API server as the platform reaches it (k8s-api-credential)")
+	tokenFile := fs.String("token-file", "", "file with the ServiceAccount token (k8s-api-credential)")
+	caFile := fs.String("ca-file", "", "file with the cluster CA (k8s-api-credential)")
 	_ = fs.Parse(args[1:])
 	if *stateFile == "" {
 		return errors.New("--state is required")
@@ -97,7 +101,7 @@ func e2e(c *client, args []string) error {
 			return err
 		}
 		return prepare(c, *stateFile, *image, *mailpit, *superEmail, *targetType, *sandboxLevel, initial)
-	case "verify", "bench", "accept", "m2":
+	case "verify", "bench", "accept", "m2", "k8s-api-target", "k8s-api-credential":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
 		if err != nil {
@@ -108,6 +112,16 @@ func e2e(c *client, args []string) error {
 		}
 		if args[0] == "accept" {
 			return accept(c, &s)
+		}
+		if args[0] == "k8s-api-target" {
+			id, err := createK8sAPITarget(c, &s, *rbacOut)
+			if err == nil {
+				fmt.Println(id)
+			}
+			return err
+		}
+		if args[0] == "k8s-api-credential" {
+			return setK8sAPICredential(c, &s, *onTarget, *apiServer, *tokenFile, *caFile)
 		}
 		if args[0] == "m2" {
 			return verifyM2(c, &s, m2Options{Exec: *execMode, KubeContext: *kubeContext, Target: *onTarget, SkipRebuild: *skipRebuild})

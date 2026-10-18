@@ -169,11 +169,13 @@ var requiredRules = []rule{
 // 集群内组件的权限（模式 B，B2）：平台不能创建 RBAC，组件的 ServiceAccount 与权限随 RBAC 清单由管理员一并执行。
 //
 // 隧道组件（Operator 以 OPENGENT_OPERATOR_RECONCILE=0 运行）：写入 AgentInstance 的期望状态并读取结果、连到实例 Pod、
-// 上报集群信息；在 SystemNamespace 中保存身份、写入出站策略、读取代理日志并选主。调和在控制面进行，它不创建工作负载。
+// 上报集群信息、停止时删除实例 Pod；在 SystemNamespace 中保存身份、写入出站策略、读取代理日志并选主。调和在控制面进行，它不创建工作负载。
 var tunnelClusterRules = []rule{
 	{group: "opengent.io", resources: []string{"agentinstances"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
 	{resources: []string{"namespaces"}, verbs: []string{"get", "list", "watch", "create", "patch"}},
-	{resources: []string{"pods", "nodes"}, verbs: []string{"get", "list", "watch"}},
+	// 停止时按请求的宽限时间删除实例 Pod（与 Operator Chart 相同）。
+	{resources: []string{"pods"}, verbs: []string{"get", "list", "watch", "delete"}},
+	{resources: []string{"nodes"}, verbs: []string{"get", "list", "watch"}},
 	{group: "storage.k8s.io", resources: []string{"storageclasses"}, verbs: []string{"get", "list", "watch"}},
 	{group: "node.k8s.io", resources: []string{"runtimeclasses"}, verbs: []string{"get", "list", "watch"}},
 	{resources: []string{"events"}, verbs: []string{"create", "patch"}},
