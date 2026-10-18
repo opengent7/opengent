@@ -12,12 +12,15 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -64,12 +67,24 @@ type InstanceHandler interface {
 	InstanceCertificateRenewed(ctx context.Context, instanceID, oldSerial, newSerial string) error
 }
 
+// InstanceEgress 在 Gateway 上执行实例主动隧道的出站（D-061；*egress.TunnelEgress 满足该接口）。
+type InstanceEgress interface {
+	// SetPolicy 保存控制面为实例生成的出站策略（Hub 截下发给实例会话的 EgressPolicy，不转发给实例）。
+	SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) error
+	// Forget 在实例的会话结束时清除其策略。
+	Forget(instanceID string)
+	// Serve 处理实例发起的一条出站连接，直到连接结束。
+	Serve(ctx context.Context, instanceID, mode string, port uint16, conn net.Conn)
+}
+
 // HubConfig 是 Hub 的配置。
 type HubConfig struct {
 	Logger  *slog.Logger
 	Handler NodeHandler
 	// Instances 处理实例主动隧道；为空时拒绝实例证书。
 	Instances InstanceHandler
+	// Egress 执行实例主动隧道的出站；为空时拒绝实例的出站流（出站策略照旧转发）。
+	Egress InstanceEgress
 	// CA 用于 RenewCertificate 签发新证书。
 	CA      *pki.CA
 	CertTTL time.Duration
@@ -142,6 +157,9 @@ func NewHub(cfg HubConfig) *Hub {
 	return &Hub{cfg: cfg, sessions: map[string]*session{}, pending: map[string]*pendingStream{}}
 }
 
+// SetEgress 设置实例主动隧道的出站执行（在开始服务之前调用；等同于 HubConfig.Egress）。
+func (h *Hub) SetEgress(e InstanceEgress) { h.cfg.Egress = e }
+
 // Register 把 Hub 注册到 gRPC 服务器。服务器必须配置为要求并校验客户端证书（见 ServerTLSConfig）。
 func (h *Hub) Register(s *grpc.Server) { tunnelv1.RegisterTunnelServiceServer(s, h) }
 
@@ -163,6 +181,10 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	}
 	if s.instance && !instanceControl(msg) {
 		return fmt.Errorf("%w: %T", ErrNotPermitted, msg.GetPayload())
+	}
+	if s.instance && msg.GetEgressPolicy() != nil && h.cfg.Egress != nil {
+		// 规则在 Gateway 上执行，实例不需要也不应看到规则（D-061）。
+		return h.cfg.Egress.SetPolicy(nodeID, msg.GetEgressPolicy())
 	}
 	select {
 	case s.send <- msg:
@@ -253,6 +275,9 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		h.mu.Unlock()
 		cancel() // 结束归属续期并删除本会话写入的记录（defer 按后进先出执行，这里不能等外层的 cancel）
 		<-ownerDone
+		if instance && h.cfg.Egress != nil && !h.Connected(nodeID) {
+			h.cfg.Egress.Forget(nodeID)
+		}
 		disconnectCtx, disconnectCancel := context.WithTimeout(context.WithoutCancel(stream.Context()), disconnectTimeout)
 		ev.disconnected(disconnectCtx, nodeID)
 		disconnectCancel()
@@ -454,6 +479,66 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 	case <-stream.Context().Done():
 	}
 	return nil
+}
+
+// egressMetadata 是 Egress 流给出出站方式的元数据键。
+const egressMetadata = "og-egress"
+
+// Egress 接收实例主动隧道上实例发起的出站连接（D-061）：只接受实例证书，且该实例的控制通道连在本 Hub 上
+// （策略随会话保存在本副本）。
+func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {
+	id, _, instance, err := peerIdentity(stream.Context())
+	if err != nil {
+		return err
+	}
+	if !instance || h.cfg.Egress == nil {
+		return status.Error(codes.PermissionDenied, "egress streams are only for instance tunnels")
+	}
+	h.mu.Lock()
+	s, ok := h.sessions[id]
+	h.mu.Unlock()
+	if !ok || !s.instance {
+		return status.Error(codes.FailedPrecondition, "the instance tunnel is not connected to this hub")
+	}
+	mode, port, err := parseEgressMode(metadataValue(stream.Context(), egressMetadata))
+	if err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	ctx, cancel := context.WithCancel(stream.Context())
+	defer cancel()
+	go func() { // 会话结束（实例删除、证书被取代）时结束出站
+		select {
+		case <-s.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	conn := newStreamConn("egress", stream, cancel, nil)
+	defer func() { _ = conn.Close() }()
+	h.cfg.Egress.Serve(ctx, id, mode, port, conn)
+	return nil
+}
+
+// parseEgressMode 解析 connect 或 transparent:<端口>。
+func parseEgressMode(v string) (string, uint16, error) {
+	if v == "connect" {
+		return v, 0, nil
+	}
+	if p, ok := strings.CutPrefix(v, "transparent:"); ok {
+		n, err := strconv.ParseUint(p, 10, 16)
+		if err == nil && n > 0 {
+			return "transparent", uint16(n), nil
+		}
+	}
+	return "", 0, fmt.Errorf("invalid egress mode %q", v)
+}
+
+func metadataValue(ctx context.Context, key string) string {
+	md, _ := metadata.FromIncomingContext(ctx)
+	if v := md.Get(key); len(v) > 0 {
+		return v[0]
+	}
+	return ""
 }
 
 // RenewCertificate 用当前证书换取新证书；新证书身份与当前证书相同。

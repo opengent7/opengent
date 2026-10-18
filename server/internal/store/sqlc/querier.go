@@ -211,6 +211,8 @@ type Querier interface {
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
 	GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error)
 	GetTenantSecurityPolicy(ctx context.Context, id string) ([]byte, error)
+	// 实例主动隧道的拦截记录只属于没有节点的实例（Gateway 按隧道会话的实例 ID 写入）。
+	GetTunnelInstanceForBlock(ctx context.Context, arg GetTunnelInstanceForBlockParams) (GetTunnelInstanceForBlockRow, error)
 	GetUsageRollupState(ctx context.Context) (pgtype.Timestamptz, error)
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
@@ -349,6 +351,8 @@ type Querier interface {
 	// 租户内全部租户级与项目级密钥，以及调用者本人的成员级密钥（租户管理员视图；可见性过滤在 service 层）。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
+	// 经实例主动隧道出站的实例（没有节点、持有实例证书，D-061）：每个实例单独生成策略，发给持有其隧道会话的 Gateway。
+	ListTunnelEgressInstances(ctx context.Context, states []string) ([]ListTunnelEgressInstancesRow, error)
 	// 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
 	// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目。
 	ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error)

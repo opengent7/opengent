@@ -50,7 +50,7 @@ Node Agent ──TLS（固定 CA 指纹）──► 控制面注册服务（一�
 
 - 签发：生命周期控制器每次下发 Ensure 时为实例签发一次性引导令牌（前缀 `ogi_`，只保存哈希，30 分钟有效，单次使用），连同注册服务地址、证书名、平台 CA 指纹作为 `OPENGENT_TUNNEL_*` 注入实例；`access=instance-tunnel` 时另加 Hub 地址与 `OPENGENT_INSTANCE_TUNNEL=1`。og-init 只把 `OPENGENT_*` 交给 Runtime Agent，T3 拿不到。平台未配置注册地址（`tunnel.enroll_public_addr`、`tunnel.server_name`、CA）时，节点型目标照常启动、没有实例证书，没有节点的目标启动失败。
 - 注册：Runtime Agent 用令牌换取只对本实例有效的证书（CommonName 与 URI SAN `opengent://instance/<实例 ID>`），保存在 `og-runtime` 的 0700 目录 `/var/lib/opengent-runtime/identity`（tmpfs，私钥 0600：Runtime Agent 重启后沿用，容器重启后消失，不进入快照；agent 用户读不到）。节点型与 K8s 实例只能经出站代理访问平台，注册经 `OPENGENT_EGRESS_PROXY` 的 HTTP CONNECT 进行，平台为所有实例隐式放行注册服务地址（与对象存储相同，D-056）。控制面在同一事务中登记证书序列号（`agent_instances.tunnel_cert_serial`），重新签发即取代旧证书，实例进入删除流程后拒绝连接、心跳时结束已有会话。续期时只有当前证书可以换新（实例隧道经 Hub 续期；节点型实例的续期随凭据代换端点提供）。Runtime Agent 的 `GET /v1/status` 以 `identity` 报告是否已持有证书。
-- 会话：Hub 以实例 ID 为会话键（"单实例虚拟节点"），与节点隧道共用 H2 的归属表与 Router。实例会话只能打开本实例的数据流，只能接收数据流与出站策略消息；实例只能发送本实例的心跳、状态、对账与拦截记录，发送其他实例的事件时 Hub 关闭会话。Runtime Agent 只允许数据流到达自己的转发端口与控制端口。
+- 会话：Hub 以实例 ID 为会话键（"单实例虚拟节点"），与节点隧道共用 H2 的归属表与 Router。实例会话只能打开本实例的数据流，只能接收数据流消息（出站策略由 Hub 截下交给 Gateway 的出站执行，见 `arch-egress.md`"实例主动隧道上的接入"）；实例可以经 `TunnelService.Egress` 发起出站流（D-061）；实例只能发送本实例的心跳、状态、对账与拦截记录，发送其他实例的事件时 Hub 关闭会话。Runtime Agent 只允许数据流到达自己的转发端口与控制端口。
 - 访问：Gateway 与控制面不区分目标类型，实例没有节点时以实例 ID 作为隧道键（`gateway.Route.tunnelKey`），API 型 Provider 的 `Dial` 用 `provider/instancetunnel`。
 
 ### K8s 模式 B（API 直连，D-060）

@@ -276,6 +276,36 @@ func (q *Queries) GetNodeInstanceForBlock(ctx context.Context, arg GetNodeInstan
 	return i, err
 }
 
+const getTunnelInstanceForBlock = `-- name: GetTunnelInstanceForBlock :one
+SELECT id, tenant_id, project_id, owner_id FROM agent_instances
+WHERE tenant_id = $1 AND id = $2 AND node_id IS NULL
+`
+
+type GetTunnelInstanceForBlockParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetTunnelInstanceForBlockRow struct {
+	ID        string
+	TenantID  string
+	ProjectID string
+	OwnerID   string
+}
+
+// 实例主动隧道的拦截记录只属于没有节点的实例（Gateway 按隧道会话的实例 ID 写入）。
+func (q *Queries) GetTunnelInstanceForBlock(ctx context.Context, arg GetTunnelInstanceForBlockParams) (GetTunnelInstanceForBlockRow, error) {
+	row := q.db.QueryRow(ctx, getTunnelInstanceForBlock, arg.TenantID, arg.ID)
+	var i GetTunnelInstanceForBlockRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+	)
+	return i, err
+}
+
 const insertEgressBlock = `-- name: InsertEgressBlock :exec
 INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
@@ -694,6 +724,39 @@ func (q *Queries) ListNodeEgressInstances(ctx context.Context, arg ListNodeEgres
 	items := []ListNodeEgressInstancesRow{}
 	for rows.Next() {
 		var i ListNodeEgressInstancesRow
+		if err := rows.Scan(&i.ID, &i.TenantID, &i.ProjectID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTunnelEgressInstances = `-- name: ListTunnelEgressInstances :many
+SELECT id, tenant_id, project_id FROM agent_instances
+WHERE node_id IS NULL AND tunnel_cert_serial <> '' AND state = ANY($1::text[])
+ORDER BY id
+`
+
+type ListTunnelEgressInstancesRow struct {
+	ID        string
+	TenantID  string
+	ProjectID string
+}
+
+// 经实例主动隧道出站的实例（没有节点、持有实例证书，D-061）：每个实例单独生成策略，发给持有其隧道会话的 Gateway。
+func (q *Queries) ListTunnelEgressInstances(ctx context.Context, states []string) ([]ListTunnelEgressInstancesRow, error) {
+	rows, err := q.db.Query(ctx, listTunnelEgressInstances, states)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTunnelEgressInstancesRow{}
+	for rows.Next() {
+		var i ListTunnelEgressInstancesRow
 		if err := rows.Scan(&i.ID, &i.TenantID, &i.ProjectID); err != nil {
 			return nil, err
 		}

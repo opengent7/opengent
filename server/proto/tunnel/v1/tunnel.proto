@@ -43,6 +43,10 @@ service TunnelService {
   rpc OpenData(stream DataFrame) returns (stream DataFrame);
   // RenewCertificate 用当前有效证书换取新证书（证书 30 天有效，自动轮换）。
   rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse);
+  // Egress 是实例主动隧道上实例发起的出站连接（D-061）：只接受实例证书，且实例的控制通道必须连在本 Hub 上。
+  // 元数据 og-egress 给出方式：connect（流内是客户端的 HTTP CONNECT 请求）或 transparent:<端口>（按 SNI / Host
+  // 判定，端口是实例连接的目标端口）。帧语义同 OpenData，stream_id 由客户端生成。
+  rpc Egress(stream DataFrame) returns (stream DataFrame);
 }
 
 // NodeControlService 由承载 Tunnel Hub 的 Gateway 提供，供控制面向节点下发指令、访问实例端口（D-021）。

@@ -130,6 +130,12 @@ func (p *Proxy) handleTransparent(ctx context.Context, conn net.Conn, port uint1
 	if !ok {
 		return
 	}
+	p.TransparentAs(ctx, conn, port, c, pol)
+}
+
+// TransparentAs 按 SNI / Host 转发一条已知实例的连接（实例主动隧道的出站，D-061：身份来自证书，不按来源地址识别）。
+// port 是实例连接的目标端口。调用方负责关闭 conn。
+func (p *Proxy) TransparentAs(ctx context.Context, conn net.Conn, port uint16, c Client, pol Policy) {
 	_ = conn.SetReadDeadline(time.Now().Add(p.SniffTimeout))
 	host, prefix := sniffHost(conn)
 	_ = conn.SetReadDeadline(time.Time{})
@@ -155,6 +161,11 @@ func (p *Proxy) handleConnect(ctx context.Context, conn net.Conn) {
 	if !ok {
 		return
 	}
+	p.ConnectAs(ctx, conn, c, pol)
+}
+
+// ConnectAs 处理一条已知实例的 HTTP CONNECT 连接（实例主动隧道的出站，D-061）。调用方负责关闭 conn。
+func (p *Proxy) ConnectAs(ctx context.Context, conn net.Conn, c Client, pol Policy) {
 	_ = conn.SetReadDeadline(time.Now().Add(p.SniffTimeout))
 	br := bufio.NewReaderSize(io.LimitReader(conn, maxSniffBytes), 4096)
 	req, err := http.ReadRequest(br)

@@ -17,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/cache"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
@@ -62,10 +63,17 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	}
 	defer func() { _ = owners.Close() }()
 	self := cfg.Tunnel.ControlAdvertiseAddr
+	instances := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger.With("component", "instance-tunnel"))
+	instances.SetEgressSync(queue.EnqueueEgressSyncNow)
+	// 实例主动隧道的出站在持有会话的本副本上执行（D-061）。
+	tunnelEgress := egress.NewTunnelEgress(egress.TunnelEgressConfig{
+		SendBlocks: instances.RecordEgressBlocks, Logger: logger.With("component", "tunnel-egress"),
+	})
+	go tunnelEgress.Run(ctx)
 	hub := tunnel.NewHub(tunnel.HubConfig{
 		Logger: logger, Handler: service.NewNodeService(db, audit.NewRecorder(clk), clk, queue, tr, logger),
-		Instances: service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger.With("component", "instance-tunnel")),
-		CA:        ca, CertTTL: cfg.Tunnel.NodeCertTTL, Owners: owners, Self: self,
+		Instances: instances, Egress: tunnelEgress,
+		CA: ca, CertTTL: cfg.Tunnel.NodeCertTTL, Owners: owners, Self: self,
 	})
 	nodes, closePeers, err := gatewayRouter(hub, ca, cfg.Tunnel.ServerName, self, logger)
 	if err != nil {

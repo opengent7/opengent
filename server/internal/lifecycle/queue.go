@@ -142,6 +142,17 @@ func (q *Queue) EnqueueEgressSync(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
+// EnqueueEgressSyncNow 放入一次出站策略下发（不在事务中；实例隧道连上时使用，D-061）。
+func (q *Queue) EnqueueEgressSyncNow(ctx context.Context) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.Insert(ctx, EgressSyncArgs{}, nil); err != nil {
+		return fmt.Errorf("enqueue egress sync: %w", err)
+	}
+	return nil
+}
+
 // EgressExpiryArgs 是临时出站规则到期前 1 天的提醒（需求文档 §8.6.7）。ExpiresAt 参与去重：规则被重建后得到新任务。
 type EgressExpiryArgs struct {
 	TenantID  string    `json:"tenant_id"`

@@ -189,8 +189,21 @@ func (s *NodeService) volumeUsage(ctx context.Context, nodeID string, m *tunnelv
 const maxBlocksPerReport = 500
 
 // egressBlocks 保存节点上报的出站拦截记录（N5）：只接受该节点上的实例的记录，节点不能写入其他租户或节点的记录。
-// 字段长度截断；单条无效的记录跳过。
 func (s *NodeService) egressBlocks(ctx context.Context, nodeID string, m *tunnelv1.EgressBlocks) error {
+	return storeEgressBlocks(ctx, s.store, m, func(q *sqlc.Queries, tenantID, instanceID string) (blockInstance, error) {
+		r, err := q.GetNodeInstanceForBlock(ctx, sqlc.GetNodeInstanceForBlockParams{TenantID: tenantID, ID: instanceID, NodeID: text(nodeID)})
+		return blockInstance(r), err
+	})
+}
+
+// blockInstance 是拦截记录所属的实例。
+type blockInstance struct {
+	ID, TenantID, ProjectID, OwnerID string
+}
+
+// storeEgressBlocks 保存一批出站拦截记录：lookup 校验记录所属实例（节点上的实例或隧道会话的实例），找不到的记录跳过。
+// 字段长度截断；单条无效的记录跳过。
+func storeEgressBlocks(ctx context.Context, st Store, m *tunnelv1.EgressBlocks, lookup func(q *sqlc.Queries, tenantID, instanceID string) (blockInstance, error)) error {
 	blocks := m.GetBlocks()
 	if len(blocks) > maxBlocksPerReport {
 		blocks = blocks[:maxBlocksPerReport]
@@ -199,10 +212,8 @@ func (s *NodeService) egressBlocks(ctx context.Context, nodeID string, m *tunnel
 		if !ids.Valid(ids.Tenant, b.GetTenantId()) || !ids.Valid(ids.Instance, b.GetInstanceId()) {
 			continue
 		}
-		err := s.store.WithScope(ctx, store.Scope{TenantID: b.GetTenantId()}, func(q *sqlc.Queries) error {
-			inst, err := q.GetNodeInstanceForBlock(ctx, sqlc.GetNodeInstanceForBlockParams{
-				TenantID: b.GetTenantId(), ID: b.GetInstanceId(), NodeID: text(nodeID),
-			})
+		err := st.WithScope(ctx, store.Scope{TenantID: b.GetTenantId()}, func(q *sqlc.Queries) error {
+			inst, err := lookup(q, b.GetTenantId(), b.GetInstanceId())
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}

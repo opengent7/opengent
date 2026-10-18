@@ -392,6 +392,41 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 			s.logger.WarnContext(ctx, "egress policy sync failed", "node_id", n.ID, "error", err)
 		}
 	}
+	return s.syncTunnelInstances(ctx, now)
+}
+
+// syncTunnelInstances 为经实例主动隧道出站的实例下发策略（D-061）：每个实例一份只含本实例的策略，经 SendControl
+// 发到持有其隧道会话的 Gateway（Hub 截下后交给出站执行）。每次同步都发送：Gateway 不持久化策略，重连或换副本后
+// 由下一次同步补上；不在线的实例跳过。
+func (s *EgressService) syncTunnelInstances(ctx context.Context, now time.Time) error {
+	var rows []sqlc.ListTunnelEgressInstancesRow
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		rows, err = q.ListTunnelEgressInstances(ctx, egressInstanceStates())
+		return err
+	}); err != nil {
+		return fmt.Errorf("list tunnel egress instances: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	insts := make([]sqlc.ListNodeEgressInstancesRow, 0, len(rows))
+	for _, r := range rows {
+		insts = append(insts, sqlc.ListNodeEgressInstancesRow(r))
+	}
+	all, err := s.nodePolicy(ctx, insts, now)
+	if err != nil {
+		return err
+	}
+	for _, in := range all.GetInstances() {
+		msg := &tunnelv1.EgressPolicy{
+			Version: all.GetVersion(), Instances: []*tunnelv1.EgressInstance{in},
+			Policies: map[string]*tunnelv1.EgressRules{in.GetPolicy(): all.GetPolicies()[in.GetPolicy()]},
+		}
+		if err := s.nodes.SendControl(ctx, in.GetInstanceId(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: msg}}); err != nil {
+			s.logger.DebugContext(ctx, "egress policy not delivered to instance tunnel", "instance_id", in.GetInstanceId(), "error", err)
+		}
+	}
 	return nil
 }
 

@@ -146,6 +146,8 @@ func tunnelConfig(cfg config.RuntimeAgentEntrypoint, id *runtimeagent.Identity) 
 	return runtimeagent.TunnelConfig{
 		InstanceID: cfg.InstanceID, HubAddr: cfg.TunnelHub, ServerName: cfg.TunnelServerName, Identity: id,
 		Version: version.Version, Targets: targets,
+		// 沙箱上的实例只能访问 Gateway：出站经隧道交给平台（D-061），入口使用默认地址。
+		Egress: &runtimeagent.EgressEntryConfig{},
 	}, nil
 }
 
