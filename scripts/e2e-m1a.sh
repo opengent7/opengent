@@ -166,7 +166,13 @@ cp deploy/compose/.env.example "$ENV_FILE"
   fi
   if [ "${E2E_M2:-}" = 1 ]; then
     # 快照经预签名 URL 在实例中直接上传 / 下载：对象存储使用 Compose 网络中的固定地址（K8s 集群可直接访问）。
-    echo "OPENGENT_OBJECTSTORE__ENDPOINT=$SUBNET_PREFIX.12:9000"
+    if [ -n "${E2E_K8S_PLATFORM_HOST:-}" ]; then
+      # 集群不能访问 Compose 容器地址时（同 E2E_K8S_PLATFORM_HOST），对象存储也发布在该宿主机地址上。
+      echo "OPENGENT_OBJECTSTORE__ENDPOINT=$E2E_K8S_PLATFORM_HOST:${E2E_OBJECTSTORE_PORT:-9100}"
+      echo "OPENGENT_OBJECTSTORE_BIND=$E2E_K8S_PLATFORM_HOST"
+    else
+      echo "OPENGENT_OBJECTSTORE__ENDPOINT=$SUBNET_PREFIX.12:9000"
+    fi
     echo "OPENGENT_OBJECTSTORE__SECURE=false"
     echo "OPENGENT_OBJECTSTORE__BUCKET=opengent"
     echo "OPENGENT_OBJECTSTORE__ACCESS_KEY=opengent"
@@ -251,6 +257,10 @@ if [ "$TARGET" = k8s ]; then
     sleep 2
   done
   kube -n opengent-system get secret opengent-operator-identity >/dev/null
+  if [ "${E2E_M2:-}" = 1 ]; then
+    # §8.3.3：安装 Operator 后 2 分钟内 Ready。
+    "$WORK/ogctl" e2e-m1a target-ready --state "$STATE" --within 2m
+  fi
 else
   echo "==> registering this host as a Docker machine"
   compose --profile node build -q node egress
@@ -280,6 +290,8 @@ fi
 if [ "${E2E_M2:-}" = 1 ]; then
   echo "==> M2: egress negative cases, snapshot / rebuild round trip, hibernate and wake on a K8s instance"
   "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec k8s --kube-context "$E2E_KUBECONTEXT"
+  echo "==> M2: tunnel outage under 5 minutes realigns without duplicates (mode A)"
+  "$WORK/ogctl" e2e-m1a k8s-tunnel-outage --state "$STATE" --kube-context "$E2E_KUBECONTEXT" --deployment opengent-operator
 
   echo "==> M2 mode B: removing the Operator and connecting the same cluster through the API"
   helm --kube-context "$E2E_KUBECONTEXT" uninstall opengent-operator -n opengent-system --wait >/dev/null
@@ -297,6 +309,10 @@ if [ "${E2E_M2:-}" = 1 ]; then
     --api-server "${E2E_K8S_API_SERVER:-$(kube config view --minify -o jsonpath='{.clusters[0].cluster.server}')}"
   rm -f "$WORK/k8s-token"
   "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec k8s --kube-context "$E2E_KUBECONTEXT" --target "$TARGET_B"
+  echo "==> M2: tunnel outage (mode B) and token revocation"
+  "$WORK/ogctl" e2e-m1a k8s-tunnel-outage --state "$STATE" --kube-context "$E2E_KUBECONTEXT" --deployment opengent-tunnel --target "$TARGET_B"
+  "$WORK/ogctl" e2e-m1a k8s-api-revoke --state "$STATE" --kube-context "$E2E_KUBECONTEXT" --target "$TARGET_B" --rbac-out "$WORK/rbac.yaml" \
+    --api-server "${E2E_K8S_API_SERVER:-$(kube config view --minify -o jsonpath='{.clusters[0].cluster.server}')}"
 fi
 
 if [ -n "${E2E_ACCEPT:-}" ]; then

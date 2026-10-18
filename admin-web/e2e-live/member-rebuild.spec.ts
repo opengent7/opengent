@@ -40,6 +40,9 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
   const content = marker("REBUILDWORKSPACE");
   const file = `rebuild-${content}.txt`;
   await runTerminalCommand(page, `printf '%s' '${content}' > '${file}'`, marker("FILECREATED"));
+  // The drawer state is remembered per thread; close it so the reopened page starts closed and the
+  // terminal helper's toggle opens it rather than closing it.
+  await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
   // Reopening a fresh page after rebuilding must load the persisted conversation.
   await closeClientPage(page);
 
