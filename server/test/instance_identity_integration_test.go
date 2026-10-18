@@ -116,6 +116,28 @@ func TestInstanceIdentityForNodeTargets(t *testing.T) {
 	if _, err := runtimeagent.LoadOrEnrollIdentity(ectx, other); err == nil {
 		t.Fatal("a certificate of another instance was accepted")
 	}
+
+	// 恢复时重新创建容器的沙箱（M2 U6）：证书没了、环境变量里的令牌已用过，驱动补发的令牌文件优先；兑换后删除。
+	for _, f := range []string{"instance.pem", "instance-key.pem"} {
+		_ = os.Remove(filepath.Join(dir, f))
+	}
+	if _, err := runtimeagent.LoadOrEnrollIdentity(ectx, cfg); err == nil {
+		t.Fatal("a used bootstrap token was accepted again")
+	}
+	fresh, err := svc.BootstrapEnv(ctx, sqlc.AgentInstance{ID: instID, TenantID: w.tenantA}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenFile := filepath.Join(dir, runtimeagent.BootstrapTokenFile)
+	if err := os.WriteFile(tokenFile, []byte(fresh[service.EnvTunnelToken]+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeagent.LoadOrEnrollIdentity(ectx, cfg); err != nil {
+		t.Fatalf("enroll with the delivered token: %v", err)
+	}
+	if _, err := os.Stat(tokenFile); !os.IsNotExist(err) {
+		t.Fatalf("the delivered token must be removed after use: %v", err)
+	}
 }
 
 // startConnectProxy 启动一个只支持 CONNECT 的 HTTP 代理（出站代理的替身），返回地址与 CONNECT 次数。

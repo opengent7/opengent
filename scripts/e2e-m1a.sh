@@ -30,7 +30,8 @@
 #                                 以 API 直连（模式 B）接入，对模式 B 的实例再检查一遍
 #   E2E_TARGET=opensandbox        机器改为本机启动的 OpenSandbox（Docker 后端，M2 E1）：实例规格只允许 sandbox；与 E2E_M3 一起运行
 #                                 成员 Web 用例，与 E2E_M2 一起在沙箱实例上检查出站负向用例、快照 / 重建往返与休眠唤醒；需要 Linux
-#                                 （沙箱经默认网桥的网关访问平台）
+#                                 （沙箱经默认网桥的网关访问平台）。E2E_OPENSANDBOX_ENDPOINT + E2E_OPENSANDBOX_KEY_FILE 改用已部署的
+#                                 OpenSandbox（例如 K3s 上的 Kubernetes 后端，同时设置 E2E_K8S_PLATFORM_HOST 与 E2E_OPENSANDBOX_EXEC=opensandbox-k8s）
 #   E2E_OBJECTSTORE=1             启用本地对象存储（E2E_M2 自动启用）：快照与重建，例如 Docker 目标上的重建用例
 #   E2E_K8S_API_SERVER=URL        与 E2E_M2 一起使用：控制面（Compose 容器中）访问集群 API Server 的 https 地址，默认取 kubeconfig
 #   E2E_SANDBOX_LEVEL=gvisor      与 E2E_TARGET=k8s 一起使用：实例规格的沙箱等级（M2 N2；集群需有 handler 为 runsc 的 RuntimeClass）
@@ -80,7 +81,7 @@ esac
 # 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）用的宿主机地址：K8s 集群访问不到 Compose 容器地址时由
 # E2E_K8S_PLATFORM_HOST 指定；OpenSandbox 的沙箱在默认网桥上，用该网桥的网关地址。
 PLATFORM_HOST=${E2E_K8S_PLATFORM_HOST:-}
-if [ "$TARGET" = opensandbox ]; then
+if [ "$TARGET" = opensandbox ] && [ -z "$PLATFORM_HOST" ]; then
   PLATFORM_HOST=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
 fi
 if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = docker ]; then
@@ -246,7 +247,13 @@ IMAGE=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}
 # Node Agent 在宿主机网络中拉取镜像，仓库地址使用回环地址。
 IMAGE=${IMAGE/localhost:/127.0.0.1:}
 
-if [ "$TARGET" = opensandbox ]; then
+if [ "$TARGET" = opensandbox ] && [ -n "${E2E_OPENSANDBOX_ENDPOINT:-}" ]; then
+  # 已部署的 OpenSandbox（例如 K3s 上的 Kubernetes 后端）：密钥从文件读取，不出现在命令行。
+  OPENGENT_E2E_SANDBOX_KEY=$(cat "${E2E_OPENSANDBOX_KEY_FILE:?E2E_OPENSANDBOX_ENDPOINT requires E2E_OPENSANDBOX_KEY_FILE}")
+  export OPENGENT_E2E_SANDBOX_ENDPOINT="$E2E_OPENSANDBOX_ENDPOINT" OPENGENT_E2E_SANDBOX_KEY
+  # gVisor 运行时的 OpenSandbox 拒绝网络策略：E2E_OPENSANDBOX_EGRESS_POLICY=cluster，由集群的 NetworkPolicy 限制出站。
+  export OPENGENT_E2E_SANDBOX_EGRESS_POLICY="${E2E_OPENSANDBOX_EGRESS_POLICY:-sandbox}"
+elif [ "$TARGET" = opensandbox ]; then
   # 本机 Docker 后端的 OpenSandbox（M2 完成标准第 5 项）：服务端经宿主机在默认网桥上的地址访问沙箱发布的端口。
   echo "==> starting OpenSandbox (Docker backend) on $PLATFORM_HOST:${E2E_OPENSANDBOX_PORT:-18090}"
   OSB_KEY=$(openssl rand -hex 16)
@@ -350,7 +357,7 @@ fi
 
 if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = opensandbox ]; then
   echo "==> M2: egress negative cases, snapshot / rebuild round trip, hibernate and wake on an OpenSandbox instance"
-  "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec opensandbox
+  "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec "${E2E_OPENSANDBOX_EXEC:-opensandbox}" ${E2E_KUBECONTEXT:+--kube-context "$E2E_KUBECONTEXT"}
 elif [ "${E2E_M2:-}" = 1 ]; then
   echo "==> M2: egress negative cases, snapshot / rebuild round trip, hibernate and wake on a K8s instance"
   "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec k8s --kube-context "$E2E_KUBECONTEXT"

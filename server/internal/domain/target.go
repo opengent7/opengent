@@ -43,6 +43,10 @@ const (
 	SandboxDriverE2B         = "e2b"
 	SandboxSelfHosted        = "self-hosted"
 	SandboxSaaS              = "saas"
+	// SandboxEgressSandbox：平台在创建沙箱时下发只放行平台地址的网络策略（默认）；SandboxEgressCluster：平台不下发，
+	// 由管理员在集群中限制（只用于自托管的 OpenSandbox，例如其 gVisor 运行时不支持网络策略）。
+	SandboxEgressSandbox = "sandbox"
+	SandboxEgressCluster = "cluster"
 )
 
 // SandboxTarget 是沙箱平台目标的配置。
@@ -53,6 +57,8 @@ type SandboxTarget struct {
 	Acknowledged bool
 	// SandboxURL 是 E2B 协议平台的沙箱流量入口（自托管时为 client-proxy；为空时按平台约定推导）。
 	SandboxURL string
+	// EgressPolicy 是实例出站的网络层限制由谁执行（SandboxEgressSandbox / SandboxEgressCluster，空视为前者）。
+	EgressPolicy string
 }
 
 // 沙箱目标的校验错误。
@@ -64,6 +70,7 @@ var (
 	ErrInvalidConcurrency     = errors.New("max_concurrency must be between 1 and 10000")
 	ErrInvalidSandboxURL      = errors.New("sandbox_url must be an http(s) URL without credentials and is only used by e2b")
 	ErrSandboxPlainHTTP       = errors.New("e2b platforms must use https unless reached at a private IP address")
+	ErrInvalidEgressPolicy    = errors.New("egress_policy must be sandbox or cluster; cluster is only for opensandbox")
 )
 
 // SandboxHostings 返回驱动支持的托管方式。
@@ -105,6 +112,15 @@ func (t SandboxTarget) Validate() error {
 	}
 	if t.MaxConcurrency < 1 || t.MaxConcurrency > 10000 {
 		return ErrInvalidConcurrency
+	}
+	switch t.EgressPolicy {
+	case "", SandboxEgressSandbox:
+	case SandboxEgressCluster:
+		if t.Driver != SandboxDriverOpenSandbox {
+			return ErrInvalidEgressPolicy
+		}
+	default:
+		return ErrInvalidEgressPolicy
 	}
 	return nil
 }

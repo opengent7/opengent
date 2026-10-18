@@ -1,10 +1,17 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-19（D-062：E2B 协议驱动的方言与 Runtime 镜像中的 envd）
+> 最后核对：2026-10-19（D-063：沙箱目标的出站网络层限制可以交给集群）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-063 沙箱目标的出站网络层限制可以交给集群执行（`egress_policy=cluster`，2026-10-19，有效）
+
+- 背景：M2 U6。OpenSandbox 的 Kubernetes 后端用 gVisor 运行时时，它的出站 sidecar 需要的 iptables nat 表不可用，服务端拒绝带网络策略的创建请求。原设计要求沙箱平台在网络层只放行平台地址（D-061：执行规则的一方在实例之外，实例内只做引流）。
+- 决策：沙箱目标增加 `egress_policy`：`sandbox`（默认，平台下发网络策略）或 `cluster`（只用于自托管的 OpenSandbox：平台不下发，由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址）。两种方式下实例的出站规则都由 Gateway 执行；Runtime Agent 给 Agent 进程设置指向 CONNECT 入口的代理变量。
+- 理由：gVisor 是 K8s 上隔离沙箱的主要选项；集群的 NetworkPolicy 同样在实例之外执行，安全性与平台下发的网络策略相当，且只有自托管的租户管理员能选择。不自动降级（遇到 400 后去掉网络策略重试）：那会让出站限制在管理员不知情时消失。
+- 影响：选择 `cluster` 时网络层的限制依赖管理员的配置，平台无法校验；接入文档给出 NetworkPolicy 示例（按 `opengent.instance` 标签选择 Pod，DNAT 之后的地址也要放行）。
 
 ## D-062 E2B 协议驱动：按 E2B 官方行为实现、方言在驱动内识别，Runtime 镜像自带 CubeSandbox 的 envd（2026-10-19，有效）
 

@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,6 +46,10 @@ type IdentityConfig struct {
 	Version     string
 	Logger      *slog.Logger
 }
+
+// BootstrapTokenFile 是 Dir 中补发的引导令牌（sandbox.TokenFile）：恢复时重新创建容器的沙箱平台由驱动写入，没有证书时
+// 优先于环境变量中的令牌（创建时的令牌已经用过）。兑换后删除；已有证书时视为过期并删除。
+const BootstrapTokenFile = "bootstrap-token"
 
 // 证书文件。
 const (
@@ -88,11 +93,17 @@ const enrollRetry = 5 * time.Second
 // LoadOrEnrollIdentity 读取已保存的实例证书；没有（或不属于本实例、已过期）时用引导令牌兑换并保存。平台暂不可达时
 // 重试直到 ctx 结束；令牌被拒绝（已用、过期、实例已删除）时返回错误。
 func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, error) {
+	tokenFile := filepath.Join(cfg.Dir, BootstrapTokenFile)
 	if id, err := loadIdentity(cfg.Dir, cfg.InstanceID); err == nil {
+		_ = os.Remove(tokenFile)
 		cfg.Logger.InfoContext(ctx, "instance certificate loaded", "expires_at", id.crt.Leaf.NotAfter)
 		return id, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		cfg.Logger.WarnContext(ctx, "saved instance certificate is unusable; enrolling again", "error", err)
+	}
+	if b, err := os.ReadFile(tokenFile); err == nil && strings.TrimSpace(string(b)) != "" { //nolint:gosec // 固定的本机目录
+		cfg.Token = strings.TrimSpace(string(b))
+		defer func() { _ = os.Remove(tokenFile) }()
 	}
 	if cfg.Token == "" {
 		return nil, errors.New("no instance certificate and no bootstrap token")

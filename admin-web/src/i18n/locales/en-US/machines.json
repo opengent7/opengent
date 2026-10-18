@@ -200,6 +200,15 @@
     "endpoint": "Platform API URL",
     "sandboxUrl": "Sandbox traffic URL",
     "sandboxUrlHelp": "For a self-hosted E2B platform, enter its client-proxy address (http://<host>:3002 for E2B Embed); leave empty for E2B Cloud.",
+    "egressPolicy": "Egress network limit",
+    "egressPolicies": {
+      "sandbox": "Enforced by the sandbox platform",
+      "cluster": "Enforced by the cluster"
+    },
+    "egressPolicyHelp": {
+      "sandbox": "The platform sends a network policy that only allows platform addresses when it creates a sandbox (default).",
+      "cluster": "The platform sends no network policy (OpenSandbox's gVisor runtime rejects it); limit sandbox egress to platform addresses with a NetworkPolicy in your cluster. Instance egress rules are still enforced by the platform."
+    },
     "plainHttp": "E2B platforms must use https, or http on a private or loopback IP address.",
     "concurrency": "Concurrency limit",
     "concurrencyHelp": "Instances the platform account may run at once; instances go here only when your own machines are full.",

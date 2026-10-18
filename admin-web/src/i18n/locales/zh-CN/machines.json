@@ -200,6 +200,15 @@
     "endpoint": "平台 API 地址",
     "sandboxUrl": "沙箱流量地址",
     "sandboxUrlHelp": "自托管的 E2B 平台填写其 client-proxy 地址（E2B Embed 为 http://<主机>:3002）；E2B 云留空。",
+    "egressPolicy": "出站网络限制",
+    "egressPolicies": {
+      "sandbox": "沙箱平台执行",
+      "cluster": "集群执行"
+    },
+    "egressPolicyHelp": {
+      "sandbox": "平台创建沙箱时下发网络策略，只放行平台地址（默认）。",
+      "cluster": "平台不下发网络策略（OpenSandbox 的 gVisor 运行时不支持），由你在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址。实例的出站规则仍由平台执行。"
+    },
     "plainHttp": "E2B 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。",
     "concurrency": "并发限额",
     "concurrencyHelp": "平台账号可同时运行的实例数；自有机器没有容量时实例才调度到这里。",

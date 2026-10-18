@@ -104,6 +104,10 @@ func TestSandboxTargetValidation(t *testing.T) {
 		{"e2b over loopback http", func(s *SandboxTarget) { s.Hosting, s.Endpoint = "self-hosted", "http://127.0.0.1:3000" }, saas, nil},
 		{"sandbox url for opensandbox", func(s *SandboxTarget) { s.SandboxURL = "http://10.0.0.5:3002" }, ok, ErrInvalidSandboxURL},
 		{"sandbox url without scheme", func(s *SandboxTarget) { s.SandboxURL = "10.0.0.5:3002" }, saas, ErrInvalidSandboxURL},
+		{"cluster egress for opensandbox", func(s *SandboxTarget) { s.EgressPolicy = SandboxEgressCluster }, ok, nil},
+		{"sandbox egress for e2b", func(s *SandboxTarget) { s.EgressPolicy = SandboxEgressSandbox }, saas, nil},
+		{"cluster egress for e2b", func(s *SandboxTarget) { s.EgressPolicy = SandboxEgressCluster }, saas, ErrInvalidEgressPolicy},
+		{"unknown egress policy", func(s *SandboxTarget) { s.EgressPolicy = "none" }, ok, ErrInvalidEgressPolicy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := tc.base

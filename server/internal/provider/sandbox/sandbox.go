@@ -22,7 +22,17 @@ type Target struct {
 	APIKey   string
 	// SandboxURL 是沙箱流量入口（E2B 协议自托管时的 client-proxy；为空时由驱动按平台约定推导）。
 	SandboxURL string
+	// ClusterEgress 表示出站的网络层限制由集群执行（管理员配置的 NetworkPolicy），驱动不下发网络策略。
+	ClusterEgress bool
 }
+
+// 恢复沙箱时补发的引导令牌（M2 U6）。有的平台恢复时重新创建容器（OpenSandbox 的 Kubernetes 后端：暂停把容器提交为镜像
+// 后删除 Pod），实例证书与创建时环境变量中的一次性令牌都不可用；驱动把这次启动签发的新令牌写入 og-runtime 的私有目录，
+// Runtime Agent 没有证书时优先使用它（runtimeagent.BootstrapTokenFile）。
+const (
+	TokenEnv  = "OPENGENT_TUNNEL_TOKEN"                              //nolint:gosec // 环境变量名，不是凭据
+	TokenFile = "/var/lib/opengent-runtime/identity/bootstrap-token" //nolint:gosec // 文件路径，不是凭据
+)
 
 // Driver 是一种沙箱平台协议的实现。Ensure 创建或恢复沙箱直到平台确认运行（幂等：同一实例已有沙箱时恢复或保持）；Stop
 // 暂停（保留数据）；Delete 删除沙箱与数据。方法同步执行到平台给出结果。

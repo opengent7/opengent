@@ -1,7 +1,7 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-19（M2 E1：成员 Web 跑在 OpenSandbox 实例上；Agent 进程经 CONNECT 入口出站）
+> 最后核对：2026-10-19（M2 U6：OpenSandbox Kubernetes 后端 + gVisor，`egress_policy=cluster`）
 > 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。
@@ -11,8 +11,8 @@
 平台以 OpenSandbox 的生命周期 API（`/v1/sandboxes`，认证头 `OPEN-SANDBOX-API-KEY`）管理沙箱：
 
 - 创建：镜像为实例的 Runtime 版本，入口与 Runtime 镜像相同（`tini -- og-init`，OpenSandbox 在其前注入 execd，两者共存）；资源上限按实例规格；元数据 `opengent.instance` 标记实例；家目录与 Workspace 是两个命名卷（`og-<实例 ULID>-home` / `-workspace`，随沙箱删除）；不设置自动过期。
-- 出站：创建时的网络策略为默认拒绝，只放行平台的注册服务、Tunnel Hub 与凭据代换端点（`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr`，按主机与端口）。实例的其他出站经实例主动隧道交给 Gateway：OpenSandbox 的出站组件会截走实例的 DNS，Agent 进程经 `HTTPS_PROXY`（Runtime Agent 的 CONNECT 入口）出站，明文 HTTP 的转发代理请求不可用（`arch-egress.md`）。
-- 休眠为暂停（`/pause`，进程与数据保留），唤醒为恢复；失败的沙箱在下一次启动时删除并重建（命名卷保留）；清除时删除沙箱与命名卷。
+- 出站：创建时的网络策略为默认拒绝，只放行平台的注册服务、Tunnel Hub 与凭据代换端点（`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr`，按主机与端口）；目标的 `egress_policy=cluster` 时不下发网络策略，由管理员在集群中限制（见下文"Kubernetes 后端与 gVisor"）。实例的其他出站经实例主动隧道交给 Gateway：OpenSandbox 的出站组件会截走实例的 DNS，Agent 进程经 `HTTPS_PROXY`（Runtime Agent 的 CONNECT 入口）出站，明文 HTTP 的转发代理请求不可用（`arch-egress.md`）。
+- 休眠为暂停（`/pause`；Docker 后端保留进程，Kubernetes 后端把容器提交为镜像后删除 Pod，数据在 PVC 中），唤醒为恢复；暂停后平台又报告运行（Kubernetes 后端提交镜像失败）时休眠操作立即失败；失败的沙箱在下一次启动时删除并重建（卷由创建它的沙箱带走，重建后是空卷，见"已知限制"）；清除时删除沙箱与命名卷。
 
 OpenSandbox 服务端的要求（Docker 后端）：
 
@@ -22,13 +22,42 @@ OpenSandbox 服务端的要求（Docker 后端）：
 
 接入：租户管理员创建 `type=sandbox`、`driver=opensandbox`、`hosting=self-hosted` 的目标（Endpoint 为 OpenSandbox 服务地址、并发限额），再填写 API Key；校验通过后目标就绪，自有机器没有容量时实例调度到这里。
 
+### Kubernetes 后端与 gVisor
+
+以 OpenSandbox 1.1.1 的 Helm Chart（`manifests/charts/opensandbox`，控制器 + 服务端）安装在集群中，`[runtime].type = "kubernetes"`、`workload_provider = "batchsandbox"`，`[secure_runtime]` 为 `type = "gvisor"`、`k8s_runtime_class = "gvisor"`。服务端版本必须与控制器 Chart 同一个发布（旧版 Chart 缺少新版服务端需要的 RBAC，凭据校验返回 503）。
+
+- 网络策略：OpenSandbox 的出站 sidecar 需要 iptables nat 表，gVisor 不支持，服务端拒绝带 `networkPolicy` 的创建请求（400）。这种部署创建目标时选择 `egress_policy=cluster`（只用于 OpenSandbox），平台不下发网络策略；管理员在沙箱命名空间中用 NetworkPolicy 只放行平台的注册服务、Tunnel Hub 与凭据代换端点。实例的元数据会成为 Pod 标签，按 `opengent.instance` 选择 Pod，避免影响 OpenSandbox 自己的任务（例如提交镜像的 Pod 要访问镜像仓库）。平台地址经 DNAT 发布时（Docker 发布端口、NodePort），网络策略看到的是 DNAT 之后的地址与端口，两者都要放行：
+
+  ```yaml
+  apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: opengent-sandbox-egress
+    namespace: opensandbox-dataplane        # [kubernetes].namespace
+  spec:
+    podSelector:
+      matchExpressions: [{key: opengent.instance, operator: Exists}]
+    policyTypes: [Egress]
+    egress:
+      - to: [{ipBlock: {cidr: 203.0.113.10/32}}]   # 平台公开地址
+        ports: [{protocol: TCP, port: 8443}, {protocol: TCP, port: 8444}, {protocol: TCP, port: 8446}]
+  ```
+
+  实例的出站规则仍由 Gateway 执行（Agent 进程经 CONNECT 入口）；集群的网络策略保证绕过 CONNECT 入口的连接（包括 DNS）到不了平台以外的地址。
+- 休眠：控制器把容器提交为镜像并推送到 `controller.snapshot.registry`，恢复时从那里拉取；K3s 上 `controller.snapshot.containerdSocketPath` 必须设为 `/run/k3s/containerd/containerd.sock`（默认路径在装有 Docker 的主机上会连到 Docker 的 containerd），节点必须能以镜像仓库要求的方式（HTTP 时在 `registries.yaml` 中声明）拉取快照镜像。
+- 家目录与 Workspace 是自动创建的 PVC（默认存储类），随沙箱删除。
+
 ### 已知限制
+
+- 卷以 `deleteOnSandboxTermination=true` 创建，OpenSandbox 删除创建它的沙箱时一并删除：沙箱进入 Failed 后删除重建会丢失家目录与 Workspace（平台的重建走快照恢复，不受影响）。OpenSandbox 没有单独删除卷的接口，暂不改为保留。
+- Kubernetes 后端的暂停把容器提交为镜像：用 runc 时根文件系统上的实例证书会进入快照镜像（恢复后由新证书取代）；用 gVisor 时根文件系统的改动不会被提交。恢复后驱动经服务端代理调用沙箱内的 execd，把这次启动签发的引导令牌写入 `/var/lib/opengent-runtime/identity/bootstrap-token`（og-runtime 所有，0600），Runtime Agent 没有证书时优先使用它。
 
 - 实例证书保存在 og-runtime 的 0700 目录 `/var/lib/opengent-runtime`：OpenSandbox 没有 tmpfs 挂载，目录在沙箱的根文件系统上（由 og-init 创建并交给 og-runtime），随沙箱删除，不进入快照。
 - OpenSandbox 的出站 sidecar 把实例的 DNS（53 端口）重定向到它自己的解析器，实例内 Runtime Agent 的回环 DNS（`127.0.0.53`，D-061）不会被使用；按域名的出站目前只对显式使用 CONNECT 入口（`127.0.0.1:3128`）的工具生效。
-- K8s 后端与 gVisor 运行时尚未验证。
 
 ### 验证
+
+`scripts/e2e-m1a.sh` 的 `E2E_TARGET=opensandbox`：不设置 `E2E_OPENSANDBOX_ENDPOINT` 时在本机启动 Docker 后端；设置 `E2E_OPENSANDBOX_ENDPOINT`、`E2E_OPENSANDBOX_KEY_FILE`（与 `E2E_OPENSANDBOX_EGRESS_POLICY=cluster`、`E2E_OPENSANDBOX_EXEC=opensandbox-k8s`）时使用已部署的 OpenSandbox。2026-10-19 在家用测试机上 Docker 后端通过成员 Web 用例与 M2 检查，K3s 1.36 上的 Kubernetes 后端 + gVisor 通过 M2 检查。
 
 `TestOpenSandboxConformance`（`OPENGENT_TEST_OPENSANDBOX=1`，在 Linux 测试容器中运行）：以 Docker 后端的 OpenSandbox release-1.1.1 运行 Provider 一致性测试——创建、幂等、经实例主动隧道访问 Runtime Agent、暂停后数据保留、恢复后家目录与 Workspace 完整、删除后沙箱与命名卷都不存在。
 

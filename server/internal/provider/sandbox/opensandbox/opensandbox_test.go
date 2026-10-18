@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,10 @@ type fakeServer struct {
 	sandboxes map[string]*fakeSandbox
 	created   []map[string]any
 	seq       int
+	// failPause 模拟 Kubernetes 后端提交镜像失败：暂停后报告一次 Pausing，随后回到 Running。
+	failPause bool
+	// uploads 是经服务端代理写入 execd 的文件（metadata 与内容）。
+	uploads []string
 }
 
 type fakeSandbox struct {
@@ -66,8 +71,26 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch {
+		case action == "proxy/44772/files/upload" && r.Method == http.MethodPost:
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+			if err := r.ParseMultipartForm(1 << 20); err != nil { //nolint:gosec // 测试替身，请求体已由 MaxBytesReader 限制
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			meta, _, _ := r.FormFile("metadata")
+			file, _, _ := r.FormFile("file")
+			if meta == nil || file == nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			m, _ := io.ReadAll(meta)
+			c, _ := io.ReadAll(file)
+			f.uploads = append(f.uploads, string(m)+"|"+string(c))
 		case action == "pause":
 			s.state = "Paused"
+			if f.failPause {
+				s.state = "Pausing"
+			}
 			w.WriteHeader(http.StatusAccepted)
 		case action == "resume":
 			s.state = "Running"
@@ -77,6 +100,9 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			_ = json.NewEncoder(w).Encode(info(s))
+			if f.failPause && s.state == "Pausing" {
+				s.state = "Running"
+			}
 		}
 	}
 }
@@ -131,8 +157,15 @@ func TestDriverLifecycle(t *testing.T) {
 			t.Fatalf("stop must pause: %s", s.state)
 		}
 	}
-	if err := d.Ensure(ctx, tgt, req); err != nil || len(f.created) != 1 {
+	resumed := req
+	resumed.Env = map[string]string{sandbox.TokenEnv: "ogit_fresh"}
+	if err := d.Ensure(ctx, tgt, resumed); err != nil || len(f.created) != 1 {
 		t.Fatalf("ensure after pause must resume, not recreate: %v, created %d", err, len(f.created))
+	}
+	// 恢复后补发这次启动的引导令牌（Kubernetes 后端重新创建容器）。
+	if len(f.uploads) != 1 || !strings.Contains(f.uploads[0], `"path":"`+sandbox.TokenFile+`"`) ||
+		!strings.Contains(f.uploads[0], `"owner":"og-runtime"`) || !strings.HasSuffix(f.uploads[0], "|ogit_fresh") {
+		t.Fatalf("token delivery after resume: %q", f.uploads)
 	}
 	for _, s := range f.sandboxes {
 		if s.state != "Running" {
@@ -154,5 +187,36 @@ func TestDriverLifecycle(t *testing.T) {
 	}
 	if err := d.Stop(ctx, tgt, provider.StopRequest{Instance: req.Instance}); err != nil {
 		t.Fatalf("stop of a missing sandbox: %v", err)
+	}
+}
+
+// TestClusterEgressOmitsNetworkPolicy：目标选择由集群限制出站时不下发网络策略（OpenSandbox 的 gVisor 运行时拒绝它）。
+func TestClusterEgressOmitsNetworkPolicy(t *testing.T) {
+	d := &Driver{Allow: []string{"10.0.0.1:8444"}}
+	req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1"}, Image: "runtime"}
+	if _, ok := d.createRequest(sandbox.Target{}, req)["networkPolicy"]; !ok {
+		t.Fatal("the default target must send the network policy")
+	}
+	if p, ok := d.createRequest(sandbox.Target{ClusterEgress: true}, req)["networkPolicy"]; ok {
+		t.Fatalf("cluster egress must not send a network policy: %v", p)
+	}
+}
+
+// TestStopReportsFailedPause：暂停失败后平台恢复运行时，Stop 立即返回错误，而不是等到操作超时。
+func TestStopReportsFailedPause(t *testing.T) {
+	f := &fakeServer{sandboxes: map[string]*fakeSandbox{}, failPause: true}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	d := &Driver{PollInterval: 10 * time.Millisecond}
+	tgt := sandbox.Target{Endpoint: srv.URL, APIKey: "key"}
+	inst := provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1"}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := d.Ensure(ctx, tgt, provider.EnsureRequest{Instance: inst, Image: "runtime"}); err != nil {
+		t.Fatal(err)
+	}
+	err := d.Stop(ctx, tgt, provider.StopRequest{Instance: inst})
+	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "pausing") {
+		t.Fatalf("stop after a failed pause: %v (ctx %v)", err, ctx.Err())
 	}
 }

@@ -68,10 +68,16 @@ func verifyM2(c *client, s *e2eState, o m2Options) error {
 	id, _ := inst["id"].(string)
 	state := func() string { return c.call(http.MethodGet, "/instances/"+id, nil, as(member, s.Tenant)).str("state") }
 	waitState := func(want string, timeout time.Duration) error {
-		return wait("instance "+want, timeout, func() (bool, string) {
+		var failed bool
+		err := wait("instance "+want, timeout, func() (bool, string) {
 			st := state()
-			return st == want, st
+			failed = st == "failed"
+			return st == want || failed, st
 		})
+		if err == nil && failed {
+			return fmt.Errorf("instance failed while waiting for %s", want)
+		}
+		return err
 	}
 	if err := waitState("running", 10*time.Minute); err != nil {
 		return err
@@ -131,8 +137,13 @@ func verifyM2(c *client, s *e2eState, o m2Options) error {
 		out, err := run(m2Checks[0].cmd)
 		return err == nil, truncate(out, 80)
 	})
+	checks := m2Checks
+	if strings.HasPrefix(o.Exec, "opensandbox") {
+		// 沙箱实例只能访问平台：绕过 CONNECT 入口直连租户放行的域名也必须失败（由沙箱平台或集群的网络策略拦截）。
+		checks = append(checks, acceptCheck{"direct, bypassing the Gateway", "curl -sS -m 10 --noproxy '*' -o /dev/null https://" + m2AllowedDomain + "/", false, ""})
+	}
 	var failed []string
-	for _, ck := range m2Checks {
+	for _, ck := range checks {
 		out, err := run(ck.cmd)
 		ok := (err == nil) == ck.allowed
 		mark := "ok"
@@ -297,8 +308,46 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 				"-e", "NO_PROXY=127.0.0.1,localhost", name, "sh", "-c", cmd).CombinedOutput()
 			return strings.TrimSpace(string(out)), err
 		}, nil
+	case "opensandbox-k8s":
+		// OpenSandbox 的 Kubernetes 后端：沙箱 Pod 的元数据（标签或注解）里带实例 ID，Runtime 容器是镜像为 Runtime 镜像（或名为 sandbox）的那个。
+		kube := func(args ...string) *osexec.Cmd {
+			if o.KubeContext != "" {
+				args = append([]string{"--context", o.KubeContext}, args...)
+			}
+			return osexec.Command("kubectl", args...) //nolint:gosec // 测试工具
+		}
+		var ns, pod, ctr string
+		if err := wait("sandbox pod", 3*time.Minute, func() (bool, string) {
+			out, err := kube("get", "pods", "-A", "--field-selector", "status.phase=Running", "-o",
+				`jsonpath={range .items[*]}{.metadata.namespace} {.metadata.name} {.metadata.labels} {.metadata.annotations} {range .spec.containers[*]}{.name}={.image},{end}{"\n"}{end}`).Output()
+			if err != nil {
+				return false, err.Error()
+			}
+			for _, line := range strings.Split(string(out), "\n") {
+				f := strings.Fields(line)
+				if len(f) < 3 || !strings.Contains(line, id) {
+					continue
+				}
+				for _, c := range strings.Split(f[len(f)-1], ",") {
+					// 恢复后的镜像是 OpenSandbox 的快照镜像，按容器名 sandbox 识别。
+					if name, image, ok := strings.Cut(c, "="); ok && (strings.Contains(image, "runtime") || name == "sandbox") {
+						ns, pod, ctr = f[0], f[1], name
+						return true, pod
+					}
+				}
+			}
+			return false, ""
+		}); err != nil {
+			return nil, err
+		}
+		return func(cmd string) (string, error) {
+			proxy := "http://127.0.0.1:3128" // runtimeagent.DefaultConnectAddr
+			out, err := kube("-n", ns, "exec", pod, "-c", ctr, "--", "su", "-s", "/bin/sh", "agent", "-c",
+				"export HTTPS_PROXY="+proxy+" HTTP_PROXY="+proxy+" NO_PROXY=127.0.0.1,localhost; cd /workspace && "+cmd).CombinedOutput()
+			return strings.TrimSpace(string(out)), err
+		}, nil
 	}
-	return nil, errors.New("--exec must be k8s, docker or opensandbox")
+	return nil, errors.New("--exec must be k8s, docker, opensandbox or opensandbox-k8s")
 }
 
 // createK8sAPITarget 以租户管理员创建 API 直连（模式 B）的 Kubernetes 机器，把 RBAC 清单写到 rbacOut，返回机器 ID。
