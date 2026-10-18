@@ -47,5 +47,5 @@
 
 ### 验证情况
 
-- T3、Claude Code、Codex、git、Python、Node、无头 Chrome（浏览器预览）在 gVisor 中可用（2026-10-18，gVisor release-20260727，systrap）。
+- T3、Claude Code、Codex、git、Python、Node、无头 Chrome（浏览器预览）在 gVisor 中可用（2026-10-18，gVisor release-20260727，systrap）；成员 Web、断线恢复、休眠唤醒、Runtime 同步的真实端到端用例在 gVisor 实例上通过。
 - 平台模式下 T3 不启用 Agent 自带的内层沙箱（Codex 的 bubblewrap 在容器与 gVisor 中都无法创建所需的命名空间），隔离由实例边界提供，因此不受 gVisor 影响；T3 的审批模式照常生效。
