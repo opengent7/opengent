@@ -1,7 +1,7 @@
 # 执行目标与 Provider
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 E3）
+> 最后核对：2026-10-19（K8s 模式 B 一致性测试）
 > 关联代码：server/internal/lifecycle/provider.go、server/internal/provider/、server/internal/provider/node/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/provider/providertest/、server/internal/app/server.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/instance_tunnel.go、server/test/provider_conformance_*_integration_test.go
 
 需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
@@ -76,6 +76,7 @@
 | --- | --- | --- |
 | Docker 节点 | `TestProviderConformanceDockerNode` | 集成测试默认运行（Linux 测试容器） |
 | K8s 模式 A | `TestProviderConformanceKubernetesOperator` | `OPENGENT_TEST_KUBECONTEXT` 指向一次性集群 |
+| K8s 模式 B | `TestProviderConformanceKubernetesAPI`（以 TunnelOnly 运行的 Operator 作为隧道组件，`RunPlatformReconciler` 调和） | 同上 |
 | OpenSandbox | `TestOpenSandboxConformance` | `OPENGENT_TEST_OPENSANDBOX=1`（本机 Docker 后端） |
 | E2B 协议 | `TestE2BConformance` | `OPENGENT_TEST_E2B_*` 指定平台（`ops-sandbox-target.md`） |
 
