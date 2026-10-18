@@ -311,19 +311,21 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     await instanceRow(client.page, recovery.instanceID).click();
     await expect(signInHeading(client.page)).toBeVisible({ timeout: 90_000 });
     await submitSignIn(client.page, recovery.state);
-    // Login remounts the old composer before pairing finishes. Observe the
-    // connection itself, then allow the new environment ID but require the same
-    // thread and its exact unsent text after draft-key migration.
+    // Login remounts the old composer before entering finishes. Entering reuses
+    // the instance connection while it is still live and pairs again otherwise
+    // (a new environment ID); either way the same thread and its exact unsent
+    // text must come back, after draft-key migration when it paired.
     const row = instanceRow(client.page, recovery.instanceID);
-    const connecting = expect(row).toContainText("正在连接", { timeout: 30_000 });
-    const connected = client.page.waitForResponse(
-      (response) =>
+    const pairings: Array<number> = [];
+    client.page.on("response", (response) => {
+      if (
         new URL(response.url()).pathname === `/api/v1/instances/${recovery.instanceID}:connect` &&
-        response.request().method() === "POST",
-      { timeout: 30_000 },
-    );
-    const [response] = await Promise.all([connected, connecting, row.click()]);
-    expect(response.ok()).toBe(true);
+        response.request().method() === "POST"
+      ) {
+        pairings.push(response.status());
+      }
+    });
+    await row.click();
     await expect(row).toContainText("运行中", { timeout: 60_000 });
     await expect(client.page.getByText("无法进入实例。", { exact: true })).not.toBeVisible();
     await expect
@@ -336,5 +338,6 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
       { timeout: 60_000 },
     );
     await runTerminalCommand(client.page, ":", marker("REAUTHENTICATED"));
+    expect(pairings.every((status) => status >= 200 && status < 300)).toBe(true);
   });
 });
