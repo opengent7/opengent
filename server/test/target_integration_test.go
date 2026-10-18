@@ -211,7 +211,9 @@ func TestTargetsAndVisibility(t *testing.T) {
 	}
 	expect(t, create(w.memberA, map[string]any{"name": "x", "type": "docker"}), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/targets", map[string]any{"name": "x", "type": "docker"}, bearer(w.memberB), h), http.StatusNotFound, "NOT_FOUND")
-	expect(t, create(w.adminA, map[string]any{"name": "ssh", "type": "ssh"}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	// SSH 主机只有 L1 隔离：不能声明更高的沙箱等级（M4 S4）；未知类型 400。
+	expect(t, create(w.adminA, map[string]any{"name": "ssh", "type": "ssh", "min_sandbox_level": "gvisor"}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, create(w.adminA, map[string]any{"name": "lambda", "type": "lambda"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, create(w.adminA, map[string]any{"name": "host-a", "type": "docker"}), http.StatusConflict, "CONFLICT")
 	hostB := create(w.adminA, map[string]any{"name": "host-b", "type": "docker"}).str("id")
 
@@ -610,5 +612,19 @@ func TestRegistrationTokenExpiry(t *testing.T) {
 	defer cancel()
 	if _, err := tunnel.Enroll(ctx, np.enrollAddr, "localhost", tunnel.CertificateFingerprint(built.CA.Certificate()), token, &tunnelv1.NodeInfo{}); err == nil {
 		t.Fatal("expired registration token must be rejected")
+	}
+}
+
+// TestSSHTargetInstallCommand：SSH 主机目标（M4 S4）的安装命令以 --mode ssh 调用安装脚本。
+func TestSSHTargetInstallCommand(t *testing.T) {
+	c, _ := newNodeClient(t)
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	r := c.do(http.MethodPost, "/targets", map[string]any{"name": "vps-1", "type": "ssh"}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	rt := c.do(http.MethodPost, "/targets/"+r.str("id")+"/registration-tokens", nil, bearer(w.adminA), h)
+	expect(t, rt, http.StatusCreated, "")
+	if cmd := rt.str("install_command"); !strings.Contains(cmd, "/install/node.sh") || !strings.Contains(cmd, "--mode 'ssh'") {
+		t.Fatalf("install command: %s", cmd)
 	}
 }
