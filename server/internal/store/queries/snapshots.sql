@@ -117,3 +117,8 @@ ORDER BY p.id;
 DELETE FROM snapshot_packs p
 WHERE p.tenant_id = $1 AND p.id = $2
   AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id);
+
+-- name: TransferInstanceSnapshots :exec
+-- 快照随实例转给新所有者（存储配额按所有者计算）。
+UPDATE snapshots SET owner_id = sqlc.arg('owner_id'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id');

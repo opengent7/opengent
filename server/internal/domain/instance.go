@@ -102,13 +102,16 @@ const (
 	ActionRestore     InstanceAction = "restore"
 	ActionPin         InstanceAction = "pin"
 	ActionUnpin       InstanceAction = "unpin"
+	// ActionArchive 是管理员立即回收（§5.3.5 成员离职后的"归档"）；ActionTransfer 是转移所有权（租户管理员）。
+	ActionArchive  InstanceAction = "archive"
+	ActionTransfer InstanceAction = "transfer"
 )
 
 // AllInstanceActions 列出全部操作，供测试使用。
 var AllInstanceActions = []InstanceAction{
 	ActionStart, ActionStop, ActionHibernate, ActionWake, ActionRestart, ActionUpgrade, ActionKeepAwake,
 	ActionConnect, ActionRetry, ActionSnapshot, ActionRebuild, ActionDelete, ActionForceDelete, ActionUndelete,
-	ActionRestore, ActionPin, ActionUnpin,
+	ActionRestore, ActionPin, ActionUnpin, ActionArchive, ActionTransfer,
 }
 
 // 实例操作的判定结果。
@@ -152,6 +155,9 @@ var actionRules = map[InstanceAction]rule{
 	}},
 	ActionUndelete: {allowed: []InstanceState{StateDeletePending}},
 	ActionRestore:  {allowed: []InstanceState{StateArchived}},
+	ActionArchive:  {adminOnly: []InstanceState{StateHibernated, StateStopped}},
+	// 转移只允许不占用计算资源的实例：实例中没有在线的 T3 会话，原所有者的会话在下次启动前清除。
+	ActionTransfer: {adminOnly: []InstanceState{StateHibernated, StateStopped, StateFailed, StateArchived}},
 }
 
 // CheckAction 按需求文档 §5.2.1 的状态 × 操作矩阵判定操作能否执行。admin 表示调用者是该实例所在项目的

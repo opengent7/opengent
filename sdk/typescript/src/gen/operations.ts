@@ -73,6 +73,7 @@ export const operations = {
     update: { method: "put", path: "/instance-classes/{class}", operationId: "updateInstanceClass" },
   },
   instances: {
+    archive: { method: "post", path: "/instances/{instance}:archive", operationId: "archiveInstance" },
     connect: { method: "post", path: "/instances/{instance}:connect", operationId: "connectInstance" },
     create: { method: "post", path: "/instances", operationId: "createInstance" },
     createGatewayTicket: { method: "post", path: "/instances/{instance}/gateway-tickets", operationId: "createGatewayTicket" },
@@ -90,6 +91,7 @@ export const operations = {
     snapshot: { method: "post", path: "/instances/{instance}:snapshot", operationId: "snapshotInstance" },
     start: { method: "post", path: "/instances/{instance}:start", operationId: "startInstance" },
     stop: { method: "post", path: "/instances/{instance}:stop", operationId: "stopInstance" },
+    transfer: { method: "post", path: "/instances/{instance}:transfer", operationId: "transferInstance" },
     undelete: { method: "post", path: "/instances/{instance}:undelete", operationId: "undeleteInstance" },
     unpin: { method: "post", path: "/instances/{instance}:unpin", operationId: "unpinInstance" },
     update: { method: "patch", path: "/instances/{instance}", operationId: "updateInstance" },

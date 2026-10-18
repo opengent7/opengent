@@ -21,6 +21,8 @@ type InstanceService interface {
 	Snapshot(ctx context.Context, instanceID, idempotencyKey string) (*service.InstanceOp, error)
 	Rebuild(ctx context.Context, instanceID string, in service.RebuildInput) (*service.InstanceOp, error)
 	Restore(ctx context.Context, instanceID string, in service.RestoreInput) (*service.InstanceOp, error)
+	Archive(ctx context.Context, instanceID, reason, idempotencyKey string) (*service.InstanceOp, error)
+	Transfer(ctx context.Context, instanceID, ownerID string) (sqlc.AgentInstance, error)
 	Connect(ctx context.Context, instanceID string) (*service.ConnectResult, error)
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
@@ -266,6 +268,30 @@ func (a *API) RestoreInstance(ctx context.Context, req gen.RestoreInstanceReques
 		return nil, err
 	}
 	return gen.RestoreInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
+}
+
+// ArchiveInstance 由管理员立即回收实例（202）。
+func (a *API) ArchiveInstance(ctx context.Context, req gen.ArchiveInstanceRequestObject) (gen.ArchiveInstanceResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	out, err := a.Instances.Archive(ctx, req.Instance, req.Body.Reason, deref(req.Params.IdempotencyKey))
+	if err != nil {
+		return nil, err
+	}
+	return gen.ArchiveInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
+}
+
+// TransferInstance 转移实例所有权。
+func (a *API) TransferInstance(ctx context.Context, req gen.TransferInstanceRequestObject) (gen.TransferInstanceResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	inst, err := a.Instances.Transfer(ctx, req.Instance, req.Body.OwnerId)
+	if err != nil {
+		return nil, err
+	}
+	return gen.TransferInstance200JSONResponse(instanceDTO(inst)), nil
 }
 
 // RestartInstance 重启实例。

@@ -37,6 +37,8 @@ var expectedMatrix = map[InstanceAction]string{
 	ActionRestore:     "b  b  b  x  b  x  b  b  b  x  b  .  x  x  x  b  b  x  b",
 	ActionPin:         ".  .  .  .  .  .  .  .  .  .  .  .  x  .  .  .  .  .  .",
 	ActionUnpin:       ".  .  .  .  .  .  .  .  .  .  .  .  x  .  .  .  .  .  .",
+	ActionArchive:     "b  b  b  x  b  A  b  b  b  A  b  x  x  x  x  b  b  x  b",
+	ActionTransfer:    "b  b  b  x  b  A  b  b  b  A  b  A  x  A  x  b  b  x  b",
 }
 
 func TestCheckActionMatrix(t *testing.T) {

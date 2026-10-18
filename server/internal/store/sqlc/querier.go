@@ -112,6 +112,8 @@ type Querier interface {
 	DeleteInstanceCapability(ctx context.Context, arg DeleteInstanceCapabilityParams) error
 	DeleteInstanceClass(ctx context.Context, arg DeleteInstanceClassParams) (int64, error)
 	DeleteInstanceSecretBindings(ctx context.Context, arg DeleteInstanceSecretBindingsParams) error
+	// 转移实例所有权时解除原所有者个人密钥的绑定。
+	DeleteInstanceUserSecretBindings(ctx context.Context, arg DeleteInstanceUserSecretBindingsParams) error
 	DeleteLifecyclePolicy(ctx context.Context, arg DeleteLifecyclePolicyParams) (int64, error)
 	DeleteMcpServer(ctx context.Context, arg DeleteMcpServerParams) (int64, error)
 	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
@@ -505,6 +507,10 @@ type Querier interface {
 	TenantAllowsSaaSSandbox(ctx context.Context, id string) (bool, error)
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
+	// 转移所有权：原所有者的 T3 会话在下次启动前清除（与移出项目相同的吊销标记）。
+	TransferInstance(ctx context.Context, arg TransferInstanceParams) (AgentInstance, error)
+	// 快照随实例转给新所有者（存储配额按所有者计算）。
+	TransferInstanceSnapshots(ctx context.Context, arg TransferInstanceSnapshotsParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
 	UpdateAgentPlugin(ctx context.Context, arg UpdateAgentPluginParams) (AgentPlugin, error)
 	UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentVersionStatusParams) (AgentVersion, error)

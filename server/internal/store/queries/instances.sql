@@ -409,3 +409,10 @@ WHERE (state = 'archived' AND archive_expires_at < sqlc.arg('now'))
    OR (state = 'purged' AND archive_snapshot_id IS NOT NULL)
 ORDER BY id
 LIMIT 500;
+
+-- name: TransferInstance :one
+-- 转移所有权：原所有者的 T3 会话在下次启动前清除（与移出项目相同的吊销标记）。
+UPDATE agent_instances
+SET owner_id = sqlc.arg('owner_id'), session_revoke_version = session_revoke_version + 1, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;

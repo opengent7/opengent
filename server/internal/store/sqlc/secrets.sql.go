@@ -106,6 +106,25 @@ func (q *Queries) DeleteInstanceSecretBindings(ctx context.Context, arg DeleteIn
 	return err
 }
 
+const deleteInstanceUserSecretBindings = `-- name: DeleteInstanceUserSecretBindings :exec
+DELETE FROM instance_secret_bindings b
+USING secrets s
+WHERE b.tenant_id = $1 AND b.instance_id = $2
+  AND s.tenant_id = b.tenant_id AND s.id = b.secret_id AND s.scope = 'user' AND s.owner_id = $3
+`
+
+type DeleteInstanceUserSecretBindingsParams struct {
+	TenantID   string
+	InstanceID string
+	OwnerID    string
+}
+
+// 转移实例所有权时解除原所有者个人密钥的绑定。
+func (q *Queries) DeleteInstanceUserSecretBindings(ctx context.Context, arg DeleteInstanceUserSecretBindingsParams) error {
+	_, err := q.db.Exec(ctx, deleteInstanceUserSecretBindings, arg.TenantID, arg.InstanceID, arg.OwnerID)
+	return err
+}
+
 const deleteSecret = `-- name: DeleteSecret :execrows
 DELETE FROM secrets WHERE tenant_id = $1 AND id = $2
 `
