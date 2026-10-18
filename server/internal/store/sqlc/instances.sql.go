@@ -73,6 +73,22 @@ func (q *Queries) ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams
 	return i, err
 }
 
+const clearInstanceArchive = `-- name: ClearInstanceArchive :exec
+UPDATE agent_instances SET archive_snapshot_id = NULL, archive_expires_at = NULL, updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+`
+
+type ClearInstanceArchiveParams struct {
+	TenantID string
+	ID       string
+}
+
+// 开始恢复归档的实例：不再适用保留期（回收快照保留为普通快照）。
+func (q *Queries) ClearInstanceArchive(ctx context.Context, arg ClearInstanceArchiveParams) error {
+	_, err := q.db.Exec(ctx, clearInstanceArchive, arg.TenantID, arg.ID)
+	return err
+}
+
 const clearInstancePlacement = `-- name: ClearInstancePlacement :exec
 UPDATE agent_instances
 SET target_id = coalesce($1, target_id), node_id = NULL, sandbox_runtime = '', updated_at = now()
@@ -783,6 +799,75 @@ func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (I
 		&i.MemberDiskBytes,
 	)
 	return i, err
+}
+
+const listExpiredArchives = `-- name: ListExpiredArchives :many
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at FROM agent_instances
+WHERE (state = 'archived' AND archive_expires_at < $1)
+   OR (state = 'purged' AND archive_snapshot_id IS NOT NULL)
+ORDER BY id
+LIMIT 500
+`
+
+// 归档保留期已过的实例，以及已清除但回收快照尚未删除干净的实例（平台作用域的系统任务）。
+func (q *Queries) ListExpiredArchives(ctx context.Context, now pgtype.Timestamptz) ([]AgentInstance, error) {
+	rows, err := q.db.Query(ctx, listExpiredArchives, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentInstance{}
+	for rows.Next() {
+		var i AgentInstance
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.State,
+			&i.DesiredState,
+			&i.TargetID,
+			&i.NodeID,
+			&i.InstanceClass,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.DiskBytes,
+			&i.RuntimeVersionID,
+			&i.Image,
+			&i.SandboxRuntime,
+			&i.ActualState,
+			&i.ActualDetail,
+			&i.StatusReason,
+			&i.StatusMessage,
+			&i.DeleteAfter,
+			&i.Pinned,
+			&i.LastActiveAt,
+			&i.StateChangedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SandboxLevel,
+			&i.KeepAwakeUntil,
+			&i.SessionRevokeVersion,
+			&i.ActualStateChangedAt,
+			&i.NodeRecoveryAttempts,
+			&i.NodeRecoveryNotBefore,
+			&i.TunnelCertSerial,
+			&i.SnapshotKey,
+			&i.ReclaimNoticeRef,
+			&i.ReclaimNoticeDay,
+			&i.ReclaimNoticeAt,
+			&i.ArchiveSnapshotID,
+			&i.ArchiveExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listIdleCandidates = `-- name: ListIdleCandidates :many

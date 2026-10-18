@@ -12,7 +12,7 @@ import (
 
 // InstanceService 是实例接口依赖的用例。
 type InstanceService interface {
-	HibernateTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]time.Time, error)
+	LifecycleTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]service.InstanceTimes, error)
 	List(ctx context.Context, f service.InstanceFilter, pageSize int, pageToken string) (*service.InstancePage, error)
 	Get(ctx context.Context, instanceID string) (sqlc.AgentInstance, error)
 	GetOperation(ctx context.Context, operationID string) (sqlc.Operation, error)
@@ -20,6 +20,7 @@ type InstanceService interface {
 	Act(ctx context.Context, instanceID string, action domain.InstanceAction, opts service.ActionOptions) (*service.InstanceOp, error)
 	Snapshot(ctx context.Context, instanceID, idempotencyKey string) (*service.InstanceOp, error)
 	Rebuild(ctx context.Context, instanceID string, in service.RebuildInput) (*service.InstanceOp, error)
+	Restore(ctx context.Context, instanceID string, in service.RestoreInput) (*service.InstanceOp, error)
 	Connect(ctx context.Context, instanceID string) (*service.ConnectResult, error)
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
@@ -66,13 +67,13 @@ func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObj
 	if err != nil {
 		return nil, err
 	}
-	hibernate, err := a.Instances.HibernateTimes(ctx, page.Items)
+	times, err := a.Instances.LifecycleTimes(ctx, page.Items)
 	if err != nil {
 		return nil, err
 	}
 	resp := gen.ListInstances200JSONResponse{Items: make([]gen.Instance, 0, len(page.Items))}
 	for _, inst := range page.Items {
-		resp.Items = append(resp.Items, withHibernateAt(instanceDTO(inst), hibernate))
+		resp.Items = append(resp.Items, withLifecycleTimes(instanceDTO(inst), times))
 	}
 	if page.NextPageToken != "" {
 		resp.NextPageToken = &page.NextPageToken
@@ -102,11 +103,11 @@ func (a *API) GetInstance(ctx context.Context, req gen.GetInstanceRequestObject)
 	if err != nil {
 		return nil, err
 	}
-	hibernate, err := a.Instances.HibernateTimes(ctx, []sqlc.AgentInstance{inst})
+	times, err := a.Instances.LifecycleTimes(ctx, []sqlc.AgentInstance{inst})
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetInstance200JSONResponse(withHibernateAt(instanceDTO(inst), hibernate)), nil
+	return gen.GetInstance200JSONResponse(withLifecycleTimes(instanceDTO(inst), times)), nil
 }
 
 // DeleteInstance 删除实例（进入宽限期；force 时立即清除）。
@@ -165,11 +166,16 @@ func (a *API) GetOperation(ctx context.Context, req gen.GetOperationRequestObjec
 	return gen.GetOperation200JSONResponse(operationDTO(op)), nil
 }
 
-// withHibernateAt 填入预计休眠时间（由 InstanceService.HibernateTimes 计算）。
-func withHibernateAt(out gen.Instance, times map[string]time.Time) gen.Instance {
-	if at, ok := times[out.Id]; ok {
-		at = at.UTC()
+// withLifecycleTimes 填入预计休眠与回收时间（由 InstanceService.LifecycleTimes 计算）。
+func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes) gen.Instance {
+	t := times[out.Id]
+	if t.Hibernate != nil {
+		at := t.Hibernate.UTC()
 		out.HibernateAt = &at
+	}
+	if t.Reclaim != nil {
+		at := t.Reclaim.UTC()
+		out.ReclaimAt = &at
 	}
 	return out
 }
@@ -190,6 +196,10 @@ func instanceDTO(i sqlc.AgentInstance) gen.Instance {
 		out.NodeId = &i.NodeID.String
 	}
 	out.Pinned = i.Pinned
+	if i.ArchiveExpiresAt.Valid && i.State == string(domain.StateArchived) {
+		t := i.ArchiveExpiresAt.Time.UTC()
+		out.ArchiveExpiresAt = &t
+	}
 	if i.DeleteAfter.Valid && i.State == string(domain.StateDeletePending) {
 		t := i.DeleteAfter.Time.UTC()
 		out.DeleteAfter = &t
@@ -243,6 +253,19 @@ func (a *API) RebuildInstance(ctx context.Context, req gen.RebuildInstanceReques
 		return nil, err
 	}
 	return gen.RebuildInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
+}
+
+// RestoreInstance 恢复归档的实例（202）。
+func (a *API) RestoreInstance(ctx context.Context, req gen.RestoreInstanceRequestObject) (gen.RestoreInstanceResponseObject, error) {
+	in := service.RestoreInput{IdempotencyKey: deref(req.Params.IdempotencyKey)}
+	if b := req.Body; b != nil {
+		in.TargetID = deref(b.TargetId)
+	}
+	out, err := a.Instances.Restore(ctx, req.Instance, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RestoreInstance202JSONResponse{InstanceOperationJSONResponse: gen.InstanceOperationJSONResponse(instanceOpDTO(out))}, nil
 }
 
 // RestartInstance 重启实例。

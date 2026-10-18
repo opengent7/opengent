@@ -4380,6 +4380,47 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /instances/{instance}:restore:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: restoreInstance
+      tags: [instances]
+      summary: 恢复归档的实例
+      description: |
+        长期未用回收后归档（`archived`）的实例在保留期（`archive_expires_at`）内可以恢复（需求文档 §5.3.4）：按当前规格重新调度、
+        创建，再从回收快照恢复数据，期间为 `provisioning`，完成后为 `running`。实例所有者、项目管理员与租户管理员可以调用。
+        配额按新建实例校验（归档实例不计入实例数）。`target_id` 指定所属项目可用的执行目标；省略时保持原目标。
+        恢复失败时实例转为 `failed`，回收快照保留，可以经 `:rebuild` 再次恢复。
+        错误码：`NOT_FOUND`（含执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（不是归档状态、回收快照不可用、项目已归档）、
+        `OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreInstanceRequest"
+            example: {target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7}
+      responses:
+        "202":
+          $ref: "#/components/responses/InstanceOperation"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /instances/{instance}:connect:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -10299,6 +10340,14 @@ components:
           type: string
           format: date-time
           description: 按生效存活时间预计自动休眠的时间（只对运行中的实例给出；不自动休眠时缺省）。实例内仍在使用时会推迟（spec-lifecycle-policy）
+        reclaim_at:
+          type: string
+          format: date-time
+          description: 按生效策略预计长期未用回收的时间（只对休眠或停止、未钉住的实例给出）。回收前的提醒晚发时实际回收会推迟（D-064）
+        archive_expires_at:
+          type: string
+          format: date-time
+          description: 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
         created_at:
           type: string
           format: date-time
@@ -10519,7 +10568,7 @@ components:
           type: string
         type:
           type: string
-          enum: [create, start, stop, delete, purge, undelete, retry, hibernate, wake, restart, keep_awake, snapshot, rebuild]
+          enum: [create, start, stop, delete, purge, undelete, retry, hibernate, wake, restart, keep_awake, snapshot, rebuild, reclaim, restore]
         status:
           type: string
           enum: [pending, running, succeeded, failed]
@@ -10555,6 +10604,12 @@ components:
           type: boolean
           default: false
           description: 不创建重建前快照
+    RestoreInstanceRequest:
+      type: object
+      properties:
+        target_id:
+          type: string
+          description: 恢复到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标
     InstanceOperation:
       type: object
       required: [instance, operation]

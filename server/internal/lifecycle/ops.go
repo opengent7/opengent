@@ -36,6 +36,8 @@ const (
 	OpRebuild = "rebuild"
 	// OpReclaim 是长期未用回收（§5.3.4）：按需快照，再删除计算资源与卷，实例归档（不快照时清除）；快照失败时回到原状态。
 	OpReclaim = "reclaim"
+	// OpRestore 恢复归档的实例（§5.3.4）：重新调度、创建并从回收快照恢复，期间为 Provisioning。与重建共用后半段流程。
+	OpRestore = "restore"
 )
 
 // 操作状态，与 operations.status 一致。

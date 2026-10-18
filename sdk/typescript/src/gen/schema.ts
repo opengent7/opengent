@@ -2171,6 +2171,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/instances/{instance}:restore": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 恢复归档的实例
+         * @description 长期未用回收后归档（`archived`）的实例在保留期（`archive_expires_at`）内可以恢复（需求文档 §5.3.4）：按当前规格重新调度、
+         *     创建，再从回收快照恢复数据，期间为 `provisioning`，完成后为 `running`。实例所有者、项目管理员与租户管理员可以调用。
+         *     配额按新建实例校验（归档实例不计入实例数）。`target_id` 指定所属项目可用的执行目标；省略时保持原目标。
+         *     恢复失败时实例转为 `failed`，回收快照保留，可以经 `:rebuild` 再次恢复。
+         *     错误码：`NOT_FOUND`（含执行目标）、`PERMISSION_DENIED`、`INVALID_STATE`（不是归档状态、回收快照不可用、项目已归档）、
+         *     `OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`、`UNAVAILABLE`（未配置对象存储）。
+         */
+        post: operations["restoreInstance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/instances/{instance}:connect": {
         parameters: {
             query?: never;
@@ -4902,6 +4934,16 @@ export interface components {
              * @description 按生效存活时间预计自动休眠的时间（只对运行中的实例给出；不自动休眠时缺省）。实例内仍在使用时会推迟（spec-lifecycle-policy）
              */
             hibernate_at?: string;
+            /**
+             * Format: date-time
+             * @description 按生效策略预计长期未用回收的时间（只对休眠或停止、未钉住的实例给出）。回收前的提醒晚发时实际回收会推迟（D-064）
+             */
+            reclaim_at?: string;
+            /**
+             * Format: date-time
+             * @description 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
+             */
+            archive_expires_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -5035,7 +5077,7 @@ export interface components {
             id: string;
             instance_id: string;
             /** @enum {string} */
-            type: "create" | "start" | "stop" | "delete" | "purge" | "undelete" | "retry" | "hibernate" | "wake" | "restart" | "keep_awake" | "snapshot" | "rebuild";
+            type: "create" | "start" | "stop" | "delete" | "purge" | "undelete" | "retry" | "hibernate" | "wake" | "restart" | "keep_awake" | "snapshot" | "rebuild" | "reclaim" | "restore";
             /** @enum {string} */
             status: "pending" | "running" | "succeeded" | "failed";
             /** @description 本次操作创建的快照（`snapshot` 的手动快照、`rebuild` 的重建前快照） */
@@ -5061,6 +5103,10 @@ export interface components {
              * @default false
              */
             skip_snapshot: boolean;
+        };
+        RestoreInstanceRequest: {
+            /** @description 恢复到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标 */
+            target_id?: string;
         };
         InstanceOperation: {
             instance: components["schemas"]["Instance"];
@@ -10440,6 +10486,41 @@ export interface operations {
                  *     }
                  */
                 "application/json": components["schemas"]["RebuildInstanceRequest"];
+            };
+        };
+        responses: {
+            202: components["responses"]["InstanceOperation"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    restoreInstance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                instance: components["parameters"]["InstancePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                 *     }
+                 */
+                "application/json": components["schemas"]["RestoreInstanceRequest"];
             };
         };
         responses: {

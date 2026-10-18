@@ -126,7 +126,9 @@
       "restart": "重启",
       "keep_awake": "保持唤醒",
       "snapshot": "创建快照",
-      "rebuild": "重建"
+      "rebuild": "重建",
+      "reclaim": "回收",
+      "restore": "恢复归档"
     }
   },
   "noActions": "当前状态没有可执行的操作",

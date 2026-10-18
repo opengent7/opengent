@@ -151,11 +151,49 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 	if err != nil {
 		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
 	}
+	return s.remove(ctx, scope, snap, audit.Entry{
+		Action: "deleteSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
+		Params: map[string]any{"instance_id": instanceID, "type": snap.Type, "size_bytes": snap.SizeBytes},
+	})
+}
+
+// RemoveSystem 由系统删除快照（归档保留期到期、实例清除后的回收快照，M4 R4）：先标记 deleting，再删除对象与记录。
+// 对象存储暂时不可用时返回错误，下次检查重试。
+func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID, reason string) error {
+	scope := store.Scope{TenantID: tenantID}
+	var snap sqlc.Snapshot
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var err error
+		snap, err = q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{TenantID: tenantID, ID: snapshotID})
+		if err != nil {
+			return err
+		}
+		if snap.Status == SnapshotDeleting {
+			return nil
+		}
+		snap, err = q.SetSnapshotStatus(ctx, sqlc.SetSnapshotStatusParams{TenantID: tenantID, ID: snap.ID, Status: SnapshotDeleting, Error: snap.Error})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
+	}
+	return s.remove(ctx, scope, snap, audit.Entry{
+		TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "system",
+		Action: "deleteSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
+		Params: map[string]any{"instance_id": snap.InstanceID, "type": snap.Type, "size_bytes": snap.SizeBytes, "reason": reason},
+	})
+}
+
+// remove 删除已标记为 deleting 的快照的对象与记录，并回收不再被引用的 pack。
+func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sqlc.Snapshot, entry audit.Entry) error {
 	if snap.ObjectKey != "" {
 		if s.objects == nil {
 			return errs.New(errs.CodeUnavailable, "object storage is not configured")
 		}
-		os, err := objectstore.TenantScope(sc.TenantID)
+		os, err := objectstore.TenantScope(snap.TenantID)
 		if err != nil {
 			return err
 		}
@@ -176,17 +214,14 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 			}
 		}
 	}
-	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
-		if err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: sc.TenantID, ID: snap.ID}); err != nil {
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: snap.TenantID, ID: snap.ID}); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "deleteSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
-			Params: map[string]any{"instance_id": instanceID, "type": snap.Type, "size_bytes": snap.SizeBytes},
-		})
+		return s.audit.Record(ctx, q, entry)
 	})
 	if err != nil {
-		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
+		return fmt.Errorf("delete snapshot %s: %w", snap.ID, err)
 	}
 	if snap.FormatVersion == snapshot.FormatV2 {
 		// 回收不再被任何快照引用的 pack。失败不影响删除结果：下次删除该实例的快照时再回收。
