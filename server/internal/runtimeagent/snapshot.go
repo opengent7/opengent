@@ -264,16 +264,30 @@ func (a *Agent) jobStatus(kind string) http.HandlerFunc {
 }
 
 // objectClient 访问对象存储的预签名地址：实例出站经出站代理（OPENGENT_EGRESS_PROXY，Docker 与 K8s 目标都会注入），
-// 没有代理时直连。
+// 没有代理时直连。出站代理只接受 HTTP CONNECT，而 Go 对 http:// 目标默认按转发代理发送绝对 URI，因此一律自己建立
+// CONNECT 隧道（https 与 http 的对象存储都经隧道）。
 func (a *Agent) objectClient() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	if a.cfg.EgressProxy != "" {
-		if u, err := url.Parse(a.cfg.EgressProxy); err == nil {
-			tr.Proxy = http.ProxyURL(u)
+		if u, err := url.Parse(a.cfg.EgressProxy); err == nil && u.Host != "" {
+			tr.DialContext = connectDialer(u.Host)
 		}
 	}
 	return &http.Client{Transport: tr, Timeout: 30 * time.Minute}
+}
+
+// connectDialer 返回经 HTTP CONNECT 代理连接目标的拨号函数（建立隧道最多 30 秒）。
+func connectDialer(proxy string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, _, addr string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		conn, err := dialViaProxy(ctx, proxy, addr)
+		if err != nil {
+			return nil, fmt.Errorf("egress proxy: %w", err)
+		}
+		return conn, nil
+	}
 }
 
 // putSegment 上传一段（单对象预签名 PUT，长度已知）。错误中不含 URL（含签名）。

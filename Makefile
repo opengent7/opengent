@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m3 sdk t3-runtime t3-publish t3-fetch t3code-sdk lint fmt runtime-image runtime-image-push
+.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 sdk t3-runtime t3-publish t3-fetch t3code-sdk lint fmt runtime-image runtime-image-push
 
 # 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
 T3_ARTIFACT ?= registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(shell git ls-tree HEAD t3code | awk '{print substr($$3, 1, 10)}')
@@ -72,6 +72,9 @@ e2e-m1b: ## M1b 端到端流程：在 e2e-m1a 之上检查 Admin Web、作用域
 
 e2e-m3: ## M3 成员 Web 端到端检查（需要真实 E2E_RUNTIME_IMAGE、T3_ARTIFACT、Docker、Node.js 24 与 Playwright Chromium）
 	E2E_M3=1 T3_ARTIFACT=$(T3_ARTIFACT) ./scripts/e2e-m1a.sh
+
+e2e-m2: ## M2 端到端检查（E1）：K8s 集群（E2E_KUBECONTEXT，一次性集群）上的成员 Web、出站负向、快照 / 重建往返与休眠唤醒（需要真实 E2E_RUNTIME_IMAGE、T3_ARTIFACT、kubectl、helm、Node.js 24 与 Playwright Chromium）
+	E2E_M2=1 E2E_M3=1 E2E_TARGET=k8s T3_ARTIFACT=$(T3_ARTIFACT) ./scripts/e2e-m1a.sh
 
 e2e: ## admin-web Playwright 用例（首次运行前执行 pnpm -C admin-web exec playwright install chromium）
 	pnpm -C admin-web e2e
