@@ -50,7 +50,7 @@ func newSnapshot(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, 
 	}
 	return q.CreateSnapshot(ctx, sqlc.CreateSnapshotParams{
 		ID: id, TenantID: inst.TenantID, ProjectID: inst.ProjectID, InstanceID: inst.ID, OwnerID: inst.OwnerID, Type: typ,
-		ObjectKey: key, RuntimeVersionID: text(inst.RuntimeVersionID), OperationID: text(opID), CreatedBy: text(userID),
+		ObjectKey: key, RuntimeVersionID: text(inst.RuntimeVersionID), OperationID: text(opID), CreatedBy: optText(userID),
 	})
 }
 

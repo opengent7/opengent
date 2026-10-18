@@ -130,6 +130,11 @@ type Options struct {
 	IdleCheckInterval time.Duration
 }
 
+// ReclaimSweeper 对长期未用的实例发提醒并发起回收（M4 R1，由 service 层实现策略判定）。
+type ReclaimSweeper interface {
+	SweepReclaim(ctx context.Context, now time.Time) error
+}
+
 // IdleSweeper 检查空闲的运行中实例并发起休眠（L3，由 service 层实现生命周期策略的判定）。
 type IdleSweeper interface {
 	SweepIdle(ctx context.Context, now time.Time) error
@@ -148,6 +153,7 @@ type Controller struct {
 	pauseMu        sync.Mutex
 	pausedOps      map[string]struct{}
 	idle           IdleSweeper
+	reclaim        ReclaimSweeper
 	egress         EgressSyncer
 	usage          UsageRoller
 	caps           CapabilitySource
@@ -425,6 +431,10 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 		return c.startRestore(ctx, op, inst)
 	case phaseAwaitRestore:
 		return c.awaitRestore(ctx, op, inst)
+	case phaseReclaimDelete:
+		return c.sendReclaimDelete(ctx, op, inst)
+	case phaseAwaitReclaimDelete:
+		return c.awaitNode(ctx, op, inst, c.o.StopTimeout, phaseReclaimDelete, c.reclaimDeleted)
 	}
 	return c.fail(ctx, op, inst, "INTERNAL", "unknown operation phase "+op.Phase)
 }
@@ -573,6 +583,8 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 			return c.snapshotFailed(ctx, op, inst, "the node holding this instance has been removed")
 		}
 		return c.beginSnapshotCapture(ctx, op)
+	case OpReclaim:
+		return c.beginReclaim(ctx, op, inst)
 	case OpRebuild:
 		if op.SnapshotID.Valid && hasNode && op.ResumeState != string(domain.StateUnavailable) {
 			return c.beginSnapshotCapture(ctx, op)
@@ -1145,7 +1157,7 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 			to = domain.StateStopped
 		case OpHibernate:
 			to = domain.StateHibernated
-		case OpSnapshot:
+		case OpSnapshot, OpReclaim:
 			to = snapshotResumeState(op, inst)
 		case OpCreate, OpRetry, OpStart, OpWake, OpRestart, OpRebuild:
 			switch inst.DesiredState {
@@ -1208,7 +1220,7 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 // 删除时释放计算资源失败，实例保持 DeletePending，到期清除时再次删除。
 func (c *Controller) fail(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, code, msg string) (next, error) {
 	// 手动快照在打包上传期间失败时回到快照前的状态，而不是让实例转 Failed。
-	if op.Type == OpSnapshot && snapshotCapturePhase(op.Phase) {
+	if (op.Type == OpSnapshot || op.Type == OpReclaim) && snapshotCapturePhase(op.Phase) {
 		return c.snapshotFailed(ctx, op, inst, code+": "+msg)
 	}
 	c.clearConfig(op.ID)
@@ -1377,6 +1389,17 @@ func (c *Controller) SetUsageRoller(r UsageRoller) { c.usage = r }
 
 // SetIdleSweeper 设置空闲休眠检查（应用组装时注入，避免 lifecycle 依赖 service）。
 func (c *Controller) SetIdleSweeper(s IdleSweeper) { c.idle = s }
+
+// SetReclaimSweeper 设置长期未用回收检查（应用组装时注入）。
+func (c *Controller) SetReclaimSweeper(s ReclaimSweeper) { c.reclaim = s }
+
+// sweepReclaim 执行一次回收检查；没有注入检查器时什么也不做。
+func (c *Controller) sweepReclaim(ctx context.Context) error {
+	if c.reclaim == nil {
+		return nil
+	}
+	return c.reclaim.SweepReclaim(ctx, timeNow())
+}
 
 // sweepIdle 执行一次空闲休眠检查；没有注入检查器时什么也不做。
 func (c *Controller) sweepIdle(ctx context.Context) error {

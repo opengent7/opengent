@@ -63,6 +63,22 @@ func (IdleSweepArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+// ReclaimCheckInterval 是长期未用回收检查的间隔（回收以天计，提醒按天发出）。
+const ReclaimCheckInterval = 10 * time.Minute
+
+// ReclaimSweepArgs 是长期未用回收检查的周期任务（M4 R1，由 River 的选主节点放入）。
+type ReclaimSweepArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (ReclaimSweepArgs) Kind() string { return "instance_reclaim_sweep" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试，下一个周期会再次检查。
+func (ReclaimSweepArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
 // UsageRollupInterval 是用量小时汇总的执行间隔（每次汇总所有已结束的小时并重算最近两小时）。
 const UsageRollupInterval = 10 * time.Minute
 
@@ -233,6 +249,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &operationWorker{c: c})
 	river.AddWorker(ws, &purgeWorker{c: c})
 	river.AddWorker(ws, &idleSweepWorker{c: c})
+	river.AddWorker(ws, &reclaimSweepWorker{c: c})
 	river.AddWorker(ws, &egressSyncWorker{c: c})
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
@@ -246,6 +263,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		cfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
 			river.PeriodicInterval(c.o.IdleCheckInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return IdleSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(ReclaimCheckInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return ReclaimSweepArgs{}, nil },
 			nil,
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(EgressSyncInterval),
@@ -305,6 +326,19 @@ func (w *idleSweepWorker) Work(ctx context.Context, _ *river.Job[IdleSweepArgs])
 }
 
 func (w *idleSweepWorker) Timeout(*river.Job[IdleSweepArgs]) time.Duration { return 5 * time.Minute }
+
+type reclaimSweepWorker struct {
+	river.WorkerDefaults[ReclaimSweepArgs]
+	c *Controller
+}
+
+func (w *reclaimSweepWorker) Work(ctx context.Context, _ *river.Job[ReclaimSweepArgs]) error {
+	return w.c.sweepReclaim(ctx)
+}
+
+func (w *reclaimSweepWorker) Timeout(*river.Job[ReclaimSweepArgs]) time.Duration {
+	return 10 * time.Minute
+}
 
 type capabilitySyncWorker struct {
 	river.WorkerDefaults[CapabilitySyncArgs]

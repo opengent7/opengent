@@ -34,6 +34,8 @@ const (
 	OpSnapshot = "snapshot"
 	// OpRebuild 先快照，再销毁计算资源与卷、重新创建并恢复，期间保持 Rebuilding（§5.3.7）。
 	OpRebuild = "rebuild"
+	// OpReclaim 是长期未用回收（§5.3.4）：按需快照，再删除计算资源与卷，实例归档（不快照时清除）；快照失败时回到原状态。
+	OpReclaim = "reclaim"
 )
 
 // 操作状态，与 operations.status 一致。

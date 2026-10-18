@@ -87,11 +87,12 @@ func expect(cell string, admin bool) error {
 func TestTransitionsFollowTheStateDiagram(t *testing.T) {
 	// 需求文档 §5.2 状态图的全部边，另加 provisioning>failed 与 stopping>failed：状态图没有画出拉镜像、
 	// 建卷失败与停止失败（节点失联）的去向，失败只能进入 Failed（D-021）；休眠、唤醒、重启同理（D-025）。
+	// 回收不快照时删除后直接清除，快照或删除失败时回到回收前的状态（D-064）。
 	edges := `provisioning>failed stopping>failed hibernating>failed waking>failed restarting>failed
 pending>provisioning pending>failed provisioning>starting starting>running starting>failed
 running>hibernating hibernating>hibernated hibernated>waking waking>running running>restarting restarting>running
 running>stopping stopping>stopped hibernated>stopped stopped>starting hibernated>reclaiming stopped>reclaiming
-reclaiming>archived archived>provisioning archived>purged failed>pending
+reclaiming>archived reclaiming>purged reclaiming>hibernated reclaiming>stopped reclaiming>failed archived>provisioning archived>purged failed>pending
 running>unavailable hibernated>unavailable stopped>unavailable unavailable>running unavailable>hibernated unavailable>stopped
 running>snapshotting hibernated>snapshotting stopped>snapshotting failed>snapshotting
 snapshotting>running snapshotting>hibernated snapshotting>stopped snapshotting>failed

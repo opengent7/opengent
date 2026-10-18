@@ -369,3 +369,30 @@ RETURNING *;
 UPDATE agent_instances SET snapshot_key = coalesce(snapshot_key, sqlc.arg('snapshot_key')), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING snapshot_key;
+
+-- name: ListReclaimCandidates :many
+-- 长期未用回收的候选（平台作用域的系统任务，跨租户）：休眠或停止、未钉住，最近活跃时间（访问或创建中较晚者）早于
+-- cutoff。是否到期、发哪一次提醒由调用方按生效策略判定。
+SELECT * FROM agent_instances
+WHERE state IN ('hibernated', 'stopped') AND NOT pinned
+  AND GREATEST(coalesce(last_active_at, '-infinity'), created_at) < sqlc.arg('cutoff')
+  AND (sqlc.narg('after_id')::text IS NULL OR id > sqlc.narg('after_id'))
+ORDER BY id
+LIMIT sqlc.arg('max_rows');
+
+-- name: SetReclaimNotice :exec
+UPDATE agent_instances
+SET reclaim_notice_ref = sqlc.arg('ref'), reclaim_notice_day = sqlc.arg('day'), reclaim_notice_at = sqlc.arg('at'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ArchiveInstance :one
+-- 回收完成：释放放置，记录回收快照；保留期截止时间在开始回收时按策略写入（SetArchiveExpiry）。
+UPDATE agent_instances
+SET state = 'archived', node_id = NULL, sandbox_runtime = '', archive_snapshot_id = sqlc.narg('snapshot_id'),
+    archive_expires_at = coalesce(archive_expires_at, now() + interval '30 days'), state_changed_at = now(), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: SetArchiveExpiry :exec
+UPDATE agent_instances SET archive_expires_at = sqlc.narg('expires_at'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');

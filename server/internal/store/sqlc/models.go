@@ -109,6 +109,11 @@ type AgentInstance struct {
 	NodeRecoveryNotBefore pgtype.Timestamptz
 	TunnelCertSerial      string
 	SnapshotKey           []byte
+	ReclaimNoticeRef      pgtype.Timestamptz
+	ReclaimNoticeDay      pgtype.Int4
+	ReclaimNoticeAt       pgtype.Timestamptz
+	ArchiveSnapshotID     pgtype.Text
+	ArchiveExpiresAt      pgtype.Timestamptz
 }
 
 type AgentPlugin struct {
