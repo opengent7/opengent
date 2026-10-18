@@ -200,6 +200,26 @@ export function InstancesTable({
       ),
     },
     {
+      id: "reclaimAt",
+      header: t("instances:fields.reclaimAt"),
+      meta: { label: t("instances:fields.reclaimAt") },
+      cell: ({ row }) =>
+        row.original.reclaim_at ? (
+          <span className="text-muted-foreground">{formatRelative(row.original.reclaim_at)}</span>
+        ) : null,
+    },
+    {
+      id: "archiveExpiresAt",
+      header: t("instances:fields.archiveExpiresAt"),
+      meta: { label: t("instances:fields.archiveExpiresAt") },
+      cell: ({ row }) =>
+        row.original.archive_expires_at ? (
+          <span className="text-muted-foreground">
+            {formatRelative(row.original.archive_expires_at)}
+          </span>
+        ) : null,
+    },
+    {
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
       meta: { className: "w-10" },

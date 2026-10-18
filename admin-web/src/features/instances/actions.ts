@@ -10,6 +10,9 @@ export type InstanceAction =
   | "keepAwake"
   | "snapshot"
   | "rebuild"
+  | "restore"
+  | "archive"
+  | "transfer"
   | "retry"
   | "delete"
   | "forceDelete"
@@ -28,9 +31,12 @@ const ALL_STABLE: InstanceState[] = [
 
 /**
  * 按钮可用性：与后端 domain.CheckAction 的状态 × 操作矩阵一致（需求文档 §5.2.1）。只用于界面上启用按钮，
- * 以服务端结果为准；admin 表示调用者是该实例项目的项目管理员或租户管理员（Admin Web 中总是如此）。
+ * 以服务端结果为准；admin 表示调用者是该实例项目的项目管理员或租户管理员，tenantAdmin 还包含超级管理员。
  */
-const RULES: Record<InstanceAction, { allowed: InstanceState[]; adminOnly?: InstanceState[] }> = {
+const RULES: Record<
+  InstanceAction,
+  { allowed: InstanceState[]; adminOnly?: InstanceState[]; tenantAdminOnly?: InstanceState[] }
+> = {
   start: { allowed: ["stopped"] },
   stop: { allowed: ["running", "hibernated"] },
   hibernate: { allowed: ["running"] },
@@ -39,6 +45,12 @@ const RULES: Record<InstanceAction, { allowed: InstanceState[]; adminOnly?: Inst
   keepAwake: { allowed: ["running", "hibernated"] },
   snapshot: { allowed: ["running", "hibernated", "stopped", "failed"] },
   rebuild: { allowed: ["running", "hibernated", "stopped", "failed"], adminOnly: ["unavailable"] },
+  restore: { allowed: ["archived"] },
+  archive: { allowed: [], adminOnly: ["hibernated", "stopped"] },
+  transfer: {
+    allowed: [],
+    tenantAdminOnly: ["stopped", "hibernated", "failed", "archived"],
+  },
   retry: { allowed: ["failed"] },
   delete: {
     allowed: ["running", "hibernated", "stopped", "failed", "archived"],
@@ -69,11 +81,20 @@ export function isTransitional(state: InstanceState): boolean {
   return TRANSITIONAL.has(state);
 }
 
-export function canRun(state: InstanceState, action: InstanceAction, admin = true): boolean {
+export function canRun(
+  state: InstanceState,
+  action: InstanceAction,
+  admin = true,
+  tenantAdmin = false,
+): boolean {
   if (state === "purged") return false;
   if (TRANSITIONAL.has(state)) {
     return (action === "pin" || action === "unpin") && state !== "deleting";
   }
   const rule = RULES[action];
-  return rule.allowed.includes(state) || (admin && (rule.adminOnly ?? []).includes(state));
+  return (
+    rule.allowed.includes(state) ||
+    (admin && (rule.adminOnly ?? []).includes(state)) ||
+    (tenantAdmin && (rule.tenantAdminOnly ?? []).includes(state))
+  );
 }

@@ -100,6 +100,35 @@
       "title": "重建实例？",
       "description": "{name} 会先自动创建快照，然后销毁计算资源与持久卷，按当前规格重新创建并恢复数据。",
       "descriptionFrom": "{name} 会先自动创建快照，然后销毁计算资源与持久卷，重新创建并恢复到所选快照的数据；之后的改动会丢失（仍保留在重建前快照中）。"
+    },
+    "restore": {
+      "label": "恢复归档",
+      "running": "正在恢复 {name}…",
+      "done": "{name} 已恢复",
+      "failed": "{name} 恢复失败"
+    },
+    "archive": {
+      "label": "归档",
+      "running": "正在归档 {name}…",
+      "done": "{name} 已归档",
+      "failed": "{name} 归档失败",
+      "title": "归档实例？",
+      "description": "{name} 会先创建快照，再释放计算资源。归档保留期内可以恢复实例。",
+      "reasonLabel": "归档原因",
+      "reasonRequired": "请输入归档原因",
+      "reasonTooLong": "归档原因不能超过 500 个字符"
+    },
+    "transfer": {
+      "label": "转移所有者",
+      "running": "正在转移 {name}…",
+      "done": "已转移 {name} 的所有者",
+      "failed": "{name} 转移失败",
+      "title": "转移实例？",
+      "description": "选择本项目的其他成员作为 {name} 的新所有者。当前所有者将无法再访问该实例。",
+      "ownerLabel": "新所有者",
+      "ownerPlaceholder": "选择项目成员",
+      "ownerRequired": "请选择项目成员",
+      "noCandidates": "暂无可接收此实例的项目成员"
     }
   },
   "actionsFor": "{name} 的操作",
@@ -147,7 +176,9 @@
     "deleteAfter": "预计清除",
     "created": "创建时间",
     "keepAwakeUntil": "保持唤醒至",
-    "desired": "期望状态"
+    "desired": "期望状态",
+    "reclaimAt": "预计回收时间",
+    "archiveExpiresAt": "归档保留至"
   },
   "desired": {
     "hibernated": "休眠",

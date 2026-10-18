@@ -1,9 +1,61 @@
+import { renderHook } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it } from "vite-plus/test";
+import { act } from "react";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+const mocks = vi.hoisted(() => ({
+  archive: vi.fn(),
+  invalidateQueries: vi.fn(() => Promise.resolve()),
+  navigate: vi.fn(),
+  restore: vi.fn(),
+  toastAdd: vi.fn(() => "toast"),
+  toastUpdate: vi.fn(),
+  transfer: vi.fn(),
+  waitForOperation: vi.fn(),
+}));
+
+vi.mock("~/api/client", () => ({
+  api: {
+    instances: {
+      archive: mocks.archive,
+      restore: mocks.restore,
+      transfer: mocks.transfer,
+    },
+  },
+}));
+
+vi.mock("~/components/ui/toast", () => ({
+  toast: { add: mocks.toastAdd, update: mocks.toastUpdate },
+}));
+
+vi.mock("@tanstack/react-router", () => ({
+  useRouter: () => ({ navigate: mocks.navigate }),
+}));
+
+vi.mock("@tanstack/react-query", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-query")>();
+  return {
+    ...actual,
+    useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries }),
+  };
+});
+
+vi.mock("@opengent/sdk", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@opengent/sdk")>();
+  return { ...actual, waitForOperation: mocks.waitForOperation };
+});
 
 import { dashboardKeys } from "~/features/dashboard/api";
 import { instanceKeys } from "~/features/instances/api";
-import { invalidateInstanceViews } from "~/features/instances/useInstanceAction";
+import { invalidateInstanceViews, useInstanceAction } from "~/features/instances/useInstanceAction";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.archive.mockResolvedValue({ operation: { id: "op_archive", status: "queued" } });
+  mocks.restore.mockResolvedValue({ operation: { id: "op_restore", status: "queued" } });
+  mocks.transfer.mockResolvedValue({ id: "ins_1", name: "Development" });
+  mocks.waitForOperation.mockResolvedValue({ id: "op_1", status: "succeeded" });
+});
 
 describe("invalidateInstanceViews", () => {
   it("invalidates instance pages and the dashboard card without invalidating usage", async () => {
@@ -22,5 +74,62 @@ describe("invalidateInstanceViews", () => {
     expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(dashboardKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(usageKey)?.isInvalidated).toBe(false);
+  });
+});
+
+describe("useInstanceAction", () => {
+  it("restores an archived instance without a request body", async () => {
+    const { result } = renderHook(() => useInstanceAction("acme"));
+
+    await act(() => result.current("restore", { id: "ins_1", name: "Development" }));
+
+    expect(mocks.restore).toHaveBeenCalledWith({
+      path: { instance: "ins_1" },
+      headers: { "Idempotency-Key": expect.any(String) },
+    });
+    expect(mocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: "loading" }));
+    expect(mocks.waitForOperation).toHaveBeenCalledWith(expect.any(Object), "op_restore", {
+      intervalMs: 1500,
+    });
+  });
+
+  it("sends the archive reason", async () => {
+    const { result } = renderHook(() => useInstanceAction("acme"));
+
+    await act(() =>
+      result.current("archive", { id: "ins_1", name: "Development" }, { reason: "Offboarding" }),
+    );
+
+    expect(mocks.archive).toHaveBeenCalledWith({
+      path: { instance: "ins_1" },
+      headers: { "Idempotency-Key": expect.any(String) },
+      body: { reason: "Offboarding" },
+    });
+    expect(mocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: "loading" }));
+    expect(mocks.waitForOperation).toHaveBeenCalledWith(expect.any(Object), "op_archive", {
+      intervalMs: 1500,
+    });
+  });
+
+  it("sends the new owner and invalidates the instance views", async () => {
+    const { result } = renderHook(() => useInstanceAction("acme"));
+
+    await act(() =>
+      result.current("transfer", { id: "ins_1", name: "Development" }, { ownerId: "usr_2" }),
+    );
+
+    expect(mocks.transfer).toHaveBeenCalledWith({
+      path: { instance: "ins_1" },
+      headers: { "Idempotency-Key": expect.any(String) },
+      body: { owner_id: "usr_2" },
+    });
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: instanceKeys.all("acme"),
+    });
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: dashboardKeys.instances("acme"),
+    });
+    expect(mocks.waitForOperation).not.toHaveBeenCalled();
+    expect(mocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
   });
 });

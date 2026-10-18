@@ -11,8 +11,13 @@ import type { InstanceAction } from "~/features/instances/actions";
 import { instanceKeys } from "~/features/instances/api";
 
 type Target = { id: string; name: string };
-/** hours：保持唤醒时长；snapshotId：重建时恢复的快照（省略时使用重建前快照）。 */
-export type RunOptions = { hours?: number; snapshotId?: string };
+/** 操作专用参数：保持唤醒时长、重建快照、归档原因或转移后的所有者。 */
+export type RunOptions = {
+  hours?: number;
+  snapshotId?: string;
+  reason?: string;
+  ownerId?: string;
+};
 
 /** 实例状态同时出现在实例页与概览卡片；操作后精确失效这两组缓存。 */
 export async function invalidateInstanceViews(
@@ -57,6 +62,12 @@ export function useInstanceAction(tenant: string) {
           headers,
           body: { skip_snapshot: false, snapshot_id: opts.snapshotId },
         });
+      case "restore":
+        return api.instances.restore({ path, headers });
+      case "archive":
+        return api.instances.archive({ path, headers, body: { reason: opts.reason ?? "" } });
+      case "transfer":
+        return api.instances.transfer({ path, headers, body: { owner_id: opts.ownerId ?? "" } });
       case "start":
       case "stop":
       case "hibernate":

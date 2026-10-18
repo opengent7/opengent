@@ -11,7 +11,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
+import { can, isTenantAdmin } from "~/features/access/permissions";
 import { canRun, type InstanceAction } from "~/features/instances/actions";
+import { useCurrentAccess } from "~/features/shell/context";
 
 type Instance = components["schemas"]["Instance"];
 
@@ -25,6 +27,9 @@ export const LIFECYCLE: InstanceAction[] = [
   "keepAwake",
   "snapshot",
   "rebuild",
+  "restore",
+  "archive",
+  "transfer",
 ];
 
 type InstanceActionsMenuProps = {
@@ -35,16 +40,22 @@ type InstanceActionsMenuProps = {
 /** 实例行的操作菜单：只列出当前状态允许的操作；管理员界面没有"进入实例"（需求文档 §10.2.3）。 */
 export function InstanceActionsMenu({ instance, onAction }: InstanceActionsMenuProps) {
   const { t } = useTranslation("instances");
+  const access = useCurrentAccess();
+  const admin =
+    access !== null && can(access, "project.manage", { projectId: instance.project_id });
+  const tenantAdmin = access !== null && isTenantAdmin(access);
   const s = instance.state;
-  const lifecycle = LIFECYCLE.filter((a) => canRun(s, a));
+  const lifecycle = LIFECYCLE.filter((a) => canRun(s, a, admin, tenantAdmin));
   const pin: InstanceAction | null = instance.pinned
-    ? canRun(s, "unpin")
+    ? canRun(s, "unpin", admin, tenantAdmin)
       ? "unpin"
       : null
-    : canRun(s, "pin")
+    : canRun(s, "pin", admin, tenantAdmin)
       ? "pin"
       : null;
-  const removal = (["undelete", "delete", "forceDelete"] as const).filter((a) => canRun(s, a));
+  const removal = (["undelete", "delete", "forceDelete"] as const).filter((a) =>
+    canRun(s, a, admin, tenantAdmin),
+  );
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
