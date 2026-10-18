@@ -76,6 +76,7 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	}
 	defer built.Bus.Close()
 	go pruneEvents(ctx, built.DB, logger)
+	go built.K8sAPI.Run(ctx)
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
 		defer cancel()
@@ -121,6 +122,8 @@ type Server struct {
 	CA *pki.CA
 	// Lifecycle 是实例生命周期控制器。
 	Lifecycle *Lifecycle
+	// K8sAPI 驱动模式 B 的集群（调和与集群内组件，M2 B2）；RunServer 中运行。
+	K8sAPI *service.K8sAPIRunner
 	// Bus 是事件广播（PostgreSQL LISTEN/NOTIFY）；RunServer 退出时关闭。
 	Bus *pubsub.Postgres
 	// DB 用于后台维护任务（事件清理）。
@@ -301,6 +304,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	nodes := service.NewNodeService(db, rec, clk, lc.Queue, tr, logger)
 	targets := service.NewTargetService(db, rec, clk, install, lc.Queue)
 	targets.SetK8sCredentials(box)
+	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
+	if images.Operator == "" {
+		images.Operator = "registry.cn-hangzhou.aliyuncs.com/opengent/operator:" + version.Version
+	}
+	if images.Egress == "" {
+		images.Egress = "registry.cn-hangzhou.aliyuncs.com/opengent/egress:" + version.Version
+	}
+	k8sAPI := service.NewK8sAPIRunner(targets, images, logger.With("component", "k8s-api"))
 	instances := service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
 		Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
 	})
@@ -366,7 +377,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	api.Usage = usage
 	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)
 	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
-	return &Server{Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, CA: ca, Lifecycle: lc, Bus: bus, DB: db}, nil
+	return &Server{Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

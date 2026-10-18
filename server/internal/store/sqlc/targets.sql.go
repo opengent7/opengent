@@ -389,6 +389,49 @@ func (q *Queries) IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) 
 	return draining, err
 }
 
+const listK8sAPITargets = `-- name: ListK8sAPITargets :many
+SELECT t.id, t.tenant_id, t.name, c.credential_enc, c.check_result
+FROM execution_targets t
+JOIN target_k8s_credentials c ON c.tenant_id = t.tenant_id AND c.target_id = t.id
+WHERE t.access_mode = 'api'
+ORDER BY t.id
+`
+
+type ListK8sAPITargetsRow struct {
+	ID            string
+	TenantID      string
+	Name          string
+	CredentialEnc []byte
+	CheckResult   []byte
+}
+
+// 模式 B 的集群（平台作用域）：控制面为凭据校验通过的集群运行调和与组件部署。
+func (q *Queries) ListK8sAPITargets(ctx context.Context) ([]ListK8sAPITargetsRow, error) {
+	rows, err := q.db.Query(ctx, listK8sAPITargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListK8sAPITargetsRow{}
+	for rows.Next() {
+		var i ListK8sAPITargetsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.CredentialEnc,
+			&i.CheckResult,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNodesForTargets = `-- name: ListNodesForTargets :many
 SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster FROM target_nodes WHERE tenant_id = $1 AND target_id = ANY($2::text[])
 `

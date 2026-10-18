@@ -53,6 +53,9 @@ type OperatorEntrypoint struct {
 	LeaderElection bool
 	HealthAddr     string
 	MetricsAddr    string
+	// TunnelOnly 让 Operator 作为模式 B 的集群内隧道组件运行（需求文档 §8.3.1；M2 B2）：写入期望状态、回报结果、连到实例
+	// Pod、维护出站策略，但不调和 AgentInstance（调和在平台控制面进行）。
+	TunnelOnly bool
 }
 
 // LoadOperatorEnv 读取 Operator 的环境配置。
@@ -70,6 +73,7 @@ func LoadOperatorEnv() OperatorEntrypoint {
 		LeaderElection: envValue("OPENGENT_OPERATOR_LEADER_ELECTION", "1") == "1",
 		HealthAddr:     envValue("OPENGENT_OPERATOR_HEALTH_ADDR", ":8081"),
 		MetricsAddr:    envValue("OPENGENT_OPERATOR_METRICS_ADDR", ":8080"),
+		TunnelOnly:     envValue("OPENGENT_OPERATOR_TUNNEL_ONLY", "") == "1",
 	}
 }
 

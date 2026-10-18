@@ -1,0 +1,223 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider/k8s"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// K8sAPIRunner 在控制面驱动模式 B 的集群（需求文档 §8.3.1；M2 B2）：为每个凭据校验通过的集群运行 AgentInstance 的调和
+// （与 Operator 共用 Reconciler，在集群中以 Lease 选主，多个控制面副本只有一个在调和），并部署 / 升级集群内组件
+// （隧道组件与出站代理）。隧道组件尚未注册时为它签发注册令牌。
+type K8sAPIRunner struct {
+	targets  *TargetService
+	images   K8sComponentImages
+	interval time.Duration
+	logger   *slog.Logger
+	// reconcile 运行一个集群的调和直到 ctx 取消（默认 k8s.RunPlatformReconciler）。
+	reconcile func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error
+
+	mu      sync.Mutex
+	running map[string]*apiCluster
+}
+
+// K8sComponentImages 是集群内组件的镜像。
+type K8sComponentImages struct {
+	Operator string
+	Egress   string
+}
+
+type apiCluster struct {
+	fingerprint string
+	cancel      context.CancelFunc
+	done        chan struct{}
+}
+
+// registrationRetry 是隧道组件未能使用注册令牌（令牌过期、组件未能启动）时重新签发的间隔。
+const registrationRetry = 30 * time.Minute
+
+// NewK8sAPIRunner 创建 K8sAPIRunner。
+func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, logger *slog.Logger) *K8sAPIRunner {
+	return &K8sAPIRunner{
+		targets: targets, images: images, interval: 30 * time.Second, logger: logger, running: map[string]*apiCluster{},
+		reconcile: func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error {
+			return k8s.RunPlatformReconciler(ctx, p.Config, "", logger)
+		},
+	}
+}
+
+// Run 定期同步直到 ctx 取消，退出前停止全部调和。
+func (r *K8sAPIRunner) Run(ctx context.Context) {
+	t := time.NewTicker(r.interval)
+	defer t.Stop()
+	for {
+		if err := r.Sync(ctx); err != nil && ctx.Err() == nil {
+			r.logger.WarnContext(ctx, "sync kubernetes api targets", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			r.stopAll()
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Sync 对齐正在调和的集群并部署集群内组件（导出供测试调用）。
+func (r *K8sAPIRunner) Sync(ctx context.Context) error {
+	var rows []sqlc.ListK8sAPITargetsRow
+	if err := r.targets.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		rows, err = q.ListK8sAPITargets(ctx)
+		return err
+	}); err != nil {
+		return err
+	}
+	desired := map[string]bool{}
+	for _, row := range rows {
+		var check k8s.CheckResult
+		if err := json.Unmarshal(row.CheckResult, &check); err != nil || !check.OK() {
+			continue
+		}
+		parsed, err := r.targets.openK8sCredential(sqlc.TargetK8sCredential{TargetID: row.ID, TenantID: row.TenantID, CredentialEnc: row.CredentialEnc})
+		if err != nil {
+			r.logger.WarnContext(ctx, "open kubernetes credential", "target_id", row.ID, "error", err)
+			continue
+		}
+		desired[row.ID] = true
+		sum := sha256.Sum256(row.CredentialEnc)
+		r.ensureReconciling(row.ID, hex.EncodeToString(sum[:8]), parsed)
+		if err := r.deploy(ctx, row, parsed); err != nil {
+			r.logger.WarnContext(ctx, "deploy in-cluster components", "target_id", row.ID, "error", err)
+		}
+	}
+	r.mu.Lock()
+	for id, c := range r.running {
+		if !desired[id] {
+			c.cancel()
+			delete(r.running, id)
+		}
+	}
+	r.mu.Unlock()
+	return nil
+}
+
+// ensureReconciling 为集群运行调和；凭据变化时以新凭据重启。
+func (r *K8sAPIRunner) ensureReconciling(targetID, fingerprint string, p *k8s.Parsed) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c, ok := r.running[targetID]; ok {
+		if c.fingerprint == fingerprint {
+			return
+		}
+		c.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &apiCluster{fingerprint: fingerprint, cancel: cancel, done: make(chan struct{})}
+	r.running[targetID] = c
+	logger := r.logger.With("target_id", targetID)
+	go func() {
+		defer close(c.done)
+		for {
+			err := r.reconcile(ctx, p, logger)
+			if ctx.Err() != nil {
+				return
+			}
+			logger.Warn("kubernetes reconciler stopped; restarting", "error", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Second):
+			}
+		}
+	}()
+}
+
+func (r *K8sAPIRunner) stopAll() {
+	r.mu.Lock()
+	running := r.running
+	r.running = map[string]*apiCluster{}
+	r.mu.Unlock()
+	for _, c := range running {
+		c.cancel()
+		<-c.done
+	}
+}
+
+// deploy 部署或升级集群内组件；隧道组件尚未注册且没有有效的注册令牌时签发一个。
+func (r *K8sAPIRunner) deploy(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) error {
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return err
+	}
+	c, err := client.New(p.Config, client.Options{Scheme: scheme})
+	if err != nil {
+		return err
+	}
+	i := r.targets.install
+	spec := k8s.ComponentSpec{
+		OperatorImage: r.images.Operator, EgressImage: r.images.Egress, EnrollAddr: i.EnrollAddr, HubAddr: i.HubAddr,
+		ServerName: i.ServerName, CAFingerprint: i.CAFingerprint, ClusterName: row.Name,
+	}
+	registered, err := k8s.TunnelRegistered(ctx, c)
+	if err != nil {
+		return err
+	}
+	if !registered {
+		since, pending, err := k8s.RegistrationIssuedAt(ctx, c)
+		if err != nil {
+			return err
+		}
+		if !pending || time.Since(since) > registrationRetry {
+			if spec.RegistrationToken, err = r.targets.issueSystemRegistrationToken(ctx, row.TenantID, row.ID); err != nil {
+				return err
+			}
+			spec.IssuedAt = time.Now()
+		}
+	}
+	return k8s.DeployComponents(ctx, c, spec)
+}
+
+// issueSystemRegistrationToken 为模式 B 的隧道组件签发注册令牌（平台自身发起，写审计）。
+func (s *TargetService) issueSystemRegistrationToken(ctx context.Context, tenantID, targetID string) (string, error) {
+	if s.install.CAFingerprint == "" {
+		return "", fmt.Errorf("node enrollment is not configured on this platform")
+	}
+	token, hash, err := auth.NewOpaqueToken(NodeTokenPrefix)
+	if err != nil {
+		return "", err
+	}
+	exp := s.clock.Now().Add(s.install.RegistrationTTL)
+	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		rec, err := q.CreateRegistrationToken(ctx, sqlc.CreateRegistrationTokenParams{
+			ID: ids.New(ids.RegistrationToken), TenantID: tenantID, TargetID: targetID, TokenHash: hash, ExpiresAt: ts(exp),
+		})
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "k8s-api", Action: "createRegistrationToken",
+			ResourceType: "target", ResourceID: targetID, Params: map[string]any{"token_id": rec.ID, "expires_at": exp, "mode": "api"},
+		})
+	})
+	if err != nil {
+		return "", fmt.Errorf("issue registration token for %s: %w", targetID, err)
+	}
+	return token, nil
+}

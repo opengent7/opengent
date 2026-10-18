@@ -71,8 +71,10 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 	if err != nil {
 		return fmt.Errorf("create manager: %w", err)
 	}
-	if err := (&k8s.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
-		return err
+	if !opts.TunnelOnly {
+		if err := (&k8s.Reconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+			return err
+		}
 	}
 	// 出站代理（M2 N1）：策略写入代理 DaemonSet 读取的 ConfigMap，策略或实例 Pod 地址变化时重写。
 	egress := operator.NewEgress(mgr.GetClient(), opts.Namespace, logger.With("component", "egress-policy"))
@@ -107,7 +109,7 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 	if err := mgr.Add(&operatorTunnel{mgr: mgr, opts: opts, info: info, egress: egress, clientset: clientset, logger: logger}); err != nil {
 		return err
 	}
-	logger.Info("operator starting", "namespace", opts.Namespace, "leader_election", opts.LeaderElection)
+	logger.Info("operator starting", "namespace", opts.Namespace, "leader_election", opts.LeaderElection, "tunnel_only", opts.TunnelOnly)
 	return mgr.Start(ctx)
 }
 

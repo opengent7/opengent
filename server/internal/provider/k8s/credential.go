@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"net/url"
@@ -18,6 +19,11 @@ import (
 
 // 模式 B（K8s API 直连，需求文档 §8.3.1；M2 B1）的凭据：kubeconfig，或 API Server 地址 + CA + ServiceAccount Token。
 // 平台以受限的 ServiceAccount 身份远程管理集群。
+
+// crdManifest 是 controller-gen 生成的 AgentInstance CRD（随 RBAC 清单由管理员安装）。
+//
+//go:embed crd/opengent.io_agentinstances.yaml
+var crdManifest string
 
 // 凭据形式。
 const (
@@ -154,11 +160,44 @@ var requiredRules = []rule{
 	{resources: []string{"events"}, verbs: []string{"create", "patch"}},
 	// SystemNamespace：集群内组件（B2）与出站代理的策略、选主。
 	{namespace: SystemNamespace, resources: []string{"secrets"}, verbs: []string{"get", "create", "update", "patch"}},
-	{namespace: SystemNamespace, resources: []string{"configmaps", "serviceaccounts", "services"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
+	{namespace: SystemNamespace, resources: []string{"configmaps", "services"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
 	{namespace: SystemNamespace, group: "apps", resources: []string{"deployments", "daemonsets"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
 	{namespace: SystemNamespace, resources: []string{"pods/log"}, verbs: []string{"get"}},
 	{namespace: SystemNamespace, group: "coordination.k8s.io", resources: []string{"leases"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
 }
+
+// 集群内组件的权限（模式 B，B2）：平台不能创建 RBAC，组件的 ServiceAccount 与权限随 RBAC 清单由管理员一并执行。
+//
+// 隧道组件（Operator 以 OPENGENT_OPERATOR_RECONCILE=0 运行）：写入 AgentInstance 的期望状态并读取结果、连到实例 Pod、
+// 上报集群信息；在 SystemNamespace 中保存身份、写入出站策略、读取代理日志并选主。调和在控制面进行，它不创建工作负载。
+var tunnelClusterRules = []rule{
+	{group: "opengent.io", resources: []string{"agentinstances"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
+	{resources: []string{"namespaces"}, verbs: []string{"get", "list", "watch", "create", "patch"}},
+	{resources: []string{"pods", "nodes"}, verbs: []string{"get", "list", "watch"}},
+	{group: "storage.k8s.io", resources: []string{"storageclasses"}, verbs: []string{"get", "list", "watch"}},
+	{group: "node.k8s.io", resources: []string{"runtimeclasses"}, verbs: []string{"get", "list", "watch"}},
+	{resources: []string{"events"}, verbs: []string{"create", "patch"}},
+}
+
+var tunnelNamespaceRules = []rule{
+	{resources: []string{"secrets"}, verbs: []string{"get", "create", "update", "patch"}},
+	{resources: []string{"configmaps"}, verbs: []string{"get", "list", "watch", "create", "update", "patch"}},
+	{resources: []string{"services"}, verbs: []string{"get"}},
+	{resources: []string{"pods/log"}, verbs: []string{"get"}},
+	{group: "coordination.k8s.io", resources: []string{"leases"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
+}
+
+// 出站代理只读取策略 ConfigMap 与自身 Service 的地址（与 Operator Chart 一致）。
+var egressNamespaceRules = []rule{
+	{resources: []string{"configmaps"}, verbs: []string{"get", "list", "watch"}},
+	{resources: []string{"services"}, verbs: []string{"get"}},
+}
+
+// 集群内组件的 ServiceAccount。
+const (
+	TunnelServiceAccount = "opengent-tunnel"
+	EgressServiceAccount = "opengent-egress"
+)
 
 // RequiredPermissions 返回平台需要的全部权限（逐项校验用）。
 func RequiredPermissions() []Permission {
@@ -238,19 +277,22 @@ func resourceAttributes(p Permission) *authorizationv1.ResourceAttributes {
 	return &authorizationv1.ResourceAttributes{Group: p.Group, Resource: res, Subresource: sub, Verb: p.Verb, Namespace: p.Namespace}
 }
 
-// RBACManifest 是模式 B 的最小权限 RBAC 清单：SystemNamespace、ServiceAccount、ClusterRole / Role 与绑定，以及长期有效的
-// ServiceAccount Token Secret。管理员在集群中执行后，用 Secret 中的 token 与 ca.crt 填写凭据。CRD 由管理员随清单一起
-// 安装（平台不持有创建 CRD 的权限）。
+// RBACManifest 是模式 B 的最小权限 RBAC 清单（kubectl apply 执行）：SystemNamespace；AgentInstance CRD（平台不持有创建 CRD
+// 的权限）；平台的 ServiceAccount、长期 Token Secret 与 ClusterRole / Role；集群内组件（隧道组件与出站代理）的
+// ServiceAccount 与权限。管理员执行后，用 Secret opengent-platform-token 中的 token 与 ca.crt 填写凭据。
 func RBACManifest() string {
 	var b strings.Builder
-	b.WriteString(`# OpenGent K8s API 直连（模式 B）所需的最小权限（kubectl apply -f 本文件）
-apiVersion: v1
+	b.WriteString("# OpenGent K8s API 直连（模式 B）所需的资源与最小权限（kubectl apply -f 本文件）\n")
+	b.WriteString(`apiVersion: v1
 kind: Namespace
 metadata:
   name: ` + SystemNamespace + `
   labels:
     pod-security.kubernetes.io/enforce: baseline
 ---
+`)
+	b.WriteString(strings.TrimSpace(strings.TrimPrefix(crdManifest, "---")) + "\n")
+	b.WriteString(`---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -265,56 +307,41 @@ metadata:
   annotations:
     kubernetes.io/service-account.name: opengent-platform
 type: kubernetes.io/service-account-token
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: opengent-platform
-rules:
 `)
-	writeRules(&b, "")
-	b.WriteString(`---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: opengent-platform
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: opengent-platform
-subjects:
-  - kind: ServiceAccount
-    name: opengent-platform
-    namespace: ` + SystemNamespace + `
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: opengent-platform
-  namespace: ` + SystemNamespace + `
-rules:
-`)
-	writeRules(&b, SystemNamespace)
-	b.WriteString(`---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: opengent-platform
-  namespace: ` + SystemNamespace + `
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: opengent-platform
-subjects:
-  - kind: ServiceAccount
-    name: opengent-platform
-    namespace: ` + SystemNamespace + `
-`)
+	writeRoleSet(&b, "opengent-platform", requiredRules, true)
+	b.WriteString("---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + TunnelServiceAccount + "\n  namespace: " + SystemNamespace + "\n")
+	writeRoleSet(&b, TunnelServiceAccount, append(append([]rule(nil), tunnelClusterRules...), withNamespace(tunnelNamespaceRules)...), true)
+	b.WriteString("---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + EgressServiceAccount + "\n  namespace: " + SystemNamespace + "\n")
+	writeRoleSet(&b, EgressServiceAccount, withNamespace(egressNamespaceRules), false)
 	return b.String()
 }
 
-func writeRules(b *strings.Builder, namespace string) {
-	for _, r := range requiredRules {
+func withNamespace(rules []rule) []rule {
+	out := make([]rule, len(rules))
+	for i, r := range rules {
+		r.namespace = SystemNamespace
+		out[i] = r
+	}
+	return out
+}
+
+// writeRoleSet 写出一个 ServiceAccount 的 ClusterRole（集群级规则，cluster 为 true 时）与 SystemNamespace 中的 Role 及其绑定。
+func writeRoleSet(b *strings.Builder, name string, rules []rule, cluster bool) {
+	subject := "subjects:\n  - kind: ServiceAccount\n    name: " + name + "\n    namespace: " + SystemNamespace + "\n"
+	if cluster {
+		b.WriteString("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: " + name + "\nrules:\n")
+		writeRules(b, rules, "")
+		b.WriteString("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata:\n  name: " + name +
+			"\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: " + name + "\n" + subject)
+	}
+	b.WriteString("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: " + name + "\n  namespace: " + SystemNamespace + "\nrules:\n")
+	writeRules(b, rules, SystemNamespace)
+	b.WriteString("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: " + name + "\n  namespace: " + SystemNamespace +
+		"\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: Role\n  name: " + name + "\n" + subject)
+}
+
+func writeRules(b *strings.Builder, rules []rule, namespace string) {
+	for _, r := range rules {
 		if r.namespace != namespace {
 			continue
 		}

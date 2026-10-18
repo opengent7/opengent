@@ -1,10 +1,21 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-18（D-059：凭据代换端点的实现取舍）
+> 最后核对：2026-10-18（D-060：K8s 模式 B 的组件划分）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-060 K8s 模式 B：控制面调和，集群内隧道组件复用 Operator 的隧道模式（2026-10-18，有效）
+
+- 背景：M2 B2。PRD §8.3.1 要求模式 B 的调和逻辑运行在平台控制面，集群内只有平台部署的隧道组件与出站代理；plan 中写的是"控制面运行 provider/k8s 调和，作为 API 型 Provider"。
+- 决策：
+  - 调和：控制面为每个凭据校验通过的模式 B 集群运行一个 controller-runtime manager，使用与 Operator 相同的 `Reconciler`，以平台账号直连 API Server；在集群的 `opengent-system` 中以 Lease `opengent-platform-reconciler` 选主，多个控制面副本只有一个调和同一个集群。
+  - 隧道组件：就是 Operator 二进制以 `OPENGENT_OPERATOR_TUNNEL_ONLY=1` 运行（不注册 Reconciler）：注册为集群节点、心跳与集群信息、接收 Ensure / Stop / Delete 写入 AgentInstance 并等待调和结果后回报、连到实例 Pod、维护出站策略与拦截记录。生命周期控制器、调度与节点模型在两种模式下完全相同，不新增 API 型 Provider。
+  - 部署：控制面每 30 秒以平台账号 apply 隧道 Deployment 与出站代理 DaemonSet / Service（镜像与平台同版本，随平台升级）；隧道组件未注册时签发注册令牌写入 Secret（签发时间记在注解中，30 分钟未注册则重新签发）。
+  - 权限：平台不能创建 RBAC，组件的 ServiceAccount（`opengent-tunnel`、`opengent-egress`）与权限、AgentInstance CRD 都在管理员执行的 RBAC 清单中；平台账号只有调和与在 `opengent-system` 部署组件所需的权限。
+- 理由：调和确实在控制面（满足 PRD 的模式对比），两种模式的调和、隧道与出站代码完全共用，避免 API 型 Provider 另写一套"等待结果、回报、对账"（plan 风险表中的"调和逻辑分叉"）。
+- 放弃：控制面直接 apply 工作负载、不经 CRD（要另写状态跟踪与级联删除）；平台经 API 自动安装完整 Operator（调和会运行在集群内，不符合 PRD 的模式 B）；隧道组件只用 DNS 访问 Pod、不读 API（无法回报对账与集群信息）。
 
 ## D-059 凭据代换端点：Gateway 持有主密钥、每次请求查库不缓存 Key、认证头按供应商决定（2026-10-18，有效）
 
