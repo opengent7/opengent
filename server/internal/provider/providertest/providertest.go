@@ -1,4 +1,4 @@
-// Package providertest 是 Provider 的一致性测试（需求文档 §8.1；plan-m2-k8s-reliability.md 任务 U2）：同一张用例表对每个
+// Package providertest 是 Provider 的一致性测试（需求文档 §8.1；archive/plan-m2-k8s-reliability.md 任务 U2）：同一张用例表对每个
 // 实现运行，能力不支持的用例显式跳过并给出原因。实现只需提供 Harness：如何拿到 Provider、准备实例规格，以及观察实例
 // 与读写实例内文件这些与目标相关的检查。
 package providertest
