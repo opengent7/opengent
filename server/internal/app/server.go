@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,6 +35,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/provider/instancetunnel"
+	"github.com/opengent7/opengent/server/internal/provider/node"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
@@ -308,6 +312,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	targets.SetK8sCredentials(box)
 	targets.SetNotifier(notifier, logger.With("component", "targets"))
 	// 沙箱平台驱动只在通过 Provider 一致性测试后注册（需求文档 §8.8.3 第 8 点；M2 U6 起）。
+	lc.Sandboxes.Lookup = targets.SandboxTarget
 	targets.SetSandboxDrivers(map[string]service.SandboxDriver{})
 	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
 	if images.Operator == "" {
@@ -393,6 +398,8 @@ type Lifecycle struct {
 	Runner *lifecycle.Runner
 	// Nodes 是控制面访问节点的通道（经 Gateway 的 NodeControlService，D-021）。
 	Nodes tunnel.NodeControl
+	// Sandboxes 是沙箱平台目标的 API 型 Provider（M2 U5）；驱动通过一致性测试后注册到 Drivers。
+	Sandboxes *sandbox.Router
 }
 
 // buildLifecycle 组装生命周期控制器。控制面以平台组件证书访问 Gateway 的 NodeControlService 与实例内的
@@ -424,7 +431,24 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 	if opts.Nodes == (offlineNodes{}) {
 		logger.Warn("tunnel.control_addr or the platform CA is not configured; instance operations cannot reach nodes")
 	}
-	c := lifecycle.NewController(opts)
+	// 沙箱平台目标（没有节点）经 API 型 Provider；Lookup 在目标服务组装后设置，Report 写回控制器。
+	var c *lifecycle.Controller
+	router := &sandbox.Router{
+		Drivers: map[string]sandbox.Driver{}, Dialer: instancetunnel.Dialer{Nodes: opts.Nodes},
+		Report: func(ctx context.Context, attemptID string, err error) error {
+			return c.RecordProviderResult(ctx, attemptID, err)
+		},
+		Logger: logger.With("component", "sandbox"),
+	}
+	nodes := node.New(opts.Nodes)
+	types := &targetTypes{db: db, types: map[string]string{}}
+	opts.ProviderFor = func(ctx context.Context, inst sqlc.AgentInstance) lifecycle.Provider {
+		if inst.NodeID.Valid || !inst.TargetID.Valid || !types.sandbox(ctx, inst.TenantID, inst.TargetID.String) {
+			return nodes
+		}
+		return router
+	}
+	c = lifecycle.NewController(opts)
 	workers := cfg.Lifecycle.Workers
 	if workers <= 0 {
 		workers = 10
@@ -433,7 +457,34 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 	if err != nil {
 		return nil, err
 	}
-	return &Lifecycle{Controller: c, Queue: q, Runner: runner, Nodes: opts.Nodes}, nil
+	return &Lifecycle{Controller: c, Queue: q, Runner: runner, Nodes: opts.Nodes, Sandboxes: router}, nil
+}
+
+// targetTypes 缓存目标类型（创建后不变）：ProviderFor 据此把没有节点的沙箱目标交给 API 型 Provider。
+type targetTypes struct {
+	db    *store.Store
+	mu    sync.Mutex
+	types map[string]string
+}
+
+func (t *targetTypes) sandbox(ctx context.Context, tenantID, targetID string) bool {
+	t.mu.Lock()
+	typ, ok := t.types[targetID]
+	t.mu.Unlock()
+	if !ok {
+		err := t.db.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+			var err error
+			typ, err = q.GetTargetType(ctx, sqlc.GetTargetTypeParams{TenantID: tenantID, ID: targetID})
+			return err
+		})
+		if err != nil {
+			return false
+		}
+		t.mu.Lock()
+		t.types[targetID] = typ
+		t.mu.Unlock()
+	}
+	return typ == "sandbox"
 }
 
 // offlineNodes 在没有配置节点通道时使用：所有节点都不可达。

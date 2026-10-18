@@ -14,6 +14,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -271,4 +273,25 @@ func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID st
 func last4(s string) string {
 	r := []rune(s)
 	return string(r[max(0, len(r)-4):])
+}
+
+// SandboxTarget 读取沙箱目标的连接配置与解密后的 API Key（平台组件调用：API 型 Provider 每次调用平台前读取，不缓存 Key）。
+func (s *TargetService) SandboxTarget(ctx context.Context, tenantID, targetID string) (sandbox.Target, error) {
+	var cfg sqlc.TargetSandboxConfig
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		var err error
+		cfg, err = q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: tenantID, TargetID: targetID})
+		return err
+	})
+	if err != nil {
+		return sandbox.Target{}, err
+	}
+	if cfg.CredentialEnc == nil || s.box == nil {
+		return sandbox.Target{}, errors.New("the sandbox target has no API key")
+	}
+	key, err := s.box.Open(cfg.CredentialEnc, sandboxCredentialPurpose(tenantID, targetID))
+	if err != nil {
+		return sandbox.Target{}, fmt.Errorf("decrypt sandbox credential of %s: %w", targetID, err)
+	}
+	return sandbox.Target{ID: targetID, TenantID: tenantID, Driver: cfg.Driver, Endpoint: cfg.Endpoint, APIKey: string(key)}, nil
 }

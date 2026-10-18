@@ -210,6 +210,7 @@ type Querier interface {
 	GetTargetSandboxConfig(ctx context.Context, arg GetTargetSandboxConfigParams) (TargetSandboxConfig, error)
 	// 更换 API Key 时锁定当前配置，先校验新 Key 再决定是否替换。
 	GetTargetSandboxConfigForUpdate(ctx context.Context, arg GetTargetSandboxConfigForUpdateParams) (TargetSandboxConfig, error)
+	GetTargetType(ctx context.Context, arg GetTargetTypeParams) (string, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	// 设置租户品牌时校验 Logo 属于本租户。
 	GetTenantBrandAssetMeta(ctx context.Context, arg GetTenantBrandAssetMetaParams) (string, error)
@@ -347,6 +348,8 @@ type Querier interface {
 	ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error)
 	// 调度候选：指定目标下的节点及其已分配资源（占用计算资源的实例之和）。
 	ListSchedulableNodes(ctx context.Context, arg ListSchedulableNodesParams) ([]ListSchedulableNodesRow, error)
+	// 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）。
+	ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error)
 	ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error)
 	ListSkills(ctx context.Context, tenantID string) ([]Skill, error)
 	// 快照引用的 pack（恢复时为它们签发预签名 GET）。
@@ -423,6 +426,9 @@ type Querier interface {
 	// 节点回报指令结果。operation_id 中带有发送时的 attempts，只接受当前这一次发送的结果；
 	// 并且只接受实例放置在该节点上的操作（平台作用域，按节点限定）。
 	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)
+	// API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前这一次发送、且实例没有节点
+	// （平台作用域）。
+	RecordOperationProviderResult(ctx context.Context, arg RecordOperationProviderResultParams) (int64, error)
 	// 定期校验的结果写入（平台作用域）。返回写入前的 healthy：与新结果不同说明由这一次翻转，由它负责通知；行锁让多个控制面副本
 	// 串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
 	RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (bool, error)

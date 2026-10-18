@@ -385,3 +385,34 @@ func SandboxRuntimeFor(level string) string {
 	}
 	return ""
 }
+
+// SandboxCandidate 是调度候选中的沙箱平台目标（没有节点，容量是平台账号的并发限额，M2 U5）。
+type SandboxCandidate struct {
+	TargetID       string
+	Healthy        bool
+	MaxConcurrency int64
+	Running        int64
+}
+
+// PickSandboxTarget 选择凭据健康且未达并发限额的沙箱目标，负载比例最低者优先（相同时按 ID）。没有可用目标时返回 ErrNoCapacity。
+func PickSandboxTarget(cands []SandboxCandidate) (string, error) {
+	best := -1
+	for i, c := range cands {
+		if !c.Healthy || c.MaxConcurrency <= 0 || c.Running >= c.MaxConcurrency {
+			continue
+		}
+		if best < 0 {
+			best = i
+			continue
+		}
+		b := cands[best]
+		// 比较 Running / MaxConcurrency，交叉相乘避免浮点。
+		if l, r := c.Running*b.MaxConcurrency, b.Running*c.MaxConcurrency; l < r || (l == r && c.TargetID < b.TargetID) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return "", ErrNoCapacity
+	}
+	return cands[best].TargetID, nil
+}

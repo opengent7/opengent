@@ -2,10 +2,16 @@ package lifecycle
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"strconv"
+	"strings"
 
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/node"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -25,17 +31,51 @@ type Provider interface {
 	Capabilities() provider.Capabilities
 }
 
-var _ Provider = (*node.Provider)(nil)
+var (
+	_ Provider = (*node.Provider)(nil)
+	_ Provider = (*sandbox.Router)(nil)
+)
 
 // providerFor 返回实例所在目标的 Provider。未配置 Options.ProviderFor 时，所有实例使用 Options.Nodes 包装的节点型实现。
-func (c *Controller) providerFor(inst sqlc.AgentInstance) Provider {
+func (c *Controller) providerFor(ctx context.Context, inst sqlc.AgentInstance) Provider {
 	if c.o.ProviderFor != nil {
-		return c.o.ProviderFor(inst)
+		return c.o.ProviderFor(ctx, inst)
 	}
 	return c.nodeProvider
 }
 
+// placed 报告实例已放置在目标上：有节点的目标看节点，没有节点的目标（沙箱平台）看目标。节点被移除的实例未放置。
+func (c *Controller) placed(ctx context.Context, inst sqlc.AgentInstance) bool {
+	if inst.NodeID.Valid {
+		return true
+	}
+	return inst.TargetID.Valid && !c.providerFor(ctx, inst).Capabilities().Nodes
+}
+
 // instanceRef 是实例在 Provider 中的标识。
 func instanceRef(inst sqlc.AgentInstance) provider.Instance {
-	return provider.Instance{ID: inst.ID, TenantID: inst.TenantID, ProjectID: inst.ProjectID, NodeID: inst.NodeID.String}
+	return provider.Instance{ID: inst.ID, TenantID: inst.TenantID, ProjectID: inst.ProjectID, NodeID: inst.NodeID.String, TargetID: inst.TargetID.String}
+}
+
+// RecordProviderResult 记录 API 型 Provider（沙箱平台，M2 U5）异步执行一次指令的结果：attemptID 是下发时的
+// "<操作 ID>.<发送次数>"，只接受当前这一次发送的结果；err 为 nil 表示成功。控制器在等待阶段读取结果，与节点回报相同。
+func (c *Controller) RecordProviderResult(ctx context.Context, attemptID string, err error) error {
+	opID, attemptText, ok := strings.Cut(attemptID, ".")
+	attempt, perr := strconv.ParseInt(attemptText, 10, 32)
+	if !ok || perr != nil || !ids.Valid(ids.Operation, opID) {
+		return fmt.Errorf("invalid attempt id %q", attemptID)
+	}
+	result, detail := "ok", ""
+	if err != nil {
+		result, detail = "error", err.Error()
+		if r := []rune(detail); len(r) > 500 {
+			detail = string(r[:500])
+		}
+	}
+	return c.o.Store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		_, err := q.RecordOperationProviderResult(ctx, sqlc.RecordOperationProviderResultParams{
+			ID: opID, Attempts: int32(attempt), NodeResult: result, NodeError: detail, //nolint:gosec // ParseInt 限定 32 位
+		})
+		return err
+	})
 }

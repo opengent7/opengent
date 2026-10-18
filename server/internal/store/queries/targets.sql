@@ -193,3 +193,15 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = sqlc.arg('target_id') AN
 -- name: TenantAllowsSaaSSandbox :one
 -- 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。
 SELECT p.allow_saas_sandbox FROM tenants t JOIN plans p ON p.id = t.plan_id WHERE t.id = $1;
+
+-- name: ListSchedulableSandboxTargets :many
+-- 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）。
+SELECT c.target_id, c.max_concurrency, c.healthy,
+       (SELECT count(*) FROM agent_instances i
+        WHERE i.tenant_id = c.tenant_id AND i.target_id = c.target_id AND i.state = ANY(sqlc.arg('running_states')::text[]))::bigint AS running
+FROM target_sandbox_configs c
+WHERE c.tenant_id = sqlc.arg('tenant_id') AND c.target_id = ANY(sqlc.arg('target_ids')::text[])
+ORDER BY c.target_id;
+
+-- name: GetTargetType :one
+SELECT type FROM execution_targets WHERE tenant_id = $1 AND id = $2;
