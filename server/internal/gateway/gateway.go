@@ -30,8 +30,10 @@ type Options struct {
 	// InstallDir 存放节点安装脚本、二进制及其 .sha256（install-node.sh、uninstall-node.sh、opengent-node-linux-{amd64,arm64}）；
 	// 为空表示不提供下载。
 	InstallDir string
-	// DownloadsDir 存放 desktop/{stable,beta} 下的更新清单与安装包；为空表示禁用。
+	// DownloadsDir 存放 desktop/{stable,beta} 下的更新清单与安装包；为空且没有 DesktopObjects 时禁用。
 	DownloadsDir string
+	// DesktopObjects 非空时更新源优先从对象存储的 platform/downloads/desktop/ 读取（M2 S5），没有的文件回退到 DownloadsDir。
+	DesktopObjects DesktopObjects
 	// WebRoot 是用户 Web（T3 改造版客户端，OPENGENT_REMOTE=1 构建）的静态资源目录；为空或没有 index.html 时返回占位页。
 	WebRoot string
 	// AdminRoot 是 Admin Web 构建产物目录，在 /admin/ 下提供；为空表示不提供。

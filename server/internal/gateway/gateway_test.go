@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/objectstore"
 )
 
 type seen struct {
@@ -473,5 +476,68 @@ func TestDesktopDownloads(t *testing.T) {
 	}
 	if r := serve(disabled, http.MethodGet, "/downloads/desktop/stable/latest.yml", nil); r.Code != http.StatusNotFound {
 		t.Fatalf("disabled: %d", r.Code)
+	}
+}
+
+// fakeDesktopObjects 是内存中的对象存储；fail 为真时所有读取失败。
+type fakeDesktopObjects struct {
+	objects map[string]string
+	fail    bool
+}
+
+type seekCloser struct{ *strings.Reader }
+
+func (seekCloser) Close() error { return nil }
+
+func (f fakeDesktopObjects) Get(_ context.Context, _ objectstore.Scope, key string) (io.ReadCloser, objectstore.ObjectInfo, error) {
+	if f.fail {
+		return nil, objectstore.ObjectInfo{}, errors.New("connection refused")
+	}
+	v, ok := f.objects[key]
+	if !ok {
+		return nil, objectstore.ObjectInfo{}, objectstore.ErrNotFound
+	}
+	return seekCloser{strings.NewReader(v)}, objectstore.ObjectInfo{Key: key, Size: int64(len(v)), LastModified: time.Unix(1_790_000_000, 0)}, nil
+}
+
+func TestDesktopDownloadsFromObjectStorage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "desktop", "stable"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "desktop", "stable", "OpenGent-1.0.0.dmg"), []byte("from-disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	objects := fakeDesktopObjects{objects: map[string]string{
+		"platform/downloads/desktop/stable/latest-mac.yml":     "version: 1.2.3",
+		"platform/downloads/desktop/stable/OpenGent-1.2.3.dmg": "object-installer",
+	}}
+	cp, _ := url.Parse("http://control-plane.test")
+	newHandler := func(o DesktopObjects, downloads string) http.Handler {
+		h, err := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ControlPlane: cp, DownloadsDir: downloads, DesktopObjects: o})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	h := newHandler(objects, dir)
+	get := func(h http.Handler, name string, mutate func(*http.Request)) *httptest.ResponseRecorder {
+		return serve(h, http.MethodGet, "https://opengent.test/downloads/desktop/stable/"+name, mutate)
+	}
+	if r := get(h, "latest-mac.yml", nil); r.Code != http.StatusOK || r.Body.String() != "version: 1.2.3" || r.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("manifest from object storage: %d %q %v", r.Code, r.Body.String(), r.Header())
+	}
+	r := get(h, "OpenGent-1.2.3.dmg", func(r *http.Request) { r.Header.Set("Range", "bytes=0-5") })
+	if r.Code != http.StatusPartialContent || r.Body.String() != "object" || r.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("range from object storage: %d %q", r.Code, r.Body.String())
+	}
+	if r := get(h, "OpenGent-1.0.0.dmg", nil); r.Code != http.StatusOK || r.Body.String() != "from-disk" {
+		t.Fatalf("fallback to the local directory: %d %q", r.Code, r.Body.String())
+	}
+	if r := get(newHandler(objects, ""), "OpenGent-1.0.0.dmg", nil); r.Code != http.StatusNotFound || strings.Contains(r.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("missing everywhere: %d %v", r.Code, r.Header())
+	}
+	if r := get(newHandler(fakeDesktopObjects{fail: true}, dir), "OpenGent-1.0.0.dmg", nil); r.Code != http.StatusBadGateway {
+		t.Fatalf("object storage failure must not silently fall back: %d", r.Code)
 	}
 }

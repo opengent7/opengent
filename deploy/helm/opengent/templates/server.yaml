@@ -79,28 +79,7 @@ spec:
             - name: OPENGENT_MAIL__REQUIRE_TLS
               value: {{ .Values.mail.requireTLS | quote }}
             {{- end }}
-            {{- if or .Values.objectstore.endpoint .Values.objectstore.silo.enabled }}
-            - name: OPENGENT_OBJECTSTORE__ENDPOINT
-              value: {{ .Values.objectstore.endpoint | default (printf "%s-silo:9000" $fullname) | quote }}
-            - name: OPENGENT_OBJECTSTORE__SECURE
-              value: {{ ternary "false" (toString .Values.objectstore.secure) (and .Values.objectstore.silo.enabled (not .Values.objectstore.endpoint)) | quote }}
-            - name: OPENGENT_OBJECTSTORE__REGION
-              value: {{ .Values.objectstore.region | quote }}
-            - name: OPENGENT_OBJECTSTORE__BUCKET
-              value: {{ .Values.objectstore.bucket | quote }}
-            - name: OPENGENT_OBJECTSTORE__ADDRESSING_STYLE
-              value: {{ ternary "path" .Values.objectstore.addressingStyle (and .Values.objectstore.silo.enabled (not .Values.objectstore.endpoint)) | quote }}
-            - name: OPENGENT_OBJECTSTORE__ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $fullname }}-objectstore
-                  key: access-key
-            - name: OPENGENT_OBJECTSTORE__SECRET_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $fullname }}-objectstore
-                  key: secret-key
-            {{- end }}
+            {{- include "opengent.objectstoreEnv" . | nindent 12 }}
           ports:
             - name: api
               containerPort: 8081

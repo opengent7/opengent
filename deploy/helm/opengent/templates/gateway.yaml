@@ -40,6 +40,7 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
             {{- include "opengent.platformEnv" . | nindent 12 }}
+            {{- include "opengent.objectstoreEnv" . | nindent 12 }}
             - name: OPENGENT_HTTP__ADDR
               value: 0.0.0.0:8080
             - name: OPENGENT_HTTP__CONTROL_PLANE_URL

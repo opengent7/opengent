@@ -58,6 +58,28 @@ func TestLocalS3Server(t *testing.T) {
 		t.Fatal(err)
 	}
 	compatibility(t, s)
+
+	// Gateway 以 http.ServeContent 提供桌面端更新源（M2 S5），依赖读取结果可以 Seek 以支持 Range。
+	key, _ := PlatformScope().Key("downloads", "desktop", "stable", "OpenGent-1.2.3.dmg")
+	if _, err := s.Put(ctx, PlatformScope(), key, strings.NewReader("0123456789"), 10, "application/octet-stream"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Delete(context.Background(), PlatformScope(), key) })
+	body, _, err := s.Get(ctx, PlatformScope(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = body.Close() }()
+	rs, ok := body.(io.ReadSeeker)
+	if !ok {
+		t.Fatal("objects must be seekable for range requests")
+	}
+	if _, err := rs.Seek(5, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if rest, err := io.ReadAll(rs); err != nil || string(rest) != "56789" {
+		t.Fatalf("read after seek: %q %v", rest, err)
+	}
 }
 
 // TestS3CompatibleService 对真实的 S3 兼容服务（例如阿里云 OSS 的 S3 兼容模式）运行同一套用例：设置

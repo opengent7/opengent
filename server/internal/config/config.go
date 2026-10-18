@@ -326,6 +326,8 @@ type Gateway struct {
 	Cache Cache `koanf:"cache"`
 	// Secrets 与控制面相同：模型凭据代换端点用主密钥解密供应商 Key（D-057）。只在启用代换端点时需要。
 	Secrets Secrets `koanf:"secrets"`
+	// ObjectStore 与控制面相同：启用时桌面端更新源从 platform/downloads/desktop/ 读取（M2 S5），本地目录作为回退。
+	ObjectStore ObjectStore `koanf:"objectstore"`
 }
 
 // Cache 是缓存配置（AGENTS.md §3.4）。
@@ -367,18 +369,22 @@ type GatewayHTTP struct {
 }
 
 var gatewayDefaults = map[string]any{
-	"mode":                       ModeProduction,
-	"database.max_conns":         10,
-	"database.app_role":          "opengent_app",
-	"log.level":                  "info",
-	"log.format":                 "json",
-	"http.env_domain":            defaultEnvDomain,
-	"http.public_scheme":         defaultEnvScheme,
-	"http.shutdown_timeout":      "20s",
-	"tunnel.hub_listen_addr":     ":8444",
-	"tunnel.control_listen_addr": "127.0.0.1:8445",
-	"tunnel.server_name":         "localhost",
-	"tunnel.node_cert_ttl":       "720h",
+	"mode":                         ModeProduction,
+	"database.max_conns":           10,
+	"database.app_role":            "opengent_app",
+	"log.level":                    "info",
+	"log.format":                   "json",
+	"http.env_domain":              defaultEnvDomain,
+	"http.public_scheme":           defaultEnvScheme,
+	"http.shutdown_timeout":        "20s",
+	"tunnel.hub_listen_addr":       ":8444",
+	"tunnel.control_listen_addr":   "127.0.0.1:8445",
+	"tunnel.server_name":           "localhost",
+	"tunnel.node_cert_ttl":         "720h",
+	"objectstore.secure":           true,
+	"objectstore.region":           "us-east-1",
+	"objectstore.addressing_style": AddressingAuto,
+	"objectstore.presign_ttl":      "15m",
 }
 
 // LoadGateway 读取 Gateway 配置。
@@ -393,6 +399,9 @@ func LoadGateway(configFile string) (*Gateway, error) {
 // Validate 校验 Gateway 配置。
 func (c *Gateway) Validate() error {
 	var errs []error
+	if err := c.ObjectStore.validate(); err != nil {
+		errs = append(errs, err)
+	}
 	if c.Database.URL == "" {
 		errs = append(errs, errors.New("database.url is required (OPENGENT_DATABASE__URL)"))
 	}
