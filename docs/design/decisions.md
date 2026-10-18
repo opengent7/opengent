@@ -1,10 +1,18 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-19（D-064：长期未用回收的提醒与状态规则）
+> 最后核对：2026-10-19（D-065：SSH 目标以 systemd 单元运行 Runtime 镜像的 rootfs）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-065 SSH 目标：systemd 单元 + Runtime 镜像 rootfs + 每实例 UID 与端口（2026-10-19，有效）
+
+- 背景：M4 S 线。PRD §8.5.3 要求每个实例是独立的 Linux 用户与 systemd 单元；`plan-execution-runtime.md` 第 5 节原设想 Runtime 以 tarball 下发、Runtime Agent 的职责由 Node Agent 代为承担。实际的 Runtime 依赖完整的用户态（Node.js、T3、Agent CLI、无头 Chrome 依赖库、git 等），og-init / Runtime Agent 已经是所有目标共用的组件。
+- 决策：Node Agent 用 go-containerregistry 拉取同一个 Runtime 镜像并展平为共用的只读 rootfs；每个实例是一个 `RootDirectory=` 指向该 rootfs 的 systemd 单元，家目录与工作区经 `BindPaths=` 挂入，单元内照常运行 og-init 与 Runtime Agent；og-init 的 agent / og-runtime UID、T3 端口改为可配置，Node Agent 为每个实例分配独立的主机 UID 与回环端口；出站用 nftables 按 UID 重定向到主机上的出站代理（每个实例一个监听端口）。新增直接依赖 go-containerregistry（已是间接依赖）。
+- 理由：与 Docker / K8s 目标完全相同的 Runtime 与管理链路（快照、凭据代换、Skill 同步都不用重写），主机依赖最少（systemd 与 nftables）；不导出 tarball 就不需要第二条发布线。
+- 放弃：tarball 安装到 `/opt/opengent/runtime/{version}`（需要主机自带全部依赖，且与镜像版本对不齐）；由 Node Agent 代替 Runtime Agent（要在 Node Agent 中重写配置下发、快照与凭据代换）；所有实例共用 UID 10001（同 UID 的进程之间可以互相访问）。
+- 影响：隔离仍是 L1（共用内核与主机网络，无容器边界），Admin Web 标注"可信主机"；实例的端口占用主机回环地址的一段区间。
 
 ## D-064 长期未用回收：提醒保证、失败回退与归档不计实例数（2026-10-19，有效）
 

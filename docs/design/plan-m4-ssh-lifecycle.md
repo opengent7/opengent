@@ -73,7 +73,7 @@
 
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
-| S1 | Runtime tarball：从 Runtime 镜像导出 T3、Agent Package、og-init 等到 `opengent-runtime-{version}-{arch}.tar.zst`，随 Runtime 版本登记并由 Gateway 下载端点提供 | 解压后 `t3 serve` 能在 Ubuntu 24.04 上以普通用户运行 | — |
+| S1 | ~~Runtime tarball~~ 取消：Node Agent 直接拉取 Runtime 镜像并展平为 rootfs（第四节，D-065） | — | — |
 | S2 | Node Agent `--mode ssh`：每实例 Linux 用户 `og-{shortId}`、目录 0700、systemd 模板单元（cgroup 限制与沙箱选项）、Runtime Agent 由 Node Agent 代为承担（平台凭据不落入实例用户可读的位置） | Provider 一致性测试（SSH 目标，在虚拟机中运行）；实例用户之间互读失败 | S1 |
 | S3 | 出站：每实例用户的 nftables 规则导向本机出站代理，复用策略下发 | 白名单外域名、直连 IP、元数据地址被拒 | S2 |
 | S4 | 接入：手动安装脚本 `--mode ssh`；平台经 SSH 预检（发行版、systemd、cgroup v2、磁盘、架构）与安装，默认装完删除凭据；已装 Docker 时提示改用 Docker 模式 | 四个发行版的虚拟机上安装成功 | S2 |
@@ -86,6 +86,18 @@
 | E1 | `make e2e-m4`：回收（缩短时钟）→ 归档 → 恢复后数据完整；成员移出 → 管理员归档 / 转移；SSH 目标上成员 Web 用例 | 本机或测试主机通过 | R、O、S |
 | E2 | 运行时文档：`arch-lifecycle`（回收与归档）、`ops-ssh-target.md`、管理员指南 | 与代码一致 | 全部 |
 
-## 四、推进顺序
+## 四、SSH 目标的实现方案（S 线，D-065）
 
-R1 → R2 → R3 / R4 → O1 → O2 → R5 / O3 → S1 → S2 → S3 → S4 → S5 → E1 / E2。回收与归档依赖已有的快照能力、改动集中在控制面，先做；SSH 目标需要虚拟机环境（家用测试机的 libvirt），放在后面。
+目标：在没有 Docker 的 Linux 主机上提供与 Docker 目标相同的实例语义（同一个 Runtime 镜像、og-init、Runtime Agent、快照与凭据代换），隔离等级为 L1（可信主机）。
+
+- **Runtime**：Node Agent（`--mode ssh`，root 的 systemd 服务）用 go-containerregistry 按 digest 拉取实例的 Runtime 镜像（与 Docker 目标相同的镜像与仓库凭据），展平为只读的 `/var/lib/opengent/runtimes/<digest>/rootfs`，多个实例共用。不另做 tarball：镜像已经包含 Node.js、T3、Agent CLI、无头 Chrome 的依赖库，主机只需要 systemd（cgroup v2）与 nftables。原计划的 S1（导出 tarball）因此取消。
+- **实例**：每个实例一个 systemd 单元 `opengent-instance-<实例 ULID>.service`，`RootDirectory=` 指向共用 rootfs，`BindPaths=` 把 `/var/lib/opengent/instances/<id>/{home,workspace}` 挂到 `/home/agent`、`/workspace`，`/run/opengent`、`/var/lib/opengent-runtime`、`/tmp` 为单元私有的 tmpfs；资源限制用 `CPUQuota`、`MemoryMax`、`TasksMax`；`NoNewPrivileges`、`ProtectKernel*`、`ProtectSystem` 等沙箱选项，能力集只保留 og-init 需要的 `CAP_SETUID`、`CAP_SETGID`、`CAP_CHOWN`。单元内照常以 root 运行 og-init。
+- **身份**：每个实例分配两个主机 UID（实例用户 `og-<短 ID>` 与对应的 runtime 用户，从 `200000` 起的保留区间分配并记录在 Node Agent 的状态文件中），og-init 的 agent / og-runtime UID 改为可经环境变量配置（默认仍为 10001 / 10002）；每个实例生成自己的 `/etc/passwd`、`/etc/group` 只读挂进 rootfs。不同实例的 UID 不同，家目录与工作区 0700，满足"实例用户之间无法读取对方目录"。
+- **端口**：主机网络共用，每个实例从 `40000` 起分配一组回环端口（转发、控制、T3、本地模型端点），经环境变量传给 Runtime Agent 与 og-init（T3 端口改为可配置）。Node Agent 经回环地址访问 Runtime Agent（与 Docker 目标经容器地址访问相同的 mTLS）。
+- **出站**（S3）：主机上以 systemd 服务运行出站代理（与 Docker 目标相同的 `opengent-egress`）；nftables 按 `meta skuid` 把每个实例用户的 DNS 与 80 / 443 重定向到代理上该实例专用的端口（代理按监听端口识别实例），其余出站一律拒绝（回环除外），云元数据与私有地址段同样拒绝。
+- **生命周期**：创建 = 拉取镜像、建用户与目录、写单元与环境文件（0600，含引导令牌）、启动单元；休眠 / 停止 = 停止单元（数据保留）；删除 = 停止并删除单元、目录与用户。快照经 Runtime Agent（与其他目标相同）。
+- **接入**（S4）：手动安装脚本（`install-node.sh --mode ssh`，检查 systemd、cgroup v2、nftables、架构，已装 Docker 时提示改用 Docker 模式）；平台经 SSH 预检与安装放在其后。
+
+## 五、推进顺序
+
+R1 → R2 → R3 / R4 → O1 → O2 → R5 / O3 → S2 → S3 → S4 → S5 → E1 / E2。回收与归档依赖已有的快照能力、改动集中在控制面，先做；SSH 目标需要虚拟机环境（家用测试机的 libvirt），放在后面。
