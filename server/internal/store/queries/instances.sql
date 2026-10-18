@@ -284,6 +284,15 @@ FROM agent_instances i
 WHERE o.id = sqlc.arg('id') AND o.attempts = sqlc.arg('attempts') AND o.status = 'running'
   AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id = sqlc.arg('node_id');
 
+-- name: RecordOperationProviderResult :execrows
+-- API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前这一次发送、且实例没有节点
+-- （平台作用域）。
+UPDATE operations o
+SET node_result = sqlc.arg('node_result'), node_error = sqlc.arg('node_error'), updated_at = now()
+FROM agent_instances i
+WHERE o.id = sqlc.arg('id') AND o.attempts = sqlc.arg('attempts') AND o.status = 'running'
+  AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id IS NULL;
+
 -- name: GetInstanceAnyState :one
 -- 包含已清除的实例：查询操作进度时，清除完成后仍能看到结果。
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2;

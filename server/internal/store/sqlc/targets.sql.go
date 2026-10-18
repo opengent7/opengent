@@ -489,6 +489,22 @@ func (q *Queries) GetTargetSandboxConfigForUpdate(ctx context.Context, arg GetTa
 	return i, err
 }
 
+const getTargetType = `-- name: GetTargetType :one
+SELECT type FROM execution_targets WHERE tenant_id = $1 AND id = $2
+`
+
+type GetTargetTypeParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetTargetType(ctx context.Context, arg GetTargetTypeParams) (string, error) {
+	row := q.db.QueryRow(ctx, getTargetType, arg.TenantID, arg.ID)
+	var type_ string
+	err := row.Scan(&type_)
+	return type_, err
+}
+
 const insertTargetSandboxConfig = `-- name: InsertTargetSandboxConfig :one
 INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -652,6 +668,54 @@ func (q *Queries) ListNodesForTargets(ctx context.Context, arg ListNodesForTarge
 			&i.FirewallSequence,
 			&i.FirewallStatus,
 			&i.Cluster,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSchedulableSandboxTargets = `-- name: ListSchedulableSandboxTargets :many
+SELECT c.target_id, c.max_concurrency, c.healthy,
+       (SELECT count(*) FROM agent_instances i
+        WHERE i.tenant_id = c.tenant_id AND i.target_id = c.target_id AND i.state = ANY($1::text[]))::bigint AS running
+FROM target_sandbox_configs c
+WHERE c.tenant_id = $2 AND c.target_id = ANY($3::text[])
+ORDER BY c.target_id
+`
+
+type ListSchedulableSandboxTargetsParams struct {
+	RunningStates []string
+	TenantID      string
+	TargetIds     []string
+}
+
+type ListSchedulableSandboxTargetsRow struct {
+	TargetID       string
+	MaxConcurrency int32
+	Healthy        bool
+	Running        int64
+}
+
+// 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）。
+func (q *Queries) ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listSchedulableSandboxTargets, arg.RunningStates, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSchedulableSandboxTargetsRow{}
+	for rows.Next() {
+		var i ListSchedulableSandboxTargetsRow
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.MaxConcurrency,
+			&i.Healthy,
+			&i.Running,
 		); err != nil {
 			return nil, err
 		}

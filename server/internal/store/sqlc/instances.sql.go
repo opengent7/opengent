@@ -1456,6 +1456,36 @@ func (q *Queries) RecordOperationNodeResult(ctx context.Context, arg RecordOpera
 	return result.RowsAffected(), nil
 }
 
+const recordOperationProviderResult = `-- name: RecordOperationProviderResult :execrows
+UPDATE operations o
+SET node_result = $1, node_error = $2, updated_at = now()
+FROM agent_instances i
+WHERE o.id = $3 AND o.attempts = $4 AND o.status = 'running'
+  AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id IS NULL
+`
+
+type RecordOperationProviderResultParams struct {
+	NodeResult string
+	NodeError  string
+	ID         string
+	Attempts   int32
+}
+
+// API 型 Provider（沙箱平台，M2 U5）回报指令结果：控制面自己调用平台 API 后写入，只接受当前这一次发送、且实例没有节点
+// （平台作用域）。
+func (q *Queries) RecordOperationProviderResult(ctx context.Context, arg RecordOperationProviderResultParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordOperationProviderResult,
+		arg.NodeResult,
+		arg.NodeError,
+		arg.ID,
+		arg.Attempts,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renameInstance = `-- name: RenameInstance :one
 UPDATE agent_instances SET name = $1, updated_at = now()
 WHERE tenant_id = $2 AND id = $3

@@ -246,3 +246,31 @@ func TestPickNode(t *testing.T) {
 		t.Fatalf("tie must pick the smaller node id, got %s", got.NodeID)
 	}
 }
+
+func TestPickSandboxTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cands []SandboxCandidate
+		want  string
+		err   error
+	}{
+		{"none", nil, "", ErrNoCapacity},
+		{"unhealthy is skipped", []SandboxCandidate{{TargetID: "a", Healthy: false, MaxConcurrency: 5}}, "", ErrNoCapacity},
+		{"full is skipped", []SandboxCandidate{{TargetID: "a", Healthy: true, MaxConcurrency: 2, Running: 2}}, "", ErrNoCapacity},
+		{"least loaded ratio", []SandboxCandidate{
+			{TargetID: "a", Healthy: true, MaxConcurrency: 10, Running: 5},
+			{TargetID: "b", Healthy: true, MaxConcurrency: 4, Running: 1},
+		}, "b", nil},
+		{"tie by id", []SandboxCandidate{
+			{TargetID: "b", Healthy: true, MaxConcurrency: 2, Running: 1},
+			{TargetID: "a", Healthy: true, MaxConcurrency: 4, Running: 2},
+		}, "a", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := PickSandboxTarget(tc.cands)
+			if got != tc.want || !errors.Is(err, tc.err) {
+				t.Fatalf("PickSandboxTarget = %q %v, want %q %v", got, err, tc.want, tc.err)
+			}
+		})
+	}
+}

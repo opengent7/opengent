@@ -101,7 +101,7 @@ type Options struct {
 	// 控制器用它构造节点型 Provider；出站策略等节点级消息仍经它下发。
 	Nodes tunnel.NodeControl
 	// ProviderFor 选择实例所在目标的 Provider（§8.1）；为空时所有实例使用 Nodes 包装的节点型实现。
-	ProviderFor func(sqlc.AgentInstance) Provider
+	ProviderFor func(context.Context, sqlc.AgentInstance) Provider
 	// TunnelBootstrap 签发实例证书的引导环境变量（一次性令牌与注册服务地址，§8.8.3；M2 V1）；tunnel 为 true 时
 	// （access=instance-tunnel）还包含 Tunnel Hub 地址与建立实例主动隧道的标记。每次下发 Ensure 签发一个新令牌；为空时
 	// 没有节点的目标无法启动，节点型目标没有实例证书。平台未配置注册地址时返回 ErrIdentityUnconfigured。
@@ -526,7 +526,7 @@ func (c *Controller) pauseForUnhealthyFirewall(ctx context.Context, op sqlc.Oper
 
 // begin 按操作类型选择第一个阶段。
 func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	hasNode := inst.NodeID.Valid
+	hasNode := c.placed(ctx, inst)
 	switch op.Type {
 	case OpCreate:
 		return c.setPhase(ctx, op, phaseSchedule, 0)
@@ -619,12 +619,19 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			return err
 		}
 		runtimes := map[string]string{}
-		var targetIDs []string
+		var targetIDs, sandboxIDs []string
 		for _, t := range targets {
 			if !classDeleted && !domain.TargetTypeAllowed(class.AllowedTargetTypes, t.Type) {
 				continue
 			}
 			runtimes[t.ID] = domain.SandboxRuntimeFor(domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel))
+			if t.Type == "sandbox" {
+				// 沙箱平台的隔离由平台提供（provider-managed）；要求 gVisor 及以上的规格暂不调度过去（§8.8.3 第 7 点）。
+				if runtimes[t.ID] == "" {
+					sandboxIDs = append(sandboxIDs, t.ID)
+				}
+				continue
+			}
 			targetIDs = append(targetIDs, t.ID)
 		}
 		nodes, err := q.ListSchedulableNodes(ctx, sqlc.ListSchedulableNodesParams{
@@ -671,13 +678,17 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if chosen.NodeID == "" {
 				return domain.ErrNoCapacity
 			}
-		} else {
-			if chosen, err = domain.PickNode(cands, inst.CpuMillis, inst.MemoryBytes, ""); err != nil {
+		} else if chosen, err = domain.PickNode(cands, inst.CpuMillis, inst.MemoryBytes, ""); err != nil {
+			// 自有机器没有容量时使用沙箱平台（§8.8.1：自有基础设施是默认形态，沙箱平台应对弹性峰值）。
+			if !errors.Is(err, domain.ErrNoCapacity) || len(sandboxIDs) == 0 {
+				return err
+			}
+			if chosen.TargetID, err = c.pickSandbox(ctx, q, inst, sandboxIDs); err != nil {
 				return err
 			}
 		}
 		if err := q.SetInstancePlacement(ctx, sqlc.SetInstancePlacementParams{
-			TenantID: inst.TenantID, ID: inst.ID, TargetID: text(chosen.TargetID), NodeID: text(chosen.NodeID),
+			TenantID: inst.TenantID, ID: inst.ID, TargetID: text(chosen.TargetID), NodeID: pgtype.Text{String: chosen.NodeID, Valid: chosen.NodeID != ""},
 			SandboxRuntime: runtimes[chosen.TargetID],
 		}); err != nil {
 			return err
@@ -712,6 +723,26 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 	return proceed, nil
 }
 
+// pickSandbox 在沙箱目标中选择凭据健康、未达并发限额的一个（M2 U5）。实例自身已占用的名额不计入。
+func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetIDs []string) (string, error) {
+	rows, err := q.ListSchedulableSandboxTargets(ctx, sqlc.ListSchedulableSandboxTargetsParams{
+		RunningStates: domain.RunningStates(), TenantID: inst.TenantID, TargetIds: targetIDs,
+	})
+	if err != nil {
+		return "", err
+	}
+	self := slices.Contains(domain.RunningStates(), inst.State)
+	cands := make([]domain.SandboxCandidate, 0, len(rows))
+	for _, r := range rows {
+		cand := domain.SandboxCandidate{TargetID: r.TargetID, Healthy: r.Healthy, MaxConcurrency: int64(r.MaxConcurrency), Running: r.Running}
+		if self && inst.TargetID.Valid && inst.TargetID.String == r.TargetID {
+			cand.Running--
+		}
+		cands = append(cands, cand)
+	}
+	return domain.PickSandboxTarget(cands)
+}
+
 // nodeOpID 把发送次数编入下发给节点的 operation_id，NodeService 只接受当前这一次发送的结果。
 func nodeOpID(op sqlc.Operation, attempt int32) string { return fmt.Sprintf("%s.%d", op.ID, attempt) }
 
@@ -725,7 +756,7 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 	}
 	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := dispatch(sctx, c.providerFor(inst), nodeOpID(op, attempt)); err != nil {
+	if err := dispatch(sctx, c.providerFor(ctx, inst), nodeOpID(op, attempt)); err != nil {
 		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
 			"node_id", inst.NodeID.String, "error", err)
 		op.Attempts = attempt
@@ -896,7 +927,7 @@ func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.A
 
 func (c *Controller) agent(inst sqlc.AgentInstance) *runtimeagent.Client {
 	return &runtimeagent.Client{Cert: c.o.PlatformCert, Dial: func(ctx context.Context) (net.Conn, error) {
-		return c.providerFor(inst).Dial(ctx, instanceRef(inst), runtimeagent.ControlPort)
+		return c.providerFor(ctx, inst).Dial(ctx, instanceRef(inst), runtimeagent.ControlPort)
 	}}
 }
 
@@ -1042,7 +1073,7 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	if err != nil {
 		return ConfigOptions{}, false, err
 	}
-	isolation := c.providerFor(inst).Capabilities().UserIsolation
+	isolation := c.providerFor(ctx, inst).Capabilities().UserIsolation
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
 		return ConfigOptions{Substitute: true, UserIsolation: isolation}, true, nil
@@ -1357,7 +1388,7 @@ func (c *Controller) sweepIdle(ctx context.Context) error {
 
 // IssuePairing 经实例内 Runtime Agent 签发一次性配对凭据（:connect，需求文档 §7.3）。凭据不写日志。
 func (c *Controller) IssuePairing(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Pairing, error) {
-	if !inst.NodeID.Valid && c.providerFor(inst).Capabilities().Nodes {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
 		return runtimeagent.Pairing{}, errors.New("the instance is not placed on a node")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

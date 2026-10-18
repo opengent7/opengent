@@ -48,7 +48,7 @@ func TestControllerDispatchesThroughTheInstancesProvider(t *testing.T) {
 	c, st, _ := drainController(t, nil)
 	rec := &recordingProvider{}
 	var chosen []string
-	c.o.ProviderFor = func(inst sqlc.AgentInstance) Provider {
+	c.o.ProviderFor = func(_ context.Context, inst sqlc.AgentInstance) Provider {
 		chosen = append(chosen, inst.ID)
 		return rec
 	}
@@ -99,7 +99,7 @@ func TestEnsureCarriesInstanceIdentityBootstrapForAllTargets(t *testing.T) {
 
 	// 节点型目标也拿到引导令牌（实例证书用于模型凭据代换，M2 V1），但不建立实例主动隧道。
 	nodeTarget := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessNodeTunnel}}
-	c.o.ProviderFor = func(sqlc.AgentInstance) Provider { return nodeTarget }
+	c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return nodeTarget }
 	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestEnsureCarriesInstanceIdentityBootstrapForAllTargets(t *testing.T) {
 	unconfigured = false
 
 	sandbox := &recordingProvider{caps: provider.Capabilities{Access: provider.AccessInstanceTunnel}}
-	c.o.ProviderFor = func(sqlc.AgentInstance) Provider { return sandbox }
+	c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider { return sandbox }
 	for range 2 {
 		if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
 			t.Fatal(err)

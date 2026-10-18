@@ -11,6 +11,8 @@ type Instance struct {
 	TenantID  string
 	ProjectID string
 	NodeID    string
+	// TargetID 是实例所在的目标（API 型 Provider 据此找到平台配置与凭据）。
+	TargetID string
 }
 
 // Resources 是实例的资源上限。
