@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/pkg/netns"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
@@ -29,8 +31,8 @@ type Options struct {
 	DataDir string
 	// UnitDir 是单元文件目录，默认 /etc/systemd/system。
 	UnitDir string
-	// UIDBase 是实例主机 UID 的起点（每个实例两个），默认 200000；PortBase 是回环端口段的起点，默认 40000。
-	UIDBase, PortBase int
+	// UIDBase 是实例主机 UID 的起点（每个实例两个），默认 200000。
+	UIDBase int
 	// MaxInstances 是本节点的实例上限（UID 与端口区间的大小），默认 1000。
 	MaxInstances int
 	// InsecureRegistries 是经明文 HTTP 拉取的仓库（回环与私有地址总是明文）。
@@ -47,7 +49,32 @@ type Options struct {
 	Pull func(ctx context.Context, image string) (string, error)
 	// Chown 修改属主，默认 os.Chown（测试中替换：非 root 不能把目录交给其他 UID）。
 	Chown func(name string, uid, gid int) error
+	// NetNS 管理实例的网络命名空间，默认 netns 包（测试中替换）。
+	NetNS NetNS
+	// Egress 在实例的命名空间中提供出站入口；为空时实例没有任何出站（测试）。
+	Egress EgressEntries
 }
+
+// NetNS 创建、删除并进入命名网络命名空间（*netns 包的函数满足）。
+type NetNS interface {
+	Create(name string) error
+	Delete(name string) error
+	Do(name string, fn func() error) error
+	Path(name string) string
+}
+
+// EgressEntries 是实例命名空间中的出站入口（*HostEgress 满足）。
+type EgressEntries interface {
+	Start(instanceID, ns string, key netip.Addr) error
+	Stop(instanceID string)
+}
+
+type realNetNS struct{}
+
+func (realNetNS) Create(name string) error              { return netns.Create(name) }
+func (realNetNS) Delete(name string) error              { return netns.Delete(name) }
+func (realNetNS) Do(name string, fn func() error) error { return netns.Do(name, fn) }
+func (realNetNS) Path(name string) string               { return netns.Path(name) }
 
 // record 是一个实例的分配与规格（持久化在 DataDir/systemd-instances.json）。
 type record struct {
@@ -78,9 +105,6 @@ func New(o Options) (*Provider, error) {
 	if o.UIDBase == 0 {
 		o.UIDBase = 200000
 	}
-	if o.PortBase == 0 {
-		o.PortBase = 40000
-	}
 	if o.MaxInstances == 0 {
 		o.MaxInstances = 1000
 	}
@@ -95,6 +119,9 @@ func New(o Options) (*Provider, error) {
 	}
 	if o.Chown == nil {
 		o.Chown = os.Chown
+	}
+	if o.NetNS == nil {
+		o.NetNS = realNetNS{}
 	}
 	p := &Provider{o: o, recs: map[string]record{}, stateFile: filepath.Join(o.DataDir, "systemd-instances.json")}
 	if o.Pull == nil {
@@ -127,7 +154,7 @@ func runCommand(ctx context.Context, name string, args ...string) ([]byte, error
 func (p *Provider) Close() error { return nil }
 
 func (p *Provider) identity(r record) Identity {
-	return Identity{AgentUID: p.o.UIDBase + 2*r.Slot, RuntimeUID: p.o.UIDBase + 2*r.Slot + 1, PortBase: p.o.PortBase + portsPerInstance*r.Slot}
+	return Identity{AgentUID: p.o.UIDBase + 2*r.Slot, RuntimeUID: p.o.UIDBase + 2*r.Slot + 1}
 }
 
 func (p *Provider) instanceDir(id string) string { return filepath.Join(p.o.DataDir, "instances", id) }
@@ -178,6 +205,11 @@ func (p *Provider) lookup(id string) (record, bool) {
 	defer p.mu.Unlock()
 	r, ok := p.recs[id]
 	return r, ok
+}
+
+// nsName 返回实例网络命名空间的名称。
+func nsName(instanceID string) string {
+	return "opengent-" + strings.TrimPrefix(shortName(instanceID), "og-")
 }
 
 func shortName(instanceID string) string {
@@ -234,6 +266,23 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 			return err
 		}
 	}
+	for name, content := range map[string]string{
+		"resolv.conf": "nameserver " + entryDNS.Addr().String() + "\noptions ndots:1\n",
+		"hosts":       "127.0.0.1 localhost\n::1 localhost\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil { //nolint:gosec // 只读挂入
+			return err
+		}
+	}
+	ns := nsName(spec.InstanceID)
+	if err := p.o.NetNS.Create(ns); err != nil {
+		return fmt.Errorf("create network namespace %s: %w", ns, err)
+	}
+	if p.o.Egress != nil {
+		if err := p.o.Egress.Start(spec.InstanceID, ns, clientKey(r.Slot)); err != nil {
+			return fmt.Errorf("start egress entries: %w", err)
+		}
+	}
 	envText, err := RenderEnv(spec.Env, id)
 	if err != nil {
 		return err
@@ -245,6 +294,7 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 	unit := RenderUnit(UnitSpec{
 		InstanceID: spec.InstanceID, Rootfs: rootfs, Home: home, Workspace: ws,
 		Passwd: filepath.Join(dir, "passwd"), Group: filepath.Join(dir, "group"), EnvFile: envFile,
+		Resolv: filepath.Join(dir, "resolv.conf"), Hosts: filepath.Join(dir, "hosts"), NetNS: p.o.NetNS.Path(ns),
 		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, TasksMax: p.o.TasksMax,
 		StopGraceSec: int(p.o.StopGrace / time.Second), Identity: id,
 	})
@@ -318,6 +368,12 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 		return err
 	}
 	_, _ = p.o.Run(ctx, "systemctl", "reset-failed", name)
+	if p.o.Egress != nil {
+		p.o.Egress.Stop(instanceID)
+	}
+	if err := p.o.NetNS.Delete(nsName(instanceID)); err != nil {
+		return err
+	}
 	if keepVolume {
 		return nil
 	}
@@ -375,24 +431,56 @@ func (p *Provider) List(ctx context.Context) ([]docker.Status, error) {
 	return out, nil
 }
 
-// Dial 连接实例的 Runtime Agent 端口（转发 / 控制端口映射到实例在主机回环上的端口）。
+// Dial 在实例的网络命名空间中连接 Runtime Agent 的端口（转发 / 控制端口使用默认值）。
 func (p *Provider) Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
-	r, ok := p.lookup(instanceID)
-	if !ok {
+	if _, ok := p.lookup(instanceID); !ok {
 		return nil, docker.ErrNotFound
 	}
-	id := p.identity(r)
-	var hostPort int
-	switch port {
-	case runtimeagent.ForwardPort:
-		hostPort = id.ForwardPort()
-	case runtimeagent.ControlPort:
-		hostPort = id.ControlPort()
-	default:
+	if port != runtimeagent.ForwardPort && port != runtimeagent.ControlPort {
 		return nil, fmt.Errorf("port %d is not exposed by SSH instances", port)
 	}
-	var d net.Dialer
-	return d.DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(hostPort))
+	var conn net.Conn
+	err := p.o.NetNS.Do(nsName(instanceID), func() error {
+		var d net.Dialer
+		var err error
+		conn, err = d.DialContext(ctx, "tcp", "127.0.0.1:"+strconv.FormatUint(uint64(port), 10))
+		return err
+	})
+	return conn, err
+}
+
+// InstanceAddr 返回实例在出站策略中的标识地址（nodeagent.AddrResolver）。
+func (p *Provider) InstanceAddr(_ context.Context, instanceID, _ string) (netip.Addr, error) {
+	r, ok := p.lookup(instanceID)
+	if !ok {
+		return netip.Addr{}, docker.ErrNotFound
+	}
+	return clientKey(r.Slot), nil
+}
+
+// RestoreEgress 在 Node Agent 启动后为已有的实例重新创建命名空间与出站入口（入口随上一个进程退出而关闭；主机重启后
+// 命名空间也不存在）。单元正在运行而命名空间丢失时，下一次 Ensure 会重启它。
+func (p *Provider) RestoreEgress() error {
+	p.mu.Lock()
+	recs := make(map[string]record, len(p.recs))
+	for k, v := range p.recs {
+		recs[k] = v
+	}
+	p.mu.Unlock()
+	var errs []error
+	for id, r := range recs {
+		ns := nsName(id)
+		if err := p.o.NetNS.Create(ns); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if p.o.Egress != nil {
+			if err := p.o.Egress.Start(id, ns, clientKey(r.Slot)); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Info 读取节点资源与能力。

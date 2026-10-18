@@ -1,6 +1,7 @@
 // Package systemd 是 SSH 目标（Linux 主机，没有 Docker）上的实例实现（需求文档 §8.5；M4 S2，D-065）：每个实例是一个
 // systemd 单元，以 RootDirectory= 运行 Runtime 镜像展平后的只读 rootfs，家目录与工作区经 BindPaths= 挂入，单元内照常
-// 运行 og-init 与 Runtime Agent。每个实例使用独立的主机 UID 与一组回环端口。Node Agent 以 root 运行并调用 systemctl。
+// 运行 og-init 与 Runtime Agent。每个实例使用独立的主机 UID 与只有回环接口的网络命名空间，出站只经 Node Agent 在其中
+// 提供的入口。Node Agent 以 root 运行并调用 systemctl。
 package systemd
 
 import (
@@ -20,33 +21,11 @@ const (
 	unitOGInit    = "/opt/opengent/runtime/og-init"
 )
 
-// Identity 是实例的主机身份与端口。
+// Identity 是实例的主机身份。实例在自己的网络命名空间中运行（只有回环接口），Runtime Agent、T3 与本地模型端点使用
+// 默认端口。
 type Identity struct {
 	AgentUID, RuntimeUID int
-	// PortBase 是实例的回环端口段起点：依次为转发、控制、T3、本地模型端点。
-	PortBase int
 }
-
-// 端口段内的偏移。
-const (
-	offsetForward = iota
-	offsetControl
-	offsetT3
-	offsetModel
-	portsPerInstance = 8
-)
-
-// ForwardPort 等返回实例在主机回环上的端口。
-func (id Identity) ForwardPort() int { return id.PortBase + offsetForward }
-
-// ControlPort 返回控制端口。
-func (id Identity) ControlPort() int { return id.PortBase + offsetControl }
-
-// T3Port 返回 T3 端口。
-func (id Identity) T3Port() int { return id.PortBase + offsetT3 }
-
-// ModelPort 返回本地模型端点端口。
-func (id Identity) ModelPort() int { return id.PortBase + offsetModel }
 
 // UnitSpec 是渲染单元文件所需的参数。
 type UnitSpec struct {
@@ -56,6 +35,9 @@ type UnitSpec struct {
 	Workspace    string
 	Passwd       string
 	Group        string
+	Resolv       string
+	Hosts        string
+	NetNS        string
 	EnvFile      string
 	CPUMillis    int64
 	MemoryBytes  int64
@@ -83,7 +65,9 @@ func RenderUnit(s UnitSpec) string {
 	w("MountAPIVFS", "yes")
 	w("PrivateDevices", "yes")
 	w("BindPaths", s.Home+":"+unitHome+" "+s.Workspace+":"+unitWorkspace)
-	w("BindReadOnlyPaths", s.Passwd+":/etc/passwd "+s.Group+":/etc/group /etc/resolv.conf /etc/hosts")
+	w("BindReadOnlyPaths", s.Passwd+":/etc/passwd "+s.Group+":/etc/group "+s.Resolv+":/etc/resolv.conf "+s.Hosts+":/etc/hosts")
+	// 实例的网络命名空间只有回环接口：出站只能经 Node Agent 在其中提供的入口（DNS、80 / 443 与 CONNECT）。
+	w("NetworkNamespacePath", s.NetNS)
 	rt := strconv.Itoa(s.Identity.RuntimeUID)
 	w("TemporaryFileSystem", "/run/opengent:mode=0755 /var/lib/opengent-runtime:mode=0700,uid="+rt+",gid="+rt+" /tmp:mode=1777")
 	w("EnvironmentFile", s.EnvFile)
@@ -115,24 +99,19 @@ func RenderUnit(s UnitSpec) string {
 	return b.String()
 }
 
-// RenderEnv 渲染单元的环境文件（0600，由 root 读取）：平台下发的环境加上本实例的身份与端口。值放在双引号内（可以
+// RenderEnv 渲染单元的环境文件（0600，由 root 读取）：平台下发的环境加上本实例的身份与出站代理。值放在双引号内（可以
 // 跨行，例如平台 CA 的 PEM），转义反斜杠、双引号与 $。
 func RenderEnv(env map[string]string, id Identity) (string, error) {
 	all := make(map[string]string, len(env)+10)
 	for k, v := range env {
 		all[k] = v
 	}
-	loop := func(p int) string { return "127.0.0.1:" + strconv.Itoa(p) }
 	for k, v := range map[string]string{
 		"OPENGENT_AGENT_UID":    strconv.Itoa(id.AgentUID),
 		"OPENGENT_AGENT_GID":    strconv.Itoa(id.AgentUID),
 		"OPENGENT_RUNTIME_UID":  strconv.Itoa(id.RuntimeUID),
 		"OPENGENT_RUNTIME_GID":  strconv.Itoa(id.RuntimeUID),
-		"OPENGENT_T3_PORT":      strconv.Itoa(id.T3Port()),
-		"OPENGENT_RUNTIME_ADDR": loop(id.T3Port()),
-		"OPENGENT_FORWARD_ADDR": loop(id.ForwardPort()),
-		"OPENGENT_CONTROL_ADDR": loop(id.ControlPort()),
-		"OPENGENT_MODEL_ADDR":   loop(id.ModelPort()),
+		"OPENGENT_EGRESS_PROXY": "http://" + entryConnect.String(),
 	} {
 		all[k] = v
 	}

@@ -17,7 +17,8 @@
 | O1 | 已完成 | 本项 | `POST /instances/{id}:archive`（项目管理员、租户管理员；`hibernated` / `stopped`；必须填写原因）：立即开始回收，总是先保存回收快照，保留期按生效策略 |
 | O2 | 已完成 | 本项 | `POST /instances/{id}:transfer`（租户管理员；只允许 `stopped` / `hibernated` / `failed` / `archived`）：新所有者必须是项目成员且账号未停用；原所有者立即失去访问，T3 会话在下次启动前清除，个人密钥绑定解除，快照随实例转移；同名冲突 409。`TestInstanceArchiveAndTransfer` |
 | R5 / O3 | 已完成（Admin Web） | 本项 | 实例操作增加恢复、归档（填写原因的确认对话框）、转移所有权（选择项目内其他成员）；实例列表与详情显示预计回收时间与归档保留期（Codex 实现、审核后合入）。客户端（t3code）的显示随下一次 t3code 更新 |
-| S2 | 进行中（开发模式可用） | 本项 | `provider/systemd`：拉取 Runtime 镜像并展平为共用 rootfs（go-containerregistry，经 `os.Root` 写入防止符号链接越界），每个实例分配主机 UID、回环端口段与 `og-<短 ID>` 用户，写入单元、账户文件与环境文件（0600）后启动；停止 / 删除 / 状态 / 用量；Node Agent `--mode ssh`（出站代理完成前只允许开发环境的开放出站）。2026-10-19 在家用测试机的 Ubuntu 24.04 虚拟机上以 ssh 模式接入：成员 Web、member-recovery（8 项，模型一次未按提示回复、重跑通过）、member-rebuild 全部通过（真实 T3 与模型） |
+| S2 | 已完成 | [#110](https://github.com/opengent7/opengent/pull/110)、本项 | `provider/systemd`：拉取 Runtime 镜像并展平为共用 rootfs（go-containerregistry，经 `os.Root` 写入防止符号链接越界），每个实例分配主机 UID 与 `og-<短 ID>` 用户、独立的网络命名空间，写入单元、账户文件、resolv.conf 与环境文件（0600）后启动；停止 / 删除 / 状态 / 用量；Node Agent `--mode ssh`。家用测试机的 Ubuntu 24.04 虚拟机：成员 Web、member-recovery、member-rebuild 通过（真实 T3 与模型） |
+| S3 | 已完成 | 本项 | 实例命名空间中的出站入口（`HostEgress`：DNS、透明 80 / 443、CONNECT），规则来自控制面下发的策略，拦截记录上报；`ogctl e2e-m1a m2 --exec systemd`（经 ssh 进入实例单元的命名空间执行）在虚拟机上通过：租户规则放行、白名单外域名 / 直连 IP / 元数据地址被拒、不经入口直连 IP 没有路由、重建往返、休眠唤醒 |
 
 ## 一、目标与完成标准
 
@@ -94,9 +95,9 @@
 - **Runtime**：Node Agent（`--mode ssh`，root 的 systemd 服务）用 go-containerregistry 按 digest 拉取实例的 Runtime 镜像（与 Docker 目标相同的镜像与仓库凭据），展平为只读的 `/var/lib/opengent/runtimes/<digest>/rootfs`，多个实例共用。不另做 tarball：镜像已经包含 Node.js、T3、Agent CLI、无头 Chrome 的依赖库，主机只需要 systemd（cgroup v2）与 nftables。原计划的 S1（导出 tarball）因此取消。
 - **实例**：每个实例一个 systemd 单元 `opengent-instance-<实例 ULID>.service`，`RootDirectory=` 指向共用 rootfs，`BindPaths=` 把 `/var/lib/opengent/instances/<id>/{home,workspace}` 挂到 `/home/agent`、`/workspace`，`/run/opengent`、`/var/lib/opengent-runtime`、`/tmp` 为单元私有的 tmpfs；资源限制用 `CPUQuota`、`MemoryMax`、`TasksMax`；`NoNewPrivileges`、`ProtectKernel*`、`ProtectSystem` 等沙箱选项，能力集只保留 og-init 需要的 `CAP_SETUID`、`CAP_SETGID`、`CAP_CHOWN`。单元内照常以 root 运行 og-init。
 - **身份**：每个实例分配两个主机 UID（实例用户 `og-<短 ID>` 与对应的 runtime 用户，从 `200000` 起的保留区间分配并记录在 Node Agent 的状态文件中），og-init 的 agent / og-runtime UID 改为可经环境变量配置（默认仍为 10001 / 10002）；每个实例生成自己的 `/etc/passwd`、`/etc/group` 只读挂进 rootfs。不同实例的 UID 不同，家目录与工作区 0700，满足"实例用户之间无法读取对方目录"。
-- **端口**：主机网络共用，每个实例从 `40000` 起分配一组回环端口（转发、控制、T3、本地模型端点），经环境变量传给 Runtime Agent 与 og-init（T3 端口改为可配置）。Node Agent 经回环地址访问 Runtime Agent（与 Docker 目标经容器地址访问相同的 mTLS）。
-- **出站**（S3）：主机上以 systemd 服务运行出站代理（与 Docker 目标相同的 `opengent-egress`）；nftables 按 `meta skuid` 把每个实例用户的 DNS 与 80 / 443 重定向到代理上该实例专用的端口（代理按监听端口识别实例），其余出站一律拒绝（回环除外），云元数据与私有地址段同样拒绝。
-- **生命周期**：创建 = 拉取镜像、建用户与目录、写单元与环境文件（0600，含引导令牌）、启动单元；休眠 / 停止 = 停止单元（数据保留）；删除 = 停止并删除单元、目录与用户。快照经 Runtime Agent（与其他目标相同）。
+- **网络**（实现时调整）：每个实例一个只有回环接口的网络命名空间（Node Agent 创建 `/run/netns/opengent-<短 ID>`，单元用 `NetworkNamespacePath=`），实例之间、实例与主机的回环服务互不可见，Runtime Agent 与 T3 使用默认端口。Node Agent 进入该命名空间发起到 Runtime Agent 的连接（mTLS 与其他目标相同）。原方案的"共享主机网络 + 每实例端口段"放弃：实例能连到其他实例在主机回环上的 T3 端口。
+- **出站**（S3）：Node Agent 在每个实例的命名空间中创建出站入口（DNS `127.0.0.53`、透明入口 `127.0.0.2:80/443`、CONNECT `127.0.0.1:3128`，与实例主动隧道的入口约定相同），连接在主机命名空间中按控制面规则转发（与 Docker 目标的出站代理同一份代码，策略文件中以 `127.77.x.y` 标识实例）；命名空间中没有其他接口，绕过入口的连接没有路由，不需要 nftables。拦截记录经内存中的日志由 BlockCollector 上报。
+- **生命周期**：创建 = 拉取镜像、建用户与目录、创建网络命名空间与出站入口、写单元与环境文件（0600，含引导令牌）、启动单元；休眠 / 停止 = 停止单元（数据保留）；删除 = 停止并删除单元、目录与用户。快照经 Runtime Agent（与其他目标相同）。
 - **接入**（S4）：手动安装脚本（`install-node.sh --mode ssh`，检查 systemd、cgroup v2、nftables、架构，已装 Docker 时提示改用 Docker 模式）；平台经 SSH 预检与安装放在其后。
 
 ## 五、推进顺序
