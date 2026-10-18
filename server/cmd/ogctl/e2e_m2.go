@@ -19,6 +19,8 @@ type m2Options struct {
 	// Exec 取 k8s / docker / opensandbox：在实例中执行命令的方式。
 	Exec        string
 	KubeContext string
+	// ExecHost 是 --exec systemd 时 SSH 目标主机（user@host，经 ssh 执行 sudo nsenter）。
+	ExecHost string
 	// Target 非空时实例创建在该目标上（否则由调度选择）。
 	Target string
 	// SkipRebuild 跳过快照 / 重建往返（平台没有配置对象存储时）。
@@ -138,9 +140,13 @@ func verifyM2(c *client, s *e2eState, o m2Options) error {
 		return err == nil, truncate(out, 80)
 	})
 	checks := m2Checks
-	if strings.HasPrefix(o.Exec, "opensandbox") {
+	switch {
+	case strings.HasPrefix(o.Exec, "opensandbox"):
 		// 沙箱实例只能访问平台：绕过 CONNECT 入口直连租户放行的域名也必须失败（由沙箱平台或集群的网络策略拦截）。
 		checks = append(checks, acceptCheck{"direct, bypassing the Gateway", "curl -sS -m 10 --noproxy '*' -o /dev/null https://" + m2AllowedDomain + "/", false, ""})
+	case o.Exec == "systemd":
+		// SSH 目标的实例在只有回环接口的网络命名空间中：不经入口直连 IP 没有路由（放行的域名经透明入口按规则转发）。
+		checks = append(checks, acceptCheck{"direct IP without the proxy", "curl -sS -m 10 --noproxy '*' -o /dev/null https://1.1.1.1/", false, ""})
 	}
 	var failed []string
 	for _, ck := range checks {
@@ -308,6 +314,32 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 				"-e", "NO_PROXY=127.0.0.1,localhost", name, "sh", "-c", cmd).CombinedOutput()
 			return strings.TrimSpace(string(out)), err
 		}, nil
+	case "systemd":
+		// SSH 目标（M4 S3）：经 ssh 在主机上进入实例单元的挂载与网络命名空间，以实例的 agent UID 执行。
+		if o.ExecHost == "" {
+			return nil, errors.New("--exec systemd requires --exec-host user@host")
+		}
+		unit := "opengent-instance-" + strings.ToLower(strings.ReplaceAll(id, "_", "-")) + ".service"
+		home := "/var/lib/opengent/instances/" + id + "/home"
+		var pid, uid string
+		if err := wait("instance unit", 3*time.Minute, func() (bool, string) {
+			out, err := osexec.Command("ssh", o.ExecHost, "systemctl show -p MainPID --value "+unit+"; sudo stat -c %u "+home).Output() //nolint:gosec // 测试工具
+			f := strings.Fields(string(out))
+			if err != nil || len(f) != 2 || f[0] == "0" {
+				return false, strings.TrimSpace(string(out))
+			}
+			pid, uid = f[0], f[1]
+			return true, pid
+		}); err != nil {
+			return nil, err
+		}
+		return func(cmd string) (string, error) {
+			remote := "sudo nsenter -t " + pid + " -m -n -r -w -S " + uid + " -G " + uid +
+				" env HOME=/home/agent HTTPS_PROXY=http://127.0.0.1:3128 HTTP_PROXY=http://127.0.0.1:3128 NO_PROXY=127.0.0.1,localhost" +
+				" sh -c " + shellQuote("cd /workspace && "+cmd)
+			out, err := osexec.Command("ssh", o.ExecHost, remote).CombinedOutput() //nolint:gosec // 测试工具
+			return strings.TrimSpace(string(out)), err
+		}, nil
 	case "opensandbox-k8s":
 		// OpenSandbox 的 Kubernetes 后端：沙箱 Pod 的元数据（标签或注解）里带实例 ID，Runtime 容器是镜像为 Runtime 镜像（或名为 sandbox）的那个。
 		kube := func(args ...string) *osexec.Cmd {
@@ -347,7 +379,7 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 			return strings.TrimSpace(string(out)), err
 		}, nil
 	}
-	return nil, errors.New("--exec must be k8s, docker, opensandbox or opensandbox-k8s")
+	return nil, errors.New("--exec must be k8s, docker, systemd, opensandbox or opensandbox-k8s")
 }
 
 // createK8sAPITarget 以租户管理员创建 API 直连（模式 B）的 Kubernetes 机器，把 RBAC 清单写到 rbacOut，返回机器 ID。
@@ -636,3 +668,6 @@ func waitDeleted(c *client, s *e2eState, member, id string) error {
 		return st == "succeeded" || st == "failed", st
 	})
 }
+
+// shellQuote 把 s 作为一个参数交给远端 shell。
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'" }

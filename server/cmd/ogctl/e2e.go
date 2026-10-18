@@ -80,7 +80,8 @@ func e2e(c *client, args []string) error {
 	trigger := fs.String("trigger", "both", "wake trigger: access, api or both (bench)")
 	path := fs.String("path", "/api/ping", "path requested through the gateway (bench)")
 	out := fs.String("json", "", "write the bench samples and summary to this file (bench)")
-	execMode := fs.String("exec", "k8s", "how to run commands in instances: k8s (kubectl exec) or docker (m2)")
+	execMode := fs.String("exec", "k8s", "how to run commands in instances: k8s (kubectl exec), docker, systemd (SSH targets; with --exec-host), opensandbox or opensandbox-k8s (m2)")
+	execHost := fs.String("exec-host", "", "user@host of the SSH target for --exec systemd (m2)")
 	kubeContext := fs.String("kube-context", "", "kubectl context of the cluster with the instances (m2)")
 	onTarget := fs.String("target", "", "create the instance on this target instead of letting the scheduler choose (m2)")
 	skipRebuild := fs.Bool("skip-rebuild", false, "skip the snapshot and rebuild round trip, e.g. without object storage (m2)")
@@ -140,7 +141,7 @@ func e2e(c *client, args []string) error {
 			return revokeK8sAPIToken(c, &s, m2Options{Exec: "k8s", KubeContext: *kubeContext, Target: *onTarget}, *rbacOut, *apiServer)
 		}
 		if args[0] == "m2" {
-			return verifyM2(c, &s, m2Options{Exec: *execMode, KubeContext: *kubeContext, Target: *onTarget, SkipRebuild: *skipRebuild})
+			return verifyM2(c, &s, m2Options{Exec: *execMode, KubeContext: *kubeContext, Target: *onTarget, SkipRebuild: *skipRebuild, ExecHost: *execHost})
 		}
 		if args[0] == "bench" {
 			return benchE2E(c, &s, *samples, *trigger, *path, *out)

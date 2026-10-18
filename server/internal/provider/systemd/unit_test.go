@@ -6,16 +6,16 @@ import (
 )
 
 func TestRenderUnit(t *testing.T) {
-	id := Identity{AgentUID: 200010, RuntimeUID: 200011, PortBase: 40008}
+	id := Identity{AgentUID: 200010, RuntimeUID: 200011}
 	u := RenderUnit(UnitSpec{
 		InstanceID: "ins_01ABC", Rootfs: "/var/lib/opengent/runtimes/sha256-x/rootfs",
 		Home: "/var/lib/opengent/instances/ins_01ABC/home", Workspace: "/var/lib/opengent/instances/ins_01ABC/workspace",
-		Passwd: "/p", Group: "/g", EnvFile: "/e", CPUMillis: 2000, MemoryBytes: 4 << 30, TasksMax: 4096, StopGraceSec: 10, Identity: id,
+		Passwd: "/p", Group: "/g", Resolv: "/r", Hosts: "/h", NetNS: "/run/netns/og-1", EnvFile: "/e", CPUMillis: 2000, MemoryBytes: 4 << 30, TasksMax: 4096, StopGraceSec: 10, Identity: id,
 	})
 	for _, want := range []string{
 		"RootDirectory=/var/lib/opengent/runtimes/sha256-x/rootfs",
 		"BindPaths=/var/lib/opengent/instances/ins_01ABC/home:/home/agent /var/lib/opengent/instances/ins_01ABC/workspace:/workspace",
-		"BindReadOnlyPaths=/p:/etc/passwd /g:/etc/group",
+		"BindReadOnlyPaths=/p:/etc/passwd /g:/etc/group /r:/etc/resolv.conf /h:/etc/hosts", "NetworkNamespacePath=/run/netns/og-1",
 		"/var/lib/opengent-runtime:mode=0700,uid=200011,gid=200011",
 		"ExecStart=/usr/bin/tini -- /opt/opengent/runtime/og-init",
 		"CPUQuota=200%", "MemoryMax=4294967296", "TasksMax=4096", "NoNewPrivileges=yes", "TimeoutStopSec=15",
@@ -30,14 +30,14 @@ func TestRenderUnit(t *testing.T) {
 }
 
 func TestRenderEnv(t *testing.T) {
-	id := Identity{AgentUID: 200010, RuntimeUID: 200011, PortBase: 40008}
-	env, err := RenderEnv(map[string]string{"OPENGENT_TUNNEL_TOKEN": `a"b$c\d`, "OPENGENT_T3_PORT": "1"}, id)
+	id := Identity{AgentUID: 200010, RuntimeUID: 200011}
+	env, err := RenderEnv(map[string]string{"OPENGENT_TUNNEL_TOKEN": `a"b$c\d`}, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`OPENGENT_TUNNEL_TOKEN="a\"b\$c\\d"`, `OPENGENT_T3_PORT="40010"`, `OPENGENT_RUNTIME_ADDR="127.0.0.1:40010"`,
-		`OPENGENT_CONTROL_ADDR="127.0.0.1:40009"`, `OPENGENT_AGENT_UID="200010"`, `OPENGENT_RUNTIME_GID="200011"`,
+		`OPENGENT_TUNNEL_TOKEN="a\"b\$c\\d"`, `OPENGENT_EGRESS_PROXY="http://127.0.0.1:3128"`,
+		`OPENGENT_AGENT_UID="200010"`, `OPENGENT_RUNTIME_GID="200011"`,
 	} {
 		if !strings.Contains(env, want) {
 			t.Errorf("env lacks %s:\n%s", want, env)

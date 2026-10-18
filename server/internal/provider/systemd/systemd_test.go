@@ -2,6 +2,7 @@ package systemd
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,45 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 )
+
+type fakeNetNS struct {
+	mu      sync.Mutex
+	created map[string]bool
+}
+
+func (n *fakeNetNS) Create(name string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.created[name] = true
+	return nil
+}
+
+func (n *fakeNetNS) Delete(name string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.created, name)
+	return nil
+}
+func (n *fakeNetNS) Do(string, func() error) error { return nil }
+func (n *fakeNetNS) Path(name string) string       { return "/run/netns/" + name }
+
+type fakeEgress struct {
+	mu      sync.Mutex
+	started map[string]netip.Addr
+}
+
+func (e *fakeEgress) Start(id, _ string, key netip.Addr) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.started[id] = key
+	return nil
+}
+
+func (e *fakeEgress) Stop(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.started, id)
+}
 
 type fakeHost struct {
 	mu     sync.Mutex
@@ -60,11 +100,14 @@ func TestProviderLifecycle(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(rootfs, "etc", "passwd"), []byte("agent:x:10001:10001::/home/agent:/bin/bash\nog-runtime:x:10002:10002::/nonexistent:/usr/sbin/nologin\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(rootfs, "etc", "group"), []byte("agent:x:10001:\nog-runtime:x:10002:\n"), 0o600)
 	host := &fakeHost{active: map[string]bool{}}
+	nsf := &fakeNetNS{created: map[string]bool{}}
+	eg := &fakeEgress{started: map[string]netip.Addr{}}
 	var chowned []int
 	o := Options{
 		DataDir: filepath.Join(base, "data"), UnitDir: filepath.Join(base, "units"), Run: host.run, CreateUsers: true,
 		Pull:  func(context.Context, string) (string, error) { return rootfs, nil },
 		Chown: func(_ string, uid, _ int) error { chowned = append(chowned, uid); return nil },
+		NetNS: nsf, Egress: eg,
 	}
 	_ = os.MkdirAll(o.UnitDir, 0o700)
 	p, err := New(o)
@@ -89,8 +132,17 @@ func TestProviderLifecycle(t *testing.T) {
 		t.Fatalf("second instance gets the next slot: %v\n%s", err, unit)
 	}
 	env, _ := os.ReadFile(filepath.Join(o.DataDir, "instances", "ins_01BBB", "env"))
-	if !strings.Contains(string(env), `OPENGENT_CONTROL_ADDR="127.0.0.1:40009"`) {
+	if !strings.Contains(string(env), `OPENGENT_EGRESS_PROXY="http://127.0.0.1:3128"`) || !strings.Contains(string(env), `OPENGENT_AGENT_UID="200002"`) {
 		t.Fatalf("env: %s", env)
+	}
+	if !strings.Contains(string(unit), "NetworkNamespacePath=/run/netns/opengent-01bbb") || !nsf.created["opengent-01bbb"] {
+		t.Fatalf("network namespace: %v\n%s", nsf.created, unit)
+	}
+	if eg.started["ins_01BBB"] != netip.MustParseAddr("127.77.0.1") {
+		t.Fatalf("egress entries: %v", eg.started)
+	}
+	if a, _ := p.InstanceAddr(ctx, "ins_01BBB", ""); a != netip.MustParseAddr("127.77.0.1") {
+		t.Fatalf("instance key: %v", a)
 	}
 	if st, _ := os.Stat(filepath.Join(o.DataDir, "instances", "ins_01BBB", "env")); st.Mode().Perm() != 0o600 {
 		t.Fatalf("env file mode %v", st.Mode())
@@ -121,6 +173,7 @@ func TestProviderLifecycle(t *testing.T) {
 		t.Fatalf("usage %d %d %d %v", cpu, mem, n, err)
 	}
 	// 分配持久化：重新创建 Provider 后保持槽位。
+	o.NetNS, o.Egress = nsf, eg
 	p2, err := New(o)
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +190,9 @@ func TestProviderLifecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(o.DataDir, "instances", "ins_01AAA")); !os.IsNotExist(err) {
 		t.Fatal("instance directory must be removed")
+	}
+	if nsf.created["opengent-01aaa"] || eg.started["ins_01AAA"].IsValid() {
+		t.Fatal("namespace and egress entries must be removed")
 	}
 	if st, _ := p2.Status(ctx, "ins_01AAA"); st.State != docker.StateMissing {
 		t.Fatalf("status after delete: %+v", st)

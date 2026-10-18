@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"path/filepath"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/nodeagent"
@@ -14,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/systemd"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	"github.com/opengent7/opengent/server/internal/version"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
 // NodeRegistration 是 Node Agent 首次注册的参数（来自安装命令）。
@@ -270,18 +272,31 @@ func containRoutedInstances(ctx context.Context, stopper routedInstanceStopper, 
 	return err
 }
 
-// runSSHNode 运行 ssh 模式的 Node Agent（M4 S2，D-065）：实例是 systemd 单元。出站代理（S3）完成之前只允许开发环境的
-// 开放出站。
+// runSSHNode 运行 ssh 模式的 Node Agent（M4 S2、S3，D-065）：实例是 systemd 单元，各自在只有回环接口的网络命名空间中；
+// 出站只经 Node Agent 在其中提供的入口，按控制面下发的规则转发（与 Docker 目标的出站代理同一份代码）。
 func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x509.Certificate, certs tunnel.CertStore, logger *slog.Logger) error {
-	if opts.Egress != EgressOpen || !opts.Development {
-		return errors.New("ssh mode does not enforce egress rules yet (M4 S3); run it only for development with OPENGENT_NODE_EGRESS=open and OPENGENT_NODE_DEV=1")
+	if opts.Egress == EgressOpen {
+		return errors.New("ssh mode always enforces egress rules (instances run in isolated network namespaces); --egress=open is not supported")
 	}
-	logger.Warn("ssh mode with open egress: instances can reach any address (development only)")
-	prov, err := systemd.New(systemd.Options{DataDir: opts.DataDir, InsecureRegistries: opts.InsecureRegistries, CreateUsers: true})
+	hostEgress := systemd.NewHostEgress(logger.With("component", "egress"))
+	prov, err := systemd.New(systemd.Options{
+		DataDir: opts.DataDir, InsecureRegistries: opts.InsecureRegistries, CreateUsers: true, Egress: hostEgress,
+	})
 	if err != nil {
 		return err
 	}
+	if err := prov.RestoreEgress(); err != nil {
+		logger.WarnContext(ctx, "restore egress entries of existing instances", "error", err)
+	}
+	writer := &nodeagent.EgressWriter{Dir: opts.EgressDir, Addr: prov}
+	// 控制面下发第一份策略之前没有策略文件：先写入空策略（全部拒绝），避免反复记录找不到文件。
+	if _, err := writer.Render(ctx, &tunnelv1.EgressPolicy{}); err != nil {
+		return fmt.Errorf("write the initial egress policy: %w", err)
+	}
+	go hostEgress.Watch(ctx, filepath.Join(opts.EgressDir, "policy.json"))
 	agent := nodeagent.New(prov, version.Version, logger.With("node_id", st.NodeID))
+	agent.SetEgress(writer)
+	// 隔离边界是每个实例的网络命名空间，不依赖宿主机防火墙。
 	agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,
@@ -289,6 +304,8 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 		Handler: agent, Dial: agent.Dial, Logger: logger,
 	})
 	agent.SetSender(tun)
+	collector := &nodeagent.BlockCollector{Source: hostEgress, Send: tun.Send, Logger: logger.With("component", "egress-blocks")}
+	go collector.Run(ctx)
 	usage := &nodeagent.UsageReporter{Source: prov, Send: tun.Send, Logger: logger.With("component", "volume-usage")}
 	go usage.Run(ctx)
 	logger.Info("node agent started", "mode", ModeSSH, "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
