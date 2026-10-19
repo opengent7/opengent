@@ -10,6 +10,7 @@
 
 | 编号 | 状态 | PR | 说明 |
 | --- | --- | --- | --- |
+| K2 | 已完成 | #126 | Python SDK（`sdk/python`）：openapi-python-client 生成层 + `scripts/generate.py` 生成同步 / 异步资源命名空间与错误码 + 封装层；Python 3.10+；二进制上传接口暂未收录 |
 | A4 | 已完成 | #125 | Admin Web：用户菜单中的个人 API Token、租户的服务账号页面（Key 生成 / 轮换 / 吊销、接入示例）；由 Codex 实现、我审核 |
 | K3 | 已完成 | #123 | TypeScript SDK 封装层原已具备刷新、重试、分页、等待操作与事件流重连；补上为 POST / PATCH 自动生成 `Idempotency-Key` |
 | K1 | 已完成 | #123 | Go SDK（`sdk/go`）：oapi-codegen 客户端 + `gensdk` 生成资源命名空间与错误码 + 封装层；契约测试随 K4 对真实环境运行 |

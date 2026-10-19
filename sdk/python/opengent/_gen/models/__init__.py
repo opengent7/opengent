@@ -1,0 +1,773 @@
+""" Contains all the data models used in inputs/outputs """
+
+from .accept_invitation_request import AcceptInvitationRequest
+from .accept_invitation_response import AcceptInvitationResponse
+from .add_project_member_request import AddProjectMemberRequest
+from .add_project_member_request_role import AddProjectMemberRequestRole
+from .agent_definition import AgentDefinition
+from .agent_kind import AgentKind
+from .agent_plugin import AgentPlugin
+from .agent_plugin_agent import AgentPluginAgent
+from .agent_plugin_list import AgentPluginList
+from .agent_plugin_mode import AgentPluginMode
+from .agent_plugin_status import AgentPluginStatus
+from .agent_plugin_version import AgentPluginVersion
+from .agent_plugin_version_list import AgentPluginVersionList
+from .agent_version import AgentVersion
+from .agent_version_channel import AgentVersionChannel
+from .agent_version_status import AgentVersionStatus
+from .allow_capability_egress_request import AllowCapabilityEgressRequest
+from .api_token import ApiToken
+from .api_token_scopes_item import ApiTokenScopesItem
+from .approve_agent_plugin_version_request import ApproveAgentPluginVersionRequest
+from .archive_instance_request import ArchiveInstanceRequest
+from .audit_log import AuditLog
+from .audit_log_actor_type import AuditLogActorType
+from .audit_log_list import AuditLogList
+from .audit_log_params import AuditLogParams
+from .audit_log_result import AuditLogResult
+from .block_request import BlockRequest
+from .brand_asset import BrandAsset
+from .brand_asset_upload import BrandAssetUpload
+from .brand_asset_upload_content_type import BrandAssetUploadContentType
+from .branding import Branding
+from .capability_assignment import CapabilityAssignment
+from .capability_assignment_list import CapabilityAssignmentList
+from .capability_assignment_mode import CapabilityAssignmentMode
+from .capability_assignment_scope import CapabilityAssignmentScope
+from .capability_egress import CapabilityEgress
+from .capability_egress_list import CapabilityEgressList
+from .capability_egress_status import CapabilityEgressStatus
+from .capability_mode import CapabilityMode
+from .capability_type import CapabilityType
+from .change_password_request import ChangePasswordRequest
+from .cluster_info import ClusterInfo
+from .cluster_node import ClusterNode
+from .cluster_node_labels import ClusterNodeLabels
+from .cluster_runtime_class import ClusterRuntimeClass
+from .cluster_storage_class import ClusterStorageClass
+from .connect_response import ConnectResponse
+from .create_agent_plugin_request import CreateAgentPluginRequest
+from .create_agent_plugin_request_agent import CreateAgentPluginRequestAgent
+from .create_agent_version_request import CreateAgentVersionRequest
+from .create_api_token_request import CreateApiTokenRequest
+from .create_api_token_request_scopes_item import CreateApiTokenRequestScopesItem
+from .create_desktop_release_request import CreateDesktopReleaseRequest
+from .create_desktop_release_request_platform import CreateDesktopReleaseRequestPlatform
+from .create_instance_request import CreateInstanceRequest
+from .create_mcp_server_request import CreateMcpServerRequest
+from .create_mcp_server_request_kind import CreateMcpServerRequestKind
+from .create_mcp_server_request_scope import CreateMcpServerRequestScope
+from .create_model_provider_request import CreateModelProviderRequest
+from .create_model_provider_request_credential_mode import (
+    CreateModelProviderRequestCredentialMode,
+)
+from .create_model_provider_request_type import CreateModelProviderRequestType
+from .create_project_request import CreateProjectRequest
+from .create_runtime_request import CreateRuntimeRequest
+from .create_runtime_request_agent_constraints import (
+    CreateRuntimeRequestAgentConstraints,
+)
+from .create_secret_request import CreateSecretRequest
+from .create_secret_request_scope import CreateSecretRequestScope
+from .create_secret_request_type import CreateSecretRequestType
+from .create_service_account_key_request import CreateServiceAccountKeyRequest
+from .create_service_account_request import CreateServiceAccountRequest
+from .create_service_account_request_role import CreateServiceAccountRequestRole
+from .create_service_account_request_scopes_item import (
+    CreateServiceAccountRequestScopesItem,
+)
+from .create_skill_request import CreateSkillRequest
+from .create_skill_request_scope import CreateSkillRequestScope
+from .create_target_request import CreateTargetRequest
+from .create_target_request_access_mode import CreateTargetRequestAccessMode
+from .create_target_request_labels import CreateTargetRequestLabels
+from .create_target_request_min_sandbox_level import CreateTargetRequestMinSandboxLevel
+from .create_target_request_type import CreateTargetRequestType
+from .create_tenant_request import CreateTenantRequest
+from .create_tenant_request_admin import CreateTenantRequestAdmin
+from .create_tenant_request_default_locale import CreateTenantRequestDefaultLocale
+from .create_tenant_response import CreateTenantResponse
+from .create_tenant_response_admin import CreateTenantResponseAdmin
+from .created_api_token import CreatedApiToken
+from .daily_usage import DailyUsage
+from .daily_usage_list import DailyUsageList
+from .desktop_channel import DesktopChannel
+from .desktop_channel_policy import DesktopChannelPolicy
+from .desktop_channel_policy_list import DesktopChannelPolicyList
+from .desktop_channel_policy_update import DesktopChannelPolicyUpdate
+from .desktop_release import DesktopRelease
+from .desktop_release_file import DesktopReleaseFile
+from .desktop_release_list import DesktopReleaseList
+from .effective_lifecycle_policy import EffectiveLifecyclePolicy
+from .effective_lifecycle_policy_member_idle_timeout import (
+    EffectiveLifecyclePolicyMemberIdleTimeout,
+)
+from .effective_lifecycle_policy_sources import EffectiveLifecyclePolicySources
+from .effective_lifecycle_policy_sources_additional_property import (
+    EffectiveLifecyclePolicySourcesAdditionalProperty,
+)
+from .egress_block import EgressBlock
+from .egress_block_list import EgressBlockList
+from .egress_preset_list import EgressPresetList
+from .egress_preset_list_items_item import EgressPresetListItemsItem
+from .egress_rule import EgressRule
+from .egress_rule_action import EgressRuleAction
+from .egress_rule_approval import EgressRuleApproval
+from .egress_rule_input import EgressRuleInput
+from .egress_rule_input_action import EgressRuleInputAction
+from .egress_rule_list import EgressRuleList
+from .egress_rule_rejection import EgressRuleRejection
+from .egress_rule_request import EgressRuleRequest
+from .egress_rule_request_input import EgressRuleRequestInput
+from .egress_rule_request_list import EgressRuleRequestList
+from .egress_rule_request_status import EgressRuleRequestStatus
+from .egress_rule_source import EgressRuleSource
+from .error_body import ErrorBody
+from .error_body_error import ErrorBodyError
+from .error_body_error_details import ErrorBodyErrorDetails
+from .error_code import ErrorCode
+from .gateway_ticket import GatewayTicket
+from .get_health_response_200 import GetHealthResponse200
+from .get_target_k8s_rbac_response_200 import GetTargetK8SRbacResponse200
+from .git_package_source import GitPackageSource
+from .instance import Instance
+from .instance_capability import InstanceCapability
+from .instance_capability_list import InstanceCapabilityList
+from .instance_capability_source import InstanceCapabilitySource
+from .instance_class import InstanceClass
+from .instance_class_input import InstanceClassInput
+from .instance_class_input_allowed_target_types_item import (
+    InstanceClassInputAllowedTargetTypesItem,
+)
+from .instance_class_input_sandbox_level import InstanceClassInputSandboxLevel
+from .instance_class_list import InstanceClassList
+from .instance_class_sandbox_level import InstanceClassSandboxLevel
+from .instance_desired_state import InstanceDesiredState
+from .instance_list import InstanceList
+from .instance_operation import InstanceOperation
+from .instance_resources import InstanceResources
+from .instance_secret_binding import InstanceSecretBinding
+from .instance_secret_binding_list import InstanceSecretBindingList
+from .instance_secret_binding_scope import InstanceSecretBindingScope
+from .instance_secret_binding_type import InstanceSecretBindingType
+from .instance_state import InstanceState
+from .invitation import Invitation
+from .invitation_preview import InvitationPreview
+from .invitation_preview_role import InvitationPreviewRole
+from .invitation_role import InvitationRole
+from .invitation_token_request import InvitationTokenRequest
+from .invite_member_request import InviteMemberRequest
+from .invite_member_request_role import InviteMemberRequestRole
+from .invite_member_response import InviteMemberResponse
+from .invite_member_response_status import InviteMemberResponseStatus
+from .k8s_credential import K8SCredential
+from .k8s_credential_check import K8SCredentialCheck
+from .k8s_credential_input import K8SCredentialInput
+from .k8s_credential_input_kind import K8SCredentialInputKind
+from .k8s_credential_kind import K8SCredentialKind
+from .keep_awake_request import KeepAwakeRequest
+from .lifecycle_policy import LifecyclePolicy
+from .lifecycle_policy_level import LifecyclePolicyLevel
+from .lifecycle_policy_list import LifecyclePolicyList
+from .lifecycle_settings import LifecycleSettings
+from .lifecycle_values import LifecycleValues
+from .list_agent_versions_response_200 import ListAgentVersionsResponse200
+from .list_agents_response_200 import ListAgentsResponse200
+from .list_audit_logs_result import ListAuditLogsResult
+from .list_egress_rule_requests_status import ListEgressRuleRequestsStatus
+from .list_instances_scope import ListInstancesScope
+from .list_instances_state_item import ListInstancesStateItem
+from .list_invitations_response_200 import ListInvitationsResponse200
+from .list_my_api_tokens_response_200 import ListMyAPITokensResponse200
+from .list_my_sessions_response_200 import ListMySessionsResponse200
+from .list_plans_response_200 import ListPlansResponse200
+from .list_platform_audit_logs_result import ListPlatformAuditLogsResult
+from .list_project_members_response_200 import ListProjectMembersResponse200
+from .list_runtimes_response_200 import ListRuntimesResponse200
+from .list_secrets_scope import ListSecretsScope
+from .list_service_account_keys_response_200 import ListServiceAccountKeysResponse200
+from .list_service_accounts_response_200 import ListServiceAccountsResponse200
+from .list_target_nodes_response_200 import ListTargetNodesResponse200
+from .list_targets_response_200 import ListTargetsResponse200
+from .login_request import LoginRequest
+from .login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
+from .mcp_remote import McpRemote
+from .mcp_remote_transport import McpRemoteTransport
+from .mcp_server import McpServer
+from .mcp_server_kind import McpServerKind
+from .mcp_server_list import McpServerList
+from .mcp_server_mode import McpServerMode
+from .mcp_server_scope import McpServerScope
+from .mcp_server_status import McpServerStatus
+from .mcp_stdio import McpStdio
+from .mcp_stdio_install import McpStdioInstall
+from .mcp_stdio_install_type import McpStdioInstallType
+from .me import Me
+from .member_quota import MemberQuota
+from .model_provider import ModelProvider
+from .model_provider_credential_mode import ModelProviderCredentialMode
+from .model_provider_list import ModelProviderList
+from .model_provider_type import ModelProviderType
+from .native_authorization import NativeAuthorization
+from .native_authorization_request import NativeAuthorizationRequest
+from .native_authorization_request_code_challenge_method import (
+    NativeAuthorizationRequestCodeChallengeMethod,
+)
+from .native_token_request import NativeTokenRequest
+from .node import Node
+from .node_firewall_status import NodeFirewallStatus
+from .node_resources import NodeResources
+from .node_status import NodeStatus
+from .notification import Notification
+from .notification_data import NotificationData
+from .notification_list import NotificationList
+from .oidc_verification_info import OIDCVerificationInfo
+from .oidc_verification_response import OIDCVerificationResponse
+from .oidc_verification_token_request import OIDCVerificationTokenRequest
+from .operation import Operation
+from .operation_status import OperationStatus
+from .operation_type import OperationType
+from .package_source import PackageSource
+from .package_source_type import PackageSourceType
+from .plan import Plan
+from .plan_update import PlanUpdate
+from .platform_project import PlatformProject
+from .platform_project_list import PlatformProjectList
+from .platform_project_status import PlatformProjectStatus
+from .platform_user import PlatformUser
+from .platform_user_list import PlatformUserList
+from .platform_user_status import PlatformUserStatus
+from .platform_user_tenant import PlatformUserTenant
+from .platform_user_tenant_role import PlatformUserTenantRole
+from .plugin_hook import PluginHook
+from .plugin_manifest import PluginManifest
+from .plugin_mcp_server import PluginMcpServer
+from .plugin_secret_ref import PluginSecretRef
+from .project import Project
+from .project_list import ProjectList
+from .project_member import ProjectMember
+from .project_member_role import ProjectMemberRole
+from .project_my_role import ProjectMyRole
+from .project_status import ProjectStatus
+from .project_update import ProjectUpdate
+from .provider_model import ProviderModel
+from .public_branding import PublicBranding
+from .public_branding_default_locale import PublicBrandingDefaultLocale
+from .publish_agent_version_request import PublishAgentVersionRequest
+from .publish_agent_version_request_channel import PublishAgentVersionRequestChannel
+from .quota_limits import QuotaLimits
+from .quota_usage import QuotaUsage
+from .quotas import Quotas
+from .rebuild_instance_request import RebuildInstanceRequest
+from .refresh_request import RefreshRequest
+from .registration_token import RegistrationToken
+from .restore_instance_request import RestoreInstanceRequest
+from .role_mapping import RoleMapping
+from .role_mapping_role import RoleMappingRole
+from .runtime_version import RuntimeVersion
+from .runtime_version_agent_constraints import RuntimeVersionAgentConstraints
+from .runtime_version_status import RuntimeVersionStatus
+from .sandbox_check import SandboxCheck
+from .sandbox_credential import SandboxCredential
+from .sandbox_credential_input import SandboxCredentialInput
+from .sandbox_driver import SandboxDriver
+from .sandbox_driver_driver import SandboxDriverDriver
+from .sandbox_driver_hosting_item import SandboxDriverHostingItem
+from .sandbox_driver_list import SandboxDriverList
+from .sandbox_target_config import SandboxTargetConfig
+from .sandbox_target_config_driver import SandboxTargetConfigDriver
+from .sandbox_target_config_egress_policy import SandboxTargetConfigEgressPolicy
+from .sandbox_target_config_hosting import SandboxTargetConfigHosting
+from .sandbox_target_input import SandboxTargetInput
+from .sandbox_target_input_driver import SandboxTargetInputDriver
+from .sandbox_target_input_egress_policy import SandboxTargetInputEgressPolicy
+from .sandbox_target_input_hosting import SandboxTargetInputHosting
+from .sandbox_template import SandboxTemplate
+from .sandbox_template_status import SandboxTemplateStatus
+from .scope_quota import ScopeQuota
+from .secret import Secret
+from .secret_list import SecretList
+from .secret_scope import SecretScope
+from .secret_type import SecretType
+from .secret_value_ref import SecretValueRef
+from .service_account import ServiceAccount
+from .service_account_role import ServiceAccountRole
+from .service_account_scopes_item import ServiceAccountScopesItem
+from .service_account_status import ServiceAccountStatus
+from .session import Session
+from .set_capability_assignment_request import SetCapabilityAssignmentRequest
+from .set_capability_assignment_request_mode import SetCapabilityAssignmentRequestMode
+from .set_egress_preset_body import SetEgressPresetBody
+from .set_egress_preset_preset import SetEgressPresetPreset
+from .set_instance_capabilities_request import SetInstanceCapabilitiesRequest
+from .set_instance_capabilities_request_items_item import (
+    SetInstanceCapabilitiesRequestItemsItem,
+)
+from .set_secret_bindings_request import SetSecretBindingsRequest
+from .set_target_visibility_request import SetTargetVisibilityRequest
+from .set_target_visibility_request_mode import SetTargetVisibilityRequestMode
+from .set_tenant_plan_request import SetTenantPlanRequest
+from .skill import Skill
+from .skill_list import SkillList
+from .skill_mode import SkillMode
+from .skill_scope import SkillScope
+from .skill_status import SkillStatus
+from .skill_version import SkillVersion
+from .skill_version_list import SkillVersionList
+from .snapshot import Snapshot
+from .snapshot_format_version import SnapshotFormatVersion
+from .snapshot_list import SnapshotList
+from .snapshot_status import SnapshotStatus
+from .snapshot_type import SnapshotType
+from .ssh_install import SSHInstall
+from .ssh_install_auth_method import SSHInstallAuthMethod
+from .ssh_install_request import SSHInstallRequest
+from .ssh_install_status import SSHInstallStatus
+from .sso_config import SSOConfig
+from .sso_config_input import SSOConfigInput
+from .sso_config_input_default_role import SSOConfigInputDefaultRole
+from .sso_test_result import SSOTestResult
+from .stream_events_scope import StreamEventsScope
+from .system_settings import SystemSettings
+from .system_settings_default_locale import SystemSettingsDefaultLocale
+from .system_settings_update import SystemSettingsUpdate
+from .system_settings_update_default_locale import SystemSettingsUpdateDefaultLocale
+from .target import Target
+from .target_access_mode import TargetAccessMode
+from .target_labels import TargetLabels
+from .target_min_sandbox_level import TargetMinSandboxLevel
+from .target_status import TargetStatus
+from .target_type import TargetType
+from .target_visibility import TargetVisibility
+from .tenant import Tenant
+from .tenant_default_locale import TenantDefaultLocale
+from .tenant_list import TenantList
+from .tenant_member import TenantMember
+from .tenant_member_list import TenantMemberList
+from .tenant_member_role import TenantMemberRole
+from .tenant_member_status import TenantMemberStatus
+from .tenant_membership import TenantMembership
+from .tenant_membership_role import TenantMembershipRole
+from .tenant_membership_status import TenantMembershipStatus
+from .tenant_quota import TenantQuota
+from .tenant_security_policy import TenantSecurityPolicy
+from .tenant_security_policy_min_sandbox_level import (
+    TenantSecurityPolicyMinSandboxLevel,
+)
+from .tenant_status import TenantStatus
+from .tenant_status_change import TenantStatusChange
+from .tenant_update import TenantUpdate
+from .tenant_update_default_locale import TenantUpdateDefaultLocale
+from .token_response import TokenResponse
+from .token_response_token_type import TokenResponseTokenType
+from .transfer_instance_request import TransferInstanceRequest
+from .update_agent_plugin_request import UpdateAgentPluginRequest
+from .update_agent_plugin_request_status import UpdateAgentPluginRequestStatus
+from .update_agent_request import UpdateAgentRequest
+from .update_instance_request import UpdateInstanceRequest
+from .update_mcp_server_request import UpdateMcpServerRequest
+from .update_mcp_server_request_status import UpdateMcpServerRequestStatus
+from .update_me_request import UpdateMeRequest
+from .update_me_request_locale import UpdateMeRequestLocale
+from .update_member_request import UpdateMemberRequest
+from .update_member_request_role import UpdateMemberRequestRole
+from .update_member_request_status import UpdateMemberRequestStatus
+from .update_model_provider_request import UpdateModelProviderRequest
+from .update_model_provider_request_credential_mode import (
+    UpdateModelProviderRequestCredentialMode,
+)
+from .update_project_member_request import UpdateProjectMemberRequest
+from .update_project_member_request_role import UpdateProjectMemberRequestRole
+from .update_secret_request import UpdateSecretRequest
+from .update_service_account_request import UpdateServiceAccountRequest
+from .update_service_account_request_role import UpdateServiceAccountRequestRole
+from .update_service_account_request_scopes_item import (
+    UpdateServiceAccountRequestScopesItem,
+)
+from .update_service_account_request_status import UpdateServiceAccountRequestStatus
+from .update_skill_request import UpdateSkillRequest
+from .update_skill_request_status import UpdateSkillRequestStatus
+from .update_target_request import UpdateTargetRequest
+from .update_target_request_labels import UpdateTargetRequestLabels
+from .update_target_request_min_sandbox_level import UpdateTargetRequestMinSandboxLevel
+from .user import User
+from .user_preferences import UserPreferences
+from .user_preferences_color_theme import UserPreferencesColorTheme
+from .user_preferences_theme import UserPreferencesTheme
+
+__all__ = (
+    "AcceptInvitationRequest",
+    "AcceptInvitationResponse",
+    "AddProjectMemberRequest",
+    "AddProjectMemberRequestRole",
+    "AgentDefinition",
+    "AgentKind",
+    "AgentPlugin",
+    "AgentPluginAgent",
+    "AgentPluginList",
+    "AgentPluginMode",
+    "AgentPluginStatus",
+    "AgentPluginVersion",
+    "AgentPluginVersionList",
+    "AgentVersion",
+    "AgentVersionChannel",
+    "AgentVersionStatus",
+    "AllowCapabilityEgressRequest",
+    "ApiToken",
+    "ApiTokenScopesItem",
+    "ApproveAgentPluginVersionRequest",
+    "ArchiveInstanceRequest",
+    "AuditLog",
+    "AuditLogActorType",
+    "AuditLogList",
+    "AuditLogParams",
+    "AuditLogResult",
+    "BlockRequest",
+    "BrandAsset",
+    "BrandAssetUpload",
+    "BrandAssetUploadContentType",
+    "Branding",
+    "CapabilityAssignment",
+    "CapabilityAssignmentList",
+    "CapabilityAssignmentMode",
+    "CapabilityAssignmentScope",
+    "CapabilityEgress",
+    "CapabilityEgressList",
+    "CapabilityEgressStatus",
+    "CapabilityMode",
+    "CapabilityType",
+    "ChangePasswordRequest",
+    "ClusterInfo",
+    "ClusterNode",
+    "ClusterNodeLabels",
+    "ClusterRuntimeClass",
+    "ClusterStorageClass",
+    "ConnectResponse",
+    "CreateAgentPluginRequest",
+    "CreateAgentPluginRequestAgent",
+    "CreateAgentVersionRequest",
+    "CreateApiTokenRequest",
+    "CreateApiTokenRequestScopesItem",
+    "CreatedApiToken",
+    "CreateDesktopReleaseRequest",
+    "CreateDesktopReleaseRequestPlatform",
+    "CreateInstanceRequest",
+    "CreateMcpServerRequest",
+    "CreateMcpServerRequestKind",
+    "CreateMcpServerRequestScope",
+    "CreateModelProviderRequest",
+    "CreateModelProviderRequestCredentialMode",
+    "CreateModelProviderRequestType",
+    "CreateProjectRequest",
+    "CreateRuntimeRequest",
+    "CreateRuntimeRequestAgentConstraints",
+    "CreateSecretRequest",
+    "CreateSecretRequestScope",
+    "CreateSecretRequestType",
+    "CreateServiceAccountKeyRequest",
+    "CreateServiceAccountRequest",
+    "CreateServiceAccountRequestRole",
+    "CreateServiceAccountRequestScopesItem",
+    "CreateSkillRequest",
+    "CreateSkillRequestScope",
+    "CreateTargetRequest",
+    "CreateTargetRequestAccessMode",
+    "CreateTargetRequestLabels",
+    "CreateTargetRequestMinSandboxLevel",
+    "CreateTargetRequestType",
+    "CreateTenantRequest",
+    "CreateTenantRequestAdmin",
+    "CreateTenantRequestDefaultLocale",
+    "CreateTenantResponse",
+    "CreateTenantResponseAdmin",
+    "DailyUsage",
+    "DailyUsageList",
+    "DesktopChannel",
+    "DesktopChannelPolicy",
+    "DesktopChannelPolicyList",
+    "DesktopChannelPolicyUpdate",
+    "DesktopRelease",
+    "DesktopReleaseFile",
+    "DesktopReleaseList",
+    "EffectiveLifecyclePolicy",
+    "EffectiveLifecyclePolicyMemberIdleTimeout",
+    "EffectiveLifecyclePolicySources",
+    "EffectiveLifecyclePolicySourcesAdditionalProperty",
+    "EgressBlock",
+    "EgressBlockList",
+    "EgressPresetList",
+    "EgressPresetListItemsItem",
+    "EgressRule",
+    "EgressRuleAction",
+    "EgressRuleApproval",
+    "EgressRuleInput",
+    "EgressRuleInputAction",
+    "EgressRuleList",
+    "EgressRuleRejection",
+    "EgressRuleRequest",
+    "EgressRuleRequestInput",
+    "EgressRuleRequestList",
+    "EgressRuleRequestStatus",
+    "EgressRuleSource",
+    "ErrorBody",
+    "ErrorBodyError",
+    "ErrorBodyErrorDetails",
+    "ErrorCode",
+    "GatewayTicket",
+    "GetHealthResponse200",
+    "GetTargetK8SRbacResponse200",
+    "GitPackageSource",
+    "Instance",
+    "InstanceCapability",
+    "InstanceCapabilityList",
+    "InstanceCapabilitySource",
+    "InstanceClass",
+    "InstanceClassInput",
+    "InstanceClassInputAllowedTargetTypesItem",
+    "InstanceClassInputSandboxLevel",
+    "InstanceClassList",
+    "InstanceClassSandboxLevel",
+    "InstanceDesiredState",
+    "InstanceList",
+    "InstanceOperation",
+    "InstanceResources",
+    "InstanceSecretBinding",
+    "InstanceSecretBindingList",
+    "InstanceSecretBindingScope",
+    "InstanceSecretBindingType",
+    "InstanceState",
+    "Invitation",
+    "InvitationPreview",
+    "InvitationPreviewRole",
+    "InvitationRole",
+    "InvitationTokenRequest",
+    "InviteMemberRequest",
+    "InviteMemberRequestRole",
+    "InviteMemberResponse",
+    "InviteMemberResponseStatus",
+    "K8SCredential",
+    "K8SCredentialCheck",
+    "K8SCredentialInput",
+    "K8SCredentialInputKind",
+    "K8SCredentialKind",
+    "KeepAwakeRequest",
+    "LifecyclePolicy",
+    "LifecyclePolicyLevel",
+    "LifecyclePolicyList",
+    "LifecycleSettings",
+    "LifecycleValues",
+    "ListAgentsResponse200",
+    "ListAgentVersionsResponse200",
+    "ListAuditLogsResult",
+    "ListEgressRuleRequestsStatus",
+    "ListInstancesScope",
+    "ListInstancesStateItem",
+    "ListInvitationsResponse200",
+    "ListMyAPITokensResponse200",
+    "ListMySessionsResponse200",
+    "ListPlansResponse200",
+    "ListPlatformAuditLogsResult",
+    "ListProjectMembersResponse200",
+    "ListRuntimesResponse200",
+    "ListSecretsScope",
+    "ListServiceAccountKeysResponse200",
+    "ListServiceAccountsResponse200",
+    "ListTargetNodesResponse200",
+    "ListTargetsResponse200",
+    "LoginRequest",
+    "LoginRequestRefreshTokenDelivery",
+    "McpRemote",
+    "McpRemoteTransport",
+    "McpServer",
+    "McpServerKind",
+    "McpServerList",
+    "McpServerMode",
+    "McpServerScope",
+    "McpServerStatus",
+    "McpStdio",
+    "McpStdioInstall",
+    "McpStdioInstallType",
+    "Me",
+    "MemberQuota",
+    "ModelProvider",
+    "ModelProviderCredentialMode",
+    "ModelProviderList",
+    "ModelProviderType",
+    "NativeAuthorization",
+    "NativeAuthorizationRequest",
+    "NativeAuthorizationRequestCodeChallengeMethod",
+    "NativeTokenRequest",
+    "Node",
+    "NodeFirewallStatus",
+    "NodeResources",
+    "NodeStatus",
+    "Notification",
+    "NotificationData",
+    "NotificationList",
+    "OIDCVerificationInfo",
+    "OIDCVerificationResponse",
+    "OIDCVerificationTokenRequest",
+    "Operation",
+    "OperationStatus",
+    "OperationType",
+    "PackageSource",
+    "PackageSourceType",
+    "Plan",
+    "PlanUpdate",
+    "PlatformProject",
+    "PlatformProjectList",
+    "PlatformProjectStatus",
+    "PlatformUser",
+    "PlatformUserList",
+    "PlatformUserStatus",
+    "PlatformUserTenant",
+    "PlatformUserTenantRole",
+    "PluginHook",
+    "PluginManifest",
+    "PluginMcpServer",
+    "PluginSecretRef",
+    "Project",
+    "ProjectList",
+    "ProjectMember",
+    "ProjectMemberRole",
+    "ProjectMyRole",
+    "ProjectStatus",
+    "ProjectUpdate",
+    "ProviderModel",
+    "PublicBranding",
+    "PublicBrandingDefaultLocale",
+    "PublishAgentVersionRequest",
+    "PublishAgentVersionRequestChannel",
+    "QuotaLimits",
+    "Quotas",
+    "QuotaUsage",
+    "RebuildInstanceRequest",
+    "RefreshRequest",
+    "RegistrationToken",
+    "RestoreInstanceRequest",
+    "RoleMapping",
+    "RoleMappingRole",
+    "RuntimeVersion",
+    "RuntimeVersionAgentConstraints",
+    "RuntimeVersionStatus",
+    "SandboxCheck",
+    "SandboxCredential",
+    "SandboxCredentialInput",
+    "SandboxDriver",
+    "SandboxDriverDriver",
+    "SandboxDriverHostingItem",
+    "SandboxDriverList",
+    "SandboxTargetConfig",
+    "SandboxTargetConfigDriver",
+    "SandboxTargetConfigEgressPolicy",
+    "SandboxTargetConfigHosting",
+    "SandboxTargetInput",
+    "SandboxTargetInputDriver",
+    "SandboxTargetInputEgressPolicy",
+    "SandboxTargetInputHosting",
+    "SandboxTemplate",
+    "SandboxTemplateStatus",
+    "ScopeQuota",
+    "Secret",
+    "SecretList",
+    "SecretScope",
+    "SecretType",
+    "SecretValueRef",
+    "ServiceAccount",
+    "ServiceAccountRole",
+    "ServiceAccountScopesItem",
+    "ServiceAccountStatus",
+    "Session",
+    "SetCapabilityAssignmentRequest",
+    "SetCapabilityAssignmentRequestMode",
+    "SetEgressPresetBody",
+    "SetEgressPresetPreset",
+    "SetInstanceCapabilitiesRequest",
+    "SetInstanceCapabilitiesRequestItemsItem",
+    "SetSecretBindingsRequest",
+    "SetTargetVisibilityRequest",
+    "SetTargetVisibilityRequestMode",
+    "SetTenantPlanRequest",
+    "Skill",
+    "SkillList",
+    "SkillMode",
+    "SkillScope",
+    "SkillStatus",
+    "SkillVersion",
+    "SkillVersionList",
+    "Snapshot",
+    "SnapshotFormatVersion",
+    "SnapshotList",
+    "SnapshotStatus",
+    "SnapshotType",
+    "SSHInstall",
+    "SSHInstallAuthMethod",
+    "SSHInstallRequest",
+    "SSHInstallStatus",
+    "SSOConfig",
+    "SSOConfigInput",
+    "SSOConfigInputDefaultRole",
+    "SSOTestResult",
+    "StreamEventsScope",
+    "SystemSettings",
+    "SystemSettingsDefaultLocale",
+    "SystemSettingsUpdate",
+    "SystemSettingsUpdateDefaultLocale",
+    "Target",
+    "TargetAccessMode",
+    "TargetLabels",
+    "TargetMinSandboxLevel",
+    "TargetStatus",
+    "TargetType",
+    "TargetVisibility",
+    "Tenant",
+    "TenantDefaultLocale",
+    "TenantList",
+    "TenantMember",
+    "TenantMemberList",
+    "TenantMemberRole",
+    "TenantMembership",
+    "TenantMembershipRole",
+    "TenantMembershipStatus",
+    "TenantMemberStatus",
+    "TenantQuota",
+    "TenantSecurityPolicy",
+    "TenantSecurityPolicyMinSandboxLevel",
+    "TenantStatus",
+    "TenantStatusChange",
+    "TenantUpdate",
+    "TenantUpdateDefaultLocale",
+    "TokenResponse",
+    "TokenResponseTokenType",
+    "TransferInstanceRequest",
+    "UpdateAgentPluginRequest",
+    "UpdateAgentPluginRequestStatus",
+    "UpdateAgentRequest",
+    "UpdateInstanceRequest",
+    "UpdateMcpServerRequest",
+    "UpdateMcpServerRequestStatus",
+    "UpdateMemberRequest",
+    "UpdateMemberRequestRole",
+    "UpdateMemberRequestStatus",
+    "UpdateMeRequest",
+    "UpdateMeRequestLocale",
+    "UpdateModelProviderRequest",
+    "UpdateModelProviderRequestCredentialMode",
+    "UpdateProjectMemberRequest",
+    "UpdateProjectMemberRequestRole",
+    "UpdateSecretRequest",
+    "UpdateServiceAccountRequest",
+    "UpdateServiceAccountRequestRole",
+    "UpdateServiceAccountRequestScopesItem",
+    "UpdateServiceAccountRequestStatus",
+    "UpdateSkillRequest",
+    "UpdateSkillRequestStatus",
+    "UpdateTargetRequest",
+    "UpdateTargetRequestLabels",
+    "UpdateTargetRequestMinSandboxLevel",
+    "User",
+    "UserPreferences",
+    "UserPreferencesColorTheme",
+    "UserPreferencesTheme",
+)

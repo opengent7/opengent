@@ -360,7 +360,9 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 		return nil
 	}
 	name := UnitName(instanceID)
-	_, _ = p.o.Run(ctx, "systemctl", "stop", name)
+	if err := p.Stop(ctx, instanceID, 0); err != nil {
+		return fmt.Errorf("stop instance %s before deletion: %w", instanceID, err)
+	}
 	if err := os.Remove(filepath.Join(p.o.UnitDir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

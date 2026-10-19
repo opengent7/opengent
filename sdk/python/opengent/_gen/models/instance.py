@@ -1,0 +1,343 @@
+import datetime
+from collections.abc import Mapping
+from typing import (
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
+)
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+from dateutil.parser import isoparse
+
+from ..models.instance_desired_state import InstanceDesiredState
+from ..models.instance_state import InstanceState
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.instance_resources import InstanceResources
+
+
+
+
+
+T = TypeVar("T", bound="Instance")
+
+
+
+@_attrs_define
+class Instance:
+    """ 
+        Attributes:
+            id (str):
+            project_id (str):
+            owner_id (str):
+            name (str):
+            state (InstanceState): 实例状态（需求文档 §5.2），小写下划线形式
+            desired_state (InstanceDesiredState):
+            instance_class (str):
+            resources (InstanceResources):
+            runtime_version_id (str):
+            status_reason (str): 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`
+            status_message (str):
+            pinned (bool): 是否已钉住（豁免长期未用回收）
+            created_at (datetime.datetime):
+            updated_at (datetime.datetime):
+            target_id (Union[Unset, str]):
+            node_id (Union[Unset, str]):
+            delete_after (Union[Unset, datetime.datetime]): 处于 `delete_pending` 时，宽限期到期的时间
+            keep_awake_until (Union[Unset, datetime.datetime]): 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
+            last_active_at (Union[Unset, datetime.datetime]): 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
+            hibernate_at (Union[Unset, datetime.datetime]): 按生效存活时间预计自动休眠的时间（只对运行中的实例给出；不自动休眠时缺省）。实例内仍在使用时会推迟（spec-
+                lifecycle-policy）
+            reclaim_at (Union[Unset, datetime.datetime]): 按生效策略预计长期未用回收的时间（只对休眠或停止、未钉住的实例给出）。回收前的提醒晚发时实际回收会推迟（D-064）
+            archive_expires_at (Union[Unset, datetime.datetime]): 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
+     """
+
+    id: str
+    project_id: str
+    owner_id: str
+    name: str
+    state: InstanceState
+    desired_state: InstanceDesiredState
+    instance_class: str
+    resources: 'InstanceResources'
+    runtime_version_id: str
+    status_reason: str
+    status_message: str
+    pinned: bool
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    target_id: Union[Unset, str] = UNSET
+    node_id: Union[Unset, str] = UNSET
+    delete_after: Union[Unset, datetime.datetime] = UNSET
+    keep_awake_until: Union[Unset, datetime.datetime] = UNSET
+    last_active_at: Union[Unset, datetime.datetime] = UNSET
+    hibernate_at: Union[Unset, datetime.datetime] = UNSET
+    reclaim_at: Union[Unset, datetime.datetime] = UNSET
+    archive_expires_at: Union[Unset, datetime.datetime] = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+
+
+
+
+    def to_dict(self) -> dict[str, Any]:
+        from ..models.instance_resources import InstanceResources
+        id = self.id
+
+        project_id = self.project_id
+
+        owner_id = self.owner_id
+
+        name = self.name
+
+        state = self.state.value
+
+        desired_state = self.desired_state.value
+
+        instance_class = self.instance_class
+
+        resources = self.resources.to_dict()
+
+        runtime_version_id = self.runtime_version_id
+
+        status_reason = self.status_reason
+
+        status_message = self.status_message
+
+        pinned = self.pinned
+
+        created_at = self.created_at.isoformat()
+
+        updated_at = self.updated_at.isoformat()
+
+        target_id = self.target_id
+
+        node_id = self.node_id
+
+        delete_after: Union[Unset, str] = UNSET
+        if not isinstance(self.delete_after, Unset):
+            delete_after = self.delete_after.isoformat()
+
+        keep_awake_until: Union[Unset, str] = UNSET
+        if not isinstance(self.keep_awake_until, Unset):
+            keep_awake_until = self.keep_awake_until.isoformat()
+
+        last_active_at: Union[Unset, str] = UNSET
+        if not isinstance(self.last_active_at, Unset):
+            last_active_at = self.last_active_at.isoformat()
+
+        hibernate_at: Union[Unset, str] = UNSET
+        if not isinstance(self.hibernate_at, Unset):
+            hibernate_at = self.hibernate_at.isoformat()
+
+        reclaim_at: Union[Unset, str] = UNSET
+        if not isinstance(self.reclaim_at, Unset):
+            reclaim_at = self.reclaim_at.isoformat()
+
+        archive_expires_at: Union[Unset, str] = UNSET
+        if not isinstance(self.archive_expires_at, Unset):
+            archive_expires_at = self.archive_expires_at.isoformat()
+
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update({
+            "id": id,
+            "project_id": project_id,
+            "owner_id": owner_id,
+            "name": name,
+            "state": state,
+            "desired_state": desired_state,
+            "instance_class": instance_class,
+            "resources": resources,
+            "runtime_version_id": runtime_version_id,
+            "status_reason": status_reason,
+            "status_message": status_message,
+            "pinned": pinned,
+            "created_at": created_at,
+            "updated_at": updated_at,
+        })
+        if target_id is not UNSET:
+            field_dict["target_id"] = target_id
+        if node_id is not UNSET:
+            field_dict["node_id"] = node_id
+        if delete_after is not UNSET:
+            field_dict["delete_after"] = delete_after
+        if keep_awake_until is not UNSET:
+            field_dict["keep_awake_until"] = keep_awake_until
+        if last_active_at is not UNSET:
+            field_dict["last_active_at"] = last_active_at
+        if hibernate_at is not UNSET:
+            field_dict["hibernate_at"] = hibernate_at
+        if reclaim_at is not UNSET:
+            field_dict["reclaim_at"] = reclaim_at
+        if archive_expires_at is not UNSET:
+            field_dict["archive_expires_at"] = archive_expires_at
+
+        return field_dict
+
+
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.instance_resources import InstanceResources
+        d = dict(src_dict)
+        id = d.pop("id")
+
+        project_id = d.pop("project_id")
+
+        owner_id = d.pop("owner_id")
+
+        name = d.pop("name")
+
+        state = InstanceState(d.pop("state"))
+
+
+
+
+        desired_state = InstanceDesiredState(d.pop("desired_state"))
+
+
+
+
+        instance_class = d.pop("instance_class")
+
+        resources = InstanceResources.from_dict(d.pop("resources"))
+
+
+
+
+        runtime_version_id = d.pop("runtime_version_id")
+
+        status_reason = d.pop("status_reason")
+
+        status_message = d.pop("status_message")
+
+        pinned = d.pop("pinned")
+
+        created_at = isoparse(d.pop("created_at"))
+
+
+
+
+        updated_at = isoparse(d.pop("updated_at"))
+
+
+
+
+        target_id = d.pop("target_id", UNSET)
+
+        node_id = d.pop("node_id", UNSET)
+
+        _delete_after = d.pop("delete_after", UNSET)
+        delete_after: Union[Unset, datetime.datetime]
+        if isinstance(_delete_after,  Unset):
+            delete_after = UNSET
+        else:
+            delete_after = isoparse(_delete_after)
+
+
+
+
+        _keep_awake_until = d.pop("keep_awake_until", UNSET)
+        keep_awake_until: Union[Unset, datetime.datetime]
+        if isinstance(_keep_awake_until,  Unset):
+            keep_awake_until = UNSET
+        else:
+            keep_awake_until = isoparse(_keep_awake_until)
+
+
+
+
+        _last_active_at = d.pop("last_active_at", UNSET)
+        last_active_at: Union[Unset, datetime.datetime]
+        if isinstance(_last_active_at,  Unset):
+            last_active_at = UNSET
+        else:
+            last_active_at = isoparse(_last_active_at)
+
+
+
+
+        _hibernate_at = d.pop("hibernate_at", UNSET)
+        hibernate_at: Union[Unset, datetime.datetime]
+        if isinstance(_hibernate_at,  Unset):
+            hibernate_at = UNSET
+        else:
+            hibernate_at = isoparse(_hibernate_at)
+
+
+
+
+        _reclaim_at = d.pop("reclaim_at", UNSET)
+        reclaim_at: Union[Unset, datetime.datetime]
+        if isinstance(_reclaim_at,  Unset):
+            reclaim_at = UNSET
+        else:
+            reclaim_at = isoparse(_reclaim_at)
+
+
+
+
+        _archive_expires_at = d.pop("archive_expires_at", UNSET)
+        archive_expires_at: Union[Unset, datetime.datetime]
+        if isinstance(_archive_expires_at,  Unset):
+            archive_expires_at = UNSET
+        else:
+            archive_expires_at = isoparse(_archive_expires_at)
+
+
+
+
+        instance = cls(
+            id=id,
+            project_id=project_id,
+            owner_id=owner_id,
+            name=name,
+            state=state,
+            desired_state=desired_state,
+            instance_class=instance_class,
+            resources=resources,
+            runtime_version_id=runtime_version_id,
+            status_reason=status_reason,
+            status_message=status_message,
+            pinned=pinned,
+            created_at=created_at,
+            updated_at=updated_at,
+            target_id=target_id,
+            node_id=node_id,
+            delete_after=delete_after,
+            keep_awake_until=keep_awake_until,
+            last_active_at=last_active_at,
+            hibernate_at=hibernate_at,
+            reclaim_at=reclaim_at,
+            archive_expires_at=archive_expires_at,
+        )
+
+
+        instance.additional_properties = d
+        return instance
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties
