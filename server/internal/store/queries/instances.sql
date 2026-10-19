@@ -417,6 +417,16 @@ SET owner_id = sqlc.arg('owner_id'), session_revoke_version = session_revoke_ver
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetInstanceRecoveryRuntime :one
+-- 显式选定的恢复版本优先于此前排队的升级，避免 Ensure 把恢复镜像换回旧版本。
+UPDATE agent_instances SET runtime_version_id = sqlc.arg('runtime_version_id'),
+    image = sqlc.arg('image'), pending_runtime_version_id = NULL, updated_at = now()
+WHERE agent_instances.tenant_id = sqlc.arg('tenant_id') AND agent_instances.id = sqlc.arg('id')
+  AND EXISTS (SELECT 1 FROM instance_recoveries r
+              WHERE r.tenant_id = agent_instances.tenant_id AND r.instance_id = agent_instances.id
+                AND r.snapshot_id IS NOT NULL)
+RETURNING agent_instances.*;
+
 -- name: SetPendingRuntime :one
 UPDATE agent_instances SET pending_runtime_version_id = sqlc.narg('runtime_version_id'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')

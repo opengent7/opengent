@@ -70,13 +70,18 @@ const (
 	JobFailed    = "failed"
 )
 
+// RestoreProtocolStagedV1 is the safe restore protocol shared with og-init and the control plane.
+const RestoreProtocolStagedV1 = oginit.RestoreProtocolStagedV1
+
 // JobStatus 是快照或恢复任务的状态（GET /v1/snapshot、GET /v1/restore）。错误信息不含地址与密钥。
 type JobStatus struct {
-	SnapshotID string `json:"snapshot_id"`
-	State      string `json:"state"`
-	Segments   int    `json:"segments,omitempty"`
-	Bytes      int64  `json:"bytes,omitempty"`
-	Error      string `json:"error,omitempty"`
+	// RestoreProtocol is set only after a staged restore finishes successfully; legacy success is insufficient.
+	RestoreProtocol string `json:"restore_protocol,omitempty"`
+	SnapshotID      string `json:"snapshot_id"`
+	State           string `json:"state"`
+	Segments        int    `json:"segments,omitempty"`
+	Bytes           int64  `json:"bytes,omitempty"`
+	Error           string `json:"error,omitempty"`
 	// 格式 v2：本快照引用的全部 pack（不含块 ID）、新写入的 pack 与大小、索引大小与明文总大小。
 	Packs        []string            `json:"packs,omitempty"`
 	NewPacks     []snapshot.PackInfo `json:"new_packs,omitempty"`
@@ -207,6 +212,15 @@ func (a *Agent) startRestore(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "snapshots are not supported", http.StatusNotImplemented)
 		return
 	}
+	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus})
+	if err != nil || resp == nil || !resp.OK {
+		http.Error(w, "could not verify og-init restore support", http.StatusServiceUnavailable)
+		return
+	}
+	if resp.Status == nil || resp.Status.RestoreProtocol != RestoreProtocolStagedV1 {
+		http.Error(w, "og-init does not support safe staged restore; upgrade the runtime image", http.StatusNotImplemented)
+		return
+	}
 	st, err := a.jobs.start("restore", req.SnapshotID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -214,9 +228,9 @@ func (a *Agent) startRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	if st != nil {
 		if req.Format == snapshot.FormatV2 {
-			go a.runRestoreV2(vs, req, st)
+			go a.runRestoreV2(vs, req, st) //nolint:gosec // G118: accepted jobs outlive the HTTP request and enforce SnapshotJobTimeout.
 		} else {
-			go a.runRestore(vs, req, st)
+			go a.runRestore(vs, req, st) //nolint:gosec // G118: accepted jobs outlive the HTTP request and enforce SnapshotJobTimeout.
 		}
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -246,7 +260,7 @@ func (a *Agent) runRestore(vs VolumeStreamer, req RestoreRequest, st *JobStatus)
 			a.cfg.Logger.Warn("restore failed", "snapshot_id", req.SnapshotID, "error", err)
 			return
 		}
-		s.State = JobSucceeded
+		s.State, s.RestoreProtocol = JobSucceeded, RestoreProtocolStagedV1
 		a.cfg.Logger.Info("snapshot restored", "snapshot_id", req.SnapshotID)
 	})
 }
@@ -537,7 +551,7 @@ func (a *Agent) runRestoreV2(vs VolumeStreamer, req RestoreRequest, st *JobStatu
 			a.cfg.Logger.Warn("restore failed", "snapshot_id", req.SnapshotID, "error", err)
 			return
 		}
-		s.State = JobSucceeded
+		s.State, s.RestoreProtocol = JobSucceeded, RestoreProtocolStagedV1
 		a.cfg.Logger.Info("snapshot restored", "snapshot_id", req.SnapshotID, "format", 2)
 	})
 }

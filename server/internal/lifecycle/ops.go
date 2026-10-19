@@ -66,6 +66,17 @@ func (a Actor) params() (string, pgtype.Text) {
 func Begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance, opType string,
 	to domain.InstanceState, actor Actor, idempotencyKey string,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
+	// 恢复失败不代表可丢弃恢复来源；启动、快照、自动回收和清除都可能把部分恢复卷当成完整数据。
+	// 停止/软删除仍可释放计算资源，来源引用保持到数据恢复成功。
+	if opType != OpRebuild && opType != OpRestore && opType != OpStop && opType != OpDelete && opType != OpUndelete {
+		_, err := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if err == nil {
+			return sqlc.Operation{}, inst, fmt.Errorf("complete the unfinished recovery with rebuild before %s: %w", opType, domain.ErrInvalidState)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return sqlc.Operation{}, inst, err
+		}
+	}
 	from := domain.InstanceState(inst.State)
 	if from != to && !domain.CanTransition(from, to) {
 		return sqlc.Operation{}, inst, fmt.Errorf("%s → %s: %w", from, to, domain.ErrInvalidState)

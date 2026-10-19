@@ -273,7 +273,10 @@ func TestUnpackRejectsUnsafeEntries(t *testing.T) {
 	for _, d := range roots {
 		_ = os.MkdirAll(d, 0o700)
 	}
-	if err := Unpack(unsafeArchive(t, &tar.Header{Name: "home/suid", Typeflag: tar.TypeReg, Mode: 0o4755, Size: 1}), roots); err != nil {
+	if err := Unpack(unsafeArchive(t,
+		&tar.Header{Name: "home/", Typeflag: tar.TypeDir, Mode: 0o700},
+		&tar.Header{Name: "workspace/", Typeflag: tar.TypeDir, Mode: 0o700},
+		&tar.Header{Name: "home/suid", Typeflag: tar.TypeReg, Mode: 0o4755, Size: 1}), roots); err != nil {
 		t.Fatal(err)
 	}
 	if info, _ := os.Stat(filepath.Join(roots["home"], "suid")); info.Mode()&fs.ModeSetuid != 0 || info.Mode().Perm() != 0o755 {

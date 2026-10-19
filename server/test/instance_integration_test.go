@@ -217,7 +217,11 @@ type fakeRuntime struct {
 	drainFails atomic.Bool
 	// snapshotFails 让快照任务失败；jobs 记录最近的快照 / 恢复任务（"snapshot" / "restore" → 快照 ID），lastSnapshot
 	// 是最近一次快照请求。
-	snapshotFails atomic.Bool
+	snapshotFails           atomic.Bool
+	restoreFails            atomic.Bool
+	restoreUnknown          atomic.Bool
+	legacyRestoreCapability atomic.Bool
+	legacyRestoreCompletion atomic.Bool
 	// credentialProxy 是 GET /v1/status 报告的模型凭据代换状态（ready / pending；空表示旧版 Runtime，D-057）。
 	credentialProxy atomic.Value
 	jobs            map[string]string
@@ -332,7 +336,11 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 	})
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		cp, _ := rt.credentialProxy.Load().(string)
-		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp})
+		protocol := runtimeagent.RestoreProtocolStagedV1
+		if rt.legacyRestoreCapability.Load() {
+			protocol = ""
+		}
+		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp, RestoreProtocol: protocol})
 	})
 	mux.HandleFunc("POST /v1/drain", func(w http.ResponseWriter, _ *http.Request) {
 		rt.recordEvent("drain")
@@ -393,6 +401,15 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			st := runtimeagent.JobStatus{SnapshotID: id, State: runtimeagent.JobSucceeded, Segments: 1, Bytes: 100}
 			if kind == "snapshot" && rt.snapshotFails.Load() {
 				st = runtimeagent.JobStatus{SnapshotID: id, State: runtimeagent.JobFailed, Error: "pack volumes: disk read error"}
+			}
+			if kind == "restore" && rt.restoreFails.Load() {
+				st = runtimeagent.JobStatus{SnapshotID: id, State: runtimeagent.JobFailed, Error: "restore interrupted after writing part of the workspace"}
+			}
+			if kind == "restore" && rt.restoreUnknown.Load() {
+				st.State = "unknown"
+			}
+			if kind == "restore" && st.State == runtimeagent.JobSucceeded && !rt.legacyRestoreCompletion.Load() {
+				st.RestoreProtocol = runtimeagent.RestoreProtocolStagedV1
 			}
 			_ = json.NewEncoder(w).Encode(st)
 		})

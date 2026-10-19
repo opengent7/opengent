@@ -180,10 +180,14 @@ type Pairing struct {
 	ExpiresAt  string   `json:"expiresAt"`
 }
 
+// RestoreProtocolStagedV1 identifies authenticated full-stream staging before replacing live volume entries.
+const RestoreProtocolStagedV1 = "staged-v1"
+
 // Status 是 T3 Runtime 的运行状态。
 type Status struct {
-	RuntimeRunning bool `json:"runtime_running"`
-	Restarts       int  `json:"restarts"`
+	RestoreProtocol string `json:"restore_protocol,omitempty"`
+	RuntimeRunning  bool   `json:"runtime_running"`
+	Restarts        int    `json:"restarts"`
 }
 
 var envKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)

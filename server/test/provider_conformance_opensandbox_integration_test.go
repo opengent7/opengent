@@ -4,9 +4,11 @@ package test
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -70,13 +71,14 @@ mode = "direct"
 )
 
 type openSandboxHarness struct {
-	p        lifecycle.Provider
-	driver   *opensandbox.Driver
-	target   sandbox.Target
-	cert     tls.Certificate
-	image    string
-	tenantID string
-	newEnv   func(t *testing.T, instanceID string) map[string]string
+	p               lifecycle.Provider
+	driver          *opensandbox.Driver
+	target          sandbox.Target
+	cert            tls.Certificate
+	image           string
+	tenantID        string
+	newEnv          func(t *testing.T, instanceID string) map[string]string
+	operationErrors <-chan error
 }
 
 func (h *openSandboxHarness) Provider() lifecycle.Provider  { return h.p }
@@ -85,11 +87,14 @@ func (h *openSandboxHarness) Timeout() time.Duration        { return 3 * time.Mi
 
 func (h *openSandboxHarness) NewInstance(t *testing.T) provider.EnsureRequest {
 	id := ids.New(ids.Instance)
+	inst := provider.Instance{ID: id, TenantID: h.tenantID, TargetID: h.target.ID}
+	t.Cleanup(func() { h.cleanup(t, inst) })
 	return provider.EnsureRequest{
-		Instance:  provider.Instance{ID: id, TenantID: h.tenantID, TargetID: h.target.ID},
-		Image:     h.image,
-		Resources: provider.Resources{CPUMillis: 500, MemoryBytes: 512 << 20, DiskBytes: 1 << 30},
-		Env:       h.newEnv(t, id),
+		Instance:        inst,
+		AllowCreateData: true,
+		Image:           h.image,
+		Resources:       provider.Resources{CPUMillis: 500, MemoryBytes: 512 << 20, DiskBytes: 1 << 30},
+		Env:             h.newEnv(t, id),
 	}
 }
 
@@ -102,6 +107,9 @@ func (h *openSandboxHarness) sandboxOf(ctx context.Context, inst provider.Instan
 		return "", "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("list sandboxes: HTTP %d", resp.StatusCode)
+	}
 	var page struct {
 		Items []struct {
 			ID     string `json:"id"`
@@ -127,9 +135,10 @@ func (h *openSandboxHarness) Observe(ctx context.Context, inst provider.Instance
 		return providertest.Observation{}, err
 	}
 	o := providertest.Observation{Exists: id != "", Running: state == "Running"}
-	vol := "og-" + strings.ToLower(strings.TrimPrefix(inst.ID, "ins_")) + "-home"
-	if out, err := exec.Command("docker", "volume", "ls", "-q", "--filter", "name="+vol).Output(); err == nil && strings.TrimSpace(string(out)) != "" {
-		o.Exists = true
+	for _, volume := range openSandboxVolumes(inst) {
+		if err := exec.CommandContext(ctx, "docker", "volume", "inspect", volume).Run(); err == nil {
+			o.Exists = true
+		}
 	}
 	return o, nil
 }
@@ -139,7 +148,7 @@ func (h *openSandboxHarness) exec(ctx context.Context, inst provider.Instance, a
 	if err != nil || id == "" {
 		return "", fmt.Errorf("no sandbox for %s: %v", inst.ID, err)
 	}
-	out, err := dockerOutput(append([]string{"exec", "-u", "10001", "sandbox-" + id}, args...)...)
+	out, err := exec.CommandContext(ctx, "docker", append([]string{"exec", "-u", "10001", "sandbox-" + id}, args...)...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("%w: %s", err, out)
 	}
@@ -147,7 +156,7 @@ func (h *openSandboxHarness) exec(ctx context.Context, inst provider.Instance, a
 }
 
 func (h *openSandboxHarness) WriteFile(ctx context.Context, inst provider.Instance, path, content string) error {
-	_, err := h.exec(ctx, inst, "sh", "-c", fmt.Sprintf("printf %%s %q > %q", content, path))
+	_, err := h.exec(ctx, inst, "sh", "-c", "printf '%s' \"$1\" > \"$2\"", "write-file", content, path)
 	return err
 }
 
@@ -155,9 +164,97 @@ func (h *openSandboxHarness) ReadFile(ctx context.Context, inst provider.Instanc
 	return h.exec(ctx, inst, "cat", path)
 }
 
+func openSandboxVolumes(inst provider.Instance) []string {
+	prefix := "og-" + strings.ToLower(strings.TrimPrefix(inst.ID, "ins_"))
+	return []string{prefix + "-home", prefix + "-workspace"}
+}
+
+// openSandboxPlatformAddress supports Docker VM hosts whose bridge gateway does
+// not route back to the Go test process (for example Docker Desktop and OrbStack).
+func openSandboxPlatformAddress(t *testing.T) (listen, public string) {
+	t.Helper()
+	listen, public = reachableFromContainers(t)
+	if host := os.Getenv("OPENGENT_TEST_PLATFORM_HOST"); host != "" {
+		_, port, err := net.SplitHostPort(public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		public = net.JoinHostPort(host, port)
+	}
+	return listen, public
+}
+
+func (h *openSandboxHarness) deleteCompute(ctx context.Context, inst provider.Instance) error {
+	id, _, err := h.sandboxOf(ctx, inst)
+	if err != nil || id == "" {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, h.target.Endpoint+"/v1/sandboxes/"+url.PathEscape(id), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("OPEN-SANDBOX-API-KEY", h.target.APIKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("delete sandbox %s: HTTP %d", id, resp.StatusCode)
+	}
+	return nil
+}
+
+// cleanup only deletes exact names derived from this test's newly allocated ID.
+// Production purge intentionally remains incomplete until upstream supports volumes.
+func (h *openSandboxHarness) cleanup(t *testing.T, inst provider.Instance) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := h.driver.Delete(ctx, h.target, provider.DeleteRequest{Instance: inst, Rebuild: true}); err != nil {
+		t.Errorf("cleanup sandbox %s: %v", inst.ID, err)
+		return
+	}
+	for _, volume := range openSandboxVolumes(inst) {
+		if err := exec.CommandContext(ctx, "docker", "volume", "inspect", volume).Run(); err != nil {
+			continue
+		}
+		if out, err := exec.CommandContext(ctx, "docker", "volume", "rm", volume).CombinedOutput(); err != nil {
+			t.Errorf("cleanup volume %s: %v: %s", volume, err, out)
+		}
+	}
+}
+
+func (h *openSandboxHarness) VerifyRetainedDelete(ctx context.Context, inst provider.Instance, deleteErr error) error {
+	// The sandbox router reports driver completion asynchronously.
+	if deleteErr == nil {
+		select {
+		case deleteErr = <-h.operationErrors:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(h.Timeout()):
+			return fmt.Errorf("purge did not report its incomplete persistent cleanup")
+		}
+	}
+	if !errors.Is(deleteErr, opensandbox.ErrDataCleanupRequired) {
+		return fmt.Errorf("purge must report unsupported persistent cleanup, got %v", deleteErr)
+	}
+	for _, volume := range openSandboxVolumes(inst) {
+		if err := exec.CommandContext(ctx, "docker", "volume", "inspect", volume).Run(); err != nil {
+			return fmt.Errorf("purge lost volume %s: %w", volume, err)
+		}
+		out, err := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--entrypoint", "cat",
+			"--mount", "type=volume,src="+volume+",dst=/data,readonly", h.image, "/data/.og-conformance").CombinedOutput()
+		if err != nil || string(out) != inst.ID {
+			return fmt.Errorf("purge changed data in %s: %q, %v", volume, out, err)
+		}
+	}
+	return nil
+}
+
 // TestOpenSandboxConformance 对本机 Docker 后端的 OpenSandbox 运行 Provider 一致性测试（M2 U6）：以测试用 Runtime 镜像
 // 创建沙箱，实例中的 Runtime Agent 以实例证书经实例主动隧道连入，Dial 经隧道到达其控制端口；暂停后数据保留、恢复后
-// 家目录与 Workspace 完整；删除后沙箱与命名卷都不存在。需要拉取 OpenSandbox 镜像，设置 OPENGENT_TEST_OPENSANDBOX=1 时运行。
+// 家目录与 Workspace 完整；不支持的最终清理明确报错并保留命名卷。需要拉取 OpenSandbox 镜像，设置 OPENGENT_TEST_OPENSANDBOX=1 时运行。
 func TestOpenSandboxConformance(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_OPENSANDBOX") != "1" {
 		t.Skip("set OPENGENT_TEST_OPENSANDBOX=1 to run against a local OpenSandbox (Docker backend)")
@@ -197,9 +294,9 @@ func TestOpenSandboxConformance(t *testing.T) {
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
 	// 沙箱只能访问 Gateway：注册服务与 Hub 监听所有地址，以 Docker 默认网桥上的宿主机地址公布。
-	enrollListen, enrollPublic := reachableFromContainers(t)
+	enrollListen, enrollPublic := openSandboxPlatformAddress(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.EnrollListenAddr = enrollListen })
-	hubListen, hubPublic := reachableFromContainers(t)
+	hubListen, hubPublic := openSandboxPlatformAddress(t)
 	serveHubOn(t, lp, hubListen)
 
 	w := lp.w
@@ -215,7 +312,7 @@ func TestOpenSandboxConformance(t *testing.T) {
 		// 引导令牌属于一个已存在的实例。
 		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
-				ID: instanceID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "conformance", InstanceClass: "standard-2c4g",
+				ID: instanceID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "conformance-" + instanceID, InstanceClass: "standard-2c4g",
 				CpuMillis: 500, MemoryBytes: 512 << 20, DiskBytes: 1 << 30, RuntimeVersionID: rv, Image: image, SandboxLevel: "standard",
 			}); err != nil {
 				return err
@@ -246,12 +343,14 @@ func TestOpenSandboxConformance(t *testing.T) {
 	if c := driver.Check(ctx, endpoint, "wrong-key"); c.OK() || c.Authorized {
 		t.Fatalf("check with a wrong key: %+v", c)
 	}
+	operationErrors := make(chan error, 16)
 	router := &sandbox.Router{
 		Drivers: map[string]sandbox.Driver{"opensandbox": driver},
 		Lookup:  func(context.Context, string, string) (sandbox.Target, error) { return target, nil },
 		Report: func(_ context.Context, attemptID string, err error) error {
 			if err != nil {
 				t.Logf("attempt %s failed: %v", attemptID, err)
+				operationErrors <- err
 			}
 			return nil
 		},
@@ -262,38 +361,81 @@ func TestOpenSandboxConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 失败时输出沙箱容器的日志（删除前定期收集）。
-	logs := map[string]string{}
-	var logsMu sync.Mutex
-	lctx, stopLogs := context.WithCancel(ctx)
-	go func() {
-		for lctx.Err() == nil {
-			out, _ := exec.Command("docker", "ps", "-a", "--filter", "name=sandbox-", "--format", "{{.Names}}").Output()
-			for _, name := range strings.Fields(string(out)) {
-				if l, err := exec.Command("docker", "logs", name).CombinedOutput(); err == nil {
-					logsMu.Lock()
-					logs[name] = string(l)
-					logsMu.Unlock()
+	harness := &openSandboxHarness{
+		p: router, driver: driver, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv, operationErrors: operationErrors,
+	}
+	t.Run("provider conformance", func(t *testing.T) { providertest.Run(t, harness) })
+	t.Run("repeated compute replacement preserves both volumes", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		req := harness.NewInstance(t)
+		if err := driver.Ensure(ctx, target, req); err != nil {
+			t.Fatal(err)
+		}
+		req.AllowCreateData = false
+		paths := []string{"/home/agent/.og-recovery", "/workspace/.og-recovery"}
+		payloads := []string{strings.Repeat("home recovery data\n", 4096), strings.Repeat("workspace recovery data\n", 4096)}
+		for i, path := range paths {
+			if err := harness.WriteFile(ctx, req.Instance, path, payloads[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for round := 0; round < 3; round++ {
+			if err := harness.deleteCompute(ctx, req.Instance); err != nil {
+				t.Fatal(err)
+			}
+			for _, volume := range openSandboxVolumes(req.Instance) {
+				if err := exec.CommandContext(ctx, "docker", "volume", "inspect", volume).Run(); err != nil {
+					t.Fatalf("round %d lost volume %s: %v", round, volume, err)
 				}
 			}
-			time.Sleep(3 * time.Second)
-		}
-	}()
-	t.Cleanup(func() {
-		stopLogs()
-		if t.Failed() {
-			logsMu.Lock()
-			defer logsMu.Unlock()
-			for name, l := range logs {
-				if lines := strings.Split(l, "\n"); len(lines) > 30 {
-					l = strings.Join(lines[:30], "\n")
+			if err := driver.Ensure(ctx, target, req); err != nil {
+				t.Fatalf("round %d recover: %v", round, err)
+			}
+			if err := driver.Ensure(ctx, target, req); err != nil {
+				t.Fatalf("round %d repeated ensure: %v", round, err)
+			}
+			for i, path := range paths {
+				got, err := harness.ReadFile(ctx, req.Instance, path)
+				if err != nil || sha256.Sum256([]byte(got)) != sha256.Sum256([]byte(payloads[i])) {
+					t.Fatalf("round %d data hash changed in %s: %v", round, path, err)
 				}
-				t.Logf("--- %s (first lines)\n%s", name, l)
 			}
 		}
 	})
-	providertest.Run(t, &openSandboxHarness{
-		p: router, driver: driver, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv,
+	t.Run("missing volume never becomes empty replacement", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		req := harness.NewInstance(t)
+		if err := driver.Ensure(ctx, target, req); err != nil {
+			t.Fatal(err)
+		}
+		if err := harness.WriteFile(ctx, req.Instance, "/home/agent/.og-conformance", req.Instance.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := harness.deleteCompute(ctx, req.Instance); err != nil {
+			t.Fatal(err)
+		}
+		missing := openSandboxVolumes(req.Instance)[1]
+		if out, err := exec.CommandContext(ctx, "docker", "volume", "rm", missing).CombinedOutput(); err != nil {
+			t.Fatalf("remove only disposable test workspace: %v: %s", err, out)
+		}
+		req.AllowCreateData = false
+		for round := 0; round < 3; round++ {
+			if err := driver.Ensure(ctx, target, req); err == nil {
+				t.Fatalf("round %d: missing volume must fail recovery", round)
+			}
+			if err := exec.CommandContext(ctx, "docker", "volume", "inspect", missing).Run(); err == nil {
+				t.Fatalf("round %d recreated missing volume", round)
+			}
+		}
+		// The unaffected original home must survive every failed recovery too.
+		volume := openSandboxVolumes(req.Instance)[0]
+		out, err := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--entrypoint", "cat",
+			"--mount", "type=volume,src="+volume+",dst=/data,readonly", image, "/data/.og-conformance").CombinedOutput()
+		if err != nil || string(out) != req.Instance.ID {
+			t.Fatalf("failed recovery damaged home: %q, %v", out, err)
+		}
 	})
 }
 

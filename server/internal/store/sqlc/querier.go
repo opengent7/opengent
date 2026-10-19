@@ -34,6 +34,8 @@ type Querier interface {
 	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
 	CompleteHTTPIdempotency(ctx context.Context, arg CompleteHTTPIdempotencyParams) (int64, error)
+	// 只有完成当前受保护来源的恢复后才能解除保护。
+	CompleteInstanceRecovery(ctx context.Context, arg CompleteInstanceRecoveryParams) (int64, error)
 	CompleteSnapshot(ctx context.Context, arg CompleteSnapshotParams) (Snapshot, error)
 	CompleteSnapshotV2(ctx context.Context, arg CompleteSnapshotV2Params) (Snapshot, error)
 	// Gateway 兑换票据：原子地标记为已使用，并绑定租户与实例，只有未使用且未过期的票据成功。
@@ -199,6 +201,7 @@ type Querier interface {
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
 	// 凭据代换端点（D-057）：实例所在租户与项目、状态与当前证书序列号。
 	GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error)
+	GetInstanceRecovery(ctx context.Context, arg GetInstanceRecoveryParams) (InstanceRecovery, error)
 	// Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
 	// 是否仍是项目成员、租户与项目状态。
 	GetInstanceRoute(ctx context.Context, id string) (GetInstanceRouteRow, error)
@@ -513,6 +516,8 @@ type Querier interface {
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
 	NextCapabilitySyncRevision(ctx context.Context) (int64, error)
 	NextSkillVersion(ctx context.Context, arg NextSkillVersionParams) (int32, error)
+	// 调用方持有实例锁。只接受本实例的可用快照；已有来源不可被重试覆盖。
+	PinInstanceRecovery(ctx context.Context, arg PinInstanceRecoveryParams) (int64, error)
 	// 首次发送停止指令时固定宽限时间，重试与等待共用同一值。
 	PinOperationStopGrace(ctx context.Context, arg PinOperationStopGraceParams) (pgtype.Int4, error)
 	// 各插件已发布版本的版本号。
@@ -579,6 +584,8 @@ type Querier interface {
 	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
 	SetInstancePinned(ctx context.Context, arg SetInstancePinnedParams) (AgentInstance, error)
 	SetInstancePlacement(ctx context.Context, arg SetInstancePlacementParams) error
+	// 显式选定的恢复版本优先于此前排队的升级，避免 Ensure 把恢复镜像换回旧版本。
+	SetInstanceRecoveryRuntime(ctx context.Context, arg SetInstanceRecoveryRuntimeParams) (AgentInstance, error)
 	// 首次 v2 快照时保存实例的快照密钥（被封装）；已有密钥时保持不变，返回当前密钥。
 	SetInstanceSnapshotKey(ctx context.Context, arg SetInstanceSnapshotKeyParams) ([]byte, error)
 	SetInstanceTunnelCertSerial(ctx context.Context, arg SetInstanceTunnelCertSerialParams) error
@@ -616,6 +623,7 @@ type Querier interface {
 	SlugReservedBySignup(ctx context.Context, arg SlugReservedBySignupParams) (bool, error)
 	// 整个快照操作期间保护增量基线及恢复来源，不只保护最终登记的 pack 引用。
 	SnapshotOperationInProgress(ctx context.Context, arg SnapshotOperationInProgressParams) (bool, error)
+	SnapshotRecoveryReferenced(ctx context.Context, arg SnapshotRecoveryReferencedParams) (bool, error)
 	// 快照占用的存储（需求文档 §5.3.7"配额"，D-058）：租户、项目、成员（实例所有者）三级。v1 快照计密文大小，v2 快照计
 	// 去重后的 pack 大小（每个 pack 只计一次）与各自的索引大小。
 	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
