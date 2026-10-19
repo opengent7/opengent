@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# OpenGent 离线部署包的安装脚本（需求文档 §12.4，M5 D1）。在内网主机上、解开的包目录中执行，不访问外网。
+#
+# 用法：
+#   ./install.sh verify                                  校验包内文件的 SHA-256
+#   ./install.sh compose [--dir /opt/opengent] [--public-url http://opengent.example.com:8080] [--http-bind 0.0.0.0]
+#                                                        单机 Compose：导入镜像、生成 .env、启动平台，并把 Runtime 与出站代理
+#                                                        镜像推送到平台自带的镜像仓库
+#   ./install.sh push --registry registry.example.com/opengent
+#                                                        把全部镜像推送到内网镜像仓库（之后用 Helm 安装，见包内 charts/）
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$HERE/manifest.json" | head -1)
+[ -n "$VERSION" ] || { echo "manifest.json is missing or invalid" >&2; exit 1; }
+
+verify() {
+  echo "==> verifying checksums"
+  (cd "$HERE" && sha256sum --quiet -c SHA256SUMS)
+}
+
+load_images() {
+  echo "==> loading images"
+  for f in platform third-party runtime; do
+    gunzip -c "$HERE/images/$f.tar.gz" | docker load -q
+  done
+}
+
+random_key() { head -c 32 /dev/urandom | base64 | tr -d '\n'; }
+
+compose() {
+  local dir=/opt/opengent public_url="" http_bind=127.0.0.1
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dir) dir=$2; shift 2 ;;
+      --public-url) public_url=$2; shift 2 ;;
+      --http-bind) http_bind=$2; shift 2 ;;
+      *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+  done
+  command -v docker >/dev/null || { echo "docker is required" >&2; exit 1; }
+  docker compose version >/dev/null 2>&1 || { echo "docker compose v2 is required" >&2; exit 1; }
+  verify
+  load_images
+  mkdir -p "$dir"
+  cp "$HERE/compose/docker-compose.yml" "$dir/docker-compose.yml"
+  if [ ! -f "$dir/.env" ]; then
+    echo "==> writing $dir/.env (new keys; keep this file secret and backed up)"
+    umask 077
+    sed -e "s|^OPENGENT_AUTH__SIGNING_KEY=.*|OPENGENT_AUTH__SIGNING_KEY=$(random_key)|" \
+        -e "s|^OPENGENT_SECRETS__MASTER_KEY=.*|OPENGENT_SECRETS__MASTER_KEY=$(random_key)|" \
+        -e "s|^OPENGENT_DB_PASSWORD=.*|OPENGENT_DB_PASSWORD=$(random_key | tr -d '/+=' | head -c 24)|" \
+        -e "s|^OPENGENT_IMAGE_TAG=.*|OPENGENT_IMAGE_TAG=$VERSION|" \
+        -e "s|^OPENGENT_HTTP_BIND=.*|OPENGENT_HTTP_BIND=$http_bind|" \
+        "$HERE/compose/.env.example" > "$dir/.env"
+    if [ -n "$public_url" ]; then
+      sed -i -e "s|^OPENGENT_PUBLIC_URL=.*|OPENGENT_PUBLIC_URL=$public_url|" \
+             -e "s|^OPENGENT_PUBLIC_SCHEME=.*|OPENGENT_PUBLIC_SCHEME=${public_url%%:*}|" "$dir/.env"
+    fi
+  else
+    echo "==> keeping the existing $dir/.env; setting OPENGENT_IMAGE_TAG=$VERSION"
+    sed -i "s|^OPENGENT_IMAGE_TAG=.*|OPENGENT_IMAGE_TAG=$VERSION|" "$dir/.env"
+  fi
+  echo "==> starting the platform"
+  (cd "$dir" && docker compose --env-file .env up -d --no-build --pull never)
+
+  local port
+  port=$(sed -n 's/^OPENGENT_REGISTRY_PORT=//p' "$dir/.env" | head -1)
+  port=${port:-5000}
+  echo "==> pushing the Runtime and egress images to the platform registry (127.0.0.1:$port)"
+  for _ in $(seq 30); do curl -fsS "http://127.0.0.1:$port/v2/" >/dev/null 2>&1 && break; sleep 2; done
+  local runtime_ref egress_ref
+  docker tag "opengent/runtime:$VERSION" "127.0.0.1:$port/opengent/runtime:$VERSION"
+  docker push -q "127.0.0.1:$port/opengent/runtime:$VERSION" >/dev/null
+  runtime_ref=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "127.0.0.1:$port/opengent/runtime:$VERSION" | grep "^127.0.0.1:$port/" | head -1)
+  docker tag "opengent/egress:$VERSION" "127.0.0.1:$port/opengent/egress:$VERSION"
+  docker push -q "127.0.0.1:$port/opengent/egress:$VERSION" >/dev/null
+  egress_ref="127.0.0.1:$port/opengent/egress:$VERSION"
+
+  cat <<MSG
+
+OpenGent $VERSION is starting in $dir.
+
+Next steps:
+  1. Initial super admin password (admin@opengent.local; change it at first login):
+       docker cp "\$(docker compose -f $dir/docker-compose.yml ps -q server)":/var/lib/opengent/initial-admin-password - | tar -xO
+  2. Open ${public_url:-http://localhost:8080}/admin/ and, under Platform > Runtime versions, register and publish:
+       $runtime_ref
+     then set it as the default. Nodes pull it from this host's registry, so publish the registry port to them
+     or mirror the image into a registry they can reach.
+  3. Install Node Agents without internet access with the binaries in $HERE/bin and the egress image above:
+       sudo bash $HERE/scripts/install-node.sh --binary $HERE/bin/opengent-node-linux-<arch> --egress-image $egress_ref …
+  4. SDKs are in $HERE/sdk (Go module zip, Python wheel, npm package).
+MSG
+}
+
+push() {
+  local registry=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --registry) registry=${2%/}; shift 2 ;;
+      *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+  done
+  [ -n "$registry" ] || { echo "--registry is required" >&2; exit 2; }
+  verify
+  load_images
+  echo "==> pushing images to $registry"
+  for c in server gateway node egress operator runtime; do
+    docker tag "opengent/$c:$VERSION" "$registry/$c:$VERSION"
+    docker push -q "$registry/$c:$VERSION" >/dev/null
+    echo "  $registry/$c:$VERSION"
+  done
+  cat <<MSG
+
+Install with Helm from the bundled charts (see docs/runtime/ops-deploy-helm.md):
+  helm install opengent $HERE/charts/opengent-$VERSION.tgz --set image.registry=$registry --set-string image.tag=$VERSION …
+Register the Runtime version with the pushed image's digest:
+  docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $registry/runtime:$VERSION
+MSG
+}
+
+case "${1:-}" in
+  verify) verify; echo "ok" ;;
+  compose) shift; compose "$@" ;;
+  push) shift; push "$@" ;;
+  *) sed -n '2,11p' "$0"; exit 2 ;;
+esac

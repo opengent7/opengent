@@ -2793,6 +2793,299 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /runtime-rollouts:
+    get:
+      operationId: listRuntimeRollouts
+      tags: [runtimes]
+      summary: 列出 Runtime 发布计划
+      description: 超级管理员。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 发布计划，按 ID 升序游标分页
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRolloutList"
+              example:
+                items: []
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createRuntimeRollout
+      tags: [runtimes]
+      summary: 创建 Runtime 发布计划并设为平台默认版本
+      description: 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRuntimeRolloutRequest"
+            example: {runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7, strategy: canary, canary_percent: 50, failure_threshold_percent: 20}
+      responses:
+        "201":
+          description: Runtime 发布计划
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRollout"
+              example:
+                id: rlo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                strategy: canary
+                canary_percent: 50
+                failure_threshold_percent: 20
+                status: active
+                pause_reason: ""
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-19T08:00:00Z"
+                updated_at: "2026-10-19T08:00:00Z"
+                progress: {pending: 2, upgrading: 1, applied: 4, failed: 0, remaining_eligible: 3}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtime-rollouts/{rollout}:
+    parameters:
+      - name: rollout
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      operationId: getRuntimeRollout
+      tags: [runtimes]
+      summary: 获取 Runtime 发布计划
+      description: 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
+      responses:
+        "200":
+          description: Runtime 发布计划
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRollout"
+              example:
+                id: rlo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                strategy: canary
+                canary_percent: 50
+                failure_threshold_percent: 20
+                status: active
+                pause_reason: ""
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-19T08:00:00Z"
+                updated_at: "2026-10-19T08:00:00Z"
+                progress: {pending: 2, upgrading: 1, applied: 4, failed: 0, remaining_eligible: 3}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtime-rollouts/{rollout}:pause:
+    parameters:
+      - name: rollout
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: pauseRuntimeRollout
+      tags: [runtimes]
+      summary: 暂停 Runtime 发布计划
+      description: 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Runtime 发布计划
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRollout"
+              example:
+                id: rlo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                strategy: canary
+                canary_percent: 50
+                failure_threshold_percent: 20
+                status: active
+                pause_reason: ""
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-19T08:00:00Z"
+                updated_at: "2026-10-19T08:00:00Z"
+                progress: {pending: 2, upgrading: 1, applied: 4, failed: 0, remaining_eligible: 3}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtime-rollouts/{rollout}:resume:
+    parameters:
+      - name: rollout
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: resumeRuntimeRollout
+      tags: [runtimes]
+      summary: 恢复 Runtime 发布计划
+      description: 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Runtime 发布计划
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRollout"
+              example:
+                id: rlo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                strategy: canary
+                canary_percent: 50
+                failure_threshold_percent: 20
+                status: active
+                pause_reason: ""
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-19T08:00:00Z"
+                updated_at: "2026-10-19T08:00:00Z"
+                progress: {pending: 2, upgrading: 1, applied: 4, failed: 0, remaining_eligible: 3}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtime-rollouts/{rollout}:cancel:
+    parameters:
+      - name: rollout
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: cancelRuntimeRollout
+      tags: [runtimes]
+      summary: 取消 Runtime 发布计划
+      description: 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Runtime 发布计划
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRollout"
+              example:
+                id: rlo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                strategy: canary
+                canary_percent: 50
+                failure_threshold_percent: 20
+                status: active
+                pause_reason: ""
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-19T08:00:00Z"
+                updated_at: "2026-10-19T08:00:00Z"
+                progress: {pending: 2, upgrading: 1, applied: 4, failed: 0, remaining_eligible: 3}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtime-rollouts/{rollout}:promote:
+    parameters:
+      - name: rollout
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: promoteRuntimeRollout
+      tags: [runtimes]
+      summary: 扩大灰度比例 Runtime 发布计划
+      description: 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PromoteRuntimeRolloutRequest"
+            example: {canary_percent: 100}
+      responses:
+        "200":
+          description: Runtime 发布计划
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRollout"
+              example:
+                id: rlo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                strategy: canary
+                canary_percent: 50
+                failure_threshold_percent: 20
+                status: active
+                pause_reason: ""
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-19T08:00:00Z"
+                updated_at: "2026-10-19T08:00:00Z"
+                progress: {pending: 2, upgrading: 1, applied: 4, failed: 0, remaining_eligible: 3}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /runtimes:
     get:
       operationId: listRuntimes
@@ -9630,6 +9923,11 @@ components:
         default_timezone:
           type: string
           description: IANA 时区名
+        maintenance_window:
+          allOf:
+            - $ref: "#/components/schemas/MaintenanceWindow"
+          nullable: true
+          description: null 表示未配置维护窗口
         quota_overrides:
           $ref: "#/components/schemas/Quotas"
         quotas:
@@ -10122,6 +10420,14 @@ components:
         default_timezone:
           type: string
           maxLength: 64
+
+        maintenance_window:
+          allOf:
+            - $ref: "#/components/schemas/MaintenanceWindow"
+          nullable: true
+          description: 省略时不修改，null 清除窗口
+          x-go-type: json.RawMessage
+          x-go-type-skip-optional-pointer: true
 
     Project:
       type: object
@@ -10775,6 +11081,115 @@ components:
           minLength: 1
           maxLength: 500
 
+    MaintenanceWindow:
+      type: object
+      required: [days, start, duration_minutes]
+      description: 按租户 default_timezone 解释；days 为窗口开始日（0 为星期日），窗口可以跨午夜。开始时刻包含，结束时刻不包含。
+      properties:
+        days:
+          type: array
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+        start:
+          type: string
+          pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'
+        duration_minutes:
+          type: integer
+          minimum: 30
+          maximum: 720
+    CreateRuntimeRolloutRequest:
+      type: object
+      required: [runtime_version_id, strategy]
+      properties:
+        runtime_version_id:
+          type: string
+        strategy:
+          type: string
+          enum: [on_next_start, when_idle, scheduled, canary]
+        canary_percent:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 100
+          description: 仅 canary 使用；其他策略为 100
+        failure_threshold_percent:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+    PromoteRuntimeRolloutRequest:
+      type: object
+      required: [canary_percent]
+      properties:
+        canary_percent:
+          type: integer
+          minimum: 1
+          maximum: 100
+    RuntimeRollout:
+      type: object
+      required: [id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, progress]
+      properties:
+        id:
+          type: string
+        runtime_version_id:
+          type: string
+        strategy:
+          type: string
+          enum: [on_next_start, when_idle, scheduled, canary]
+        canary_percent:
+          type: integer
+        failure_threshold_percent:
+          type: integer
+        status:
+          type: string
+          enum: [active, paused, completed, cancelled]
+        pause_reason:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        progress:
+          $ref: "#/components/schemas/RuntimeRolloutProgress"
+    RuntimeRolloutProgress:
+      type: object
+      required: [pending, upgrading, applied, failed, remaining_eligible]
+      properties:
+        pending:
+          type: integer
+          format: int64
+        upgrading:
+          type: integer
+          format: int64
+        applied:
+          type: integer
+          format: int64
+        failed:
+          type: integer
+          format: int64
+        remaining_eligible:
+          type: integer
+          format: int64
+          description: 尚未运行目标版本的稳定状态实例数量；canary 按当前比例筛选，包含已有进度行的候选实例
+    RuntimeRolloutList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RuntimeRollout"
+        next_page_token:
+          type: string
     RuntimeVersion:
       type: object
       required: [id, version, image, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at]

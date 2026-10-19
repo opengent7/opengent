@@ -72,6 +72,8 @@ from .create_runtime_request import CreateRuntimeRequest
 from .create_runtime_request_agent_constraints import (
     CreateRuntimeRequestAgentConstraints,
 )
+from .create_runtime_rollout_request import CreateRuntimeRolloutRequest
+from .create_runtime_rollout_request_strategy import CreateRuntimeRolloutRequestStrategy
 from .create_secret_request import CreateSecretRequest
 from .create_secret_request_scope import CreateSecretRequestScope
 from .create_secret_request_type import CreateSecretRequestType
@@ -203,6 +205,7 @@ from .list_targets_response_200 import ListTargetsResponse200
 from .list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from .login_request import LoginRequest
 from .login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
+from .maintenance_window import MaintenanceWindow
 from .mcp_remote import McpRemote
 from .mcp_remote_transport import McpRemoteTransport
 from .mcp_server import McpServer
@@ -262,6 +265,7 @@ from .project_member_role import ProjectMemberRole
 from .project_my_role import ProjectMyRole
 from .project_status import ProjectStatus
 from .project_update import ProjectUpdate
+from .promote_runtime_rollout_request import PromoteRuntimeRolloutRequest
 from .provider_model import ProviderModel
 from .public_branding import PublicBranding
 from .public_branding_default_locale import PublicBrandingDefaultLocale
@@ -276,6 +280,11 @@ from .registration_token import RegistrationToken
 from .restore_instance_request import RestoreInstanceRequest
 from .role_mapping import RoleMapping
 from .role_mapping_role import RoleMappingRole
+from .runtime_rollout import RuntimeRollout
+from .runtime_rollout_list import RuntimeRolloutList
+from .runtime_rollout_progress import RuntimeRolloutProgress
+from .runtime_rollout_status import RuntimeRolloutStatus
+from .runtime_rollout_strategy import RuntimeRolloutStrategy
 from .runtime_version import RuntimeVersion
 from .runtime_version_agent_constraints import RuntimeVersionAgentConstraints
 from .runtime_version_status import RuntimeVersionStatus
@@ -490,6 +499,8 @@ __all__ = (
     "CreateProjectRequest",
     "CreateRuntimeRequest",
     "CreateRuntimeRequestAgentConstraints",
+    "CreateRuntimeRolloutRequest",
+    "CreateRuntimeRolloutRequestStrategy",
     "CreateSecretRequest",
     "CreateSecretRequestScope",
     "CreateSecretRequestType",
@@ -612,6 +623,7 @@ __all__ = (
     "ListTenantDomainsResponse200",
     "LoginRequest",
     "LoginRequestRefreshTokenDelivery",
+    "MaintenanceWindow",
     "McpRemote",
     "McpRemoteTransport",
     "McpServer",
@@ -669,6 +681,7 @@ __all__ = (
     "ProjectMyRole",
     "ProjectStatus",
     "ProjectUpdate",
+    "PromoteRuntimeRolloutRequest",
     "ProviderModel",
     "PublicBranding",
     "PublicBrandingDefaultLocale",
@@ -683,6 +696,11 @@ __all__ = (
     "RestoreInstanceRequest",
     "RoleMapping",
     "RoleMappingRole",
+    "RuntimeRollout",
+    "RuntimeRolloutList",
+    "RuntimeRolloutProgress",
+    "RuntimeRolloutStatus",
+    "RuntimeRolloutStrategy",
     "RuntimeVersion",
     "RuntimeVersionAgentConstraints",
     "RuntimeVersionStatus",

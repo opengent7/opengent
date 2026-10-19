@@ -522,6 +522,30 @@ func (e CreateModelProviderRequestType) Valid() bool {
 	}
 }
 
+// Defines values for CreateRuntimeRolloutRequestStrategy.
+const (
+	CreateRuntimeRolloutRequestStrategyCanary      CreateRuntimeRolloutRequestStrategy = "canary"
+	CreateRuntimeRolloutRequestStrategyOnNextStart CreateRuntimeRolloutRequestStrategy = "on_next_start"
+	CreateRuntimeRolloutRequestStrategyScheduled   CreateRuntimeRolloutRequestStrategy = "scheduled"
+	CreateRuntimeRolloutRequestStrategyWhenIdle    CreateRuntimeRolloutRequestStrategy = "when_idle"
+)
+
+// Valid indicates whether the value is a known member of the CreateRuntimeRolloutRequestStrategy enum.
+func (e CreateRuntimeRolloutRequestStrategy) Valid() bool {
+	switch e {
+	case CreateRuntimeRolloutRequestStrategyCanary:
+		return true
+	case CreateRuntimeRolloutRequestStrategyOnNextStart:
+		return true
+	case CreateRuntimeRolloutRequestStrategyScheduled:
+		return true
+	case CreateRuntimeRolloutRequestStrategyWhenIdle:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateSecretRequestScope.
 const (
 	CreateSecretRequestScopeProject CreateSecretRequestScope = "project"
@@ -1725,6 +1749,54 @@ func (e RoleMappingRole) Valid() bool {
 	case RoleMappingRoleMember:
 		return true
 	case RoleMappingRoleTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeRolloutStatus.
+const (
+	RuntimeRolloutStatusActive    RuntimeRolloutStatus = "active"
+	RuntimeRolloutStatusCancelled RuntimeRolloutStatus = "cancelled"
+	RuntimeRolloutStatusCompleted RuntimeRolloutStatus = "completed"
+	RuntimeRolloutStatusPaused    RuntimeRolloutStatus = "paused"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeRolloutStatus enum.
+func (e RuntimeRolloutStatus) Valid() bool {
+	switch e {
+	case RuntimeRolloutStatusActive:
+		return true
+	case RuntimeRolloutStatusCancelled:
+		return true
+	case RuntimeRolloutStatusCompleted:
+		return true
+	case RuntimeRolloutStatusPaused:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeRolloutStrategy.
+const (
+	RuntimeRolloutStrategyCanary      RuntimeRolloutStrategy = "canary"
+	RuntimeRolloutStrategyOnNextStart RuntimeRolloutStrategy = "on_next_start"
+	RuntimeRolloutStrategyScheduled   RuntimeRolloutStrategy = "scheduled"
+	RuntimeRolloutStrategyWhenIdle    RuntimeRolloutStrategy = "when_idle"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeRolloutStrategy enum.
+func (e RuntimeRolloutStrategy) Valid() bool {
+	switch e {
+	case RuntimeRolloutStrategyCanary:
+		return true
+	case RuntimeRolloutStrategyOnNextStart:
+		return true
+	case RuntimeRolloutStrategyScheduled:
+		return true
+	case RuntimeRolloutStrategyWhenIdle:
 		return true
 	default:
 		return false
@@ -3747,6 +3819,18 @@ type CreateRuntimeRequest struct {
 	Version             string             `json:"version"`
 }
 
+// CreateRuntimeRolloutRequest defines model for CreateRuntimeRolloutRequest.
+type CreateRuntimeRolloutRequest struct {
+	// CanaryPercent 仅 canary 使用；其他策略为 100
+	CanaryPercent           *int                                `json:"canary_percent,omitempty"`
+	FailureThresholdPercent *int                                `json:"failure_threshold_percent,omitempty"`
+	RuntimeVersionId        string                              `json:"runtime_version_id"`
+	Strategy                CreateRuntimeRolloutRequestStrategy `json:"strategy"`
+}
+
+// CreateRuntimeRolloutRequestStrategy defines model for CreateRuntimeRolloutRequest.Strategy.
+type CreateRuntimeRolloutRequestStrategy string
+
 // CreateSecretRequest defines model for CreateSecretRequest.
 type CreateSecretRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
@@ -4535,6 +4619,13 @@ type LoginRequest struct {
 // LoginRequestRefreshTokenDelivery Refresh Token 的下发方式。Web 端用 `cookie`；桌面端与命令行用 `body`。
 type LoginRequestRefreshTokenDelivery string
 
+// MaintenanceWindow 按租户 default_timezone 解释；days 为窗口开始日（0 为星期日），窗口可以跨午夜。开始时刻包含，结束时刻不包含。
+type MaintenanceWindow struct {
+	Days            []int  `json:"days"`
+	DurationMinutes int    `json:"duration_minutes"`
+	Start           string `json:"start"`
+}
+
 // McpRemote defines model for McpRemote.
 type McpRemote struct {
 	Headers   *[]SecretValueRef  `json:"headers,omitempty"`
@@ -4995,6 +5086,11 @@ type ProjectUpdate struct {
 	Name        *string `json:"name,omitempty"`
 }
 
+// PromoteRuntimeRolloutRequest defines model for PromoteRuntimeRolloutRequest.
+type PromoteRuntimeRolloutRequest struct {
+	CanaryPercent int `json:"canary_percent"`
+}
+
 // ProviderModel defines model for ProviderModel.
 type ProviderModel struct {
 	// Name 显示名
@@ -5106,6 +5202,44 @@ type RoleMapping struct {
 
 // RoleMappingRole defines model for RoleMapping.Role.
 type RoleMappingRole string
+
+// RuntimeRollout defines model for RuntimeRollout.
+type RuntimeRollout struct {
+	CanaryPercent           int                    `json:"canary_percent"`
+	CreatedAt               time.Time              `json:"created_at"`
+	CreatedBy               string                 `json:"created_by"`
+	FailureThresholdPercent int                    `json:"failure_threshold_percent"`
+	Id                      string                 `json:"id"`
+	PauseReason             string                 `json:"pause_reason"`
+	Progress                RuntimeRolloutProgress `json:"progress"`
+	RuntimeVersionId        string                 `json:"runtime_version_id"`
+	Status                  RuntimeRolloutStatus   `json:"status"`
+	Strategy                RuntimeRolloutStrategy `json:"strategy"`
+	UpdatedAt               time.Time              `json:"updated_at"`
+}
+
+// RuntimeRolloutStatus defines model for RuntimeRollout.Status.
+type RuntimeRolloutStatus string
+
+// RuntimeRolloutStrategy defines model for RuntimeRollout.Strategy.
+type RuntimeRolloutStrategy string
+
+// RuntimeRolloutList defines model for RuntimeRolloutList.
+type RuntimeRolloutList struct {
+	Items         []RuntimeRollout `json:"items"`
+	NextPageToken *string          `json:"next_page_token,omitempty"`
+}
+
+// RuntimeRolloutProgress defines model for RuntimeRolloutProgress.
+type RuntimeRolloutProgress struct {
+	Applied int64 `json:"applied"`
+	Failed  int64 `json:"failed"`
+	Pending int64 `json:"pending"`
+
+	// RemainingEligible 尚未运行目标版本的稳定状态实例数量；canary 按当前比例筛选，包含已有进度行的候选实例
+	RemainingEligible int64 `json:"remaining_eligible"`
+	Upgrading         int64 `json:"upgrading"`
+}
 
 // RuntimeVersion defines model for RuntimeVersion.
 type RuntimeVersion struct {
@@ -5675,8 +5809,11 @@ type Tenant struct {
 	// DeleteAfter 处于 `deleting` 时，删除宽限期到期的时间（之后清除全部租户数据）
 	DeleteAfter *time.Time `json:"delete_after,omitempty"`
 	Id          string     `json:"id"`
-	Name        string     `json:"name"`
-	PlanId      string     `json:"plan_id"`
+
+	// MaintenanceWindow null 表示未配置维护窗口
+	MaintenanceWindow *MaintenanceWindow `json:"maintenance_window,omitempty"`
+	Name              string             `json:"name"`
+	PlanId            string             `json:"plan_id"`
 
 	// QuotaOverrides 配额（需求文档 §6.6）。缺少的键表示不限制（或在覆盖中表示不覆盖）。
 	QuotaOverrides Quotas `json:"quota_overrides"`
@@ -5806,7 +5943,10 @@ type TenantStatusChange struct {
 type TenantUpdate struct {
 	DefaultLocale   *TenantUpdateDefaultLocale `json:"default_locale,omitempty"`
 	DefaultTimezone *string                    `json:"default_timezone,omitempty"`
-	Name            *string                    `json:"name,omitempty"`
+
+	// MaintenanceWindow 省略时不修改，null 清除窗口
+	MaintenanceWindow json.RawMessage `json:"maintenance_window,omitempty"`
+	Name              *string         `json:"name,omitempty"`
 }
 
 // TenantUpdateDefaultLocale defines model for TenantUpdate.DefaultLocale.
@@ -7193,6 +7333,44 @@ type SetMemberQuotaDefaultsParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListRuntimeRolloutsParams defines parameters for ListRuntimeRollouts.
+type ListRuntimeRolloutsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+}
+
+// CreateRuntimeRolloutParams defines parameters for CreateRuntimeRollout.
+type CreateRuntimeRolloutParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// CancelRuntimeRolloutParams defines parameters for CancelRuntimeRollout.
+type CancelRuntimeRolloutParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// PauseRuntimeRolloutParams defines parameters for PauseRuntimeRollout.
+type PauseRuntimeRolloutParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// PromoteRuntimeRolloutParams defines parameters for PromoteRuntimeRollout.
+type PromoteRuntimeRolloutParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// ResumeRuntimeRolloutParams defines parameters for ResumeRuntimeRollout.
+type ResumeRuntimeRolloutParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // CreateRuntimeParams defines parameters for CreateRuntime.
 type CreateRuntimeParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -7957,6 +8135,12 @@ type SetProjectQuotaJSONRequestBody = QuotaLimits
 
 // SetMemberQuotaDefaultsJSONRequestBody defines body for SetMemberQuotaDefaults for application/json ContentType.
 type SetMemberQuotaDefaultsJSONRequestBody = QuotaLimits
+
+// CreateRuntimeRolloutJSONRequestBody defines body for CreateRuntimeRollout for application/json ContentType.
+type CreateRuntimeRolloutJSONRequestBody = CreateRuntimeRolloutRequest
+
+// PromoteRuntimeRolloutJSONRequestBody defines body for PromoteRuntimeRollout for application/json ContentType.
+type PromoteRuntimeRolloutJSONRequestBody = PromoteRuntimeRolloutRequest
 
 // CreateRuntimeJSONRequestBody defines body for CreateRuntime for application/json ContentType.
 type CreateRuntimeJSONRequestBody = CreateRuntimeRequest
@@ -10045,6 +10229,77 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /quotas/member-defaults (the `SetMemberQuotaDefaults` operationId).
 	SetMemberQuotaDefaults(ctx context.Context, params *SetMemberQuotaDefaultsParams, body SetMemberQuotaDefaultsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListRuntimeRollouts 列出 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Corresponds with GET /runtime-rollouts (the `ListRuntimeRollouts` operationId).
+	ListRuntimeRollouts(ctx context.Context, params *ListRuntimeRolloutsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateRuntimeRolloutWithBody 创建 Runtime 发布计划并设为平台默认版本
+	//
+	// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /runtime-rollouts (the `CreateRuntimeRollout` operationId).
+	CreateRuntimeRolloutWithBody(ctx context.Context, params *CreateRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateRuntimeRollout 创建 Runtime 发布计划并设为平台默认版本
+	//
+	// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /runtime-rollouts (the `CreateRuntimeRollout` operationId).
+	CreateRuntimeRollout(ctx context.Context, params *CreateRuntimeRolloutParams, body CreateRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetRuntimeRollout 获取 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Corresponds with GET /runtime-rollouts/{rollout} (the `GetRuntimeRollout` operationId).
+	GetRuntimeRollout(ctx context.Context, rollout string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CancelRuntimeRollout 取消 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Corresponds with POST /runtime-rollouts/{rollout}:cancel (the `CancelRuntimeRollout` operationId).
+	CancelRuntimeRollout(ctx context.Context, rollout string, params *CancelRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PauseRuntimeRollout 暂停 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Corresponds with POST /runtime-rollouts/{rollout}:pause (the `PauseRuntimeRollout` operationId).
+	PauseRuntimeRollout(ctx context.Context, rollout string, params *PauseRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PromoteRuntimeRolloutWithBody 扩大灰度比例 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /runtime-rollouts/{rollout}:promote (the `PromoteRuntimeRollout` operationId).
+	PromoteRuntimeRolloutWithBody(ctx context.Context, rollout string, params *PromoteRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PromoteRuntimeRollout 扩大灰度比例 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /runtime-rollouts/{rollout}:promote (the `PromoteRuntimeRollout` operationId).
+	PromoteRuntimeRollout(ctx context.Context, rollout string, params *PromoteRuntimeRolloutParams, body PromoteRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResumeRuntimeRollout 恢复 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Corresponds with POST /runtime-rollouts/{rollout}:resume (the `ResumeRuntimeRollout` operationId).
+	ResumeRuntimeRollout(ctx context.Context, rollout string, params *ResumeRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListRuntimes Runtime 版本列表
 	//
@@ -15029,6 +15284,167 @@ func (c *Client) SetMemberQuotaDefaultsWithBody(ctx context.Context, params *Set
 // Corresponds with PUT /quotas/member-defaults (the `SetMemberQuotaDefaults` operationId).
 func (c *Client) SetMemberQuotaDefaults(ctx context.Context, params *SetMemberQuotaDefaultsParams, body SetMemberQuotaDefaultsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetMemberQuotaDefaultsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListRuntimeRollouts 列出 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Corresponds with GET /runtime-rollouts (the `ListRuntimeRollouts` operationId).
+func (c *Client) ListRuntimeRollouts(ctx context.Context, params *ListRuntimeRolloutsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListRuntimeRolloutsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateRuntimeRolloutWithBody 创建 Runtime 发布计划并设为平台默认版本
+//
+// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /runtime-rollouts (the `CreateRuntimeRollout` operationId).
+func (c *Client) CreateRuntimeRolloutWithBody(ctx context.Context, params *CreateRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateRuntimeRolloutRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateRuntimeRollout 创建 Runtime 发布计划并设为平台默认版本
+//
+// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /runtime-rollouts (the `CreateRuntimeRollout` operationId).
+func (c *Client) CreateRuntimeRollout(ctx context.Context, params *CreateRuntimeRolloutParams, body CreateRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateRuntimeRolloutRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetRuntimeRollout 获取 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Corresponds with GET /runtime-rollouts/{rollout} (the `GetRuntimeRollout` operationId).
+func (c *Client) GetRuntimeRollout(ctx context.Context, rollout string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetRuntimeRolloutRequest(c.Server, rollout)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CancelRuntimeRollout 取消 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Corresponds with POST /runtime-rollouts/{rollout}:cancel (the `CancelRuntimeRollout` operationId).
+func (c *Client) CancelRuntimeRollout(ctx context.Context, rollout string, params *CancelRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelRuntimeRolloutRequest(c.Server, rollout, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PauseRuntimeRollout 暂停 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Corresponds with POST /runtime-rollouts/{rollout}:pause (the `PauseRuntimeRollout` operationId).
+func (c *Client) PauseRuntimeRollout(ctx context.Context, rollout string, params *PauseRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseRuntimeRolloutRequest(c.Server, rollout, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PromoteRuntimeRolloutWithBody 扩大灰度比例 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /runtime-rollouts/{rollout}:promote (the `PromoteRuntimeRollout` operationId).
+func (c *Client) PromoteRuntimeRolloutWithBody(ctx context.Context, rollout string, params *PromoteRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPromoteRuntimeRolloutRequestWithBody(c.Server, rollout, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PromoteRuntimeRollout 扩大灰度比例 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /runtime-rollouts/{rollout}:promote (the `PromoteRuntimeRollout` operationId).
+func (c *Client) PromoteRuntimeRollout(ctx context.Context, rollout string, params *PromoteRuntimeRolloutParams, body PromoteRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPromoteRuntimeRolloutRequest(c.Server, rollout, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResumeRuntimeRollout 恢复 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Corresponds with POST /runtime-rollouts/{rollout}:resume (the `ResumeRuntimeRollout` operationId).
+func (c *Client) ResumeRuntimeRollout(ctx context.Context, rollout string, params *ResumeRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResumeRuntimeRolloutRequest(c.Server, rollout, params)
 	if err != nil {
 		return nil, err
 	}
@@ -26057,6 +26473,370 @@ func NewSetMemberQuotaDefaultsRequestWithBody(server string, params *SetMemberQu
 	return req, nil
 }
 
+// NewListRuntimeRolloutsRequest constructs an http.Request for the ListRuntimeRollouts method
+func NewListRuntimeRolloutsRequest(server string, params *ListRuntimeRolloutsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/runtime-rollouts")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateRuntimeRolloutRequest calls the generic CreateRuntimeRollout builder with application/json body
+func NewCreateRuntimeRolloutRequest(server string, params *CreateRuntimeRolloutParams, body CreateRuntimeRolloutJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateRuntimeRolloutRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateRuntimeRolloutRequestWithBody constructs an http.Request for the CreateRuntimeRollout method, with any body, and a specified content type
+func NewCreateRuntimeRolloutRequestWithBody(server string, params *CreateRuntimeRolloutParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/runtime-rollouts")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetRuntimeRolloutRequest constructs an http.Request for the GetRuntimeRollout method
+func NewGetRuntimeRolloutRequest(server string, rollout string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "rollout", rollout, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/runtime-rollouts/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCancelRuntimeRolloutRequest constructs an http.Request for the CancelRuntimeRollout method
+func NewCancelRuntimeRolloutRequest(server string, rollout string, params *CancelRuntimeRolloutParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "rollout", rollout, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/runtime-rollouts/%s:cancel", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewPauseRuntimeRolloutRequest constructs an http.Request for the PauseRuntimeRollout method
+func NewPauseRuntimeRolloutRequest(server string, rollout string, params *PauseRuntimeRolloutParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "rollout", rollout, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/runtime-rollouts/%s:pause", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewPromoteRuntimeRolloutRequest calls the generic PromoteRuntimeRollout builder with application/json body
+func NewPromoteRuntimeRolloutRequest(server string, rollout string, params *PromoteRuntimeRolloutParams, body PromoteRuntimeRolloutJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPromoteRuntimeRolloutRequestWithBody(server, rollout, params, "application/json", bodyReader)
+}
+
+// NewPromoteRuntimeRolloutRequestWithBody constructs an http.Request for the PromoteRuntimeRollout method, with any body, and a specified content type
+func NewPromoteRuntimeRolloutRequestWithBody(server string, rollout string, params *PromoteRuntimeRolloutParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "rollout", rollout, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/runtime-rollouts/%s:promote", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewResumeRuntimeRolloutRequest constructs an http.Request for the ResumeRuntimeRollout method
+func NewResumeRuntimeRolloutRequest(server string, rollout string, params *ResumeRuntimeRolloutParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "rollout", rollout, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/runtime-rollouts/%s:resume", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListRuntimesRequest constructs an http.Request for the ListRuntimes method
 func NewListRuntimesRequest(server string) (*http.Request, error) {
 	var err error
@@ -33054,6 +33834,87 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /quotas/member-defaults (the `SetMemberQuotaDefaults` operationId).
 	SetMemberQuotaDefaultsWithResponse(ctx context.Context, params *SetMemberQuotaDefaultsParams, body SetMemberQuotaDefaultsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMemberQuotaDefaultsResp, error)
+
+	// ListRuntimeRolloutsWithResponse 列出 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /runtime-rollouts (the `ListRuntimeRollouts` operationId).
+	ListRuntimeRolloutsWithResponse(ctx context.Context, params *ListRuntimeRolloutsParams, reqEditors ...RequestEditorFn) (*ListRuntimeRolloutsResp, error)
+
+	// CreateRuntimeRolloutWithBodyWithResponse 创建 Runtime 发布计划并设为平台默认版本
+	//
+	// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /runtime-rollouts (the `CreateRuntimeRollout` operationId).
+	CreateRuntimeRolloutWithBodyWithResponse(ctx context.Context, params *CreateRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateRuntimeRolloutResp, error)
+
+	// CreateRuntimeRolloutWithResponse 创建 Runtime 发布计划并设为平台默认版本
+	//
+	// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /runtime-rollouts (the `CreateRuntimeRollout` operationId).
+	CreateRuntimeRolloutWithResponse(ctx context.Context, params *CreateRuntimeRolloutParams, body CreateRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateRuntimeRolloutResp, error)
+
+	// GetRuntimeRolloutWithResponse 获取 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /runtime-rollouts/{rollout} (the `GetRuntimeRollout` operationId).
+	GetRuntimeRolloutWithResponse(ctx context.Context, rollout string, reqEditors ...RequestEditorFn) (*GetRuntimeRolloutResp, error)
+
+	// CancelRuntimeRolloutWithResponse 取消 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /runtime-rollouts/{rollout}:cancel (the `CancelRuntimeRollout` operationId).
+	CancelRuntimeRolloutWithResponse(ctx context.Context, rollout string, params *CancelRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*CancelRuntimeRolloutResp, error)
+
+	// PauseRuntimeRolloutWithResponse 暂停 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /runtime-rollouts/{rollout}:pause (the `PauseRuntimeRollout` operationId).
+	PauseRuntimeRolloutWithResponse(ctx context.Context, rollout string, params *PauseRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*PauseRuntimeRolloutResp, error)
+
+	// PromoteRuntimeRolloutWithBodyWithResponse 扩大灰度比例 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /runtime-rollouts/{rollout}:promote (the `PromoteRuntimeRollout` operationId).
+	PromoteRuntimeRolloutWithBodyWithResponse(ctx context.Context, rollout string, params *PromoteRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PromoteRuntimeRolloutResp, error)
+
+	// PromoteRuntimeRolloutWithResponse 扩大灰度比例 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /runtime-rollouts/{rollout}:promote (the `PromoteRuntimeRollout` operationId).
+	PromoteRuntimeRolloutWithResponse(ctx context.Context, rollout string, params *PromoteRuntimeRolloutParams, body PromoteRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*PromoteRuntimeRolloutResp, error)
+
+	// ResumeRuntimeRolloutWithResponse 恢复 Runtime 发布计划
+	//
+	// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /runtime-rollouts/{rollout}:resume (the `ResumeRuntimeRollout` operationId).
+	ResumeRuntimeRolloutWithResponse(ctx context.Context, rollout string, params *ResumeRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*ResumeRuntimeRolloutResp, error)
 
 	// ListRuntimesWithResponse Runtime 版本列表
 	//
@@ -43789,6 +44650,524 @@ func (r SetMemberQuotaDefaultsResp) ContentType() string {
 	return ""
 }
 
+type ListRuntimeRolloutsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RuntimeRolloutList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListRuntimeRolloutsResp) GetJSON200() *RuntimeRolloutList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListRuntimeRolloutsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListRuntimeRolloutsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListRuntimeRolloutsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListRuntimeRolloutsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListRuntimeRolloutsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListRuntimeRolloutsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListRuntimeRolloutsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateRuntimeRolloutResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *RuntimeRollout
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateRuntimeRolloutResp) GetJSON201() *RuntimeRollout {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateRuntimeRolloutResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateRuntimeRolloutResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateRuntimeRolloutResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateRuntimeRolloutResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateRuntimeRolloutResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateRuntimeRolloutResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateRuntimeRolloutResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateRuntimeRolloutResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateRuntimeRolloutResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetRuntimeRolloutResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RuntimeRollout
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetRuntimeRolloutResp) GetJSON200() *RuntimeRollout {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetRuntimeRolloutResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetRuntimeRolloutResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetRuntimeRolloutResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetRuntimeRolloutResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetRuntimeRolloutResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r GetRuntimeRolloutResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetRuntimeRolloutResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetRuntimeRolloutResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetRuntimeRolloutResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CancelRuntimeRolloutResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RuntimeRollout
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CancelRuntimeRolloutResp) GetJSON200() *RuntimeRollout {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CancelRuntimeRolloutResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CancelRuntimeRolloutResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CancelRuntimeRolloutResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CancelRuntimeRolloutResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CancelRuntimeRolloutResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CancelRuntimeRolloutResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CancelRuntimeRolloutResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CancelRuntimeRolloutResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CancelRuntimeRolloutResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PauseRuntimeRolloutResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RuntimeRollout
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PauseRuntimeRolloutResp) GetJSON200() *RuntimeRollout {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PauseRuntimeRolloutResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PauseRuntimeRolloutResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PauseRuntimeRolloutResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PauseRuntimeRolloutResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PauseRuntimeRolloutResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r PauseRuntimeRolloutResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PauseRuntimeRolloutResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PauseRuntimeRolloutResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PauseRuntimeRolloutResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PromoteRuntimeRolloutResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RuntimeRollout
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PromoteRuntimeRolloutResp) GetJSON200() *RuntimeRollout {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PromoteRuntimeRolloutResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PromoteRuntimeRolloutResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PromoteRuntimeRolloutResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PromoteRuntimeRolloutResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PromoteRuntimeRolloutResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r PromoteRuntimeRolloutResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PromoteRuntimeRolloutResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PromoteRuntimeRolloutResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PromoteRuntimeRolloutResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResumeRuntimeRolloutResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RuntimeRollout
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResumeRuntimeRolloutResp) GetJSON200() *RuntimeRollout {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ResumeRuntimeRolloutResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ResumeRuntimeRolloutResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ResumeRuntimeRolloutResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ResumeRuntimeRolloutResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ResumeRuntimeRolloutResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ResumeRuntimeRolloutResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResumeRuntimeRolloutResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResumeRuntimeRolloutResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResumeRuntimeRolloutResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListRuntimesResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -52821,6 +54200,141 @@ func (c *ClientWithResponses) SetMemberQuotaDefaultsWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseSetMemberQuotaDefaultsResp(rsp)
+}
+
+// ListRuntimeRolloutsWithResponse 列出 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /runtime-rollouts (the `ListRuntimeRollouts` operationId).
+func (c *ClientWithResponses) ListRuntimeRolloutsWithResponse(ctx context.Context, params *ListRuntimeRolloutsParams, reqEditors ...RequestEditorFn) (*ListRuntimeRolloutsResp, error) {
+	rsp, err := c.ListRuntimeRollouts(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListRuntimeRolloutsResp(rsp)
+}
+
+// CreateRuntimeRolloutWithBodyWithResponse 创建 Runtime 发布计划并设为平台默认版本
+//
+// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /runtime-rollouts (the `CreateRuntimeRollout` operationId).
+func (c *ClientWithResponses) CreateRuntimeRolloutWithBodyWithResponse(ctx context.Context, params *CreateRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateRuntimeRolloutResp, error) {
+	rsp, err := c.CreateRuntimeRolloutWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateRuntimeRolloutResp(rsp)
+}
+
+// CreateRuntimeRolloutWithResponse 创建 Runtime 发布计划并设为平台默认版本
+//
+// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /runtime-rollouts (the `CreateRuntimeRollout` operationId).
+func (c *ClientWithResponses) CreateRuntimeRolloutWithResponse(ctx context.Context, params *CreateRuntimeRolloutParams, body CreateRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateRuntimeRolloutResp, error) {
+	rsp, err := c.CreateRuntimeRollout(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateRuntimeRolloutResp(rsp)
+}
+
+// GetRuntimeRolloutWithResponse 获取 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /runtime-rollouts/{rollout} (the `GetRuntimeRollout` operationId).
+func (c *ClientWithResponses) GetRuntimeRolloutWithResponse(ctx context.Context, rollout string, reqEditors ...RequestEditorFn) (*GetRuntimeRolloutResp, error) {
+	rsp, err := c.GetRuntimeRollout(ctx, rollout, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetRuntimeRolloutResp(rsp)
+}
+
+// CancelRuntimeRolloutWithResponse 取消 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /runtime-rollouts/{rollout}:cancel (the `CancelRuntimeRollout` operationId).
+func (c *ClientWithResponses) CancelRuntimeRolloutWithResponse(ctx context.Context, rollout string, params *CancelRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*CancelRuntimeRolloutResp, error) {
+	rsp, err := c.CancelRuntimeRollout(ctx, rollout, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCancelRuntimeRolloutResp(rsp)
+}
+
+// PauseRuntimeRolloutWithResponse 暂停 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /runtime-rollouts/{rollout}:pause (the `PauseRuntimeRollout` operationId).
+func (c *ClientWithResponses) PauseRuntimeRolloutWithResponse(ctx context.Context, rollout string, params *PauseRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*PauseRuntimeRolloutResp, error) {
+	rsp, err := c.PauseRuntimeRollout(ctx, rollout, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseRuntimeRolloutResp(rsp)
+}
+
+// PromoteRuntimeRolloutWithBodyWithResponse 扩大灰度比例 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /runtime-rollouts/{rollout}:promote (the `PromoteRuntimeRollout` operationId).
+func (c *ClientWithResponses) PromoteRuntimeRolloutWithBodyWithResponse(ctx context.Context, rollout string, params *PromoteRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PromoteRuntimeRolloutResp, error) {
+	rsp, err := c.PromoteRuntimeRolloutWithBody(ctx, rollout, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePromoteRuntimeRolloutResp(rsp)
+}
+
+// PromoteRuntimeRolloutWithResponse 扩大灰度比例 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /runtime-rollouts/{rollout}:promote (the `PromoteRuntimeRollout` operationId).
+func (c *ClientWithResponses) PromoteRuntimeRolloutWithResponse(ctx context.Context, rollout string, params *PromoteRuntimeRolloutParams, body PromoteRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*PromoteRuntimeRolloutResp, error) {
+	rsp, err := c.PromoteRuntimeRollout(ctx, rollout, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePromoteRuntimeRolloutResp(rsp)
+}
+
+// ResumeRuntimeRolloutWithResponse 恢复 Runtime 发布计划
+//
+// 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /runtime-rollouts/{rollout}:resume (the `ResumeRuntimeRollout` operationId).
+func (c *ClientWithResponses) ResumeRuntimeRolloutWithResponse(ctx context.Context, rollout string, params *ResumeRuntimeRolloutParams, reqEditors ...RequestEditorFn) (*ResumeRuntimeRolloutResp, error) {
+	rsp, err := c.ResumeRuntimeRollout(ctx, rollout, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResumeRuntimeRolloutResp(rsp)
 }
 
 // ListRuntimesWithResponse Runtime 版本列表
@@ -62147,6 +63661,419 @@ func ParseSetMemberQuotaDefaultsResp(rsp *http.Response) (*SetMemberQuotaDefault
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest TenantQuota
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListRuntimeRolloutsResp parses an HTTP response from a ListRuntimeRolloutsWithResponse call
+func ParseListRuntimeRolloutsResp(rsp *http.Response) (*ListRuntimeRolloutsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListRuntimeRolloutsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RuntimeRolloutList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateRuntimeRolloutResp parses an HTTP response from a CreateRuntimeRolloutWithResponse call
+func ParseCreateRuntimeRolloutResp(rsp *http.Response) (*CreateRuntimeRolloutResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateRuntimeRolloutResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest RuntimeRollout
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetRuntimeRolloutResp parses an HTTP response from a GetRuntimeRolloutWithResponse call
+func ParseGetRuntimeRolloutResp(rsp *http.Response) (*GetRuntimeRolloutResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetRuntimeRolloutResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RuntimeRollout
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCancelRuntimeRolloutResp parses an HTTP response from a CancelRuntimeRolloutWithResponse call
+func ParseCancelRuntimeRolloutResp(rsp *http.Response) (*CancelRuntimeRolloutResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CancelRuntimeRolloutResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RuntimeRollout
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePauseRuntimeRolloutResp parses an HTTP response from a PauseRuntimeRolloutWithResponse call
+func ParsePauseRuntimeRolloutResp(rsp *http.Response) (*PauseRuntimeRolloutResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PauseRuntimeRolloutResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RuntimeRollout
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePromoteRuntimeRolloutResp parses an HTTP response from a PromoteRuntimeRolloutWithResponse call
+func ParsePromoteRuntimeRolloutResp(rsp *http.Response) (*PromoteRuntimeRolloutResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PromoteRuntimeRolloutResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RuntimeRollout
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResumeRuntimeRolloutResp parses an HTTP response from a ResumeRuntimeRolloutWithResponse call
+func ParseResumeRuntimeRolloutResp(rsp *http.Response) (*ResumeRuntimeRolloutResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResumeRuntimeRolloutResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RuntimeRollout
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

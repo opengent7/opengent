@@ -301,6 +301,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &breakGlassSweepWorker{c: c})
 	river.AddWorker(ws, &tenantPurgeWorker{c: c})
 	river.AddWorker(ws, &snapshotScheduleWorker{c: c})
+	river.AddWorker(ws, &runtimeRolloutWorker{c: c})
 	river.AddWorker(ws, &egressSyncWorker{c: c})
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
@@ -318,6 +319,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(ReclaimCheckInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return ReclaimSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(RuntimeRolloutInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return RuntimeRolloutSweepArgs{}, nil },
 			nil,
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(SnapshotScheduleInterval),
@@ -502,4 +507,29 @@ func (w *egressExpiryWorker) Work(ctx context.Context, job *river.Job[EgressExpi
 		return nil
 	}
 	return w.c.egress.NotifyEgressExpiry(ctx, job.Args.TenantID, job.Args.RuleID, job.Args.ExpiresAt)
+}
+
+// RuntimeRolloutInterval is the release and blocked-version reconciliation interval.
+const RuntimeRolloutInterval = 5 * time.Minute
+
+// RuntimeRolloutSweepArgs reconciles rollouts and blocked versions every five minutes.
+type RuntimeRolloutSweepArgs struct{}
+
+// Kind implements river.JobArgs.
+func (RuntimeRolloutSweepArgs) Kind() string { return "runtime_rollout_sweep" }
+
+// InsertOpts prevents overlapping periodic work; the next sweep retries failures.
+func (RuntimeRolloutSweepArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
+
+type runtimeRolloutWorker struct {
+	river.WorkerDefaults[RuntimeRolloutSweepArgs]
+	c *Controller
+}
+
+func (w *runtimeRolloutWorker) Work(ctx context.Context, _ *river.Job[RuntimeRolloutSweepArgs]) error {
+	return w.c.sweepRuntimeRollouts(ctx)
+}
+
+func (w *runtimeRolloutWorker) Timeout(*river.Job[RuntimeRolloutSweepArgs]) time.Duration {
+	return 5 * time.Minute
 }

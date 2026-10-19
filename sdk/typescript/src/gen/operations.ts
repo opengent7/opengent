@@ -529,17 +529,48 @@ export const operations = {
       path: "/runtimes/{runtime_version}:block",
       operationId: "blockRuntime",
     },
+    cancelRollout: {
+      method: "post",
+      path: "/runtime-rollouts/{rollout}:cancel",
+      operationId: "cancelRuntimeRollout",
+    },
     create: { method: "post", path: "/runtimes", operationId: "createRuntime" },
+    createRollout: {
+      method: "post",
+      path: "/runtime-rollouts",
+      operationId: "createRuntimeRollout",
+    },
     deprecate: {
       method: "post",
       path: "/runtimes/{runtime_version}:deprecate",
       operationId: "deprecateRuntime",
     },
+    getRollout: {
+      method: "get",
+      path: "/runtime-rollouts/{rollout}",
+      operationId: "getRuntimeRollout",
+    },
     list: { method: "get", path: "/runtimes", operationId: "listRuntimes" },
+    listRollouts: { method: "get", path: "/runtime-rollouts", operationId: "listRuntimeRollouts" },
+    pauseRollout: {
+      method: "post",
+      path: "/runtime-rollouts/{rollout}:pause",
+      operationId: "pauseRuntimeRollout",
+    },
+    promoteRollout: {
+      method: "post",
+      path: "/runtime-rollouts/{rollout}:promote",
+      operationId: "promoteRuntimeRollout",
+    },
     publish: {
       method: "post",
       path: "/runtimes/{runtime_version}:publish",
       operationId: "publishRuntime",
+    },
+    resumeRollout: {
+      method: "post",
+      path: "/runtime-rollouts/{rollout}:resume",
+      operationId: "resumeRuntimeRollout",
     },
     setDefault: {
       method: "post",
