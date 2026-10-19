@@ -2823,6 +2823,33 @@ func (e UpdateTargetRequestMinSandboxLevel) Valid() bool {
 	}
 }
 
+// Defines values for UsageReportGroupBy.
+const (
+	UsageReportGroupByInstance      UsageReportGroupBy = "instance"
+	UsageReportGroupByInstanceClass UsageReportGroupBy = "instance_class"
+	UsageReportGroupByMember        UsageReportGroupBy = "member"
+	UsageReportGroupByProject       UsageReportGroupBy = "project"
+	UsageReportGroupByTarget        UsageReportGroupBy = "target"
+)
+
+// Valid indicates whether the value is a known member of the UsageReportGroupBy enum.
+func (e UsageReportGroupBy) Valid() bool {
+	switch e {
+	case UsageReportGroupByInstance:
+		return true
+	case UsageReportGroupByInstanceClass:
+		return true
+	case UsageReportGroupByMember:
+		return true
+	case UsageReportGroupByProject:
+		return true
+	case UsageReportGroupByTarget:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UserPreferencesColorTheme.
 const (
 	Blue   UserPreferencesColorTheme = "blue"
@@ -3123,6 +3150,60 @@ func (e ListSecretsParamsScope) Valid() bool {
 	case ListSecretsParamsScopeTenant:
 		return true
 	case ListSecretsParamsScopeUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetUsageReportParamsGroupBy.
+const (
+	GetUsageReportParamsGroupByInstance      GetUsageReportParamsGroupBy = "instance"
+	GetUsageReportParamsGroupByInstanceClass GetUsageReportParamsGroupBy = "instance_class"
+	GetUsageReportParamsGroupByMember        GetUsageReportParamsGroupBy = "member"
+	GetUsageReportParamsGroupByProject       GetUsageReportParamsGroupBy = "project"
+	GetUsageReportParamsGroupByTarget        GetUsageReportParamsGroupBy = "target"
+)
+
+// Valid indicates whether the value is a known member of the GetUsageReportParamsGroupBy enum.
+func (e GetUsageReportParamsGroupBy) Valid() bool {
+	switch e {
+	case GetUsageReportParamsGroupByInstance:
+		return true
+	case GetUsageReportParamsGroupByInstanceClass:
+		return true
+	case GetUsageReportParamsGroupByMember:
+		return true
+	case GetUsageReportParamsGroupByProject:
+		return true
+	case GetUsageReportParamsGroupByTarget:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExportUsageReportParamsGroupBy.
+const (
+	ExportUsageReportParamsGroupByInstance      ExportUsageReportParamsGroupBy = "instance"
+	ExportUsageReportParamsGroupByInstanceClass ExportUsageReportParamsGroupBy = "instance_class"
+	ExportUsageReportParamsGroupByMember        ExportUsageReportParamsGroupBy = "member"
+	ExportUsageReportParamsGroupByProject       ExportUsageReportParamsGroupBy = "project"
+	ExportUsageReportParamsGroupByTarget        ExportUsageReportParamsGroupBy = "target"
+)
+
+// Valid indicates whether the value is a known member of the ExportUsageReportParamsGroupBy enum.
+func (e ExportUsageReportParamsGroupBy) Valid() bool {
+	switch e {
+	case ExportUsageReportParamsGroupByInstance:
+		return true
+	case ExportUsageReportParamsGroupByInstanceClass:
+		return true
+	case ExportUsageReportParamsGroupByMember:
+		return true
+	case ExportUsageReportParamsGroupByProject:
+		return true
+	case ExportUsageReportParamsGroupByTarget:
 		return true
 	default:
 		return false
@@ -5827,6 +5908,38 @@ type UpdateTargetRequest struct {
 // UpdateTargetRequestMinSandboxLevel defines model for UpdateTargetRequest.MinSandboxLevel.
 type UpdateTargetRequestMinSandboxLevel string
 
+// UsageMetrics defines model for UsageMetrics.
+type UsageMetrics struct {
+	InstanceRunningSeconds float64 `json:"instance_running_seconds"`
+	MemoryGibSeconds       float64 `json:"memory_gib_seconds"`
+	StorageGibHours        float64 `json:"storage_gib_hours"`
+	VcpuSeconds            float64 `json:"vcpu_seconds"`
+	WakeCount              float64 `json:"wake_count"`
+}
+
+// UsageReport defines model for UsageReport.
+type UsageReport struct {
+	From    openapi_types.Date `json:"from"`
+	GroupBy UsageReportGroupBy `json:"group_by"`
+	Items   []UsageReportRow   `json:"items"`
+	To      openapi_types.Date `json:"to"`
+	Totals  UsageMetrics       `json:"totals"`
+	Tz      string             `json:"tz"`
+}
+
+// UsageReportGroupBy defines model for UsageReport.GroupBy.
+type UsageReportGroupBy string
+
+// UsageReportRow defines model for UsageReportRow.
+type UsageReportRow struct {
+	// Key 分组的 ID（实例规格时为规格的 key）；没有执行目标的记录为空字符串
+	Key string `json:"key"`
+
+	// Label 显示名（项目名、成员姓名或邮箱、实例名、机器名）；对象已删除时为 ID
+	Label   string       `json:"label"`
+	Metrics UsageMetrics `json:"metrics"`
+}
+
 // User defines model for User.
 type User struct {
 	Email              string           `json:"email"`
@@ -7473,6 +7586,48 @@ type GetDailyUsageParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
+
+// GetUsageReportParams defines parameters for GetUsageReport.
+type GetUsageReportParams struct {
+	GroupBy GetUsageReportParamsGroupBy `form:"group_by" json:"group_by"`
+
+	// From 起始日期（含，按 `tz` 划分），默认结束日期前 29 天
+	From *openapi_types.Date `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（含），默认今天；范围最长 366 天
+	To *openapi_types.Date `form:"to,omitempty" json:"to,omitempty"`
+
+	// Tz IANA 时区名，默认 UTC
+	Tz        *string `form:"tz,omitempty" json:"tz,omitempty"`
+	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetUsageReportParamsGroupBy defines parameters for GetUsageReport.
+type GetUsageReportParamsGroupBy string
+
+// ExportUsageReportParams defines parameters for ExportUsageReport.
+type ExportUsageReportParams struct {
+	GroupBy ExportUsageReportParamsGroupBy `form:"group_by" json:"group_by"`
+
+	// From 起始日期（含，按 `tz` 划分），默认结束日期前 29 天
+	From *openapi_types.Date `form:"from,omitempty" json:"from,omitempty"`
+
+	// To 结束日期（含），默认今天；范围最长 366 天
+	To *openapi_types.Date `form:"to,omitempty" json:"to,omitempty"`
+
+	// Tz IANA 时区名，默认 UTC
+	Tz        *string `form:"tz,omitempty" json:"tz,omitempty"`
+	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ExportUsageReportParamsGroupBy defines parameters for ExportUsageReport.
+type ExportUsageReportParamsGroupBy string
 
 // CreateAgentPluginJSONRequestBody defines body for CreateAgentPlugin for application/json ContentType.
 type CreateAgentPluginJSONRequestBody = CreateAgentPluginRequest
@@ -10650,6 +10805,23 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /usage/daily (the `GetDailyUsage` operationId).
 	GetDailyUsage(ctx context.Context, params *GetDailyUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetUsageReport 用量报表
+	//
+	// 按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
+	// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /usage/report (the `GetUsageReport` operationId).
+	GetUsageReport(ctx context.Context, params *GetUsageReportParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ExportUsageReport 导出用量报表（CSV）
+	//
+	// 与 `getUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头，指标单位与 JSON 相同）。导出写审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /usage/report/export (the `ExportUsageReport` operationId).
+	ExportUsageReport(ctx context.Context, params *ExportUsageReportParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // ListAgentPlugins Agent 插件列表
@@ -16463,6 +16635,43 @@ func (c *Client) SuspendTenant(ctx context.Context, tenant TenantPath, params *S
 // Corresponds with GET /usage/daily (the `GetDailyUsage` operationId).
 func (c *Client) GetDailyUsage(ctx context.Context, params *GetDailyUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetDailyUsageRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetUsageReport 用量报表
+//
+// 按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
+// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /usage/report (the `GetUsageReport` operationId).
+func (c *Client) GetUsageReport(ctx context.Context, params *GetUsageReportParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetUsageReportRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ExportUsageReport 导出用量报表（CSV）
+//
+// 与 `getUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头，指标单位与 JSON 相同）。导出写审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /usage/report/export (the `ExportUsageReport` operationId).
+func (c *Client) ExportUsageReport(ctx context.Context, params *ExportUsageReportParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExportUsageReportRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -29272,6 +29481,228 @@ func NewGetDailyUsageRequest(server string, params *GetDailyUsageParams) (*http.
 	return req, nil
 }
 
+// NewGetUsageReportRequest constructs an http.Request for the GetUsageReport method
+func NewGetUsageReportRequest(server string, params *GetUsageReportParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/usage/report")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "group_by", params.GroupBy, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Tz != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tz", *params.Tz, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewExportUsageReportRequest constructs an http.Request for the ExportUsageReport method
+func NewExportUsageReportRequest(server string, params *ExportUsageReportParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/usage/report/export")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "group_by", params.GroupBy, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Tz != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tz", *params.Tz, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -32424,6 +32855,27 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /usage/daily (the `GetDailyUsage` operationId).
 	GetDailyUsageWithResponse(ctx context.Context, params *GetDailyUsageParams, reqEditors ...RequestEditorFn) (*GetDailyUsageResp, error)
+
+	// GetUsageReportWithResponse 用量报表
+	//
+	// 按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
+	// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /usage/report (the `GetUsageReport` operationId).
+	GetUsageReportWithResponse(ctx context.Context, params *GetUsageReportParams, reqEditors ...RequestEditorFn) (*GetUsageReportResp, error)
+
+	// ExportUsageReportWithResponse 导出用量报表（CSV）
+	//
+	// 与 `getUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头，指标单位与 JSON 相同）。导出写审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /usage/report/export (the `ExportUsageReport` operationId).
+	ExportUsageReportWithResponse(ctx context.Context, params *ExportUsageReportParams, reqEditors ...RequestEditorFn) (*ExportUsageReportResp, error)
 }
 
 type ListAgentPluginsResp struct {
@@ -46882,6 +47334,144 @@ func (r GetDailyUsageResp) ContentType() string {
 	return ""
 }
 
+type GetUsageReportResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UsageReport
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetUsageReportResp) GetJSON200() *UsageReport {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetUsageReportResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetUsageReportResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetUsageReportResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetUsageReportResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetUsageReportResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetUsageReportResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetUsageReportResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetUsageReportResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ExportUsageReportResp200Headers the declared response headers of an HTTP 200 response for ExportUsageReport
+type ExportUsageReportResp200Headers struct {
+	ContentDisposition *string
+}
+
+type ExportUsageReportResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *ExportUsageReportResp200Headers
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ExportUsageReportResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ExportUsageReportResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ExportUsageReportResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ExportUsageReportResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ExportUsageReportResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ExportUsageReportResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ExportUsageReportResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ExportUsageReportResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ListAgentPluginsWithResponse Agent 插件列表
 //
 // 租户管理员看到全部插件；其他成员只看到已发布（有确认的版本）且未停用的插件。指定 `project_id` 时 `mode` 为该项目生效的下发方式。
@@ -51771,6 +52361,39 @@ func (c *ClientWithResponses) GetDailyUsageWithResponse(ctx context.Context, par
 		return nil, err
 	}
 	return ParseGetDailyUsageResp(rsp)
+}
+
+// GetUsageReportWithResponse 用量报表
+//
+// 按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
+// 用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /usage/report (the `GetUsageReport` operationId).
+func (c *ClientWithResponses) GetUsageReportWithResponse(ctx context.Context, params *GetUsageReportParams, reqEditors ...RequestEditorFn) (*GetUsageReportResp, error) {
+	rsp, err := c.GetUsageReport(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetUsageReportResp(rsp)
+}
+
+// ExportUsageReportWithResponse 导出用量报表（CSV）
+//
+// 与 `getUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头，指标单位与 JSON 相同）。导出写审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /usage/report/export (the `ExportUsageReport` operationId).
+func (c *ClientWithResponses) ExportUsageReportWithResponse(ctx context.Context, params *ExportUsageReportParams, reqEditors ...RequestEditorFn) (*ExportUsageReportResp, error) {
+	rsp, err := c.ExportUsageReport(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseExportUsageReportResp(rsp)
 }
 
 // ParseListAgentPluginsResp parses an HTTP response from a ListAgentPluginsWithResponse call
@@ -63136,6 +63759,120 @@ func ParseGetDailyUsageResp(rsp *http.Response) (*GetDailyUsageResp, error) {
 		}
 		response.JSON404 = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseGetUsageReportResp parses an HTTP response from a GetUsageReportWithResponse call
+func ParseGetUsageReportResp(rsp *http.Response) (*GetUsageReportResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetUsageReportResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UsageReport
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseExportUsageReportResp parses an HTTP response from a ExportUsageReportWithResponse call
+func ParseExportUsageReportResp(rsp *http.Response) (*ExportUsageReportResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ExportUsageReportResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers ExportUsageReportResp200Headers
+		if values := rsp.Header.Values("Content-Disposition"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Content-Disposition", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ContentDisposition = &value
+		}
+		response.Headers200 = &headers
 	}
 
 	return response, nil

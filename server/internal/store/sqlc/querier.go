@@ -625,6 +625,13 @@ type Querier interface {
 	// 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
 	// 卷用量：时间段内采样的平均字节数 × 时长（小时）。
 	UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error)
+	UsageInstanceLabels(ctx context.Context, arg UsageInstanceLabelsParams) ([]UsageInstanceLabelsRow, error)
+	// 成员的显示名（只限本租户的成员）。
+	UsageMemberLabels(ctx context.Context, arg UsageMemberLabelsParams) ([]UsageMemberLabelsRow, error)
+	UsageProjectLabels(ctx context.Context, arg UsageProjectLabelsParams) ([]UsageProjectLabelsRow, error)
+	// 用量报表：按分组维度与指标汇总 [since, until) 内的小时记录；project_ids 非空时只统计这些项目（项目管理员）。
+	UsageReport(ctx context.Context, arg UsageReportParams) ([]UsageReportRow, error)
+	UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

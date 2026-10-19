@@ -713,5 +713,6 @@ export const operations = {
   },
   usage: {
     getDaily: { method: "get", path: "/usage/daily", operationId: "getDailyUsage" },
+    getReport: { method: "get", path: "/usage/report", operationId: "getUsageReport" },
   },
 } as const;

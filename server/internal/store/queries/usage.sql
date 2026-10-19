@@ -114,3 +114,32 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND type = 'wake' AND status = 'succeede
   AND finished_at >= sqlc.arg('since')::timestamptz
   AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
 GROUP BY day ORDER BY day;
+
+-- name: UsageReport :many
+-- 用量报表：按分组维度与指标汇总 [since, until) 内的小时记录；project_ids 非空时只统计这些项目（项目管理员）。
+SELECT (CASE sqlc.arg('group_by')::text
+            WHEN 'project' THEN project_id
+            WHEN 'member' THEN user_id
+            WHEN 'instance' THEN instance_id
+            WHEN 'target' THEN target_id
+            ELSE instance_class END)::text AS key,
+       metric, sum(value)::float8 AS total
+FROM usage_records
+WHERE tenant_id = sqlc.arg('tenant_id') AND period_start >= sqlc.arg('since') AND period_start < sqlc.arg('until')
+  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('project_ids')::text[] IS NULL OR project_id = ANY(sqlc.narg('project_ids')::text[]))
+GROUP BY 1, 2;
+
+-- name: UsageInstanceLabels :many
+SELECT id, name FROM agent_instances WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);
+
+-- name: UsageTargetLabels :many
+SELECT id, name FROM execution_targets WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);
+
+-- name: UsageProjectLabels :many
+SELECT id, name FROM projects WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);
+
+-- name: UsageMemberLabels :many
+-- 成员的显示名（只限本租户的成员）。
+SELECT u.id, u.name, u.email FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.tenant_id = $1 AND u.id = ANY(sqlc.arg('ids')::text[]);
