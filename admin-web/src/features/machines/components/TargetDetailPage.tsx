@@ -30,6 +30,7 @@ import { ConnectTargetWizard } from "~/features/machines/components/ConnectTarge
 import { K8sCredentialCard } from "~/features/machines/components/K8sCredentialCard";
 import { SandboxTargetCard } from "~/features/machines/components/SandboxTargetCard";
 import { NodesTable } from "~/features/machines/components/NodesTable";
+import { TrustedHostBadge } from "~/features/machines/components/TrustedHostBadge";
 import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
 import { formatLabels, parseLabels } from "~/features/machines/labels";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -72,6 +73,7 @@ export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProp
             <span className="text-xs text-muted-foreground">
               {t(`machines:types.${query.data.type}`)}
             </span>
+            {query.data.type === "ssh" ? <TrustedHostBadge /> : null}
           </div>
         )}
       </div>

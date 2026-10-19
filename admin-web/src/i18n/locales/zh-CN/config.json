@@ -24,6 +24,7 @@
     "deleteDescription": "{name} 将不能再用于新建实例，已有实例不受影响。",
     "empty": "还没有规格",
     "sandboxHelp": "本版本 Docker 机器只支持 standard；gvisor / kata 需要 Kubernetes 机器（即将支持）。",
+    "sshSandboxHelp": "SSH 主机与宿主机共享内核，因此允许 SSH 的规格只能使用 standard；gvisor 和 kata 需要 Kubernetes 机器。",
     "capableTargets": "当前有 {count} 台就绪的机器支持 {level}。",
     "fields": {
       "name": "名称",
@@ -41,6 +42,7 @@
       "key": "1–63 个小写字母、数字或连字符，以字母或数字开头",
       "targetTypes": "至少选择一种机器类型",
       "dockerStandard": "允许 Docker 时沙箱等级只能是 standard",
+      "sshStandard": "SSH 主机与宿主机共享内核，允许 SSH 时沙箱等级只能是 standard",
       "defaultAllProjects": "默认规格必须对全部项目可用"
     }
   },

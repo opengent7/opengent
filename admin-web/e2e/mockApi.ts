@@ -54,7 +54,7 @@ type ProjectMemberRow = {
 type TargetRow = {
   id: string;
   name: string;
-  type: "docker" | "kubernetes" | "sandbox";
+  type: "docker" | "kubernetes" | "sandbox" | "ssh";
   access_mode?: "agent" | "api";
   sandbox?: Record<string, unknown> & { key_last4: string; check?: Record<string, unknown> };
   visibility: "tenant" | "projects";
@@ -1041,7 +1041,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       const b = body();
       if (
         b.sandbox_level !== "standard" &&
-        (b.allowed_target_types as string[]).includes("docker")
+        (b.allowed_target_types as string[]).some((type) => type === "docker" || type === "ssh")
       ) {
         return error(route, 400, "INVALID_ARGUMENT");
       }
@@ -1438,7 +1438,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (tok) {
       tokenIssued = true;
       nodePolls = 0;
-      if (state.targets.find((t) => t.id === tok[1])?.type === "kubernetes") {
+      const targetType = state.targets.find((t) => t.id === tok[1])?.type;
+      if (targetType === "kubernetes") {
         return json(route, 201, {
           token: "ogn_test",
           expires_at: "2099-01-01T00:00:00Z",
@@ -1448,7 +1449,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       return json(route, 201, {
         token: "ogn_test",
         expires_at: "2099-01-01T00:00:00Z",
-        install_command: `(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%s' 'ogn_test' > "$og_token_file"; curl -fsSL --proto '=https' --proto-redir '=https' https://opengent.example.com/install/node.sh | sudo bash -s -- --url https://opengent.example.com --mode docker --enroll opengent.example.com:8443 --hub opengent.example.com:8444 --server-name opengent.example.com --ca-fingerprint abc123 --token-file "$og_token_file")`,
+        install_command: `(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%s' 'ogn_test' > "$og_token_file"; curl -fsSL --proto '=https' --proto-redir '=https' https://opengent.example.com/install/node.sh | sudo bash -s -- --url https://opengent.example.com --mode '${targetType === "ssh" ? "ssh" : "docker"}' --enroll opengent.example.com:8443 --hub opengent.example.com:8444 --server-name opengent.example.com --ca-fingerprint abc123 --token-file "$og_token_file")`,
       });
     }
     const nodes = /^GET \/targets\/([^/:]+)\/nodes$/.exec(key);

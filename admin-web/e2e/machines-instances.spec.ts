@@ -8,7 +8,7 @@ test.describe("machines", () => {
     await page.goto("./t/acme/targets");
     await page.getByRole("button", { name: "接入机器" }).first().click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("button", { name: /SSH/ })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: /SSH/ })).toBeEnabled();
     await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByLabel("名称").fill("edge");
     await dialog.getByLabel("标签").fill("zone=sh-a");

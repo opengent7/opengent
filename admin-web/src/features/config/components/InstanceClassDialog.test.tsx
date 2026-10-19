@@ -1,0 +1,74 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import { InstanceClassDialog } from "~/features/config/components/InstanceClassDialog";
+
+afterEach(() => vi.restoreAllMocks());
+
+function setup() {
+  vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  const create = vi.spyOn(api.instanceClasses, "create").mockImplementation(async ({ body }) => ({
+    id: "icl_ssh",
+    ...body,
+    allowed_target_types: body.allowed_target_types ?? [],
+    allowed_project_ids: body.allowed_project_ids ?? [],
+  }));
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const onClose = vi.fn();
+  render(
+    <QueryClientProvider client={client}>
+      <InstanceClassDialog tenant="acme" initial={null} onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  return { create, onClose };
+}
+
+it("forces the standard sandbox when SSH is allowed and submits the SSH target type", async () => {
+  const user = userEvent.setup();
+  const { create, onClose } = setup();
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.click(dialog.getByRole("button", { name: "gvisor" }));
+  await user.click(dialog.getByRole("checkbox", { name: "SSH" }));
+
+  expect(dialog.getByRole("button", { name: "gvisor" })).toBeDisabled();
+  expect(dialog.getByRole("button", { name: "kata" })).toBeDisabled();
+  expect(
+    dialog.getByText(
+      "SSH 主机与宿主机共享内核，因此允许 SSH 的规格只能使用 standard；gvisor 和 kata 需要 Kubernetes 机器。",
+    ),
+  ).toBeVisible();
+
+  await user.click(dialog.getByRole("checkbox", { name: "SSH" }));
+  expect(dialog.getByRole("button", { name: "gvisor" })).toBeEnabled();
+  expect(dialog.getByRole("button", { name: "kata" })).toBeEnabled();
+
+  await user.click(dialog.getByRole("checkbox", { name: "SSH" }));
+  await user.click(dialog.getByRole("checkbox", { name: "Docker" }));
+  await user.type(dialog.getByLabelText("名称"), "SSH standard");
+  await user.type(dialog.getByLabelText("标识"), "ssh-standard");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith({
+      body: {
+        key: "ssh-standard",
+        name: "SSH standard",
+        cpu_millis: 2000,
+        memory_bytes: 4 * 1024 ** 3,
+        disk_bytes: 20 * 1024 ** 3,
+        sandbox_level: "standard",
+        allowed_target_types: ["ssh"],
+        allowed_project_ids: [],
+        default: false,
+      },
+    }),
+  );
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+});
