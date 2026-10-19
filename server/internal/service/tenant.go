@@ -16,6 +16,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
@@ -31,11 +32,15 @@ type PasswordHasher interface {
 
 // TenantService 解析请求的租户并提供租户管理（需求文档 §6.8.2、§6.8.4）。
 type TenantService struct {
-	store  Store
-	audit  *audit.Recorder
-	hasher PasswordHasher
-	stops  InstanceStopper
+	store    Store
+	audit    *audit.Recorder
+	hasher   PasswordHasher
+	stops    InstanceStopper
+	notifier *notify.Notifier
 }
+
+// SetNotifier 设置通知（修改受控访问审批方式时通知全体成员）；不设置时只写审计。
+func (s *TenantService) SetNotifier(n *notify.Notifier) { s.notifier = n }
 
 // InstanceStopper 在调用方的事务中停止匹配的实例（*lifecycle.Queue 满足该接口）。
 type InstanceStopper interface {

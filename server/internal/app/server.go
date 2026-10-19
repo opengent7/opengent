@@ -141,6 +141,8 @@ type Server struct {
 	DB *store.Store
 	// Reclaim 是长期未用回收的检查（由生命周期队列周期执行；测试中可直接调用）。
 	Reclaim *service.ReclaimService
+	// BreakGlass 是受控访问（M5 B1），集成测试直接驱动到期回收。
+	BreakGlass *service.BreakGlassService
 }
 
 // eventPruneInterval 是清理过期事件的间隔。
@@ -352,6 +354,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		instances.EnableSnapshots()
 	}
 	tenants := service.NewTenantService(db, rec, hasher, lc.Queue)
+	tenants.SetNotifier(notifier)
+	breakGlass := service.NewBreakGlassService(db, rec, clk, notifier, instances, lc.Controller, logger.With("component", "break-glass"))
 	bus := pubsub.NewPostgres(db.Pool(), logger)
 	policies := service.NewLifecyclePolicyService(db, rec, clk)
 	snapshots := service.NewSnapshotService(db, rec, snapshotObjects)
@@ -360,6 +364,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
 		Members:         service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue),
 		ServiceAccounts: service.NewSAService(db, rec, clk),
+		BreakGlass:      breakGlass,
 		Catalog:         service.NewCatalogService(db, rec, clk),
 		Notifications:   service.NewNotificationService(db, rec, clk),
 		SSO: service.NewSSOService(db, rec, box, authSvc,
@@ -416,7 +421,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		reclaim.EnableSnapshots(snapshots)
 	}
 	lc.Controller.SetReclaimSweeper(reclaim)
-	return &Server{Reclaim: reclaim, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
+	lc.Controller.SetBreakGlassSweeper(breakGlass)
+	return &Server{Reclaim: reclaim, BreakGlass: breakGlass, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

@@ -212,8 +212,8 @@ func providerReloadFile(home, t3Home string, revision int64, now time.Time) (Fil
 }
 
 // IssuePairing 签发一次性配对凭据。
-func (a *AgentExec) IssuePairing(ctx context.Context, scopes []string) (*Pairing, error) {
-	args := []string{"auth", "pairing", "create", "--json", "--label", "opengent"}
+func (a *AgentExec) IssuePairing(ctx context.Context, scopes []string, label string) (*Pairing, error) {
+	args := []string{"auth", "pairing", "create", "--json", "--label", label}
 	for _, s := range scopes {
 		args = append(args, "--scope", s)
 	}
@@ -246,21 +246,25 @@ func (a *AgentExec) IssueSession(ctx context.Context, scopes []string, ttl, labe
 	return lines[len(lines)-1], nil
 }
 
-// RevokeSessions 吊销全部 T3 会话（成员被移出项目、实例转移等，需求文档 §7.3）。
-func (a *AgentExec) RevokeSessions(ctx context.Context) (int, error) {
+// RevokeSessions 吊销 T3 会话：label 为空时全部（成员被移出项目、实例转移等，需求文档 §7.3），否则只吊销经该标签的
+// 配对凭据建立的会话（受控访问到期或吊销）。
+func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, error) {
 	out, err := a.run(ctx, nil, a.T3Bin, "auth", "session", "list", "--json")
 	if err != nil {
 		return 0, err
 	}
 	var sessions []struct {
 		SessionID string `json:"sessionId"`
+		Client    struct {
+			Label string `json:"label"`
+		} `json:"client"`
 	}
 	if err := json.Unmarshal(lastJSON(out), &sessions); err != nil {
 		return 0, errors.New("unexpected output from t3 auth session list")
 	}
 	n := 0
 	for _, s := range sessions {
-		if s.SessionID == "" {
+		if s.SessionID == "" || (label != "" && s.Client.Label != label) {
 			continue
 		}
 		if _, err := a.run(ctx, nil, a.T3Bin, "auth", "session", "revoke", s.SessionID); err != nil {

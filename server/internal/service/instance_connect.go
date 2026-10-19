@@ -149,6 +149,15 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 	out := &GatewayTicket{Ticket: token, ExpiresAt: now.Add(GatewayTicketTTL)}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		inst, err := ownedInstance(ctx, q, sc.TenantID, instanceID, p)
+		var denied *errs.Error
+		if errors.As(err, &denied) && denied.Code == errs.CodePermissionDenied {
+			// 持有生效中受控访问授权的申请人也可以取票（Gateway 按授权放行，M5 B1）。
+			if _, gerr := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
+				TenantID: sc.TenantID, InstanceID: instanceID, RequesterID: p.UserID, Now: ts(now),
+			}); gerr == nil {
+				err = nil
+			}
+		}
 		if err != nil {
 			return err
 		}

@@ -135,6 +135,11 @@ type ReclaimSweeper interface {
 	SweepReclaim(ctx context.Context, now time.Time) error
 }
 
+// BreakGlassSweeper 结束到期的受控访问授权并吊销实例内的会话（M5 B1）。
+type BreakGlassSweeper interface {
+	Sweep(ctx context.Context, now time.Time) error
+}
+
 // IdleSweeper 检查空闲的运行中实例并发起休眠（L3，由 service 层实现生命周期策略的判定）。
 type IdleSweeper interface {
 	SweepIdle(ctx context.Context, now time.Time) error
@@ -154,6 +159,7 @@ type Controller struct {
 	pausedOps      map[string]struct{}
 	idle           IdleSweeper
 	reclaim        ReclaimSweeper
+	breakGlass     BreakGlassSweeper
 	egress         EgressSyncer
 	usage          UsageRoller
 	caps           CapabilitySource
@@ -1397,6 +1403,16 @@ func (c *Controller) SetUsageRoller(r UsageRoller) { c.usage = r }
 // SetIdleSweeper 设置空闲休眠检查（应用组装时注入，避免 lifecycle 依赖 service）。
 func (c *Controller) SetIdleSweeper(s IdleSweeper) { c.idle = s }
 
+// SetBreakGlassSweeper 设置受控访问到期回收（应用组装时注入）。
+func (c *Controller) SetBreakGlassSweeper(s BreakGlassSweeper) { c.breakGlass = s }
+
+func (c *Controller) sweepBreakGlass(ctx context.Context) error {
+	if c.breakGlass == nil {
+		return nil
+	}
+	return c.breakGlass.Sweep(ctx, timeNow())
+}
+
 // SetReclaimSweeper 设置长期未用回收检查（应用组装时注入）。
 func (c *Controller) SetReclaimSweeper(s ReclaimSweeper) { c.reclaim = s }
 
@@ -1424,4 +1440,35 @@ func (c *Controller) IssuePairing(ctx context.Context, inst sqlc.AgentInstance) 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	return c.agent(inst).IssuePairing(ctx)
+}
+
+// IssueBreakGlassPairing 经 Runtime Agent 签发受控访问的只读配对凭据（需求文档 §7.3，M5 B1）。返回的范围超出请求时
+// （实例上的 Runtime Agent 过旧，忽略了范围）报错，不把凭据交给调用方。
+func (c *Controller) IssueBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, scopes []string, label string) (runtimeagent.Pairing, error) {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return runtimeagent.Pairing{}, errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	p, err := c.agent(inst).IssueBreakGlassPairing(ctx, scopes, label)
+	if err != nil {
+		return runtimeagent.Pairing{}, err
+	}
+	for _, s := range p.Scopes {
+		if !slices.Contains(scopes, s) {
+			return runtimeagent.Pairing{}, fmt.Errorf("the runtime issued scope %q beyond the read-only request; upgrade the instance runtime", s)
+		}
+	}
+	return p, nil
+}
+
+// RevokeBreakGlassSessions 吊销实例内带该标签的受控访问会话（到期或吊销后，尽力而为）。
+func (c *Controller) RevokeBreakGlassSessions(ctx context.Context, inst sqlc.AgentInstance, label string) error {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return nil // 没有运行位置的实例上没有会话
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, err := c.agent(inst).RevokeLabeledSessions(ctx, label)
+	return err
 }

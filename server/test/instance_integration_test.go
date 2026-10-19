@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -204,6 +205,11 @@ type fakeRuntime struct {
 	lastCaps         runtimeagent.Capabilities
 	revokeCalls      atomic.Int32
 	revokeFailures   atomic.Int32
+	// pairingLabels / revokeLabels 记录受控访问（M5 B1）配对与按标签吊销的标签；legacyPairing 模拟忽略请求范围的旧版
+	// Runtime Agent（总是签发成员凭据）。
+	pairingLabels []string
+	revokeLabels  []string
+	legacyPairing atomic.Bool
 	events           []string
 	// drainFails 让 POST /v1/drain 返回 502（排空失败时停止仍要继续）。
 	drainFails atomic.Bool
@@ -274,9 +280,24 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.pushes.Add(1)
 		_ = json.NewEncoder(w).Encode(runtimeagent.SyncResult{})
 	})
-	mux.HandleFunc("POST /v1/pairing", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /v1/pairing", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Scopes []string `json:"scopes"`
+			Label  string   `json:"label"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		scopes := make([]string, 12)
+		for i := range scopes {
+			scopes[i] = "member:" + strconv.Itoa(i)
+		}
+		if req.Label != "" && !rt.legacyPairing.Load() {
+			scopes = req.Scopes
+			rt.mu.Lock()
+			rt.pairingLabels = append(rt.pairingLabels, req.Label)
+			rt.mu.Unlock()
+		}
 		_ = json.NewEncoder(w).Encode(runtimeagent.Pairing{
-			ID: "pair-1", Credential: "PAIRING-SECRET-" + ids.New(ids.Session)[4:12], Scopes: make([]string, 12),
+			ID: "pair-1", Credential: "PAIRING-SECRET-" + ids.New(ids.Session)[4:12], Scopes: scopes,
 			ExpiresAt: "2026-10-11T08:05:00Z",
 		})
 	})
@@ -299,7 +320,18 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		_ = json.NewEncoder(w).Encode(runtimeagent.DrainResult{Settled: true, RuntimeRunning: true})
 	})
-	mux.HandleFunc("POST /v1/sessions:revoke", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /v1/sessions:revoke", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Label string `json:"label"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Label != "" {
+			rt.mu.Lock()
+			rt.revokeLabels = append(rt.revokeLabels, req.Label)
+			rt.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]int{"revoked": 1})
+			return
+		}
 		rt.recordEvent("revoke")
 		rt.revokeCalls.Add(1)
 		if remaining := rt.revokeFailures.Add(-1); remaining >= 0 {

@@ -222,6 +222,30 @@ type BrandAsset struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type BreakGlassGrant struct {
+	ID                string
+	TenantID          string
+	ProjectID         string
+	InstanceID        string
+	OwnerID           string
+	RequesterID       string
+	Reason            string
+	DurationMinutes   int32
+	IncludeFilesystem bool
+	ApprovalMode      string
+	Status            string
+	ApprovalDeadline  pgtype.Timestamptz
+	ActivatedAt       pgtype.Timestamptz
+	ExpiresAt         pgtype.Timestamptz
+	DecidedAt         pgtype.Timestamptz
+	DecidedBy         pgtype.Text
+	RevokedAt         pgtype.Timestamptz
+	RevokedBy         pgtype.Text
+	SessionsRevoked   bool
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type CapabilityAssignment struct {
 	TenantID       string
 	ProjectID      string

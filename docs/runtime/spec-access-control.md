@@ -1,8 +1,8 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-19（服务账号权限修改与 Key 创建并发保护）
-> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
+> 最后核对：2026-10-19（M5 B1：受控访问；服务账号权限修改与 Key 创建并发保护）
+> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
 
@@ -57,7 +57,7 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 | 查看与设置绑定的密钥（`/instances/{id}/secret-bindings`）、Skill / MCP / 插件开关（`/instances/{id}/capabilities`） | ✓ | 403 | 404 |
 | 经 Gateway 进入实例 | ✓ | 404 | 404 |
 
-**成员私有**：管理员可以管理他人实例的生命周期与资源，但不能进入他人实例、读取会话或 Workspace（Break-glass 为 P1）。所有者被移出项目或停用后，自己也不能再操作该实例（管理员可以），其实例转为 `stopped`。
+**成员私有**：管理员可以管理他人实例的生命周期与资源，但不能进入他人实例、读取会话或 Workspace，除非经过受控访问（见下文）。所有者被移出项目或停用后，自己也不能再操作该实例（管理员可以），其实例转为 `stopped`。
 
 ## 个人 API Token
 
@@ -80,6 +80,19 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 - 每个服务账号按 `auth.service_account_rate_limit`（默认每分钟 600 次）单独限流，超过后返回 `429 RATE_LIMITED` 与 `Retry-After`。多副本时各副本独立计数。
 - 服务账号不出现在成员列表、项目成员列表与平台用户列表中，不计入"至少保留一个租户管理员"，也不能通过成员接口修改。
 - 服务账号不能通过成员邀请加入租户；接受旧邀请时也会检查账号类型。服务账号请求只能进入其创建时的所属租户，即使旧版本已留下其他租户的错误成员关系，跨租户请求仍返回 `404`。
+
+## 受控访问（Break-glass）
+
+- **谁能申请：** 租户管理员，或实例所在项目的项目管理员；所有者本人不需要。
+- **申请内容：** 原因（10–500 字）与时长（15–240 分钟，默认 60），可选只读查看文件。同一申请人对同一实例同时只能有一个待审批或生效中的授权。
+- **审批方式：** 租户安全策略 `break_glass_approval`。
+  - `notify`（默认）：立即生效，通知所有者。
+  - `owner_approval`：所有者在 30 分钟内批准后生效，超时自动拒绝。
+  - 修改审批方式时，通知租户全体成员（站内信与邮件）。
+- **使用：** 只有申请人能用授权。`:connect` 签发只读配对凭据，Gateway 按授权放行。
+- **结束：** 所有者、申请人或租户管理员可以随时吊销。到期或吊销后 Gateway 立即拒绝，实例内的受控访问会话随后被吊销（每分钟检查一次）。
+- **通知：** 所有者在申请（或待审批）时收到通知；申请人在批准、拒绝、吊销、到期与审批超时时收到通知。
+- **限制：** 服务账号与 API Token 都不能申请、审批或使用受控访问，这些操作只能以登录会话进行。所有操作都写审计。
 
 ## 审计
 

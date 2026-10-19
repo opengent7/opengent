@@ -99,11 +99,15 @@ type SecurityPolicy struct {
 	AllowMemberCapabilities bool   `json:"allow_member_capabilities"`
 	// AllowDirectModelKeys 允许模型供应商以直接注入方式使用 Key（D-057）；默认允许，关闭后只能代换。
 	AllowDirectModelKeys bool `json:"allow_direct_model_keys"`
+	// BreakGlassApproval 是受控访问的审批方式（需求文档 §7.3）：notify（默认，立即生效并通知所有者）或 owner_approval。
+	BreakGlassApproval string `json:"break_glass_approval"`
 }
 
 // DefaultSecurityPolicy 是未设置时的策略：最低沙箱等级 standard，允许成员自行添加 Skill / MCP（§9.8 默认允许）。
 func DefaultSecurityPolicy() SecurityPolicy {
-	return SecurityPolicy{MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true}
+	return SecurityPolicy{
+		MinSandboxLevel: "standard", AllowMemberCapabilities: true, AllowDirectModelKeys: true, BreakGlassApproval: BreakGlassNotify,
+	}
 }
 
 // ParseSecurityPolicy 解析存储的策略，缺少的字段取默认值。
@@ -122,7 +126,12 @@ func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
 }
 
 // Validate 校验策略。
-func (p SecurityPolicy) Validate() error { return ValidateSandboxLevel(p.MinSandboxLevel) }
+func (p SecurityPolicy) Validate() error {
+	if p.BreakGlassApproval != BreakGlassNotify && p.BreakGlassApproval != BreakGlassOwnerApproval {
+		return ErrInvalidBreakGlassApproval
+	}
+	return ValidateSandboxLevel(p.MinSandboxLevel)
+}
 
 // JSON 返回存储用的 JSON。
 func (p SecurityPolicy) JSON() []byte {

@@ -4,8 +4,9 @@
 // 以 agent 身份启动 T3 Runtime，并通过本地套接字 init.sock 只向 Runtime Agent 开放固定的几个操作：
 //   - start_runtime：写入 agent 家目录下的配置文件与 tmpfs 中的密钥文件（SecretsDir），并（重新）启动 T3 Runtime，
 //     密钥只经环境变量与 tmpfs 文件传给 T3，不写入持久卷；
-//   - issue_pairing：以 agent 身份执行 `t3 auth pairing create`，签发固定权限范围的一次性配对凭据（D-010）；
-//   - revoke_sessions：吊销全部 T3 会话；
+//   - issue_pairing：以 agent 身份执行 `t3 auth pairing create`，签发固定权限范围的一次性配对凭据（D-010）；带 Scopes
+//     与 Label 时签发受控访问（Break-glass）的只读凭据，范围只能取 BreakGlassAllowedScopes；
+//   - revoke_sessions：吊销全部 T3 会话；带 Label 时只吊销该受控访问授权的会话；
 //   - issue_reader_session：以 agent 身份签发只有 orchestration:read 的 T3 会话，供 Runtime Agent 读取编排状态判定活跃度；
 //   - issue_drain_session：以 agent 身份签发只有 environment:maintain 的短期 T3 会话，供 Runtime Agent 在停止前排空 T3；
 //   - status：查询 T3 Runtime 是否在运行；
@@ -58,6 +59,32 @@ var ReaderScopes = []string{"orchestration:read"}
 // 但成员本来就以同一用户身份控制 T3 进程，这里只是不让未认证的回环调用排空。
 var DrainScopes = []string{"environment:maintain"}
 
+// BreakGlassAllowedScopes 是受控访问（需求文档 §7.3）凭据可以使用的范围：只读查看编排状态与文件。
+var BreakGlassAllowedScopes = []string{"orchestration:read", "filesystem:read"}
+
+// breakGlassLabel 是受控访问会话的标签（opengent-break-glass-<授权 ID>），按标签吊销时只匹配这一类。
+var breakGlassLabel = regexp.MustCompile(`^opengent-break-glass-bkg_[a-z0-9]{26}$`)
+
+// ValidBreakGlassPairing 校验受控访问凭据的范围与标签。
+func ValidBreakGlassPairing(scopes []string, label string) error {
+	if !breakGlassLabel.MatchString(label) {
+		return fmt.Errorf("invalid break-glass label %q", label)
+	}
+	if len(scopes) == 0 {
+		return errors.New("break-glass pairing needs at least one scope")
+	}
+	for _, s := range scopes {
+		ok := false
+		for _, a := range BreakGlassAllowedScopes {
+			ok = ok || s == a
+		}
+		if !ok {
+			return fmt.Errorf("scope %q is not allowed for break-glass access", s)
+		}
+	}
+	return nil
+}
+
 // MemberScopes 是平台为成员签发的固定权限范围：T3 标准客户端权限去掉 relay:read，不含 access:* 与 relay:*
 // （需求文档 §7.3）。调用方不能指定其他范围。
 var MemberScopes = []string{
@@ -80,6 +107,9 @@ type Request struct {
 	Capabilities json.RawMessage `json:"capabilities,omitempty"`
 	// Format 是 pack_volumes / unpack_volumes 的快照格式：2 为未压缩的 tar 流（格式 v2，D-058），其他为 tar + zstd。
 	Format int `json:"format,omitempty"`
+	// Scopes 与 Label 用于受控访问：issue_pairing 签发只读凭据，revoke_sessions 只吊销该标签的会话。
+	Scopes []string `json:"scopes,omitempty"`
+	Label  string   `json:"label,omitempty"`
 }
 
 // snapshotFormatRaw 是未压缩 tar 流的快照格式（snapshot.FormatV2）。

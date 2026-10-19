@@ -388,6 +388,191 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/instances/{instance}/break-glass-grants": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 申请受控访问
+     * @description 受控访问（Break-glass，需求文档 §3.2、§7.3，P1）。租户管理员或实例所在项目的项目管理员填写原因（10–500 字）与时长
+     *     （15–240 分钟，默认 60）后申请只读进入他人实例；实例所有者本人不需要申请（`INVALID_ARGUMENT`）。
+     *     租户审批方式为 `notify` 时立即生效并通知所有者；为 `owner_approval` 时等待所有者在 30 分钟内批准，超时自动拒绝。
+     *     同一申请人对同一实例同时只能有一个待审批或生效中的授权（`CONFLICT`）。必须以登录会话调用。
+     *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+     */
+    post: operations["createBreakGlassGrant"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/break-glass-grants": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 受控访问授权列表
+     * @description 申请人看到自己的申请，实例所有者看到自己实例上的授权，项目管理员看到所管理项目中的授权，租户管理员看到全部。
+     *     按创建时间倒序。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listBreakGlassGrants"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/break-glass-grants/{grant}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        grant: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 查看受控访问授权
+     * @description 可见范围同列表。错误码：`NOT_FOUND`。
+     */
+    get: operations["getBreakGlassGrant"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/break-glass-grants/{grant}:approve": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        grant: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 批准受控访问
+     * @description 实例所有者批准待审批的申请，授权立即生效、按申请的时长计时。必须以登录会话调用。
+     *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+     */
+    post: operations["approveBreakGlassGrant"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/break-glass-grants/{grant}:deny": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        grant: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 拒绝受控访问
+     * @description 实例所有者拒绝待审批的申请。必须以登录会话调用。
+     *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+     */
+    post: operations["denyBreakGlassGrant"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/break-glass-grants/{grant}:revoke": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        grant: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 吊销受控访问
+     * @description 实例所有者、申请人或租户管理员吊销待审批或生效中的授权，Gateway 立即拒绝该申请人的访问，实例内的受控访问会话随后被吊销。
+     *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（已结束）。
+     */
+    post: operations["revokeBreakGlassGrant"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/break-glass-grants/{grant}:connect": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        grant: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 以受控访问连接实例
+     * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+     *     申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
+     *     （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+     *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
+     *     `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
+     */
+    post: operations["connectBreakGlassGrant"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/plans/{plan}": {
     parameters: {
       query?: never;
@@ -1260,7 +1445,7 @@ export interface paths {
      * @description 租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
      *     已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
      *     `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-     *     出站网络策略与 Break-glass 审批方式随对应功能提供。
+     *     `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
      */
     put: operations["setTenantSecurityPolicy"];
@@ -4432,6 +4617,12 @@ export interface components {
        *     供应商（否则 `INVALID_STATE`，`details.model_provider_ids` 列出它们），实例只经凭据代换使用模型。
        */
       allow_direct_model_keys?: boolean;
+      /**
+       * @description 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
+       *     30 分钟内批准，超时自动拒绝。
+       * @enum {string}
+       */
+      break_glass_approval?: "notify" | "owner_approval";
     };
     BrandAssetUpload: {
       /** @enum {string} */
@@ -5559,6 +5750,49 @@ export interface components {
       rotate_from?: string;
       /** @description 新旧 Key 并存的小时数（只在轮换时有效），默认 24 */
       overlap_hours?: number;
+    };
+    BreakGlassGrant: {
+      id: string;
+      instance_id: string;
+      project_id: string;
+      /** @description 申请时的实例所有者 */
+      owner_id: string;
+      requester_id: string;
+      reason: string;
+      duration_minutes: number;
+      include_filesystem: boolean;
+      /**
+       * @description 申请时租户的审批方式
+       * @enum {string}
+       */
+      approval_mode: "notify" | "owner_approval";
+      /** @enum {string} */
+      status: "pending" | "active" | "denied" | "expired" | "revoked";
+      /**
+       * Format: date-time
+       * @description 等待审批的截止时间（只在 pending 时有）
+       */
+      approval_deadline?: string;
+      /** Format: date-time */
+      activated_at?: string;
+      /** Format: date-time */
+      expires_at?: string;
+      /** Format: date-time */
+      decided_at?: string;
+      /** @description 批准或拒绝的人；超时自动拒绝时为空 */
+      decided_by?: string;
+      /** Format: date-time */
+      revoked_at?: string;
+      revoked_by?: string;
+      /** Format: date-time */
+      created_at: string;
+    };
+    CreateBreakGlassGrantRequest: {
+      reason: string;
+      /** @description 默认 60 */
+      duration_minutes?: number;
+      /** @description 是否允许只读查看文件（`filesystem:read`），默认 false */
+      include_filesystem?: boolean;
     };
     ApiToken: {
       id: string;
@@ -6965,6 +7199,236 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+    };
+  };
+  createBreakGlassGrant: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "reason": "排查实例中卡住的回合，所有者已在工单 OPS-123 中同意",
+         *       "duration_minutes": 60,
+         *       "include_filesystem": false
+         *     }
+         */
+        "application/json": components["schemas"]["CreateBreakGlassGrantRequest"];
+      };
+    };
+    responses: {
+      /** @description 已申请 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BreakGlassGrant"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listBreakGlassGrants: {
+    parameters: {
+      query?: {
+        instance_id?: string;
+        status?: "pending" | "active" | "denied" | "expired" | "revoked";
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 授权 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            items: components["schemas"]["BreakGlassGrant"][];
+            next_page_token?: string;
+          };
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getBreakGlassGrant: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        grant: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 授权 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BreakGlassGrant"];
+        };
+      };
+      401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  approveBreakGlassGrant: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        grant: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BreakGlassGrant"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  denyBreakGlassGrant: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        grant: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BreakGlassGrant"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  revokeBreakGlassGrant: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        grant: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BreakGlassGrant"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  connectBreakGlassGrant: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        grant: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConnectResponse"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   updatePlan: {

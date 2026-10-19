@@ -31,6 +31,9 @@ from .brand_asset import BrandAsset
 from .brand_asset_upload import BrandAssetUpload
 from .brand_asset_upload_content_type import BrandAssetUploadContentType
 from .branding import Branding
+from .break_glass_grant import BreakGlassGrant
+from .break_glass_grant_approval_mode import BreakGlassGrantApprovalMode
+from .break_glass_grant_status import BreakGlassGrantStatus
 from .capability_assignment import CapabilityAssignment
 from .capability_assignment_list import CapabilityAssignmentList
 from .capability_assignment_mode import CapabilityAssignmentMode
@@ -52,6 +55,7 @@ from .create_agent_plugin_request_agent import CreateAgentPluginRequestAgent
 from .create_agent_version_request import CreateAgentVersionRequest
 from .create_api_token_request import CreateApiTokenRequest
 from .create_api_token_request_scopes_item import CreateApiTokenRequestScopesItem
+from .create_break_glass_grant_request import CreateBreakGlassGrantRequest
 from .create_desktop_release_request import CreateDesktopReleaseRequest
 from .create_desktop_release_request_platform import CreateDesktopReleaseRequestPlatform
 from .create_instance_request import CreateInstanceRequest
@@ -175,6 +179,8 @@ from .lifecycle_values import LifecycleValues
 from .list_agent_versions_response_200 import ListAgentVersionsResponse200
 from .list_agents_response_200 import ListAgentsResponse200
 from .list_audit_logs_result import ListAuditLogsResult
+from .list_break_glass_grants_response_200 import ListBreakGlassGrantsResponse200
+from .list_break_glass_grants_status import ListBreakGlassGrantsStatus
 from .list_egress_rule_requests_status import ListEgressRuleRequestsStatus
 from .list_instances_scope import ListInstancesScope
 from .list_instances_state_item import ListInstancesStateItem
@@ -352,6 +358,9 @@ from .tenant_membership_role import TenantMembershipRole
 from .tenant_membership_status import TenantMembershipStatus
 from .tenant_quota import TenantQuota
 from .tenant_security_policy import TenantSecurityPolicy
+from .tenant_security_policy_break_glass_approval import (
+    TenantSecurityPolicyBreakGlassApproval,
+)
 from .tenant_security_policy_min_sandbox_level import (
     TenantSecurityPolicyMinSandboxLevel,
 )
@@ -428,6 +437,9 @@ __all__ = (
     "BrandAssetUpload",
     "BrandAssetUploadContentType",
     "Branding",
+    "BreakGlassGrant",
+    "BreakGlassGrantApprovalMode",
+    "BreakGlassGrantStatus",
     "CapabilityAssignment",
     "CapabilityAssignmentList",
     "CapabilityAssignmentMode",
@@ -449,6 +461,7 @@ __all__ = (
     "CreateAgentVersionRequest",
     "CreateApiTokenRequest",
     "CreateApiTokenRequestScopesItem",
+    "CreateBreakGlassGrantRequest",
     "CreatedApiToken",
     "CreateDesktopReleaseRequest",
     "CreateDesktopReleaseRequestPlatform",
@@ -560,6 +573,8 @@ __all__ = (
     "ListAgentsResponse200",
     "ListAgentVersionsResponse200",
     "ListAuditLogsResult",
+    "ListBreakGlassGrantsResponse200",
+    "ListBreakGlassGrantsStatus",
     "ListEgressRuleRequestsStatus",
     "ListInstancesScope",
     "ListInstancesStateItem",
@@ -733,6 +748,7 @@ __all__ = (
     "TenantMemberStatus",
     "TenantQuota",
     "TenantSecurityPolicy",
+    "TenantSecurityPolicyBreakGlassApproval",
     "TenantSecurityPolicyMinSandboxLevel",
     "TenantStatus",
     "TenantStatusChange",

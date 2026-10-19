@@ -110,6 +110,39 @@ export const operations = {
       operationId: "setTenantBranding",
     },
   },
+  breakGlass: {
+    approveGrant: {
+      method: "post",
+      path: "/break-glass-grants/{grant}:approve",
+      operationId: "approveBreakGlassGrant",
+    },
+    connectGrant: {
+      method: "post",
+      path: "/break-glass-grants/{grant}:connect",
+      operationId: "connectBreakGlassGrant",
+    },
+    createGrant: {
+      method: "post",
+      path: "/instances/{instance}/break-glass-grants",
+      operationId: "createBreakGlassGrant",
+    },
+    denyGrant: {
+      method: "post",
+      path: "/break-glass-grants/{grant}:deny",
+      operationId: "denyBreakGlassGrant",
+    },
+    getGrant: {
+      method: "get",
+      path: "/break-glass-grants/{grant}",
+      operationId: "getBreakGlassGrant",
+    },
+    listGrants: { method: "get", path: "/break-glass-grants", operationId: "listBreakGlassGrants" },
+    revokeGrant: {
+      method: "post",
+      path: "/break-glass-grants/{grant}:revoke",
+      operationId: "revokeBreakGlassGrant",
+    },
+  },
   capabilities: {
     listAssignments: {
       method: "get",

@@ -1,10 +1,24 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-19（D-066：服务账号复用用户记录表达角色与项目范围）
+> 最后核对：2026-10-19（D-067：受控访问的只读会话以标签区分，到期由 Gateway 保证）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-067 受控访问：只读配对凭据带授权标签，到期由 Gateway 保证（2026-10-19，有效）
+
+- 背景：M5 B1。PRD §7.3 要求受控访问"签发仅含 orchestration:read（可选 filesystem:read）的限时 T3 会话，到期自动吊销"。T3 会话的有效期在实例内由 T3 决定，og-init 原来只能吊销全部会话，那样会把所有者一起踢下线。
+- 决策：
+  - og-init 的 `issue_pairing` 接受受控访问的范围（只能取 `orchestration:read`、`filesystem:read`）与标签 `opengent-break-glass-<授权 ID>`。T3 把配对凭据的标签带到会话的 `client.label`，`revoke_sessions` 因此可以按标签只吊销这一类会话。
+  - "到期即失效"由 Gateway 保证：授权生效期间才放行申请人，已建立的连接定期重验；实例内的吊销是尽力而为的补充，由每分钟一次的回收任务重试。
+  - 控制面核对 Runtime Agent 返回的范围：旧版 Runtime 忽略只读请求、签发了成员范围时，不把凭据交给申请人。
+- 备选：
+  - 只靠 Gateway，不吊销实例内的会话：会话在实例内仍然有效，Gateway 被绕过时（例如节点被攻破）没有第二道防线；
+  - 每次结束都吊销全部会话：会打断所有者。
+- 影响：
+  - 实例需要升级到带本改动的 Runtime 才能使用受控访问（旧版 Runtime 上 `:connect` 返回 `INSTANCE_UNAVAILABLE`）；
+  - 旧版 Runtime Agent 收到带标签的吊销请求时会吊销全部会话，影响限于升级窗口期。
 
 ## D-066 服务账号以 kind=service_account 的用户记录表达（2026-10-19，有效）
 

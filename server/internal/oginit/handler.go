@@ -31,8 +31,10 @@ type Agent interface {
 	WriteSecrets(ctx context.Context, files []SecretFile) error
 	// SyncCapabilities 执行 Skill、MCP 与插件的同步计划，返回警告。
 	SyncCapabilities(ctx context.Context, plan json.RawMessage) ([]string, error)
-	IssuePairing(ctx context.Context, scopes []string) (*Pairing, error)
-	RevokeSessions(ctx context.Context) (int, error)
+	// IssuePairing 签发配对凭据；label 写入凭据，经它建立的会话带同样的标签。
+	IssuePairing(ctx context.Context, scopes []string, label string) (*Pairing, error)
+	// RevokeSessions 吊销会话：label 为空时全部，否则只吊销该标签的会话。
+	RevokeSessions(ctx context.Context, label string) (int, error)
 	IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error)
 	// SignalProviderReload 写入 ProviderReloadFile，通知 T3 在 Provider 会话空闲时重建会话（M3 R13）。
 	SignalProviderReload(ctx context.Context, revision int64) error
@@ -233,19 +235,29 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		return Response{OK: true, Warnings: warnings}
 	case OpIssuePairing:
-		p, err := s.Agent.IssuePairing(ctx, MemberScopes)
+		scopes, label := MemberScopes, "opengent"
+		if len(req.Scopes) > 0 || req.Label != "" {
+			if err := ValidBreakGlassPairing(req.Scopes, req.Label); err != nil {
+				return fail(err)
+			}
+			scopes, label = req.Scopes, req.Label
+		}
+		p, err := s.Agent.IssuePairing(ctx, scopes, label)
 		if err != nil {
 			return fail(err)
 		}
 		// 凭据只出现在响应中，不写日志。
-		s.Logger.Info("pairing credential issued", "pairing_id", p.ID)
+		s.Logger.Info("pairing credential issued", "pairing_id", p.ID, "label", label)
 		return Response{OK: true, Pairing: p}
 	case OpRevokeSessions:
-		n, err := s.Agent.RevokeSessions(ctx)
+		if req.Label != "" && !breakGlassLabel.MatchString(req.Label) {
+			return fail(fmt.Errorf("invalid session label %q", req.Label))
+		}
+		n, err := s.Agent.RevokeSessions(ctx, req.Label)
 		if err != nil {
 			return fail(err)
 		}
-		s.Logger.Info("sessions revoked", "count", n)
+		s.Logger.Info("sessions revoked", "count", n, "label", req.Label)
 		return Response{OK: true, Revoked: n}
 	case OpIssueReaderSession:
 		token, err := s.Agent.IssueSession(ctx, ReaderScopes, "24h", "opengent-activity")

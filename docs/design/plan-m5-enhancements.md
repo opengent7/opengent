@@ -10,6 +10,7 @@
 
 | 编号 | 状态 | PR | 说明 |
 | --- | --- | --- | --- |
+| B1 | 已完成 | #128 | 受控访问控制面：授权、审批、吊销、到期回收、审批方式与全员通知、Gateway 放行；B2 的 og-init / Runtime Agent 只读配对与按标签吊销一并完成（真实 Runtime 验证随 B4） |
 | K4 | 已完成 | #127 | `make sdk-contract`（`E2E_SDK_ONLY=1`）：起 Compose 平台、准备账号后运行三种 SDK 的契约用例，本地 7/7 × 3 通过；`E2E_SDK=1` 与 CI 中的 e2e 也运行三种 |
 | K2 | 已完成 | #126 | Python SDK（`sdk/python`）：openapi-python-client 生成层 + `scripts/generate.py` 生成同步 / 异步资源命名空间与错误码 + 封装层；Python 3.10+；二进制上传接口暂未收录 |
 | A4 | 已完成 | #125 | Admin Web：用户菜单中的个人 API Token、租户的服务账号页面（Key 生成 / 轮换 / 吊销、接入示例）；由 Codex 实现、我审核 |
@@ -57,9 +58,42 @@ A（SDK 与对接的前提）→ K → B → P → G → V → T → D → C。�
 | K3 | TypeScript SDK 封装层补齐（重试与幂等、分页迭代、等待操作、事件流重连） | 同上 | A2 |
 | K4 | 契约测试对 `make dev` 起的环境运行（CI 中三种 SDK 都跑） | CI 任务（本地复现） | K1–K3 |
 
+### B：受控访问（Break-glass，PRD §3.2、§7.3）
+
+| 编号 | 任务 | 完成标准 | 依赖 |
+| --- | --- | --- | --- |
+| B1 | 控制面：授权记录、申请 / 审批 / 拒绝 / 吊销、到期回收、租户审批方式与变更通知、Gateway 放行 | 集成测试：仅通知 / 需审批两种方式；所有者以外的人拿不到；到期与吊销后 Gateway 拒绝；跨租户 404 | — |
+| B2 | （并入 B1）实例侧：og-init 按受限范围签发配对凭据（`orchestration:read`，可选 `filesystem:read`），按标签吊销受控访问会话 | 单元测试；真实 Runtime 上只读会话不能操作 | B1 |
+| B3 | Admin Web：实例详情中的受控访问申请与授权列表、所有者审批页、租户安全策略中的审批方式 | 组件测试 + Playwright | B1 |
+| B4 | 端到端：真实 Runtime 上申请、只读查看、到期断开 | e2e 脚本 | B1–B3 |
+
+**数据模型：** `break_glass_grants`（前缀 `bkg_`，租户表，带 `project_id`）。主要字段：
+- 实例、所有者（申请时快照）、申请人；
+- 原因（10–500 字）、时长（15–240 分钟）、是否包含 `filesystem:read`；
+- 审批方式（申请时快照）、状态（`pending` / `active` / `denied` / `expired` / `revoked`）；
+- 审批截止时间（等待审批时）、生效时间与到期时间、处理人与处理时间。
+
+**审批方式：** 租户安全策略新增 `break_glass_approval`，取值：
+- `notify`（默认）：申请后立即生效，通知所有者；
+- `owner_approval`：所有者在 30 分钟内批准后生效，超时自动拒绝。
+
+修改审批方式时通知租户全体成员（站内信 + 邮件）并写审计。
+
+**接口：**
+- `POST /instances/{instance}/break-glass-grants`：租户管理员或该项目的项目管理员发起，所有者本人不需要。同一申请人对同一实例同时只能有一个待审批或生效中的授权。
+- `GET /break-glass-grants`：申请人看自己的，所有者看自己实例上的，租户管理员看全部，项目管理员看所管理项目的；可按实例、状态筛选。
+- `GET /break-glass-grants/{grant}`。
+- `POST /break-glass-grants/{grant}:approve`、`:deny`：所有者，仅限待审批。
+- `POST /break-glass-grants/{grant}:revoke`：所有者、申请人或租户管理员。
+- `POST /break-glass-grants/{grant}:connect`：申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息，但配对凭据只含只读范围。只能以登录会话调用，服务账号不能申请。
+
+**Gateway：** 实例访问在"所有者"之外，接受"持有该实例生效中授权的申请人"；授权到期或吊销后，下一次请求以及已建立连接的定期重验都会拒绝。控制面同时请求实例吊销带受控访问标签的 T3 会话（尽力而为，Gateway 拒绝才是保证）。
+
+**审计：** 申请、审批、拒绝、吊销、连接、到期都写审计。
+
 ### 其余线
 
-B、P、G、V、T、D、C 的任务在开始该线时在这里细化（接口、数据模型、验收用例）。
+P、G、V、T、D、C 的任务在开始该线时在这里细化（接口、数据模型、验收用例）。
 
 ## 四、待确认事项
 

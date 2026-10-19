@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -13,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -40,15 +42,42 @@ func (s *TenantService) SetBranding(ctx context.Context, b domain.Branding) (*Te
 }
 
 // SetSecurityPolicy 替换当前租户的安全策略（租户管理员）。提高最低沙箱等级时，本租户不能存在低于该等级的实例规格。
+// BreakGlassApproval 为空时保持当前值；它变化时通知租户全体成员（站内信与邮件，需求文档 §7.3）。
 func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy) (*TenantView, error) {
-	if err := p.Validate(); err != nil {
+	if p.BreakGlassApproval != "" {
+		if err := p.Validate(); err != nil {
+			field := "min_sandbox_level"
+			if errors.Is(err, domain.ErrInvalidBreakGlassApproval) {
+				field = "break_glass_approval"
+			}
+			return nil, invalidArgument(field, err)
+		}
+	} else if err := domain.ValidateSandboxLevel(p.MinSandboxLevel); err != nil {
 		return nil, invalidArgument("min_sandbox_level", err)
 	}
 	params := map[string]any{
 		"min_sandbox_level": p.MinSandboxLevel, "allow_member_capabilities": p.AllowMemberCapabilities,
-		"allow_direct_model_keys": p.AllowDirectModelKeys,
+		"allow_direct_model_keys": p.AllowDirectModelKeys, "break_glass_approval": p.BreakGlassApproval,
 	}
-	return s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tenantID string) error {
+	var mails []pendingNotice
+	v, err := s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tenantID string) error {
+		raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		cur, err := domain.ParseSecurityPolicy(raw)
+		if err != nil {
+			return err
+		}
+		if p.BreakGlassApproval == "" {
+			p.BreakGlassApproval = cur.BreakGlassApproval
+			params["break_glass_approval"] = p.BreakGlassApproval
+		}
+		if p.BreakGlassApproval != cur.BreakGlassApproval {
+			if mails, err = s.notifyBreakGlassPolicy(ctx, q, tenantID, p.BreakGlassApproval); err != nil {
+				return err
+			}
+		}
 		if !p.AllowDirectModelKeys {
 			direct, err := q.ListDirectModelProviderIDs(ctx, tenantID)
 			if err != nil {
@@ -78,6 +107,48 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		}
 		return q.SetTenantSecurityPolicy(ctx, sqlc.SetTenantSecurityPolicyParams{ID: tenantID, SecurityPolicy: p.JSON()})
 	})
+	if err != nil {
+		return nil, err
+	}
+	if s.notifier.MailEnabled() {
+		for _, m := range mails {
+			_ = s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data) // 尽力而为，站内信已写入
+		}
+	}
+	return v, nil
+}
+
+// notifyBreakGlassPolicy 给租户全体有效成员写站内信，返回提交后要发送的邮件。
+func (s *TenantService) notifyBreakGlassPolicy(ctx context.Context, q *sqlc.Queries, tenantID, mode string) ([]pendingNotice, error) {
+	if s.notifier == nil {
+		return nil, nil
+	}
+	t, err := q.GetTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := q.ListActiveTenantMemberContacts(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	data := map[string]any{"Tenant": t.Name, "OwnerApproval": mode == domain.BreakGlassOwnerApproval, "URL": s.notifier.Link("/")}
+	out := make([]pendingNotice, 0, len(members))
+	for _, m := range members {
+		locale := i18n.Resolve(m.Locale.String)
+		title, body, err := s.notifier.Render("break_glass_policy_changed", locale, data)
+		if err != nil {
+			return nil, err
+		}
+		if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
+			ID: ids.New(ids.Notification), UserID: m.ID, TenantID: text(tenantID), Type: "break_glass.policy_changed",
+			Title: title, Body: body, Data: []byte(`{}`), CreatedAt: ts(now),
+		}); err != nil {
+			return nil, err
+		}
+		out = append(out, pendingNotice{to: m.Email, locale: locale, key: "break_glass_policy_changed", data: data})
+	}
+	return out, nil
 }
 
 // updateSettings 在租户管理员的作用域内执行 fn、写审计并返回修改后的租户。

@@ -246,6 +246,51 @@ func (e BrandAssetUploadContentType) Valid() bool {
 	}
 }
 
+// Defines values for BreakGlassGrantApprovalMode.
+const (
+	BreakGlassGrantApprovalModeNotify        BreakGlassGrantApprovalMode = "notify"
+	BreakGlassGrantApprovalModeOwnerApproval BreakGlassGrantApprovalMode = "owner_approval"
+)
+
+// Valid indicates whether the value is a known member of the BreakGlassGrantApprovalMode enum.
+func (e BreakGlassGrantApprovalMode) Valid() bool {
+	switch e {
+	case BreakGlassGrantApprovalModeNotify:
+		return true
+	case BreakGlassGrantApprovalModeOwnerApproval:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BreakGlassGrantStatus.
+const (
+	BreakGlassGrantStatusActive  BreakGlassGrantStatus = "active"
+	BreakGlassGrantStatusDenied  BreakGlassGrantStatus = "denied"
+	BreakGlassGrantStatusExpired BreakGlassGrantStatus = "expired"
+	BreakGlassGrantStatusPending BreakGlassGrantStatus = "pending"
+	BreakGlassGrantStatusRevoked BreakGlassGrantStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the BreakGlassGrantStatus enum.
+func (e BreakGlassGrantStatus) Valid() bool {
+	switch e {
+	case BreakGlassGrantStatusActive:
+		return true
+	case BreakGlassGrantStatusDenied:
+		return true
+	case BreakGlassGrantStatusExpired:
+		return true
+	case BreakGlassGrantStatusPending:
+		return true
+	case BreakGlassGrantStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CapabilityAssignmentMode.
 const (
 	CapabilityAssignmentModeDefault  CapabilityAssignmentMode = "default"
@@ -2469,6 +2514,24 @@ func (e TenantMembershipStatus) Valid() bool {
 	}
 }
 
+// Defines values for TenantSecurityPolicyBreakGlassApproval.
+const (
+	TenantSecurityPolicyBreakGlassApprovalNotify        TenantSecurityPolicyBreakGlassApproval = "notify"
+	TenantSecurityPolicyBreakGlassApprovalOwnerApproval TenantSecurityPolicyBreakGlassApproval = "owner_approval"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicyBreakGlassApproval enum.
+func (e TenantSecurityPolicyBreakGlassApproval) Valid() bool {
+	switch e {
+	case TenantSecurityPolicyBreakGlassApprovalNotify:
+		return true
+	case TenantSecurityPolicyBreakGlassApprovalOwnerApproval:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantSecurityPolicyMinSandboxLevel.
 const (
 	TenantSecurityPolicyMinSandboxLevelGvisor   TenantSecurityPolicyMinSandboxLevel = "gvisor"
@@ -2841,6 +2904,33 @@ func (e ListAuditLogsParamsResult) Valid() bool {
 	case ListAuditLogsParamsResultFailure:
 		return true
 	case ListAuditLogsParamsResultSuccess:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListBreakGlassGrantsParamsStatus.
+const (
+	ListBreakGlassGrantsParamsStatusActive  ListBreakGlassGrantsParamsStatus = "active"
+	ListBreakGlassGrantsParamsStatusDenied  ListBreakGlassGrantsParamsStatus = "denied"
+	ListBreakGlassGrantsParamsStatusExpired ListBreakGlassGrantsParamsStatus = "expired"
+	ListBreakGlassGrantsParamsStatusPending ListBreakGlassGrantsParamsStatus = "pending"
+	ListBreakGlassGrantsParamsStatusRevoked ListBreakGlassGrantsParamsStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the ListBreakGlassGrantsParamsStatus enum.
+func (e ListBreakGlassGrantsParamsStatus) Valid() bool {
+	switch e {
+	case ListBreakGlassGrantsParamsStatusActive:
+		return true
+	case ListBreakGlassGrantsParamsStatusDenied:
+		return true
+	case ListBreakGlassGrantsParamsStatusExpired:
+		return true
+	case ListBreakGlassGrantsParamsStatusPending:
+		return true
+	case ListBreakGlassGrantsParamsStatusRevoked:
 		return true
 	default:
 		return false
@@ -3273,6 +3363,42 @@ type Branding struct {
 	PrimaryColor *string `json:"primary_color,omitempty"`
 }
 
+// BreakGlassGrant defines model for BreakGlassGrant.
+type BreakGlassGrant struct {
+	ActivatedAt *time.Time `json:"activated_at,omitempty"`
+
+	// ApprovalDeadline 等待审批的截止时间（只在 pending 时有）
+	ApprovalDeadline *time.Time `json:"approval_deadline,omitempty"`
+
+	// ApprovalMode 申请时租户的审批方式
+	ApprovalMode BreakGlassGrantApprovalMode `json:"approval_mode"`
+	CreatedAt    time.Time                   `json:"created_at"`
+	DecidedAt    *time.Time                  `json:"decided_at,omitempty"`
+
+	// DecidedBy 批准或拒绝的人；超时自动拒绝时为空
+	DecidedBy         *string    `json:"decided_by,omitempty"`
+	DurationMinutes   int        `json:"duration_minutes"`
+	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
+	Id                string     `json:"id"`
+	IncludeFilesystem bool       `json:"include_filesystem"`
+	InstanceId        string     `json:"instance_id"`
+
+	// OwnerId 申请时的实例所有者
+	OwnerId     string                `json:"owner_id"`
+	ProjectId   string                `json:"project_id"`
+	Reason      string                `json:"reason"`
+	RequesterId string                `json:"requester_id"`
+	RevokedAt   *time.Time            `json:"revoked_at,omitempty"`
+	RevokedBy   *string               `json:"revoked_by,omitempty"`
+	Status      BreakGlassGrantStatus `json:"status"`
+}
+
+// BreakGlassGrantApprovalMode 申请时租户的审批方式
+type BreakGlassGrantApprovalMode string
+
+// BreakGlassGrantStatus defines model for BreakGlassGrant.Status.
+type BreakGlassGrantStatus string
+
 // CapabilityAssignment defines model for CapabilityAssignment.
 type CapabilityAssignment struct {
 	CapabilityId   string                   `json:"capability_id"`
@@ -3411,6 +3537,16 @@ type CreateApiTokenRequest struct {
 
 // CreateApiTokenRequestScopes defines model for CreateApiTokenRequest.Scopes.
 type CreateApiTokenRequestScopes string
+
+// CreateBreakGlassGrantRequest defines model for CreateBreakGlassGrantRequest.
+type CreateBreakGlassGrantRequest struct {
+	// DurationMinutes 默认 60
+	DurationMinutes *int `json:"duration_minutes,omitempty"`
+
+	// IncludeFilesystem 是否允许只读查看文件（`filesystem:read`），默认 false
+	IncludeFilesystem *bool  `json:"include_filesystem,omitempty"`
+	Reason            string `json:"reason"`
+}
 
 // CreateDesktopReleaseRequest defines model for CreateDesktopReleaseRequest.
 type CreateDesktopReleaseRequest struct {
@@ -5497,9 +5633,17 @@ type TenantSecurityPolicy struct {
 	AllowDirectModelKeys *bool `json:"allow_direct_model_keys,omitempty"`
 
 	// AllowMemberCapabilities 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
-	AllowMemberCapabilities bool                                `json:"allow_member_capabilities"`
-	MinSandboxLevel         TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
+	AllowMemberCapabilities bool `json:"allow_member_capabilities"`
+
+	// BreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
+	// 30 分钟内批准，超时自动拒绝。
+	BreakGlassApproval *TenantSecurityPolicyBreakGlassApproval `json:"break_glass_approval,omitempty"`
+	MinSandboxLevel    TenantSecurityPolicyMinSandboxLevel     `json:"min_sandbox_level"`
 }
+
+// TenantSecurityPolicyBreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
+// 30 分钟内批准，超时自动拒绝。
+type TenantSecurityPolicyBreakGlassApproval string
 
 // TenantSecurityPolicyMinSandboxLevel defines model for TenantSecurityPolicy.MinSandboxLevel.
 type TenantSecurityPolicyMinSandboxLevel string
@@ -5935,6 +6079,64 @@ type RefreshTokenParams struct {
 	UnderscoreUnderscoreHostOgRefresh *RefreshCookie `form:"__Host-og_refresh,omitempty" json:"__Host-og_refresh,omitempty"`
 }
 
+// ListBreakGlassGrantsParams defines parameters for ListBreakGlassGrants.
+type ListBreakGlassGrantsParams struct {
+	InstanceId *string                           `form:"instance_id,omitempty" json:"instance_id,omitempty"`
+	Status     *ListBreakGlassGrantsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+	PageSize   *PageSize                         `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListBreakGlassGrantsParamsStatus defines parameters for ListBreakGlassGrants.
+type ListBreakGlassGrantsParamsStatus string
+
+// GetBreakGlassGrantParams defines parameters for GetBreakGlassGrant.
+type GetBreakGlassGrantParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ApproveBreakGlassGrantParams defines parameters for ApproveBreakGlassGrant.
+type ApproveBreakGlassGrantParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ConnectBreakGlassGrantParams defines parameters for ConnectBreakGlassGrant.
+type ConnectBreakGlassGrantParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DenyBreakGlassGrantParams defines parameters for DenyBreakGlassGrant.
+type DenyBreakGlassGrantParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RevokeBreakGlassGrantParams defines parameters for RevokeBreakGlassGrant.
+type RevokeBreakGlassGrantParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListCapabilityAssignmentsParams defines parameters for ListCapabilityAssignments.
 type ListCapabilityAssignmentsParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
@@ -6189,6 +6391,15 @@ type GetInstanceParams struct {
 
 // UpdateInstanceParams defines parameters for UpdateInstance.
 type UpdateInstanceParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateBreakGlassGrantParams defines parameters for CreateBreakGlassGrant.
+type CreateBreakGlassGrantParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -7339,6 +7550,9 @@ type CreateInstanceJSONRequestBody = CreateInstanceRequest
 // UpdateInstanceJSONRequestBody defines body for UpdateInstance for application/json ContentType.
 type UpdateInstanceJSONRequestBody = UpdateInstanceRequest
 
+// CreateBreakGlassGrantJSONRequestBody defines body for CreateBreakGlassGrant for application/json ContentType.
+type CreateBreakGlassGrantJSONRequestBody = CreateBreakGlassGrantRequest
+
 // SetInstanceCapabilitiesJSONRequestBody defines body for SetInstanceCapabilities for application/json ContentType.
 type SetInstanceCapabilitiesJSONRequestBody = SetInstanceCapabilitiesRequest
 
@@ -8044,6 +8258,56 @@ type ClientInterface interface {
 	// Corresponds with GET /branding (the `GetPublicBranding` operationId).
 	GetPublicBranding(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListBreakGlassGrants 受控访问授权列表
+	//
+	// 申请人看到自己的申请，实例所有者看到自己实例上的授权，项目管理员看到所管理项目中的授权，租户管理员看到全部。
+	// 按创建时间倒序。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /break-glass-grants (the `ListBreakGlassGrants` operationId).
+	ListBreakGlassGrants(ctx context.Context, params *ListBreakGlassGrantsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetBreakGlassGrant 查看受控访问授权
+	//
+	// 可见范围同列表。错误码：`NOT_FOUND`。.
+	//
+	// Corresponds with GET /break-glass-grants/{grant} (the `GetBreakGlassGrant` operationId).
+	GetBreakGlassGrant(ctx context.Context, grant string, params *GetBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveBreakGlassGrant 批准受控访问
+	//
+	// 实例所有者批准待审批的申请，授权立即生效、按申请的时长计时。必须以登录会话调用。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+	//
+	// Corresponds with POST /break-glass-grants/{grant}:approve (the `ApproveBreakGlassGrant` operationId).
+	ApproveBreakGlassGrant(ctx context.Context, grant string, params *ApproveBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConnectBreakGlassGrant 以受控访问连接实例
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// 申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
+	// （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
+	// `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
+	//
+	// Corresponds with POST /break-glass-grants/{grant}:connect (the `ConnectBreakGlassGrant` operationId).
+	ConnectBreakGlassGrant(ctx context.Context, grant string, params *ConnectBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DenyBreakGlassGrant 拒绝受控访问
+	//
+	// 实例所有者拒绝待审批的申请。必须以登录会话调用。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+	//
+	// Corresponds with POST /break-glass-grants/{grant}:deny (the `DenyBreakGlassGrant` operationId).
+	DenyBreakGlassGrant(ctx context.Context, grant string, params *DenyBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeBreakGlassGrant 吊销受控访问
+	//
+	// 实例所有者、申请人或租户管理员吊销待审批或生效中的授权，Gateway 立即拒绝该申请人的访问，实例内的受控访问会话随后被吊销。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（已结束）。
+	//
+	// Corresponds with POST /break-glass-grants/{grant}:revoke (the `RevokeBreakGlassGrant` operationId).
+	RevokeBreakGlassGrant(ctx context.Context, grant string, params *RevokeBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListCapabilityAssignments 下发方式
 	//
 	// 不指定 `project_id` 时返回租户公用条目在租户层的下发方式（租户管理员）；指定时返回该项目可见的全部条目与租户层、项目层、
@@ -8422,6 +8686,32 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /instances/{instance} (the `UpdateInstance` operationId).
 	UpdateInstance(ctx context.Context, instance InstancePath, params *UpdateInstanceParams, body UpdateInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateBreakGlassGrantWithBody 申请受控访问
+	//
+	// 受控访问（Break-glass，需求文档 §3.2、§7.3，P1）。租户管理员或实例所在项目的项目管理员填写原因（10–500 字）与时长
+	// （15–240 分钟，默认 60）后申请只读进入他人实例；实例所有者本人不需要申请（`INVALID_ARGUMENT`）。
+	// 租户审批方式为 `notify` 时立即生效并通知所有者；为 `owner_approval` 时等待所有者在 30 分钟内批准，超时自动拒绝。
+	// 同一申请人对同一实例同时只能有一个待审批或生效中的授权（`CONFLICT`）。必须以登录会话调用。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /instances/{instance}/break-glass-grants (the `CreateBreakGlassGrant` operationId).
+	CreateBreakGlassGrantWithBody(ctx context.Context, instance InstancePath, params *CreateBreakGlassGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateBreakGlassGrant 申请受控访问
+	//
+	// 受控访问（Break-glass，需求文档 §3.2、§7.3，P1）。租户管理员或实例所在项目的项目管理员填写原因（10–500 字）与时长
+	// （15–240 分钟，默认 60）后申请只读进入他人实例；实例所有者本人不需要申请（`INVALID_ARGUMENT`）。
+	// 租户审批方式为 `notify` 时立即生效并通知所有者；为 `owner_approval` 时等待所有者在 30 分钟内批准，超时自动拒绝。
+	// 同一申请人对同一实例同时只能有一个待审批或生效中的授权（`CONFLICT`）。必须以登录会话调用。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /instances/{instance}/break-glass-grants (the `CreateBreakGlassGrant` operationId).
+	CreateBreakGlassGrant(ctx context.Context, instance InstancePath, params *CreateBreakGlassGrantParams, body CreateBreakGlassGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListInstanceCapabilities 实例的 Skill、MCP 与插件
 	//
@@ -10238,7 +10528,7 @@ type ClientInterface interface {
 	// 租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
 	// 已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
 	// `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-	// 出站网络策略与 Break-glass 审批方式随对应功能提供。
+	// `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 	//
 	// Takes any type of body and a specified content type.
@@ -10251,7 +10541,7 @@ type ClientInterface interface {
 	// 租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
 	// 已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
 	// `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-	// 出站网络策略与 Break-glass 审批方式随对应功能提供。
+	// `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 	//
 	// Takes a body of the `application/json` content type.
@@ -11290,6 +11580,116 @@ func (c *Client) GetPublicBranding(ctx context.Context, reqEditors ...RequestEdi
 	return c.Client.Do(req)
 }
 
+// ListBreakGlassGrants 受控访问授权列表
+//
+// 申请人看到自己的申请，实例所有者看到自己实例上的授权，项目管理员看到所管理项目中的授权，租户管理员看到全部。
+// 按创建时间倒序。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /break-glass-grants (the `ListBreakGlassGrants` operationId).
+func (c *Client) ListBreakGlassGrants(ctx context.Context, params *ListBreakGlassGrantsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListBreakGlassGrantsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetBreakGlassGrant 查看受控访问授权
+//
+// 可见范围同列表。错误码：`NOT_FOUND`。.
+//
+// Corresponds with GET /break-glass-grants/{grant} (the `GetBreakGlassGrant` operationId).
+func (c *Client) GetBreakGlassGrant(ctx context.Context, grant string, params *GetBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBreakGlassGrantRequest(c.Server, grant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveBreakGlassGrant 批准受控访问
+//
+// 实例所有者批准待审批的申请，授权立即生效、按申请的时长计时。必须以登录会话调用。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+//
+// Corresponds with POST /break-glass-grants/{grant}:approve (the `ApproveBreakGlassGrant` operationId).
+func (c *Client) ApproveBreakGlassGrant(ctx context.Context, grant string, params *ApproveBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveBreakGlassGrantRequest(c.Server, grant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConnectBreakGlassGrant 以受控访问连接实例
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// 申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
+// （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
+// `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
+//
+// Corresponds with POST /break-glass-grants/{grant}:connect (the `ConnectBreakGlassGrant` operationId).
+func (c *Client) ConnectBreakGlassGrant(ctx context.Context, grant string, params *ConnectBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConnectBreakGlassGrantRequest(c.Server, grant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DenyBreakGlassGrant 拒绝受控访问
+//
+// 实例所有者拒绝待审批的申请。必须以登录会话调用。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+//
+// Corresponds with POST /break-glass-grants/{grant}:deny (the `DenyBreakGlassGrant` operationId).
+func (c *Client) DenyBreakGlassGrant(ctx context.Context, grant string, params *DenyBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDenyBreakGlassGrantRequest(c.Server, grant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeBreakGlassGrant 吊销受控访问
+//
+// 实例所有者、申请人或租户管理员吊销待审批或生效中的授权，Gateway 立即拒绝该申请人的访问，实例内的受控访问会话随后被吊销。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（已结束）。
+//
+// Corresponds with POST /break-glass-grants/{grant}:revoke (the `RevokeBreakGlassGrant` operationId).
+func (c *Client) RevokeBreakGlassGrant(ctx context.Context, grant string, params *RevokeBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeBreakGlassGrantRequest(c.Server, grant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListCapabilityAssignments 下发方式
 //
 // 不指定 `project_id` 时返回租户公用条目在租户层的下发方式（租户管理员）；指定时返回该项目可见的全部条目与租户层、项目层、
@@ -12049,6 +12449,52 @@ func (c *Client) UpdateInstanceWithBody(ctx context.Context, instance InstancePa
 // Corresponds with PATCH /instances/{instance} (the `UpdateInstance` operationId).
 func (c *Client) UpdateInstance(ctx context.Context, instance InstancePath, params *UpdateInstanceParams, body UpdateInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateInstanceRequest(c.Server, instance, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateBreakGlassGrantWithBody 申请受控访问
+//
+// 受控访问（Break-glass，需求文档 §3.2、§7.3，P1）。租户管理员或实例所在项目的项目管理员填写原因（10–500 字）与时长
+// （15–240 分钟，默认 60）后申请只读进入他人实例；实例所有者本人不需要申请（`INVALID_ARGUMENT`）。
+// 租户审批方式为 `notify` 时立即生效并通知所有者；为 `owner_approval` 时等待所有者在 30 分钟内批准，超时自动拒绝。
+// 同一申请人对同一实例同时只能有一个待审批或生效中的授权（`CONFLICT`）。必须以登录会话调用。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /instances/{instance}/break-glass-grants (the `CreateBreakGlassGrant` operationId).
+func (c *Client) CreateBreakGlassGrantWithBody(ctx context.Context, instance InstancePath, params *CreateBreakGlassGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateBreakGlassGrantRequestWithBody(c.Server, instance, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateBreakGlassGrant 申请受控访问
+//
+// 受控访问（Break-glass，需求文档 §3.2、§7.3，P1）。租户管理员或实例所在项目的项目管理员填写原因（10–500 字）与时长
+// （15–240 分钟，默认 60）后申请只读进入他人实例；实例所有者本人不需要申请（`INVALID_ARGUMENT`）。
+// 租户审批方式为 `notify` 时立即生效并通知所有者；为 `owner_approval` 时等待所有者在 30 分钟内批准，超时自动拒绝。
+// 同一申请人对同一实例同时只能有一个待审批或生效中的授权（`CONFLICT`）。必须以登录会话调用。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /instances/{instance}/break-glass-grants (the `CreateBreakGlassGrant` operationId).
+func (c *Client) CreateBreakGlassGrant(ctx context.Context, instance InstancePath, params *CreateBreakGlassGrantParams, body CreateBreakGlassGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateBreakGlassGrantRequest(c.Server, instance, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -15784,7 +16230,7 @@ func (c *Client) SetTenantPlan(ctx context.Context, tenant TenantPath, params *S
 // 租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
 // 已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
 // `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-// 出站网络策略与 Break-glass 审批方式随对应功能提供。
+// `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 //
 // Takes any type of body and a specified content type.
@@ -15807,7 +16253,7 @@ func (c *Client) SetTenantSecurityPolicyWithBody(ctx context.Context, tenant Ten
 // 租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
 // 已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
 // `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-// 出站网络策略与 Break-glass 审批方式随对应功能提供。
+// `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 //
 // Takes a body of the `application/json` content type.
@@ -17820,6 +18266,388 @@ func NewGetPublicBrandingRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListBreakGlassGrantsRequest constructs an http.Request for the ListBreakGlassGrants method
+func NewListBreakGlassGrantsRequest(server string, params *ListBreakGlassGrantsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/break-glass-grants")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.InstanceId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "instance_id", *params.InstanceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetBreakGlassGrantRequest constructs an http.Request for the GetBreakGlassGrant method
+func NewGetBreakGlassGrantRequest(server string, grant string, params *GetBreakGlassGrantParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "grant", grant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/break-glass-grants/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewApproveBreakGlassGrantRequest constructs an http.Request for the ApproveBreakGlassGrant method
+func NewApproveBreakGlassGrantRequest(server string, grant string, params *ApproveBreakGlassGrantParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "grant", grant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/break-glass-grants/%s:approve", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewConnectBreakGlassGrantRequest constructs an http.Request for the ConnectBreakGlassGrant method
+func NewConnectBreakGlassGrantRequest(server string, grant string, params *ConnectBreakGlassGrantParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "grant", grant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/break-glass-grants/%s:connect", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewDenyBreakGlassGrantRequest constructs an http.Request for the DenyBreakGlassGrant method
+func NewDenyBreakGlassGrantRequest(server string, grant string, params *DenyBreakGlassGrantParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "grant", grant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/break-glass-grants/%s:deny", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewRevokeBreakGlassGrantRequest constructs an http.Request for the RevokeBreakGlassGrant method
+func NewRevokeBreakGlassGrantRequest(server string, grant string, params *RevokeBreakGlassGrantParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "grant", grant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/break-glass-grants/%s:revoke", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewListCapabilityAssignmentsRequest constructs an http.Request for the ListCapabilityAssignments method
 func NewListCapabilityAssignmentsRequest(server string, params *ListCapabilityAssignmentsParams) (*http.Request, error) {
 	var err error
@@ -19647,6 +20475,77 @@ func NewUpdateInstanceRequestWithBody(server string, instance InstancePath, para
 	}
 
 	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateBreakGlassGrantRequest calls the generic CreateBreakGlassGrant builder with application/json body
+func NewCreateBreakGlassGrantRequest(server string, instance InstancePath, params *CreateBreakGlassGrantParams, body CreateBreakGlassGrantJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateBreakGlassGrantRequestWithBody(server, instance, params, "application/json", bodyReader)
+}
+
+// NewCreateBreakGlassGrantRequestWithBody constructs an http.Request for the CreateBreakGlassGrant method, with any body, and a specified content type
+func NewCreateBreakGlassGrantRequestWithBody(server string, instance InstancePath, params *CreateBreakGlassGrantParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s/break-glass-grants", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -28905,6 +29804,68 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /branding (the `GetPublicBranding` operationId).
 	GetPublicBrandingWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPublicBrandingResp, error)
 
+	// ListBreakGlassGrantsWithResponse 受控访问授权列表
+	//
+	// 申请人看到自己的申请，实例所有者看到自己实例上的授权，项目管理员看到所管理项目中的授权，租户管理员看到全部。
+	// 按创建时间倒序。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /break-glass-grants (the `ListBreakGlassGrants` operationId).
+	ListBreakGlassGrantsWithResponse(ctx context.Context, params *ListBreakGlassGrantsParams, reqEditors ...RequestEditorFn) (*ListBreakGlassGrantsResp, error)
+
+	// GetBreakGlassGrantWithResponse 查看受控访问授权
+	//
+	// 可见范围同列表。错误码：`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /break-glass-grants/{grant} (the `GetBreakGlassGrant` operationId).
+	GetBreakGlassGrantWithResponse(ctx context.Context, grant string, params *GetBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*GetBreakGlassGrantResp, error)
+
+	// ApproveBreakGlassGrantWithResponse 批准受控访问
+	//
+	// 实例所有者批准待审批的申请，授权立即生效、按申请的时长计时。必须以登录会话调用。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /break-glass-grants/{grant}:approve (the `ApproveBreakGlassGrant` operationId).
+	ApproveBreakGlassGrantWithResponse(ctx context.Context, grant string, params *ApproveBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*ApproveBreakGlassGrantResp, error)
+
+	// ConnectBreakGlassGrantWithResponse 以受控访问连接实例
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+	// 申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
+	// （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
+	// `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /break-glass-grants/{grant}:connect (the `ConnectBreakGlassGrant` operationId).
+	ConnectBreakGlassGrantWithResponse(ctx context.Context, grant string, params *ConnectBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*ConnectBreakGlassGrantResp, error)
+
+	// DenyBreakGlassGrantWithResponse 拒绝受控访问
+	//
+	// 实例所有者拒绝待审批的申请。必须以登录会话调用。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /break-glass-grants/{grant}:deny (the `DenyBreakGlassGrant` operationId).
+	DenyBreakGlassGrantWithResponse(ctx context.Context, grant string, params *DenyBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*DenyBreakGlassGrantResp, error)
+
+	// RevokeBreakGlassGrantWithResponse 吊销受控访问
+	//
+	// 实例所有者、申请人或租户管理员吊销待审批或生效中的授权，Gateway 立即拒绝该申请人的访问，实例内的受控访问会话随后被吊销。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（已结束）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /break-glass-grants/{grant}:revoke (the `RevokeBreakGlassGrant` operationId).
+	RevokeBreakGlassGrantWithResponse(ctx context.Context, grant string, params *RevokeBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*RevokeBreakGlassGrantResp, error)
+
 	// ListCapabilityAssignmentsWithResponse 下发方式
 	//
 	// 不指定 `project_id` 时返回租户公用条目在租户层的下发方式（租户管理员）；指定时返回该项目可见的全部条目与租户层、项目层、
@@ -29313,6 +30274,32 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /instances/{instance} (the `UpdateInstance` operationId).
 	UpdateInstanceWithResponse(ctx context.Context, instance InstancePath, params *UpdateInstanceParams, body UpdateInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateInstanceResp, error)
+
+	// CreateBreakGlassGrantWithBodyWithResponse 申请受控访问
+	//
+	// 受控访问（Break-glass，需求文档 §3.2、§7.3，P1）。租户管理员或实例所在项目的项目管理员填写原因（10–500 字）与时长
+	// （15–240 分钟，默认 60）后申请只读进入他人实例；实例所有者本人不需要申请（`INVALID_ARGUMENT`）。
+	// 租户审批方式为 `notify` 时立即生效并通知所有者；为 `owner_approval` 时等待所有者在 30 分钟内批准，超时自动拒绝。
+	// 同一申请人对同一实例同时只能有一个待审批或生效中的授权（`CONFLICT`）。必须以登录会话调用。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}/break-glass-grants (the `CreateBreakGlassGrant` operationId).
+	CreateBreakGlassGrantWithBodyWithResponse(ctx context.Context, instance InstancePath, params *CreateBreakGlassGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBreakGlassGrantResp, error)
+
+	// CreateBreakGlassGrantWithResponse 申请受控访问
+	//
+	// 受控访问（Break-glass，需求文档 §3.2、§7.3，P1）。租户管理员或实例所在项目的项目管理员填写原因（10–500 字）与时长
+	// （15–240 分钟，默认 60）后申请只读进入他人实例；实例所有者本人不需要申请（`INVALID_ARGUMENT`）。
+	// 租户审批方式为 `notify` 时立即生效并通知所有者；为 `owner_approval` 时等待所有者在 30 分钟内批准，超时自动拒绝。
+	// 同一申请人对同一实例同时只能有一个待审批或生效中的授权（`CONFLICT`）。必须以登录会话调用。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}/break-glass-grants (the `CreateBreakGlassGrant` operationId).
+	CreateBreakGlassGrantWithResponse(ctx context.Context, instance InstancePath, params *CreateBreakGlassGrantParams, body CreateBreakGlassGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBreakGlassGrantResp, error)
 
 	// ListInstanceCapabilitiesWithResponse 实例的 Skill、MCP 与插件
 	//
@@ -31307,7 +32294,7 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
 	// 已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
 	// `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-	// 出站网络策略与 Break-glass 审批方式随对应功能提供。
+	// `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -31320,7 +32307,7 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
 	// 已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
 	// `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-	// 出站网络策略与 Break-glass 审批方式随对应功能提供。
+	// `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -33463,6 +34450,412 @@ func (r GetPublicBrandingResp) ContentType() string {
 	return ""
 }
 
+type ListBreakGlassGrantsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Items         []BreakGlassGrant `json:"items"`
+		NextPageToken *string           `json:"next_page_token,omitempty"`
+	}
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListBreakGlassGrantsResp) GetJSON200() *struct {
+	Items         []BreakGlassGrant `json:"items"`
+	NextPageToken *string           `json:"next_page_token,omitempty"`
+} {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListBreakGlassGrantsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListBreakGlassGrantsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListBreakGlassGrantsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListBreakGlassGrantsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListBreakGlassGrantsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListBreakGlassGrantsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListBreakGlassGrantsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetBreakGlassGrantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BreakGlassGrant
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBreakGlassGrantResp) GetJSON200() *BreakGlassGrant {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetBreakGlassGrantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetBreakGlassGrantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBreakGlassGrantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBreakGlassGrantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBreakGlassGrantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBreakGlassGrantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveBreakGlassGrantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BreakGlassGrant
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveBreakGlassGrantResp) GetJSON200() *BreakGlassGrant {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ApproveBreakGlassGrantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ApproveBreakGlassGrantResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ApproveBreakGlassGrantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ApproveBreakGlassGrantResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveBreakGlassGrantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveBreakGlassGrantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveBreakGlassGrantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveBreakGlassGrantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ConnectBreakGlassGrantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ConnectResponse
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ConnectBreakGlassGrantResp) GetJSON200() *ConnectResponse {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ConnectBreakGlassGrantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ConnectBreakGlassGrantResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ConnectBreakGlassGrantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ConnectBreakGlassGrantResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ConnectBreakGlassGrantResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ConnectBreakGlassGrantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ConnectBreakGlassGrantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ConnectBreakGlassGrantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ConnectBreakGlassGrantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DenyBreakGlassGrantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BreakGlassGrant
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DenyBreakGlassGrantResp) GetJSON200() *BreakGlassGrant {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DenyBreakGlassGrantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DenyBreakGlassGrantResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DenyBreakGlassGrantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DenyBreakGlassGrantResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DenyBreakGlassGrantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DenyBreakGlassGrantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DenyBreakGlassGrantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DenyBreakGlassGrantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeBreakGlassGrantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BreakGlassGrant
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeBreakGlassGrantResp) GetJSON200() *BreakGlassGrant {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RevokeBreakGlassGrantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RevokeBreakGlassGrantResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RevokeBreakGlassGrantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RevokeBreakGlassGrantResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeBreakGlassGrantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeBreakGlassGrantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeBreakGlassGrantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeBreakGlassGrantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListCapabilityAssignmentsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -35241,6 +36634,82 @@ func (r UpdateInstanceResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateInstanceResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateBreakGlassGrantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *BreakGlassGrant
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateBreakGlassGrantResp) GetJSON201() *BreakGlassGrant {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateBreakGlassGrantResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateBreakGlassGrantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateBreakGlassGrantResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateBreakGlassGrantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateBreakGlassGrantResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateBreakGlassGrantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateBreakGlassGrantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateBreakGlassGrantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateBreakGlassGrantResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -46183,6 +47652,104 @@ func (c *ClientWithResponses) GetPublicBrandingWithResponse(ctx context.Context,
 	return ParseGetPublicBrandingResp(rsp)
 }
 
+// ListBreakGlassGrantsWithResponse 受控访问授权列表
+//
+// 申请人看到自己的申请，实例所有者看到自己实例上的授权，项目管理员看到所管理项目中的授权，租户管理员看到全部。
+// 按创建时间倒序。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /break-glass-grants (the `ListBreakGlassGrants` operationId).
+func (c *ClientWithResponses) ListBreakGlassGrantsWithResponse(ctx context.Context, params *ListBreakGlassGrantsParams, reqEditors ...RequestEditorFn) (*ListBreakGlassGrantsResp, error) {
+	rsp, err := c.ListBreakGlassGrants(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListBreakGlassGrantsResp(rsp)
+}
+
+// GetBreakGlassGrantWithResponse 查看受控访问授权
+//
+// 可见范围同列表。错误码：`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /break-glass-grants/{grant} (the `GetBreakGlassGrant` operationId).
+func (c *ClientWithResponses) GetBreakGlassGrantWithResponse(ctx context.Context, grant string, params *GetBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*GetBreakGlassGrantResp, error) {
+	rsp, err := c.GetBreakGlassGrant(ctx, grant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBreakGlassGrantResp(rsp)
+}
+
+// ApproveBreakGlassGrantWithResponse 批准受控访问
+//
+// 实例所有者批准待审批的申请，授权立即生效、按申请的时长计时。必须以登录会话调用。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /break-glass-grants/{grant}:approve (the `ApproveBreakGlassGrant` operationId).
+func (c *ClientWithResponses) ApproveBreakGlassGrantWithResponse(ctx context.Context, grant string, params *ApproveBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*ApproveBreakGlassGrantResp, error) {
+	rsp, err := c.ApproveBreakGlassGrant(ctx, grant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveBreakGlassGrantResp(rsp)
+}
+
+// ConnectBreakGlassGrantWithResponse 以受控访问连接实例
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+// 申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
+// （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
+// `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /break-glass-grants/{grant}:connect (the `ConnectBreakGlassGrant` operationId).
+func (c *ClientWithResponses) ConnectBreakGlassGrantWithResponse(ctx context.Context, grant string, params *ConnectBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*ConnectBreakGlassGrantResp, error) {
+	rsp, err := c.ConnectBreakGlassGrant(ctx, grant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConnectBreakGlassGrantResp(rsp)
+}
+
+// DenyBreakGlassGrantWithResponse 拒绝受控访问
+//
+// 实例所有者拒绝待审批的申请。必须以登录会话调用。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /break-glass-grants/{grant}:deny (the `DenyBreakGlassGrant` operationId).
+func (c *ClientWithResponses) DenyBreakGlassGrantWithResponse(ctx context.Context, grant string, params *DenyBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*DenyBreakGlassGrantResp, error) {
+	rsp, err := c.DenyBreakGlassGrant(ctx, grant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDenyBreakGlassGrantResp(rsp)
+}
+
+// RevokeBreakGlassGrantWithResponse 吊销受控访问
+//
+// 实例所有者、申请人或租户管理员吊销待审批或生效中的授权，Gateway 立即拒绝该申请人的访问，实例内的受控访问会话随后被吊销。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（已结束）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /break-glass-grants/{grant}:revoke (the `RevokeBreakGlassGrant` operationId).
+func (c *ClientWithResponses) RevokeBreakGlassGrantWithResponse(ctx context.Context, grant string, params *RevokeBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*RevokeBreakGlassGrantResp, error) {
+	rsp, err := c.RevokeBreakGlassGrant(ctx, grant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeBreakGlassGrantResp(rsp)
+}
+
 // ListCapabilityAssignmentsWithResponse 下发方式
 //
 // 不指定 `project_id` 时返回租户公用条目在租户层的下发方式（租户管理员）；指定时返回该项目可见的全部条目与租户层、项目层、
@@ -46824,6 +48391,44 @@ func (c *ClientWithResponses) UpdateInstanceWithResponse(ctx context.Context, in
 		return nil, err
 	}
 	return ParseUpdateInstanceResp(rsp)
+}
+
+// CreateBreakGlassGrantWithBodyWithResponse 申请受控访问
+//
+// 受控访问（Break-glass，需求文档 §3.2、§7.3，P1）。租户管理员或实例所在项目的项目管理员填写原因（10–500 字）与时长
+// （15–240 分钟，默认 60）后申请只读进入他人实例；实例所有者本人不需要申请（`INVALID_ARGUMENT`）。
+// 租户审批方式为 `notify` 时立即生效并通知所有者；为 `owner_approval` 时等待所有者在 30 分钟内批准，超时自动拒绝。
+// 同一申请人对同一实例同时只能有一个待审批或生效中的授权（`CONFLICT`）。必须以登录会话调用。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}/break-glass-grants (the `CreateBreakGlassGrant` operationId).
+func (c *ClientWithResponses) CreateBreakGlassGrantWithBodyWithResponse(ctx context.Context, instance InstancePath, params *CreateBreakGlassGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBreakGlassGrantResp, error) {
+	rsp, err := c.CreateBreakGlassGrantWithBody(ctx, instance, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateBreakGlassGrantResp(rsp)
+}
+
+// CreateBreakGlassGrantWithResponse 申请受控访问
+//
+// 受控访问（Break-glass，需求文档 §3.2、§7.3，P1）。租户管理员或实例所在项目的项目管理员填写原因（10–500 字）与时长
+// （15–240 分钟，默认 60）后申请只读进入他人实例；实例所有者本人不需要申请（`INVALID_ARGUMENT`）。
+// 租户审批方式为 `notify` 时立即生效并通知所有者；为 `owner_approval` 时等待所有者在 30 分钟内批准，超时自动拒绝。
+// 同一申请人对同一实例同时只能有一个待审批或生效中的授权（`CONFLICT`）。必须以登录会话调用。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}/break-glass-grants (the `CreateBreakGlassGrant` operationId).
+func (c *ClientWithResponses) CreateBreakGlassGrantWithResponse(ctx context.Context, instance InstancePath, params *CreateBreakGlassGrantParams, body CreateBreakGlassGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBreakGlassGrantResp, error) {
+	rsp, err := c.CreateBreakGlassGrant(ctx, instance, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateBreakGlassGrantResp(rsp)
 }
 
 // ListInstanceCapabilitiesWithResponse 实例的 Skill、MCP 与插件
@@ -49965,7 +51570,7 @@ func (c *ClientWithResponses) SetTenantPlanWithResponse(ctx context.Context, ten
 // 租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
 // 已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
 // `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-// 出站网络策略与 Break-glass 审批方式随对应功能提供。
+// `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -49984,7 +51589,7 @@ func (c *ClientWithResponses) SetTenantSecurityPolicyWithBodyWithResponse(ctx co
 // 租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
 // 已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
 // `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-// 出站网络策略与 Break-glass 审批方式随对应功能提供。
+// `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -51783,6 +53388,319 @@ func ParseGetPublicBrandingResp(rsp *http.Response) (*GetPublicBrandingResp, err
 	return response, nil
 }
 
+// ParseListBreakGlassGrantsResp parses an HTTP response from a ListBreakGlassGrantsWithResponse call
+func ParseListBreakGlassGrantsResp(rsp *http.Response) (*ListBreakGlassGrantsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListBreakGlassGrantsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Items         []BreakGlassGrant `json:"items"`
+			NextPageToken *string           `json:"next_page_token,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetBreakGlassGrantResp parses an HTTP response from a GetBreakGlassGrantWithResponse call
+func ParseGetBreakGlassGrantResp(rsp *http.Response) (*GetBreakGlassGrantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBreakGlassGrantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BreakGlassGrant
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveBreakGlassGrantResp parses an HTTP response from a ApproveBreakGlassGrantWithResponse call
+func ParseApproveBreakGlassGrantResp(rsp *http.Response) (*ApproveBreakGlassGrantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveBreakGlassGrantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BreakGlassGrant
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseConnectBreakGlassGrantResp parses an HTTP response from a ConnectBreakGlassGrantWithResponse call
+func ParseConnectBreakGlassGrantResp(rsp *http.Response) (*ConnectBreakGlassGrantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ConnectBreakGlassGrantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ConnectResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDenyBreakGlassGrantResp parses an HTTP response from a DenyBreakGlassGrantWithResponse call
+func ParseDenyBreakGlassGrantResp(rsp *http.Response) (*DenyBreakGlassGrantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DenyBreakGlassGrantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BreakGlassGrant
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeBreakGlassGrantResp parses an HTTP response from a RevokeBreakGlassGrantWithResponse call
+func ParseRevokeBreakGlassGrantResp(rsp *http.Response) (*RevokeBreakGlassGrantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeBreakGlassGrantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BreakGlassGrant
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListCapabilityAssignmentsResp parses an HTTP response from a ListCapabilityAssignmentsWithResponse call
 func ParseListCapabilityAssignmentsResp(rsp *http.Response) (*ListCapabilityAssignmentsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -53158,6 +55076,67 @@ func ParseUpdateInstanceResp(rsp *http.Response) (*UpdateInstanceResp, error) {
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateBreakGlassGrantResp parses an HTTP response from a CreateBreakGlassGrantWithResponse call
+func ParseCreateBreakGlassGrantResp(rsp *http.Response) (*CreateBreakGlassGrantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateBreakGlassGrantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest BreakGlassGrant
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error

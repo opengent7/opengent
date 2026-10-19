@@ -378,8 +378,31 @@ func (a *Agent) logWarnings(ws []string) {
 	}
 }
 
+// pairingRequest 是 POST /v1/pairing 与 /v1/sessions:revoke 的可选请求体：受控访问（Break-glass）的范围与标签。
+type pairingRequest struct {
+	Scopes []string `json:"scopes,omitempty"`
+	Label  string   `json:"label,omitempty"`
+}
+
+// readPairingRequest 读取可选的请求体；没有请求体时为成员凭据（旧版控制面）。
+func readPairingRequest(w http.ResponseWriter, r *http.Request) (pairingRequest, bool) {
+	var req pairingRequest
+	if r.ContentLength == 0 {
+		return req, true
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return req, false
+	}
+	return req, true
+}
+
 func (a *Agent) issuePairing(w http.ResponseWriter, r *http.Request) {
-	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpIssuePairing})
+	pr, ok := readPairingRequest(w, r)
+	if !ok {
+		return
+	}
+	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpIssuePairing, Scopes: pr.Scopes, Label: pr.Label})
 	if err != nil || resp.Pairing == nil {
 		a.cfg.Logger.Warn("issue pairing", "error", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "pairing failed"})
@@ -391,7 +414,11 @@ func (a *Agent) issuePairing(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Agent) revokeSessions(w http.ResponseWriter, r *http.Request) {
-	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpRevokeSessions})
+	pr, ok := readPairingRequest(w, r)
+	if !ok {
+		return
+	}
+	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpRevokeSessions, Label: pr.Label})
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "revoke failed"})
 		return
