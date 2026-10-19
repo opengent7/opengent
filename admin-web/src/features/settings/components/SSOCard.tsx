@@ -37,7 +37,9 @@ type Tenant = components["schemas"]["Tenant"];
 type Input_ = components["schemas"]["SSOConfigInput"];
 type Mapping = components["schemas"]["RoleMapping"];
 type Role = Mapping["role"];
+type Protocol = components["schemas"]["SSOProtocol"];
 const ROLES: Role[] = ["member", "tenant_admin", "auditor"];
+const PROTOCOLS: Protocol[] = ["oidc", "feishu", "dingtalk", "wecom"];
 const NONE = "__none__";
 type SSOCardProps = { tenant: Tenant };
 type SSOFormProps = {
@@ -47,7 +49,8 @@ type SSOFormProps = {
 };
 
 /**
- * 单点登录（租户 OIDC，需求文档 §10.2.13）：Issuer、Client ID / Secret（只写不读）、组声明到角色的映射、默认角色、测试发现。
+ * 单点登录（需求文档 §10.2.13）：OIDC（Issuer、组声明到角色的映射）或飞书 / 钉钉 / 企业微信（M5 T5，只有默认角色），
+ * Client ID / Secret（只写不读）、默认角色、测试连接。
  */
 export function SSOCard({ tenant }: SSOCardProps) {
   const key = [...tenantKeys.all(tenant.slug), "sso"];
@@ -72,7 +75,10 @@ export function SSOCard({ tenant }: SSOCardProps) {
 function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
   const { t } = useTranslation(["settings", "common", "users"]);
   const [v, setV] = useState<Input_>({
-    issuer: config?.issuer ?? "",
+    protocol: config?.protocol ?? "oidc",
+    issuer: config?.protocol === "oidc" ? config.issuer : "",
+    org_id: config?.org_id ?? "",
+    agent_id: config?.agent_id ?? "",
     client_id: config?.client_id ?? "",
     client_secret: "",
     groups_claim: config?.groups_claim ?? "groups",
@@ -82,17 +88,25 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
   });
   const [copied, setCopied] = useState<string | null>(null);
   const [test, setTest] = useState<components["schemas"]["SSOTestResult"] | null>(null);
-  const issuerValid = /^https:\/\/\S+$/.test(v.issuer);
+  const oidc = v.protocol === "oidc";
+  const issuer = v.issuer ?? "";
+  const issuerValid = /^https:\/\/\S+$/.test(issuer);
+  const protocolValid = oidc
+    ? issuerValid
+    : v.default_role !== "" && (v.protocol !== "wecom" || /^\d+$/.test(v.agent_id ?? ""));
   const valid =
-    issuerValid && v.client_id.trim() !== "" && (config !== null || v.client_secret !== "");
+    protocolValid && v.client_id.trim() !== "" && (config !== null || v.client_secret !== "");
   const save = useApiMutation({
     mutationFn: () =>
       api.tenants.putSSO({
         path: { tenant: tenant.slug },
         body: {
           ...v,
+          issuer: oidc ? issuer : undefined,
+          org_id: v.protocol === "feishu" || v.protocol === "dingtalk" ? v.org_id : undefined,
+          agent_id: v.protocol === "wecom" ? v.agent_id : undefined,
           client_secret: v.client_secret || undefined,
-          role_mappings: v.role_mappings.filter((m) => m.group.trim() !== ""),
+          role_mappings: oidc ? v.role_mappings.filter((m) => m.group.trim() !== "") : [],
         },
       }),
     invalidate: [queryKey],
@@ -110,6 +124,17 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
   const setMapping = (i: number, m: Partial<Mapping>) =>
     setV({ ...v, role_mappings: v.role_mappings.map((x, j) => (j === i ? { ...x, ...m } : x)) });
   const roleOptions = ROLES.map((r) => ({ value: r, label: t(`users:roles.${r}`) }));
+  const protocolOptions = PROTOCOLS.map((p) => ({
+    value: p,
+    label: t(`settings:sso.protocols.${p}`),
+  }));
+  const setProtocol = (protocol: Protocol) =>
+    setV({
+      ...v,
+      protocol,
+      // 国内协议没有组信息，必须有默认角色。
+      default_role: protocol !== "oidc" && v.default_role === "" ? "member" : v.default_role,
+    });
 
   return (
     <Card className="max-w-2xl">
@@ -152,20 +177,37 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
             />
             <FieldLabel htmlFor="sso-enabled">{t("settings:sso.enabled")}</FieldLabel>
           </Field>
-          <Field data-invalid={v.issuer !== "" && !issuerValid}>
-            <FieldLabel htmlFor="sso-issuer">{t("settings:sso.issuer")}</FieldLabel>
-            <Input
-              id="sso-issuer"
-              className="font-mono"
-              placeholder="https://login.example.com"
-              value={v.issuer}
-              onChange={(e) => setV({ ...v, issuer: e.target.value.trim() })}
+          <Field className="w-56">
+            <FieldLabel>{t("settings:sso.protocol")}</FieldLabel>
+            <OptionSelect
+              label={t("settings:sso.protocol")}
+              value={v.protocol}
+              options={protocolOptions}
+              onChange={(p) => setProtocol(p as Protocol)}
             />
-            <FieldDescription>{t("settings:sso.issuerHelp")}</FieldDescription>
           </Field>
+          {oidc ? (
+            <Field data-invalid={issuer !== "" && !issuerValid}>
+              <FieldLabel htmlFor="sso-issuer">{t("settings:sso.issuer")}</FieldLabel>
+              <Input
+                id="sso-issuer"
+                className="font-mono"
+                placeholder="https://login.example.com"
+                value={issuer}
+                onChange={(e) => setV({ ...v, issuer: e.target.value.trim() })}
+              />
+              <FieldDescription>{t("settings:sso.issuerHelp")}</FieldDescription>
+            </Field>
+          ) : (
+            <Alert>
+              <AlertDescription>{t(`settings:sso.protocolHelp.${v.protocol}`)}</AlertDescription>
+            </Alert>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field>
-              <FieldLabel htmlFor="sso-client">{t("settings:sso.clientId")}</FieldLabel>
+              <FieldLabel htmlFor="sso-client">
+                {t(`settings:sso.clientIdLabel.${v.protocol}`)}
+              </FieldLabel>
               <Input
                 id="sso-client"
                 className="font-mono"
@@ -174,7 +216,9 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="sso-secret">{t("settings:sso.clientSecret")}</FieldLabel>
+              <FieldLabel htmlFor="sso-secret">
+                {t(`settings:sso.clientSecretLabel.${v.protocol}`)}
+              </FieldLabel>
               <Input
                 id="sso-secret"
                 type="password"
@@ -189,70 +233,110 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
               />
             </Field>
           </div>
-          <FieldSet>
-            <FieldLegend variant="label">{t("settings:sso.mappings")}</FieldLegend>
-            <FieldDescription>{t("settings:sso.mappingsHelp")}</FieldDescription>
-            <div className="flex flex-col gap-2">
-              <Field className="w-56">
-                <FieldLabel htmlFor="sso-claim">{t("settings:sso.groupsClaim")}</FieldLabel>
-                <Input
-                  id="sso-claim"
-                  className="font-mono"
-                  value={v.groups_claim ?? ""}
-                  onChange={(e) => setV({ ...v, groups_claim: e.target.value })}
-                />
-              </Field>
-              {v.role_mappings.map((m, i) => (
-                // oxlint-disable-next-line react/no-array-index-key -- 可编辑行没有稳定 ID。
-                <div key={i} className="flex items-center gap-2">
+          {v.protocol === "feishu" || v.protocol === "dingtalk" ? (
+            <Field>
+              <FieldLabel htmlFor="sso-org">{t("settings:sso.orgId")}</FieldLabel>
+              <Input
+                id="sso-org"
+                className="font-mono"
+                value={v.org_id ?? ""}
+                onChange={(e) => setV({ ...v, org_id: e.target.value.trim() })}
+              />
+              <FieldDescription>{t("settings:sso.orgIdHelp")}</FieldDescription>
+            </Field>
+          ) : null}
+          {v.protocol === "wecom" ? (
+            <Field
+              className="w-56"
+              data-invalid={(v.agent_id ?? "") !== "" && !/^\d+$/.test(v.agent_id ?? "")}
+            >
+              <FieldLabel htmlFor="sso-agent">{t("settings:sso.agentId")}</FieldLabel>
+              <Input
+                id="sso-agent"
+                className="font-mono"
+                inputMode="numeric"
+                value={v.agent_id ?? ""}
+                onChange={(e) => setV({ ...v, agent_id: e.target.value.trim() })}
+              />
+              <FieldDescription>{t("settings:sso.agentIdHelp")}</FieldDescription>
+            </Field>
+          ) : null}
+          {oidc ? (
+            <FieldSet>
+              <FieldLegend variant="label">{t("settings:sso.mappings")}</FieldLegend>
+              <FieldDescription>{t("settings:sso.mappingsHelp")}</FieldDescription>
+              <div className="flex flex-col gap-2">
+                <Field className="w-56">
+                  <FieldLabel htmlFor="sso-claim">{t("settings:sso.groupsClaim")}</FieldLabel>
                   <Input
-                    aria-label={t("settings:sso.group", { n: i + 1 })}
+                    id="sso-claim"
                     className="font-mono"
-                    value={m.group}
-                    onChange={(e) => setMapping(i, { group: e.target.value })}
+                    value={v.groups_claim ?? ""}
+                    onChange={(e) => setV({ ...v, groups_claim: e.target.value })}
                   />
-                  <OptionSelect
-                    className="w-40"
-                    label={t("settings:sso.role", { n: i + 1 })}
-                    value={m.role}
-                    options={roleOptions}
-                    onChange={(r) => setMapping(i, { role: r as Role })}
-                  />
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t("settings:sso.removeMapping", { n: i + 1 })}
-                    onClick={() =>
-                      setV({ ...v, role_mappings: v.role_mappings.filter((_, j) => j !== i) })
-                    }
-                  >
-                    <XIcon />
-                  </Button>
-                </div>
-              ))}
-              <Button
-                variant="outline"
-                size="sm"
-                className="self-start"
-                onClick={() =>
-                  setV({ ...v, role_mappings: [...v.role_mappings, { group: "", role: "member" }] })
-                }
-              >
-                <PlusIcon data-icon="inline-start" />
-                {t("settings:sso.addMapping")}
-              </Button>
-            </div>
-          </FieldSet>
+                </Field>
+                {v.role_mappings.map((m, i) => (
+                  // oxlint-disable-next-line react/no-array-index-key -- 可编辑行没有稳定 ID。
+                  <div key={i} className="flex items-center gap-2">
+                    <Input
+                      aria-label={t("settings:sso.group", { n: i + 1 })}
+                      className="font-mono"
+                      value={m.group}
+                      onChange={(e) => setMapping(i, { group: e.target.value })}
+                    />
+                    <OptionSelect
+                      className="w-40"
+                      label={t("settings:sso.role", { n: i + 1 })}
+                      value={m.role}
+                      options={roleOptions}
+                      onChange={(r) => setMapping(i, { role: r as Role })}
+                    />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={t("settings:sso.removeMapping", { n: i + 1 })}
+                      onClick={() =>
+                        setV({ ...v, role_mappings: v.role_mappings.filter((_, j) => j !== i) })
+                      }
+                    >
+                      <XIcon />
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="self-start"
+                  onClick={() =>
+                    setV({
+                      ...v,
+                      role_mappings: [...v.role_mappings, { group: "", role: "member" }],
+                    })
+                  }
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  {t("settings:sso.addMapping")}
+                </Button>
+              </div>
+            </FieldSet>
+          ) : null}
           <Field className="w-56">
             <FieldLabel>{t("settings:sso.defaultRole")}</FieldLabel>
             <OptionSelect
               label={t("settings:sso.defaultRole")}
               value={v.default_role || NONE}
-              options={[{ value: NONE, label: t("settings:sso.reject") }, ...roleOptions]}
+              options={
+                oidc
+                  ? [{ value: NONE, label: t("settings:sso.reject") }, ...roleOptions]
+                  : roleOptions
+              }
               onChange={(r) =>
                 setV({ ...v, default_role: (r === NONE ? "" : r) as Input_["default_role"] })
               }
             />
+            {oidc ? null : (
+              <FieldDescription>{t("settings:sso.domesticRoleHelp")}</FieldDescription>
+            )}
           </Field>
           {test ? (
             <Alert variant={test.ok ? "default" : "destructive"}>

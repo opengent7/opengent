@@ -13,6 +13,7 @@ def _get_kwargs(
     *,
     code: Union[Unset, str] = UNSET,
     state: Union[Unset, str] = UNSET,
+    auth_code: Union[Unset, str] = UNSET,
     error: Union[Unset, str] = UNSET,
 
 ) -> dict[str, Any]:
@@ -25,6 +26,8 @@ def _get_kwargs(
     params["code"] = code
 
     params["state"] = state
+
+    params["authCode"] = auth_code
 
     params["error"] = error
 
@@ -68,19 +71,21 @@ def sync_detailed(
     client: Union[AuthenticatedClient, Client],
     code: Union[Unset, str] = UNSET,
     state: Union[Unset, str] = UNSET,
+    auth_code: Union[Unset, str] = UNSET,
     error: Union[Unset, str] = UNSET,
 
 ) -> Response[Any]:
     """ SSO 回调
 
      公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-    失败时跳转到
-    `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+    失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismat
+    ch、no_role、membership_disabled 等）。
 
     Args:
         tenant_slug (str):  Example: acme.
         code (Union[Unset, str]):
         state (Union[Unset, str]):
+        auth_code (Union[Unset, str]):
         error (Union[Unset, str]):
 
     Raises:
@@ -96,6 +101,7 @@ def sync_detailed(
         tenant_slug=tenant_slug,
 code=code,
 state=state,
+auth_code=auth_code,
 error=error,
 
     )
@@ -113,19 +119,21 @@ async def asyncio_detailed(
     client: Union[AuthenticatedClient, Client],
     code: Union[Unset, str] = UNSET,
     state: Union[Unset, str] = UNSET,
+    auth_code: Union[Unset, str] = UNSET,
     error: Union[Unset, str] = UNSET,
 
 ) -> Response[Any]:
     """ SSO 回调
 
      公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-    失败时跳转到
-    `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+    失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismat
+    ch、no_role、membership_disabled 等）。
 
     Args:
         tenant_slug (str):  Example: acme.
         code (Union[Unset, str]):
         state (Union[Unset, str]):
+        auth_code (Union[Unset, str]):
         error (Union[Unset, str]):
 
     Raises:
@@ -141,6 +149,7 @@ async def asyncio_detailed(
         tenant_slug=tenant_slug,
 code=code,
 state=state,
+auth_code=auth_code,
 error=error,
 
     )

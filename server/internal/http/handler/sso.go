@@ -26,11 +26,14 @@ func (a *API) PutTenantSSO(ctx context.Context, req gen.PutTenantSSORequestObjec
 	}
 	b := req.Body
 	in := service.SSOConfigInput{
-		Issuer: b.Issuer, ClientID: b.ClientId, ClientSecret: b.ClientSecret, GroupsClaim: deref(b.GroupsClaim),
+		Issuer: deref(b.Issuer), ClientID: b.ClientId, OrgID: deref(b.OrgId), AgentID: deref(b.AgentId), ClientSecret: b.ClientSecret, GroupsClaim: deref(b.GroupsClaim),
 		Enabled: b.Enabled, RoleMappings: make([]domain.RoleMapping, 0, len(b.RoleMappings)),
 	}
 	if b.DefaultRole != nil {
 		in.DefaultRole = string(*b.DefaultRole)
+	}
+	if b.Protocol != nil {
+		in.Protocol = string(*b.Protocol)
 	}
 	for _, m := range b.RoleMappings {
 		in.RoleMappings = append(in.RoleMappings, domain.RoleMapping{Group: m.Group, Role: string(m.Role)})
@@ -70,7 +73,11 @@ func (a *API) OidcAuthorize(ctx context.Context, req gen.OidcAuthorizeRequestObj
 // OidcCallback 完成 SSO 登录：下发 Refresh Token Cookie 并跳转回客户端。
 func (a *API) OidcCallback(ctx context.Context, req gen.OidcCallbackRequestObject) (gen.OidcCallbackResponseObject, error) {
 	p := req.Params
-	res, err := a.SSO.Callback(ctx, req.TenantSlug, deref(p.Code), deref(p.State), deref(p.Error))
+	code := deref(p.Code)
+	if code == "" {
+		code = deref(p.AuthCode) // 钉钉
+	}
+	res, err := a.SSO.Callback(ctx, req.TenantSlug, code, deref(p.State), deref(p.Error))
 	if err != nil {
 		return gen.OidcCallback302Response{Headers: gen.OidcCallback302ResponseHeaders{Location: a.ssoErrorURL(err)}}, nil
 	}
@@ -92,12 +99,18 @@ func (a *API) ssoErrorURL(err error) string {
 
 func ssoDTO(c *service.SSOConfig) gen.SSOConfig {
 	out := gen.SSOConfig{
-		Issuer: c.Issuer, ClientId: c.ClientID, ClientSecretLast4: c.ClientSecretLast4, GroupsClaim: c.GroupsClaim,
+		Protocol: gen.SSOProtocol(c.Protocol), Issuer: c.Issuer, ClientId: c.ClientID, ClientSecretLast4: c.ClientSecretLast4, GroupsClaim: c.GroupsClaim,
 		DefaultRole: c.DefaultRole, Enabled: c.Enabled, CallbackUrl: c.CallbackURL, LoginUrl: c.LoginURL,
 		RoleMappings: make([]gen.RoleMapping, 0, len(c.RoleMappings)),
 	}
 	for _, m := range c.RoleMappings {
 		out.RoleMappings = append(out.RoleMappings, gen.RoleMapping{Group: m.Group, Role: gen.RoleMappingRole(m.Role)})
+	}
+	if c.OrgID != "" {
+		out.OrgId = &c.OrgID
+	}
+	if c.AgentID != "" {
+		out.AgentId = &c.AgentID
 	}
 	return out
 }

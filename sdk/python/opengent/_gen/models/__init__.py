@@ -360,6 +360,7 @@ from .ssh_install_status import SSHInstallStatus
 from .sso_config import SSOConfig
 from .sso_config_input import SSOConfigInput
 from .sso_config_input_default_role import SSOConfigInputDefaultRole
+from .sso_protocol import SSOProtocol
 from .sso_route import SSORoute
 from .sso_test_result import SSOTestResult
 from .stream_events_scope import StreamEventsScope
@@ -788,6 +789,7 @@ __all__ = (
     "SSOConfig",
     "SSOConfigInput",
     "SSOConfigInputDefaultRole",
+    "SSOProtocol",
     "SSORoute",
     "SSOTestResult",
     "StreamEventsScope",
