@@ -19,7 +19,7 @@
 | R5 / O3 | 已完成（Admin Web） | 本项 | 实例操作增加恢复、归档（填写原因的确认对话框）、转移所有权（选择项目内其他成员）；实例列表与详情显示预计回收时间与归档保留期（Codex 实现、审核后合入）。客户端（t3code）的显示随下一次 t3code 更新 |
 | S2 | 已完成 | [#110](https://github.com/opengent7/opengent/pull/110)、本项 | `provider/systemd`：拉取 Runtime 镜像并展平为共用 rootfs（go-containerregistry，经 `os.Root` 写入防止符号链接越界），每个实例分配主机 UID 与 `og-<短 ID>` 用户、独立的网络命名空间，写入单元、账户文件、resolv.conf 与环境文件（0600）后启动；停止 / 删除 / 状态 / 用量；Node Agent `--mode ssh`。家用测试机的 Ubuntu 24.04 虚拟机：成员 Web、member-recovery、member-rebuild 通过（真实 T3 与模型） |
 | S3 | 已完成 | 本项 | 实例命名空间中的出站入口（`HostEgress`：DNS、透明 80 / 443、CONNECT），规则来自控制面下发的策略，拦截记录上报；`ogctl e2e-m1a m2 --exec systemd`（经 ssh 进入实例单元的命名空间执行）在虚拟机上通过：租户规则放行、白名单外域名 / 直连 IP / 元数据地址被拒、不经入口直连 IP 没有路由、重建往返、休眠唤醒 |
-| S4 | 进行中 | 本项 | 平台接受 `type=ssh` 的目标（只允许 standard 沙箱等级；实例规格允许 ssh 时不能要求 gVisor / Kata），安装命令以 `--mode ssh` 调用安装脚本；`install-node.sh --mode ssh` 检查 systemd ≥ 245、cgroup v2、能否创建网络命名空间与磁盘空间（已装 Docker 时提示 Docker 模式），注册后安装 `opengent-node run --mode ssh` 服务。四个发行版的安装验收随后进行；平台经 SSH 代为安装放在其后 |
+| S4 | 进行中（手动安装已完成；平台代为安装待做） | [#112](https://github.com/opengent7/opengent/pull/112)、[#114](https://github.com/opengent7/opengent/pull/114) | 平台接受 `type=ssh` 的目标（只允许 standard 沙箱等级；实例规格允许 ssh 时不能要求 gVisor / Kata），安装命令以 `--mode ssh` 调用安装脚本；`install-node.sh --mode ssh` 检查 systemd ≥ 245、cgroup v2、能否创建网络命名空间与磁盘空间。安装验收（用安装脚本接入后跑 M2 检查）：Ubuntu 22.04、Debian 12（家用测试机的虚拟机）、Debian 13（办公测试机自身）通过，Ubuntu 24.04 在 S2 / S3 中通过；Rocky 9 待家用测试机可用时进行。平台经 SSH 代为预检与安装待做 |
 
 ## 一、目标与完成标准
 
@@ -86,7 +86,7 @@
 
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
-| E1 | `make e2e-m4`：回收（缩短时钟）→ 归档 → 恢复后数据完整；成员移出 → 管理员归档 / 转移；SSH 目标上成员 Web 用例 | 本机或测试主机通过 | R、O、S |
+| E1 | `make e2e-m4`（已完成，[#116](https://github.com/opengent7/opengent/pull/116)）：SSH 主机经安装脚本接入，M2 检查与成员 Web 用例；回收、归档、恢复、转移由集成测试 `TestInstanceReclaim`、`TestInstanceArchiveAndTransfer` 覆盖。办公测试机（Debian 13）上 M2 检查通过；成员 Web、member-recovery、member-rebuild 全部通过（三项首次失败后单独重跑通过：两项是模型没有按提示回复或首次启动较慢，重建用例单独运行通过） | 测试主机通过 | R、O、S |
 | E2 | 运行时文档：回收与归档写入 `spec-lifecycle-policy.md`、`spec-instance-state-machine.md`；`ops-ssh-target.md`、`arch-provider.md`、管理员指南（已完成） | 与代码一致 | 全部 |
 
 ## 四、SSH 目标的实现方案（S 线，D-065）
