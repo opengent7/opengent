@@ -1,0 +1,73 @@
+{
+  "title": "受控访问",
+  "description": "申请对他人实例的只读、限时访问，所有操作均会记录审计。",
+  "empty": "暂无受控访问授权",
+  "emptyDescription": "申请后可在此查看授权状态与处理结果。",
+  "approval": {
+    "title": "受控访问审批",
+    "description": "审阅此只读、限时访问申请。所有操作均会记录审计。"
+  },
+  "fields": {
+    "instance": "实例",
+    "requester": "申请人",
+    "reason": "原因",
+    "duration": "时长",
+    "includeFiles": "文件访问",
+    "status": "状态",
+    "approvalDeadline": "审批截止时间",
+    "created": "申请时间",
+    "expires": "到期时间",
+    "decision": "处理结果",
+    "times": "时间",
+    "actions": "操作"
+  },
+  "durationMinutes": "{count, number} 分钟",
+  "filesIncluded": "允许只读查看文件",
+  "filesExcluded": "不允许查看文件",
+  "noDeadline": "不适用",
+  "notAvailable": "—",
+  "actions": {
+    "request": "申请受控访问",
+    "approve": "批准",
+    "deny": "拒绝",
+    "revoke": "撤销",
+    "connect": "打开只读会话"
+  },
+  "revoke": {
+    "title": "撤销受控访问",
+    "description": "撤销后，此授权将立即失效，申请人将无法继续访问实例。"
+  },
+  "errors": {
+    "invalidLink": "链接无效或你无权访问该申请。",
+    "invalidState": "此授权已过期或状态已变更，请刷新后重试。",
+    "waking": "实例正在唤醒，请稍后重试。",
+    "unavailable": "实例暂时不可用，Runtime 可能需要升级，请联系管理员。"
+  },
+  "success": {
+    "approve": "已批准受控访问",
+    "deny": "已拒绝受控访问",
+    "revoke": "已撤销受控访问"
+  },
+  "request": {
+    "title": "申请受控访问",
+    "description": "说明访问原因并选择所需时长。",
+    "note": "访问仅限只读并有时间限制，所有操作均会记录审计。",
+    "notify": "申请将立即生效，并通知实例所有者。",
+    "ownerApproval": "需实例所有者在 30 分钟内批准，超时自动拒绝。",
+    "reasonHelp": "请输入 10–500 个字符的具体原因。",
+    "durationLabel": "时长（分钟）",
+    "durationHelp": "15–240 分钟，默认 60 分钟。",
+    "includeFiles": "允许只读查看文件",
+    "reasonInvalid": "原因须为 10–500 个字符。",
+    "durationInvalid": "时长须为 15–240 之间的整数。"
+  },
+  "decision": {
+    "by": "处理人：{name}",
+    "at": "处理时间：{time}",
+    "automatic": "系统自动处理",
+    "pending": "等待所有者审批",
+    "notRequired": "立即生效，无需审批",
+    "revokedBy": "撤销人：{name}",
+    "revokedAt": "撤销时间：{time}"
+  }
+}

@@ -71,5 +71,12 @@
     "building": "Building",
     "ready": "Ready",
     "failed": "Build failed"
+  },
+  "breakGlass": {
+    "pending": "Pending approval",
+    "active": "Active",
+    "denied": "Denied",
+    "expired": "Expired",
+    "revoked": "Revoked"
   }
 }

@@ -25,6 +25,7 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -39,12 +40,14 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
   const [p, setP] = useState<Policy>({
     ...tenant.security_policy,
     allow_direct_model_keys: tenant.security_policy.allow_direct_model_keys ?? true,
+    break_glass_approval: tenant.security_policy.break_glass_approval ?? "notify",
   });
   const [error, setError] = useState<unknown>(null);
   const dirty =
     p.min_sandbox_level !== tenant.security_policy.min_sandbox_level ||
     p.allow_member_capabilities !== tenant.security_policy.allow_member_capabilities ||
-    p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true);
+    p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true) ||
+    p.break_glass_approval !== (tenant.security_policy.break_glass_approval ?? "notify");
   const save = useApiMutation({
     mutationFn: () => api.tenants.setSecurityPolicy({ path: { tenant: tenant.slug }, body: p }),
     invalidate: [tenantKeys.detail(tenant.slug)],
@@ -127,6 +130,23 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               </FieldLabel>
               <FieldDescription>{t("settings:security.directModelKeysHelp")}</FieldDescription>
             </FieldContent>
+          </Field>
+          <Field>
+            <FieldLabel>{t("settings:security.breakGlassApproval")}</FieldLabel>
+            <OptionSelect
+              label={t("settings:security.breakGlassApproval")}
+              value={p.break_glass_approval}
+              options={[
+                { value: "notify", label: t("settings:security.breakGlassNotify") },
+                { value: "owner_approval", label: t("settings:security.breakGlassOwnerApproval") },
+              ]}
+              onChange={(value) => {
+                if (value === "notify" || value === "owner_approval") {
+                  setP({ ...p, break_glass_approval: value });
+                }
+              }}
+            />
+            <FieldDescription>{t("settings:security.breakGlassApprovalWarning")}</FieldDescription>
           </Field>
         </FieldGroup>
       </CardContent>

@@ -18,6 +18,13 @@ export type StatusStyle = { tone: Tone; icon: LucideIcon };
 
 /** 各资源的状态 → 样式。新增状态在这里登记，文案在 status 命名空间 <kind>.<status>。 */
 export const STATUS_STYLES = {
+  breakGlass: {
+    pending: { tone: "warning", icon: CircleDashedIcon },
+    active: { tone: "success", icon: CircleCheckIcon },
+    denied: { tone: "error", icon: CircleXIcon },
+    expired: { tone: "neutral", icon: CircleMinusIcon },
+    revoked: { tone: "neutral", icon: CircleXIcon },
+  },
   member: {
     active: { tone: "success", icon: CircleCheckIcon },
     disabled: { tone: "neutral", icon: CircleMinusIcon },

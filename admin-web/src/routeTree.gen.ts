@@ -16,6 +16,7 @@ import { Route as NativeLoginRouteImport } from './routes/native-login'
 import { Route as NoAccessRouteImport } from './routes/no-access'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppPlatformRouteImport } from './routes/_app/platform'
+import { Route as BreakGlassGrantIdRouteImport } from './routes/break-glass/$grantId'
 import { Route as SsoVerifyRouteImport } from './routes/sso/verify'
 import { Route as AppAccountApiTokensRouteImport } from './routes/_app/account/api-tokens'
 import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/index'
@@ -84,6 +85,11 @@ const AppPlatformRoute = AppPlatformRouteImport.update({
   id: '/platform',
   path: '/platform',
   getParentRoute: () => AppRoute,
+} as any)
+const BreakGlassGrantIdRoute = BreakGlassGrantIdRouteImport.update({
+  id: '/break-glass/$grantId',
+  path: '/break-glass/$grantId',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const SsoVerifyRoute = SsoVerifyRouteImport.update({
   id: '/sso/verify',
@@ -277,6 +283,7 @@ export interface FileRoutesByFullPath {
   '/native-login': typeof NativeLoginRoute
   '/no-access': typeof NoAccessRoute
   '/platform': typeof AppPlatformRouteWithChildren
+  '/break-glass/$grantId': typeof BreakGlassGrantIdRoute
   '/sso/verify': typeof SsoVerifyRoute
   '/account/api-tokens': typeof AppAccountApiTokensRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
@@ -317,6 +324,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/native-login': typeof NativeLoginRoute
   '/no-access': typeof NoAccessRoute
+  '/break-glass/$grantId': typeof BreakGlassGrantIdRoute
   '/sso/verify': typeof SsoVerifyRoute
   '/': typeof AppIndexRoute
   '/account/api-tokens': typeof AppAccountApiTokensRoute
@@ -358,6 +366,7 @@ export interface FileRoutesById {
   '/native-login': typeof NativeLoginRoute
   '/no-access': typeof NoAccessRoute
   '/_app/platform': typeof AppPlatformRouteWithChildren
+  '/break-glass/$grantId': typeof BreakGlassGrantIdRoute
   '/sso/verify': typeof SsoVerifyRoute
   '/_app/': typeof AppIndexRoute
   '/_app/account/api-tokens': typeof AppAccountApiTokensRoute
@@ -403,6 +412,7 @@ export interface FileRouteTypes {
     | '/native-login'
     | '/no-access'
     | '/platform'
+    | '/break-glass/$grantId'
     | '/sso/verify'
     | '/account/api-tokens'
     | '/platform/agents'
@@ -443,6 +453,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/native-login'
     | '/no-access'
+    | '/break-glass/$grantId'
     | '/sso/verify'
     | '/'
     | '/account/api-tokens'
@@ -483,6 +494,7 @@ export interface FileRouteTypes {
     | '/native-login'
     | '/no-access'
     | '/_app/platform'
+    | '/break-glass/$grantId'
     | '/sso/verify'
     | '/_app/'
     | '/_app/account/api-tokens'
@@ -526,6 +538,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   NativeLoginRoute: typeof NativeLoginRoute
   NoAccessRoute: typeof NoAccessRoute
+  BreakGlassGrantIdRoute: typeof BreakGlassGrantIdRoute
   SsoVerifyRoute: typeof SsoVerifyRoute
 }
 
@@ -579,6 +592,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/platform'
       preLoaderRoute: typeof AppPlatformRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/break-glass/$grantId': {
+      id: '/break-glass/$grantId'
+      path: '/break-glass/$grantId'
+      fullPath: '/break-glass/$grantId'
+      preLoaderRoute: typeof BreakGlassGrantIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/sso/verify': {
       id: '/sso/verify'
@@ -952,6 +972,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   NativeLoginRoute: NativeLoginRoute,
   NoAccessRoute: NoAccessRoute,
+  BreakGlassGrantIdRoute: BreakGlassGrantIdRoute,
   SsoVerifyRoute: SsoVerifyRoute,
 }
 export const routeTree = rootRouteImport

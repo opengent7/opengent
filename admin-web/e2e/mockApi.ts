@@ -169,6 +169,8 @@ const ACTION_RESULT: Record<string, string> = {
 };
 
 export type MockState = {
+  breakGlassGrants: components["schemas"]["BreakGlassGrant"][];
+  securityPolicy: components["schemas"]["TenantSecurityPolicy"];
   personalTokens: components["schemas"]["ApiToken"][];
   serviceAccounts: components["schemas"]["ServiceAccount"][];
   serviceAccountKeys: Record<string, components["schemas"]["ApiToken"][]>;
@@ -253,6 +255,12 @@ function error(route: Route, status: number, code: string) {
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
   const state: MockState = {
+    breakGlassGrants: [],
+    securityPolicy: {
+      min_sandbox_level: "standard",
+      allow_member_capabilities: true,
+      break_glass_approval: "notify",
+    },
     personalTokens: [],
     serviceAccounts: [],
     serviceAccountKeys: {},
@@ -542,7 +550,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     quota_overrides: {},
     quotas: {},
     branding: {},
-    security_policy: { min_sandbox_level: "standard", allow_member_capabilities: true },
+    security_policy: state.securityPolicy,
     created_at: "2026-10-10T08:00:00Z",
   });
 
@@ -1099,7 +1107,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           },
         });
       }
-      return json(route, 200, { ...tenant(acme), security_policy: b });
+      state.securityPolicy = { ...state.securityPolicy, ...b };
+      return json(route, 200, tenant(acme));
     }
     if (key === "GET /tenants/acme/sso") return error(route, 404, "NOT_FOUND");
     if (key === "PUT /tenants/acme/sso") {
@@ -1644,6 +1653,90 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       return json(route, 200, n);
     }
     // 实例与操作。
+    const createGrant = /^POST \/instances\/([^/:]+)\/break-glass-grants$/.exec(key);
+    const grantRoute =
+      /^(GET|POST) \/break-glass-grants(?:\/([^/:]+)(?::(approve|deny|revoke|connect))?)?$/.exec(
+        key,
+      );
+    if (createGrant || grantRoute) {
+      const tenantHeader = req.headers()["x-opengent-tenant"];
+      if (tenantHeader !== acme.id && tenantHeader !== acme.slug) {
+        return error(route, 404, "NOT_FOUND");
+      }
+      if (createGrant) {
+        const instance = state.instances.find((item) => item.id === createGrant[1]);
+        if (!instance) return error(route, 404, "NOT_FOUND");
+        const request = body() as components["schemas"]["CreateBreakGlassGrantRequest"];
+        const approvalMode = state.securityPolicy.break_glass_approval ?? "notify";
+        const createdAt = new Date().toISOString();
+        const duration = request.duration_minutes ?? 60;
+        const grant: components["schemas"]["BreakGlassGrant"] = {
+          id: `bgg_${state.breakGlassGrants.length + 1}`,
+          instance_id: instance.id,
+          project_id: instance.project_id,
+          owner_id: instance.owner_id,
+          requester_id: "usr_1",
+          reason: request.reason,
+          duration_minutes: duration,
+          include_filesystem: request.include_filesystem ?? false,
+          approval_mode: approvalMode,
+          status: approvalMode === "notify" ? "active" : "pending",
+          created_at: createdAt,
+          ...(approvalMode === "notify"
+            ? {
+                activated_at: createdAt,
+                expires_at: new Date(Date.now() + duration * 60_000).toISOString(),
+              }
+            : { approval_deadline: new Date(Date.now() + 30 * 60_000).toISOString() }),
+        };
+        state.breakGlassGrants.unshift(grant);
+        return json(route, 201, grant);
+      }
+      if (key === "GET /break-glass-grants") {
+        const instanceId = url.searchParams.get("instance_id");
+        return json(route, 200, {
+          items: state.breakGlassGrants.filter(
+            (grant) => !instanceId || grant.instance_id === instanceId,
+          ),
+        });
+      }
+      const grant = state.breakGlassGrants.find((item) => item.id === grantRoute?.[2]);
+      if (!grant) return error(route, 404, "NOT_FOUND");
+      if (method === "GET") return json(route, 200, grant);
+      const action = grantRoute?.[3];
+      state.writes.push({ key, body: undefined });
+      if (action === "connect") {
+        if (grant.status !== "active") return error(route, 409, "INVALID_STATE");
+        if (grant.requester_id !== "usr_1") return error(route, 403, "PERMISSION_DENIED");
+        return json(route, 200, {
+          environment_url: `https://${grant.instance_id}.example.com`,
+          pairing_url: `https://${grant.instance_id}.example.com/#pairing=test`,
+          pairing_credential: "test-only-readonly-pairing",
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+        } satisfies components["schemas"]["ConnectResponse"]);
+      }
+      if (action === "approve" || action === "deny") {
+        if (grant.status !== "pending") return error(route, 409, "INVALID_STATE");
+        if (grant.owner_id !== "usr_1") return error(route, 403, "PERMISSION_DENIED");
+        grant.status = action === "approve" ? "active" : "denied";
+        grant.decided_by = "usr_1";
+        grant.decided_at = new Date().toISOString();
+        delete grant.approval_deadline;
+        if (action === "approve") {
+          grant.activated_at = grant.decided_at;
+          grant.expires_at = new Date(Date.now() + grant.duration_minutes * 60_000).toISOString();
+        }
+      }
+      if (action === "revoke") {
+        if (grant.status !== "pending" && grant.status !== "active") {
+          return error(route, 409, "INVALID_STATE");
+        }
+        grant.status = "revoked";
+        grant.revoked_by = "usr_1";
+        grant.revoked_at = new Date().toISOString();
+      }
+      return json(route, 200, grant);
+    }
     if (key === "GET /instances") {
       const q = url.searchParams;
       const states = q.getAll("state");

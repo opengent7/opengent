@@ -126,9 +126,11 @@ describe("useInstanceActionUI reclaim dialogs", () => {
 
     const owner = await within(dialog).findByRole("combobox", { name: "新所有者" });
     expect(owner).toHaveTextContent("选择项目成员");
-    await user.click(owner);
+    owner.focus();
+    await user.keyboard("{ArrowDown}");
+    const option = await screen.findByRole("option", { name: /新所有者.*new@example\.com/ });
     expect(screen.queryByRole("option", { name: /当前所有者/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("option", { name: /新所有者.*new@example\.com/ }));
+    await user.click(option);
     expect(submit).toBeEnabled();
     await user.click(submit);
 
