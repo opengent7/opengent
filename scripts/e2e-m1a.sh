@@ -13,6 +13,8 @@
 #   E2E_REGISTRY_PORT=15000       本地镜像仓库端口（macOS 的 AirPlay 接收器占用 5000 时）
 #   E2E_RUNTIME_IMAGE=REF         使用已构建的 Runtime 镜像（例如 make runtime-image 的真实 T3 镜像）代替 T3 替身；
 #                                 此时跳过依赖替身的 verify，可运行 M3、E2E_ACCEPT 或 E2E_BENCH
+#   E2E_M5=1                      需要真实 E2E_RUNTIME_IMAGE：成员与受控访问的连接凭据在 T3 上兑换、受控访问只读与吊销断开（M5 B4 / R9）
+#   E2E_RUNTIME_FEATURES=LIST     登记 Runtime 时声明的能力（逗号分隔），例如 trusted_issuer（M5 R9）
 #   E2E_OGCTL=PATH                使用预先编译的 ogctl（主机上没有 Go 时）
 #   E2E_ACCEPT=1                  与 E2E_RUNTIME_IMAGE 一起使用：测试主机验收（M1b E2），在真实镜像的实例中检查出站
 #   E2E_DESKTOP_ROOT=PATH         与 E2E_M3 一起使用：t3code 检出目录（已以 OPENGENT_REMOTE=1 构建 apps/server 与 apps/desktop），
@@ -319,7 +321,7 @@ export OPENGENT_BASE_URL=http://localhost:${E2E_HTTP_PORT:-8080}
 echo "==> prepare: tenants, project, member invitation, Runtime version, model provider, machine"
 # docker compose cp 在较新版本中把进度写到标准输出、破坏 tar 流，改用 docker cp。
 ARGS=$(docker cp "$(compose ps -q server)":/var/lib/opengent/initial-admin-password - 2>/dev/null | tar -xO | \
-  "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" --mailpit "http://localhost:${E2E_MAILPIT_PORT:-8025}" \
+  "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" ${E2E_RUNTIME_FEATURES:+--runtime-features "$E2E_RUNTIME_FEATURES"} --mailpit "http://localhost:${E2E_MAILPIT_PORT:-8025}" \
     --target-type "$(case "$TARGET" in (k8s) echo kubernetes ;; (opensandbox) echo sandbox ;; (ssh) echo ssh ;; (*) echo docker ;; esac)" \
     --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}")
 
@@ -417,6 +419,13 @@ fi
 if [ "${E2E_M3:-}" = 1 ]; then
   echo "==> member Web against the real Runtime (Playwright)"
   E2E_BASE_URL="$OPENGENT_BASE_URL" E2E_STATE_FILE="$STATE" pnpm -C admin-web e2e:live
+fi
+
+# M5（B4、R9）：成员与受控访问的连接凭据在真实 T3 上兑换，受控访问只读、吊销后断开。
+if [ "${E2E_M5:-}" = 1 ]; then
+  echo "==> M5 break-glass and connect credentials against the real Runtime"
+  case ",${E2E_RUNTIME_FEATURES:-}," in *,trusted_issuer,*) M5_ASSERT=--expect-assertion ;; *) M5_ASSERT= ;; esac
+  "$WORK/ogctl" e2e-m1a m5 --state "$STATE" $M5_ASSERT
 fi
 
 if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = ssh ]; then

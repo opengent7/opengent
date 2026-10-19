@@ -70,6 +70,8 @@ func e2e(c *client, args []string) error {
 	fs := flag.NewFlagSet("e2e-m1a", flag.ExitOnError)
 	stateFile := fs.String("state", "", "state file shared by prepare and verify")
 	image := fs.String("runtime-image", "", "digest-pinned Runtime image (prepare)")
+	expectAssertion := fs.Bool("expect-assertion", false, "the Runtime declares trusted_issuer, so connect must return assertions (m5)")
+	features := fs.String("runtime-features", "", "comma-separated Runtime features to declare, e.g. trusted_issuer (prepare)")
 	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
 	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
 	sandboxLevel := fs.String("sandbox-level", "standard", "sandbox level of the instance classes when --target-type=kubernetes, e.g. gvisor (prepare)")
@@ -106,8 +108,8 @@ func e2e(c *client, args []string) error {
 		if err != nil {
 			return err
 		}
-		return prepare(c, *stateFile, *image, *mailpit, *superEmail, *targetType, *sandboxLevel, initial)
-	case "verify", "bench", "accept", "m2", "k8s-api-target", "k8s-api-credential", "target-ready", "k8s-api-revoke", "k8s-tunnel-outage", "ssh-target":
+		return prepare(c, *stateFile, *image, splitList(*features), *mailpit, *superEmail, *targetType, *sandboxLevel, initial)
+	case "verify", "bench", "accept", "m2", "m5", "k8s-api-target", "k8s-api-credential", "target-ready", "k8s-api-revoke", "k8s-tunnel-outage", "ssh-target":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
 		if err != nil {
@@ -118,6 +120,9 @@ func e2e(c *client, args []string) error {
 		}
 		if args[0] == "accept" {
 			return accept(c, &s)
+		}
+		if args[0] == "m5" {
+			return m5(c, &s, *expectAssertion)
 		}
 		if args[0] == "k8s-api-target" {
 			id, err := createK8sAPITarget(c, &s, *rbacOut)
@@ -188,7 +193,7 @@ func createTenant(c *client, super, slug string) (adminEmail, adminPassword stri
 	return adminEmail, adminPassword, err
 }
 
-func prepare(c *client, stateFile, image, mailpit, superEmail, targetType, sandboxLevel, initial string) error {
+func prepare(c *client, stateFile, image string, features []string, mailpit, superEmail, targetType, sandboxLevel, initial string) error {
 	s := e2eState{SuperEmail: superEmail}
 	suffix := randHex(3)
 
@@ -241,15 +246,20 @@ func prepare(c *client, stateFile, image, mailpit, superEmail, targetType, sandb
 	}
 
 	step("super admin registers the Runtime version")
-	r = c.call(http.MethodPost, "/runtimes", map[string]any{"version": "e2e-" + suffix, "image": image, "t3_version": "e2e"}, as(super, ""))
+	r = c.call(http.MethodPost, "/runtimes", map[string]any{
+		"version": "e2e-" + suffix, "image": image, "t3_version": "e2e", "features": features,
+	}, as(super, ""))
 	if err := expect("create runtime", r, http.StatusCreated, ""); err != nil {
 		return err
 	}
 	rv := r.str("id")
-	for _, a := range []string{":publish", ":set-default"} {
-		if err := expect("runtime "+a, c.call(http.MethodPost, "/runtimes/"+rv+a, nil, as(super, "")), http.StatusOK, ""); err != nil {
-			return err
-		}
+	if err := expect("runtime :publish", c.call(http.MethodPost, "/runtimes/"+rv+":publish", nil, as(super, "")), http.StatusOK, ""); err != nil {
+		return err
+	}
+	// 验证门禁（M5 V3）：这次运行本身就在验证该 Runtime，以带原因的强制方式设为默认。
+	if err := expect("runtime :set-default", c.call(http.MethodPost, "/runtimes/"+rv+":set-default",
+		map[string]any{"force": true, "reason": "e2e run verifies this Runtime end to end"}, as(super, "")), http.StatusOK, ""); err != nil {
+		return err
 	}
 
 	step("tenant admin configures a model provider")
@@ -929,4 +939,15 @@ func randDigits(n int) string {
 		b[i] = '0' + b[i]%10
 	}
 	return string(b)
+}
+
+// splitList 拆分逗号分隔的参数，忽略空项。
+func splitList(v string) []string {
+	out := []string{}
+	for _, f := range strings.Split(v, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }

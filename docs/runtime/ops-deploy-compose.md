@@ -120,7 +120,15 @@ make e2e-m1b      # 在 e2e-m1a 之上增加 M1b 检查（CI 运行这一项）
 
 用例由租户管理员登录一次，按供应商类型（如 `openai`、`anthropic`）配置：同一租户中同类型供应商唯一，已有同类型配置会原位更新，其余未使用的准备期假供应商会被删除。随后用例按配置中的模型 slug 选择模型，并在供应商生效后才创建专用实例，因为供应商配置在实例启动时下发；应只在专用 E2E 租户使用这项替换。测试输出、截图和 trace 不记录供应商 Key。没有设置 `E2E_MODEL_PROVIDERS` 时，依赖真实智能体回合的场景会给出明确原因后跳过，休眠 / 唤醒、打开期间重启、会话撤销、终端与浏览器等不依赖模型的部分仍运行；重启后的新回合验证单独跳过。`E2E_M3_LONG=1` 额外验证静默刷新：从平台配置读取 Access Token TTL，真实空闲 `TTL + 2 分钟`（默认 TTL 为 15 分钟，因此默认等待 17 分钟）；只接受不超过 1 小时的有界 TTL。默认不运行这个长用例。实例第一次打开浏览器标签页时，T3 会下载约 100 MB 的 headless Chrome，下载完成前预览流返回 503；浏览器用例最多等待 15 分钟（`E2E_PREVIEW_START_TIMEOUT_MS` 可调整），并像用户一样在客户端放弃后点击"Reconnect"。
 
-复用保留的环境可运行 `E2E_M3=1 E2E_BASE_URL=… E2E_STATE_FILE=… E2E_MODEL_PROVIDERS=/安全路径/providers.json pnpm -C admin-web e2e:live`；状态文件包含密码，供应商文件包含 Key，两者都应保持 0600。同一状态文件不要并发运行多个 E2E；运行前应预留一个实例的配额，用例不会删除已有实例。 API 辅助请求复用角色会话，过期仅刷新，不在每次轮询或每个场景重新登录；会话撤销用例只吊销本次创建的浏览器会话。恢复测试中的正常关闭会触发草稿持久化，审批完成以实际文件副作用验证；预览通过右侧 Browser B 打开，观测真实 `/api/preview-stream/ws` 控制消息和 JPEG 帧，失败只记录脱敏状态码与计数。`e2e-m3` 只在开发机或测试主机按需运行，**不在 GitHub Actions / CI 中运行**。用例实现和本地静态检查不代表真实 Runtime、真实模型、桌面端或 E1 的完整验收已经完成。
+复用保留的环境可运行 `E2E_M3=1 E2E_BASE_URL=… E2E_STATE_FILE=… E2E_MODEL_PROVIDERS=/安全路径/providers.json pnpm -C admin-web e2e:live`；状态文件包含密码，供应商文件包含 Key，两者都应保持 0600。同一状态文件不要并发运行多个 E2E；运行前应预留一个实例的配额，用例不会删除已有实例。 API 辅助请求复用角色会话，过期仅刷新，不在每次轮询或每个场景重新登录；会话撤销用例只吊销本次创建的浏览器会话。恢复测试中的正常关闭会触发草稿持久化，审批完成以实际文件副作用验证；预览通过右侧 Browser B 打开，观测真实 `/api/preview-stream/ws` 控制消息和 JPEG 帧，失败只记录脱敏状态码与计数。`e2e-m3` 只在开发机或测试主机按需运行，**不在 GitHub Actions / CI 中运行**。
+
+M5 检查（B4、R9）：与 `E2E_M3=1` 一起设置 `E2E_M5=1` 时，在成员 Web 用例之后运行 `ogctl e2e-m1a m5`：
+
+1. 成员新建一个实例并 `:connect`，在实例内的 T3 上用 Token Exchange 兑换凭据，检查得到成员权限、凭据只能兑换一次；
+2. 租户管理员发起"仅通知"的受控访问并连接，兑换得到的会话只有 `orchestration:read`；
+3. 吊销授权后，Gateway 拒绝管理员，带授权标签的 T3 会话在 2 分钟内失效，成员自己的会话不受影响。
+
+`E2E_RUNTIME_FEATURES=trusted_issuer` 登记 Runtime 时声明受信签发方（镜像中的 t3 须包含该能力），此时检查要求两次连接得到的都是平台签发的连接断言，否则要求是 og-init 的配对凭据。准备阶段以带原因的强制方式把本次 Runtime 设为默认（验证门禁，M5 V3）。用例实现和本地静态检查不代表真实 Runtime、真实模型、桌面端或 E1 的完整验收已经完成。
 
 休眠 / 唤醒耗时（G5）：`E2E_BENCH=20` 在验证之后测量每种触发方式（经 Gateway 访问唤醒、`:wake`）各 20 次，并输出 P50 / P95 与阶段拆分（排队、启动到就绪、Runtime 首个响应）。用真实 Runtime 镜像测量时加上 `E2E_RUNTIME_IMAGE=opengent/runtime:<版本>`（`make runtime-image` 构建）与 `E2E_BENCH_PATH=/`，此时跳过依赖替身的验证。测试主机验收（M1b E2）：同时设置 `E2E_RUNTIME_IMAGE` 与 `E2E_ACCEPT=1`，在真实镜像的实例中检查 git、npm、PyPI、Go 模块代理、Debian 源与模型供应商可达，白名单外域名、直连 IP 与元数据地址不可达；`E2E_STATE_FILE`（与 `E2E_KEEP=1` 一起）保留状态文件，之后可对同一环境运行 `E2E_BASE_URL=… OPENGENT_E2E_STATE=… pnpm -C admin-web e2e:live`。其他选项：`E2E_HTTP_PORT`（8080 被占用时）、`E2E_REGISTRY_PORT`（5000 被占用时，例如 macOS 的 AirPlay 接收器）、`E2E_OGCTL`（主机上没有 Go 时使用预先编译的 ogctl），见脚本头部。
 
