@@ -1574,6 +1574,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/targets/{target}/ssh-installs": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 经 SSH 代为安装 Node Agent
+         * @description 租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+         *     注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
+         *     `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
+         *     凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
+         *     `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
+         *     必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+         *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+         */
+        post: operations["createSSHInstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/targets/{target}/ssh-installs/{install}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                target: string;
+                install: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 查看经 SSH 安装的进度
+         * @description 租户管理员。返回状态、主机密钥指纹与安装输出的末尾。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["getSSHInstall"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/targets/{target}/nodes": {
         parameters: {
             query?: never;
@@ -5173,6 +5232,46 @@ export interface components {
         TransferInstanceRequest: {
             /** @description 新所有者（同一项目的成员，账号未停用） */
             owner_id: string;
+        };
+        SSHInstallRequest: {
+            /** @description 主机地址（IP 或域名） */
+            host: string;
+            /** @default 22 */
+            port: number;
+            /** @description 登录用户（root 或有免密 sudo 的用户） */
+            username: string;
+            /** @description PEM / OpenSSH 格式私钥（与 password 二选一）；只写不读 */
+            private_key?: string;
+            /** @description 登录密码（与 private_key 二选一）；只写不读 */
+            password?: string;
+            /** @description 主机密钥指纹（`SHA256:...`）；省略时信任首次连接并记录 */
+            host_key_fingerprint?: string;
+            /**
+             * @description 安装完成后保留加密的凭据（重装与升级时使用）
+             * @default false
+             */
+            keep_credential: boolean;
+        };
+        SSHInstall: {
+            id: string;
+            target_id: string;
+            host: string;
+            port: number;
+            username: string;
+            /** @enum {string} */
+            auth_method: "private_key" | "password";
+            /** @enum {string} */
+            status: "pending" | "running" | "succeeded" | "failed";
+            /** @description 连接时记录的主机密钥指纹 */
+            host_key_fingerprint: string;
+            keep_credential: boolean;
+            error: string;
+            /** @description 预检与安装输出的末尾（最多 16 KiB） */
+            output: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            finished_at?: string;
         };
         RestoreInstanceRequest: {
             /** @description 恢复到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标 */
@@ -9479,6 +9578,81 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    createSSHInstall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                target: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "host": "10.0.0.21",
+                 *       "port": 22,
+                 *       "username": "ubuntu",
+                 *       "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\n...",
+                 *       "keep_credential": false
+                 *     }
+                 */
+                "application/json": components["schemas"]["SSHInstallRequest"];
+            };
+        };
+        responses: {
+            /** @description 已开始 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHInstall"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getSSHInstall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                target: string;
+                install: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 安装记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SSHInstall"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     listTargetNodes: {

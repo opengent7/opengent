@@ -848,6 +848,26 @@ type TargetSandboxConfig struct {
 	EgressPolicy   string
 }
 
+type TargetSshInstall struct {
+	ID                 string
+	TenantID           string
+	TargetID           string
+	Host               string
+	Port               int32
+	Username           string
+	AuthMethod         string
+	CredentialEnc      []byte
+	KeepCredential     bool
+	HostKeyFingerprint string
+	Status             string
+	Error              string
+	Output             string
+	CreatedBy          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+}
+
 type Tenant struct {
 	ID                  string
 	Name                string

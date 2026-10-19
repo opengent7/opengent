@@ -61,6 +61,8 @@ type TargetService struct {
 	// notifier 在凭据失效 / 恢复时通知租户管理员（为空时只写审计）。
 	notifier *notify.Notifier
 	logger   *slog.Logger
+	// sshDial 建立 SSH 连接（为空时直接连接；测试中替换），用于经 SSH 代为安装（M4 S4）。
+	sshDial SSHDialer
 }
 
 // NewTargetService 创建 TargetService。
@@ -466,25 +468,31 @@ func (s *TargetService) CreateRegistrationToken(ctx context.Context, targetID st
 			return errs.New(errs.CodeInvalidState, "the target is connected through the Kubernetes API and does not register nodes").
 				WithDetails(map[string]any{"access_mode": t.AccessMode})
 		}
-		token, hash, err := auth.NewOpaqueToken(NodeTokenPrefix)
-		if err != nil {
-			return err
-		}
-		exp := s.clock.Now().Add(s.install.RegistrationTTL)
-		rec, err := q.CreateRegistrationToken(ctx, sqlc.CreateRegistrationTokenParams{
-			ID: ids.New(ids.RegistrationToken), TenantID: sc.tenantID, TargetID: t.ID, TokenHash: hash,
-			ExpiresAt: ts(exp), CreatedBy: text(sc.userID),
-		})
-		if err != nil {
-			return err
-		}
-		out = &RegistrationToken{Token: token, ExpiresAt: exp, InstallCommand: s.installCommand(t.Type, token)}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "createRegistrationToken", ResourceType: "target", ResourceID: t.ID,
-			Params: map[string]any{"token_id": rec.ID, "expires_at": exp},
-		})
+		out, err = s.issueRegistrationToken(ctx, q, sc, t)
+		return err
 	})
 	return out, err
+}
+
+// issueRegistrationToken 在调用方的事务中签发一次性注册令牌并写审计。
+func (s *TargetService) issueRegistrationToken(ctx context.Context, q *sqlc.Queries, sc tenantScope, t sqlc.ExecutionTarget) (*RegistrationToken, error) {
+	token, hash, err := auth.NewOpaqueToken(NodeTokenPrefix)
+	if err != nil {
+		return nil, err
+	}
+	exp := s.clock.Now().Add(s.install.RegistrationTTL)
+	rec, err := q.CreateRegistrationToken(ctx, sqlc.CreateRegistrationTokenParams{
+		ID: ids.New(ids.RegistrationToken), TenantID: sc.tenantID, TargetID: t.ID, TokenHash: hash,
+		ExpiresAt: ts(exp), CreatedBy: text(sc.userID),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := &RegistrationToken{Token: token, ExpiresAt: exp, InstallCommand: s.installCommand(t.Type, token)}
+	return out, s.audit.Record(ctx, q, audit.Entry{
+		Action: "createRegistrationToken", ResourceType: "target", ResourceID: t.ID,
+		Params: map[string]any{"token_id": rec.ID, "expires_at": exp},
+	})
 }
 
 // installCommand 生成节点安装命令（需求文档 §8.4.1）。安装脚本随 Node Agent 发布（M1a 任务 B3）。

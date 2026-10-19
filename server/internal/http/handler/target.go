@@ -8,6 +8,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // ListTargets 返回调用者可见的机器。
@@ -120,6 +121,49 @@ func (a *API) SetTargetVisibility(ctx context.Context, req gen.SetTargetVisibili
 		return nil, err
 	}
 	return gen.SetTargetVisibility200JSONResponse(dto), nil
+}
+
+// CreateSSHInstall 经 SSH 代为安装 Node Agent（202）。
+func (a *API) CreateSSHInstall(ctx context.Context, req gen.CreateSSHInstallRequestObject) (gen.CreateSSHInstallResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	in := service.SSHInstallInput{
+		Host: b.Host, Username: b.Username, PrivateKey: deref(b.PrivateKey), Password: deref(b.Password),
+		HostKeyFingerprint: deref(b.HostKeyFingerprint), KeepCredential: deref(b.KeepCredential),
+	}
+	if b.Port != nil {
+		in.Port = *b.Port
+	}
+	rec, err := a.Targets.StartSSHInstall(ctx, req.Target, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateSSHInstall202JSONResponse(sshInstallDTO(rec)), nil
+}
+
+// GetSSHInstall 返回经 SSH 安装的进度。
+func (a *API) GetSSHInstall(ctx context.Context, req gen.GetSSHInstallRequestObject) (gen.GetSSHInstallResponseObject, error) {
+	rec, err := a.Targets.GetSSHInstall(ctx, req.Target, req.Install)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetSSHInstall200JSONResponse(sshInstallDTO(rec)), nil
+}
+
+func sshInstallDTO(r sqlc.TargetSshInstall) gen.SSHInstall {
+	out := gen.SSHInstall{
+		Id: r.ID, TargetId: r.TargetID, Host: r.Host, Port: int(r.Port), Username: r.Username,
+		AuthMethod: gen.SSHInstallAuthMethod(r.AuthMethod), Status: gen.SSHInstallStatus(r.Status),
+		HostKeyFingerprint: r.HostKeyFingerprint, KeepCredential: r.KeepCredential, Error: r.Error, Output: r.Output,
+		CreatedAt: r.CreatedAt.Time,
+	}
+	if r.FinishedAt.Valid {
+		t := r.FinishedAt.Time
+		out.FinishedAt = &t
+	}
+	return out
 }
 
 // CreateRegistrationToken 生成注册令牌与安装命令。
