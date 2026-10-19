@@ -82,6 +82,7 @@ func e2e(c *client, args []string) error {
 	out := fs.String("json", "", "write the bench samples and summary to this file (bench)")
 	execMode := fs.String("exec", "k8s", "how to run commands in instances: k8s (kubectl exec), docker, systemd (SSH targets; with --exec-host), opensandbox or opensandbox-k8s (m2)")
 	execHost := fs.String("exec-host", "", "user@host of the SSH target for --exec systemd (m2)")
+	name := fs.String("name", "", "name of the machine to create (ssh-target)")
 	kubeContext := fs.String("kube-context", "", "kubectl context of the cluster with the instances (m2)")
 	onTarget := fs.String("target", "", "create the instance on this target instead of letting the scheduler choose (m2)")
 	skipRebuild := fs.Bool("skip-rebuild", false, "skip the snapshot and rebuild round trip, e.g. without object storage (m2)")
@@ -106,7 +107,7 @@ func e2e(c *client, args []string) error {
 			return err
 		}
 		return prepare(c, *stateFile, *image, *mailpit, *superEmail, *targetType, *sandboxLevel, initial)
-	case "verify", "bench", "accept", "m2", "k8s-api-target", "k8s-api-credential", "target-ready", "k8s-api-revoke", "k8s-tunnel-outage":
+	case "verify", "bench", "accept", "m2", "k8s-api-target", "k8s-api-credential", "target-ready", "k8s-api-revoke", "k8s-tunnel-outage", "ssh-target":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
 		if err != nil {
@@ -124,6 +125,9 @@ func e2e(c *client, args []string) error {
 				fmt.Println(id)
 			}
 			return err
+		}
+		if args[0] == "ssh-target" {
+			return createSSHTarget(c, &s, *stateFile, *name)
 		}
 		if args[0] == "k8s-api-credential" {
 			return setK8sAPICredential(c, &s, *onTarget, *apiServer, *tokenFile, *caFile)
@@ -386,6 +390,63 @@ func prepareSandbox(c *client, admin string, s *e2eState, stateFile string) erro
 	}
 	b, _ := json.Marshal(s)
 	return os.WriteFile(stateFile, b, 0o600)
+}
+
+// createSSHTarget 创建一个 SSH 主机目标（M4 S4 安装验收）：实例规格同时允许 Docker 与 SSH，签发注册令牌写到
+// <state>.<目标>.node-token，标准输出为 "目标 ID<TAB>opengent-node register 参数"。
+func createSSHTarget(c *client, s *e2eState, stateFile, name string) error {
+	admin, err := c.login(s.AdminEmail, s.AdminPassword)
+	if err != nil {
+		return err
+	}
+	o := as(admin, s.Tenant)
+	if name == "" {
+		name = "ssh-" + randHex(3)
+	}
+	r := c.call(http.MethodPost, "/targets", map[string]any{"name": name, "type": "ssh"}, o)
+	if err := expect("create ssh target", r, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	id := r.str("id")
+	classes := c.call(http.MethodGet, "/instance-classes", nil, o)
+	if err := expect("list instance classes", classes, http.StatusOK, ""); err != nil {
+		return err
+	}
+	items, _ := classes.body["items"].([]any)
+	for _, it := range items {
+		cls, _ := it.(map[string]any)
+		types := map[string]bool{"ssh": true}
+		if list, ok := cls["allowed_target_types"].([]any); ok {
+			for _, t := range list {
+				if ts, ok := t.(string); ok {
+					types[ts] = true
+				}
+			}
+		}
+		allowed := make([]string, 0, len(types))
+		for t := range types {
+			allowed = append(allowed, t)
+		}
+		cls["allowed_target_types"] = allowed
+		cls["sandbox_level"] = "standard"
+		cid, _ := cls["id"].(string)
+		if err := expect("update instance class "+cid, c.call(http.MethodPut, "/instance-classes/"+cid, cls, o), http.StatusOK, ""); err != nil {
+			return err
+		}
+	}
+	rt := c.call(http.MethodPost, "/targets/"+id+"/registration-tokens", nil, o)
+	if err := expect("registration token", rt, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	args, err := registerArgs(rt.str("install_command"))
+	if err != nil {
+		return err
+	}
+	if err := writeNodeToken(stateFile+"."+id+".node-token", rt.str("token")); err != nil {
+		return err
+	}
+	fmt.Printf("%s\t%s\n", id, args)
+	return nil
 }
 
 // allowTargetType 让租户的全部实例规格只允许指定类型的目标（默认规格只允许 Docker），并设置沙箱等级。
