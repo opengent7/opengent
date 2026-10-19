@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -312,11 +313,27 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		logger.InfoContext(ctx, "migrated model provider keys to secrets", "count", n)
 	}
 	caps := service.NewCapabilityService(db, rec, box, &capability.Fetcher{}, logger.With("component", "capabilities"))
-	// 实例启动时下发的配置：模型供应商与绑定的密钥，加上启用的 Skill、MCP 与插件（S2）。
+	// 受信签发方（M5 R9）：Runtime 声明 trusted_issuer 时，:connect 由控制面签发连接断言。
+	assertions, err := auth.NewAssertionSigner(seed, cfg.HTTP.PublicURL, clk)
+	if err != nil {
+		return nil, err
+	}
+	trustedEnv := service.NewTrustedIssuer(db, assertions, nil)
+	// 实例启动时下发的配置：模型供应商与绑定的密钥，加上启用的 Skill、MCP 与插件（S2），以及受信签发方。
 	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		cfg, err := providers.InstanceConfig(ctx, inst, opts)
 		if err != nil {
 			return cfg, err
+		}
+		trusted, err := trustedEnv.Env(ctx, inst)
+		if err != nil {
+			return cfg, err
+		}
+		if len(trusted) > 0 {
+			if cfg.Env == nil {
+				cfg.Env = map[string]string{}
+			}
+			maps.Copy(cfg.Env, trusted)
 		}
 		cfg.Capabilities, err = caps.InstancePayload(ctx, inst)
 		return cfg, err
@@ -356,8 +373,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		images.Egress = "registry.cn-hangzhou.aliyuncs.com/opengent/egress:" + version.Version
 	}
 	k8sAPI := service.NewK8sAPIRunner(targets, images, logger.With("component", "k8s-api"))
+	pairing := service.NewTrustedIssuer(db, assertions, lc.Controller)
 	instances := service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
-		Pairing: lc.Controller, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
+		Pairing: pairing, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
 	})
 	if snapshotStorage != nil {
 		// 快照与重建（M2 S4）：实例经出站代理直接访问对象存储，平台为所有实例隐式放行它的地址。
@@ -366,7 +384,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	tenants := service.NewTenantService(db, rec, hasher, lc.Queue)
 	tenants.SetNotifier(notifier)
-	breakGlass := service.NewBreakGlassService(db, rec, clk, notifier, instances, lc.Controller, logger.With("component", "break-glass"))
+	breakGlass := service.NewBreakGlassService(db, rec, clk, notifier, instances, pairing, logger.With("component", "break-glass"))
 	bus := pubsub.NewPostgres(db.Pool(), logger)
 	policies := service.NewLifecyclePolicyService(db, rec, clk)
 	tenantDomains := service.NewTenantDomainService(db, rec, clk)

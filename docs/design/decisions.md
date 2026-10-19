@@ -1,10 +1,23 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-10-19（基线提交 908eab5；D-068 数据保护、D-069 E2 确认与 D-070 Runtime 验证门禁合并核对）
+> 最后核对：2026-10-20（D-071：受信签发方的连接断言）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+## D-071 受信签发方：连接断言作为 T3 的引导凭据，按 Runtime 能力启用（2026-10-20，有效）
+
+- 背景：M5 R9。PRD §7.3 要求 Runtime 接受平台签发的短期令牌，经 Token Exchange 直接换取 T3 会话，省掉经隧道请求 og-init 签发配对凭据这一步。
+- 决策：
+  - 控制面签发 EdDSA 连接断言（`typ` 为 `opengent-connect+jwt`）：`aud` 是实例 ID，有效期 2 分钟，带 `jti`、`scope`（成员 12 项或受控访问的只读范围）与可选 `label`。
+  - T3 把断言当作引导凭据：`/oauth/token` 与浏览器会话照常兑换，客户端不需要改动。`jti` 记为一次性标记，范围不能超出标准客户端权限。
+  - 签名密钥由 `auth.signing_key` 经 HKDF 派生，与 Access Token 的密钥分开，多副本自然一致，不新增配置与存储。
+  - 公钥、签发方与 audience 随实例启动配置以环境变量下发。只有声明了 `features: [trusted_issuer]` 的 Runtime 版本才启用；其他版本仍由 og-init 签发配对凭据。
+- 影响：
+  - 轮换 `auth.signing_key` 后，已运行的实例要重启才能拿到新公钥，重启前 `:connect` 会兑换失败。
+  - development 模式未配置 `signing_key` 时，每次重启控制面都会出现同样的情况。
+  - 按标签吊销受控访问会话仍经 og-init 执行。
 
 ## D-070 Runtime 验证先采用平台运行的环境自检（2026-10-19，有效）
 

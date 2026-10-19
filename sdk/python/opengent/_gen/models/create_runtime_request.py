@@ -14,6 +14,7 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.runtime_feature import RuntimeFeature
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -39,6 +40,7 @@ class CreateRuntimeRequest:
             runtime_agent_version (Union[Unset, str]):
             min_client_version (Union[Unset, str]):
             agent_constraints (Union[Unset, CreateRuntimeRequestAgentConstraints]):
+            features (Union[Unset, list[RuntimeFeature]]):
      """
 
     version: str
@@ -47,6 +49,7 @@ class CreateRuntimeRequest:
     runtime_agent_version: Union[Unset, str] = UNSET
     min_client_version: Union[Unset, str] = UNSET
     agent_constraints: Union[Unset, 'CreateRuntimeRequestAgentConstraints'] = UNSET
+    features: Union[Unset, list[RuntimeFeature]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -71,6 +74,15 @@ class CreateRuntimeRequest:
         if not isinstance(self.agent_constraints, Unset):
             agent_constraints = self.agent_constraints.to_dict()
 
+        features: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.features, Unset):
+            features = []
+            for features_item_data in self.features:
+                features_item = features_item_data.value
+                features.append(features_item)
+
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -85,6 +97,8 @@ class CreateRuntimeRequest:
             field_dict["min_client_version"] = min_client_version
         if agent_constraints is not UNSET:
             field_dict["agent_constraints"] = agent_constraints
+        if features is not UNSET:
+            field_dict["features"] = features
 
         return field_dict
 
@@ -116,6 +130,16 @@ class CreateRuntimeRequest:
 
 
 
+        features = []
+        _features = d.pop("features", UNSET)
+        for features_item_data in (_features or []):
+            features_item = RuntimeFeature(features_item_data)
+
+
+
+            features.append(features_item)
+
+
         create_runtime_request = cls(
             version=version,
             image=image,
@@ -123,6 +147,7 @@ class CreateRuntimeRequest:
             runtime_agent_version=runtime_agent_version,
             min_client_version=min_client_version,
             agent_constraints=agent_constraints,
+            features=features,
         )
 
 

@@ -16,6 +16,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.runtime_feature import RuntimeFeature
 from ..models.runtime_version_status import RuntimeVersionStatus
 from ..types import UNSET, Unset
 
@@ -42,6 +43,7 @@ class RuntimeVersion:
             runtime_agent_version (str):
             min_client_version (str):
             agent_constraints (RuntimeVersionAgentConstraints): 各 Agent 的兼容版本范围，键为 Agent key
+            features (list[RuntimeFeature]):
             status (RuntimeVersionStatus):
             is_default (bool):
             blocked_reason (str):
@@ -56,6 +58,7 @@ class RuntimeVersion:
     runtime_agent_version: str
     min_client_version: str
     agent_constraints: 'RuntimeVersionAgentConstraints'
+    features: list[RuntimeFeature]
     status: RuntimeVersionStatus
     is_default: bool
     blocked_reason: str
@@ -86,6 +89,13 @@ class RuntimeVersion:
 
         agent_constraints = self.agent_constraints.to_dict()
 
+        features = []
+        for features_item_data in self.features:
+            features_item = features_item_data.value
+            features.append(features_item)
+
+
+
         status = self.status.value
 
         is_default = self.is_default
@@ -109,6 +119,7 @@ class RuntimeVersion:
             "runtime_agent_version": runtime_agent_version,
             "min_client_version": min_client_version,
             "agent_constraints": agent_constraints,
+            "features": features,
             "status": status,
             "is_default": is_default,
             "blocked_reason": blocked_reason,
@@ -145,6 +156,16 @@ class RuntimeVersion:
 
 
 
+        features = []
+        _features = d.pop("features")
+        for features_item_data in (_features):
+            features_item = RuntimeFeature(features_item_data)
+
+
+
+            features.append(features_item)
+
+
         status = RuntimeVersionStatus(d.pop("status"))
 
 
@@ -177,6 +198,7 @@ class RuntimeVersion:
             runtime_agent_version=runtime_agent_version,
             min_client_version=min_client_version,
             agent_constraints=agent_constraints,
+            features=features,
             status=status,
             is_default=is_default,
             blocked_reason=blocked_reason,

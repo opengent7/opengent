@@ -138,7 +138,7 @@ func (a *API) CreateRuntime(ctx context.Context, req gen.CreateRuntimeRequestObj
 	r, err := a.Catalog.CreateRuntime(ctx, service.CreateRuntimeInput{
 		Version: b.Version, Image: b.Image, T3Version: b.T3Version,
 		RuntimeAgentVersion: deref(b.RuntimeAgentVersion), MinClientVersion: deref(b.MinClientVersion),
-		AgentConstraints: deref(b.AgentConstraints),
+		AgentConstraints: deref(b.AgentConstraints), Features: runtimeFeatures(b.Features),
 	})
 	if err != nil {
 		return nil, err
@@ -232,9 +232,23 @@ func runtimeDTO(r service.RuntimeVersionView) (gen.RuntimeVersion, error) {
 		Id: r.ID, Version: r.Version, Image: r.ImageRef, T3Version: r.T3Version,
 		RuntimeAgentVersion: r.RuntimeAgentVersion, MinClientVersion: r.MinClientVersion, AgentConstraints: constraints,
 		Status: gen.RuntimeVersionStatus(r.Status), IsDefault: r.IsDefault, BlockedReason: r.BlockedReason, CreatedAt: r.CreatedAt.Time,
+		Features: make([]gen.RuntimeFeature, 0, len(r.Features)),
+	}
+	for _, f := range r.Features {
+		out.Features = append(out.Features, gen.RuntimeFeature(f))
 	}
 	if v := r.LatestVerification; v != nil {
 		out.LatestVerification = &gen.RuntimeVerificationSummary{Id: v.ID, Status: gen.RuntimeVerificationSummaryStatus(v.Status), FinishedAt: timePtr(v.FinishedAt)}
 	}
 	return out, nil
+}
+
+func runtimeFeatures(in *[]gen.RuntimeFeature) []string {
+	out := []string{}
+	if in != nil {
+		for _, f := range *in {
+			out = append(out, string(f))
+		}
+	}
+	return out
 }

@@ -1,8 +1,8 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-19（M5 B1：受控访问）
-> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go
+> 最后核对：2026-10-20（M5 R9：受信签发方）
+> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
 
@@ -61,6 +61,9 @@ Gateway 按 `Host` 分流：
 ### `:connect` 与 `/_og/session`
 
 1. 所有者调用 `POST /instances/{id}:connect`：控制面经 Runtime Agent → og-init 以 `agent` 身份签发一次性配对凭据（12 项成员权限，不含 `access:*` 与 `relay:*`），返回 `environment_url`（`{env_scheme}://{实例 ID}.{env_domain}[:{env_port}]`）与 `pairing_url`（`…/pair#token=…`）。凭据只在响应体中，审计只记录配对 ID。管理员调用返回 `PERMISSION_DENIED`。
+   - **受信签发方（R9，D-071）：** 实例的 Runtime 版本声明了 `trusted_issuer` 时，控制面不经隧道，直接签发连接断言放在同一位置（`pairing_credential` 与 `pairing_url`），权限范围相同，审计记录断言 ID（`asr_`）。
+   - 实例启动配置中带 `T3CODE_OPENGENT_TRUSTED_ISSUER`、`T3CODE_OPENGENT_TRUSTED_AUDIENCE` 与 `T3CODE_OPENGENT_TRUSTED_PUBLIC_KEY`，T3 用它们校验断言，并且每个断言只能兑换一次。
+   - 受控访问的 `:connect` 同样适用，断言带授权标签。
 2. 所有者调用 `POST /instances/{id}/gateway-tickets` 取得票据。
 3. 浏览器打开 `{environment_url}/_og/session?og_ticket=…&return_to=…`：Gateway 兑换票据、建立 `og_gw`，跳转到 `return_to`（只接受站内路径）；没有 `return_to` 时返回 204。该端点不转发到实例。
 

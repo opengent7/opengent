@@ -40,8 +40,8 @@ SELECT * FROM runtime_versions WHERE version = $1 OR id = $1 FOR UPDATE;
 SELECT * FROM runtime_versions WHERE is_default;
 
 -- name: CreateRuntimeVersion :one
-INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features)
+VALUES ($1, $2, $3, $4, $5, $6, $7, sqlc.arg('features')::text[])
 RETURNING *;
 
 -- name: UpdateRuntimeVersionStatus :one
@@ -52,3 +52,7 @@ UPDATE runtime_versions SET is_default = false, updated_at = now() WHERE is_defa
 
 -- name: SetDefaultRuntimeVersion :one
 UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 RETURNING *;
+
+-- name: GetRuntimeVersionFeatures :one
+-- 连接时判断实例的 Runtime 是否接受连接断言（M5 R9）；不加锁。
+SELECT features FROM runtime_versions WHERE id = $1;

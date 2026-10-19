@@ -288,6 +288,7 @@ from .reject_signup_request_body import RejectSignupRequestBody
 from .restore_instance_request import RestoreInstanceRequest
 from .role_mapping import RoleMapping
 from .role_mapping_role import RoleMappingRole
+from .runtime_feature import RuntimeFeature
 from .runtime_rollout import RuntimeRollout
 from .runtime_rollout_list import RuntimeRolloutList
 from .runtime_rollout_progress import RuntimeRolloutProgress
@@ -729,6 +730,7 @@ __all__ = (
     "RestoreInstanceRequest",
     "RoleMapping",
     "RoleMappingRole",
+    "RuntimeFeature",
     "RuntimeRollout",
     "RuntimeRolloutList",
     "RuntimeRolloutProgress",
