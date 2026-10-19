@@ -169,6 +169,16 @@ const ACTION_RESULT: Record<string, string> = {
 };
 
 export type MockState = {
+  usageRequests: {
+    path: string;
+    params: Record<string, string>;
+    tenant?: string;
+    authorization?: string;
+  }[];
+  usageReports: Record<
+    components["schemas"]["UsageReport"]["group_by"],
+    components["schemas"]["UsageReportRow"][]
+  >;
   breakGlassGrants: components["schemas"]["BreakGlassGrant"][];
   securityPolicy: components["schemas"]["TenantSecurityPolicy"];
   personalTokens: components["schemas"]["ApiToken"][];
@@ -260,6 +270,49 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       min_sandbox_level: "standard",
       allow_member_capabilities: true,
       break_glass_approval: "notify",
+    },
+    usageRequests: [],
+    usageReports: {
+      project: [
+        {
+          key: "prj_web",
+          label: "Web",
+          metrics: {
+            instance_running_seconds: 5400,
+            vcpu_seconds: 10800,
+            memory_gib_seconds: 21600,
+            storage_gib_hours: 12.5,
+            wake_count: 3,
+          },
+        },
+        {
+          key: "prj_api",
+          label: "API",
+          metrics: {
+            instance_running_seconds: 8100,
+            vcpu_seconds: 16200,
+            memory_gib_seconds: 32400,
+            storage_gib_hours: 7.5,
+            wake_count: 2,
+          },
+        },
+      ],
+      member: [
+        {
+          key: "usr_1",
+          label: "Alice Zhang",
+          metrics: {
+            instance_running_seconds: 13500,
+            vcpu_seconds: 27000,
+            memory_gib_seconds: 54000,
+            storage_gib_hours: 20,
+            wake_count: 5,
+          },
+        },
+      ],
+      instance: [],
+      target: [],
+      instance_class: [],
     },
     personalTokens: [],
     serviceAccounts: [],
@@ -1024,6 +1077,78 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         if (x) x.mode = b.mode;
       }
       return json(route, 200, b);
+    }
+    if (key === "GET /usage/report" || key === "GET /usage/report/export") {
+      state.usageRequests.push({
+        path,
+        params: Object.fromEntries(url.searchParams),
+        tenant: req.headers()["x-opengent-tenant"],
+        authorization: req.headers().authorization,
+      });
+      if (!["tenantAdmin", "superAdmin", "projectAdmin"].includes(opts.persona)) {
+        return error(route, 403, "PERMISSION_DENIED");
+      }
+      const group = url.searchParams.get("group_by") ?? "project";
+      if (!(group in state.usageReports)) return error(route, 400, "INVALID_ARGUMENT");
+      const project = url.searchParams.get("project_id");
+      if (opts.persona === "projectAdmin" && project && project !== "prj_web") {
+        return error(route, 403, "PERMISSION_DENIED");
+      }
+      const rows = state.usageReports[group as keyof typeof state.usageReports];
+      const items =
+        group === "project"
+          ? rows.filter(
+              (row) =>
+                (!project || row.key === project) &&
+                (opts.persona !== "projectAdmin" || row.key === "prj_web"),
+            )
+          : rows;
+      const totals = items.reduce(
+        (sum, row) => ({
+          instance_running_seconds:
+            sum.instance_running_seconds + row.metrics.instance_running_seconds,
+          vcpu_seconds: sum.vcpu_seconds + row.metrics.vcpu_seconds,
+          memory_gib_seconds: sum.memory_gib_seconds + row.metrics.memory_gib_seconds,
+          storage_gib_hours: sum.storage_gib_hours + row.metrics.storage_gib_hours,
+          wake_count: sum.wake_count + row.metrics.wake_count,
+        }),
+        {
+          instance_running_seconds: 0,
+          vcpu_seconds: 0,
+          memory_gib_seconds: 0,
+          storage_gib_hours: 0,
+          wake_count: 0,
+        },
+      );
+      if (path.endsWith("/export")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "text/csv; charset=utf-8",
+          headers: { "Content-Disposition": "attachment; filename=usage-report.csv" },
+          body: [
+            "key,label,instance_running_seconds,vcpu_seconds,memory_gib_seconds,storage_gib_hours,wake_count",
+            ...items.map((row) =>
+              [
+                row.key,
+                row.label,
+                row.metrics.instance_running_seconds,
+                row.metrics.vcpu_seconds,
+                row.metrics.memory_gib_seconds,
+                row.metrics.storage_gib_hours,
+                row.metrics.wake_count,
+              ].join(","),
+            ),
+          ].join("\r\n"),
+        });
+      }
+      return json(route, 200, {
+        group_by: group,
+        from: url.searchParams.get("from"),
+        to: url.searchParams.get("to"),
+        tz: url.searchParams.get("tz"),
+        items,
+        totals,
+      });
     }
     // 概览、审计、租户设置、Agent 目录。
     if (key === "GET /usage/daily") {
