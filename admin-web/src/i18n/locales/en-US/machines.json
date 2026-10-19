@@ -234,5 +234,39 @@
     "templates": "Templates",
     "templatesHelp": "Instances are created from templates built from the Runtime image. After a successful check, the template for the default version and class is built ahead; others are built on first start.",
     "templateResources": "{cpu} vCPU · {memory} MiB"
+  },
+  "sshInstall": {
+    "method": "Installation method",
+    "manual": "Manual install command",
+    "ssh": "Install over SSH",
+    "description": "Run the install command yourself, or let the platform connect over SSH to install the Node Agent.",
+    "host": "Host",
+    "port": "Port",
+    "username": "Username",
+    "authMethod": "Authentication method",
+    "privateKey": "Private key",
+    "password": "Password",
+    "fingerprint": "Host key fingerprint (optional)",
+    "fingerprintHelp": "Use a fingerprint starting with SHA256:. Leaving it empty trusts the first connection and pins the host key for future connections.",
+    "keepCredential": "Keep the credential for reinstalls",
+    "keepCredentialHelp": "Credentials are encrypted and deleted after installation unless you choose to keep them.",
+    "submit": "Start SSH installation",
+    "started": "SSH installation queued",
+    "recordedFingerprint": "Recorded host key fingerprint",
+    "error": "Installation error",
+    "output": "Installation output",
+    "noOutput": "Waiting for installation output…",
+    "validation": {
+      "host": "Enter a host",
+      "port": "Enter a whole-number port from 1 to 65535",
+      "username": "Enter a username",
+      "credential": "Provide exactly one credential matching the selected authentication method.",
+      "fingerprint": "The host key fingerprint must start with SHA256:."
+    },
+    "errors": {
+      "CONFLICT": "Another SSH installation is already in progress for this machine.",
+      "INVALID_STATE": "SSH installation is not allowed in the current machine state.",
+      "UNAVAILABLE": "The SSH installation service is temporarily unavailable. Try again later."
+    }
   }
 }

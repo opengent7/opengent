@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -15,19 +15,31 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 type Target = components["schemas"]["Target"];
+type SSHInstall = components["schemas"]["SSHInstall"];
 
 const INSTALL_COMMAND =
   "curl -fsSL https://opengent.example.com/install/node.sh | sudo bash -s -- --mode 'ssh' --token-file /tmp/opengent-token";
 
-function setup() {
+function setup({
+  existing,
+  onOpenChange = vi.fn(),
+}: { existing?: Target; onOpenChange?: (open: boolean) => void } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <ConnectTargetWizard tenant="acme" open onOpenChange={vi.fn()} />
+      <ConnectTargetWizard tenant="acme" open existing={existing} onOpenChange={onOpenChange} />
     </QueryClientProvider>,
   );
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -83,4 +95,102 @@ it("creates an SSH target at the standard sandbox level and shows its install co
   );
   expect(createRegistrationToken).toHaveBeenCalledWith({ path: { target: "tgt_ssh" } });
   expect(await screen.findByLabelText("安装命令")).toHaveValue(INSTALL_COMMAND);
+
+  expect(screen.getByRole("button", { name: i18n.t("machines:sshInstall.manual") })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.ssh") }));
+  expect(screen.queryByLabelText("安装命令")).toBeNull();
+  expect(screen.getByLabelText(i18n.t("machines:sshInstall.host"))).toBeVisible();
+  await user.type(
+    screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")),
+    "temporary-private-key",
+  );
+
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.manual") }));
+  expect(screen.getByLabelText("安装命令")).toHaveValue(INSTALL_COMMAND);
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.ssh") }));
+  expect(screen.getByLabelText(i18n.t("machines:sshInstall.privateKey"))).toHaveValue("");
+});
+
+it("keeps an existing SSH target wizard open until its SSH installation finishes", async () => {
+  const target: Target = {
+    id: "tgt_existing_ssh",
+    name: "existing-ssh",
+    type: "ssh",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "pending",
+    nodes_total: 0,
+    nodes_ready: 0,
+    created_at: "2026-10-19T08:00:00Z",
+  };
+  const pending: SSHInstall = {
+    id: "shi_existing",
+    target_id: target.id,
+    host: "10.0.0.22",
+    port: 22,
+    username: "ubuntu",
+    auth_method: "private_key",
+    status: "pending",
+    host_key_fingerprint: "",
+    keep_credential: false,
+    error: "",
+    output: "",
+    created_at: "2026-10-19T08:05:00Z",
+  };
+  const succeeded: SSHInstall = {
+    ...pending,
+    status: "succeeded",
+    host_key_fingerprint: "SHA256:existing-host",
+    output: "node agent installed",
+    finished_at: "2026-10-19T08:05:04Z",
+  };
+  const polled = deferred<SSHInstall>();
+  vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
+  const createRegistrationToken = vi.spyOn(api.targets, "createRegistrationToken");
+  vi.spyOn(api.targets, "createSSHInstall").mockResolvedValue(pending);
+  const getSSHInstall = vi.spyOn(api.targets, "getSSHInstall").mockReturnValue(polled.promise);
+  const onOpenChange = vi.fn();
+  const user = userEvent.setup();
+  setup({ existing: target, onOpenChange });
+
+  await user.click(await screen.findByRole("button", { name: i18n.t("machines:sshInstall.ssh") }));
+  await user.type(screen.getByLabelText(i18n.t("machines:sshInstall.host")), pending.host);
+  await user.type(screen.getByLabelText(i18n.t("machines:sshInstall.username")), pending.username);
+  await user.type(
+    screen.getByLabelText(i18n.t("machines:sshInstall.privateKey")),
+    "temporary-private-key",
+  );
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sshInstall.submit") }));
+
+  await waitFor(() => expect(getSSHInstall).toHaveBeenCalledOnce());
+  const manual = screen.getByRole("button", { name: i18n.t("machines:sshInstall.manual") });
+  const installOverSSH = screen.getByRole("button", {
+    name: i18n.t("machines:sshInstall.ssh"),
+  });
+  const later = screen.getByRole("button", { name: i18n.t("machines:wizard.later") });
+  expect(manual).toBeDisabled();
+  expect(installOverSSH).toBeDisabled();
+  expect(later).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  expect(createRegistrationToken).not.toHaveBeenCalled();
+
+  await act(async () => {
+    polled.resolve(succeeded);
+    await polled.promise;
+  });
+
+  expect(await screen.findByText(i18n.t("status:operation.succeeded"))).toBeVisible();
+  await waitFor(() => {
+    expect(manual).toBeEnabled();
+    expect(installOverSSH).toBeEnabled();
+    expect(later).toBeEnabled();
+  });
+  expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
+
+  await user.click(later);
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(createRegistrationToken).not.toHaveBeenCalled();
 });
