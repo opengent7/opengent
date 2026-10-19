@@ -13,6 +13,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -109,7 +110,7 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 			return err
 		}
 		m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: inst.TenantID, UserID: ownerID})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && m.Status != "active") {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && m.Status != "active") || ids.IsServiceAccount(ownerID) {
 			return errs.NotFound("project member")
 		}
 		if err != nil {

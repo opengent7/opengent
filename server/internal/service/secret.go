@@ -565,7 +565,7 @@ func (s *SecretService) SetBindings(ctx context.Context, instanceID string, secr
 		if err != nil {
 			return err
 		}
-		if err := bindInstanceSecrets(ctx, q, inst, secretIDs); err != nil {
+		if err := bindInstanceSecrets(ctx, q, inst, secretIDs, true); err != nil {
 			return err
 		}
 		if out, err = instanceBindings(ctx, q, inst); err != nil {
@@ -584,7 +584,8 @@ func (s *SecretService) SetBindings(ctx context.Context, instanceID string, secr
 
 // bindInstanceSecrets 校验并整体替换实例的密钥绑定（新建实例时也使用）。不可用或不存在的密钥一律 INVALID_ARGUMENT，
 // 不区分"不存在"与"无权使用"；同一环境变量名或文件名不能重复。
-func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, secretIDs []string) error {
+// allowPersonal 为假时不能绑定成员个人密钥：服务账号代成员创建实例时不能动用成员的个人密钥（M5 A2）。
+func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, secretIDs []string, allowPersonal bool) error {
 	ids := slices.Clone(secretIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
@@ -604,7 +605,7 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 		if err != nil {
 			return err
 		}
-		if !ok {
+		if !ok || (!allowPersonal && r.Scope == "user") {
 			return invalidArgument("secret_ids", fmt.Errorf("secret %s is not available to this instance", id))
 		}
 		if (r.EnvName != "" && envs[r.EnvName]) || files[r.FileName] {

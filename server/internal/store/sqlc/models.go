@@ -715,6 +715,19 @@ type Secret struct {
 	UpdatedAt         pgtype.Timestamptz
 }
 
+type ServiceAccount struct {
+	ID          string
+	TenantID    string
+	Name        string
+	Description string
+	Role        string
+	Scopes      []string
+	Status      string
+	CreatedBy   pgtype.Text
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type Skill struct {
 	ID               string
 	TenantID         string
@@ -994,4 +1007,5 @@ type User struct {
 	LockedUntil          pgtype.Timestamptz
 	PasswordChangedAt    pgtype.Timestamptz
 	PreferencesUpdatedAt pgtype.Timestamptz
+	Kind                 string
 }

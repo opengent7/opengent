@@ -84,7 +84,7 @@ func testConfig() *config.Server {
 		Auth: config.Auth{
 			AccessTokenTTL: 15 * time.Minute, RefreshTokenTTL: 720 * time.Hour,
 			RefreshReuseGrace: 0, LockoutThreshold: 5, LockoutDuration: 15 * time.Minute,
-			LoginRateLimit: 1000, LoginRateWindow: time.Minute,
+			LoginRateLimit: 1000, LoginRateWindow: time.Minute, ServiceAccountRateLimit: 1000,
 			// 固定签名密钥，使多个处理链实例签发的令牌互认。
 			SigningKey:         "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
 			NativeRedirectURIs: []string{"opengent://auth/callback"},

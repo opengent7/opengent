@@ -15,7 +15,7 @@ ORDER BY t.name;
 -- name: ListMembersPage :many
 SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
-WHERE m.tenant_id = sqlc.arg('tenant_id')
+WHERE m.tenant_id = sqlc.arg('tenant_id') AND u.kind = 'human'
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
        OR (m.created_at, m.user_id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
 ORDER BY m.created_at, m.user_id
@@ -24,13 +24,15 @@ LIMIT sqlc.arg('page_limit');
 -- name: GetMember :one
 SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
-WHERE m.tenant_id = $1 AND m.user_id = $2;
+WHERE m.tenant_id = $1 AND m.user_id = $2 AND u.kind = 'human';
 
 -- name: UpdateMembership :exec
 UPDATE memberships SET role = $3, status = $4, updated_at = now() WHERE tenant_id = $1 AND user_id = $2;
 
 -- name: CountActiveTenantAdmins :one
-SELECT count(*) FROM memberships WHERE tenant_id = $1 AND role = 'tenant_admin' AND status = 'active';
+-- 服务账号不计入（"至少保留一个有效租户管理员"指人类成员）。
+SELECT count(*) FROM memberships WHERE tenant_id = $1 AND role = 'tenant_admin' AND status = 'active'
+  AND NOT starts_with(user_id, 'sa_');
 
 -- name: LockTenantAdmins :exec
 -- 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间

@@ -34,6 +34,8 @@ var validRequestID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 type Options struct {
 	// Authenticator 校验 Access Token；为 nil 时所有需要认证的接口返回 UNAUTHENTICATED。
 	Authenticator Authenticator
+	// ServiceAccountLimiter 按服务账号限流；为 nil 时不限流。
+	ServiceAccountLimiter RateLimiter
 	// Tenants 解析租户作用域接口的当前租户。
 	Tenants TenantResolver
 	// Audit 记录写操作的失败审计。
@@ -85,7 +87,7 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	middlewares := []gen.StrictMiddlewareFunc{
 		resolveTenant(opts.Tenants, ops),
 		auditWrites(opts.Audit, logger, ops),
-		authenticate(opts.Authenticator, ops),
+		authenticate(opts.Authenticator, opts.ServiceAccountLimiter, ops),
 	}
 	guarded := map[string]gen.StrictHandlerFunc{}
 	for name, op := range ops {

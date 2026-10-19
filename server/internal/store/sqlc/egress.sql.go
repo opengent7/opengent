@@ -347,7 +347,7 @@ func (q *Queries) InsertEgressBlock(ctx context.Context, arg InsertEgressBlockPa
 const listActiveTenantAdmins = `-- name: ListActiveTenantAdmins :many
 SELECT u.id, u.email, u.name, coalesce(u.locale, '')::text AS locale
 FROM memberships m JOIN users u ON u.id = m.user_id
-WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active'
+WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active' AND u.kind = 'human'
 `
 
 type ListActiveTenantAdminsRow struct {

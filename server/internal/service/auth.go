@@ -402,7 +402,7 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 // Authenticate 校验 Access Token，并确认登录会话未被吊销、用户未被停用。
 // 每次请求查一次库，使登出、注销设备与停用账号立即生效。
 func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (auth.Identity, error) {
-	if strings.HasPrefix(accessToken, APITokenPrefix) {
+	if strings.HasPrefix(accessToken, APITokenPrefix) || strings.HasPrefix(accessToken, ServiceAccountKeyPrefix) {
 		return s.authenticateAPIToken(ctx, accessToken)
 	}
 	claims, err := s.signer.Verify(accessToken)

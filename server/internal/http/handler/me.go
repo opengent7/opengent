@@ -188,15 +188,19 @@ func (a *API) CreateMyAPIToken(ctx context.Context, req gen.CreateMyAPITokenRequ
 	if err != nil {
 		return nil, err
 	}
+	return gen.CreateMyAPIToken201JSONResponse(createdAPIToken(rec, token)), nil
+}
+
+func createdAPIToken(rec sqlc.ApiToken, token string) gen.CreatedApiToken {
 	dto := apiTokenDTO(rec)
 	created := make([]gen.CreatedApiTokenScopes, 0, len(dto.Scopes))
 	for _, s := range dto.Scopes {
 		created = append(created, gen.CreatedApiTokenScopes(s))
 	}
-	return gen.CreateMyAPIToken201JSONResponse{
+	return gen.CreatedApiToken{
 		Id: dto.Id, Name: dto.Name, Prefix: dto.Prefix, Last4: dto.Last4, Scopes: created,
 		ExpiresAt: dto.ExpiresAt, CreatedAt: dto.CreatedAt, LastUsedAt: dto.LastUsedAt, Token: token,
-	}, nil
+	}
 }
 
 // RevokeMyAPIToken 吊销个人 API Token。

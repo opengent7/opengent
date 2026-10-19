@@ -266,6 +266,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/service-accounts": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 服务账号列表
+         * @description 租户管理员（需求文档 §10.2.16）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listServiceAccounts"];
+        put?: never;
+        /**
+         * 创建服务账号
+         * @description 租户管理员，必须以登录会话调用（需求文档 §6.2）。服务账号是租户内的非人类身份，供其他系统经 SDK / API 对接：
+         *     `role` 取 `tenant_admin`、`project_admin`、`project_member` 之一；项目角色必须给出 `project_ids`（本租户的项目），
+         *     `tenant_admin` 不能给出项目。`scopes` 进一步限制：`read` 只能调用读取接口，`write` 可以调用全部接口。服务账号不能进入实例
+         *     （`connectInstance` 返回 `403`），以服务账号创建实例时必须给出归属成员 `owner_id`。每个租户最多 100 个服务账号。
+         *     创建后用 `createServiceAccountKey` 生成 API Key。
+         *     错误码：`INVALID_ARGUMENT`、`CONFLICT`（名称重复）、`QUOTA_EXCEEDED`、`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        post: operations["createServiceAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-accounts/{service_account}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                service_account: components["parameters"]["ServiceAccountPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 查看服务账号
+         * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["getServiceAccount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 修改服务账号
+         * @description 租户管理员，必须以登录会话调用。未提供的字段保持不变；`project_ids` 整体替换。修改角色、项目与 scope 对已有 Key
+         *     立即生效。`status=disabled` 停用服务账号，其 Key 立即失效（不吊销，恢复为 `active` 后未过期的 Key 重新可用）。
+         *     错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        patch: operations["updateServiceAccount"];
+        trace?: never;
+    };
+    "/service-accounts/{service_account}/keys": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                service_account: components["parameters"]["ServiceAccountPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 服务账号的 API Key 列表
+         * @description 租户管理员。只返回有效（未吊销、未过期）的 Key，不含 Key 本身。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        get: operations["listServiceAccountKeys"];
+        put?: never;
+        /**
+         * 生成或轮换 API Key
+         * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+         *     租户管理员，必须以登录会话调用。Key 形如 `ogsa_...`，以 `Authorization: Bearer` 使用，权限即服务账号的角色、项目与 scope。
+         *     必须设置过期时间（1–365 天）。给出 `rotate_from` 时为轮换：旧 Key 在 `overlap_hours`（0–168，默认 24）后失效，期间新旧
+         *     Key 并存。每个服务账号最多 10 个有效 Key。
+         *     错误码：`INVALID_ARGUMENT`、`QUOTA_EXCEEDED`、`INVALID_STATE`（服务账号已停用）、`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        post: operations["createServiceAccountKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/service-accounts/{service_account}/keys/{key}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                service_account: components["parameters"]["ServiceAccountPath"];
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 吊销 API Key
+         * @description 租户管理员，必须以登录会话调用。立即失效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+         */
+        delete: operations["revokeServiceAccountKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plans/{plan}": {
         parameters: {
             query?: never;
@@ -1894,6 +2016,7 @@ export interface paths {
          *     支持 `Idempotency-Key`（24 小时内重复请求返回同一操作）。
          *     错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
          *     `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
+         *     以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
          */
         post: operations["createInstance"];
         delete?: never;
@@ -2390,7 +2513,8 @@ export interface paths {
         /**
          * 连接实例
          * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-         *     只有实例所有者可以调用（管理员调用他人实例返回 `PERMISSION_DENIED`，需求文档 §3.2）。经实例内 Runtime Agent
+         *     只有实例所有者可以调用（管理员调用他人实例返回 `PERMISSION_DENIED`，需求文档 §3.2）；服务账号与个人 API Token
+         *     不能调用（`PERMISSION_DENIED`）。经实例内 Runtime Agent
          *     签发一次性配对凭据（12 项成员权限），返回实例地址与 T3 的配对链接；客户端经 Gateway 向 T3 兑换会话。
          *     配对凭据只出现在响应中，不写日志与审计。
          *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`（启动中，稍后重试）、`INSTANCE_STOPPED`、
@@ -5236,6 +5360,11 @@ export interface components {
         CreateInstanceRequest: {
             name: string;
             project_id: string;
+            /**
+             * @description 实例的归属成员。以服务账号调用时必填（需求文档 §6.2），归属成员必须能在该项目中创建实例，配额按归属成员计算；
+             *     以用户身份调用时只能省略或填本人。
+             */
+            owner_id?: string;
             /** @description 规格的 key（项目可用的规格之一），默认为租户默认规格 */
             instance_class?: string;
             /** @description 指定机器（必须是项目可用的机器）；省略时由调度器选择 */
@@ -5320,6 +5449,57 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             finished_at?: string;
+        };
+        ServiceAccount: {
+            /** @example sa_01j9z3k6x8q2w5e7r9t1y3u5i7 */
+            id: string;
+            name: string;
+            description: string;
+            /** @enum {string} */
+            role: "tenant_admin" | "project_admin" | "project_member";
+            /** @description 项目范围（项目角色时）；`tenant_admin` 时为空 */
+            project_ids: string[];
+            scopes: ("read" | "write")[];
+            /** @enum {string} */
+            status: "active" | "disabled";
+            /** @description 有效 Key 数量 */
+            key_count: number;
+            /**
+             * Format: date-time
+             * @description 任一 Key 最近一次使用的时间（按分钟粒度更新）
+             */
+            last_used_at?: string;
+            created_by?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateServiceAccountRequest: {
+            name: string;
+            description?: string;
+            /** @enum {string} */
+            role: "tenant_admin" | "project_admin" | "project_member";
+            project_ids?: string[];
+            scopes: ("read" | "write")[];
+        };
+        UpdateServiceAccountRequest: {
+            name?: string;
+            description?: string;
+            /** @enum {string} */
+            role?: "tenant_admin" | "project_admin" | "project_member";
+            project_ids?: string[];
+            scopes?: ("read" | "write")[];
+            /** @enum {string} */
+            status?: "active" | "disabled";
+        };
+        CreateServiceAccountKeyRequest: {
+            name: string;
+            expires_in_days: number;
+            /** @description 被轮换的旧 Key ID；旧 Key 在 `overlap_hours` 后失效 */
+            rotate_from?: string;
+            /** @description 新旧 Key 并存的小时数（只在轮换时有效），默认 24 */
+            overlap_hours?: number;
         };
         ApiToken: {
             id: string;
@@ -5938,6 +6118,7 @@ export interface components {
         AuditResourceType: string;
         AuditResourceID: string;
         AuditResult: "success" | "failure";
+        ServiceAccountPath: string;
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
         TenantHeader: string;
         /** @description 租户 ID 或 slug */
@@ -6468,6 +6649,253 @@ export interface operations {
             };
             path: {
                 token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已吊销 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listServiceAccounts: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 服务账号 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ServiceAccount"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    createServiceAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "ci-bot",
+                 *       "role": "project_admin",
+                 *       "project_ids": [
+                 *         "prj_01j9z3k6x8q2w5e7r9t1y3u5i7"
+                 *       ],
+                 *       "scopes": [
+                 *         "read",
+                 *         "write"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateServiceAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    getServiceAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                service_account: components["parameters"]["ServiceAccountPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 服务账号 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateServiceAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                service_account: components["parameters"]["ServiceAccountPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "status": "disabled"
+                 *     }
+                 */
+                "application/json": components["schemas"]["UpdateServiceAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description 已修改 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    listServiceAccountKeys: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                service_account: components["parameters"]["ServiceAccountPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description API Key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ApiToken"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    createServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                service_account: components["parameters"]["ServiceAccountPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "prod",
+                 *       "expires_in_days": 90
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description 已生成（`token` 只在本响应中返回） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiToken"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    revokeServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+                "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                service_account: components["parameters"]["ServiceAccountPath"];
+                key: string;
             };
             cookie?: never;
         };

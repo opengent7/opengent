@@ -239,6 +239,8 @@ type CreateInstanceInput struct {
 	IdempotencyKey string
 	// SecretIDs 是绑定到实例的密钥（G4）。
 	SecretIDs []string
+	// OwnerID 是实例的归属成员：服务账号调用时必填（M5 A2），用户调用时只能为空或本人。
+	OwnerID string
 }
 
 // Create 在项目中为调用者创建实例并开始异步创建（202）。
@@ -254,10 +256,21 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 	if err := validIdempotencyKey(in.IdempotencyKey); err != nil {
 		return nil, err
 	}
+	ownerID := p.UserID
+	switch {
+	case ids.IsServiceAccount(p.UserID):
+		if in.OwnerID == "" {
+			return nil, invalidArgument("owner_id", errors.New("owner_id is required when a service account creates an instance"))
+		}
+		ownerID = in.OwnerID
+	case in.OwnerID != "" && in.OwnerID != p.UserID:
+		return nil, errs.New(errs.CodePermissionDenied, "instances can only be created for yourself").
+			WithDetails(map[string]any{"field": "owner_id"})
+	}
 	fingerprint := idempotencyFingerprint(struct {
-		Name, ProjectID, InstanceClass, TargetID string
-		SecretIDs                                []string
-	}{name, in.ProjectID, in.InstanceClass, in.TargetID, in.SecretIDs})
+		Name, ProjectID, InstanceClass, TargetID, OwnerID string
+		SecretIDs                                         []string
+	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, in.IdempotencyKey, fingerprint); out != nil || err != nil {
@@ -279,6 +292,11 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		}
 		if err := authz.CanProject(p, role, authz.ProjectCreateInstance); err != nil {
 			return err
+		}
+		if ids.IsServiceAccount(p.UserID) {
+			if err := checkInstanceOwner(ctx, q, project, ownerID); err != nil {
+				return err
+			}
 		}
 		if err := projectActive(project); err != nil {
 			return err
@@ -311,7 +329,7 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		if err != nil {
 			return err
 		}
-		if err := s.checkQuota(ctx, q, project, p.UserID, class, true); err != nil {
+		if err := s.checkQuota(ctx, q, project, ownerID, class, true); err != nil {
 			return err
 		}
 		// 实例的沙箱等级取规格与租户最低等级中较强者（规格在租户提高最低等级前保存时可能更弱）。
@@ -320,7 +338,7 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 			return err
 		}
 		inst, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
-			ID: ids.New(ids.Instance), TenantID: sc.TenantID, ProjectID: project.ID, OwnerID: p.UserID, Name: name,
+			ID: ids.New(ids.Instance), TenantID: sc.TenantID, ProjectID: project.ID, OwnerID: ownerID, Name: name,
 			TargetID: targetID, InstanceClass: class.Key, CpuMillis: class.CPUMillis, MemoryBytes: class.MemoryBytes,
 			DiskBytes: class.DiskBytes, RuntimeVersionID: rv.ID, Image: rv.ImageRef, SandboxLevel: domain.StrongerSandbox(cls.SandboxLevel, minLevel),
 		})
@@ -331,7 +349,7 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 			return err
 		}
 		if len(in.SecretIDs) > 0 {
-			if err := bindInstanceSecrets(ctx, q, inst, in.SecretIDs); err != nil {
+			if err := bindInstanceSecrets(ctx, q, inst, in.SecretIDs, !ids.IsServiceAccount(p.UserID)); err != nil {
 				return err
 			}
 		}
@@ -348,7 +366,7 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 			Action: "createInstance", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{
 				"name": name, "project_id": project.ID, "instance_class": class.Key, "target_id": in.TargetID,
-				"runtime_version_id": rv.ID, "operation_id": op.ID, "secret_ids": in.SecretIDs,
+				"runtime_version_id": rv.ID, "operation_id": op.ID, "secret_ids": in.SecretIDs, "owner_id": ownerID,
 			},
 		})
 	})
@@ -356,6 +374,36 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		return nil, fmt.Errorf("create instance: %w", instanceErr(err))
 	}
 	return out, nil
+}
+
+// checkInstanceOwner 校验服务账号指定的归属成员：有效的人类成员，并且自己就能在该项目中创建实例。
+func checkInstanceOwner(ctx context.Context, q *sqlc.Queries, project sqlc.Project, ownerID string) error {
+	notMember := invalidArgument("owner_id", errors.New("owner_id must be an active member who can create instances in this project"))
+	if ids.IsServiceAccount(ownerID) {
+		return notMember
+	}
+	m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: project.TenantID, UserID: ownerID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notMember
+	}
+	if err != nil {
+		return err
+	}
+	u, err := q.GetUser(ctx, ownerID)
+	if err != nil {
+		return err
+	}
+	if m.Status != "active" || u.Status != "active" {
+		return notMember
+	}
+	role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: project.TenantID, ProjectID: project.ID, UserID: ownerID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if authz.CanProject(authz.Principal{UserID: ownerID, TenantRole: m.Role}, role, authz.ProjectCreateInstance) != nil {
+		return notMember
+	}
+	return nil
 }
 
 // ActionOptions 是生命周期操作的可选参数。

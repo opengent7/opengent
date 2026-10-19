@@ -358,9 +358,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
-		Members:       service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue),
-		Catalog:       service.NewCatalogService(db, rec, clk),
-		Notifications: service.NewNotificationService(db, rec, clk),
+		Members:         service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue),
+		ServiceAccounts: service.NewSAService(db, rec, clk),
+		Catalog:         service.NewCatalogService(db, rec, clk),
+		Notifications:   service.NewNotificationService(db, rec, clk),
 		SSO: service.NewSSOService(db, rec, box, authSvc,
 			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment),
 		PublicURL: cfg.HTTP.PublicURL,
@@ -383,9 +384,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	h, err := apphttp.NewHandler(logger, api, apphttp.Options{
 		Authenticator: authSvc, Tenants: tenants, Audit: service.NewAuditService(db, rec), Translator: tr,
-		Idempotency:    service.NewHTTPIdempotencyService(db, box, clk, rec),
-		TrustedProxies: cfg.HTTP.TrustedProxies,
-		MaxBodyBytes:   cfg.HTTP.MaxBodyBytes,
+		Idempotency:           service.NewHTTPIdempotencyService(db, box, clk, rec),
+		TrustedProxies:        cfg.HTTP.TrustedProxies,
+		MaxBodyBytes:          cfg.HTTP.MaxBodyBytes,
+		ServiceAccountLimiter: ratelimit.NewMemory(cfg.Auth.ServiceAccountRateLimit, time.Minute, clk),
 	})
 	if err != nil {
 		return nil, err

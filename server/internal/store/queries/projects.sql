@@ -12,7 +12,7 @@ SELECT * FROM projects WHERE tenant_id = $1 ORDER BY created_at, id;
 -- name: ListProjectsPage :many
 -- 租户内全部项目（租户管理员视图），按 (created_at, id) 游标分页。
 SELECT p.*,
-       (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id) AS member_count,
+       (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id AND NOT starts_with(pm.user_id, 'sa_')) AS member_count,
        (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
 FROM projects p
 WHERE p.tenant_id = sqlc.arg('tenant_id')
@@ -24,7 +24,7 @@ LIMIT sqlc.arg('page_limit');
 -- name: ListProjectsForMemberPage :many
 -- 用户所属的项目（成员视图）。
 SELECT p.*,
-       (SELECT count(*) FROM project_members m WHERE m.tenant_id = p.tenant_id AND m.project_id = p.id) AS member_count,
+       (SELECT count(*) FROM project_members m WHERE m.tenant_id = p.tenant_id AND m.project_id = p.id AND NOT starts_with(m.user_id, 'sa_')) AS member_count,
        (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
 FROM projects p
 JOIN project_members pm ON pm.project_id = p.id AND pm.tenant_id = p.tenant_id
@@ -63,7 +63,7 @@ SELECT pg_advisory_xact_lock(hashtextextended('opengent.projects:' || sqlc.arg('
 
 -- name: GetProjectCounts :one
 SELECT
-  (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = sqlc.arg('member_tenant_id') AND pm.project_id = sqlc.arg('member_project_id')) AS member_count,
+  (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = sqlc.arg('member_tenant_id') AND pm.project_id = sqlc.arg('member_project_id') AND NOT starts_with(pm.user_id, 'sa_')) AS member_count,
   (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = sqlc.arg('instance_tenant_id') AND i.project_id = sqlc.arg('instance_project_id') AND i.state <> 'purged') AS instance_count;
 
 -- name: UpdateProjectStatus :one
@@ -78,11 +78,12 @@ SELECT count(*) FROM projects WHERE tenant_id = sqlc.arg('tenant_id') AND id = A
 -- name: ListProjectMembers :many
 SELECT pm.user_id, pm.role, pm.created_at, u.email, u.name
 FROM project_members pm JOIN users u ON u.id = pm.user_id
-WHERE pm.tenant_id = $1 AND pm.project_id = $2
+WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND u.kind = 'human'
 ORDER BY pm.created_at, pm.user_id;
 
 -- name: UpdateProjectMemberRole :execrows
-UPDATE project_members SET role = $4, updated_at = now() WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3;
+UPDATE project_members SET role = $4, updated_at = now()
+WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 AND NOT starts_with(user_id, 'sa_');
 
 -- name: RemoveProjectMember :execrows
-DELETE FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3;
+DELETE FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 AND NOT starts_with(user_id, 'sa_');

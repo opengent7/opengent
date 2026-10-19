@@ -24,7 +24,7 @@ RETURNING *;
 -- 跨租户项目列表（平台作用域）；tenant_id / q 为空表示不过滤；q 已转义 LIKE 通配符。
 SELECT p.id, p.tenant_id, p.slug, p.name, p.status, p.created_at,
        t.slug AS tenant_slug, t.name AS tenant_name,
-       (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id)::bigint AS member_count,
+       (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id AND NOT starts_with(pm.user_id, 'sa_'))::bigint AS member_count,
        (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged')::bigint AS instance_count
 FROM projects p
 JOIN tenants t ON t.id = p.tenant_id
@@ -43,7 +43,8 @@ SELECT u.id, u.email, u.name, u.status, u.is_super_admin, u.last_login_at, u.cre
                  FROM memberships m JOIN tenants t ON t.id = m.tenant_id
                  WHERE m.user_id = u.id), '[]'::jsonb)::jsonb AS tenants
 FROM users u
-WHERE (sqlc.narg('q')::text IS NULL OR u.email ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
+WHERE u.kind = 'human'
+  AND (sqlc.narg('q')::text IS NULL OR u.email ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
        OR u.name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
        OR (u.created_at, u.id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))

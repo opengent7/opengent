@@ -32,7 +32,7 @@ func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, err
 const listPlatformProjects = `-- name: ListPlatformProjects :many
 SELECT p.id, p.tenant_id, p.slug, p.name, p.status, p.created_at,
        t.slug AS tenant_slug, t.name AS tenant_name,
-       (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id)::bigint AS member_count,
+       (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id AND NOT starts_with(pm.user_id, 'sa_'))::bigint AS member_count,
        (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged')::bigint AS instance_count
 FROM projects p
 JOIN tenants t ON t.id = p.tenant_id
@@ -110,7 +110,8 @@ SELECT u.id, u.email, u.name, u.status, u.is_super_admin, u.last_login_at, u.cre
                  FROM memberships m JOIN tenants t ON t.id = m.tenant_id
                  WHERE m.user_id = u.id), '[]'::jsonb)::jsonb AS tenants
 FROM users u
-WHERE ($1::text IS NULL OR u.email ILIKE '%' || $1 || '%' ESCAPE '\'
+WHERE u.kind = 'human'
+  AND ($1::text IS NULL OR u.email ILIKE '%' || $1 || '%' ESCAPE '\'
        OR u.name ILIKE '%' || $1 || '%' ESCAPE '\')
   AND ($2::timestamptz IS NULL
        OR (u.created_at, u.id) > ($2::timestamptz, $3::text))
