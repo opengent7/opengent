@@ -61,9 +61,10 @@ type TenantView struct {
 	Tenant    sqlc.Tenant
 	Overrides domain.Quotas
 	// Quotas 是套餐默认值叠加租户覆盖后的生效配额。
-	Quotas         domain.Quotas
-	Branding       domain.Branding
-	SecurityPolicy domain.SecurityPolicy
+	Quotas            domain.Quotas
+	Branding          domain.Branding
+	SecurityPolicy    domain.SecurityPolicy
+	MaintenanceWindow *domain.MaintenanceWindow
 }
 
 func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
@@ -83,8 +84,12 @@ func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tenant %s: %w", t.ID, err)
 	}
+	window, err := domain.ParseMaintenanceWindow(t.MaintenanceWindow)
+	if err != nil {
+		return nil, err
+	}
 	return &TenantView{
-		Tenant: t, Overrides: overrides, Quotas: defaults.Overlay(overrides), Branding: branding, SecurityPolicy: policy,
+		Tenant: t, Overrides: overrides, Quotas: defaults.Overlay(overrides), Branding: branding, SecurityPolicy: policy, MaintenanceWindow: window,
 	}, nil
 }
 
@@ -186,9 +191,10 @@ func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {
 
 // TenantUpdate 是租户的可修改字段；nil 表示不修改。
 type TenantUpdate struct {
-	Name            *string
-	DefaultLocale   *string
-	DefaultTimezone *string
+	Name              *string
+	DefaultLocale     *string
+	DefaultTimezone   *string
+	MaintenanceWindow []byte
 }
 
 // Update 修改当前租户（租户管理员）。
@@ -221,8 +227,24 @@ func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (*TenantVie
 		}
 		arg.DefaultTimezone, changed["default_timezone"] = text(*in.DefaultTimezone), *in.DefaultTimezone
 	}
+	if len(in.MaintenanceWindow) > 0 {
+		window, err := domain.ParseMaintenanceWindow(in.MaintenanceWindow)
+		if err != nil {
+			return nil, invalidArgument("maintenance_window", err)
+		}
+		changed["maintenance_window"] = window
+	}
 	var v *TenantView
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if len(in.MaintenanceWindow) > 0 {
+			raw := in.MaintenanceWindow
+			if string(raw) == "null" {
+				raw = nil
+			}
+			if err := q.SetTenantMaintenanceWindow(ctx, sqlc.SetTenantMaintenanceWindowParams{ID: sc.TenantID, MaintenanceWindow: raw}); err != nil {
+				return err
+			}
+		}
 		if _, err := q.UpdateTenant(ctx, arg); err != nil {
 			return err
 		}

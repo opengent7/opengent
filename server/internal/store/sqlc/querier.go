@@ -23,6 +23,7 @@ type Querier interface {
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	// 回收完成：释放放置，记录回收快照；保留期截止时间在开始回收时按策略写入（SetArchiveExpiry）。
 	ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error)
+	ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRolloutParams) (RuntimeRollout, error)
 	// 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
 	ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error)
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
@@ -92,6 +93,7 @@ type Querier interface {
 	CreateOperation(ctx context.Context, arg CreateOperationParams) (Operation, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateRegistrationToken(ctx context.Context, arg CreateRegistrationTokenParams) (RegistrationToken, error)
+	CreateRuntimeRollout(ctx context.Context, arg CreateRuntimeRolloutParams) (RuntimeRollout, error)
 	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
 	CreateSSHInstall(ctx context.Context, arg CreateSSHInstallParams) (TargetSshInstall, error)
 	// 三作用域密钥（M1b G4，需求文档 §6.5）。value_enc 只在下发实例配置时读取。
@@ -221,6 +223,7 @@ type Querier interface {
 	GetOIDCIdentity(ctx context.Context, arg GetOIDCIdentityParams) (OidcIdentity, error)
 	// 匿名验证入口先由不透明令牌解析租户；仅在显式平台作用域调用，随后按租户消费。
 	GetOIDCVerification(ctx context.Context, tokenHash string) (OidcEmailVerification, error)
+	GetOpenRuntimeRollout(ctx context.Context) (RuntimeRollout, error)
 	GetOperation(ctx context.Context, arg GetOperationParams) (Operation, error)
 	// Idempotency-Key 在 24 小时内有效（AGENTS.md §3.3）。
 	GetOperationByIdempotencyKey(ctx context.Context, arg GetOperationByIdempotencyKeyParams) (Operation, error)
@@ -233,6 +236,9 @@ type Querier interface {
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
 	// 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetRegistrationTokenByHash(ctx context.Context, tokenHash string) (RegistrationToken, error)
+	GetRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
+	GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeRolloutInstanceParams) (RuntimeRolloutInstance, error)
+	GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeRolloutProgressParams) (GetRuntimeRolloutProgressRow, error)
 	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
 	GetSSHInstall(ctx context.Context, arg GetSSHInstallParams) (TargetSshInstall, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
@@ -300,6 +306,8 @@ type Querier interface {
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
 	// 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
 	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
+	// Platform sweeper discovery; subsequent locks and writes are tenant-scoped.
+	ListBlockedRuntimeInstances(ctx context.Context, arg ListBlockedRuntimeInstancesParams) ([]AgentInstance, error)
 	// 可见范围：all 为真时全部（租户管理员）；否则为申请人或所有者是本人、或实例在所管理的项目中的授权。
 	ListBreakGlassGrants(ctx context.Context, arg ListBreakGlassGrantsParams) ([]BreakGlassGrant, error)
 	// 已结束（到期、吊销）但还没有请求实例吊销会话的授权（平台作用域）。
@@ -405,6 +413,12 @@ type Querier interface {
 	ListRenewableSandboxInstances(ctx context.Context, arg ListRenewableSandboxInstancesParams) ([]ListRenewableSandboxInstancesRow, error)
 	// 需要同步 Skill / MCP / 插件的运行中实例（指定 id 时只取该实例）。
 	ListRunningInstancesForSync(ctx context.Context, arg ListRunningInstancesForSyncParams) ([]AgentInstance, error)
+	// Platform sweeper / super-admin progress query; tenant-scoped callers can only see their tenant.
+	ListRuntimeRolloutCandidates(ctx context.Context, arg ListRuntimeRolloutCandidatesParams) ([]AgentInstance, error)
+	ListRuntimeRolloutSuperAdmins(ctx context.Context) ([]ListRuntimeRolloutSuperAdminsRow, error)
+	// Platform-only discovery followed by tenant-scoped progress updates.
+	ListRuntimeRolloutTenants(ctx context.Context, arg ListRuntimeRolloutTenantsParams) ([]string, error)
+	ListRuntimeRollouts(ctx context.Context, arg ListRuntimeRolloutsParams) ([]RuntimeRollout, error)
 	ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error)
 	ListSandboxTemplates(ctx context.Context, arg ListSandboxTemplatesParams) ([]SandboxTemplate, error)
 	// 调度候选：指定目标下的节点及其已分配资源（占用计算资源的实例之和）。
@@ -446,6 +460,7 @@ type Querier interface {
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
+	LockRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
 	// 修改权限和创建 Key 使用同一行锁，等待锁之后才读取当前 scopes。
 	LockServiceAccount(ctx context.Context, arg LockServiceAccountParams) (ServiceAccount, error)
 	LockSnapshot(ctx context.Context, arg LockSnapshotParams) (Snapshot, error)
@@ -476,6 +491,7 @@ type Querier interface {
 	MarkNodeFirewallUnknown(ctx context.Context, arg MarkNodeFirewallUnknownParams) (int64, error)
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
+	MarkRuntimeRolloutUpgrading(ctx context.Context, arg MarkRuntimeRolloutUpgradingParams) error
 	MarkTenantDeleting(ctx context.Context, arg MarkTenantDeletingParams) (Tenant, error)
 	// 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
@@ -499,6 +515,7 @@ type Querier interface {
 	PruneUsageEvents(ctx context.Context, endedAt pgtype.Timestamptz) (int64, error)
 	// 删除超过保留期（13 个月）的小时汇总。
 	PruneUsageRecords(ctx context.Context, periodStart pgtype.Timestamptz) (int64, error)
+	RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBlockedRuntimeNoticeParams) (int64, error)
 	// 节点上报实例实际状态。只更新放置在该节点上的实例，节点不能改写其他节点的实例（平台作用域，按节点限定）。
 	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
 	// 失败次数加一；达到阈值时锁定到 locked_until，并把计数清零重新开始。
@@ -513,6 +530,8 @@ type Querier interface {
 	// 定期校验的结果写入（平台作用域）。返回写入前的 healthy：与新结果不同说明由这一次翻转，由它负责通知；行锁让多个控制面副本
 	// 串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
 	RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (bool, error)
+	RefreshPendingRuntimeRolloutProgress(ctx context.Context, arg RefreshPendingRuntimeRolloutProgressParams) error
+	RefreshRuntimeRolloutProgress(ctx context.Context, arg RefreshRuntimeRolloutProgressParams) error
 	RemoveProjectMember(ctx context.Context, arg RemoveProjectMemberParams) (int64, error)
 	RemoveUserProjectMemberships(ctx context.Context, arg RemoveUserProjectMembershipsParams) error
 	RenameInstance(ctx context.Context, arg RenameInstanceParams) (AgentInstance, error)
@@ -572,6 +591,7 @@ type Querier interface {
 	SetTargetSandboxCredential(ctx context.Context, arg SetTargetSandboxCredentialParams) (TargetSandboxConfig, error)
 	SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error
 	SetTenantBranding(ctx context.Context, arg SetTenantBrandingParams) error
+	SetTenantMaintenanceWindow(ctx context.Context, arg SetTenantMaintenanceWindowParams) error
 	SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecurityPolicyParams) error
 	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
 	// 各 Skill 当前版本的版本号。
@@ -589,6 +609,7 @@ type Querier interface {
 	TouchApiToken(ctx context.Context, arg TouchApiTokenParams) error
 	// 记录实例最近一次被访问的时间（Gateway 的请求与 WebSocket 连接，需求文档 §5.3.1 条件 1）。只前移不后退。
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
+	TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRuntimeRolloutInstanceParams) error
 	// 转移所有权：原所有者的 T3 会话在下次启动前清除（与移出项目相同的吊销标记）。
 	TransferInstance(ctx context.Context, arg TransferInstanceParams) (AgentInstance, error)
 	// 调用方持有实例锁；索引与共享 pack 一起转移，包含仍计费的 deleting pack。

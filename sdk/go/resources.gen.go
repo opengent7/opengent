@@ -1845,6 +1845,18 @@ func (r *RuntimesResource) Block(ctx context.Context, runtimeVersion string, bod
 	return resp.JSON200, nil
 }
 
+// CancelRollout 调用 cancelRuntimeRollout（POST /runtime-rollouts/{rollout}:cancel）。
+func (r *RuntimesResource) CancelRollout(ctx context.Context, rollout string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
+	resp, err := r.c.raw.CancelRuntimeRolloutWithResponse(ctx, rollout, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Create 调用 createRuntime（POST /runtimes）。
 func (r *RuntimesResource) Create(ctx context.Context, body gen.CreateRuntimeJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
 	resp, err := r.c.raw.CreateRuntimeWithResponse(ctx, nil, body, reqEditors...)
@@ -1857,9 +1869,33 @@ func (r *RuntimesResource) Create(ctx context.Context, body gen.CreateRuntimeJSO
 	return resp.JSON201, nil
 }
 
+// CreateRollout 调用 createRuntimeRollout（POST /runtime-rollouts）。
+func (r *RuntimesResource) CreateRollout(ctx context.Context, body gen.CreateRuntimeRolloutJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
+	resp, err := r.c.raw.CreateRuntimeRolloutWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
 // Deprecate 调用 deprecateRuntime（POST /runtimes/{runtime_version}:deprecate）。
 func (r *RuntimesResource) Deprecate(ctx context.Context, runtimeVersion string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
 	resp, err := r.c.raw.DeprecateRuntimeWithResponse(ctx, runtimeVersion, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetRollout 调用 getRuntimeRollout（GET /runtime-rollouts/{rollout}）。
+func (r *RuntimesResource) GetRollout(ctx context.Context, rollout string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
+	resp, err := r.c.raw.GetRuntimeRolloutWithResponse(ctx, rollout, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -1883,9 +1919,57 @@ func (r *RuntimesResource) List(ctx context.Context, reqEditors ...gen.RequestEd
 	return resp.JSON200, nil
 }
 
+// ListRollouts 调用 listRuntimeRollouts（GET /runtime-rollouts）。
+func (r *RuntimesResource) ListRollouts(ctx context.Context, params *gen.ListRuntimeRolloutsParams, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRolloutList, error) {
+	resp, err := r.c.raw.ListRuntimeRolloutsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// PauseRollout 调用 pauseRuntimeRollout（POST /runtime-rollouts/{rollout}:pause）。
+func (r *RuntimesResource) PauseRollout(ctx context.Context, rollout string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
+	resp, err := r.c.raw.PauseRuntimeRolloutWithResponse(ctx, rollout, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// PromoteRollout 调用 promoteRuntimeRollout（POST /runtime-rollouts/{rollout}:promote）。
+func (r *RuntimesResource) PromoteRollout(ctx context.Context, rollout string, body gen.PromoteRuntimeRolloutJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
+	resp, err := r.c.raw.PromoteRuntimeRolloutWithResponse(ctx, rollout, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Publish 调用 publishRuntime（POST /runtimes/{runtime_version}:publish）。
 func (r *RuntimesResource) Publish(ctx context.Context, runtimeVersion string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
 	resp, err := r.c.raw.PublishRuntimeWithResponse(ctx, runtimeVersion, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ResumeRollout 调用 resumeRuntimeRollout（POST /runtime-rollouts/{rollout}:resume）。
+func (r *RuntimesResource) ResumeRollout(ctx context.Context, rollout string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
+	resp, err := r.c.raw.ResumeRuntimeRolloutWithResponse(ctx, rollout, nil, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -2694,6 +2778,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"archiveProject":                {"POST", "/projects/{project}:archive"},
 	"blockAgentVersion":             {"POST", "/agents/{agent}/versions/{version}:block"},
 	"blockRuntime":                  {"POST", "/runtimes/{runtime_version}:block"},
+	"cancelRuntimeRollout":          {"POST", "/runtime-rollouts/{rollout}:cancel"},
 	"changeMyPassword":              {"PUT", "/me/password"},
 	"connectBreakGlassGrant":        {"POST", "/break-glass-grants/{grant}:connect"},
 	"connectInstance":               {"POST", "/instances/{instance}:connect"},
@@ -2716,6 +2801,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"createProject":                 {"POST", "/projects"},
 	"createRegistrationToken":       {"POST", "/targets/{target}/registration-tokens"},
 	"createRuntime":                 {"POST", "/runtimes"},
+	"createRuntimeRollout":          {"POST", "/runtime-rollouts"},
 	"createSSHInstall":              {"POST", "/targets/{target}/ssh-installs"},
 	"createSecret":                  {"POST", "/secrets"},
 	"createServiceAccount":          {"POST", "/service-accounts"},
@@ -2770,6 +2856,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"getProject":                    {"GET", "/projects/{project}"},
 	"getProjectQuota":               {"GET", "/projects/{project}/quota"},
 	"getPublicBranding":             {"GET", "/branding"},
+	"getRuntimeRollout":             {"GET", "/runtime-rollouts/{rollout}"},
 	"getSSHInstall":                 {"GET", "/targets/{target}/ssh-installs/{install}"},
 	"getSecret":                     {"GET", "/secrets/{secret}"},
 	"getServiceAccount":             {"GET", "/service-accounts/{service_account}"},
@@ -2816,6 +2903,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"listPlatformUsers":             {"GET", "/platform/users"},
 	"listProjectMembers":            {"GET", "/projects/{project}/members"},
 	"listProjects":                  {"GET", "/projects"},
+	"listRuntimeRollouts":           {"GET", "/runtime-rollouts"},
 	"listRuntimes":                  {"GET", "/runtimes"},
 	"listSandboxDrivers":            {"GET", "/sandbox-drivers"},
 	"listSecrets":                   {"GET", "/secrets"},
@@ -2833,8 +2921,10 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"markNotificationRead":          {"POST", "/me/notifications/{notification}:read"},
 	"oidcAuthorize":                 {"GET", "/auth/oidc/{tenant_slug}/authorize"},
 	"oidcCallback":                  {"GET", "/auth/oidc/{tenant_slug}/callback"},
+	"pauseRuntimeRollout":           {"POST", "/runtime-rollouts/{rollout}:pause"},
 	"pinInstance":                   {"POST", "/instances/{instance}:pin"},
 	"previewInvitation":             {"POST", "/invitations:preview"},
+	"promoteRuntimeRollout":         {"POST", "/runtime-rollouts/{rollout}:promote"},
 	"publishAgentVersion":           {"POST", "/agents/{agent}/versions/{version}:publish"},
 	"publishRuntime":                {"POST", "/runtimes/{runtime_version}:publish"},
 	"putTenantSSO":                  {"PUT", "/tenants/{tenant}/sso"},
@@ -2845,6 +2935,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"restartInstance":               {"POST", "/instances/{instance}:restart"},
 	"restoreInstance":               {"POST", "/instances/{instance}:restore"},
 	"restoreTenant":                 {"POST", "/tenants/{tenant}:restore"},
+	"resumeRuntimeRollout":          {"POST", "/runtime-rollouts/{rollout}:resume"},
 	"resumeTenant":                  {"POST", "/tenants/{tenant}:resume"},
 	"retryInstance":                 {"POST", "/instances/{instance}:retry"},
 	"revokeBreakGlassGrant":         {"POST", "/break-glass-grants/{grant}:revoke"},

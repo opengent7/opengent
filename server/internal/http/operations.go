@@ -120,6 +120,8 @@ func ginPath(p string) string {
 
 func auditResourceType(tag, operationID string) string {
 	switch operationID {
+	case "CreateRuntimeRollout", "ListRuntimeRollouts", "GetRuntimeRollout", "PauseRuntimeRollout", "ResumeRuntimeRollout", "CancelRuntimeRollout", "PromoteRuntimeRollout":
+		return "runtime_rollout"
 	case "RefreshToken", "Logout", "ListMySessions", "RevokeMySession":
 		return "session"
 	case "ListTargetNodes", "DeleteTargetNode", "CordonNode", "UncordonNode", "DrainNode":

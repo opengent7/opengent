@@ -1,13 +1,14 @@
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    Union,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
@@ -15,6 +16,13 @@ from attrs import field as _attrs_field
 
 from ..models.tenant_update_default_locale import TenantUpdateDefaultLocale
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.maintenance_window import MaintenanceWindow
+
+
+
+
 
 T = TypeVar("T", bound="TenantUpdate")
 
@@ -27,11 +35,13 @@ class TenantUpdate:
             name (Union[Unset, str]):
             default_locale (Union[Unset, TenantUpdateDefaultLocale]):
             default_timezone (Union[Unset, str]):
+            maintenance_window (Union['MaintenanceWindow', None, Unset]): 省略时不修改，null 清除窗口
      """
 
     name: Union[Unset, str] = UNSET
     default_locale: Union[Unset, TenantUpdateDefaultLocale] = UNSET
     default_timezone: Union[Unset, str] = UNSET
+    maintenance_window: Union['MaintenanceWindow', None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -39,6 +49,7 @@ class TenantUpdate:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.maintenance_window import MaintenanceWindow
         name = self.name
 
         default_locale: Union[Unset, str] = UNSET
@@ -47,6 +58,14 @@ class TenantUpdate:
 
 
         default_timezone = self.default_timezone
+
+        maintenance_window: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.maintenance_window, Unset):
+            maintenance_window = UNSET
+        elif isinstance(self.maintenance_window, MaintenanceWindow):
+            maintenance_window = self.maintenance_window.to_dict()
+        else:
+            maintenance_window = self.maintenance_window
 
 
         field_dict: dict[str, Any] = {}
@@ -59,6 +78,8 @@ class TenantUpdate:
             field_dict["default_locale"] = default_locale
         if default_timezone is not UNSET:
             field_dict["default_timezone"] = default_timezone
+        if maintenance_window is not UNSET:
+            field_dict["maintenance_window"] = maintenance_window
 
         return field_dict
 
@@ -66,6 +87,7 @@ class TenantUpdate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.maintenance_window import MaintenanceWindow
         d = dict(src_dict)
         name = d.pop("name", UNSET)
 
@@ -81,10 +103,31 @@ class TenantUpdate:
 
         default_timezone = d.pop("default_timezone", UNSET)
 
+        def _parse_maintenance_window(data: object) -> Union['MaintenanceWindow', None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                maintenance_window_type_1 = MaintenanceWindow.from_dict(data)
+
+
+
+                return maintenance_window_type_1
+            except: # noqa: E722
+                pass
+            return cast(Union['MaintenanceWindow', None, Unset], data)
+
+        maintenance_window = _parse_maintenance_window(d.pop("maintenance_window", UNSET))
+
+
         tenant_update = cls(
             name=name,
             default_locale=default_locale,
             default_timezone=default_timezone,
+            maintenance_window=maintenance_window,
         )
 
 

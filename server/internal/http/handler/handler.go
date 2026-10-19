@@ -188,6 +188,8 @@ type API struct {
 	Projects ProjectService
 	Members  MemberService
 	Catalog  CatalogService
+	// RuntimeRollouts manages platform Runtime release plans.
+	RuntimeRollouts RuntimeRolloutService
 	// Notifications 是站内通知。
 	Notifications NotificationService
 	SSO           SSOService

@@ -1,8 +1,8 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-19（M5 V1：实例升级）
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/service/instance_offboarding.go、server/internal/service/instance_upgrade.go、server/internal/service/reclaim.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql
+> 最后核对：2026-10-19（M5 V2：Runtime 发布计划）
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/service/instance_offboarding.go、server/internal/service/instance_upgrade.go、server/internal/service/runtime_rollout.go、server/internal/service/runtime_rollout_notify.go、server/internal/domain/runtime_rollout.go、server/internal/service/reclaim.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -28,6 +28,27 @@
 | `:connect` 于 `stopped` | `INSTANCE_STOPPED` |
 
 "管理员"指实例所在项目的项目管理员、租户管理员或超级管理员。管理员可以管理他人实例的生命周期，但**不能**进入他人实例：`:connect` 与网关票据只签发给所有者（管理员 `PERMISSION_DENIED`），经 Gateway 访问他人实例返回 `NOT_FOUND`。
+
+## Runtime 发布计划与拉黑（M5 V2）
+
+超级管理员创建发布计划时，同时将已发布的目标 Runtime 设为平台默认版本；新实例立即使用默认版本。同一时间最多一个 active 或 paused 计划。River 每 5 分钟检查，复用 `pending_runtime_version_id` 和系统发起的 restart 操作，不增加生命周期操作类型。
+
+候选实例当前版本不同于目标，且状态为 running、hibernated 或 stopped。每种策略都先为没有待升级版本的候选实例登记 pending；已有其他待升级版本保持原值。实例下次启动时由控制器应用版本。各策略的区别是何时主动重启运行中的实例：
+
+| 策略 | 主动重启条件 |
+| --- | --- |
+| `on_next_start` | 只登记待升级版本，等待成员下次启动或重启 |
+| `when_idle` | 最近访问早于 30 分钟（或没有访问记录）、未钉住、没有进行中的操作 |
+| `scheduled` | 满足空闲条件，且当前处于该实例所属租户的维护窗口；未设窗口时只等待下次启动 |
+| `canary` | 只选 `FNV-1 32(instance_id) % 100 < canary_percent` 的固定桶，并按空闲条件重启 |
+
+租户管理员通过现有租户 PATCH 接口设置维护窗口，按租户 `default_timezone` 解释。days 是窗口开始日（0 为星期日），start 为本地 HH:MM，duration_minutes 为 30–720 分钟的实际经过时长；开始时刻包含、结束时刻不包含，允许跨午夜和周边界，时区规则包含夏令时。省略字段保留配置，null 清除窗口。
+
+进度按实例记录 pending / upgrading / applied / failed。自动重启以记录的 operation_id 为准：操作成功且实例版本等于目标才记 applied，失败记 failed；等待下次启动的 pending 行在版本应用后记 applied。完成尝试不少于 3 次且 `failed / (applied + failed)` 达到阈值时，canary 自动暂停并通知超级管理员。暂停保留已登记版本和正在执行的操作；恢复后继续按累计失败率检查。promote 只允许增加灰度比例。cancel 停止继续调度，保留平台默认版本、已登记的待升级版本和已开始的操作。目标版本被拉黑时发布计划自动暂停。所有状态变化写审计。
+
+非 canary 计划或灰度已达到 100% 的计划，在没有候选实例、没有 pending / upgrading 行时完成；未满 100% 的灰度保持开放，等待 promote。
+
+拉黑版本的修复独立于发布计划：稳定状态实例使用被拉黑的当前版本时，将待升级版本强制替换为可用的平台默认版本；运行实例满足同样的空闲、未钉住、无操作条件时自动重启，休眠或停止实例等下次启动。通知所有者（站内信，以及已配置 SMTP 时的邮件），按实例和被拉黑版本持久化去重。未配置可用默认版本时仍通知，不发起升级。
 
 ## 异步操作
 
