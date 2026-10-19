@@ -15,6 +15,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.sso_config_input_default_role import SSOConfigInputDefaultRole
+from ..models.sso_protocol import SSOProtocol
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -32,19 +33,28 @@ T = TypeVar("T", bound="SSOConfigInput")
 class SSOConfigInput:
     """ 
         Attributes:
-            issuer (str):
-            client_id (str):
+            client_id (str): OIDC Client ID；飞书 App ID；钉钉 Client ID（AppKey）；企业微信企业 ID（corpid）
             role_mappings (list['RoleMapping']):
             enabled (bool):
+            protocol (Union[Unset, SSOProtocol]): `oidc` 为标准 OIDC（授权码 + PKCE）；`feishu`、`dingtalk`、`wecom`
+                为飞书、钉钉、企业微信的网页登录（M5 T5）。
+                国内协议没有组声明，登录时使用 `default_role`（必填），`role_mappings` 不生效。
+                 Default: SSOProtocol.OIDC.
+            issuer (Union[Unset, str]): OIDC 必填；国内协议忽略
+            org_id (Union[Unset, str]): 飞书 / 钉钉可选，只允许该组织（tenant_key / corpId）的用户登录
+            agent_id (Union[Unset, str]): 企业微信必填，自建应用的 AgentId
             client_secret (Union[Unset, str]):
             groups_claim (Union[Unset, str]):  Default: 'groups'.
             default_role (Union[Unset, SSOConfigInputDefaultRole]):
      """
 
-    issuer: str
     client_id: str
     role_mappings: list['RoleMapping']
     enabled: bool
+    protocol: Union[Unset, SSOProtocol] = SSOProtocol.OIDC
+    issuer: Union[Unset, str] = UNSET
+    org_id: Union[Unset, str] = UNSET
+    agent_id: Union[Unset, str] = UNSET
     client_secret: Union[Unset, str] = UNSET
     groups_claim: Union[Unset, str] = 'groups'
     default_role: Union[Unset, SSOConfigInputDefaultRole] = UNSET
@@ -56,8 +66,6 @@ class SSOConfigInput:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.role_mapping import RoleMapping
-        issuer = self.issuer
-
         client_id = self.client_id
 
         role_mappings = []
@@ -68,6 +76,17 @@ class SSOConfigInput:
 
 
         enabled = self.enabled
+
+        protocol: Union[Unset, str] = UNSET
+        if not isinstance(self.protocol, Unset):
+            protocol = self.protocol.value
+
+
+        issuer = self.issuer
+
+        org_id = self.org_id
+
+        agent_id = self.agent_id
 
         client_secret = self.client_secret
 
@@ -82,11 +101,18 @@ class SSOConfigInput:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
-            "issuer": issuer,
             "client_id": client_id,
             "role_mappings": role_mappings,
             "enabled": enabled,
         })
+        if protocol is not UNSET:
+            field_dict["protocol"] = protocol
+        if issuer is not UNSET:
+            field_dict["issuer"] = issuer
+        if org_id is not UNSET:
+            field_dict["org_id"] = org_id
+        if agent_id is not UNSET:
+            field_dict["agent_id"] = agent_id
         if client_secret is not UNSET:
             field_dict["client_secret"] = client_secret
         if groups_claim is not UNSET:
@@ -102,8 +128,6 @@ class SSOConfigInput:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.role_mapping import RoleMapping
         d = dict(src_dict)
-        issuer = d.pop("issuer")
-
         client_id = d.pop("client_id")
 
         role_mappings = []
@@ -117,6 +141,22 @@ class SSOConfigInput:
 
 
         enabled = d.pop("enabled")
+
+        _protocol = d.pop("protocol", UNSET)
+        protocol: Union[Unset, SSOProtocol]
+        if isinstance(_protocol,  Unset):
+            protocol = UNSET
+        else:
+            protocol = SSOProtocol(_protocol)
+
+
+
+
+        issuer = d.pop("issuer", UNSET)
+
+        org_id = d.pop("org_id", UNSET)
+
+        agent_id = d.pop("agent_id", UNSET)
 
         client_secret = d.pop("client_secret", UNSET)
 
@@ -133,10 +173,13 @@ class SSOConfigInput:
 
 
         sso_config_input = cls(
-            issuer=issuer,
             client_id=client_id,
             role_mappings=role_mappings,
             enabled=enabled,
+            protocol=protocol,
+            issuer=issuer,
+            org_id=org_id,
+            agent_id=agent_id,
             client_secret=client_secret,
             groups_claim=groups_claim,
             default_role=default_role,

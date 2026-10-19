@@ -1,4 +1,5 @@
 import {
+  ChartNoAxesCombinedIcon,
   BlocksIcon,
   BotIcon,
   BotMessageSquareIcon,
@@ -43,6 +44,7 @@ export type TenantRoute =
   | "/t/$tenantSlug/config/model-providers"
   | "/t/$tenantSlug/config/egress"
   | "/t/$tenantSlug/audit"
+  | "/t/$tenantSlug/usage"
   | "/t/$tenantSlug/settings";
 export type PlatformRoute =
   | "/platform"
@@ -139,6 +141,12 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
   {
     key: "governance",
     items: [
+      {
+        key: "usage",
+        to: "/t/$tenantSlug/usage",
+        icon: ChartNoAxesCombinedIcon,
+        action: "usage.view",
+      },
       { key: "audit", to: "/t/$tenantSlug/audit", icon: ScrollTextIcon, action: "audit.view" },
       {
         key: "settings",

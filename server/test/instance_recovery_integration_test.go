@@ -191,9 +191,21 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 	// Recovery can select a newly published image without replacing the pinned data source.
 	newImage := fakeDigestImage()
 	newRuntime := useDefaultRuntime(t, c, w.super, newImage)
+	// Simulate an upgrade queued before recovery failed. The explicit recovery
+	// runtime must replace it atomically, including across controller retries.
+	err = db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
+		_, err := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{
+			TenantID: w.tenantA, ID: id, RuntimeVersionID: pgtype.Text{String: initialRuntime, Valid: true},
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r = act("rebuild", map[string]any{"runtime_version_id": newRuntime})
 	expect(t, r, http.StatusAccepted, "")
-	if instOf(r)["runtime_version_id"] != newRuntime || opOf(r)["restore_snapshot_id"] != source || opOf(r)["snapshot_id"] != nil {
+	if instOf(r)["runtime_version_id"] != newRuntime || instOf(r)["pending_runtime_version_id"] != nil ||
+		opOf(r)["restore_snapshot_id"] != source || opOf(r)["snapshot_id"] != nil {
 		t.Fatalf("runtime upgrade changed the recovery source or kept the old image: %v", r.body)
 	}
 	waitOp(opOf(r)["id"].(string), "succeeded")
@@ -203,6 +215,11 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 	f.mu.Unlock()
 	if ensuredImage != newImage {
 		t.Fatalf("provider ensured image %s, want %s", ensuredImage, newImage)
+	}
+	current = c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberA), h)
+	expect(t, current, http.StatusOK, "")
+	if current.str("runtime_version_id") != newRuntime || current.body["pending_runtime_version_id"] != nil {
+		t.Fatalf("queued upgrade overrode the explicit recovery runtime: %v", current.body)
 	}
 	events := f.rt.eventSnapshot()
 	if count := len(slices.DeleteFunc(slices.Clone(events), func(event string) bool { return event != "snapshot" })); count != 1 {

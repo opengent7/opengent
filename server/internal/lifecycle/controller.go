@@ -135,9 +135,19 @@ type ReclaimSweeper interface {
 	SweepReclaim(ctx context.Context, now time.Time) error
 }
 
+// RuntimeRolloutSweeper reconciles Runtime releases and blocked versions.
+type RuntimeRolloutSweeper interface {
+	Sweep(ctx context.Context, now time.Time) error
+}
+
 // SnapshotScheduler 按生命周期策略创建定时快照并回收多余的定时快照（M5 P1）。
 type SnapshotScheduler interface {
 	SweepSnapshots(ctx context.Context, now time.Time) error
+}
+
+// TenantPurger 清除删除宽限期已到的租户（M5 T1）。
+type TenantPurger interface {
+	SweepDeletions(ctx context.Context, now time.Time) error
 }
 
 // BreakGlassSweeper 结束到期的受控访问授权并吊销实例内的会话（M5 B1）。
@@ -165,7 +175,9 @@ type Controller struct {
 	idle           IdleSweeper
 	reclaim        ReclaimSweeper
 	breakGlass     BreakGlassSweeper
+	tenantPurger   TenantPurger
 	snapshotSched  SnapshotScheduler
+	runtimeRollout RuntimeRolloutSweeper
 	egress         EgressSyncer
 	usage          UsageRoller
 	caps           CapabilitySource
@@ -809,6 +821,24 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 		}
 		allowCreateData = true
 	}
+	// 待生效的 Runtime 版本（:upgrade，M5 V1）在正常启动前写入实例；Provider 发现镜像变化后重建，持久卷不变。
+	// 快照前的临时启动不换版本。
+	if sendPhase == phaseEnsure && inst.PendingRuntimeVersionID.Valid {
+		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			cur, err := q.ApplyPendingRuntime(ctx, sqlc.ApplyPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			inst = cur
+			return nil
+		}); err != nil {
+			return next{}, fmt.Errorf("apply pending runtime of %s: %w", inst.ID, err)
+		}
+		c.o.Logger.InfoContext(ctx, "instance runtime upgraded", "instance_id", inst.ID, "runtime_version_id", inst.RuntimeVersionID)
+	}
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		env := map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID}
 		// 每次启动都为实例签发引导令牌换取实例证书（M2 V1）：没有节点的目标用它建立实例主动隧道（必需），节点型目标用它
@@ -1089,7 +1119,11 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	// 配置中带有 Skill 与插件包，Runtime Agent 安装插件会调用 Agent 的命令行，给足时间。
 	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
-	if err := c.agent(inst).PutConfig(cctx, cfg); err != nil {
+	res, err := c.agent(inst).PutConfigWithResult(cctx, cfg)
+	if auditErr := c.auditRemovedCapabilities(ctx, inst, res.Removed); auditErr != nil {
+		return next{}, errors.Join(err, auditErr)
+	}
+	if err != nil {
 		if errors.Is(err, runtimeagent.ErrStaleConfiguration) {
 			c.clearConfig(op.ID)
 			return waitFor(c.o.PollInterval), nil
@@ -1406,6 +1440,9 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 		res, err := c.agent(inst).PutCapabilities(cctx, *caps)
 		cancel()
+		if auditErr := c.auditRemovedCapabilities(ctx, inst, res.Removed); auditErr != nil {
+			failures = append(failures, auditErr)
+		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("push capabilities to %s: %w", inst.ID, err))
 			continue
@@ -1413,6 +1450,23 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", res.RestartRequired, "warnings", len(res.Warnings))
 	}
 	return errors.Join(failures...)
+}
+
+func (c *Controller) auditRemovedCapabilities(ctx context.Context, inst sqlc.AgentInstance, removed []string) error {
+	if len(removed) == 0 {
+		return nil
+	}
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		return c.o.Audit.Record(ctx, q, audit.Entry{
+			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle",
+			Action: "removeUnmanagedCapabilities", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{"removed": removed, "count": len(removed)},
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("audit removed capabilities for %s: %w", inst.ID, err)
+	}
+	return nil
 }
 
 // SetUsageRoller 设置用量小时汇总（应用组装时注入）。
@@ -1429,6 +1483,16 @@ func (c *Controller) sweepSnapshots(ctx context.Context) error {
 		return nil
 	}
 	return c.snapshotSched.SweepSnapshots(ctx, timeNow())
+}
+
+// SetTenantPurger 设置租户清除（应用组装时注入）。
+func (c *Controller) SetTenantPurger(p TenantPurger) { c.tenantPurger = p }
+
+func (c *Controller) sweepTenantDeletions(ctx context.Context) error {
+	if c.tenantPurger == nil {
+		return nil
+	}
+	return c.tenantPurger.SweepDeletions(ctx, timeNow())
 }
 
 // SetBreakGlassSweeper 设置受控访问到期回收（应用组装时注入）。
@@ -1499,4 +1563,14 @@ func (c *Controller) RevokeBreakGlassSessions(ctx context.Context, inst sqlc.Age
 	defer cancel()
 	_, err := c.agent(inst).RevokeLabeledSessions(ctx, label)
 	return err
+}
+
+// SetRuntimeRolloutSweeper injects Runtime release reconciliation.
+func (c *Controller) SetRuntimeRolloutSweeper(s RuntimeRolloutSweeper) { c.runtimeRollout = s }
+
+func (c *Controller) sweepRuntimeRollouts(ctx context.Context) error {
+	if c.runtimeRollout == nil {
+		return nil
+	}
+	return c.runtimeRollout.Sweep(ctx, timeNow())
 }

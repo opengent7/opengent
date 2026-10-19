@@ -18,6 +18,7 @@ type Kind string
 // 已登记的资源类型。
 const (
 	Tenant         Kind = "tnt"
+	TenantDomain   Kind = "tdm"
 	Project        Kind = "prj"
 	User           Kind = "usr"
 	Target         Kind = "tgt"
@@ -37,6 +38,8 @@ const (
 	Notification   Kind = "ntf"
 	AgentVersion   Kind = "agv"
 	RuntimeVersion Kind = "rtv"
+	// RuntimeRollout is a platform Runtime release plan.
+	RuntimeRollout Kind = "rlo"
 	// DesktopRelease 是桌面端版本。
 	DesktopRelease Kind = "drl"
 	SSOProvider    Kind = "sso"
@@ -71,15 +74,17 @@ const (
 	APIToken Kind = "apt"
 	// BreakGlassGrant 是受控访问授权（M5 B1）。
 	BreakGlassGrant Kind = "bkg"
+	// SignupRequest 是租户自助注册申请（M5 T4）。
+	SignupRequest Kind = "sgr"
 )
 
 var prefixes = map[Kind]bool{
-	Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
+	TenantDomain: true, Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
 	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
-	SSHInstall: true, APIToken: true, BreakGlassGrant: true,
+	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, RuntimeRollout: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

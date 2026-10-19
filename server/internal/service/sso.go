@@ -19,6 +19,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/auth/idp"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/notify"
@@ -50,6 +51,8 @@ type SSOService struct {
 	logger      *slog.Logger
 	notifier    *notify.Notifier
 	development bool
+	// idpEndpoints 是国内身份提供方的地址（测试中替换）。
+	idpEndpoints idp.Endpoints
 }
 
 // NewSSOService 创建 SSOService。publicURL 用于拼接回调地址（Gateway 把 /api/v1 代理到控制面）。
@@ -59,11 +62,16 @@ func NewSSOService(s Store, rec *audit.Recorder, box *secret.Box, a *AuthService
 	return &SSOService{
 		store: s, audit: rec, box: box, auth: a, limiter: limiter, clock: c, publicURL: publicURL,
 		client: newOIDCClient(development), logger: logger, notifier: notifier, development: development,
+		idpEndpoints: idp.DefaultEndpoints(),
 	}
 }
 
 // SSOConfig 是对外展示的 SSO 配置（不含 Client Secret）。
 type SSOConfig struct {
+	// Protocol 是 oidc、feishu、dingtalk 或 wecom。
+	Protocol          string
+	OrgID             string
+	AgentID           string
 	Issuer            string
 	ClientID          string
 	ClientSecretLast4 string
@@ -81,7 +89,7 @@ func (s *SSOService) view(p sqlc.TenantSsoProvider, slug string) (*SSOConfig, er
 		return nil, err
 	}
 	return &SSOConfig{
-		Issuer: p.Issuer, ClientID: p.ClientID, ClientSecretLast4: p.ClientSecretLast4, GroupsClaim: p.GroupsClaim,
+		Protocol: p.Protocol, OrgID: p.OrgID, AgentID: p.AgentID, Issuer: p.Issuer, ClientID: p.ClientID, ClientSecretLast4: p.ClientSecretLast4, GroupsClaim: p.GroupsClaim,
 		RoleMappings: ms, DefaultRole: p.DefaultRole.String, Enabled: p.Enabled,
 		CallbackURL: s.callbackURL(slug), LoginURL: s.publicURL + "/api/v1/auth/oidc/" + slug + "/authorize",
 	}, nil
@@ -120,6 +128,10 @@ func (s *SSOService) Get(ctx context.Context) (*SSOConfig, error) {
 
 // SSOConfigInput 是 SSO 配置。ClientSecret 为 nil 表示沿用已保存的值（首次配置时必填）。
 type SSOConfigInput struct {
+	// Protocol 为空时是 oidc。
+	Protocol     string
+	OrgID        string
+	AgentID      string
 	Issuer       string
 	ClientID     string
 	ClientSecret *string
@@ -138,12 +150,11 @@ func (s *SSOService) Put(ctx context.Context, in SSOConfigInput) (*SSOConfig, er
 	if err := authz.CanTenant(p, authz.SSOManage); err != nil {
 		return nil, err
 	}
-	in.Issuer = strings.TrimRight(strings.TrimSpace(in.Issuer), "/")
-	if err := validateOIDCURL(in.Issuer, s.development); err != nil {
-		return nil, invalidArgument("issuer", err)
-	}
 	if in.ClientID = strings.TrimSpace(in.ClientID); in.ClientID == "" || len(in.ClientID) > 256 {
 		return nil, invalidArgument("client_id", errors.New("client_id must be 1-256 characters"))
+	}
+	if err := normalizeSSOProtocol(&in, s.development); err != nil {
+		return nil, err
 	}
 	if in.GroupsClaim = strings.TrimSpace(in.GroupsClaim); in.GroupsClaim == "" {
 		in.GroupsClaim = "groups"
@@ -178,6 +189,7 @@ func (s *SSOService) Put(ctx context.Context, in SSOConfigInput) (*SSOConfig, er
 			ID: ids.New(ids.SSOProvider), TenantID: sc.TenantID, Issuer: in.Issuer, ClientID: in.ClientID,
 			GroupsClaim: in.GroupsClaim, RoleMappings: mappings, Enabled: in.Enabled,
 			DefaultRole: pgtype.Text{String: in.DefaultRole, Valid: in.DefaultRole != ""},
+			Protocol:    in.Protocol, OrgID: in.OrgID, AgentID: in.AgentID,
 		}
 		switch {
 		case in.ClientSecret != nil && *in.ClientSecret != "":
@@ -204,7 +216,7 @@ func (s *SSOService) Put(ctx context.Context, in SSOConfigInput) (*SSOConfig, er
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "putTenantSSO", ResourceType: "tenant", ResourceID: sc.TenantID,
 			Params: map[string]any{
-				"issuer": in.Issuer, "client_id": in.ClientID, "secret_changed": in.ClientSecret != nil && *in.ClientSecret != "",
+				"protocol": in.Protocol, "org_id": in.OrgID, "agent_id": in.AgentID, "issuer": in.Issuer, "client_id": in.ClientID, "secret_changed": in.ClientSecret != nil && *in.ClientSecret != "",
 				"role_mappings": in.RoleMappings, "default_role": in.DefaultRole, "enabled": in.Enabled,
 			},
 		}); err != nil {
@@ -248,6 +260,17 @@ func (s *SSOService) Test(ctx context.Context) (*SSOTestResult, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("test sso of %s: %w", sc.TenantID, err)
+	}
+	if prov.Protocol != ssoProtocolOIDC {
+		p, err := s.domesticProvider(prov, sc.Slug)
+		if err != nil {
+			return nil, err
+		}
+		if err := p.CheckCredentials(ctx); err != nil {
+			s.logger.InfoContext(ctx, "sso credential check failed", "protocol", prov.Protocol, "error", err)
+			return &SSOTestResult{Error: "the identity provider rejected the app credentials"}, nil
+		}
+		return &SSOTestResult{OK: true, AuthorizationEndpoint: p.AuthEndpoint()}, nil
 	}
 	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, s.client), prov.Issuer)
 	if err != nil {
@@ -316,7 +339,15 @@ func (s *SSOService) Authorize(ctx context.Context, slug, returnTo string) (stri
 	if err != nil {
 		return "", err
 	}
-	_, cfg, err := s.oauthConfig(ctx, slug, prov)
+	var (
+		cfg      *oauth2.Config
+		domestic idp.Provider
+	)
+	if prov.Protocol == ssoProtocolOIDC {
+		_, cfg, err = s.oauthConfig(ctx, slug, prov)
+	} else {
+		domestic, err = s.domesticProvider(prov, slug)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -333,6 +364,9 @@ func (s *SSOService) Authorize(ctx context.Context, slug, returnTo string) (stri
 	})
 	if err != nil {
 		return "", fmt.Errorf("save login state: %w", err)
+	}
+	if domestic != nil {
+		return domestic.AuthURL(state, oauth2.S256ChallengeFromVerifier(verifier)), nil
 	}
 	return cfg.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), nil
 }
@@ -401,45 +435,34 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError s
 	if err != nil {
 		return nil, t.ID, "", err
 	}
-	provider, cfg, err := s.oauthConfig(ctx, slug, prov)
+	var who ssoIdentity
+	if prov.Protocol == ssoProtocolOIDC {
+		who, err = s.oidcIdentity(ctx, slug, prov, st, code)
+	} else {
+		who, err = s.domesticIdentity(ctx, slug, prov, st, code)
+	}
 	if err != nil {
-		return nil, t.ID, "", err
+		return nil, t.ID, who.email, err
 	}
-	tok, err := cfg.Exchange(oidc.ClientContext(ctx, s.client), code, oauth2.VerifierOption(st.CodeVerifier))
-	if err != nil {
-		return nil, t.ID, "", ssoErr("exchange_failed", err)
-	}
-	raw, _ := tok.Extra("id_token").(string)
-	idToken, err := provider.Verifier(&oidc.Config{ClientID: prov.ClientID, Now: s.clock.Now}).Verify(ctx, raw)
-	if err != nil {
-		return nil, t.ID, "", ssoErr("invalid_id_token", err)
-	}
-	if idToken.Nonce != st.Nonce {
-		return nil, t.ID, "", ssoErr("invalid_id_token", errors.New("nonce mismatch"))
-	}
-	var claims map[string]any
-	if err := idToken.Claims(&claims); err != nil {
-		return nil, t.ID, "", ssoErr("invalid_id_token", err)
-	}
-	email, _ := claims["email"].(string)
-	email = domain.NormalizeEmail(email)
-	// IdP 声明必须有效；首次绑定仍须独立邮箱证明，不能只信任 email_verified。
-	if verified, _ := claims["email_verified"].(bool); !verified || !validEmail(email) {
-		return nil, t.ID, email, ssoErr("email_not_verified", nil)
-	}
+	email, name := who.email, who.name
 	var mappings []domain.RoleMapping
 	if err := json.Unmarshal(prov.RoleMappings, &mappings); err != nil {
 		return nil, t.ID, email, err
 	}
-	role, err := domain.MapRole(domain.GroupsFromClaim(claims[prov.GroupsClaim]), mappings, prov.DefaultRole.String)
+	role, err := domain.MapRole(who.groups, mappings, prov.DefaultRole.String)
 	if err != nil {
 		return nil, t.ID, email, ssoErr("no_role", err)
 	}
-	name, _ := claims["name"].(string)
-	user, err := s.identityUser(ctx, t.ID, prov.Issuer, idToken.Subject)
+	user, err := s.identityUser(ctx, t.ID, prov.Issuer, who.subject)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = s.requestEmailVerification(ctx, t, prov.Issuer, idToken.Subject, email, name,
-			domain.GroupsFromClaim(claims[prov.GroupsClaim]), st.ReturnTo)
+		tokens, joinErr := s.autoJoinDomain(ctx, t, prov.Issuer, who.subject, email, name, role)
+		if joinErr != nil {
+			return nil, t.ID, email, joinErr
+		}
+		if tokens != nil {
+			return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo}, t.ID, email, nil
+		}
+		err = s.requestEmailVerification(ctx, t, prov.Issuer, who.subject, email, name, who.groups, st.ReturnTo)
 		if err == nil {
 			err = ssoErr("verification_required", nil)
 		}

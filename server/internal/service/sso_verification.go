@@ -229,21 +229,8 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token string) (_ *OIDCVeri
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		} else {
-			user, err = q.GetUserByEmail(ctx, v.Email)
-			if errors.Is(err, pgx.ErrNoRows) {
-				name, nerr := domain.NormalizeName(v.Name)
-				if nerr != nil {
-					name = v.Email[:strings.IndexByte(v.Email, '@')]
-				}
-				user, err = q.CreateUser(ctx, sqlc.CreateUserParams{ID: ids.New(ids.User), Email: v.Email, Name: name})
-			}
+			user, err = s.bindOIDCEmailWithQueries(ctx, q, v.TenantID, v.Issuer, v.Subject, v.Email, v.Name, true)
 			if err != nil {
-				return err
-			}
-			if user.IsSuperAdmin || user.Status != "active" {
-				return invalidOIDCVerification()
-			}
-			if err = q.CreateOIDCIdentity(ctx, sqlc.CreateOIDCIdentityParams{TenantID: v.TenantID, Issuer: v.Issuer, Subject: v.Subject, UserID: user.ID}); err != nil {
 				return err
 			}
 		}
@@ -282,4 +269,87 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token string) (_ *OIDCVeri
 		return nil, verificationErr
 	}
 	return &OIDCVerificationResult{Tokens: tokens, ReturnTo: returnTo}, nil
+}
+
+var errExistingOIDCEmail = errors.New("existing email requires independent verification")
+
+// bindOIDCEmailWithQueries is shared by mailbox verification and domain auto-join.
+// Callers hold the subject and email locks; allowExisting requires mailbox proof.
+func (s *SSOService) bindOIDCEmailWithQueries(ctx context.Context, q *sqlc.Queries,
+	tenantID, issuer, subject, email, displayName string, allowExisting bool,
+) (sqlc.User, error) {
+	user, err := q.GetUserByEmail(ctx, email)
+	if err == nil && !allowExisting {
+		return user, errExistingOIDCEmail
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		name, nerr := domain.NormalizeName(displayName)
+		if nerr != nil {
+			name = email[:strings.IndexByte(email, '@')]
+		}
+		user, err = q.CreateUser(ctx, sqlc.CreateUserParams{ID: ids.New(ids.User), Email: email, Name: name})
+	}
+	if err != nil {
+		return user, err
+	}
+	if user.IsSuperAdmin || user.Status != "active" {
+		return user, invalidOIDCVerification()
+	}
+	err = q.CreateOIDCIdentity(ctx, sqlc.CreateOIDCIdentityParams{
+		TenantID: tenantID, Issuer: issuer, Subject: subject, UserID: user.ID,
+	})
+	return user, err
+}
+
+func (s *SSOService) autoJoinDomain(ctx context.Context, tenant sqlc.Tenant,
+	issuer, subject, email, name, role string,
+) (*Tokens, error) {
+	if subject == "" || len(subject) > 512 {
+		return nil, ssoErr("invalid_id_token", nil)
+	}
+	var tokens *Tokens
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenant.ID}, func(q *sqlc.Queries) error {
+		if err := q.LockOIDCSubject(ctx, sqlc.LockOIDCSubjectParams{TenantID: tenant.ID, Issuer: issuer, Subject: subject}); err != nil {
+			return err
+		}
+		if err := q.LockOIDCEmail(ctx, email); err != nil {
+			return err
+		}
+		// Recheck under the locks shared with mailbox verification. Never bind an
+		// existing platform account solely on a tenant-controlled IdP's claim.
+		_, err := q.GetOIDCIdentity(ctx, sqlc.GetOIDCIdentityParams{TenantID: tenant.ID, Issuer: issuer, Subject: subject})
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		d, err := q.GetAutoJoinTenantDomain(ctx, sqlc.GetAutoJoinTenantDomainParams{TenantID: tenant.ID, Domain: domain.EmailDomain(email)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		user, err := s.bindOIDCEmailWithQueries(ctx, q, tenant.ID, issuer, subject, email, name, false)
+		if errors.Is(err, errExistingOIDCEmail) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err = s.syncMembershipWithQueries(ctx, q, tenant, user, role); err != nil {
+			return err
+		}
+		if err = s.audit.Record(ctx, q, audit.Entry{
+			TenantID: tenant.ID, ActorType: audit.ActorUser, ActorID: user.ID,
+			Action: "autoJoinTenantDomain", ResourceType: "tenant_domain", ResourceID: d.ID,
+		}); err != nil {
+			return err
+		}
+		tokens, err = s.auth.startSessionWithQueries(ctx, q, user, "sso", actionSSO, tenant.ID,
+			map[string]any{"tenant_id": tenant.ID, "role": role})
+		return err
+	})
+	return tokens, err
 }

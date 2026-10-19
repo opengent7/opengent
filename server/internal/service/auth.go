@@ -102,16 +102,29 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 	email := domain.NormalizeEmail(in.Email)
 	now := s.clock.Now()
 	user, err := s.store.Queries().GetUserByEmail(ctx, email)
-	if errors.Is(err, pgx.ErrNoRows) {
-		s.hasher.VerifyDummy(in.Password)
-		return nil, s.loginFailed(ctx, "", email, "unknown_user", errInvalidCredentials)
-	}
-	if err != nil {
+	unknownUser := errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !unknownUser {
 		return nil, fmt.Errorf("load user: %w", err)
 	}
 	// 锁定期间不校验密码，否则锁定起不到阻止猜测的作用。
 	if d := domain.LockedFor(timePtr(user.LockedUntil), now); d > 0 {
 		return nil, s.loginFailed(ctx, user.ID, email, "locked", accountLocked(d))
+	}
+	// Domain routing is already public. Return the same SSO requirement for an
+	// unknown email so this pre-password check does not disclose account existence.
+	if unknownUser || !user.IsSuperAdmin {
+		route, routeErr := lookupSSORoute(ctx, s.store, email, true)
+		if routeErr != nil && !errors.Is(routeErr, pgx.ErrNoRows) {
+			return nil, routeErr
+		}
+		if routeErr == nil && route.RequireSso {
+			return nil, s.loginFailed(ctx, user.ID, email, "sso_required",
+				errs.New(errs.CodeSSORequired, "tenant SSO is required").WithDetails(map[string]any{"tenant_slug": route.TenantSlug}))
+		}
+	}
+	if unknownUser {
+		s.hasher.VerifyDummy(in.Password)
+		return nil, s.loginFailed(ctx, "", email, "unknown_user", errInvalidCredentials)
 	}
 	if !user.PasswordHash.Valid {
 		// 只通过 SSO 登录的账号没有本地密码。

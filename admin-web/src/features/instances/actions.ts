@@ -6,6 +6,7 @@ export type InstanceAction =
   | "stop"
   | "hibernate"
   | "wake"
+  | "upgrade"
   | "restart"
   | "keepAwake"
   | "snapshot"
@@ -41,6 +42,7 @@ const RULES: Record<
   stop: { allowed: ["running", "hibernated"] },
   hibernate: { allowed: ["running"] },
   wake: { allowed: ["hibernated"] },
+  upgrade: { allowed: [], adminOnly: ["running", "hibernated", "stopped"] },
   restart: { allowed: ["running"] },
   keepAwake: { allowed: ["running", "hibernated"] },
   snapshot: { allowed: ["running", "hibernated", "stopped", "failed"] },

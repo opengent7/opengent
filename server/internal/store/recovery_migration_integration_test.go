@@ -22,7 +22,7 @@ import (
 // TestRecoveryMigrationPreservesHistoricalSources upgrades a populated old schema,
 // including actions the old controller allowed after an incomplete restore.
 func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
-	const previousVersion, recoveryVersion = int64(20261019190000), int64(20261019200000)
+	const previousVersion, recoveryVersion = int64(20261020010000), int64(20261020020000)
 	ctx := context.Background()
 	url := startEmptyPostgres(t)
 	cfg, err := pgx.ParseConfig(url)

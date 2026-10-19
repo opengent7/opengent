@@ -62,3 +62,10 @@ export const instanceQuery = (tenant: string, id: string) =>
     queryFn: () => api.instances.get({ path: { instance: id } }),
     refetchInterval: (q) => pollWhileTransitional(q.state.data ? [q.state.data.state] : []),
   });
+
+/** Readable runtime catalog scoped to the current tenant cache. */
+export const instanceRuntimesQuery = (tenantId: string) =>
+  queryOptions({
+    queryKey: [tenantId, "instances", "runtimes"] as const,
+    queryFn: ({ signal }) => api.runtimes.list({ signal }),
+  });

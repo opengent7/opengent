@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/auth/idp"
 	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -120,7 +122,9 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 
 // Server 是组装好的控制面组件。
 type Server struct {
-	Handler http.Handler
+	// TenantDomains manages DNS proofs; tests can replace its resolver.
+	TenantDomains *service.TenantDomainService
+	Handler       http.Handler
 	// Nodes 处理节点注册与隧道事件（注册服务与 Tunnel Hub 使用）。
 	Nodes *service.NodeService
 	// InstanceTunnels 兑换实例引导令牌、校验实例主动隧道（注册服务与 Tunnel Hub 使用）。
@@ -143,8 +147,12 @@ type Server struct {
 	Reclaim *service.ReclaimService
 	// BreakGlass 是受控访问（M5 B1），集成测试直接驱动到期回收。
 	BreakGlass *service.BreakGlassService
+	// TenantDeletion 是租户删除（M5 T1），集成测试直接驱动清除。
+	TenantDeletion *service.TenantDeletionService
 	// SnapshotSchedule 是定时快照（M5 P1），集成测试直接驱动检查。
 	SnapshotSchedule *service.SnapshotScheduleService
+	// RuntimeRollouts is the periodic Runtime release reconciler (also driven directly in tests).
+	RuntimeRollouts *service.RuntimeRolloutService
 }
 
 // eventPruneInterval 是清理过期事件的间隔。
@@ -360,20 +368,29 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	breakGlass := service.NewBreakGlassService(db, rec, clk, notifier, instances, lc.Controller, logger.With("component", "break-glass"))
 	bus := pubsub.NewPostgres(db.Pool(), logger)
 	policies := service.NewLifecyclePolicyService(db, rec, clk)
+	tenantDomains := service.NewTenantDomainService(db, rec, clk)
 	snapshots := service.NewSnapshotService(db, rec, snapshotObjects)
+	runtimeRollouts := service.NewRuntimeRolloutService(db, lc.Queue, notifier, rec, logger.With("component", "runtime-rollout"))
+	lc.Controller.SetRuntimeRolloutSweeper(runtimeRollouts)
+	sso := service.NewSSOService(db, rec, box, authSvc,
+		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment)
+	sso.SetIDPEndpoints(idpEndpoints(cfg.IDP))
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
 		Members:         service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue),
 		ServiceAccounts: service.NewSAService(db, rec, clk),
 		BreakGlass:      breakGlass,
+		Signups: service.NewSignupService(db, hasher, rec, clk, notifier,
+			ratelimit.NewMemory(cfg.Signup.RateLimit, time.Hour, clk), authSvc, cfg.Signup, logger.With("component", "signup")),
+		TenantDomains:   tenantDomains,
 		Catalog:         service.NewCatalogService(db, rec, clk),
+		RuntimeRollouts: runtimeRollouts,
 		Notifications:   service.NewNotificationService(db, rec, clk),
-		SSO: service.NewSSOService(db, rec, box, authSvc,
-			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment),
-		PublicURL: cfg.HTTP.PublicURL,
-		Targets:   targets,
-		Instances: instances,
+		SSO:             sso,
+		PublicURL:       cfg.HTTP.PublicURL,
+		Targets:         targets,
+		Instances:       instances,
 
 		ModelProviders:    providers,
 		Secrets:           service.NewSecretService(db, rec, box),
@@ -412,6 +429,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetEgressSyncer(egressSvc)
 	lc.Controller.SetCapabilitySource(caps.InstancePayload)
 	caps.SetSyncer(lc.Queue)
+	tenants.SetCapabilitySyncer(lc.Queue)
 	caps.SetEgress(egressSvc)
 	usage := service.NewUsageService(db, logger.With("component", "usage"))
 	usage.SetAudit(rec)
@@ -425,13 +443,18 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	lc.Controller.SetReclaimSweeper(reclaim)
 	lc.Controller.SetBreakGlassSweeper(breakGlass)
+	tenantDeletion := service.NewTenantDeletionService(db, rec, clk, lc.Queue, instances, snapshots, snapshotObjects, notifier, 0,
+		logger.With("component", "tenant-deletion"))
+	api.TenantDeletion = tenantDeletion
+	api.TenantExport = service.NewTenantExportService(db, rec, clk)
+	lc.Controller.SetTenantPurger(tenantDeletion)
 	var scheduledSnapshots *service.SnapshotService
 	if snapshotStorage != nil {
 		scheduledSnapshots = snapshots
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
-	return &Server{Reclaim: reclaim, BreakGlass: breakGlass, SnapshotSchedule: snapshotSchedule, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
+	return &Server{TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。
@@ -647,4 +670,25 @@ func writeSecretFile(path, content string) error {
 		return fmt.Errorf("close %s: %w", path, err)
 	}
 	return nil
+}
+
+// idpEndpoints 用配置覆盖国内身份提供方的默认地址。
+func idpEndpoints(c config.IDP) idp.Endpoints {
+	ep := idp.DefaultEndpoints()
+	for _, o := range []struct {
+		dst *string
+		v   string
+	}{
+		{&ep.FeishuAccounts, c.FeishuAccountsURL},
+		{&ep.FeishuOpen, c.FeishuOpenURL},
+		{&ep.DingTalkLogin, c.DingTalkLoginURL},
+		{&ep.DingTalkAPI, c.DingTalkAPIURL},
+		{&ep.WeComLogin, c.WeComLoginURL},
+		{&ep.WeComAPI, c.WeComAPIURL},
+	} {
+		if v := strings.TrimRight(strings.TrimSpace(o.v), "/"); v != "" {
+			*o.dst = v
+		}
+	}
+	return ep
 }

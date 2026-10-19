@@ -4,6 +4,7 @@ import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
+  upgrade: vi.fn(),
   archive: vi.fn(),
   invalidateQueries: vi.fn(() => Promise.resolve()),
   navigate: vi.fn(),
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("~/api/client", () => ({
   api: {
     instances: {
+      upgrade: mocks.upgrade,
       archive: mocks.archive,
       restore: mocks.restore,
       transfer: mocks.transfer,
@@ -131,5 +133,57 @@ describe("useInstanceAction", () => {
     });
     expect(mocks.waitForOperation).not.toHaveBeenCalled();
     expect(mocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
+  });
+});
+
+describe("Runtime upgrade responses", () => {
+  it("shows next-start feedback without polling for synchronous upgrades", async () => {
+    mocks.upgrade.mockResolvedValue({
+      instance: { id: "ins_1", pending_runtime_version_id: "rtv_2" },
+    });
+    const { result } = renderHook(() => useInstanceAction("acme"));
+    await act(() =>
+      result.current(
+        "upgrade",
+        { id: "ins_1", name: "Development" },
+        { runtimeVersionId: "rtv_2" },
+      ),
+    );
+    expect(mocks.upgrade).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { instance: "ins_1" },
+        body: { runtime_version_id: "rtv_2" },
+        headers: expect.objectContaining({ "X-OpenGent-Tenant": "acme" }),
+      }),
+    );
+    expect(mocks.waitForOperation).not.toHaveBeenCalled();
+    expect(mocks.toastAdd).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "success", title: "将在下次启动时生效" }),
+    );
+  });
+
+  it("tracks the restart operation for asynchronous upgrades", async () => {
+    mocks.upgrade.mockResolvedValue({ operation: { id: "op_upgrade", status: "running" } });
+    const { result } = renderHook(() => useInstanceAction("acme"));
+    await act(() =>
+      result.current(
+        "upgrade",
+        { id: "ins_1", name: "Development" },
+        { runtimeVersionId: "rtv_2" },
+      ),
+    );
+    expect(mocks.waitForOperation).toHaveBeenCalledWith(expect.anything(), "op_upgrade", {
+      intervalMs: 1500,
+    });
+    expect(mocks.toastAdd).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "loading",
+        actionProps: expect.objectContaining({ onClick: expect.any(Function) }),
+      }),
+    );
+    expect(mocks.toastUpdate).toHaveBeenCalledWith(
+      "toast",
+      expect.objectContaining({ type: "success" }),
+    );
   });
 });

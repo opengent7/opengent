@@ -1,0 +1,121 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import type { components } from "@opengent/sdk";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
+import type { z } from "zod";
+
+import { setCurrentTenant } from "~/api/client";
+import { platformKeys } from "~/features/platform/api";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Button } from "~/components/ui/button";
+import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Textarea } from "~/components/ui/textarea";
+import { meKeys } from "~/features/auth/api";
+import { useDeleteTenant } from "~/features/settings/api";
+import { deleteTenantSchema } from "~/features/settings/schema";
+import { tenantKeys } from "~/features/tenants/api";
+
+type TenantDangerCardProps = { tenant: components["schemas"]["Tenant"] };
+
+export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
+  const { t } = useTranslation("settings");
+  const [open, setOpen] = useState(false);
+  return (
+    <Card className="max-w-2xl">
+      <CardHeader>
+        <CardTitle>{t("danger.title")}</CardTitle>
+        <CardDescription>{t("danger.description")}</CardDescription>
+      </CardHeader>
+      <CardFooter className="justify-end">
+        <Button variant="destructive" onClick={() => setOpen(true)}>
+          {t("danger.delete")}
+        </Button>
+      </CardFooter>
+      {open ? <DeleteTenantDialog tenant={tenant} onClose={() => setOpen(false)} /> : null}
+    </Card>
+  );
+}
+
+type DeleteTenantDialogProps = TenantDangerCardProps & { onClose: () => void };
+
+function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
+  const { t } = useTranslation(["settings", "common"]);
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  const schema = deleteTenantSchema(tenant.slug);
+  const form = useForm<z.infer<typeof schema>>({
+    resolver: zodResolver(schema),
+    mode: "onChange",
+    defaultValues: { confirm_slug: "", reason: "" },
+  });
+  const remove = useDeleteTenant(tenant, async () => {
+    // Do not refetch resources after access is revoked. Refresh membership before choosing a landing page.
+    queryClient.removeQueries({ queryKey: tenantKeys.all(tenant.slug) });
+    queryClient.removeQueries({ queryKey: [tenant.id] });
+    setCurrentTenant(undefined);
+    queryClient.setQueryData<components["schemas"]["Me"]>(meKeys.me(), (me) =>
+      me
+        ? {
+            ...me,
+            tenants: me.tenants.filter((item) => item.id !== tenant.id),
+            last_tenant_id: me.last_tenant_id === tenant.id ? undefined : me.last_tenant_id,
+          }
+        : me,
+    );
+    await queryClient.invalidateQueries({ queryKey: platformKeys.tenants() });
+    await queryClient.invalidateQueries({ queryKey: meKeys.me() });
+    onClose();
+    await router.navigate({ to: "/", replace: true });
+    await router.invalidate();
+  });
+  return (
+    <Dialog open onOpenChange={(open) => !open && !remove.isPending && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("settings:danger.delete")}</DialogTitle>
+          <DialogDescription>{t("settings:danger.description")}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={form.handleSubmit((values) => remove.mutate(values))}>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="delete-reason">{t("settings:danger.reason")}</FieldLabel>
+              <Textarea id="delete-reason" maxLength={2000} {...form.register("reason")} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="delete-slug">
+                {t("common:confirm.typeToConfirm", { name: tenant.slug })}
+              </FieldLabel>
+              <Input id="delete-slug" autoComplete="off" {...form.register("confirm_slug")} />
+            </Field>
+            {remove.error ? <ErrorAlert error={remove.error} /> : null}
+            <DialogFooter>
+              <Button type="button" variant="ghost" disabled={remove.isPending} onClick={onClose}>
+                {t("common:actions.cancel")}
+              </Button>
+              <Button
+                type="submit"
+                variant="destructive"
+                disabled={!form.formState.isValid || remove.isPending}
+              >
+                {t("settings:danger.delete")}
+              </Button>
+            </DialogFooter>
+          </FieldGroup>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

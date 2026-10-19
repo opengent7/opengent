@@ -48,3 +48,24 @@ UPDATE tenants SET security_policy = $2, updated_at = now() WHERE id = $1;
 
 -- name: GetTenantSecurityPolicy :one
 SELECT security_policy FROM tenants WHERE id = $1;
+
+-- name: MarkTenantDeleting :one
+UPDATE tenants SET status = 'deleting', status_before_delete = status, delete_after = sqlc.arg('delete_after'), updated_at = now()
+WHERE id = sqlc.arg('id') AND status IN ('active', 'suspended')
+RETURNING *;
+
+-- name: RestoreDeletingTenant :one
+UPDATE tenants SET status = coalesce(status_before_delete, 'suspended'), status_before_delete = NULL, delete_after = NULL, updated_at = now()
+WHERE id = $1 AND status = 'deleting'
+RETURNING *;
+
+-- name: ListTenantsToPurge :many
+-- 删除宽限期已到的租户（平台作用域的系统任务）。
+SELECT * FROM tenants WHERE status = 'deleting' AND delete_after <= sqlc.arg('now') ORDER BY delete_after LIMIT 20;
+
+-- name: DeleteTenant :execrows
+DELETE FROM tenants WHERE id = $1 AND status = 'deleting';
+
+-- name: ListTenantAdminContacts :many
+SELECT u.id, u.email, u.locale FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active' AND u.kind = 'human';

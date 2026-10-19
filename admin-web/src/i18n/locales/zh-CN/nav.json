@@ -6,6 +6,7 @@
     "platform": "平台管理"
   },
   "items": {
+    "usage": "用量",
     "dashboard": "概览",
     "projects": "项目",
     "users": "用户",
@@ -33,6 +34,7 @@
     "serviceAccounts": "服务账号"
   },
   "descriptions": {
+    "usage": "资源用量报表与 CSV 导出。",
     "dashboard": "租户的机器、实例与告警概况。",
     "projects": "项目、成员与项目级设置。",
     "users": "租户成员、邀请与角色。",

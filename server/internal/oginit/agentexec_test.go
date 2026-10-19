@@ -12,9 +12,9 @@ import (
 )
 
 func TestDecodeCapabilityReportReturnsFailures(t *testing.T) {
-	warnings, err := decodeCapabilityReport([]byte("diagnostic\n" + `{"warnings":["member conflict"],"failures":["plugin install failed"]}`))
-	if len(warnings) != 1 || warnings[0] != "member conflict" {
-		t.Fatalf("warnings: %v", warnings)
+	report, err := decodeCapabilityReport([]byte("diagnostic\n" + `{"warnings":["member conflict"],"removed":["codex mcp personal"],"failures":["plugin install failed"]}`))
+	if len(report.Warnings) != 1 || report.Warnings[0] != "member conflict" || !slices.Equal(report.Removed, []string{"codex mcp personal"}) {
+		t.Fatalf("report: %+v", report)
 	}
 	if err == nil || !strings.Contains(err.Error(), "plugin install failed") {
 		t.Fatalf("failure was not returned: %v", err)

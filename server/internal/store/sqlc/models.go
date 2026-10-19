@@ -75,45 +75,46 @@ type AgentDefinition struct {
 }
 
 type AgentInstance struct {
-	ID                    string
-	TenantID              string
-	ProjectID             string
-	OwnerID               string
-	Name                  string
-	State                 string
-	DesiredState          string
-	TargetID              pgtype.Text
-	NodeID                pgtype.Text
-	InstanceClass         string
-	CpuMillis             int64
-	MemoryBytes           int64
-	DiskBytes             int64
-	RuntimeVersionID      string
-	Image                 string
-	SandboxRuntime        string
-	ActualState           string
-	ActualDetail          string
-	StatusReason          string
-	StatusMessage         string
-	DeleteAfter           pgtype.Timestamptz
-	Pinned                bool
-	LastActiveAt          pgtype.Timestamptz
-	StateChangedAt        pgtype.Timestamptz
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
-	SandboxLevel          string
-	KeepAwakeUntil        pgtype.Timestamptz
-	SessionRevokeVersion  int64
-	ActualStateChangedAt  pgtype.Timestamptz
-	NodeRecoveryAttempts  int32
-	NodeRecoveryNotBefore pgtype.Timestamptz
-	TunnelCertSerial      string
-	SnapshotKey           []byte
-	ReclaimNoticeRef      pgtype.Timestamptz
-	ReclaimNoticeDay      pgtype.Int4
-	ReclaimNoticeAt       pgtype.Timestamptz
-	ArchiveSnapshotID     pgtype.Text
-	ArchiveExpiresAt      pgtype.Timestamptz
+	ID                      string
+	TenantID                string
+	ProjectID               string
+	OwnerID                 string
+	Name                    string
+	State                   string
+	DesiredState            string
+	TargetID                pgtype.Text
+	NodeID                  pgtype.Text
+	InstanceClass           string
+	CpuMillis               int64
+	MemoryBytes             int64
+	DiskBytes               int64
+	RuntimeVersionID        string
+	Image                   string
+	SandboxRuntime          string
+	ActualState             string
+	ActualDetail            string
+	StatusReason            string
+	StatusMessage           string
+	DeleteAfter             pgtype.Timestamptz
+	Pinned                  bool
+	LastActiveAt            pgtype.Timestamptz
+	StateChangedAt          pgtype.Timestamptz
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	SandboxLevel            string
+	KeepAwakeUntil          pgtype.Timestamptz
+	SessionRevokeVersion    int64
+	ActualStateChangedAt    pgtype.Timestamptz
+	NodeRecoveryAttempts    int32
+	NodeRecoveryNotBefore   pgtype.Timestamptz
+	TunnelCertSerial        string
+	SnapshotKey             []byte
+	ReclaimNoticeRef        pgtype.Timestamptz
+	ReclaimNoticeDay        pgtype.Int4
+	ReclaimNoticeAt         pgtype.Timestamptz
+	ArchiveSnapshotID       pgtype.Text
+	ArchiveExpiresAt        pgtype.Timestamptz
+	PendingRuntimeVersionID pgtype.Text
 }
 
 type AgentPlugin struct {
@@ -606,6 +607,7 @@ type Plan struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	AllowSaasSandbox bool
+	SelfService      bool
 }
 
 type PlatformSetting struct {
@@ -696,6 +698,37 @@ type RiverQueue struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type RuntimeBlockedNotice struct {
+	TenantID         string
+	InstanceID       string
+	RuntimeVersionID string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type RuntimeRollout struct {
+	ID                      string
+	RuntimeVersionID        string
+	Strategy                string
+	CanaryPercent           int32
+	FailureThresholdPercent int32
+	Status                  string
+	PauseReason             string
+	CreatedBy               string
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+}
+
+type RuntimeRolloutInstance struct {
+	TenantID    string
+	RolloutID   string
+	InstanceID  string
+	OperationID pgtype.Text
+	Status      string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type RuntimeVersion struct {
 	ID                  string
 	Version             string
@@ -760,6 +793,26 @@ type ServiceAccount struct {
 	CreatedBy   pgtype.Text
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+}
+
+type SignupRequest struct {
+	ID           string
+	Email        string
+	Name         string
+	PasswordHash string
+	TenantName   string
+	TenantSlug   string
+	Locale       string
+	TokenHash    string
+	Status       string
+	ExpiresAt    pgtype.Timestamptz
+	VerifiedAt   pgtype.Timestamptz
+	DecidedAt    pgtype.Timestamptz
+	DecidedBy    pgtype.Text
+	RejectReason string
+	TenantID     pgtype.Text
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type Skill struct {
@@ -947,6 +1000,22 @@ type Tenant struct {
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
 	MemberQuotaDefaults []byte
+	StatusBeforeDelete  pgtype.Text
+	MaintenanceWindow   []byte
+}
+
+type TenantDomain struct {
+	ID                string
+	TenantID          string
+	Domain            string
+	VerificationToken string
+	Status            string
+	VerifiedAt        pgtype.Timestamptz
+	AutoJoin          bool
+	RequireSso        bool
+	CreatedBy         string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type TenantInvitation struct {
@@ -977,6 +1046,9 @@ type TenantSsoProvider struct {
 	Enabled           bool
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+	Protocol          string
+	OrgID             string
+	AgentID           string
 }
 
 type UsageEvent struct {

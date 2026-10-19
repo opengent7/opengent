@@ -50,7 +50,25 @@ test.describe("dashboard, audit and settings", () => {
       .poll(() => state.writes.find((w) => w.key === "PUT /tenants/acme/sso")?.body)
       .toMatchObject({
         issuer: "https://login.example.com",
+        protocol: "oidc",
         role_mappings: [{ group: "platform-admins", role: "member" }],
+      });
+
+    // 国内身份提供方：没有 Issuer 与组映射，只有默认角色。
+    await page.getByRole("combobox", { name: "身份提供方" }).click();
+    await page.getByRole("option", { name: "飞书" }).click();
+    await expect(page.getByLabel("Issuer")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "添加映射" })).toHaveCount(0);
+    await page.getByLabel("App ID").fill("cli_a1");
+    await page.getByLabel("限定组织").fill("tk_acme");
+    await page.getByRole("button", { name: "保存" }).click();
+    await expect
+      .poll(() => state.writes.filter((w) => w.key === "PUT /tenants/acme/sso").at(-1)?.body)
+      .toMatchObject({
+        protocol: "feishu",
+        client_id: "cli_a1",
+        org_id: "tk_acme",
+        role_mappings: [],
       });
 
     await page.getByRole("tab", { name: "安全策略" }).click();

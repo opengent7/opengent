@@ -27,7 +27,7 @@ func (s *TenantService) SetBranding(ctx context.Context, b domain.Branding) (*Te
 	if err != nil {
 		return nil, invalidArgument("branding", err)
 	}
-	return s.updateSettings(ctx, "setTenantBranding", brandingParams(b), func(q *sqlc.Queries, tenantID string) error {
+	return s.updateSettings(ctx, "setTenantBranding", brandingParams(b), func(q *sqlc.Queries, _ pgx.Tx, tenantID string) error {
 		for _, id := range b.AssetIDs() {
 			_, err := q.GetTenantBrandAssetMeta(ctx, sqlc.GetTenantBrandAssetMetaParams{TenantID: text(tenantID), ID: id})
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -60,7 +60,7 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		"allow_direct_model_keys": p.AllowDirectModelKeys, "break_glass_approval": p.BreakGlassApproval,
 	}
 	var mails []pendingNotice
-	v, err := s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tenantID string) error {
+	v, err := s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error {
 		raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 		if err != nil {
 			return err
@@ -105,7 +105,14 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			return errs.New(errs.CodeInvalidState, "instance classes below the minimum sandbox level exist").
 				WithDetails(map[string]any{"instance_classes": weaker})
 		}
-		return q.SetTenantSecurityPolicy(ctx, sqlc.SetTenantSecurityPolicyParams{ID: tenantID, SecurityPolicy: p.JSON()})
+		if err := q.SetTenantSecurityPolicy(ctx, sqlc.SetTenantSecurityPolicyParams{ID: tenantID, SecurityPolicy: p.JSON()}); err != nil {
+			return err
+		}
+		// 每次策略写入都对账，避免并发 PUT 的旧值比较漏掉变更；离线实例在启动时读取新策略。
+		if s.capSync != nil {
+			return s.capSync.EnqueueCapabilitySync(ctx, tx, tenantID, "")
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -152,7 +159,7 @@ func (s *TenantService) notifyBreakGlassPolicy(ctx context.Context, q *sqlc.Quer
 }
 
 // updateSettings 在租户管理员的作用域内执行 fn、写审计并返回修改后的租户。
-func (s *TenantService) updateSettings(ctx context.Context, action string, params map[string]any, fn func(q *sqlc.Queries, tenantID string) error) (*TenantView, error) {
+func (s *TenantService) updateSettings(ctx context.Context, action string, params map[string]any, fn func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error) (*TenantView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -161,8 +168,8 @@ func (s *TenantService) updateSettings(ctx context.Context, action string, param
 		return nil, err
 	}
 	var v *TenantView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		if err := fn(q, sc.TenantID); err != nil {
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if err := fn(q, tx, sc.TenantID); err != nil {
 			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{

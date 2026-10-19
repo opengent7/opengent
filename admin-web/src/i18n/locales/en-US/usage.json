@@ -1,0 +1,37 @@
+{
+  "title": "Usage",
+  "description": "View resource usage by project, member, instance, machine, or instance class.",
+  "filters": {
+    "groupBy": "Group by",
+    "from": "From date",
+    "to": "To date",
+    "project": "Project filter"
+  },
+  "groups": {
+    "project": "Project",
+    "member": "Member",
+    "instance": "Instance",
+    "target": "Machine",
+    "instance_class": "Instance class"
+  },
+  "metrics": {
+    "running": "Running hours",
+    "vcpu": "vCPU hours",
+    "memory": "Memory GiB-hours",
+    "storage": "Storage GiB-hours",
+    "wakes": "Wake count"
+  },
+  "totals": "Usage totals",
+  "allProjects": "All projects",
+  "managedProjects": "Managed projects",
+  "timezone": "Reporting time zone: {tz} · Dates are inclusive, up to 366 days.",
+  "invalidRange": "Choose valid dates with the end on or after the start, spanning at most 366 days.",
+  "unassigned": "Unassigned",
+  "export": "Export CSV",
+  "exporting": "Exporting…",
+  "exportFailed": "Export failed",
+  "empty": {
+    "title": "No usage records",
+    "description": "No usage matches this date range and project filter. Try changing the filters."
+  }
+}

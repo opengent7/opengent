@@ -37,7 +37,11 @@ type TenantService struct {
 	hasher   PasswordHasher
 	stops    InstanceStopper
 	notifier *notify.Notifier
+	capSync  CapabilitySyncer
 }
+
+// SetCapabilitySyncer 设置安全策略变更后的实例能力推送（应用组装时注入）。
+func (s *TenantService) SetCapabilitySyncer(syncer CapabilitySyncer) { s.capSync = syncer }
 
 // SetNotifier 设置通知（修改受控访问审批方式时通知全体成员）；不设置时只写审计。
 func (s *TenantService) SetNotifier(n *notify.Notifier) { s.notifier = n }
@@ -57,9 +61,10 @@ type TenantView struct {
 	Tenant    sqlc.Tenant
 	Overrides domain.Quotas
 	// Quotas 是套餐默认值叠加租户覆盖后的生效配额。
-	Quotas         domain.Quotas
-	Branding       domain.Branding
-	SecurityPolicy domain.SecurityPolicy
+	Quotas            domain.Quotas
+	Branding          domain.Branding
+	SecurityPolicy    domain.SecurityPolicy
+	MaintenanceWindow *domain.MaintenanceWindow
 }
 
 func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
@@ -79,8 +84,12 @@ func newTenantView(t sqlc.Tenant, plan sqlc.Plan) (*TenantView, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tenant %s: %w", t.ID, err)
 	}
+	window, err := domain.ParseMaintenanceWindow(t.MaintenanceWindow)
+	if err != nil {
+		return nil, err
+	}
 	return &TenantView{
-		Tenant: t, Overrides: overrides, Quotas: defaults.Overlay(overrides), Branding: branding, SecurityPolicy: policy,
+		Tenant: t, Overrides: overrides, Quotas: defaults.Overlay(overrides), Branding: branding, SecurityPolicy: policy, MaintenanceWindow: window,
 	}, nil
 }
 
@@ -182,9 +191,10 @@ func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {
 
 // TenantUpdate 是租户的可修改字段；nil 表示不修改。
 type TenantUpdate struct {
-	Name            *string
-	DefaultLocale   *string
-	DefaultTimezone *string
+	Name              *string
+	DefaultLocale     *string
+	DefaultTimezone   *string
+	MaintenanceWindow []byte
 }
 
 // Update 修改当前租户（租户管理员）。
@@ -217,8 +227,24 @@ func (s *TenantService) Update(ctx context.Context, in TenantUpdate) (*TenantVie
 		}
 		arg.DefaultTimezone, changed["default_timezone"] = text(*in.DefaultTimezone), *in.DefaultTimezone
 	}
+	if len(in.MaintenanceWindow) > 0 {
+		window, err := domain.ParseMaintenanceWindow(in.MaintenanceWindow)
+		if err != nil {
+			return nil, invalidArgument("maintenance_window", err)
+		}
+		changed["maintenance_window"] = window
+	}
 	var v *TenantView
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if len(in.MaintenanceWindow) > 0 {
+			raw := in.MaintenanceWindow
+			if string(raw) == "null" {
+				raw = nil
+			}
+			if err := q.SetTenantMaintenanceWindow(ctx, sqlc.SetTenantMaintenanceWindowParams{ID: sc.TenantID, MaintenanceWindow: raw}); err != nil {
+				return err
+			}
+		}
 		if _, err := q.UpdateTenant(ctx, arg); err != nil {
 			return err
 		}
@@ -478,13 +504,7 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 		if err != nil {
 			return err
 		}
-		if _, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
-			ID: tenantID, Name: name, Slug: in.Slug, PlanID: plan.ID,
-			DefaultLocale: in.DefaultLocale, DefaultTimezone: in.DefaultTimezone,
-		}); err != nil {
-			if isUniqueViolation(err) {
-				return errs.New(errs.CodeConflict, "slug is already taken").WithDetails(map[string]any{"field": "slug"})
-			}
+		if err := insertTenant(ctx, q, tenantID, name, in.Slug, plan.ID, in.DefaultLocale, in.DefaultTimezone); err != nil {
 			return err
 		}
 		user, err := q.GetUserByEmail(ctx, email)
@@ -502,19 +522,7 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 			return err
 		}
 		res.AdminUserID = user.ID
-		if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{
-			TenantID: tenantID, UserID: user.ID, Role: authz.TenantAdmin,
-		}); err != nil {
-			return err
-		}
-		if err := seedInstanceClasses(ctx, q, tenantID); err != nil {
-			return err
-		}
-		res.DefaultProjectID = ids.New(ids.Project)
-		if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{
-			ID: res.DefaultProjectID, TenantID: tenantID, Name: "default", Slug: "default",
-			CreatedBy: pgtype.Text{String: actor.UserID, Valid: actor.UserID != ""},
-		}); err != nil {
+		if res.DefaultProjectID, err = setupTenant(ctx, q, tenantID, user.ID, actor.UserID); err != nil {
 			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
@@ -533,6 +541,39 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 		return nil, fmt.Errorf("create tenant %q: %w", in.Slug, err)
 	}
 	return res, nil
+}
+
+// insertTenant 写入租户记录；slug 已被占用时返回 CONFLICT。
+func insertTenant(ctx context.Context, q *sqlc.Queries, id, name, slug, planID, locale, timezone string) error {
+	if _, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
+		ID: id, Name: name, Slug: slug, PlanID: planID, DefaultLocale: locale, DefaultTimezone: timezone,
+	}); err != nil {
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "slug is already taken").WithDetails(map[string]any{"field": "slug"})
+		}
+		return err
+	}
+	return nil
+}
+
+// setupTenant 为新租户写入首个租户管理员、默认实例规格与默认项目，返回默认项目 ID。
+func setupTenant(ctx context.Context, q *sqlc.Queries, tenantID, adminUserID, actorUserID string) (string, error) {
+	if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{
+		TenantID: tenantID, UserID: adminUserID, Role: authz.TenantAdmin,
+	}); err != nil {
+		return "", err
+	}
+	if err := seedInstanceClasses(ctx, q, tenantID); err != nil {
+		return "", err
+	}
+	projectID := ids.New(ids.Project)
+	if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{
+		ID: projectID, TenantID: tenantID, Name: "default", Slug: "default",
+		CreatedBy: pgtype.Text{String: actorUserID, Valid: actorUserID != ""},
+	}); err != nil {
+		return "", err
+	}
+	return projectID, nil
 }
 
 // platform 判定平台级动作。

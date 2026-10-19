@@ -290,3 +290,90 @@ other = """你好，
 受控访问用于排障：管理员填写原因后，限时只读查看你的实例，全程审计。
 {{.URL}}
 """
+
+[notification.runtime_blocked.title]
+other = "实例 Runtime 版本已被拉黑"
+
+[notification.runtime_blocked.body]
+other = "实例 {{.Instance}} 使用的 Runtime {{.Version}} 已被拉黑。平台将在实例空闲时升级；停止或休眠的实例在下次启动时生效。"
+
+[mail.runtime_blocked.subject]
+other = "实例 Runtime 版本已被拉黑"
+
+[mail.runtime_blocked.body]
+other = "实例 {{.Instance}} 使用的 Runtime {{.Version}} 已被拉黑。平台将在实例空闲时升级；停止或休眠的实例在下次启动时生效。 {{.URL}}"
+
+[notification.runtime_rollout_paused.title]
+other = "Runtime 发布计划已自动暂停"
+
+[notification.runtime_rollout_paused.body]
+other = "发布计划 {{.Rollout}} 已自动暂停。{{if .Blocked}}目标 Runtime 版本已被拉黑。{{else}}实例升级失败率达到 {{.Threshold}}% 暂停阈值。{{end}}请检查实例升级结果后恢复或取消。"
+[notification.tenant_deletion_scheduled.title]
+other = "租户将被删除：{{.Tenant}}"
+[notification.tenant_deletion_scheduled.body]
+other = "租户「{{.Tenant}}」已进入删除宽限期，全部实例已停止，成员不能再进入。{{.DeleteAfter}} 之后将删除实例、快照、密钥等全部数据，届时无法恢复；在此之前可以联系平台管理员恢复。"
+[mail.tenant_deletion_scheduled.subject]
+other = "租户将被删除：{{.Tenant}}"
+[mail.tenant_deletion_scheduled.body]
+other = """你好，
+
+租户「{{.Tenant}}」已进入删除宽限期：全部实例已停止，成员不能再进入该租户。
+{{.DeleteAfter}} 之后将删除实例、快照、密钥等全部数据，删除后无法恢复。
+
+如需恢复，请在此之前联系平台管理员。
+"""
+[notification.tenant_deletion_cancelled.title]
+other = "租户已恢复：{{.Tenant}}"
+[notification.tenant_deletion_cancelled.body]
+other = "租户「{{.Tenant}}」的删除已取消。实例保持停止，需要时由成员手动启动。"
+[mail.tenant_deletion_cancelled.subject]
+other = "租户已恢复：{{.Tenant}}"
+[mail.tenant_deletion_cancelled.body]
+other = """你好，
+
+租户「{{.Tenant}}」的删除已取消。实例保持停止，需要时由成员手动启动。
+"""
+
+[error.SSO_REQUIRED]
+other = "请使用所属租户的单点登录"
+
+[mail.signup_verify.subject]
+other = "验证邮箱，完成租户「{{.Tenant}}」的注册"
+[mail.signup_verify.body]
+other = """你好，
+
+你正在注册租户「{{.Tenant}}」。请在 24 小时内打开下面的链接验证邮箱：
+{{.URL}}
+
+如果这不是你本人的操作，忽略本邮件即可。
+"""
+[mail.signup_exists.subject]
+other = "你已经有账号了"
+[mail.signup_exists.body]
+other = """你好，
+
+有人用这个邮箱申请注册租户「{{.Tenant}}」，但该邮箱已经有账号，请直接登录：
+{{.URL}}
+
+如果这不是你本人的操作，忽略本邮件即可。
+"""
+[mail.signup_approved.subject]
+other = "租户「{{.Tenant}}」的注册已通过"
+[mail.signup_approved.body]
+other = """你好，
+
+你注册的租户「{{.Tenant}}」已通过审批，可以登录使用：
+{{.URL}}
+"""
+[mail.signup_rejected.subject]
+other = "租户「{{.Tenant}}」的注册未通过"
+[mail.signup_rejected.body]
+other = """你好，
+
+很抱歉，你注册的租户「{{.Tenant}}」未通过审批。
+原因：{{.Reason}}
+"""
+[notification.signup_pending.title]
+other = "新的租户注册待审批：{{.Tenant}}"
+[notification.signup_pending.body]
+other = "{{.Email}} 申请注册租户「{{.Tenant}}」（{{.Slug}}），请在平台管理的注册申请中批准或拒绝。"

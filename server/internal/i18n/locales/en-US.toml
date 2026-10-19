@@ -290,3 +290,90 @@ An admin of {{.Tenant}} changed break-glass approval to: {{if .OwnerApproval}}th
 Break-glass access is for troubleshooting: after giving a reason, an admin can view your instance read-only for a limited time, and everything is audited.
 {{.URL}}
 """
+
+[notification.runtime_blocked.title]
+other = "Instance Runtime version blocked"
+
+[notification.runtime_blocked.body]
+other = "Runtime {{.Version}} used by instance {{.Instance}} has been blocked. The platform will upgrade the instance when idle; stopped or hibernated instances upgrade on their next start."
+
+[mail.runtime_blocked.subject]
+other = "Instance Runtime version blocked"
+
+[mail.runtime_blocked.body]
+other = "Runtime {{.Version}} used by instance {{.Instance}} has been blocked. The platform will upgrade the instance when idle; stopped or hibernated instances upgrade on their next start. {{.URL}}"
+
+[notification.runtime_rollout_paused.title]
+other = "Runtime rollout automatically paused"
+
+[notification.runtime_rollout_paused.body]
+other = "Rollout {{.Rollout}} was automatically paused. {{if .Blocked}}The target Runtime version has been blocked.{{else}}The instance upgrade failure rate reached the {{.Threshold}}% pause threshold.{{end}} Review instance upgrade results before resuming or cancelling."
+[notification.tenant_deletion_scheduled.title]
+other = "Tenant scheduled for deletion: {{.Tenant}}"
+[notification.tenant_deletion_scheduled.body]
+other = "Tenant {{.Tenant}} has entered its deletion grace period. All instances were stopped and members can no longer enter it. After {{.DeleteAfter}} all data, including instances, snapshots and secrets, is deleted and cannot be recovered; until then a platform admin can restore it."
+[mail.tenant_deletion_scheduled.subject]
+other = "Tenant scheduled for deletion: {{.Tenant}}"
+[mail.tenant_deletion_scheduled.body]
+other = """Hello,
+
+Tenant {{.Tenant}} has entered its deletion grace period: all instances were stopped and members can no longer enter it.
+After {{.DeleteAfter}} all data, including instances, snapshots and secrets, is deleted and cannot be recovered.
+
+To restore it, contact a platform admin before then.
+"""
+[notification.tenant_deletion_cancelled.title]
+other = "Tenant restored: {{.Tenant}}"
+[notification.tenant_deletion_cancelled.body]
+other = "The deletion of tenant {{.Tenant}} was cancelled. Instances stay stopped; members can start them when needed."
+[mail.tenant_deletion_cancelled.subject]
+other = "Tenant restored: {{.Tenant}}"
+[mail.tenant_deletion_cancelled.body]
+other = """Hello,
+
+The deletion of tenant {{.Tenant}} was cancelled. Instances stay stopped; members can start them when needed.
+"""
+
+[error.SSO_REQUIRED]
+other = "Please sign in using your tenant SSO provider"
+
+[mail.signup_verify.subject]
+other = "Verify your email to finish signing up {{.Tenant}}"
+[mail.signup_verify.body]
+other = """Hello,
+
+You are signing up the tenant "{{.Tenant}}". Open the link below within 24 hours to verify your email:
+{{.URL}}
+
+If this wasn't you, ignore this email.
+"""
+[mail.signup_exists.subject]
+other = "You already have an account"
+[mail.signup_exists.body]
+other = """Hello,
+
+Someone used this email to sign up the tenant "{{.Tenant}}", but the email already has an account. Sign in instead:
+{{.URL}}
+
+If this wasn't you, ignore this email.
+"""
+[mail.signup_approved.subject]
+other = "Your tenant {{.Tenant}} has been approved"
+[mail.signup_approved.body]
+other = """Hello,
+
+Your tenant "{{.Tenant}}" has been approved. Sign in to get started:
+{{.URL}}
+"""
+[mail.signup_rejected.subject]
+other = "Your tenant {{.Tenant}} was not approved"
+[mail.signup_rejected.body]
+other = """Hello,
+
+Sorry, your tenant "{{.Tenant}}" was not approved.
+Reason: {{.Reason}}
+"""
+[notification.signup_pending.title]
+other = "New tenant signup awaiting approval: {{.Tenant}}"
+[notification.signup_pending.body]
+other = "{{.Email}} wants to sign up the tenant \"{{.Tenant}}\" ({{.Slug}}). Approve or reject it under Platform → Signup requests."

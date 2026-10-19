@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"io"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -23,7 +26,7 @@ func (a *API) UpdateTenant(ctx context.Context, req gen.UpdateTenantRequestObjec
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	in := service.TenantUpdate{Name: req.Body.Name, DefaultTimezone: req.Body.DefaultTimezone}
+	in := service.TenantUpdate{Name: req.Body.Name, DefaultTimezone: req.Body.DefaultTimezone, MaintenanceWindow: req.Body.MaintenanceWindow}
 	if req.Body.DefaultLocale != nil {
 		l := string(*req.Body.DefaultLocale)
 		in.DefaultLocale = &l
@@ -128,7 +131,7 @@ func planDTO(p sqlc.Plan) (gen.Plan, error) {
 	if err != nil {
 		return gen.Plan{}, err
 	}
-	item := gen.Plan{Id: p.ID, Key: p.Key, Name: p.Name, DefaultQuotas: quotasDTO(q), IsDefault: p.IsDefault, AllowSaasSandbox: &p.AllowSaasSandbox}
+	item := gen.Plan{Id: p.ID, Key: p.Key, Name: p.Name, DefaultQuotas: quotasDTO(q), IsDefault: p.IsDefault, AllowSaasSandbox: &p.AllowSaasSandbox, SelfService: &p.SelfService}
 	if p.MaxProjects.Valid {
 		n := int(p.MaxProjects.Int32)
 		item.MaxProjects = &n
@@ -145,8 +148,13 @@ func statusReason(b *gen.TenantStatusChange) string {
 
 func tenantDTO(v *service.TenantView) gen.Tenant {
 	t := v.Tenant
+	var window *gen.MaintenanceWindow
+	if w := v.MaintenanceWindow; w != nil {
+		window = &gen.MaintenanceWindow{Days: w.Days, Start: w.Start, DurationMinutes: w.DurationMinutes}
+	}
 	return gen.Tenant{
-		Id: t.ID, Slug: t.Slug, Name: t.Name, Status: gen.TenantStatus(t.Status), PlanId: t.PlanID,
+		MaintenanceWindow: window,
+		Id:                t.ID, Slug: t.Slug, Name: t.Name, Status: gen.TenantStatus(t.Status), PlanId: t.PlanID,
 		DefaultLocale: gen.TenantDefaultLocale(t.DefaultLocale), DefaultTimezone: t.DefaultTimezone,
 		QuotaOverrides: quotasDTO(v.Overrides), Quotas: quotasDTO(v.Quotas), CreatedAt: t.CreatedAt.Time,
 		Branding: brandingDTO(v.Branding),
@@ -156,7 +164,35 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 			AllowDirectModelKeys:    &v.SecurityPolicy.AllowDirectModelKeys,
 			BreakGlassApproval:      (*gen.TenantSecurityPolicyBreakGlassApproval)(&v.SecurityPolicy.BreakGlassApproval),
 		},
+		DeleteAfter: timePtr(t.DeleteAfter),
 	}
+}
+
+// TenantDeletionService 是租户删除（M5 T1）。
+type TenantDeletionService interface {
+	RequestDeletion(ctx context.Context, confirmSlug, reason string) (*service.TenantView, error)
+	Restore(ctx context.Context) (*service.TenantView, error)
+}
+
+// DeleteTenant 让租户进入删除宽限期。
+func (a *API) DeleteTenant(ctx context.Context, req gen.DeleteTenantRequestObject) (gen.DeleteTenantResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	v, err := a.TenantDeletion.RequestDeletion(ctx, req.Body.ConfirmSlug, deref(req.Body.Reason))
+	if err != nil {
+		return nil, err
+	}
+	return gen.DeleteTenant200JSONResponse(tenantDTO(v)), nil
+}
+
+// RestoreTenant 取消删除租户（超级管理员）。
+func (a *API) RestoreTenant(ctx context.Context, _ gen.RestoreTenantRequestObject) (gen.RestoreTenantResponseObject, error) {
+	v, err := a.TenantDeletion.Restore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RestoreTenant200JSONResponse(tenantDTO(v)), nil
 }
 
 func quotasDTO(q domain.Quotas) gen.Quotas {
@@ -182,4 +218,24 @@ func deref[T any](p *T) T {
 		return zero
 	}
 	return *p
+}
+
+// TenantExportService 是租户数据导出（M5 T2）。
+type TenantExportService interface {
+	Export(ctx context.Context, in service.TenantExportInput, w io.Writer) (*service.ExportManifest, error)
+}
+
+// ExportTenantData 以 ZIP 导出租户数据。
+func (a *API) ExportTenantData(ctx context.Context, req gen.ExportTenantDataRequestObject) (gen.ExportTenantDataResponseObject, error) {
+	in := service.TenantExportInput{From: deref(req.Params.From), To: deref(req.Params.To)}
+	var buf bytes.Buffer
+	m, err := a.TenantExport.Export(ctx, in, &buf)
+	if err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf(`attachment; filename="opengent-%s-%s.zip"`, m.Slug, m.ExportedAt.Format("20060102-150405"))
+	return gen.ExportTenantData200ApplicationzipResponse{
+		Body: bytes.NewReader(buf.Bytes()), ContentLength: int64(buf.Len()),
+		Headers: gen.ExportTenantData200ResponseHeaders{ContentDisposition: &name},
+	}, nil
 }

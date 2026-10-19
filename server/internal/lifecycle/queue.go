@@ -95,6 +95,22 @@ func (SnapshotScheduleArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+// TenantPurgeInterval 是租户清除检查的间隔（宽限期以天计）。
+const TenantPurgeInterval = 10 * time.Minute
+
+// TenantPurgeArgs 是租户清除的周期任务（M5 T1，由 River 的选主节点放入）。
+type TenantPurgeArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (TenantPurgeArgs) Kind() string { return "tenant_purge_sweep" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试，下一个周期会再次检查。
+func (TenantPurgeArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
 // BreakGlassCheckInterval 是受控访问到期检查的间隔：Gateway 按授权的到期时间实时拒绝，这里只负责改状态、通知与吊销会话。
 const BreakGlassCheckInterval = time.Minute
 
@@ -283,7 +299,9 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &idleSweepWorker{c: c})
 	river.AddWorker(ws, &reclaimSweepWorker{c: c})
 	river.AddWorker(ws, &breakGlassSweepWorker{c: c})
+	river.AddWorker(ws, &tenantPurgeWorker{c: c})
 	river.AddWorker(ws, &snapshotScheduleWorker{c: c})
+	river.AddWorker(ws, &runtimeRolloutWorker{c: c})
 	river.AddWorker(ws, &egressSyncWorker{c: c})
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
@@ -303,8 +321,16 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			func() (river.JobArgs, *river.InsertOpts) { return ReclaimSweepArgs{}, nil },
 			nil,
 		), river.NewPeriodicJob(
+			river.PeriodicInterval(RuntimeRolloutInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return RuntimeRolloutSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
 			river.PeriodicInterval(SnapshotScheduleInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return SnapshotScheduleArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(TenantPurgeInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return TenantPurgeArgs{}, nil },
 			nil,
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(BreakGlassCheckInterval),
@@ -395,6 +421,19 @@ func (w *snapshotScheduleWorker) Timeout(*river.Job[SnapshotScheduleArgs]) time.
 	return 10 * time.Minute
 }
 
+type tenantPurgeWorker struct {
+	river.WorkerDefaults[TenantPurgeArgs]
+	c *Controller
+}
+
+func (w *tenantPurgeWorker) Work(ctx context.Context, _ *river.Job[TenantPurgeArgs]) error {
+	return w.c.sweepTenantDeletions(ctx)
+}
+
+func (w *tenantPurgeWorker) Timeout(*river.Job[TenantPurgeArgs]) time.Duration {
+	return 10 * time.Minute
+}
+
 type breakGlassSweepWorker struct {
 	river.WorkerDefaults[BreakGlassSweepArgs]
 	c *Controller
@@ -468,4 +507,29 @@ func (w *egressExpiryWorker) Work(ctx context.Context, job *river.Job[EgressExpi
 		return nil
 	}
 	return w.c.egress.NotifyEgressExpiry(ctx, job.Args.TenantID, job.Args.RuleID, job.Args.ExpiresAt)
+}
+
+// RuntimeRolloutInterval is the release and blocked-version reconciliation interval.
+const RuntimeRolloutInterval = 5 * time.Minute
+
+// RuntimeRolloutSweepArgs reconciles rollouts and blocked versions every five minutes.
+type RuntimeRolloutSweepArgs struct{}
+
+// Kind implements river.JobArgs.
+func (RuntimeRolloutSweepArgs) Kind() string { return "runtime_rollout_sweep" }
+
+// InsertOpts prevents overlapping periodic work; the next sweep retries failures.
+func (RuntimeRolloutSweepArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
+
+type runtimeRolloutWorker struct {
+	river.WorkerDefaults[RuntimeRolloutSweepArgs]
+	c *Controller
+}
+
+func (w *runtimeRolloutWorker) Work(ctx context.Context, _ *river.Job[RuntimeRolloutSweepArgs]) error {
+	return w.c.sweepRuntimeRollouts(ctx)
+}
+
+func (w *runtimeRolloutWorker) Timeout(*river.Job[RuntimeRolloutSweepArgs]) time.Duration {
+	return 5 * time.Minute
 }

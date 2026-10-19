@@ -27,6 +27,7 @@ from ._gen.models.capability_assignment import CapabilityAssignment
 from ._gen.models.capability_assignment_list import CapabilityAssignmentList
 from ._gen.models.capability_egress_list import CapabilityEgressList
 from ._gen.models.change_password_request import ChangePasswordRequest
+from ._gen.models.change_tenant_plan_body import ChangeTenantPlanBody
 from ._gen.models.connect_response import ConnectResponse
 from ._gen.models.create_agent_plugin_request import CreateAgentPluginRequest
 from ._gen.models.create_agent_version_request import CreateAgentVersionRequest
@@ -38,15 +39,18 @@ from ._gen.models.create_mcp_server_request import CreateMcpServerRequest
 from ._gen.models.create_model_provider_request import CreateModelProviderRequest
 from ._gen.models.create_project_request import CreateProjectRequest
 from ._gen.models.create_runtime_request import CreateRuntimeRequest
+from ._gen.models.create_runtime_rollout_request import CreateRuntimeRolloutRequest
 from ._gen.models.create_secret_request import CreateSecretRequest
 from ._gen.models.create_service_account_key_request import CreateServiceAccountKeyRequest
 from ._gen.models.create_service_account_request import CreateServiceAccountRequest
 from ._gen.models.create_skill_request import CreateSkillRequest
 from ._gen.models.create_target_request import CreateTargetRequest
+from ._gen.models.create_tenant_domain_body import CreateTenantDomainBody
 from ._gen.models.create_tenant_request import CreateTenantRequest
 from ._gen.models.create_tenant_response import CreateTenantResponse
 from ._gen.models.created_api_token import CreatedApiToken
 from ._gen.models.daily_usage_list import DailyUsageList
+from ._gen.models.delete_tenant_request import DeleteTenantRequest
 from ._gen.models.desktop_channel import DesktopChannel
 from ._gen.models.desktop_channel_policy import DesktopChannelPolicy
 from ._gen.models.desktop_channel_policy_list import DesktopChannelPolicyList
@@ -67,6 +71,7 @@ from ._gen.models.egress_rule_request_list import EgressRuleRequestList
 from ._gen.models.error_body import ErrorBody
 from ._gen.models.gateway_ticket import GatewayTicket
 from ._gen.models.get_health_response_200 import GetHealthResponse200
+from ._gen.models.get_signup_options_response_200 import GetSignupOptionsResponse200
 from ._gen.models.get_target_k8s_rbac_response_200 import GetTargetK8SRbacResponse200
 from ._gen.models.get_usage_report_group_by import GetUsageReportGroupBy
 from ._gen.models.git_package_source import GitPackageSource
@@ -92,6 +97,7 @@ from ._gen.models.lifecycle_settings import LifecycleSettings
 from ._gen.models.list_agent_versions_response_200 import ListAgentVersionsResponse200
 from ._gen.models.list_agents_response_200 import ListAgentsResponse200
 from ._gen.models.list_audit_logs_result import ListAuditLogsResult
+from ._gen.models.list_available_plans_response_200 import ListAvailablePlansResponse200
 from ._gen.models.list_break_glass_grants_response_200 import ListBreakGlassGrantsResponse200
 from ._gen.models.list_break_glass_grants_status import ListBreakGlassGrantsStatus
 from ._gen.models.list_egress_rule_requests_status import ListEgressRuleRequestsStatus
@@ -107,8 +113,11 @@ from ._gen.models.list_runtimes_response_200 import ListRuntimesResponse200
 from ._gen.models.list_secrets_scope import ListSecretsScope
 from ._gen.models.list_service_account_keys_response_200 import ListServiceAccountKeysResponse200
 from ._gen.models.list_service_accounts_response_200 import ListServiceAccountsResponse200
+from ._gen.models.list_signup_requests_response_200 import ListSignupRequestsResponse200
+from ._gen.models.list_signup_requests_status import ListSignupRequestsStatus
 from ._gen.models.list_target_nodes_response_200 import ListTargetNodesResponse200
 from ._gen.models.list_targets_response_200 import ListTargetsResponse200
+from ._gen.models.list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from ._gen.models.login_request import LoginRequest
 from ._gen.models.mcp_server import McpServer
 from ._gen.models.mcp_server_list import McpServerList
@@ -133,13 +142,17 @@ from ._gen.models.project import Project
 from ._gen.models.project_list import ProjectList
 from ._gen.models.project_member import ProjectMember
 from ._gen.models.project_update import ProjectUpdate
+from ._gen.models.promote_runtime_rollout_request import PromoteRuntimeRolloutRequest
 from ._gen.models.public_branding import PublicBranding
 from ._gen.models.publish_agent_version_request import PublishAgentVersionRequest
 from ._gen.models.quota_limits import QuotaLimits
 from ._gen.models.rebuild_instance_request import RebuildInstanceRequest
 from ._gen.models.refresh_request import RefreshRequest
 from ._gen.models.registration_token import RegistrationToken
+from ._gen.models.reject_signup_request_body import RejectSignupRequestBody
 from ._gen.models.restore_instance_request import RestoreInstanceRequest
+from ._gen.models.runtime_rollout import RuntimeRollout
+from ._gen.models.runtime_rollout_list import RuntimeRolloutList
 from ._gen.models.runtime_version import RuntimeVersion
 from ._gen.models.sandbox_credential import SandboxCredential
 from ._gen.models.sandbox_credential_input import SandboxCredentialInput
@@ -155,6 +168,9 @@ from ._gen.models.set_instance_capabilities_request import SetInstanceCapabiliti
 from ._gen.models.set_secret_bindings_request import SetSecretBindingsRequest
 from ._gen.models.set_target_visibility_request import SetTargetVisibilityRequest
 from ._gen.models.set_tenant_plan_request import SetTenantPlanRequest
+from ._gen.models.signup_request import SignupRequest
+from ._gen.models.signup_request_record import SignupRequestRecord
+from ._gen.models.signup_result import SignupResult
 from ._gen.models.skill import Skill
 from ._gen.models.skill_list import SkillList
 from ._gen.models.skill_version import SkillVersion
@@ -165,11 +181,13 @@ from ._gen.models.ssh_install import SSHInstall
 from ._gen.models.ssh_install_request import SSHInstallRequest
 from ._gen.models.sso_config import SSOConfig
 from ._gen.models.sso_config_input import SSOConfigInput
+from ._gen.models.sso_route import SSORoute
 from ._gen.models.sso_test_result import SSOTestResult
 from ._gen.models.system_settings import SystemSettings
 from ._gen.models.system_settings_update import SystemSettingsUpdate
 from ._gen.models.target import Target
 from ._gen.models.tenant import Tenant
+from ._gen.models.tenant_domain import TenantDomain
 from ._gen.models.tenant_list import TenantList
 from ._gen.models.tenant_member import TenantMember
 from ._gen.models.tenant_member_list import TenantMemberList
@@ -191,7 +209,11 @@ from ._gen.models.update_secret_request import UpdateSecretRequest
 from ._gen.models.update_service_account_request import UpdateServiceAccountRequest
 from ._gen.models.update_skill_request import UpdateSkillRequest
 from ._gen.models.update_target_request import UpdateTargetRequest
+from ._gen.models.update_tenant_domain_body import UpdateTenantDomainBody
+from ._gen.models.upgrade_instance_request import UpgradeInstanceRequest
+from ._gen.models.upgrade_instance_response import UpgradeInstanceResponse
 from ._gen.models.usage_report import UsageReport
+from ._gen.models.verify_signup_body import VerifySignupBody
 from ._gen.types import UNSET, Unset
 from dateutil.parser import isoparse
 from ._errors import _ok
@@ -282,13 +304,20 @@ from ._gen.api.auth.get_oidc_verification_info import (
     sync_detailed as _get_oidc_verification_info_sync,
     asyncio_detailed as _get_oidc_verification_info_async,
 )
+from ._gen.api.auth.get_signup_options import (
+    sync_detailed as _get_signup_options_sync,
+    asyncio_detailed as _get_signup_options_async,
+)
+from ._gen.api.auth.get_sso_route import sync_detailed as _get_sso_route_sync, asyncio_detailed as _get_sso_route_async
 from ._gen.api.auth.login import sync_detailed as _login_sync, asyncio_detailed as _login_async
 from ._gen.api.auth.logout import sync_detailed as _logout_sync, asyncio_detailed as _logout_async
 from ._gen.api.auth.refresh_token import sync_detailed as _refresh_token_sync, asyncio_detailed as _refresh_token_async
+from ._gen.api.auth.signup import sync_detailed as _signup_sync, asyncio_detailed as _signup_async
 from ._gen.api.auth.verify_oidc_email import (
     sync_detailed as _verify_oidc_email_sync,
     asyncio_detailed as _verify_oidc_email_async,
 )
+from ._gen.api.auth.verify_signup import sync_detailed as _verify_signup_sync, asyncio_detailed as _verify_signup_async
 from ._gen.api.branding.create_tenant_brand_asset import (
     sync_detailed as _create_tenant_brand_asset_sync,
     asyncio_detailed as _create_tenant_brand_asset_async,
@@ -360,6 +389,26 @@ from ._gen.api.desktop_releases.list_desktop_releases import (
 from ._gen.api.desktop_releases.update_desktop_release_policy import (
     sync_detailed as _update_desktop_release_policy_sync,
     asyncio_detailed as _update_desktop_release_policy_async,
+)
+from ._gen.api.domains.create_tenant_domain import (
+    sync_detailed as _create_tenant_domain_sync,
+    asyncio_detailed as _create_tenant_domain_async,
+)
+from ._gen.api.domains.delete_tenant_domain import (
+    sync_detailed as _delete_tenant_domain_sync,
+    asyncio_detailed as _delete_tenant_domain_async,
+)
+from ._gen.api.domains.list_tenant_domains import (
+    sync_detailed as _list_tenant_domains_sync,
+    asyncio_detailed as _list_tenant_domains_async,
+)
+from ._gen.api.domains.update_tenant_domain import (
+    sync_detailed as _update_tenant_domain_sync,
+    asyncio_detailed as _update_tenant_domain_async,
+)
+from ._gen.api.domains.verify_tenant_domain import (
+    sync_detailed as _verify_tenant_domain_sync,
+    asyncio_detailed as _verify_tenant_domain_async,
 )
 from ._gen.api.egress.approve_egress_rule_request import (
     sync_detailed as _approve_egress_rule_request_sync,
@@ -505,6 +554,10 @@ from ._gen.api.instances.update_instance import (
     sync_detailed as _update_instance_sync,
     asyncio_detailed as _update_instance_async,
 )
+from ._gen.api.instances.upgrade_instance import (
+    sync_detailed as _upgrade_instance_sync,
+    asyncio_detailed as _upgrade_instance_async,
+)
 from ._gen.api.instances.wake_instance import (
     sync_detailed as _wake_instance_sync,
     asyncio_detailed as _wake_instance_async,
@@ -648,6 +701,10 @@ from ._gen.api.model_providers.update_model_provider import (
     asyncio_detailed as _update_model_provider_async,
 )
 from ._gen.api.plans.list_plans import sync_detailed as _list_plans_sync, asyncio_detailed as _list_plans_async
+from ._gen.api.platform.approve_signup_request import (
+    sync_detailed as _approve_signup_request_sync,
+    asyncio_detailed as _approve_signup_request_async,
+)
 from ._gen.api.platform.create_platform_brand_asset import (
     sync_detailed as _create_platform_brand_asset_sync,
     asyncio_detailed as _create_platform_brand_asset_async,
@@ -667,6 +724,14 @@ from ._gen.api.platform.list_platform_projects import (
 from ._gen.api.platform.list_platform_users import (
     sync_detailed as _list_platform_users_sync,
     asyncio_detailed as _list_platform_users_async,
+)
+from ._gen.api.platform.list_signup_requests import (
+    sync_detailed as _list_signup_requests_sync,
+    asyncio_detailed as _list_signup_requests_async,
+)
+from ._gen.api.platform.reject_signup_request import (
+    sync_detailed as _reject_signup_request_sync,
+    asyncio_detailed as _reject_signup_request_async,
 )
 from ._gen.api.platform.update_system_settings import (
     sync_detailed as _update_system_settings_sync,
@@ -741,21 +806,49 @@ from ._gen.api.runtimes.block_runtime import (
     sync_detailed as _block_runtime_sync,
     asyncio_detailed as _block_runtime_async,
 )
+from ._gen.api.runtimes.cancel_runtime_rollout import (
+    sync_detailed as _cancel_runtime_rollout_sync,
+    asyncio_detailed as _cancel_runtime_rollout_async,
+)
 from ._gen.api.runtimes.create_runtime import (
     sync_detailed as _create_runtime_sync,
     asyncio_detailed as _create_runtime_async,
+)
+from ._gen.api.runtimes.create_runtime_rollout import (
+    sync_detailed as _create_runtime_rollout_sync,
+    asyncio_detailed as _create_runtime_rollout_async,
 )
 from ._gen.api.runtimes.deprecate_runtime import (
     sync_detailed as _deprecate_runtime_sync,
     asyncio_detailed as _deprecate_runtime_async,
 )
+from ._gen.api.runtimes.get_runtime_rollout import (
+    sync_detailed as _get_runtime_rollout_sync,
+    asyncio_detailed as _get_runtime_rollout_async,
+)
+from ._gen.api.runtimes.list_runtime_rollouts import (
+    sync_detailed as _list_runtime_rollouts_sync,
+    asyncio_detailed as _list_runtime_rollouts_async,
+)
 from ._gen.api.runtimes.list_runtimes import (
     sync_detailed as _list_runtimes_sync,
     asyncio_detailed as _list_runtimes_async,
 )
+from ._gen.api.runtimes.pause_runtime_rollout import (
+    sync_detailed as _pause_runtime_rollout_sync,
+    asyncio_detailed as _pause_runtime_rollout_async,
+)
+from ._gen.api.runtimes.promote_runtime_rollout import (
+    sync_detailed as _promote_runtime_rollout_sync,
+    asyncio_detailed as _promote_runtime_rollout_async,
+)
 from ._gen.api.runtimes.publish_runtime import (
     sync_detailed as _publish_runtime_sync,
     asyncio_detailed as _publish_runtime_async,
+)
+from ._gen.api.runtimes.resume_runtime_rollout import (
+    sync_detailed as _resume_runtime_rollout_sync,
+    asyncio_detailed as _resume_runtime_rollout_async,
 )
 from ._gen.api.runtimes.set_default_runtime import (
     sync_detailed as _set_default_runtime_sync,
@@ -913,19 +1006,35 @@ from ._gen.api.targets.verify_target_sandbox_credential import (
     sync_detailed as _verify_target_sandbox_credential_sync,
     asyncio_detailed as _verify_target_sandbox_credential_async,
 )
+from ._gen.api.tenants.change_tenant_plan import (
+    sync_detailed as _change_tenant_plan_sync,
+    asyncio_detailed as _change_tenant_plan_async,
+)
 from ._gen.api.tenants.create_tenant import (
     sync_detailed as _create_tenant_sync,
     asyncio_detailed as _create_tenant_async,
+)
+from ._gen.api.tenants.delete_tenant import (
+    sync_detailed as _delete_tenant_sync,
+    asyncio_detailed as _delete_tenant_async,
 )
 from ._gen.api.tenants.get_tenant import sync_detailed as _get_tenant_sync, asyncio_detailed as _get_tenant_async
 from ._gen.api.tenants.get_tenant_sso import (
     sync_detailed as _get_tenant_sso_sync,
     asyncio_detailed as _get_tenant_sso_async,
 )
+from ._gen.api.tenants.list_available_plans import (
+    sync_detailed as _list_available_plans_sync,
+    asyncio_detailed as _list_available_plans_async,
+)
 from ._gen.api.tenants.list_tenants import sync_detailed as _list_tenants_sync, asyncio_detailed as _list_tenants_async
 from ._gen.api.tenants.put_tenant_sso import (
     sync_detailed as _put_tenant_sso_sync,
     asyncio_detailed as _put_tenant_sso_async,
+)
+from ._gen.api.tenants.restore_tenant import (
+    sync_detailed as _restore_tenant_sync,
+    asyncio_detailed as _restore_tenant_async,
 )
 from ._gen.api.tenants.resume_tenant import (
     sync_detailed as _resume_tenant_sync,
@@ -977,6 +1086,7 @@ class _Resources:
         self.break_glass = BreakGlassResource(self)  # type: ignore[arg-type]
         self.capabilities = CapabilitiesResource(self)  # type: ignore[arg-type]
         self.desktop_releases = DesktopReleasesResource(self)  # type: ignore[arg-type]
+        self.domains = DomainsResource(self)  # type: ignore[arg-type]
         self.egress = EgressResource(self)  # type: ignore[arg-type]
         self.instance_classes = InstanceClassesResource(self)  # type: ignore[arg-type]
         self.instances = InstancesResource(self)  # type: ignore[arg-type]
@@ -1258,6 +1368,14 @@ class AuthResource:
         """getOIDCVerificationInfo（POST /auth/oidc:verification-info）。"""
         return _ok(_get_oidc_verification_info_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
 
+    def get_sso_route(self, *, email: str) -> SSORoute:
+        """getSSORoute（GET /auth/sso-route）。"""
+        return _ok(_get_sso_route_sync(client=self._c._raw, email=email))  # type: ignore[return-value]
+
+    def get_signup_options(self) -> GetSignupOptionsResponse200:
+        """getSignupOptions（GET /auth/signup-options）。"""
+        return _ok(_get_signup_options_sync(client=self._c._raw))  # type: ignore[return-value]
+
     def login(self, *, body: LoginRequest) -> TokenResponse:
         """login（POST /auth/login）。"""
         return _ok(_login_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
@@ -1270,9 +1388,17 @@ class AuthResource:
         """refreshToken（POST /auth/refresh）。"""
         return _ok(_refresh_token_sync(client=self._c._raw, body=body, field_host_og_refresh=field_host_og_refresh))  # type: ignore[return-value]
 
+    def signup(self, *, body: SignupRequest) -> None:
+        """signup（POST /auth/signup）。"""
+        return _ok(_signup_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
+
     def verify_oidc_email(self, *, body: OIDCVerificationTokenRequest) -> OIDCVerificationResponse:
         """verifyOIDCEmail（POST /auth/oidc:verify）。"""
         return _ok(_verify_oidc_email_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
+
+    def verify_signup(self, *, body: VerifySignupBody) -> SignupResult:
+        """verifySignup（POST /auth/signup:verify）。"""
+        return _ok(_verify_signup_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
 
 
 class BrandingResource:
@@ -1460,6 +1586,69 @@ class DesktopReleasesResource:
         return _ok(
             _update_desktop_release_policy_sync(
                 channel, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
+
+
+class DomainsResource:
+    """domains 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def create_tenant(
+        self, *, body: CreateTenantDomainBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantDomain:
+        """createTenantDomain（POST /tenant-domains）。"""
+        return _ok(
+            _create_tenant_domain_sync(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def delete_tenant(self, id: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteTenantDomain（DELETE /tenant-domains/{id}）。"""
+        return _ok(
+            _delete_tenant_domain_sync(
+                id, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def list_tenant(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ListTenantDomainsResponse200:
+        """listTenantDomains（GET /tenant-domains）。"""
+        return _ok(
+            _list_tenant_domains_sync(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_tenant(
+        self, id: str, *, body: UpdateTenantDomainBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantDomain:
+        """updateTenantDomain（PATCH /tenant-domains/{id}）。"""
+        return _ok(
+            _update_tenant_domain_sync(
+                id,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def verify_tenant(self, id: str, *, idempotency_key: Union[Unset, str] = UNSET) -> TenantDomain:
+        """verifyTenantDomain（POST /tenant-domains/{id}:verify）。"""
+        return _ok(
+            _verify_tenant_domain_sync(
+                id, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -1899,6 +2088,20 @@ class InstancesResource:
             )
         )  # type: ignore[return-value]
 
+    def upgrade(
+        self, instance: str, *, body: UpgradeInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> UpgradeInstanceResponse:
+        """upgradeInstance（POST /instances/{instance}:upgrade）。"""
+        return _ok(
+            _upgrade_instance_sync(
+                instance,
+                client=self._c._raw,
+                body=body,
+                x_open_gent_tenant=self._c._tenant_value(),
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
+
     def wake(self, instance: str, *, idempotency_key: Union[Unset, str] = UNSET) -> InstanceOperation:
         """wakeInstance（POST /instances/{instance}:wake）。"""
         return _ok(
@@ -2240,6 +2443,12 @@ class PlatformResource:
     def __init__(self, c: Client) -> None:
         self._c = c
 
+    def approve_signup_request(
+        self, signup_request: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> SignupRequestRecord:
+        """approveSignupRequest（POST /signup-requests/{signup_request}:approve）。"""
+        return _ok(_approve_signup_request_sync(signup_request, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
     def create_brand_asset(self, *, body: BrandAssetUpload, idempotency_key: Union[Unset, str] = UNSET) -> BrandAsset:
         """createPlatformBrandAsset（POST /platform/brand-assets）。"""
         return _ok(_create_platform_brand_asset_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
@@ -2267,11 +2476,31 @@ class PlatformResource:
             )
         )  # type: ignore[return-value]
 
+    def list_signup_requests(
+        self,
+        *,
+        status: Union[Unset, ListSignupRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> ListSignupRequestsResponse200:
+        """listSignupRequests（GET /signup-requests）。"""
+        return _ok(
+            _list_signup_requests_sync(client=self._c._raw, status=status, page_size=page_size, page_token=page_token)
+        )  # type: ignore[return-value]
+
     def list_users(
         self, *, q: Union[Unset, str] = UNSET, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> PlatformUserList:
         """listPlatformUsers（GET /platform/users）。"""
         return _ok(_list_platform_users_sync(client=self._c._raw, q=q, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
+
+    def reject_signup_request(
+        self, signup_request: str, *, body: RejectSignupRequestBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> SignupRequestRecord:
+        """rejectSignupRequest（POST /signup-requests/{signup_request}:reject）。"""
+        return _ok(
+            _reject_signup_request_sync(signup_request, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
 
     def update_system_settings(
         self, *, body: SystemSettingsUpdate, idempotency_key: Union[Unset, str] = UNSET
@@ -2467,21 +2696,57 @@ class RuntimesResource:
             _block_runtime_sync(runtime_version, client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
+    def cancel_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """cancelRuntimeRollout（POST /runtime-rollouts/{rollout}:cancel）。"""
+        return _ok(_cancel_runtime_rollout_sync(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
     def create(self, *, body: CreateRuntimeRequest, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """createRuntime（POST /runtimes）。"""
         return _ok(_create_runtime_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def create_rollout(
+        self, *, body: CreateRuntimeRolloutRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RuntimeRollout:
+        """createRuntimeRollout（POST /runtime-rollouts）。"""
+        return _ok(_create_runtime_rollout_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def deprecate(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """deprecateRuntime（POST /runtimes/{runtime_version}:deprecate）。"""
         return _ok(_deprecate_runtime_sync(runtime_version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
+    def get_rollout(self, rollout: str) -> RuntimeRollout:
+        """getRuntimeRollout（GET /runtime-rollouts/{rollout}）。"""
+        return _ok(_get_runtime_rollout_sync(rollout, client=self._c._raw))  # type: ignore[return-value]
+
     def list(self) -> ListRuntimesResponse200:
         """listRuntimes（GET /runtimes）。"""
         return _ok(_list_runtimes_sync(client=self._c._raw))  # type: ignore[return-value]
 
+    def list_rollouts(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> RuntimeRolloutList:
+        """listRuntimeRollouts（GET /runtime-rollouts）。"""
+        return _ok(_list_runtime_rollouts_sync(client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
+
+    def pause_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """pauseRuntimeRollout（POST /runtime-rollouts/{rollout}:pause）。"""
+        return _ok(_pause_runtime_rollout_sync(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def promote_rollout(
+        self, rollout: str, *, body: PromoteRuntimeRolloutRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RuntimeRollout:
+        """promoteRuntimeRollout（POST /runtime-rollouts/{rollout}:promote）。"""
+        return _ok(
+            _promote_runtime_rollout_sync(rollout, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
     def publish(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """publishRuntime（POST /runtimes/{runtime_version}:publish）。"""
         return _ok(_publish_runtime_sync(runtime_version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def resume_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """resumeRuntimeRollout（POST /runtime-rollouts/{rollout}:resume）。"""
+        return _ok(_resume_runtime_rollout_sync(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def set_default(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。"""
@@ -2964,9 +3229,19 @@ class TenantsResource:
     def __init__(self, c: Client) -> None:
         self._c = c
 
+    def change_plan(
+        self, tenant: str, *, body: ChangeTenantPlanBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> Tenant:
+        """changeTenantPlan（POST /tenants/{tenant}:change-plan）。"""
+        return _ok(_change_tenant_plan_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
     def create(self, *, body: CreateTenantRequest) -> CreateTenantResponse:
         """createTenant（POST /tenants）。"""
         return _ok(_create_tenant_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
+
+    def delete(self, tenant: str, *, body: DeleteTenantRequest, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
+        """deleteTenant（POST /tenants/{tenant}:delete）。"""
+        return _ok(_delete_tenant_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def get(self, tenant: str) -> Tenant:
         """getTenant（GET /tenants/{tenant}）。"""
@@ -2980,9 +3255,17 @@ class TenantsResource:
         """listTenants（GET /tenants）。"""
         return _ok(_list_tenants_sync(client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
 
+    def list_available_plans(self, tenant: str) -> ListAvailablePlansResponse200:
+        """listAvailablePlans（GET /tenants/{tenant}/available-plans）。"""
+        return _ok(_list_available_plans_sync(tenant, client=self._c._raw))  # type: ignore[return-value]
+
     def put_sso(self, tenant: str, *, body: SSOConfigInput, idempotency_key: Union[Unset, str] = UNSET) -> SSOConfig:
         """putTenantSSO（PUT /tenants/{tenant}/sso）。"""
         return _ok(_put_tenant_sso_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def restore(self, tenant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
+        """restoreTenant（POST /tenants/{tenant}:restore）。"""
+        return _ok(_restore_tenant_sync(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def resume(self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
         """resumeTenant（POST /tenants/{tenant}:resume）。"""
@@ -3070,6 +3353,7 @@ class _AsyncResources:
         self.break_glass = AsyncBreakGlassResource(self)  # type: ignore[arg-type]
         self.capabilities = AsyncCapabilitiesResource(self)  # type: ignore[arg-type]
         self.desktop_releases = AsyncDesktopReleasesResource(self)  # type: ignore[arg-type]
+        self.domains = AsyncDomainsResource(self)  # type: ignore[arg-type]
         self.egress = AsyncEgressResource(self)  # type: ignore[arg-type]
         self.instance_classes = AsyncInstanceClassesResource(self)  # type: ignore[arg-type]
         self.instances = AsyncInstancesResource(self)  # type: ignore[arg-type]
@@ -3369,6 +3653,14 @@ class AsyncAuthResource:
         """getOIDCVerificationInfo（POST /auth/oidc:verification-info）。"""
         return _ok(await _get_oidc_verification_info_async(client=self._c._raw, body=body))  # type: ignore[return-value]
 
+    async def get_sso_route(self, *, email: str) -> SSORoute:
+        """getSSORoute（GET /auth/sso-route）。"""
+        return _ok(await _get_sso_route_async(client=self._c._raw, email=email))  # type: ignore[return-value]
+
+    async def get_signup_options(self) -> GetSignupOptionsResponse200:
+        """getSignupOptions（GET /auth/signup-options）。"""
+        return _ok(await _get_signup_options_async(client=self._c._raw))  # type: ignore[return-value]
+
     async def login(self, *, body: LoginRequest) -> TokenResponse:
         """login（POST /auth/login）。"""
         return _ok(await _login_async(client=self._c._raw, body=body))  # type: ignore[return-value]
@@ -3385,9 +3677,17 @@ class AsyncAuthResource:
             await _refresh_token_async(client=self._c._raw, body=body, field_host_og_refresh=field_host_og_refresh)
         )  # type: ignore[return-value]
 
+    async def signup(self, *, body: SignupRequest) -> None:
+        """signup（POST /auth/signup）。"""
+        return _ok(await _signup_async(client=self._c._raw, body=body))  # type: ignore[return-value]
+
     async def verify_oidc_email(self, *, body: OIDCVerificationTokenRequest) -> OIDCVerificationResponse:
         """verifyOIDCEmail（POST /auth/oidc:verify）。"""
         return _ok(await _verify_oidc_email_async(client=self._c._raw, body=body))  # type: ignore[return-value]
+
+    async def verify_signup(self, *, body: VerifySignupBody) -> SignupResult:
+        """verifySignup（POST /auth/signup:verify）。"""
+        return _ok(await _verify_signup_async(client=self._c._raw, body=body))  # type: ignore[return-value]
 
 
 class AsyncBrandingResource:
@@ -3583,6 +3883,69 @@ class AsyncDesktopReleasesResource:
         return _ok(
             await _update_desktop_release_policy_async(
                 channel, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
+
+
+class AsyncDomainsResource:
+    """domains 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def create_tenant(
+        self, *, body: CreateTenantDomainBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantDomain:
+        """createTenantDomain（POST /tenant-domains）。"""
+        return _ok(
+            await _create_tenant_domain_async(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def delete_tenant(self, id: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteTenantDomain（DELETE /tenant-domains/{id}）。"""
+        return _ok(
+            await _delete_tenant_domain_async(
+                id, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def list_tenant(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ListTenantDomainsResponse200:
+        """listTenantDomains（GET /tenant-domains）。"""
+        return _ok(
+            await _list_tenant_domains_async(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update_tenant(
+        self, id: str, *, body: UpdateTenantDomainBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantDomain:
+        """updateTenantDomain（PATCH /tenant-domains/{id}）。"""
+        return _ok(
+            await _update_tenant_domain_async(
+                id,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def verify_tenant(self, id: str, *, idempotency_key: Union[Unset, str] = UNSET) -> TenantDomain:
+        """verifyTenantDomain（POST /tenant-domains/{id}:verify）。"""
+        return _ok(
+            await _verify_tenant_domain_async(
+                id, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -4030,6 +4393,20 @@ class AsyncInstancesResource:
             )
         )  # type: ignore[return-value]
 
+    async def upgrade(
+        self, instance: str, *, body: UpgradeInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> UpgradeInstanceResponse:
+        """upgradeInstance（POST /instances/{instance}:upgrade）。"""
+        return _ok(
+            await _upgrade_instance_async(
+                instance,
+                client=self._c._raw,
+                body=body,
+                x_open_gent_tenant=self._c._tenant_value(),
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
+
     async def wake(self, instance: str, *, idempotency_key: Union[Unset, str] = UNSET) -> InstanceOperation:
         """wakeInstance（POST /instances/{instance}:wake）。"""
         return _ok(
@@ -4401,6 +4778,14 @@ class AsyncPlatformResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def approve_signup_request(
+        self, signup_request: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> SignupRequestRecord:
+        """approveSignupRequest（POST /signup-requests/{signup_request}:approve）。"""
+        return _ok(
+            await _approve_signup_request_async(signup_request, client=self._c._raw, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
     async def create_brand_asset(
         self, *, body: BrandAssetUpload, idempotency_key: Union[Unset, str] = UNSET
     ) -> BrandAsset:
@@ -4432,12 +4817,36 @@ class AsyncPlatformResource:
             )
         )  # type: ignore[return-value]
 
+    async def list_signup_requests(
+        self,
+        *,
+        status: Union[Unset, ListSignupRequestsStatus] = UNSET,
+        page_size: Union[Unset, int] = 50,
+        page_token: Union[Unset, str] = UNSET,
+    ) -> ListSignupRequestsResponse200:
+        """listSignupRequests（GET /signup-requests）。"""
+        return _ok(
+            await _list_signup_requests_async(
+                client=self._c._raw, status=status, page_size=page_size, page_token=page_token
+            )
+        )  # type: ignore[return-value]
+
     async def list_users(
         self, *, q: Union[Unset, str] = UNSET, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
     ) -> PlatformUserList:
         """listPlatformUsers（GET /platform/users）。"""
         return _ok(
             await _list_platform_users_async(client=self._c._raw, q=q, page_size=page_size, page_token=page_token)
+        )  # type: ignore[return-value]
+
+    async def reject_signup_request(
+        self, signup_request: str, *, body: RejectSignupRequestBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> SignupRequestRecord:
+        """rejectSignupRequest（POST /signup-requests/{signup_request}:reject）。"""
+        return _ok(
+            await _reject_signup_request_async(
+                signup_request, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
         )  # type: ignore[return-value]
 
     async def update_system_settings(
@@ -4642,9 +5051,19 @@ class AsyncRuntimesResource:
             await _block_runtime_async(runtime_version, client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
+    async def cancel_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """cancelRuntimeRollout（POST /runtime-rollouts/{rollout}:cancel）。"""
+        return _ok(await _cancel_runtime_rollout_async(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
     async def create(self, *, body: CreateRuntimeRequest, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """createRuntime（POST /runtimes）。"""
         return _ok(await _create_runtime_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def create_rollout(
+        self, *, body: CreateRuntimeRolloutRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RuntimeRollout:
+        """createRuntimeRollout（POST /runtime-rollouts）。"""
+        return _ok(await _create_runtime_rollout_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def deprecate(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """deprecateRuntime（POST /runtimes/{runtime_version}:deprecate）。"""
@@ -4652,13 +5071,41 @@ class AsyncRuntimesResource:
             await _deprecate_runtime_async(runtime_version, client=self._c._raw, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
+    async def get_rollout(self, rollout: str) -> RuntimeRollout:
+        """getRuntimeRollout（GET /runtime-rollouts/{rollout}）。"""
+        return _ok(await _get_runtime_rollout_async(rollout, client=self._c._raw))  # type: ignore[return-value]
+
     async def list(self) -> ListRuntimesResponse200:
         """listRuntimes（GET /runtimes）。"""
         return _ok(await _list_runtimes_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def list_rollouts(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> RuntimeRolloutList:
+        """listRuntimeRollouts（GET /runtime-rollouts）。"""
+        return _ok(await _list_runtime_rollouts_async(client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
+
+    async def pause_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """pauseRuntimeRollout（POST /runtime-rollouts/{rollout}:pause）。"""
+        return _ok(await _pause_runtime_rollout_async(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def promote_rollout(
+        self, rollout: str, *, body: PromoteRuntimeRolloutRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RuntimeRollout:
+        """promoteRuntimeRollout（POST /runtime-rollouts/{rollout}:promote）。"""
+        return _ok(
+            await _promote_runtime_rollout_async(
+                rollout, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
+
     async def publish(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """publishRuntime（POST /runtimes/{runtime_version}:publish）。"""
         return _ok(await _publish_runtime_async(runtime_version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def resume_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """resumeRuntimeRollout（POST /runtime-rollouts/{rollout}:resume）。"""
+        return _ok(await _resume_runtime_rollout_async(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def set_default(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。"""
@@ -5171,9 +5618,23 @@ class AsyncTenantsResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def change_plan(
+        self, tenant: str, *, body: ChangeTenantPlanBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> Tenant:
+        """changeTenantPlan（POST /tenants/{tenant}:change-plan）。"""
+        return _ok(
+            await _change_tenant_plan_async(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
     async def create(self, *, body: CreateTenantRequest) -> CreateTenantResponse:
         """createTenant（POST /tenants）。"""
         return _ok(await _create_tenant_async(client=self._c._raw, body=body))  # type: ignore[return-value]
+
+    async def delete(
+        self, tenant: str, *, body: DeleteTenantRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> Tenant:
+        """deleteTenant（POST /tenants/{tenant}:delete）。"""
+        return _ok(await _delete_tenant_async(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def get(self, tenant: str) -> Tenant:
         """getTenant（GET /tenants/{tenant}）。"""
@@ -5187,11 +5648,19 @@ class AsyncTenantsResource:
         """listTenants（GET /tenants）。"""
         return _ok(await _list_tenants_async(client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
 
+    async def list_available_plans(self, tenant: str) -> ListAvailablePlansResponse200:
+        """listAvailablePlans（GET /tenants/{tenant}/available-plans）。"""
+        return _ok(await _list_available_plans_async(tenant, client=self._c._raw))  # type: ignore[return-value]
+
     async def put_sso(
         self, tenant: str, *, body: SSOConfigInput, idempotency_key: Union[Unset, str] = UNSET
     ) -> SSOConfig:
         """putTenantSSO（PUT /tenants/{tenant}/sso）。"""
         return _ok(await _put_tenant_sso_async(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def restore(self, tenant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
+        """restoreTenant（POST /tenants/{tenant}:restore）。"""
+        return _ok(await _restore_tenant_async(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def resume(
         self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET
@@ -5278,6 +5747,12 @@ class AsyncUsageResource:
 # operationId → (HTTP 方法, 路径模板)，契约测试与 Client.request 使用。
 OPERATIONS: dict[str, tuple[str, str]] = {
     "getHealth": ("GET", "/healthz"),
+    "getSSORoute": ("GET", "/auth/sso-route"),
+    "listTenantDomains": ("GET", "/tenant-domains"),
+    "createTenantDomain": ("POST", "/tenant-domains"),
+    "updateTenantDomain": ("PATCH", "/tenant-domains/{id}"),
+    "deleteTenantDomain": ("DELETE", "/tenant-domains/{id}"),
+    "verifyTenantDomain": ("POST", "/tenant-domains/{id}:verify"),
     "login": ("POST", "/auth/login"),
     "getOIDCVerificationInfo": ("POST", "/auth/oidc:verification-info"),
     "verifyOIDCEmail": ("POST", "/auth/oidc:verify"),
@@ -5311,6 +5786,17 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "createTenant": ("POST", "/tenants"),
     "suspendTenant": ("POST", "/tenants/{tenant}:suspend"),
     "resumeTenant": ("POST", "/tenants/{tenant}:resume"),
+    "deleteTenant": ("POST", "/tenants/{tenant}:delete"),
+    "restoreTenant": ("POST", "/tenants/{tenant}:restore"),
+    "exportTenantData": ("GET", "/tenants/{tenant}/export"),
+    "signup": ("POST", "/auth/signup"),
+    "verifySignup": ("POST", "/auth/signup:verify"),
+    "getSignupOptions": ("GET", "/auth/signup-options"),
+    "listSignupRequests": ("GET", "/signup-requests"),
+    "approveSignupRequest": ("POST", "/signup-requests/{signup_request}:approve"),
+    "rejectSignupRequest": ("POST", "/signup-requests/{signup_request}:reject"),
+    "listAvailablePlans": ("GET", "/tenants/{tenant}/available-plans"),
+    "changeTenantPlan": ("POST", "/tenants/{tenant}:change-plan"),
     "setTenantPlan": ("PUT", "/tenants/{tenant}/plan"),
     "getTenant": ("GET", "/tenants/{tenant}"),
     "updateTenant": ("PATCH", "/tenants/{tenant}"),
@@ -5342,6 +5828,13 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "publishAgentVersion": ("POST", "/agents/{agent}/versions/{version}:publish"),
     "deprecateAgentVersion": ("POST", "/agents/{agent}/versions/{version}:deprecate"),
     "blockAgentVersion": ("POST", "/agents/{agent}/versions/{version}:block"),
+    "listRuntimeRollouts": ("GET", "/runtime-rollouts"),
+    "createRuntimeRollout": ("POST", "/runtime-rollouts"),
+    "getRuntimeRollout": ("GET", "/runtime-rollouts/{rollout}"),
+    "pauseRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:pause"),
+    "resumeRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:resume"),
+    "cancelRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:cancel"),
+    "promoteRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:promote"),
     "listRuntimes": ("GET", "/runtimes"),
     "createRuntime": ("POST", "/runtimes"),
     "publishRuntime": ("POST", "/runtimes/{runtime_version}:publish"),
@@ -5398,6 +5891,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "hibernateInstance": ("POST", "/instances/{instance}:hibernate"),
     "wakeInstance": ("POST", "/instances/{instance}:wake"),
     "restartInstance": ("POST", "/instances/{instance}:restart"),
+    "upgradeInstance": ("POST", "/instances/{instance}:upgrade"),
     "keepInstanceAwake": ("POST", "/instances/{instance}:keep-awake"),
     "pinInstance": ("POST", "/instances/{instance}:pin"),
     "unpinInstance": ("POST", "/instances/{instance}:unpin"),

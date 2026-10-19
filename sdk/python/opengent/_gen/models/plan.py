@@ -38,6 +38,7 @@ class Plan:
             is_default (bool):
             max_projects (Union[Unset, int]): 项目数上限；缺省表示不限
             allow_saas_sandbox (Union[Unset, bool]): 是否允许本套餐的租户接入 SaaS 托管的沙箱平台（需求文档 §8.8.4，默认关闭）
+            self_service (Union[Unset, bool]): 租户管理员可以自行切换到本套餐（需求文档 §6.8.4，M5 T4；不涉及计费）
      """
 
     id: str
@@ -47,6 +48,7 @@ class Plan:
     is_default: bool
     max_projects: Union[Unset, int] = UNSET
     allow_saas_sandbox: Union[Unset, bool] = UNSET
+    self_service: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -69,6 +71,8 @@ class Plan:
 
         allow_saas_sandbox = self.allow_saas_sandbox
 
+        self_service = self.self_service
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -83,6 +87,8 @@ class Plan:
             field_dict["max_projects"] = max_projects
         if allow_saas_sandbox is not UNSET:
             field_dict["allow_saas_sandbox"] = allow_saas_sandbox
+        if self_service is not UNSET:
+            field_dict["self_service"] = self_service
 
         return field_dict
 
@@ -109,6 +115,8 @@ class Plan:
 
         allow_saas_sandbox = d.pop("allow_saas_sandbox", UNSET)
 
+        self_service = d.pop("self_service", UNSET)
+
         plan = cls(
             id=id,
             key=key,
@@ -117,6 +125,7 @@ class Plan:
             is_default=is_default,
             max_projects=max_projects,
             allow_saas_sandbox=allow_saas_sandbox,
+            self_service=self_service,
         )
 
 

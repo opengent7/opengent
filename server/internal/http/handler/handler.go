@@ -22,6 +22,7 @@ type Pinger interface {
 
 // AuthService 是认证相关接口依赖的用例（*service.AuthService 满足该接口）。
 type AuthService interface {
+	SSORoute(ctx context.Context, email string) (sqlc.GetSSORouteRow, error)
 	Login(ctx context.Context, in service.LoginInput) (*service.Tokens, error)
 	Refresh(ctx context.Context, refreshToken string) (*service.Tokens, error)
 	Logout(ctx context.Context, refreshToken string) error
@@ -75,6 +76,8 @@ type TenantService interface {
 	SetBranding(ctx context.Context, b domain.Branding) (*service.TenantView, error)
 	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy) (*service.TenantView, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
+	SelfServicePlans(ctx context.Context) ([]sqlc.Plan, error)
+	ChangePlan(ctx context.Context, planID string) (*service.TenantView, error)
 }
 
 // PlatformService 是平台管理接口依赖的用例（超级管理员）。
@@ -144,6 +147,15 @@ type NotificationService interface {
 	MarkAllRead(ctx context.Context, id auth.Identity) error
 }
 
+// TenantDomainService is the tenant DNS ownership management boundary.
+type TenantDomainService interface {
+	List(ctx context.Context, pageSize int, pageToken string) (*service.TenantDomainPage, error)
+	Create(ctx context.Context, name string) (sqlc.TenantDomain, error)
+	Verify(ctx context.Context, id string) (sqlc.TenantDomain, error)
+	Update(ctx context.Context, id string, autoJoin, requireSSO *bool) (sqlc.TenantDomain, error)
+	Delete(ctx context.Context, id string) error
+}
+
 // SSOService 是租户 OIDC 接口依赖的用例。
 type SSOService interface {
 	OIDCVerificationInfo(ctx context.Context, token string) (*service.OIDCVerificationInfo, error)
@@ -188,11 +200,20 @@ type API struct {
 	Projects ProjectService
 	Members  MemberService
 	Catalog  CatalogService
+	// RuntimeRollouts manages platform Runtime release plans.
+	RuntimeRollouts RuntimeRolloutService
 	// Notifications 是站内通知。
 	Notifications NotificationService
 	SSO           SSOService
+	TenantDomains TenantDomainService
 	Targets       TargetService
 	Instances     InstanceService
+	// TenantExport 是租户数据导出（M5 T2）。
+	TenantExport TenantExportService
+	// TenantDeletion 是租户删除（M5 T1）。
+	TenantDeletion TenantDeletionService
+	// Signup 是租户自助注册（M5 T4）。
+	Signups SignupService
 	// BreakGlass 是受控访问（M5 B1）。
 	BreakGlass BreakGlassService
 	// ServiceAccounts 是服务账号与其 API Key（M5 A2）。

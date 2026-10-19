@@ -418,10 +418,34 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: SetInstanceRecoveryRuntime :one
+-- 显式选定的恢复版本优先于此前排队的升级，避免 Ensure 把恢复镜像换回旧版本。
 UPDATE agent_instances SET runtime_version_id = sqlc.arg('runtime_version_id'),
-    image = sqlc.arg('image'), updated_at = now()
+    image = sqlc.arg('image'), pending_runtime_version_id = NULL, updated_at = now()
 WHERE agent_instances.tenant_id = sqlc.arg('tenant_id') AND agent_instances.id = sqlc.arg('id')
   AND EXISTS (SELECT 1 FROM instance_recoveries r
               WHERE r.tenant_id = agent_instances.tenant_id AND r.instance_id = agent_instances.id
                 AND r.snapshot_id IS NOT NULL)
 RETURNING agent_instances.*;
+
+-- name: SetPendingRuntime :one
+UPDATE agent_instances SET pending_runtime_version_id = sqlc.narg('runtime_version_id'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: ApplyPendingRuntime :one
+-- 控制器在下发 Ensure 前调用：把待生效的 Runtime 版本写入实例（版本已不可用时保留当前版本，只清除待生效版本）。
+UPDATE agent_instances i
+SET runtime_version_id = coalesce(rv.id, i.runtime_version_id), image = coalesce(rv.image_ref, i.image),
+    pending_runtime_version_id = NULL, updated_at = now()
+FROM agent_instances cur
+LEFT JOIN runtime_versions rv ON rv.id = cur.pending_runtime_version_id AND rv.status IN ('published', 'deprecated')
+WHERE cur.tenant_id = i.tenant_id AND cur.id = i.id
+  AND i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('id') AND i.pending_runtime_version_id IS NOT NULL
+RETURNING i.*;
+
+-- name: ListUnpurgedTenantInstances :many
+-- 租户清除：尚未清除的实例。
+SELECT * FROM agent_instances WHERE tenant_id = $1 AND state <> 'purged' ORDER BY id;
+
+-- name: ListTenantSnapshotIDs :many
+SELECT id FROM snapshots WHERE tenant_id = $1 ORDER BY id;

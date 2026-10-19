@@ -15,9 +15,11 @@ test.describe("configuration", () => {
     await dialog.getByLabel("CPU（核）").fill("4");
     await dialog.getByLabel("内存（GiB）").fill("8");
     await dialog.getByRole("button", { name: "gvisor" }).click();
-    await expect(dialog.getByText("当前有 0 台就绪的机器支持 gvisor。")).toBeVisible();
+    await expect(dialog.getByText(/需要在节点上安装 gVisor（runsc）/)).toBeVisible();
+    await dialog.getByRole("button", { name: "kata" }).click();
+    await expect(dialog.getByText("当前有 0 台就绪的机器支持 kata。")).toBeVisible();
     await dialog.getByRole("button", { name: "保存" }).click();
-    await expect(dialog.getByText("允许 Docker 时沙箱等级只能是 standard")).toBeVisible();
+    await expect(dialog.getByText("允许 Docker 时沙箱等级不能是 kata")).toBeVisible();
     await dialog.getByRole("button", { name: "standard" }).click();
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("规格已创建")).toBeVisible();

@@ -11,6 +11,10 @@ import { tenantQuotaQuery } from "~/features/config/api";
 import { QuotaUsageCell } from "~/features/config/components/QuotaUsageCell";
 import { QUOTA_KEYS, usageOf } from "~/features/config/quota";
 import { BrandingCard } from "~/features/settings/components/BrandingCard";
+import { EmailDomainsCard } from "~/features/settings/components/EmailDomainsCard";
+import { MaintenanceWindowCard } from "~/features/settings/components/MaintenanceWindowCard";
+import { TenantExportCard } from "~/features/settings/components/TenantExportCard";
+import { TenantDangerCard } from "~/features/settings/components/TenantDangerCard";
 import { GeneralCard } from "~/features/settings/components/GeneralCard";
 import { SecurityCard } from "~/features/settings/components/SecurityCard";
 import { SSOCard } from "~/features/settings/components/SSOCard";
@@ -45,14 +49,21 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
               </TabsTrigger>
             ))}
           </TabsList>
-          <TabsContent value="general" className="pt-4">
+          <TabsContent value="general" className="flex flex-col gap-6 pt-4">
             <GeneralCard key={query.data.name} tenant={query.data} />
+            <MaintenanceWindowCard
+              key={JSON.stringify([query.data.maintenance_window, query.data.default_timezone])}
+              tenant={query.data}
+            />
+            <TenantExportCard tenant={query.data.slug} />
+            <TenantDangerCard tenant={query.data} />
           </TabsContent>
           <TabsContent value="branding" className="pt-4">
             <BrandingCard tenant={query.data} />
           </TabsContent>
-          <TabsContent value="sso" className="pt-4">
+          <TabsContent value="sso" className="flex flex-col gap-6 pt-4">
             <SSOCard tenant={query.data} />
+            <EmailDomainsCard tenantId={query.data.id} />
           </TabsContent>
           <TabsContent value="security" className="pt-4">
             <SecurityCard tenant={query.data} />

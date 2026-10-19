@@ -2,7 +2,7 @@
 
 > 状态：有效
 > 最后核对：2026-10-19（基线提交 36da987；D-068：重复恢复与来源保护）
-> 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/store/migrations/20261018120000_snapshot_v2.sql、server/internal/store/migrations/20261019170000_snapshot_pack_gc.sql、server/internal/snapshot/cdc.go、server/internal/snapshot/v2.go、server/internal/lifecycle/snapshot.go、server/internal/lifecycle/recovery.go、server/internal/store/migrations/20261019200000_instance_recovery_sources.sql、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/snapshot_schedule.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、cmd/runtime-agent/main.go、cmd/og-init（snapshot-pack / snapshot-unpack）
+> 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/store/migrations/20261018120000_snapshot_v2.sql、server/internal/store/migrations/20261019170000_snapshot_pack_gc.sql、server/internal/snapshot/cdc.go、server/internal/snapshot/v2.go、server/internal/lifecycle/snapshot.go、server/internal/lifecycle/recovery.go、server/internal/store/migrations/20261020020000_instance_recovery_sources.sql、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/snapshot_schedule.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、cmd/runtime-agent/main.go、cmd/og-init（snapshot-pack / snapshot-unpack）
 
 需求来源：PRD §5.3.7；数据驻留规则见 D-017、D-047。接口以 `openapi.yaml` 的 `snapshots` 标签为准，表结构以迁移为准。本文只写语义。实例侧的打包、加密与直传（S3）见下文"实例侧格式与流程"；`:snapshot`、`:rebuild` 的生命周期操作（S4）见"快照与重建操作"。
 
@@ -84,9 +84,9 @@
 
 ### 升级
 
-本次数据保护修复还需执行 `20261019200000_instance_recovery_sources.sql`。迁移为所有非 Purged 实例中已进入删除 / 恢复阶段、恢复尚未完成的历史任务回填保护记录，包括失败后又停止、软删除或普通启动的实例。只有后续明确完成同一来源的恢复才解除旧保护；普通启动成功，以及把部分卷另存为新来源后恢复成功，都不能替代原来源的恢复。找不到可用来源时保留空来源的阻断记录，防止启动部分恢复卷。迁移不会修复已经丢失的快照对象或原始数据。升级前暂停旧版本生命周期 worker、快照删除与 GC，迁移完成后再启动新版本，避免旧版本绕过保护；不应在有未完成恢复时回滚迁移移除保护表。
+本次数据保护修复还需执行 `20261020020000_instance_recovery_sources.sql`。迁移为所有非 Purged 实例中已进入删除 / 恢复阶段、恢复尚未完成的历史任务回填保护记录，包括失败后又停止、软删除或普通启动的实例。只有后续明确完成同一来源的恢复才解除旧保护；普通启动成功，以及把部分卷另存为新来源后恢复成功，都不能替代原来源的恢复。找不到可用来源时保留空来源的阻断记录，防止启动部分恢复卷。迁移不会修复已经丢失的快照对象或原始数据。升级前暂停旧版本生命周期 worker、快照删除与 GC，迁移完成后再启动新版本，避免旧版本绕过保护；不应在有未完成恢复时回滚迁移移除保护表。
 
-还必须构建并发布包含本修复的 Runtime 镜像（og-init 与 Runtime Agent 一起更新）。已有实例仍固定原镜像；若因缺少安全恢复能力失败，可以在后续 `POST /instances/{id}:rebuild` 中显式指定 `runtime_version_id`，切换到目录中已发布的新版本。此字段仅允许用于已有受保护来源的未完成恢复，不能改变固定快照；默认仍使用原版本。不存在的版本返回 404，未发布或拉黑的版本、没有恢复保护时切换版本均被拒绝。
+还必须构建并发布包含本修复的 Runtime 镜像（og-init 与 Runtime Agent 一起更新）。已有实例仍固定原镜像；若因缺少安全恢复能力失败，可以在后续 `POST /instances/{id}:rebuild` 中显式指定 `runtime_version_id`，切换到目录中已发布的新版本。此字段仅允许用于已有受保护来源的未完成恢复，不能改变固定快照；默认仍使用原版本。显式选择恢复版本时会同时清除先前待生效的 Runtime 升级，避免启动阶段覆盖恢复镜像。不存在的版本返回 404，未发布或拉黑的版本、没有恢复保护时切换版本均被拒绝。
 
 应用新版本前执行 `20261019170000_snapshot_pack_gc.sql`。迁移增加带默认值的 `snapshot_packs.deleting` 列与引用检查触发器，旧版本未完成的引用写入会被新 GC 正确等待；无需迁移已有快照密文。部署本修复时应先停止旧版本的快照删除 / GC 写进程，再迁移并启动新版本：旧 GC 直接删除对象，无法由数据库触发器拦截其 S3 删除，因此不能与新版本 GC 混跑。对象删除失败不回滚认领状态，重试同一快照删除即可继续。
 

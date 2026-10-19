@@ -1,0 +1,171 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { PackageIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { DataTable } from "~/components/DataTable";
+import { PageHeader } from "~/components/PageHeader";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { rolloutsQuery, useRolloutMutations } from "~/features/platform/api";
+import { RuntimeRolloutDialog } from "~/features/platform/components/RuntimeRolloutDialog";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatNumber } from "~/lib/format";
+
+type Rollout = components["schemas"]["RuntimeRollout"];
+type RuntimeRolloutsSectionProps = { versions: components["schemas"]["RuntimeVersion"][] };
+const counts = ["pending", "upgrading", "applied", "failed", "remaining_eligible"] as const;
+
+export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps) {
+  const { t } = useTranslation(["platform", "common"]);
+  const { formatDateTime } = useTimeZoneFormats();
+  const query = useQuery(rolloutsQuery());
+  const mutations = useRolloutMutations();
+  const [creating, setCreating] = useState(false);
+  const [promoting, setPromoting] = useState<Rollout | null>(null);
+  const [cancelling, setCancelling] = useState<Rollout | null>(null);
+  const columns: ColumnDef<Rollout>[] = [
+    {
+      id: "version",
+      header: t("platform:rollouts.version"),
+      cell: ({ row }) =>
+        versions.find((rt) => rt.id === row.original.runtime_version_id)?.version ??
+        row.original.runtime_version_id,
+    },
+    {
+      id: "strategy",
+      header: t("platform:rollouts.strategy"),
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-1">
+          <span>{t(`platform:rollouts.strategies.${row.original.strategy}`)}</span>
+          {row.original.strategy === "canary" ? (
+            <span className="text-muted-foreground tabular-nums">
+              {t("platform:rollouts.canarySummary", {
+                percent: formatNumber(row.original.canary_percent),
+                threshold: formatNumber(row.original.failure_threshold_percent),
+              })}
+            </span>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: "status",
+      header: t("platform:rollouts.status"),
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-1">
+          <Badge variant={row.original.status === "paused" ? "destructive" : "secondary"}>
+            {t(`platform:rollouts.statuses.${row.original.status}`)}
+          </Badge>
+          {row.original.pause_reason ? (
+            <span className="text-muted-foreground">
+              {t("platform:rollouts.pauseReason", { reason: row.original.pause_reason })}
+            </span>
+          ) : null}
+        </div>
+      ),
+    },
+    ...counts.map((key): ColumnDef<Rollout> => ({
+      id: key,
+      header: t(`platform:rollouts.counts.${key}`),
+      cell: ({ row }) => (
+        <span className="tabular-nums">{formatNumber(row.original.progress[key])}</span>
+      ),
+    })),
+    {
+      id: "created",
+      header: t("platform:rollouts.created"),
+      cell: ({ row }) => formatDateTime(row.original.created_at),
+    },
+    {
+      id: "actions",
+      header: t("common:table.actions"),
+      cell: ({ row }) => {
+        const rollout = row.original;
+        if (rollout.status !== "active" && rollout.status !== "paused") return null;
+        return (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={mutations.action.isPending}
+              onClick={() =>
+                mutations.action.mutate({
+                  id: rollout.id,
+                  action: rollout.status === "active" ? "pause" : "resume",
+                })
+              }
+            >
+              {t(
+                rollout.status === "active"
+                  ? "platform:rollouts.pause"
+                  : "platform:rollouts.resume",
+              )}
+            </Button>
+            {rollout.strategy === "canary" && rollout.canary_percent < 100 ? (
+              <Button size="sm" variant="outline" onClick={() => setPromoting(rollout)}>
+                {t("platform:rollouts.promote")}
+              </Button>
+            ) : null}
+            <Button size="sm" variant="destructive" onClick={() => setCancelling(rollout)}>
+              {t("platform:rollouts.cancel")}
+            </Button>
+          </div>
+        );
+      },
+    },
+  ];
+  return (
+    <section className="flex flex-col gap-4" aria-label={t("platform:rollouts.title")}>
+      <PageHeader
+        title={t("platform:rollouts.title")}
+        description={t("platform:rollouts.description")}
+        actions={
+          <Button
+            disabled={
+              !query.isSuccess ||
+              !versions.some((rt) => rt.status === "published") ||
+              query.data.some((r) => r.status === "active" || r.status === "paused")
+            }
+            onClick={() => setCreating(true)}
+          >
+            {t("platform:rollouts.create")}
+          </Button>
+        }
+      />
+      <DataTable
+        columns={columns}
+        data={query.data}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(r) => r.id}
+        empty={{ icon: PackageIcon, title: t("platform:rollouts.empty") }}
+      />
+      {creating ? (
+        <RuntimeRolloutDialog versions={versions} onClose={() => setCreating(false)} />
+      ) : null}
+      {promoting ? (
+        <RuntimeRolloutDialog
+          versions={versions}
+          rollout={promoting}
+          onClose={() => setPromoting(null)}
+        />
+      ) : null}
+      {cancelling ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setCancelling(null)}
+          title={t("platform:rollouts.cancel")}
+          description={t("platform:rollouts.cancelHelp")}
+          confirmLabel={t("platform:rollouts.cancel")}
+          destructive
+          onConfirm={() => mutations.action.mutateAsync({ id: cancelling.id, action: "cancel" })}
+        />
+      ) : null}
+    </section>
+  );
+}
