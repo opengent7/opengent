@@ -10,6 +10,7 @@
 
 | 编号 | 状态 | PR | 说明 |
 | --- | --- | --- | --- |
+| K4 | 已完成 | #127 | `make sdk-contract`（`E2E_SDK_ONLY=1`）：起 Compose 平台、准备账号后运行三种 SDK 的契约用例，本地 7/7 × 3 通过；`E2E_SDK=1` 与 CI 中的 e2e 也运行三种 |
 | K2 | 已完成 | #126 | Python SDK（`sdk/python`）：openapi-python-client 生成层 + `scripts/generate.py` 生成同步 / 异步资源命名空间与错误码 + 封装层；Python 3.10+；二进制上传接口暂未收录 |
 | A4 | 已完成 | #125 | Admin Web：用户菜单中的个人 API Token、租户的服务账号页面（Key 生成 / 轮换 / 吊销、接入示例）；由 Codex 实现、我审核 |
 | K3 | 已完成 | #123 | TypeScript SDK 封装层原已具备刷新、重试、分页、等待操作与事件流重连；补上为 POST / PATCH 自动生成 `Idempotency-Key` |

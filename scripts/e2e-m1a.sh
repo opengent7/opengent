@@ -45,6 +45,8 @@
 #                                 opengent-e2e/{operator,egress}:<E2E_IMAGE_TAG>（例如在别处构建后 docker load 到测试机）
 #   E2E_ENROLL_PORT / E2E_HUB_PORT / E2E_CREDENTIAL_PORT / E2E_MAILPIT_PORT / E2E_SUBNET_PREFIX / E2E_IMAGE_TAG
 #                                 与本机另一套平台（make dev）同时运行时改用的端口、Compose 网段前三段与本地镜像标签
+#   E2E_SDK=1                     最后运行三种 SDK 的契约测试（sdk/testdata/contract.json，需要 Go、pnpm 与 uv；CI 中总是运行）
+#   E2E_SDK_ONLY=1                只准备租户与账号后运行 SDK 契约测试，不接入机器、不创建实例（make sdk-contract）
 #   E2E_BENCH=N                   验证后测量休眠 / 唤醒耗时，每种触发方式 N 次（M1b L5）；
 #                                 E2E_BENCH_PATH 为经 Gateway 探测的路径，E2E_BENCH_JSON 保存结果
 set -euo pipefail
@@ -315,10 +317,26 @@ fi
 export OPENGENT_BASE_URL=http://localhost:${E2E_HTTP_PORT:-8080}
 
 echo "==> prepare: tenants, project, member invitation, Runtime version, model provider, machine"
-ARGS=$(compose cp server:/var/lib/opengent/initial-admin-password - 2>/dev/null | tar -xO | \
+# docker compose cp 在较新版本中把进度写到标准输出、破坏 tar 流，改用 docker cp。
+ARGS=$(docker cp "$(compose ps -q server)":/var/lib/opengent/initial-admin-password - 2>/dev/null | tar -xO | \
   "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" --mailpit "http://localhost:${E2E_MAILPIT_PORT:-8025}" \
-    --target-type "$(case "$TARGET" in k8s) echo kubernetes ;; opensandbox) echo sandbox ;; ssh) echo ssh ;; *) echo docker ;; esac)" \
+    --target-type "$(case "$TARGET" in (k8s) echo kubernetes ;; (opensandbox) echo sandbox ;; (ssh) echo ssh ;; (*) echo docker ;; esac)" \
     --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}")
+
+# 三种 SDK 的契约测试（M5 K4）：同一份用例、同一个环境。
+sdk_contracts() {
+  echo "==> SDK contract tests (TypeScript)"
+  OPENGENT_CONTRACT_STATE="$STATE" pnpm -C sdk/typescript contract
+  echo "==> SDK contract tests (Go)"
+  (cd sdk/go && OPENGENT_CONTRACT_STATE="$STATE" go test -count=1 -run TestContract -v ./... | grep -E '^(=== RUN|--- |ok|FAIL|PASS)')
+  echo "==> SDK contract tests (Python)"
+  (cd sdk/python && OPENGENT_CONTRACT_STATE="$STATE" uv run --frozen --python 3.10 pytest -q tests/test_contract.py)
+}
+
+if [ "${E2E_SDK_ONLY:-}" = 1 ]; then
+  sdk_contracts
+  exit 0
+fi
 
 if [ "$TARGET" = k8s ]; then
   echo "==> installing the Operator (mode A) into $E2E_KUBECONTEXT"
@@ -446,8 +464,7 @@ if [ -n "${E2E_BENCH:-}" ]; then
     ${E2E_BENCH_JSON:+--json "$E2E_BENCH_JSON"}
 fi
 
-# TypeScript SDK 契约测试（sdk/testdata/contract.json）：CI 中或 E2E_SDK=1 时运行，需要 Node.js 24 与 pnpm。
+# 三种 SDK 的契约测试（sdk/testdata/contract.json）：CI 中或 E2E_SDK=1 时运行。
 if [ "${CI:-}" = true ] || [ "${E2E_SDK:-}" = 1 ]; then
-  echo "==> SDK contract tests (TypeScript)"
-  OPENGENT_CONTRACT_STATE="$STATE" pnpm -C sdk/typescript contract
+  sdk_contracts
 fi
