@@ -41,11 +41,12 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.Body = io.NopCloser(bytes.NewReader(b))
 		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
 	}
+	access, _, tenant := t.c.state()
+	// 服务端只对已认证的写请求保存幂等记录：公开接口（登录、SSO 验证等）不自动添加，也就不会自动重试。
 	if (req.Method == http.MethodPost || req.Method == http.MethodPatch) && !t.c.opts.DisableAutoIdempotency &&
-		req.Header.Get("Idempotency-Key") == "" {
+		req.Header.Get("Idempotency-Key") == "" && (access != "" || req.Header.Get("Authorization") != "") {
 		req.Header.Set("Idempotency-Key", newIdempotencyKey())
 	}
-	access, _, tenant := t.c.state()
 	explicitAuth := req.Header.Get("Authorization") != ""
 	if !explicitAuth && access != "" {
 		req.Header.Set("Authorization", "Bearer "+access)

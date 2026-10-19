@@ -30,7 +30,10 @@ export type ClientOptions = {
   fetch?: typeof fetch;
   /** 重试：网络错误与 429 / 502 / 503 / 504，只对幂等请求（GET / HEAD / PUT / DELETE 或带 Idempotency-Key 的请求）。 */
   retry?: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number };
-  /** 为 POST / PATCH 自动生成 Idempotency-Key（默认开启），写请求的重试不会重复执行。 */
+  /**
+   * 为已认证的 POST / PATCH 自动生成 Idempotency-Key（默认开启），写请求的重试不会重复执行。服务端只对已认证的写请求
+   * 保存幂等记录，因此登录、SSO 验证等公开接口不自动添加（也就不会自动重试）。
+   */
   autoIdempotency?: boolean;
 };
 
@@ -111,7 +114,7 @@ export class Session {
 
   /** 发送请求：按需刷新令牌（401 时刷新一次后重试），并对幂等请求按退避重试。 */
   async send(request: Request): Promise<Response> {
-    const original = this.withIdempotencyKey(request);
+    const original = this.accessToken ? this.withIdempotencyKey(request) : request;
     const isRefresh = new URL(original.url).pathname.endsWith(`${API_PREFIX}/auth/refresh`);
     const canRetryAuth = !isRefresh && this.canRefresh();
     // 第一次发送会消耗请求体，保留一份用于刷新令牌后的重试。

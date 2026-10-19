@@ -43,7 +43,7 @@ for e, err := range c.StreamEvents(ctx, opengent.StreamOptions{}) {
 - **命名：** 资源命名空间取 OpenAPI 的 tag（`Instances`、`AuditLogs`…），方法名取 operationId 去掉资源名词（`createInstance` → `Instances.Create`），规则与 TypeScript SDK 相同。方法返回成功响应体，非 2xx 返回 `*APIError`。
 - **参数：** 只含租户头与 `Idempotency-Key` 的参数结构不出现在方法签名中，由客户端统一注入。
 - **认证：** `Options.APIKey` 或 `OPENGENT_API_KEY` 作为 Bearer 发送，不刷新。用户登录（`Login` 或 `AccessToken` + `RefreshToken`）时，401 会刷新一次后重试。
-- **幂等：** POST / PATCH 自动带随机 `Idempotency-Key`（`DisableAutoIdempotency` 关闭），重试时复用同一个，服务端不会重复执行。返回一次性凭据的接口（创建 Token / Key）不重放响应，重试会重新执行。
+- **幂等：** 已认证的 POST / PATCH 自动带随机 `Idempotency-Key`（登录等公开接口不带，服务端不为它们保存幂等记录）（`DisableAutoIdempotency` 关闭），重试时复用同一个，服务端不会重复执行。返回一次性凭据的接口（创建 Token / Key）不重放响应，重试会重新执行。
 - **重试：** 网络错误与 429 / 502 / 503 / 504 只对幂等请求重试，遵循 `Retry-After`。
 - **业务规则：** SDK 不内置状态矩阵、配额等业务规则，以服务端返回为准。
 - **其他接口：** `Client.Do` 可以调用任意接口，`Client.Raw` 是生成层客户端。
