@@ -969,6 +969,7 @@ type Tenant struct {
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
 	MemberQuotaDefaults []byte
+	StatusBeforeDelete  pgtype.Text
 	MaintenanceWindow   []byte
 }
 

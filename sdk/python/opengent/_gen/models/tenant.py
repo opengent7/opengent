@@ -50,6 +50,7 @@ class Tenant:
             branding (Branding):
             security_policy (TenantSecurityPolicy):
             created_at (datetime.datetime):
+            delete_after (Union[Unset, datetime.datetime]): 处于 `deleting` 时，删除宽限期到期的时间（之后清除全部租户数据）
             maintenance_window (Union['MaintenanceWindow', None, Unset]): null 表示未配置维护窗口
      """
 
@@ -65,6 +66,7 @@ class Tenant:
     branding: 'Branding'
     security_policy: 'TenantSecurityPolicy'
     created_at: datetime.datetime
+    delete_after: Union[Unset, datetime.datetime] = UNSET
     maintenance_window: Union['MaintenanceWindow', None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -101,6 +103,10 @@ class Tenant:
 
         created_at = self.created_at.isoformat()
 
+        delete_after: Union[Unset, str] = UNSET
+        if not isinstance(self.delete_after, Unset):
+            delete_after = self.delete_after.isoformat()
+
         maintenance_window: Union[None, Unset, dict[str, Any]]
         if isinstance(self.maintenance_window, Unset):
             maintenance_window = UNSET
@@ -126,6 +132,8 @@ class Tenant:
             "security_policy": security_policy,
             "created_at": created_at,
         })
+        if delete_after is not UNSET:
+            field_dict["delete_after"] = delete_after
         if maintenance_window is not UNSET:
             field_dict["maintenance_window"] = maintenance_window
 
@@ -185,6 +193,16 @@ class Tenant:
 
 
 
+        _delete_after = d.pop("delete_after", UNSET)
+        delete_after: Union[Unset, datetime.datetime]
+        if isinstance(_delete_after,  Unset):
+            delete_after = UNSET
+        else:
+            delete_after = isoparse(_delete_after)
+
+
+
+
         def _parse_maintenance_window(data: object) -> Union['MaintenanceWindow', None, Unset]:
             if data is None:
                 return data
@@ -218,6 +236,7 @@ class Tenant:
             branding=branding,
             security_policy=security_policy,
             created_at=created_at,
+            delete_after=delete_after,
             maintenance_window=maintenance_window,
         )
 

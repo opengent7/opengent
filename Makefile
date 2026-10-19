@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract lint fmt runtime-image runtime-image-push
+.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push
 
 # 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
 T3_ARTIFACT ?= registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(shell git ls-tree HEAD t3code | awk '{print substr($$3, 1, 10)}')
@@ -84,6 +84,9 @@ e2e-m4: ## M4 端到端检查（SSH 目标）：E2E_SSH_HOST 上以 ssh 模式�
 
 sdk-contract: ## 三种 SDK 的契约测试（M5 K4）：起一个 Compose 平台，准备租户与账号后运行 sdk/testdata 中的用例（需要 Docker、Go、pnpm 与 uv）
 	E2E_SDK_ONLY=1 ./scripts/e2e-m1a.sh
+
+offline-bundle: ## 离线部署包（M5 D1）：VERSION=v… RUNTIME_IMAGE=<带 digest 的镜像> [ARCH=amd64] [BUNDLE_ARGS=--build]，产物在 dist/offline
+	./scripts/build-offline-bundle.sh --version $(VERSION) --runtime-image $(RUNTIME_IMAGE) --arch $(or $(ARCH),amd64) $(BUNDLE_ARGS)
 
 e2e: ## admin-web Playwright 用例（首次运行前执行 pnpm -C admin-web exec playwright install chromium）
 	pnpm -C admin-web e2e

@@ -432,3 +432,10 @@ LEFT JOIN runtime_versions rv ON rv.id = cur.pending_runtime_version_id AND rv.s
 WHERE cur.tenant_id = i.tenant_id AND cur.id = i.id
   AND i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('id') AND i.pending_runtime_version_id IS NOT NULL
 RETURNING i.*;
+
+-- name: ListUnpurgedTenantInstances :many
+-- 租户清除：尚未清除的实例。
+SELECT * FROM agent_instances WHERE tenant_id = $1 AND state <> 'purged' ORDER BY id;
+
+-- name: ListTenantSnapshotIDs :many
+SELECT id FROM snapshots WHERE tenant_id = $1 ORDER BY id;

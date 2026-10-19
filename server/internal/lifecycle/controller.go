@@ -145,6 +145,11 @@ type SnapshotScheduler interface {
 	SweepSnapshots(ctx context.Context, now time.Time) error
 }
 
+// TenantPurger 清除删除宽限期已到的租户（M5 T1）。
+type TenantPurger interface {
+	SweepDeletions(ctx context.Context, now time.Time) error
+}
+
 // BreakGlassSweeper 结束到期的受控访问授权并吊销实例内的会话（M5 B1）。
 type BreakGlassSweeper interface {
 	Sweep(ctx context.Context, now time.Time) error
@@ -170,6 +175,7 @@ type Controller struct {
 	idle           IdleSweeper
 	reclaim        ReclaimSweeper
 	breakGlass     BreakGlassSweeper
+	tenantPurger   TenantPurger
 	snapshotSched  SnapshotScheduler
 	runtimeRollout RuntimeRolloutSweeper
 	egress         EgressSyncer
@@ -1465,6 +1471,16 @@ func (c *Controller) sweepSnapshots(ctx context.Context) error {
 		return nil
 	}
 	return c.snapshotSched.SweepSnapshots(ctx, timeNow())
+}
+
+// SetTenantPurger 设置租户清除（应用组装时注入）。
+func (c *Controller) SetTenantPurger(p TenantPurger) { c.tenantPurger = p }
+
+func (c *Controller) sweepTenantDeletions(ctx context.Context) error {
+	if c.tenantPurger == nil {
+		return nil
+	}
+	return c.tenantPurger.SweepDeletions(ctx, timeNow())
 }
 
 // SetBreakGlassSweeper 设置受控访问到期回收（应用组装时注入）。

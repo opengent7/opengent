@@ -690,6 +690,82 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/tenants/{tenant}:delete": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 删除租户
+     * @description 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
+     *     不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+     *     记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
+     */
+    post: operations["deleteTenant"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenants/{tenant}:restore": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 取消删除租户
+     * @description 超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+     */
+    post: operations["restoreTenant"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenants/{tenant}/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 导出租户数据
+     * @description 租户管理员或超级管理员（需求文档 §6.8.2，P1）。返回 ZIP，包含 `members.csv`（成员列表）、`projects.csv`、`instances.csv`
+     *     （实例元数据，不含密钥）、`audit_logs.csv`（`from` 到 `to` 的审计日志，默认最近 90 天，最长 366 天，最多 50 万条，超出时
+     *     `manifest.json` 中 `audit_truncated` 为 true）与 `manifest.json`。Workspace 文件由成员自行下载。导出写审计。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    get: operations["exportTenantData"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/tenants/{tenant}/plan": {
     parameters: {
       query?: never;
@@ -4580,6 +4656,11 @@ export interface components {
       name: string;
       /** @enum {string} */
       status: "active" | "suspended" | "deleting";
+      /**
+       * Format: date-time
+       * @description 处于 `deleting` 时，删除宽限期到期的时间（之后清除全部租户数据）
+       */
+      delete_after?: string;
       plan_id: string;
       /** @enum {string} */
       default_locale: "zh-CN" | "en-US";
@@ -6116,6 +6197,11 @@ export interface components {
     UpgradeInstanceResponse: {
       instance: components["schemas"]["Instance"];
       operation?: components["schemas"]["Operation"];
+    };
+    DeleteTenantRequest: {
+      /** @description 租户的 slug，用于确认 */
+      confirm_slug: string;
+      reason?: string;
     };
     ApiToken: {
       id: string;
@@ -8076,6 +8162,108 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  deleteTenant: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "confirm_slug": "acme",
+         *       "reason": "合同到期"
+         *     }
+         */
+        "application/json": components["schemas"]["DeleteTenantRequest"];
+      };
+    };
+    responses: {
+      /** @description 已进入删除宽限期 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Tenant"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  restoreTenant: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已恢复 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Tenant"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  exportTenantData: {
+    parameters: {
+      query?: {
+        from?: string;
+        to?: string;
+      };
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description ZIP */
+      200: {
+        headers: {
+          "Content-Disposition"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/zip": string;
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   setTenantPlan: {

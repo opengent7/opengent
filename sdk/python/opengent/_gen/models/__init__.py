@@ -98,6 +98,7 @@ from .create_tenant_response_admin import CreateTenantResponseAdmin
 from .created_api_token import CreatedApiToken
 from .daily_usage import DailyUsage
 from .daily_usage_list import DailyUsageList
+from .delete_tenant_request import DeleteTenantRequest
 from .desktop_channel import DesktopChannel
 from .desktop_channel_policy import DesktopChannelPolicy
 from .desktop_channel_policy_list import DesktopChannelPolicyList
@@ -515,6 +516,7 @@ __all__ = (
     "CreateTenantResponseAdmin",
     "DailyUsage",
     "DailyUsageList",
+    "DeleteTenantRequest",
     "DesktopChannel",
     "DesktopChannelPolicy",
     "DesktopChannelPolicyList",

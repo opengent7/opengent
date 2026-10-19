@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"io"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -161,7 +164,35 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 			AllowDirectModelKeys:    &v.SecurityPolicy.AllowDirectModelKeys,
 			BreakGlassApproval:      (*gen.TenantSecurityPolicyBreakGlassApproval)(&v.SecurityPolicy.BreakGlassApproval),
 		},
+		DeleteAfter: timePtr(t.DeleteAfter),
 	}
+}
+
+// TenantDeletionService 是租户删除（M5 T1）。
+type TenantDeletionService interface {
+	RequestDeletion(ctx context.Context, confirmSlug, reason string) (*service.TenantView, error)
+	Restore(ctx context.Context) (*service.TenantView, error)
+}
+
+// DeleteTenant 让租户进入删除宽限期。
+func (a *API) DeleteTenant(ctx context.Context, req gen.DeleteTenantRequestObject) (gen.DeleteTenantResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	v, err := a.TenantDeletion.RequestDeletion(ctx, req.Body.ConfirmSlug, deref(req.Body.Reason))
+	if err != nil {
+		return nil, err
+	}
+	return gen.DeleteTenant200JSONResponse(tenantDTO(v)), nil
+}
+
+// RestoreTenant 取消删除租户（超级管理员）。
+func (a *API) RestoreTenant(ctx context.Context, _ gen.RestoreTenantRequestObject) (gen.RestoreTenantResponseObject, error) {
+	v, err := a.TenantDeletion.Restore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RestoreTenant200JSONResponse(tenantDTO(v)), nil
 }
 
 func quotasDTO(q domain.Quotas) gen.Quotas {
@@ -187,4 +218,24 @@ func deref[T any](p *T) T {
 		return zero
 	}
 	return *p
+}
+
+// TenantExportService 是租户数据导出（M5 T2）。
+type TenantExportService interface {
+	Export(ctx context.Context, in service.TenantExportInput, w io.Writer) (*service.ExportManifest, error)
+}
+
+// ExportTenantData 以 ZIP 导出租户数据。
+func (a *API) ExportTenantData(ctx context.Context, req gen.ExportTenantDataRequestObject) (gen.ExportTenantDataResponseObject, error) {
+	in := service.TenantExportInput{From: deref(req.Params.From), To: deref(req.Params.To)}
+	var buf bytes.Buffer
+	m, err := a.TenantExport.Export(ctx, in, &buf)
+	if err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf(`attachment; filename="opengent-%s-%s.zip"`, m.Slug, m.ExportedAt.Format("20060102-150405"))
+	return gen.ExportTenantData200ApplicationzipResponse{
+		Body: bytes.NewReader(buf.Bytes()), ContentLength: int64(buf.Len()),
+		Headers: gen.ExportTenantData200ResponseHeaders{ContentDisposition: &name},
+	}, nil
 }

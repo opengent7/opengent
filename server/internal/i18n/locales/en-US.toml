@@ -308,3 +308,28 @@ other = "Runtime rollout automatically paused"
 
 [notification.runtime_rollout_paused.body]
 other = "Rollout {{.Rollout}} was automatically paused. {{if .Blocked}}The target Runtime version has been blocked.{{else}}The instance upgrade failure rate reached the {{.Threshold}}% pause threshold.{{end}} Review instance upgrade results before resuming or cancelling."
+[notification.tenant_deletion_scheduled.title]
+other = "Tenant scheduled for deletion: {{.Tenant}}"
+[notification.tenant_deletion_scheduled.body]
+other = "Tenant {{.Tenant}} has entered its deletion grace period. All instances were stopped and members can no longer enter it. After {{.DeleteAfter}} all data, including instances, snapshots and secrets, is deleted and cannot be recovered; until then a platform admin can restore it."
+[mail.tenant_deletion_scheduled.subject]
+other = "Tenant scheduled for deletion: {{.Tenant}}"
+[mail.tenant_deletion_scheduled.body]
+other = """Hello,
+
+Tenant {{.Tenant}} has entered its deletion grace period: all instances were stopped and members can no longer enter it.
+After {{.DeleteAfter}} all data, including instances, snapshots and secrets, is deleted and cannot be recovered.
+
+To restore it, contact a platform admin before then.
+"""
+[notification.tenant_deletion_cancelled.title]
+other = "Tenant restored: {{.Tenant}}"
+[notification.tenant_deletion_cancelled.body]
+other = "The deletion of tenant {{.Tenant}} was cancelled. Instances stay stopped; members can start them when needed."
+[mail.tenant_deletion_cancelled.subject]
+other = "Tenant restored: {{.Tenant}}"
+[mail.tenant_deletion_cancelled.body]
+other = """Hello,
+
+The deletion of tenant {{.Tenant}} was cancelled. Instances stay stopped; members can start them when needed.
+"""

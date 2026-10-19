@@ -48,6 +48,7 @@ from ._gen.models.create_tenant_request import CreateTenantRequest
 from ._gen.models.create_tenant_response import CreateTenantResponse
 from ._gen.models.created_api_token import CreatedApiToken
 from ._gen.models.daily_usage_list import DailyUsageList
+from ._gen.models.delete_tenant_request import DeleteTenantRequest
 from ._gen.models.desktop_channel import DesktopChannel
 from ._gen.models.desktop_channel_policy import DesktopChannelPolicy
 from ._gen.models.desktop_channel_policy_list import DesktopChannelPolicyList
@@ -955,6 +956,10 @@ from ._gen.api.tenants.create_tenant import (
     sync_detailed as _create_tenant_sync,
     asyncio_detailed as _create_tenant_async,
 )
+from ._gen.api.tenants.delete_tenant import (
+    sync_detailed as _delete_tenant_sync,
+    asyncio_detailed as _delete_tenant_async,
+)
 from ._gen.api.tenants.get_tenant import sync_detailed as _get_tenant_sync, asyncio_detailed as _get_tenant_async
 from ._gen.api.tenants.get_tenant_sso import (
     sync_detailed as _get_tenant_sso_sync,
@@ -964,6 +969,10 @@ from ._gen.api.tenants.list_tenants import sync_detailed as _list_tenants_sync, 
 from ._gen.api.tenants.put_tenant_sso import (
     sync_detailed as _put_tenant_sso_sync,
     asyncio_detailed as _put_tenant_sso_async,
+)
+from ._gen.api.tenants.restore_tenant import (
+    sync_detailed as _restore_tenant_sync,
+    asyncio_detailed as _restore_tenant_async,
 )
 from ._gen.api.tenants.resume_tenant import (
     sync_detailed as _resume_tenant_sync,
@@ -3056,6 +3065,10 @@ class TenantsResource:
         """createTenant（POST /tenants）。"""
         return _ok(_create_tenant_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
 
+    def delete(self, tenant: str, *, body: DeleteTenantRequest, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
+        """deleteTenant（POST /tenants/{tenant}:delete）。"""
+        return _ok(_delete_tenant_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
     def get(self, tenant: str) -> Tenant:
         """getTenant（GET /tenants/{tenant}）。"""
         return _ok(_get_tenant_sync(tenant, client=self._c._raw))  # type: ignore[return-value]
@@ -3071,6 +3084,10 @@ class TenantsResource:
     def put_sso(self, tenant: str, *, body: SSOConfigInput, idempotency_key: Union[Unset, str] = UNSET) -> SSOConfig:
         """putTenantSSO（PUT /tenants/{tenant}/sso）。"""
         return _ok(_put_tenant_sso_sync(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def restore(self, tenant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
+        """restoreTenant（POST /tenants/{tenant}:restore）。"""
+        return _ok(_restore_tenant_sync(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def resume(self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
         """resumeTenant（POST /tenants/{tenant}:resume）。"""
@@ -5315,6 +5332,12 @@ class AsyncTenantsResource:
         """createTenant（POST /tenants）。"""
         return _ok(await _create_tenant_async(client=self._c._raw, body=body))  # type: ignore[return-value]
 
+    async def delete(
+        self, tenant: str, *, body: DeleteTenantRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> Tenant:
+        """deleteTenant（POST /tenants/{tenant}:delete）。"""
+        return _ok(await _delete_tenant_async(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
     async def get(self, tenant: str) -> Tenant:
         """getTenant（GET /tenants/{tenant}）。"""
         return _ok(await _get_tenant_async(tenant, client=self._c._raw))  # type: ignore[return-value]
@@ -5332,6 +5355,10 @@ class AsyncTenantsResource:
     ) -> SSOConfig:
         """putTenantSSO（PUT /tenants/{tenant}/sso）。"""
         return _ok(await _put_tenant_sso_async(tenant, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def restore(self, tenant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> Tenant:
+        """restoreTenant（POST /tenants/{tenant}:restore）。"""
+        return _ok(await _restore_tenant_async(tenant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def resume(
         self, tenant: str, *, body: TenantStatusChange, idempotency_key: Union[Unset, str] = UNSET
@@ -5451,6 +5478,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "createTenant": ("POST", "/tenants"),
     "suspendTenant": ("POST", "/tenants/{tenant}:suspend"),
     "resumeTenant": ("POST", "/tenants/{tenant}:resume"),
+    "deleteTenant": ("POST", "/tenants/{tenant}:delete"),
+    "restoreTenant": ("POST", "/tenants/{tenant}:restore"),
+    "exportTenantData": ("GET", "/tenants/{tenant}/export"),
     "setTenantPlan": ("PUT", "/tenants/{tenant}/plan"),
     "getTenant": ("GET", "/tenants/{tenant}"),
     "updateTenant": ("PATCH", "/tenants/{tenant}"),

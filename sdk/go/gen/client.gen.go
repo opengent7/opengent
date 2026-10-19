@@ -3978,6 +3978,13 @@ type DailyUsageList struct {
 	Items []DailyUsage `json:"items"`
 }
 
+// DeleteTenantRequest defines model for DeleteTenantRequest.
+type DeleteTenantRequest struct {
+	// ConfirmSlug 租户的 slug，用于确认
+	ConfirmSlug string  `json:"confirm_slug"`
+	Reason      *string `json:"reason,omitempty"`
+}
+
 // DesktopChannel defines model for DesktopChannel.
 type DesktopChannel string
 
@@ -5774,7 +5781,10 @@ type Tenant struct {
 
 	// DefaultTimezone IANA 时区名
 	DefaultTimezone string `json:"default_timezone"`
-	Id              string `json:"id"`
+
+	// DeleteAfter 处于 `deleting` 时，删除宽限期到期的时间（之后清除全部租户数据）
+	DeleteAfter *time.Time `json:"delete_after,omitempty"`
+	Id          string     `json:"id"`
 
 	// MaintenanceWindow null 表示未配置维护窗口
 	MaintenanceWindow *MaintenanceWindow `json:"maintenance_window,omitempty"`
@@ -7697,6 +7707,12 @@ type SetTenantBrandingParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// ExportTenantDataParams defines parameters for ExportTenantData.
+type ExportTenantDataParams struct {
+	From *time.Time `form:"from,omitempty" json:"from,omitempty"`
+	To   *time.Time `form:"to,omitempty" json:"to,omitempty"`
+}
+
 // RevokeInvitationParams defines parameters for RevokeInvitation.
 type RevokeInvitationParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -7759,8 +7775,20 @@ type TestTenantSSOParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// DeleteTenantParams defines parameters for DeleteTenant.
+type DeleteTenantParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // EnterTenantViewParams defines parameters for EnterTenantView.
 type EnterTenantViewParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// RestoreTenantParams defines parameters for RestoreTenant.
+type RestoreTenantParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -8085,6 +8113,9 @@ type SetTenantSecurityPolicyJSONRequestBody = TenantSecurityPolicy
 
 // PutTenantSSOJSONRequestBody defines body for PutTenantSSO for application/json ContentType.
 type PutTenantSSOJSONRequestBody = SSOConfigInput
+
+// DeleteTenantJSONRequestBody defines body for DeleteTenant for application/json ContentType.
+type DeleteTenantJSONRequestBody = DeleteTenantRequest
 
 // ResumeTenantJSONRequestBody defines body for ResumeTenant for application/json ContentType.
 type ResumeTenantJSONRequestBody = TenantStatusChange
@@ -10877,6 +10908,16 @@ type ClientInterface interface {
 	// Corresponds with PUT /tenants/{tenant}/branding (the `SetTenantBranding` operationId).
 	SetTenantBranding(ctx context.Context, tenant TenantPath, params *SetTenantBrandingParams, body SetTenantBrandingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ExportTenantData 导出租户数据
+	//
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。返回 ZIP，包含 `members.csv`（成员列表）、`projects.csv`、`instances.csv`
+	// （实例元数据，不含密钥）、`audit_logs.csv`（`from` 到 `to` 的审计日志，默认最近 90 天，最长 366 天，最多 50 万条，超出时
+	// `manifest.json` 中 `audit_truncated` 为 true）与 `manifest.json`。Workspace 文件由成员自行下载。导出写审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
+	ExportTenantData(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListInvitations 待接受的邀请
 	//
 	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
@@ -11056,6 +11097,30 @@ type ClientInterface interface {
 	// Corresponds with POST /tenants/{tenant}/sso:test (the `TestTenantSSO` operationId).
 	TestTenantSSO(ctx context.Context, tenant TenantPath, params *TestTenantSSOParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DeleteTenantWithBody 删除租户
+	//
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
+	// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+	// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /tenants/{tenant}:delete (the `DeleteTenant` operationId).
+	DeleteTenantWithBody(ctx context.Context, tenant TenantPath, params *DeleteTenantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteTenant 删除租户
+	//
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
+	// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+	// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /tenants/{tenant}:delete (the `DeleteTenant` operationId).
+	DeleteTenant(ctx context.Context, tenant TenantPath, params *DeleteTenantParams, body DeleteTenantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// EnterTenantView 记录进入租户视图
 	//
 	// 超级管理员以租户视图管理某个租户前调用（Admin Web 切换到该租户时），写一条审计作为"进入租户视图"的标记
@@ -11064,6 +11129,14 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /tenants/{tenant}:enter-view (the `EnterTenantView` operationId).
 	EnterTenantView(ctx context.Context, tenant TenantPath, params *EnterTenantViewParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestoreTenant 取消删除租户
+	//
+	// 超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+	//
+	// Corresponds with POST /tenants/{tenant}:restore (the `RestoreTenant` operationId).
+	RestoreTenant(ctx context.Context, tenant TenantPath, params *RestoreTenantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ResumeTenantWithBody 恢复租户
 	//
@@ -16673,6 +16746,26 @@ func (c *Client) SetTenantBranding(ctx context.Context, tenant TenantPath, param
 	return c.Client.Do(req)
 }
 
+// ExportTenantData 导出租户数据
+//
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。返回 ZIP，包含 `members.csv`（成员列表）、`projects.csv`、`instances.csv`
+// （实例元数据，不含密钥）、`audit_logs.csv`（`from` 到 `to` 的审计日志，默认最近 90 天，最长 366 天，最多 50 万条，超出时
+// `manifest.json` 中 `audit_truncated` 为 true）与 `manifest.json`。Workspace 文件由成员自行下载。导出写审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
+func (c *Client) ExportTenantData(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExportTenantDataRequest(c.Server, tenant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListInvitations 待接受的邀请
 //
 // 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
@@ -17042,6 +17135,50 @@ func (c *Client) TestTenantSSO(ctx context.Context, tenant TenantPath, params *T
 	return c.Client.Do(req)
 }
 
+// DeleteTenantWithBody 删除租户
+//
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
+// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /tenants/{tenant}:delete (the `DeleteTenant` operationId).
+func (c *Client) DeleteTenantWithBody(ctx context.Context, tenant TenantPath, params *DeleteTenantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteTenantRequestWithBody(c.Server, tenant, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteTenant 删除租户
+//
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
+// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /tenants/{tenant}:delete (the `DeleteTenant` operationId).
+func (c *Client) DeleteTenant(ctx context.Context, tenant TenantPath, params *DeleteTenantParams, body DeleteTenantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteTenantRequest(c.Server, tenant, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // EnterTenantView 记录进入租户视图
 //
 // 超级管理员以租户视图管理某个租户前调用（Admin Web 切换到该租户时），写一条审计作为"进入租户视图"的标记
@@ -17051,6 +17188,24 @@ func (c *Client) TestTenantSSO(ctx context.Context, tenant TenantPath, params *T
 // Corresponds with POST /tenants/{tenant}:enter-view (the `EnterTenantView` operationId).
 func (c *Client) EnterTenantView(ctx context.Context, tenant TenantPath, params *EnterTenantViewParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewEnterTenantViewRequest(c.Server, tenant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RestoreTenant 取消删除租户
+//
+// 超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+//
+// Corresponds with POST /tenants/{tenant}:restore (the `RestoreTenant` operationId).
+func (c *Client) RestoreTenant(ctx context.Context, tenant TenantPath, params *RestoreTenantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestoreTenantRequest(c.Server, tenant, params)
 	if err != nil {
 		return nil, err
 	}
@@ -29438,6 +29593,79 @@ func NewSetTenantBrandingRequestWithBody(server string, tenant TenantPath, param
 	return req, nil
 }
 
+// NewExportTenantDataRequest constructs an http.Request for the ExportTenantData method
+func NewExportTenantDataRequest(server string, tenant TenantPath, params *ExportTenantDataParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenants/%s/export", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date-time"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date-time"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListInvitationsRequest constructs an http.Request for the ListInvitations method
 func NewListInvitationsRequest(server string, tenant TenantPath) (*http.Request, error) {
 	var err error
@@ -30167,6 +30395,68 @@ func NewTestTenantSSORequest(server string, tenant TenantPath, params *TestTenan
 	return req, nil
 }
 
+// NewDeleteTenantRequest calls the generic DeleteTenant builder with application/json body
+func NewDeleteTenantRequest(server string, tenant TenantPath, params *DeleteTenantParams, body DeleteTenantJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDeleteTenantRequestWithBody(server, tenant, params, "application/json", bodyReader)
+}
+
+// NewDeleteTenantRequestWithBody constructs an http.Request for the DeleteTenant method, with any body, and a specified content type
+func NewDeleteTenantRequestWithBody(server string, tenant TenantPath, params *DeleteTenantParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenants/%s:delete", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewEnterTenantViewRequest constructs an http.Request for the EnterTenantView method
 func NewEnterTenantViewRequest(server string, tenant TenantPath, params *EnterTenantViewParams) (*http.Request, error) {
 	var err error
@@ -30184,6 +30474,55 @@ func NewEnterTenantViewRequest(server string, tenant TenantPath, params *EnterTe
 	}
 
 	operationPath := fmt.Sprintf("/tenants/%s:enter-view", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewRestoreTenantRequest constructs an http.Request for the RestoreTenant method
+func NewRestoreTenantRequest(server string, tenant TenantPath, params *RestoreTenantParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenants/%s:restore", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -33658,6 +33997,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /tenants/{tenant}/branding (the `SetTenantBranding` operationId).
 	SetTenantBrandingWithResponse(ctx context.Context, tenant TenantPath, params *SetTenantBrandingParams, body SetTenantBrandingJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTenantBrandingResp, error)
 
+	// ExportTenantDataWithResponse 导出租户数据
+	//
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。返回 ZIP，包含 `members.csv`（成员列表）、`projects.csv`、`instances.csv`
+	// （实例元数据，不含密钥）、`audit_logs.csv`（`from` 到 `to` 的审计日志，默认最近 90 天，最长 366 天，最多 50 万条，超出时
+	// `manifest.json` 中 `audit_truncated` 为 true）与 `manifest.json`。Workspace 文件由成员自行下载。导出写审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
+	ExportTenantDataWithResponse(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*ExportTenantDataResp, error)
+
 	// ListInvitationsWithResponse 待接受的邀请
 	//
 	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
@@ -33851,6 +34202,30 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /tenants/{tenant}/sso:test (the `TestTenantSSO` operationId).
 	TestTenantSSOWithResponse(ctx context.Context, tenant TenantPath, params *TestTenantSSOParams, reqEditors ...RequestEditorFn) (*TestTenantSSOResp, error)
 
+	// DeleteTenantWithBodyWithResponse 删除租户
+	//
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
+	// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+	// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tenants/{tenant}:delete (the `DeleteTenant` operationId).
+	DeleteTenantWithBodyWithResponse(ctx context.Context, tenant TenantPath, params *DeleteTenantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DeleteTenantResp, error)
+
+	// DeleteTenantWithResponse 删除租户
+	//
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
+	// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+	// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tenants/{tenant}:delete (the `DeleteTenant` operationId).
+	DeleteTenantWithResponse(ctx context.Context, tenant TenantPath, params *DeleteTenantParams, body DeleteTenantJSONRequestBody, reqEditors ...RequestEditorFn) (*DeleteTenantResp, error)
+
 	// EnterTenantViewWithResponse 记录进入租户视图
 	//
 	// 超级管理员以租户视图管理某个租户前调用（Admin Web 切换到该租户时），写一条审计作为"进入租户视图"的标记
@@ -33861,6 +34236,16 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /tenants/{tenant}:enter-view (the `EnterTenantView` operationId).
 	EnterTenantViewWithResponse(ctx context.Context, tenant TenantPath, params *EnterTenantViewParams, reqEditors ...RequestEditorFn) (*EnterTenantViewResp, error)
+
+	// RestoreTenantWithResponse 取消删除租户
+	//
+	// 超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tenants/{tenant}:restore (the `RestoreTenant` operationId).
+	RestoreTenantWithResponse(ctx context.Context, tenant TenantPath, params *RestoreTenantParams, reqEditors ...RequestEditorFn) (*RestoreTenantResp, error)
 
 	// ResumeTenantWithBodyWithResponse 恢复租户
 	//
@@ -47808,6 +48193,75 @@ func (r SetTenantBrandingResp) ContentType() string {
 	return ""
 }
 
+// ExportTenantDataResp200Headers the declared response headers of an HTTP 200 response for ExportTenantData
+type ExportTenantDataResp200Headers struct {
+	ContentDisposition *string
+}
+
+type ExportTenantDataResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *ExportTenantDataResp200Headers
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ExportTenantDataResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ExportTenantDataResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ExportTenantDataResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ExportTenantDataResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ExportTenantDataResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ExportTenantDataResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ExportTenantDataResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ExportTenantDataResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListInvitationsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -48723,6 +49177,82 @@ func (r TestTenantSSOResp) ContentType() string {
 	return ""
 }
 
+type DeleteTenantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Tenant
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteTenantResp) GetJSON200() *Tenant {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r DeleteTenantResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteTenantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteTenantResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteTenantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteTenantResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteTenantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteTenantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteTenantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteTenantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type EnterTenantViewResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -48779,6 +49309,75 @@ func (r EnterTenantViewResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r EnterTenantViewResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RestoreTenantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Tenant
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RestoreTenantResp) GetJSON200() *Tenant {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RestoreTenantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RestoreTenantResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RestoreTenantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RestoreTenantResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r RestoreTenantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RestoreTenantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestoreTenantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RestoreTenantResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -53789,6 +54388,24 @@ func (c *ClientWithResponses) SetTenantBrandingWithResponse(ctx context.Context,
 	return ParseSetTenantBrandingResp(rsp)
 }
 
+// ExportTenantDataWithResponse 导出租户数据
+//
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。返回 ZIP，包含 `members.csv`（成员列表）、`projects.csv`、`instances.csv`
+// （实例元数据，不含密钥）、`audit_logs.csv`（`from` 到 `to` 的审计日志，默认最近 90 天，最长 366 天，最多 50 万条，超出时
+// `manifest.json` 中 `audit_truncated` 为 true）与 `manifest.json`。Workspace 文件由成员自行下载。导出写审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
+func (c *ClientWithResponses) ExportTenantDataWithResponse(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*ExportTenantDataResp, error) {
+	rsp, err := c.ExportTenantData(ctx, tenant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseExportTenantDataResp(rsp)
+}
+
 // ListInvitationsWithResponse 待接受的邀请
 //
 // 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
@@ -54096,6 +54713,42 @@ func (c *ClientWithResponses) TestTenantSSOWithResponse(ctx context.Context, ten
 	return ParseTestTenantSSOResp(rsp)
 }
 
+// DeleteTenantWithBodyWithResponse 删除租户
+//
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
+// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tenants/{tenant}:delete (the `DeleteTenant` operationId).
+func (c *ClientWithResponses) DeleteTenantWithBodyWithResponse(ctx context.Context, tenant TenantPath, params *DeleteTenantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DeleteTenantResp, error) {
+	rsp, err := c.DeleteTenantWithBody(ctx, tenant, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteTenantResp(rsp)
+}
+
+// DeleteTenantWithResponse 删除租户
+//
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
+// 不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+// 记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tenants/{tenant}:delete (the `DeleteTenant` operationId).
+func (c *ClientWithResponses) DeleteTenantWithResponse(ctx context.Context, tenant TenantPath, params *DeleteTenantParams, body DeleteTenantJSONRequestBody, reqEditors ...RequestEditorFn) (*DeleteTenantResp, error) {
+	rsp, err := c.DeleteTenant(ctx, tenant, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteTenantResp(rsp)
+}
+
 // EnterTenantViewWithResponse 记录进入租户视图
 //
 // 超级管理员以租户视图管理某个租户前调用（Admin Web 切换到该租户时），写一条审计作为"进入租户视图"的标记
@@ -54111,6 +54764,22 @@ func (c *ClientWithResponses) EnterTenantViewWithResponse(ctx context.Context, t
 		return nil, err
 	}
 	return ParseEnterTenantViewResp(rsp)
+}
+
+// RestoreTenantWithResponse 取消删除租户
+//
+// 超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tenants/{tenant}:restore (the `RestoreTenant` operationId).
+func (c *ClientWithResponses) RestoreTenantWithResponse(ctx context.Context, tenant TenantPath, params *RestoreTenantParams, reqEditors ...RequestEditorFn) (*RestoreTenantResp, error) {
+	rsp, err := c.RestoreTenant(ctx, tenant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestoreTenantResp(rsp)
 }
 
 // ResumeTenantWithBodyWithResponse 恢复租户
@@ -65140,6 +65809,66 @@ func ParseSetTenantBrandingResp(rsp *http.Response) (*SetTenantBrandingResp, err
 	return response, nil
 }
 
+// ParseExportTenantDataResp parses an HTTP response from a ExportTenantDataWithResponse call
+func ParseExportTenantDataResp(rsp *http.Response) (*ExportTenantDataResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ExportTenantDataResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers ExportTenantDataResp200Headers
+		if values := rsp.Header.Values("Content-Disposition"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Content-Disposition", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ContentDisposition = &value
+		}
+		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseListInvitationsResp parses an HTTP response from a ListInvitationsWithResponse call
 func ParseListInvitationsResp(rsp *http.Response) (*ListInvitationsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -65864,6 +66593,67 @@ func ParseTestTenantSSOResp(rsp *http.Response) (*TestTenantSSOResp, error) {
 	return response, nil
 }
 
+// ParseDeleteTenantResp parses an HTTP response from a DeleteTenantWithResponse call
+func ParseDeleteTenantResp(rsp *http.Response) (*DeleteTenantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteTenantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Tenant
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseEnterTenantViewResp parses an HTTP response from a EnterTenantViewWithResponse call
 func ParseEnterTenantViewResp(rsp *http.Response) (*EnterTenantViewResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -65880,6 +66670,60 @@ func ParseEnterTenantViewResp(rsp *http.Response) (*EnterTenantViewResp, error) 
 	switch {
 	case rsp.StatusCode == 204:
 		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestoreTenantResp parses an HTTP response from a RestoreTenantWithResponse call
+func ParseRestoreTenantResp(rsp *http.Response) (*RestoreTenantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestoreTenantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Tenant
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error
