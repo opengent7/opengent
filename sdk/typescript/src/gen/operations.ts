@@ -92,6 +92,7 @@ export const operations = {
       path: "/auth/oidc:verification-info",
       operationId: "getOIDCVerificationInfo",
     },
+    getSSORoute: { method: "get", path: "/auth/sso-route", operationId: "getSSORoute" },
     login: { method: "post", path: "/auth/login", operationId: "login" },
     logout: { method: "post", path: "/auth/logout", operationId: "logout" },
     refreshToken: { method: "post", path: "/auth/refresh", operationId: "refreshToken" },
@@ -177,6 +178,25 @@ export const operations = {
       method: "put",
       path: "/desktop-releases/policy/{channel}",
       operationId: "updateDesktopReleasePolicy",
+    },
+  },
+  domains: {
+    createTenant: { method: "post", path: "/tenant-domains", operationId: "createTenantDomain" },
+    deleteTenant: {
+      method: "delete",
+      path: "/tenant-domains/{id}",
+      operationId: "deleteTenantDomain",
+    },
+    listTenant: { method: "get", path: "/tenant-domains", operationId: "listTenantDomains" },
+    updateTenant: {
+      method: "patch",
+      path: "/tenant-domains/{id}",
+      operationId: "updateTenantDomain",
+    },
+    verifyTenant: {
+      method: "post",
+      path: "/tenant-domains/{id}:verify",
+      operationId: "verifyTenantDomain",
     },
   },
   egress: {

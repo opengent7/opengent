@@ -22,6 +22,7 @@ type Pinger interface {
 
 // AuthService 是认证相关接口依赖的用例（*service.AuthService 满足该接口）。
 type AuthService interface {
+	SSORoute(ctx context.Context, email string) (sqlc.GetSSORouteRow, error)
 	Login(ctx context.Context, in service.LoginInput) (*service.Tokens, error)
 	Refresh(ctx context.Context, refreshToken string) (*service.Tokens, error)
 	Logout(ctx context.Context, refreshToken string) error
@@ -144,6 +145,15 @@ type NotificationService interface {
 	MarkAllRead(ctx context.Context, id auth.Identity) error
 }
 
+// TenantDomainService is the tenant DNS ownership management boundary.
+type TenantDomainService interface {
+	List(ctx context.Context, pageSize int, pageToken string) (*service.TenantDomainPage, error)
+	Create(ctx context.Context, name string) (sqlc.TenantDomain, error)
+	Verify(ctx context.Context, id string) (sqlc.TenantDomain, error)
+	Update(ctx context.Context, id string, autoJoin, requireSSO *bool) (sqlc.TenantDomain, error)
+	Delete(ctx context.Context, id string) error
+}
+
 // SSOService 是租户 OIDC 接口依赖的用例。
 type SSOService interface {
 	OIDCVerificationInfo(ctx context.Context, token string) (*service.OIDCVerificationInfo, error)
@@ -193,6 +203,7 @@ type API struct {
 	// Notifications 是站内通知。
 	Notifications NotificationService
 	SSO           SSOService
+	TenantDomains TenantDomainService
 	Targets       TargetService
 	Instances     InstanceService
 	// TenantExport 是租户数据导出（M5 T2）。

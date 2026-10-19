@@ -142,6 +142,8 @@ func auditResourceType(tag, operationID string) string {
 			return "egress_preset"
 		}
 		return "egress_rule"
+	case "domains":
+		return "tenant_domain"
 	case "me":
 		return "user"
 	case "capabilities":

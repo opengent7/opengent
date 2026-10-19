@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-10-17（M2 S4：SNAPSHOT_FAILED、RESTORE_FAILED）
+> 最后核对：2026-10-19（M5 T3：SSO_REQUIRED）
 > 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go
 
 ## 响应格式
@@ -39,6 +39,7 @@
 | `INVALID_CURRENT_PASSWORD` | 400 | 修改密码时当前密码错误（不用 401，避免客户端误以为令牌过期） | — |
 | `ACCOUNT_LOCKED` | 403 | 连续失败后临时锁定 | `retry_after_seconds` |
 | `ACCOUNT_DISABLED` | 403 | 账号已停用 | — |
+| `SSO_REQUIRED` | 403 | 已验证域名要求使用租户 SSO（超级管理员豁免） | `tenant_slug` |
 | `PASSWORD_CHANGE_REQUIRED` | 403 | 必须先修改初始密码 | — |
 | `WEAK_PASSWORD` | 400 | 新密码不符合要求 | — |
 | `TENANT_SUSPENDED` | 403 | 租户已停用 | — |

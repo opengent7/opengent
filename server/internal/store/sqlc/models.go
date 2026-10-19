@@ -973,6 +973,20 @@ type Tenant struct {
 	MaintenanceWindow   []byte
 }
 
+type TenantDomain struct {
+	ID                string
+	TenantID          string
+	Domain            string
+	VerificationToken string
+	Status            string
+	VerifiedAt        pgtype.Timestamptz
+	AutoJoin          bool
+	RequireSso        bool
+	CreatedBy         string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type TenantInvitation struct {
 	ID         string
 	TenantID   string

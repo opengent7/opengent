@@ -20,6 +20,7 @@ const (
 	CodeInvalidCurrentPassword = "INVALID_CURRENT_PASSWORD"
 	CodeAccountLocked          = "ACCOUNT_LOCKED"
 	CodeAccountDisabled        = "ACCOUNT_DISABLED"
+	CodeSsoRequired            = "SSO_REQUIRED"
 	CodePasswordChangeRequired = "PASSWORD_CHANGE_REQUIRED"
 	CodeWeakPassword           = "WEAK_PASSWORD"
 	CodeTenantSuspended        = "TENANT_SUSPENDED"

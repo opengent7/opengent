@@ -333,3 +333,6 @@ other = """Hello,
 
 The deletion of tenant {{.Tenant}} was cancelled. Instances stay stopped; members can start them when needed.
 """
+
+[error.SSO_REQUIRED]
+other = "Please sign in using your tenant SSO provider"

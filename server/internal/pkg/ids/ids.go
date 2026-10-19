@@ -18,6 +18,7 @@ type Kind string
 // 已登记的资源类型。
 const (
 	Tenant         Kind = "tnt"
+	TenantDomain   Kind = "tdm"
 	Project        Kind = "prj"
 	User           Kind = "usr"
 	Target         Kind = "tgt"
@@ -76,7 +77,7 @@ const (
 )
 
 var prefixes = map[Kind]bool{
-	Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
+	TenantDomain: true, Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
 	Snapshot: true, Secret: true, Plan: true, ServiceAccount: true, Skill: true, MCPServer: true,
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,

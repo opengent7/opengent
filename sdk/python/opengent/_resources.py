@@ -44,6 +44,7 @@ from ._gen.models.create_service_account_key_request import CreateServiceAccount
 from ._gen.models.create_service_account_request import CreateServiceAccountRequest
 from ._gen.models.create_skill_request import CreateSkillRequest
 from ._gen.models.create_target_request import CreateTargetRequest
+from ._gen.models.create_tenant_domain_body import CreateTenantDomainBody
 from ._gen.models.create_tenant_request import CreateTenantRequest
 from ._gen.models.create_tenant_response import CreateTenantResponse
 from ._gen.models.created_api_token import CreatedApiToken
@@ -111,6 +112,7 @@ from ._gen.models.list_service_account_keys_response_200 import ListServiceAccou
 from ._gen.models.list_service_accounts_response_200 import ListServiceAccountsResponse200
 from ._gen.models.list_target_nodes_response_200 import ListTargetNodesResponse200
 from ._gen.models.list_targets_response_200 import ListTargetsResponse200
+from ._gen.models.list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from ._gen.models.login_request import LoginRequest
 from ._gen.models.mcp_server import McpServer
 from ._gen.models.mcp_server_list import McpServerList
@@ -170,11 +172,13 @@ from ._gen.models.ssh_install import SSHInstall
 from ._gen.models.ssh_install_request import SSHInstallRequest
 from ._gen.models.sso_config import SSOConfig
 from ._gen.models.sso_config_input import SSOConfigInput
+from ._gen.models.sso_route import SSORoute
 from ._gen.models.sso_test_result import SSOTestResult
 from ._gen.models.system_settings import SystemSettings
 from ._gen.models.system_settings_update import SystemSettingsUpdate
 from ._gen.models.target import Target
 from ._gen.models.tenant import Tenant
+from ._gen.models.tenant_domain import TenantDomain
 from ._gen.models.tenant_list import TenantList
 from ._gen.models.tenant_member import TenantMember
 from ._gen.models.tenant_member_list import TenantMemberList
@@ -196,6 +200,7 @@ from ._gen.models.update_secret_request import UpdateSecretRequest
 from ._gen.models.update_service_account_request import UpdateServiceAccountRequest
 from ._gen.models.update_skill_request import UpdateSkillRequest
 from ._gen.models.update_target_request import UpdateTargetRequest
+from ._gen.models.update_tenant_domain_body import UpdateTenantDomainBody
 from ._gen.models.upgrade_instance_request import UpgradeInstanceRequest
 from ._gen.models.upgrade_instance_response import UpgradeInstanceResponse
 from ._gen.models.usage_report import UsageReport
@@ -289,6 +294,7 @@ from ._gen.api.auth.get_oidc_verification_info import (
     sync_detailed as _get_oidc_verification_info_sync,
     asyncio_detailed as _get_oidc_verification_info_async,
 )
+from ._gen.api.auth.get_sso_route import sync_detailed as _get_sso_route_sync, asyncio_detailed as _get_sso_route_async
 from ._gen.api.auth.login import sync_detailed as _login_sync, asyncio_detailed as _login_async
 from ._gen.api.auth.logout import sync_detailed as _logout_sync, asyncio_detailed as _logout_async
 from ._gen.api.auth.refresh_token import sync_detailed as _refresh_token_sync, asyncio_detailed as _refresh_token_async
@@ -367,6 +373,26 @@ from ._gen.api.desktop_releases.list_desktop_releases import (
 from ._gen.api.desktop_releases.update_desktop_release_policy import (
     sync_detailed as _update_desktop_release_policy_sync,
     asyncio_detailed as _update_desktop_release_policy_async,
+)
+from ._gen.api.domains.create_tenant_domain import (
+    sync_detailed as _create_tenant_domain_sync,
+    asyncio_detailed as _create_tenant_domain_async,
+)
+from ._gen.api.domains.delete_tenant_domain import (
+    sync_detailed as _delete_tenant_domain_sync,
+    asyncio_detailed as _delete_tenant_domain_async,
+)
+from ._gen.api.domains.list_tenant_domains import (
+    sync_detailed as _list_tenant_domains_sync,
+    asyncio_detailed as _list_tenant_domains_async,
+)
+from ._gen.api.domains.update_tenant_domain import (
+    sync_detailed as _update_tenant_domain_sync,
+    asyncio_detailed as _update_tenant_domain_async,
+)
+from ._gen.api.domains.verify_tenant_domain import (
+    sync_detailed as _verify_tenant_domain_sync,
+    asyncio_detailed as _verify_tenant_domain_async,
 )
 from ._gen.api.egress.approve_egress_rule_request import (
     sync_detailed as _approve_egress_rule_request_sync,
@@ -1024,6 +1050,7 @@ class _Resources:
         self.break_glass = BreakGlassResource(self)  # type: ignore[arg-type]
         self.capabilities = CapabilitiesResource(self)  # type: ignore[arg-type]
         self.desktop_releases = DesktopReleasesResource(self)  # type: ignore[arg-type]
+        self.domains = DomainsResource(self)  # type: ignore[arg-type]
         self.egress = EgressResource(self)  # type: ignore[arg-type]
         self.instance_classes = InstanceClassesResource(self)  # type: ignore[arg-type]
         self.instances = InstancesResource(self)  # type: ignore[arg-type]
@@ -1305,6 +1332,10 @@ class AuthResource:
         """getOIDCVerificationInfo（POST /auth/oidc:verification-info）。"""
         return _ok(_get_oidc_verification_info_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
 
+    def get_sso_route(self, *, email: str) -> SSORoute:
+        """getSSORoute（GET /auth/sso-route）。"""
+        return _ok(_get_sso_route_sync(client=self._c._raw, email=email))  # type: ignore[return-value]
+
     def login(self, *, body: LoginRequest) -> TokenResponse:
         """login（POST /auth/login）。"""
         return _ok(_login_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
@@ -1507,6 +1538,69 @@ class DesktopReleasesResource:
         return _ok(
             _update_desktop_release_policy_sync(
                 channel, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
+
+
+class DomainsResource:
+    """domains 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def create_tenant(
+        self, *, body: CreateTenantDomainBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantDomain:
+        """createTenantDomain（POST /tenant-domains）。"""
+        return _ok(
+            _create_tenant_domain_sync(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def delete_tenant(self, id: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteTenantDomain（DELETE /tenant-domains/{id}）。"""
+        return _ok(
+            _delete_tenant_domain_sync(
+                id, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def list_tenant(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ListTenantDomainsResponse200:
+        """listTenantDomains（GET /tenant-domains）。"""
+        return _ok(
+            _list_tenant_domains_sync(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_tenant(
+        self, id: str, *, body: UpdateTenantDomainBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantDomain:
+        """updateTenantDomain（PATCH /tenant-domains/{id}）。"""
+        return _ok(
+            _update_tenant_domain_sync(
+                id,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def verify_tenant(self, id: str, *, idempotency_key: Union[Unset, str] = UNSET) -> TenantDomain:
+        """verifyTenantDomain（POST /tenant-domains/{id}:verify）。"""
+        return _ok(
+            _verify_tenant_domain_sync(
+                id, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -3175,6 +3269,7 @@ class _AsyncResources:
         self.break_glass = AsyncBreakGlassResource(self)  # type: ignore[arg-type]
         self.capabilities = AsyncCapabilitiesResource(self)  # type: ignore[arg-type]
         self.desktop_releases = AsyncDesktopReleasesResource(self)  # type: ignore[arg-type]
+        self.domains = AsyncDomainsResource(self)  # type: ignore[arg-type]
         self.egress = AsyncEgressResource(self)  # type: ignore[arg-type]
         self.instance_classes = AsyncInstanceClassesResource(self)  # type: ignore[arg-type]
         self.instances = AsyncInstancesResource(self)  # type: ignore[arg-type]
@@ -3474,6 +3569,10 @@ class AsyncAuthResource:
         """getOIDCVerificationInfo（POST /auth/oidc:verification-info）。"""
         return _ok(await _get_oidc_verification_info_async(client=self._c._raw, body=body))  # type: ignore[return-value]
 
+    async def get_sso_route(self, *, email: str) -> SSORoute:
+        """getSSORoute（GET /auth/sso-route）。"""
+        return _ok(await _get_sso_route_async(client=self._c._raw, email=email))  # type: ignore[return-value]
+
     async def login(self, *, body: LoginRequest) -> TokenResponse:
         """login（POST /auth/login）。"""
         return _ok(await _login_async(client=self._c._raw, body=body))  # type: ignore[return-value]
@@ -3688,6 +3787,69 @@ class AsyncDesktopReleasesResource:
         return _ok(
             await _update_desktop_release_policy_async(
                 channel, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
+
+
+class AsyncDomainsResource:
+    """domains 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def create_tenant(
+        self, *, body: CreateTenantDomainBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantDomain:
+        """createTenantDomain（POST /tenant-domains）。"""
+        return _ok(
+            await _create_tenant_domain_async(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def delete_tenant(self, id: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteTenantDomain（DELETE /tenant-domains/{id}）。"""
+        return _ok(
+            await _delete_tenant_domain_async(
+                id, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def list_tenant(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ListTenantDomainsResponse200:
+        """listTenantDomains（GET /tenant-domains）。"""
+        return _ok(
+            await _list_tenant_domains_async(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update_tenant(
+        self, id: str, *, body: UpdateTenantDomainBody, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantDomain:
+        """updateTenantDomain（PATCH /tenant-domains/{id}）。"""
+        return _ok(
+            await _update_tenant_domain_async(
+                id,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def verify_tenant(self, id: str, *, idempotency_key: Union[Unset, str] = UNSET) -> TenantDomain:
+        """verifyTenantDomain（POST /tenant-domains/{id}:verify）。"""
+        return _ok(
+            await _verify_tenant_domain_async(
+                id, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -5445,6 +5607,12 @@ class AsyncUsageResource:
 # operationId → (HTTP 方法, 路径模板)，契约测试与 Client.request 使用。
 OPERATIONS: dict[str, tuple[str, str]] = {
     "getHealth": ("GET", "/healthz"),
+    "getSSORoute": ("GET", "/auth/sso-route"),
+    "listTenantDomains": ("GET", "/tenant-domains"),
+    "createTenantDomain": ("POST", "/tenant-domains"),
+    "updateTenantDomain": ("PATCH", "/tenant-domains/{id}"),
+    "deleteTenantDomain": ("DELETE", "/tenant-domains/{id}"),
+    "verifyTenantDomain": ("POST", "/tenant-domains/{id}:verify"),
     "login": ("POST", "/auth/login"),
     "getOIDCVerificationInfo": ("POST", "/auth/oidc:verification-info"),
     "verifyOIDCEmail": ("POST", "/auth/oidc:verify"),

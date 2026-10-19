@@ -90,6 +90,7 @@ from .create_target_request_access_mode import CreateTargetRequestAccessMode
 from .create_target_request_labels import CreateTargetRequestLabels
 from .create_target_request_min_sandbox_level import CreateTargetRequestMinSandboxLevel
 from .create_target_request_type import CreateTargetRequestType
+from .create_tenant_domain_body import CreateTenantDomainBody
 from .create_tenant_request import CreateTenantRequest
 from .create_tenant_request_admin import CreateTenantRequestAdmin
 from .create_tenant_request_default_locale import CreateTenantRequestDefaultLocale
@@ -201,6 +202,7 @@ from .list_service_account_keys_response_200 import ListServiceAccountKeysRespon
 from .list_service_accounts_response_200 import ListServiceAccountsResponse200
 from .list_target_nodes_response_200 import ListTargetNodesResponse200
 from .list_targets_response_200 import ListTargetsResponse200
+from .list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from .login_request import LoginRequest
 from .login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
 from .maintenance_window import MaintenanceWindow
@@ -345,6 +347,7 @@ from .ssh_install_status import SSHInstallStatus
 from .sso_config import SSOConfig
 from .sso_config_input import SSOConfigInput
 from .sso_config_input_default_role import SSOConfigInputDefaultRole
+from .sso_route import SSORoute
 from .sso_test_result import SSOTestResult
 from .stream_events_scope import StreamEventsScope
 from .system_settings import SystemSettings
@@ -360,6 +363,8 @@ from .target_type import TargetType
 from .target_visibility import TargetVisibility
 from .tenant import Tenant
 from .tenant_default_locale import TenantDefaultLocale
+from .tenant_domain import TenantDomain
+from .tenant_domain_status import TenantDomainStatus
 from .tenant_list import TenantList
 from .tenant_member import TenantMember
 from .tenant_member_list import TenantMemberList
@@ -412,6 +417,7 @@ from .update_skill_request_status import UpdateSkillRequestStatus
 from .update_target_request import UpdateTargetRequest
 from .update_target_request_labels import UpdateTargetRequestLabels
 from .update_target_request_min_sandbox_level import UpdateTargetRequestMinSandboxLevel
+from .update_tenant_domain_body import UpdateTenantDomainBody
 from .upgrade_instance_request import UpgradeInstanceRequest
 from .upgrade_instance_response import UpgradeInstanceResponse
 from .usage_metrics import UsageMetrics
@@ -509,6 +515,7 @@ __all__ = (
     "CreateTargetRequestLabels",
     "CreateTargetRequestMinSandboxLevel",
     "CreateTargetRequestType",
+    "CreateTenantDomainBody",
     "CreateTenantRequest",
     "CreateTenantRequestAdmin",
     "CreateTenantRequestDefaultLocale",
@@ -613,6 +620,7 @@ __all__ = (
     "ListServiceAccountsResponse200",
     "ListTargetNodesResponse200",
     "ListTargetsResponse200",
+    "ListTenantDomainsResponse200",
     "LoginRequest",
     "LoginRequestRefreshTokenDelivery",
     "MaintenanceWindow",
@@ -753,6 +761,7 @@ __all__ = (
     "SSOConfig",
     "SSOConfigInput",
     "SSOConfigInputDefaultRole",
+    "SSORoute",
     "SSOTestResult",
     "StreamEventsScope",
     "SystemSettings",
@@ -768,6 +777,8 @@ __all__ = (
     "TargetVisibility",
     "Tenant",
     "TenantDefaultLocale",
+    "TenantDomain",
+    "TenantDomainStatus",
     "TenantList",
     "TenantMember",
     "TenantMemberList",
@@ -812,6 +823,7 @@ __all__ = (
     "UpdateTargetRequest",
     "UpdateTargetRequestLabels",
     "UpdateTargetRequestMinSandboxLevel",
+    "UpdateTenantDomainBody",
     "UpgradeInstanceRequest",
     "UpgradeInstanceResponse",
     "UsageMetrics",

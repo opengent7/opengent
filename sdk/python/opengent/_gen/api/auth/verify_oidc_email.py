@@ -97,7 +97,7 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, OIDCVerificationResponse]]:
     """ 验证邮箱并绑定单点登录身份
 
-     首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+     需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
     验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
     成功后按服务端保存并校验的 `return_to` 返回原站内页面。
     错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -133,7 +133,7 @@ def sync(
 ) -> Optional[Union[ErrorBody, OIDCVerificationResponse]]:
     """ 验证邮箱并绑定单点登录身份
 
-     首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+     需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
     验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
     成功后按服务端保存并校验的 `return_to` 返回原站内页面。
     错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -164,7 +164,7 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, OIDCVerificationResponse]]:
     """ 验证邮箱并绑定单点登录身份
 
-     首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+     需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
     验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
     成功后按服务端保存并校验的 `return_to` 返回原站内页面。
     错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -200,7 +200,7 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, OIDCVerificationResponse]]:
     """ 验证邮箱并绑定单点登录身份
 
-     首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+     需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
     验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
     成功后按服务端保存并校验的 `return_to` 返回原站内页面。
     错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
