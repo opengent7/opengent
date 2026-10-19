@@ -191,6 +191,8 @@ from ._gen.models.update_secret_request import UpdateSecretRequest
 from ._gen.models.update_service_account_request import UpdateServiceAccountRequest
 from ._gen.models.update_skill_request import UpdateSkillRequest
 from ._gen.models.update_target_request import UpdateTargetRequest
+from ._gen.models.upgrade_instance_request import UpgradeInstanceRequest
+from ._gen.models.upgrade_instance_response import UpgradeInstanceResponse
 from ._gen.models.usage_report import UsageReport
 from ._gen.types import UNSET, Unset
 from dateutil.parser import isoparse
@@ -504,6 +506,10 @@ from ._gen.api.instances.unpin_instance import (
 from ._gen.api.instances.update_instance import (
     sync_detailed as _update_instance_sync,
     asyncio_detailed as _update_instance_async,
+)
+from ._gen.api.instances.upgrade_instance import (
+    sync_detailed as _upgrade_instance_sync,
+    asyncio_detailed as _upgrade_instance_async,
 )
 from ._gen.api.instances.wake_instance import (
     sync_detailed as _wake_instance_sync,
@@ -1896,6 +1902,20 @@ class InstancesResource:
                 body=body,
                 idempotency_key=idempotency_key,
                 x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def upgrade(
+        self, instance: str, *, body: UpgradeInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> UpgradeInstanceResponse:
+        """upgradeInstance（POST /instances/{instance}:upgrade）。"""
+        return _ok(
+            _upgrade_instance_sync(
+                instance,
+                client=self._c._raw,
+                body=body,
+                x_open_gent_tenant=self._c._tenant_value(),
+                idempotency_key=idempotency_key,
             )
         )  # type: ignore[return-value]
 
@@ -4030,6 +4050,20 @@ class AsyncInstancesResource:
             )
         )  # type: ignore[return-value]
 
+    async def upgrade(
+        self, instance: str, *, body: UpgradeInstanceRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> UpgradeInstanceResponse:
+        """upgradeInstance（POST /instances/{instance}:upgrade）。"""
+        return _ok(
+            await _upgrade_instance_async(
+                instance,
+                client=self._c._raw,
+                body=body,
+                x_open_gent_tenant=self._c._tenant_value(),
+                idempotency_key=idempotency_key,
+            )
+        )  # type: ignore[return-value]
+
     async def wake(self, instance: str, *, idempotency_key: Union[Unset, str] = UNSET) -> InstanceOperation:
         """wakeInstance（POST /instances/{instance}:wake）。"""
         return _ok(
@@ -5398,6 +5432,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "hibernateInstance": ("POST", "/instances/{instance}:hibernate"),
     "wakeInstance": ("POST", "/instances/{instance}:wake"),
     "restartInstance": ("POST", "/instances/{instance}:restart"),
+    "upgradeInstance": ("POST", "/instances/{instance}:upgrade"),
     "keepInstanceAwake": ("POST", "/instances/{instance}:keep-awake"),
     "pinInstance": ("POST", "/instances/{instance}:pin"),
     "unpinInstance": ("POST", "/instances/{instance}:unpin"),

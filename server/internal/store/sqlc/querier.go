@@ -18,6 +18,8 @@ type Querier interface {
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
 	// 与恢复操作在同一事务内推进；连续稳定运行后由实际状态上报清零。
 	AdvanceNodeRecoveryBackoff(ctx context.Context, arg AdvanceNodeRecoveryBackoffParams) error
+	// 控制器在下发 Ensure 前调用：把待生效的 Runtime 版本写入实例（版本已不可用时保留当前版本，只清除待生效版本）。
+	ApplyPendingRuntime(ctx context.Context, arg ApplyPendingRuntimeParams) (AgentInstance, error)
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	// 回收完成：释放放置，记录回收快照；保留期截止时间在开始回收时按策略写入（SetArchiveExpiry）。
 	ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error)
@@ -549,6 +551,7 @@ type Querier interface {
 	SetOperationPhase(ctx context.Context, arg SetOperationPhaseParams) (Operation, error)
 	// 快照与重建的参数，在开始操作的同一事务中写入。
 	SetOperationSnapshotParams(ctx context.Context, arg SetOperationSnapshotParamsParams) (Operation, error)
+	SetPendingRuntime(ctx context.Context, arg SetPendingRuntimeParams) (AgentInstance, error)
 	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
 	SetReclaimNotice(ctx context.Context, arg SetReclaimNoticeParams) error
 	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error

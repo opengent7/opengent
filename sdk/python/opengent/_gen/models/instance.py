@@ -51,6 +51,7 @@ class Instance:
             updated_at (datetime.datetime):
             target_id (Union[Unset, str]):
             node_id (Union[Unset, str]):
+            pending_runtime_version_id (Union[Unset, str]): 待生效的 Runtime 版本（`:upgrade` 后，休眠或停止的实例下次启动时生效）
             delete_after (Union[Unset, datetime.datetime]): 处于 `delete_pending` 时，宽限期到期的时间
             keep_awake_until (Union[Unset, datetime.datetime]): 保持唤醒的截止时间；未设置时缺省（早于当前时间表示已过期）
             last_active_at (Union[Unset, datetime.datetime]): 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
@@ -76,6 +77,7 @@ class Instance:
     updated_at: datetime.datetime
     target_id: Union[Unset, str] = UNSET
     node_id: Union[Unset, str] = UNSET
+    pending_runtime_version_id: Union[Unset, str] = UNSET
     delete_after: Union[Unset, datetime.datetime] = UNSET
     keep_awake_until: Union[Unset, datetime.datetime] = UNSET
     last_active_at: Union[Unset, datetime.datetime] = UNSET
@@ -121,6 +123,8 @@ class Instance:
         target_id = self.target_id
 
         node_id = self.node_id
+
+        pending_runtime_version_id = self.pending_runtime_version_id
 
         delete_after: Union[Unset, str] = UNSET
         if not isinstance(self.delete_after, Unset):
@@ -169,6 +173,8 @@ class Instance:
             field_dict["target_id"] = target_id
         if node_id is not UNSET:
             field_dict["node_id"] = node_id
+        if pending_runtime_version_id is not UNSET:
+            field_dict["pending_runtime_version_id"] = pending_runtime_version_id
         if delete_after is not UNSET:
             field_dict["delete_after"] = delete_after
         if keep_awake_until is not UNSET:
@@ -236,6 +242,8 @@ class Instance:
         target_id = d.pop("target_id", UNSET)
 
         node_id = d.pop("node_id", UNSET)
+
+        pending_runtime_version_id = d.pop("pending_runtime_version_id", UNSET)
 
         _delete_after = d.pop("delete_after", UNSET)
         delete_after: Union[Unset, datetime.datetime]
@@ -314,6 +322,7 @@ class Instance:
             updated_at=updated_at,
             target_id=target_id,
             node_id=node_id,
+            pending_runtime_version_id=pending_runtime_version_id,
             delete_after=delete_after,
             keep_awake_until=keep_awake_until,
             last_active_at=last_active_at,

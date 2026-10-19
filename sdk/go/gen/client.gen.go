@@ -4184,6 +4184,9 @@ type Instance struct {
 	NodeId       *string    `json:"node_id,omitempty"`
 	OwnerId      string     `json:"owner_id"`
 
+	// PendingRuntimeVersionId 待生效的 Runtime 版本（`:upgrade` 后，休眠或停止的实例下次启动时生效）
+	PendingRuntimeVersionId *string `json:"pending_runtime_version_id,omitempty"`
+
 	// Pinned 是否已钉住（豁免长期未用回收）
 	Pinned    bool   `json:"pinned"`
 	ProjectId string `json:"project_id"`
@@ -5908,6 +5911,18 @@ type UpdateTargetRequest struct {
 // UpdateTargetRequestMinSandboxLevel defines model for UpdateTargetRequest.MinSandboxLevel.
 type UpdateTargetRequestMinSandboxLevel string
 
+// UpgradeInstanceRequest defines model for UpgradeInstanceRequest.
+type UpgradeInstanceRequest struct {
+	// RuntimeVersionId 目标版本的 ID 或版本号；省略时为平台默认版本
+	RuntimeVersionId *string `json:"runtime_version_id,omitempty"`
+}
+
+// UpgradeInstanceResponse defines model for UpgradeInstanceResponse.
+type UpgradeInstanceResponse struct {
+	Instance  Instance   `json:"instance"`
+	Operation *Operation `json:"operation,omitempty"`
+}
+
 // UsageMetrics defines model for UsageMetrics.
 type UsageMetrics struct {
 	InstanceRunningSeconds float64 `json:"instance_running_seconds"`
@@ -6720,6 +6735,15 @@ type UnpinInstanceParams struct {
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpgradeInstanceParams defines parameters for UpgradeInstance.
+type UpgradeInstanceParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // WakeInstanceParams defines parameters for WakeInstance.
@@ -7736,6 +7760,9 @@ type RestoreInstanceJSONRequestBody = RestoreInstanceRequest
 
 // TransferInstanceJSONRequestBody defines body for TransferInstance for application/json ContentType.
 type TransferInstanceJSONRequestBody = TransferInstanceRequest
+
+// UpgradeInstanceJSONRequestBody defines body for UpgradeInstance for application/json ContentType.
+type UpgradeInstanceJSONRequestBody = UpgradeInstanceRequest
 
 // AcceptInvitationJSONRequestBody defines body for AcceptInvitation for application/json ContentType.
 type AcceptInvitationJSONRequestBody = AcceptInvitationRequest
@@ -9188,6 +9215,32 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /instances/{instance}:unpin (the `UnpinInstance` operationId).
 	UnpinInstance(ctx context.Context, instance InstancePath, params *UnpinInstanceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpgradeInstanceWithBody 升级实例的 Runtime
+	//
+	// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
+	// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
+	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
+	// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
+	// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /instances/{instance}:upgrade (the `UpgradeInstance` operationId).
+	UpgradeInstanceWithBody(ctx context.Context, instance InstancePath, params *UpgradeInstanceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpgradeInstance 升级实例的 Runtime
+	//
+	// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
+	// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
+	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
+	// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
+	// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /instances/{instance}:upgrade (the `UpgradeInstance` operationId).
+	UpgradeInstance(ctx context.Context, instance InstancePath, params *UpgradeInstanceParams, body UpgradeInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// WakeInstance 唤醒实例
 	//
@@ -13288,6 +13341,52 @@ func (c *Client) UndeleteInstance(ctx context.Context, instance InstancePath, pa
 // Corresponds with POST /instances/{instance}:unpin (the `UnpinInstance` operationId).
 func (c *Client) UnpinInstance(ctx context.Context, instance InstancePath, params *UnpinInstanceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUnpinInstanceRequest(c.Server, instance, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpgradeInstanceWithBody 升级实例的 Runtime
+//
+// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
+// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
+// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
+// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
+// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /instances/{instance}:upgrade (the `UpgradeInstance` operationId).
+func (c *Client) UpgradeInstanceWithBody(ctx context.Context, instance InstancePath, params *UpgradeInstanceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpgradeInstanceRequestWithBody(c.Server, instance, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpgradeInstance 升级实例的 Runtime
+//
+// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
+// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
+// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
+// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
+// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /instances/{instance}:upgrade (the `UpgradeInstance` operationId).
+func (c *Client) UpgradeInstance(ctx context.Context, instance InstancePath, params *UpgradeInstanceParams, body UpgradeInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpgradeInstanceRequest(c.Server, instance, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -22208,6 +22307,77 @@ func NewUnpinInstanceRequest(server string, instance InstancePath, params *Unpin
 	return req, nil
 }
 
+// NewUpgradeInstanceRequest calls the generic UpgradeInstance builder with application/json body
+func NewUpgradeInstanceRequest(server string, instance InstancePath, params *UpgradeInstanceParams, body UpgradeInstanceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpgradeInstanceRequestWithBody(server, instance, params, "application/json", bodyReader)
+}
+
+// NewUpgradeInstanceRequestWithBody constructs an http.Request for the UpgradeInstance method, with any body, and a specified content type
+func NewUpgradeInstanceRequestWithBody(server string, instance InstancePath, params *UpgradeInstanceParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s:upgrade", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+		if params.IdempotencyKey != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewWakeInstanceRequest constructs an http.Request for the WakeInstance method
 func NewWakeInstanceRequest(server string, instance InstancePath, params *WakeInstanceParams) (*http.Request, error) {
 	var err error
@@ -31085,6 +31255,32 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /instances/{instance}:unpin (the `UnpinInstance` operationId).
 	UnpinInstanceWithResponse(ctx context.Context, instance InstancePath, params *UnpinInstanceParams, reqEditors ...RequestEditorFn) (*UnpinInstanceResp, error)
 
+	// UpgradeInstanceWithBodyWithResponse 升级实例的 Runtime
+	//
+	// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
+	// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
+	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
+	// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
+	// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}:upgrade (the `UpgradeInstance` operationId).
+	UpgradeInstanceWithBodyWithResponse(ctx context.Context, instance InstancePath, params *UpgradeInstanceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpgradeInstanceResp, error)
+
+	// UpgradeInstanceWithResponse 升级实例的 Runtime
+	//
+	// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
+	// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
+	// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
+	// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
+	// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}:upgrade (the `UpgradeInstance` operationId).
+	UpgradeInstanceWithResponse(ctx context.Context, instance InstancePath, params *UpgradeInstanceParams, body UpgradeInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpgradeInstanceResp, error)
+
 	// WakeInstanceWithResponse 唤醒实例
 	//
 	// 唤醒 `hibernated` 的实例（需求文档 §5.3.3），受同时运行实例数配额限制。
@@ -38855,6 +39051,89 @@ func (r UnpinInstanceResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UnpinInstanceResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpgradeInstanceResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UpgradeInstanceResponse
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *UpgradeInstanceResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpgradeInstanceResp) GetJSON200() *UpgradeInstanceResponse {
+	return r.JSON200
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r UpgradeInstanceResp) GetJSON202() *UpgradeInstanceResponse {
+	return r.JSON202
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpgradeInstanceResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpgradeInstanceResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpgradeInstanceResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpgradeInstanceResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpgradeInstanceResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r UpgradeInstanceResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpgradeInstanceResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpgradeInstanceResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpgradeInstanceResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -49554,6 +49833,44 @@ func (c *ClientWithResponses) UnpinInstanceWithResponse(ctx context.Context, ins
 	return ParseUnpinInstanceResp(rsp)
 }
 
+// UpgradeInstanceWithBodyWithResponse 升级实例的 Runtime
+//
+// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
+// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
+// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
+// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
+// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}:upgrade (the `UpgradeInstance` operationId).
+func (c *ClientWithResponses) UpgradeInstanceWithBodyWithResponse(ctx context.Context, instance InstancePath, params *UpgradeInstanceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpgradeInstanceResp, error) {
+	rsp, err := c.UpgradeInstanceWithBody(ctx, instance, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpgradeInstanceResp(rsp)
+}
+
+// UpgradeInstanceWithResponse 升级实例的 Runtime
+//
+// 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
+// 运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
+// （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
+// 错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
+// 当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}:upgrade (the `UpgradeInstance` operationId).
+func (c *ClientWithResponses) UpgradeInstanceWithResponse(ctx context.Context, instance InstancePath, params *UpgradeInstanceParams, body UpgradeInstanceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpgradeInstanceResp, error) {
+	rsp, err := c.UpgradeInstance(ctx, instance, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpgradeInstanceResp(rsp)
+}
+
 // WakeInstanceWithResponse 唤醒实例
 //
 // 唤醒 `hibernated` 的实例（需求文档 §5.3.3），受同时运行实例数配额限制。
@@ -57097,6 +57414,74 @@ func ParseUnpinInstanceResp(rsp *http.Response) (*UnpinInstanceResp, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpgradeInstanceResp parses an HTTP response from a UpgradeInstanceWithResponse call
+func ParseUpgradeInstanceResp(rsp *http.Response) (*UpgradeInstanceResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpgradeInstanceResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UpgradeInstanceResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest UpgradeInstanceResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

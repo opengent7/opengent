@@ -1088,6 +1088,18 @@ func (r *InstancesResource) Update(ctx context.Context, instance gen.InstancePat
 	return resp.JSON200, nil
 }
 
+// Upgrade 调用 upgradeInstance（POST /instances/{instance}:upgrade）。
+func (r *InstancesResource) Upgrade(ctx context.Context, instance gen.InstancePath, body gen.UpgradeInstanceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.UpgradeInstanceResponse, error) {
+	resp, err := r.c.raw.UpgradeInstanceWithResponse(ctx, instance, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Wake 调用 wakeInstance（POST /instances/{instance}:wake）。
 func (r *InstancesResource) Wake(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
 	resp, err := r.c.raw.WakeInstanceWithResponse(ctx, instance, nil, reqEditors...)
@@ -2857,6 +2869,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"updateTarget":                  {"PATCH", "/targets/{target}"},
 	"updateTenant":                  {"PATCH", "/tenants/{tenant}"},
 	"updateTenantMember":            {"PATCH", "/tenants/{tenant}/members/{user}"},
+	"upgradeInstance":               {"POST", "/instances/{instance}:upgrade"},
 	"verifyAgentVersion":            {"POST", "/agents/{agent}/versions/{version}:verify"},
 	"verifyOIDCEmail":               {"POST", "/auth/oidc:verify"},
 	"verifyTargetK8sCredential":     {"POST", "/targets/{target}/k8s-credential:verify"},

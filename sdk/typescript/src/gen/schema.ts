@@ -2386,6 +2386,37 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/instances/{instance}:upgrade": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 升级实例的 Runtime
+     * @description 把实例升级到已发布的 Runtime 版本（需求文档 §5.2.1、§9.6），省略 `runtime_version_id` 时为平台默认版本；持久卷不变。
+     *     运行中的实例立即以重启生效（`202` + 操作，期间为 `restarting`）；休眠或停止的实例只记录待生效版本
+     *     （`pending_runtime_version_id`），下次启动时生效，返回 `200` 且没有操作。
+     *     错误码：`NOT_FOUND`（实例或版本）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（版本未发布）、`INVALID_STATE`（已是该版本、
+     *     当前状态不允许、未设置默认版本）、`OPERATION_IN_PROGRESS`。
+     */
+    post: operations["upgradeInstance"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/instances/{instance}:keep-awake": {
     parameters: {
       query?: never;
@@ -5495,6 +5526,8 @@ export interface components {
       target_id?: string;
       node_id?: string;
       runtime_version_id: string;
+      /** @description 待生效的 Runtime 版本（`:upgrade` 后，休眠或停止的实例下次启动时生效） */
+      pending_runtime_version_id?: string;
       /** @description 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY` */
       status_reason: string;
       status_message: string;
@@ -5880,6 +5913,14 @@ export interface components {
       tz: string;
       items: components["schemas"]["UsageReportRow"][];
       totals: components["schemas"]["UsageMetrics"];
+    };
+    UpgradeInstanceRequest: {
+      /** @description 目标版本的 ID 或版本号；省略时为平台默认版本 */
+      runtime_version_id?: string;
+    };
+    UpgradeInstanceResponse: {
+      instance: components["schemas"]["Instance"];
+      operation?: components["schemas"]["Operation"];
     };
     ApiToken: {
       id: string;
@@ -11704,6 +11745,56 @@ export interface operations {
     requestBody?: never;
     responses: {
       202: components["responses"]["InstanceOperation"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  upgradeInstance: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7"
+         *     }
+         */
+        "application/json": components["schemas"]["UpgradeInstanceRequest"];
+      };
+    };
+    responses: {
+      /** @description 已记录，下次启动时生效 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["UpgradeInstanceResponse"];
+        };
+      };
+      /** @description 运行中的实例正在重启以生效 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["UpgradeInstanceResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];

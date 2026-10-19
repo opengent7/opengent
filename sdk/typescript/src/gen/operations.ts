@@ -288,6 +288,11 @@ export const operations = {
     },
     unpin: { method: "post", path: "/instances/{instance}:unpin", operationId: "unpinInstance" },
     update: { method: "patch", path: "/instances/{instance}", operationId: "updateInstance" },
+    upgrade: {
+      method: "post",
+      path: "/instances/{instance}:upgrade",
+      operationId: "upgradeInstance",
+    },
     wake: { method: "post", path: "/instances/{instance}:wake", operationId: "wakeInstance" },
   },
   invitations: {
