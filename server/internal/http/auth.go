@@ -3,7 +3,9 @@ package http
 import (
 	"context"
 	"log/slog"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -23,14 +25,23 @@ var allowedBeforePasswordChange = map[string]bool{
 	"GetMe": true, "ChangeMyPassword": true, "Logout": true,
 }
 
-// sessionOnlyOperations 只能以登录会话调用，个人 API Token 不能调用（M5 A1）：管理 Token、密码与登录会话。
+// sessionOnlyOperations 只能以登录会话调用，个人 API Token 与服务账号 Key 不能调用（M5 A1、A2）：管理 Token、
+// 服务账号、密码与登录会话，以及进入实例（成员私有，需求文档 §3.2）。
 var sessionOnlyOperations = map[string]bool{
 	"CreateMyAPIToken": true, "RevokeMyAPIToken": true, "ChangeMyPassword": true, "Logout": true,
-	"RevokeMySession": true, "CreateNativeAuthorization": true,
+	"RevokeMySession": true, "CreateNativeAuthorization": true, "ConnectInstance": true,
+	"CreateServiceAccount": true, "UpdateServiceAccount": true, "CreateServiceAccountKey": true,
+	"RevokeServiceAccountKey": true,
+}
+
+// RateLimiter 按键限流；拒绝时返回距离窗口重置的时长。
+type RateLimiter interface {
+	Allow(key string) (bool, time.Duration)
 }
 
 // authenticate 对非公开接口校验 `Authorization: Bearer`，并把身份写入 request context。
-func authenticate(authn Authenticator, ops map[string]operation) gen.StrictMiddlewareFunc {
+// serviceAccounts 为 nil 时不对服务账号限流。
+func authenticate(authn Authenticator, serviceAccounts RateLimiter, ops map[string]operation) gen.StrictMiddlewareFunc {
 	return func(next gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
 		if ops[operationID].public {
 			return next
@@ -46,6 +57,13 @@ func authenticate(authn Authenticator, ops map[string]operation) gen.StrictMiddl
 			}
 			if id.MustChangePassword && !allowedBeforePasswordChange[operationID] {
 				return nil, errs.New(errs.CodePasswordChangeRequired, "password change required")
+			}
+			if id.IsServiceAccount() && serviceAccounts != nil {
+				// 服务账号按账号单独限流（需求文档 §6.2）。
+				if ok, retry := serviceAccounts.Allow(id.UserID); !ok {
+					return nil, errs.New(errs.CodeRateLimited, "too many requests from this service account").
+						WithDetails(map[string]any{"retry_after_seconds": int(math.Ceil(retry.Seconds()))})
+				}
 			}
 			if id.TokenID != "" {
 				if sessionOnlyOperations[operationID] {

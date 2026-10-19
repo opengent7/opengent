@@ -13,8 +13,10 @@ import (
 
 const countActiveTenantAdmins = `-- name: CountActiveTenantAdmins :one
 SELECT count(*) FROM memberships WHERE tenant_id = $1 AND role = 'tenant_admin' AND status = 'active'
+  AND NOT starts_with(user_id, 'sa_')
 `
 
+// 服务账号不计入（"至少保留一个有效租户管理员"指人类成员）。
 func (q *Queries) CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error) {
 	row := q.db.QueryRow(ctx, countActiveTenantAdmins, tenantID)
 	var count int64
@@ -53,7 +55,7 @@ func (q *Queries) CreateMembership(ctx context.Context, arg CreateMembershipPara
 const getMember = `-- name: GetMember :one
 SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
-WHERE m.tenant_id = $1 AND m.user_id = $2
+WHERE m.tenant_id = $1 AND m.user_id = $2 AND u.kind = 'human'
 `
 
 type GetMemberParams struct {
@@ -114,7 +116,7 @@ func (q *Queries) GetMembership(ctx context.Context, arg GetMembershipParams) (M
 const listMembersPage = `-- name: ListMembersPage :many
 SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id
-WHERE m.tenant_id = $1
+WHERE m.tenant_id = $1 AND u.kind = 'human'
   AND ($2::timestamptz IS NULL
        OR (m.created_at, m.user_id) > ($2::timestamptz, $3::text))
 ORDER BY m.created_at, m.user_id

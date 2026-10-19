@@ -81,7 +81,7 @@ RETURNING *;
 -- 租户内有效的租户管理员（审批通知的接收人）。
 SELECT u.id, u.email, u.name, coalesce(u.locale, '')::text AS locale
 FROM memberships m JOIN users u ON u.id = m.user_id
-WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active';
+WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active' AND u.kind = 'human';
 
 -- name: GetNodeInstanceForBlock :one
 -- 拦截记录对应的实例必须在上报的节点上（节点不能伪造其他节点或租户的记录）。

@@ -36,6 +36,7 @@ type Querier interface {
 	// 一次性：取出即删除。
 	ConsumeOIDCLoginState(ctx context.Context, arg ConsumeOIDCLoginStateParams) (OidcLoginState, error)
 	ConsumeOIDCVerification(ctx context.Context, arg ConsumeOIDCVerificationParams) (OidcEmailVerification, error)
+	// 服务账号不计入（"至少保留一个有效租户管理员"指人类成员）。
 	CountActiveTenantAdmins(ctx context.Context, tenantID string) (int64, error)
 	// 引用该密钥的 MCP Server 与 Agent 插件数（被引用的密钥不能撤销）。
 	CountCapabilitiesUsingSecret(ctx context.Context, arg CountCapabilitiesUsingSecretParams) (int32, error)
@@ -46,6 +47,7 @@ type Querier interface {
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
 	CountProvidersUsingSecret(ctx context.Context, arg CountProvidersUsingSecretParams) (int64, error)
 	CountRunningSSHInstalls(ctx context.Context, arg CountRunningSSHInstallsParams) (int64, error)
+	CountServiceAccounts(ctx context.Context, tenantID string) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
 	// 沙箱目标上占用计算资源的实例数（并发限额，M2 U5）。
 	CountTargetInstances(ctx context.Context, arg CountTargetInstancesParams) (int64, error)
@@ -89,6 +91,9 @@ type Querier interface {
 	CreateSSHInstall(ctx context.Context, arg CreateSSHInstallParams) (TargetSshInstall, error)
 	// 三作用域密钥（M1b G4，需求文档 §6.5）。value_enc 只在下发实例配置时读取。
 	CreateSecret(ctx context.Context, arg CreateSecretParams) (Secret, error)
+	CreateServiceAccount(ctx context.Context, arg CreateServiceAccountParams) (ServiceAccount, error)
+	// 服务账号对应的用户记录：没有密码，不能登录；邮箱使用保留域名 .invalid，不会与真实邮箱冲突。
+	CreateServiceAccountUser(ctx context.Context, arg CreateServiceAccountUserParams) error
 	// Skill、MCP 与 Agent 插件（M1b S1，需求文档 §9.8）。版本列表不读取包内容（content）。
 	CreateSkill(ctx context.Context, arg CreateSkillParams) (Skill, error)
 	CreateSkillVersion(ctx context.Context, arg CreateSkillVersionParams) (CreateSkillVersionRow, error)
@@ -135,6 +140,8 @@ type Querier interface {
 	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
 	// 第一次汇总从最早的原始事件开始。
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
+	// 轮换：旧 Key 在给定时间失效（已更早过期的保持不变）。
+	ExpireApiTokenAt(ctx context.Context, arg ExpireApiTokenAtParams) (int64, error)
 	// 未完成的快照标记为失败（已完成或正在删除的不变）。
 	FailSnapshot(ctx context.Context, arg FailSnapshotParams) error
 	// 控制面重启等原因中断、超过时限仍未结束的安装标记为失败（并删除不保留的凭据）。
@@ -213,6 +220,7 @@ type Querier interface {
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
 	GetSecret(ctx context.Context, arg GetSecretParams) (Secret, error)
 	GetSecretForUpdate(ctx context.Context, arg GetSecretForUpdateParams) (Secret, error)
+	GetServiceAccount(ctx context.Context, arg GetServiceAccountParams) (ServiceAccount, error)
 	GetSkill(ctx context.Context, arg GetSkillParams) (Skill, error)
 	GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdateParams) (Skill, error)
 	// Skill 版本的包（下发到实例时读取）。
@@ -377,6 +385,7 @@ type Querier interface {
 	ListSchedulableNodes(ctx context.Context, arg ListSchedulableNodesParams) ([]ListSchedulableNodesRow, error)
 	// 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）。
 	ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error)
+	ListServiceAccounts(ctx context.Context, arg ListServiceAccountsParams) ([]ListServiceAccountsRow, error)
 	ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error)
 	ListSkills(ctx context.Context, tenantID string) ([]Skill, error)
 	// 快照引用的 pack（恢复时为它们签发预签名 GET）。
@@ -391,6 +400,7 @@ type Querier interface {
 	ListTunnelEgressInstances(ctx context.Context, states []string) ([]ListTunnelEgressInstancesRow, error)
 	// 用户有效（未吊销、未过期）的 API Token。
 	ListUserApiTokens(ctx context.Context, arg ListUserApiTokensParams) ([]ApiToken, error)
+	ListUserProjectIDs(ctx context.Context, arg ListUserProjectIDsParams) ([]string, error)
 	// 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
 	// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目。
 	ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error)
@@ -462,6 +472,7 @@ type Querier interface {
 	// 串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
 	RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (bool, error)
 	RemoveProjectMember(ctx context.Context, arg RemoveProjectMemberParams) (int64, error)
+	RemoveUserProjectMemberships(ctx context.Context, arg RemoveUserProjectMembershipsParams) error
 	RenameInstance(ctx context.Context, arg RenameInstanceParams) (AgentInstance, error)
 	// 证书续期：只有当前证书可以换新，且实例未处于删除流程。
 	RenewInstanceTunnelCertSerial(ctx context.Context, arg RenewInstanceTunnelCertSerialParams) (int64, error)
@@ -479,6 +490,8 @@ type Querier interface {
 	SecretUsedByAgentPlugin(ctx context.Context, arg SecretUsedByAgentPluginParams) (bool, error)
 	// 补齐默认规格：已存在同名规格时跳过（幂等，可并发调用）。
 	SeedInstanceClass(ctx context.Context, arg SeedInstanceClassParams) error
+	// 服务账号的 scope 修改后同步到它的 Key。
+	SetApiTokenScopes(ctx context.Context, arg SetApiTokenScopesParams) error
 	SetArchiveExpiry(ctx context.Context, arg SetArchiveExpiryParams) error
 	SetDefaultInstanceClass(ctx context.Context, arg SetDefaultInstanceClassParams) (int64, error)
 	SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error)
@@ -506,6 +519,7 @@ type Querier interface {
 	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
 	SetReclaimNotice(ctx context.Context, arg SetReclaimNoticeParams) error
 	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error
+	SetServiceAccountUser(ctx context.Context, arg SetServiceAccountUserParams) error
 	SetSnapshotFormat(ctx context.Context, arg SetSnapshotFormatParams) error
 	SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusParams) (Snapshot, error)
 	SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error)
@@ -553,6 +567,7 @@ type Querier interface {
 	UpdateProjectStatus(ctx context.Context, arg UpdateProjectStatusParams) (Project, error)
 	UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRuntimeVersionStatusParams) (RuntimeVersion, error)
 	UpdateSecret(ctx context.Context, arg UpdateSecretParams) (Secret, error)
+	UpdateServiceAccount(ctx context.Context, arg UpdateServiceAccountParams) (ServiceAccount, error)
 	UpdateSkill(ctx context.Context, arg UpdateSkillParams) (Skill, error)
 	UpdateTarget(ctx context.Context, arg UpdateTargetParams) (ExecutionTarget, error)
 	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)

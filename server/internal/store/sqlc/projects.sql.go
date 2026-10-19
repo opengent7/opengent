@@ -161,7 +161,7 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project
 
 const getProjectCounts = `-- name: GetProjectCounts :one
 SELECT
-  (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = $1 AND pm.project_id = $2) AS member_count,
+  (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND NOT starts_with(pm.user_id, 'sa_')) AS member_count,
   (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = $3 AND i.project_id = $4 AND i.state <> 'purged') AS instance_count
 `
 
@@ -244,7 +244,7 @@ func (q *Queries) ListMyProjectRoles(ctx context.Context, arg ListMyProjectRoles
 const listProjectMembers = `-- name: ListProjectMembers :many
 SELECT pm.user_id, pm.role, pm.created_at, u.email, u.name
 FROM project_members pm JOIN users u ON u.id = pm.user_id
-WHERE pm.tenant_id = $1 AND pm.project_id = $2
+WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND u.kind = 'human'
 ORDER BY pm.created_at, pm.user_id
 `
 
@@ -325,7 +325,7 @@ func (q *Queries) ListProjects(ctx context.Context, tenantID string) ([]Project,
 
 const listProjectsForMemberPage = `-- name: ListProjectsForMemberPage :many
 SELECT p.id, p.tenant_id, p.name, p.slug, p.description, p.status, p.quota_overrides, p.allowed_instance_classes, p.created_by, p.created_at, p.updated_at,
-       (SELECT count(*) FROM project_members m WHERE m.tenant_id = p.tenant_id AND m.project_id = p.id) AS member_count,
+       (SELECT count(*) FROM project_members m WHERE m.tenant_id = p.tenant_id AND m.project_id = p.id AND NOT starts_with(m.user_id, 'sa_')) AS member_count,
        (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
 FROM projects p
 JOIN project_members pm ON pm.project_id = p.id AND pm.tenant_id = p.tenant_id
@@ -403,7 +403,7 @@ func (q *Queries) ListProjectsForMemberPage(ctx context.Context, arg ListProject
 
 const listProjectsPage = `-- name: ListProjectsPage :many
 SELECT p.id, p.tenant_id, p.name, p.slug, p.description, p.status, p.quota_overrides, p.allowed_instance_classes, p.created_by, p.created_at, p.updated_at,
-       (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id) AS member_count,
+       (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id AND NOT starts_with(pm.user_id, 'sa_')) AS member_count,
        (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
 FROM projects p
 WHERE p.tenant_id = $1
@@ -487,7 +487,7 @@ func (q *Queries) LockTenantProjects(ctx context.Context, tenantID string) error
 }
 
 const removeProjectMember = `-- name: RemoveProjectMember :execrows
-DELETE FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3
+DELETE FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 AND NOT starts_with(user_id, 'sa_')
 `
 
 type RemoveProjectMemberParams struct {
@@ -545,7 +545,8 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 }
 
 const updateProjectMemberRole = `-- name: UpdateProjectMemberRole :execrows
-UPDATE project_members SET role = $4, updated_at = now() WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3
+UPDATE project_members SET role = $4, updated_at = now()
+WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 AND NOT starts_with(user_id, 'sa_')
 `
 
 type UpdateProjectMemberRoleParams struct {

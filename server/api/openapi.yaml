@@ -70,6 +70,8 @@ tags:
     description: Agent 插件
   - name: capabilities
     description: Skill、MCP 与插件的下发方式与实例开关
+  - name: service-accounts
+    description: 服务账号与 API Key
 paths:
   /healthz:
     get:
@@ -525,6 +527,224 @@ paths:
           schema:
             type: string
             example: apt_01j9z3k6x8q2w5e7r9t1y3u5i7
+      responses:
+        "204":
+          description: 已吊销
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /service-accounts:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listServiceAccounts
+      tags: [service-accounts]
+      summary: 服务账号列表
+      description: 租户管理员（需求文档 §10.2.16）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 服务账号
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ServiceAccount"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createServiceAccount
+      tags: [service-accounts]
+      summary: 创建服务账号
+      description: |
+        租户管理员，必须以登录会话调用（需求文档 §6.2）。服务账号是租户内的非人类身份，供其他系统经 SDK / API 对接：
+        `role` 取 `tenant_admin`、`project_admin`、`project_member` 之一；项目角色必须给出 `project_ids`（本租户的项目），
+        `tenant_admin` 不能给出项目。`scopes` 进一步限制：`read` 只能调用读取接口，`write` 可以调用全部接口。服务账号不能进入实例
+        （`connectInstance` 返回 `403`），以服务账号创建实例时必须给出归属成员 `owner_id`。每个租户最多 100 个服务账号。
+        创建后用 `createServiceAccountKey` 生成 API Key。
+        错误码：`INVALID_ARGUMENT`、`CONFLICT`（名称重复）、`QUOTA_EXCEEDED`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceAccountRequest"
+            example: {name: ci-bot, role: project_admin, project_ids: [prj_01j9z3k6x8q2w5e7r9t1y3u5i7], scopes: [read, write]}
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccount"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /service-accounts/{service_account}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ServiceAccountPath"
+    get:
+      operationId: getServiceAccount
+      tags: [service-accounts]
+      summary: 查看服务账号
+      description: 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 服务账号
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccount"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateServiceAccount
+      tags: [service-accounts]
+      summary: 修改服务账号
+      description: |
+        租户管理员，必须以登录会话调用。未提供的字段保持不变；`project_ids` 整体替换。修改角色、项目与 scope 对已有 Key
+        立即生效。`status=disabled` 停用服务账号，其 Key 立即失效（不吊销，恢复为 `active` 后未过期的 Key 重新可用）。
+        错误码：`INVALID_ARGUMENT`、`CONFLICT`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateServiceAccountRequest"
+            example: {status: disabled}
+      responses:
+        "200":
+          description: 已修改
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceAccount"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /service-accounts/{service_account}/keys:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ServiceAccountPath"
+    get:
+      operationId: listServiceAccountKeys
+      tags: [service-accounts]
+      summary: 服务账号的 API Key 列表
+      description: 租户管理员。只返回有效（未吊销、未过期）的 Key，不含 Key 本身。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: API Key
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ApiToken"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createServiceAccountKey
+      tags: [service-accounts]
+      summary: 生成或轮换 API Key
+      description: |
+        本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+        租户管理员，必须以登录会话调用。Key 形如 `ogsa_...`，以 `Authorization: Bearer` 使用，权限即服务账号的角色、项目与 scope。
+        必须设置过期时间（1–365 天）。给出 `rotate_from` 时为轮换：旧 Key 在 `overlap_hours`（0–168，默认 24）后失效，期间新旧
+        Key 并存。每个服务账号最多 10 个有效 Key。
+        错误码：`INVALID_ARGUMENT`、`QUOTA_EXCEEDED`、`INVALID_STATE`（服务账号已停用）、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceAccountKeyRequest"
+            example: {name: prod, expires_in_days: 90}
+      responses:
+        "201":
+          description: 已生成（`token` 只在本响应中返回）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedApiToken"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /service-accounts/{service_account}/keys/{key}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ServiceAccountPath"
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+          example: apt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    delete:
+      operationId: revokeServiceAccountKey
+      tags: [service-accounts]
+      summary: 吊销 API Key
+      description: 租户管理员，必须以登录会话调用。立即失效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "204":
           description: 已吊销
@@ -4023,6 +4243,7 @@ paths:
         支持 `Idempotency-Key`（24 小时内重复请求返回同一操作）。
         错误码：`NOT_FOUND`（项目或机器不可见）、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（同名实例）、
         `INVALID_STATE`（项目已归档、未设置默认 Runtime 版本）、`QUOTA_EXCEEDED`。
+        以服务账号调用时必须给出 `owner_id`（缺少时 `INVALID_ARGUMENT`），实例归属该成员。
       parameters:
         - $ref: "#/components/parameters/TenantHeader"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -4672,7 +4893,8 @@ paths:
       summary: 连接实例
       description: |
         本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-        只有实例所有者可以调用（管理员调用他人实例返回 `PERMISSION_DENIED`，需求文档 §3.2）。经实例内 Runtime Agent
+        只有实例所有者可以调用（管理员调用他人实例返回 `PERMISSION_DENIED`，需求文档 §3.2）；服务账号与个人 API Token
+        不能调用（`PERMISSION_DENIED`）。经实例内 Runtime Agent
         签发一次性配对凭据（12 项成员权限），返回实例地址与 T3 的配对链接；客户端经 Gateway 向 T3 兑换会话。
         配对凭据只出现在响应中，不写日志与审计。
         错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`（启动中，稍后重试）、`INSTANCE_STOPPED`、
@@ -8116,6 +8338,13 @@ components:
       schema:
         type: string
         enum: [success, failure]
+    ServiceAccountPath:
+      name: service_account
+      in: path
+      required: true
+      schema:
+        type: string
+        example: sa_01j9z3k6x8q2w5e7r9t1y3u5i7
     TenantHeader:
       name: X-OpenGent-Tenant
       in: header
@@ -10787,6 +11016,11 @@ components:
           maxLength: 100
         project_id:
           type: string
+        owner_id:
+          type: string
+          description: |
+            实例的归属成员。以服务账号调用时必填（需求文档 §6.2），归属成员必须能在该项目中创建实例，配额按归属成员计算；
+            以用户身份调用时只能省略或填本人。
         instance_class:
           type: string
           description: 规格的 key（项目可用的规格之一），默认为租户默认规格
@@ -10929,6 +11163,120 @@ components:
         finished_at:
           type: string
           format: date-time
+    ServiceAccount:
+      type: object
+      required: [id, name, description, role, project_ids, scopes, status, key_count, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          example: sa_01j9z3k6x8q2w5e7r9t1y3u5i7
+        name:
+          type: string
+        description:
+          type: string
+        role:
+          type: string
+          enum: [tenant_admin, project_admin, project_member]
+        project_ids:
+          type: array
+          description: 项目范围（项目角色时）；`tenant_admin` 时为空
+          items:
+            type: string
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [read, write]
+        status:
+          type: string
+          enum: [active, disabled]
+        key_count:
+          type: integer
+          description: 有效 Key 数量
+        last_used_at:
+          type: string
+          format: date-time
+          description: 任一 Key 最近一次使用的时间（按分钟粒度更新）
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    CreateServiceAccountRequest:
+      type: object
+      required: [name, role, scopes]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+        role:
+          type: string
+          enum: [tenant_admin, project_admin, project_member]
+        project_ids:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        scopes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [read, write]
+    UpdateServiceAccountRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 500
+        role:
+          type: string
+          enum: [tenant_admin, project_admin, project_member]
+        project_ids:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        scopes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [read, write]
+        status:
+          type: string
+          enum: [active, disabled]
+    CreateServiceAccountKeyRequest:
+      type: object
+      required: [name, expires_in_days]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        expires_in_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+        rotate_from:
+          type: string
+          description: 被轮换的旧 Key ID；旧 Key 在 `overlap_hours` 后失效
+        overlap_hours:
+          type: integer
+          minimum: 0
+          maximum: 168
+          description: 新旧 Key 并存的小时数（只在轮换时有效），默认 24
     ApiToken:
       type: object
       required: [id, name, prefix, last4, scopes, expires_at, created_at]

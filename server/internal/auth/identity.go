@@ -2,7 +2,10 @@
 // Refresh Token 与请求身份（需求文档 §6.2）。登录、刷新等用例编排在 service 层。
 package auth
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // Identity 是已认证的调用者。
 type Identity struct {
@@ -14,6 +17,11 @@ type Identity struct {
 	// TokenID 非空表示经个人 API Token 认证（M5 A1），Scopes 是该 Token 的权限范围（read / write）。
 	TokenID string
 	Scopes  []string
+}
+
+// IsServiceAccount 报告调用者是否为服务账号（经服务账号的 API Key 认证，M5 A2）。服务账号对应的用户记录 ID 以 sa_ 开头。
+func (id Identity) IsServiceAccount() bool {
+	return strings.HasPrefix(id.UserID, "sa_")
 }
 
 // HasScope 报告经 API Token 认证的调用者是否有该范围；登录会话不受范围限制。

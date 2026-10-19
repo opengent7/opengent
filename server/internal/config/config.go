@@ -183,6 +183,8 @@ type Auth struct {
 	// LoginRateLimit 是每个来源 IP 在 LoginRateWindow 内允许的登录请求数。
 	LoginRateLimit  int           `koanf:"login_rate_limit"`
 	LoginRateWindow time.Duration `koanf:"login_rate_window"`
+	// ServiceAccountRateLimit 是每个服务账号每分钟允许的 API 请求数（需求文档 §6.2：按服务账号单独限流）。
+	ServiceAccountRateLimit int `koanf:"service_account_rate_limit"`
 	// NativeRedirectURIs 是桌面端登录（授权码 + PKCE）允许跳回的地址，按完整字符串匹配。只接受自定义协议或回环地址的
 	// http（RFC 8252 第 7 节），避免授权码被送到任意网站。
 	NativeRedirectURIs []string `koanf:"native_redirect_uris"`
@@ -232,46 +234,47 @@ type Log struct {
 }
 
 var serverDefaults = map[string]any{
-	"http.addr":                     "127.0.0.1:8081",
-	"http.read_timeout":             "30s",
-	"http.max_body_bytes":           1 << 20,
-	"http.shutdown_timeout":         "20s",
-	"database.max_conns":            20,
-	"database.migrate_on_start":     true,
-	"database.app_role":             "opengent_app",
-	"log.level":                     "info",
-	"log.format":                    "json",
-	"auth.access_token_ttl":         "15m",
-	"auth.refresh_token_ttl":        "720h",
-	"auth.refresh_reuse_grace":      "30s",
-	"auth.lockout_threshold":        5,
-	"auth.lockout_duration":         "15m",
-	"auth.login_rate_limit":         20,
-	"auth.login_rate_window":        "1m",
-	"auth.native_redirect_uris":     []string{"opengent://auth/callback"},
-	"http.public_url":               "http://localhost:8080",
-	"http.env_domain":               defaultEnvDomain,
-	"http.env_scheme":               defaultEnvScheme,
-	"mail.from":                     "OpenGent <noreply@opengent.local>",
-	"tunnel.enroll_public_addr":     "localhost:8443",
-	"tunnel.hub_public_addr":        "localhost:8444",
-	"tunnel.server_name":            "localhost",
-	"tunnel.node_cert_ttl":          "720h",
-	"tunnel.registration_token_ttl": "24h",
-	"mail.require_tls":              true,
-	"lifecycle.workers":             10,
-	"lifecycle.ensure_timeout":      "15m",
-	"lifecycle.ready_timeout":       "5m",
-	"lifecycle.stop_grace":          "60s",
-	"lifecycle.idle_check_interval": "1m",
-	"objectstore.secure":            true,
-	"objectstore.region":            "us-east-1",
-	"objectstore.addressing_style":  AddressingAuto,
-	"objectstore.presign_ttl":       "15m",
-	"mail.timeout":                  "15s",
-	"bootstrap.admin_email":         "admin@opengent.local",
-	"bootstrap.admin_name":          "Super Admin",
-	"mode":                          ModeProduction,
+	"http.addr":                       "127.0.0.1:8081",
+	"http.read_timeout":               "30s",
+	"http.max_body_bytes":             1 << 20,
+	"http.shutdown_timeout":           "20s",
+	"database.max_conns":              20,
+	"database.migrate_on_start":       true,
+	"database.app_role":               "opengent_app",
+	"log.level":                       "info",
+	"log.format":                      "json",
+	"auth.access_token_ttl":           "15m",
+	"auth.refresh_token_ttl":          "720h",
+	"auth.refresh_reuse_grace":        "30s",
+	"auth.lockout_threshold":          5,
+	"auth.lockout_duration":           "15m",
+	"auth.login_rate_limit":           20,
+	"auth.login_rate_window":          "1m",
+	"auth.service_account_rate_limit": 600,
+	"auth.native_redirect_uris":       []string{"opengent://auth/callback"},
+	"http.public_url":                 "http://localhost:8080",
+	"http.env_domain":                 defaultEnvDomain,
+	"http.env_scheme":                 defaultEnvScheme,
+	"mail.from":                       "OpenGent <noreply@opengent.local>",
+	"tunnel.enroll_public_addr":       "localhost:8443",
+	"tunnel.hub_public_addr":          "localhost:8444",
+	"tunnel.server_name":              "localhost",
+	"tunnel.node_cert_ttl":            "720h",
+	"tunnel.registration_token_ttl":   "24h",
+	"mail.require_tls":                true,
+	"lifecycle.workers":               10,
+	"lifecycle.ensure_timeout":        "15m",
+	"lifecycle.ready_timeout":         "5m",
+	"lifecycle.stop_grace":            "60s",
+	"lifecycle.idle_check_interval":   "1m",
+	"objectstore.secure":              true,
+	"objectstore.region":              "us-east-1",
+	"objectstore.addressing_style":    AddressingAuto,
+	"objectstore.presign_ttl":         "15m",
+	"mail.timeout":                    "15s",
+	"bootstrap.admin_email":           "admin@opengent.local",
+	"bootstrap.admin_name":            "Super Admin",
+	"mode":                            ModeProduction,
 }
 
 // LoadServer 读取控制面配置。configFile 为空时只使用环境变量与默认值。
@@ -501,7 +504,7 @@ func (c *Server) Validate() error {
 	if a.AccessTokenTTL <= 0 || a.RefreshTokenTTL <= a.AccessTokenTTL {
 		errs = append(errs, errors.New("auth: access_token_ttl must be positive and shorter than refresh_token_ttl"))
 	}
-	if a.LockoutThreshold <= 0 || a.LockoutDuration <= 0 || a.LoginRateLimit <= 0 || a.LoginRateWindow <= 0 || a.RefreshReuseGrace < 0 {
+	if a.LockoutThreshold <= 0 || a.LockoutDuration <= 0 || a.LoginRateLimit <= 0 || a.LoginRateWindow <= 0 || a.ServiceAccountRateLimit <= 0 || a.RefreshReuseGrace < 0 {
 		errs = append(errs, errors.New("auth: lockout and rate limit settings must be positive"))
 	}
 	if u, err := url.Parse(c.HTTP.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.HTTP.PublicURL, "/") {

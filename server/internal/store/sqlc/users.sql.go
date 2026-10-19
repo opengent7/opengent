@@ -35,7 +35,7 @@ func (q *Queries) CountSuperAdmins(ctx context.Context) (int64, error) {
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (id, email, name, password_hash, is_super_admin, must_change_password)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at
+RETURNING id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at, kind
 `
 
 type CreateUserParams struct {
@@ -76,12 +76,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
 		&i.PreferencesUpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at FROM users WHERE id = $1
+SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at, kind FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id string) (User, error) {
@@ -106,12 +107,13 @@ func (q *Queries) GetUser(ctx context.Context, id string) (User, error) {
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
 		&i.PreferencesUpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at FROM users WHERE lower(email) = lower($1)
+SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at, kind FROM users WHERE lower(email) = lower($1)
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error) {
@@ -136,6 +138,7 @@ func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
 		&i.PreferencesUpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -205,7 +208,7 @@ SET name = CASE WHEN $1::boolean THEN $2::text ELSE name END,
     preferences_updated_at = CASE WHEN $7::boolean THEN now() ELSE preferences_updated_at END,
     updated_at = now()
 WHERE id = $9
-RETURNING id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at
+RETURNING id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at, kind
 `
 
 type UpdateUserProfileParams struct {
@@ -253,6 +256,7 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		&i.LockedUntil,
 		&i.PasswordChangedAt,
 		&i.PreferencesUpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }

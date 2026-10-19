@@ -98,3 +98,8 @@ func Valid(kind Kind, s string) bool {
 	_, err := ulid.ParseStrict(strings.ToUpper(strings.TrimPrefix(s, prefix)))
 	return err == nil
 }
+
+// IsServiceAccount 报告用户 ID 是否属于服务账号：服务账号对应的用户记录与服务账号同 ID（M5 A2）。
+func IsServiceAccount(userID string) bool {
+	return strings.HasPrefix(userID, string(ServiceAccount)+"_")
+}

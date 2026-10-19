@@ -70,6 +70,9 @@ func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
 		e.ActorID = "system"
 		if id, ok := auth.FromContext(ctx); ok {
 			e.ActorType, e.ActorID = ActorUser, id.UserID
+			if id.IsServiceAccount() {
+				e.ActorType = ActorServiceAccount
+			}
 		}
 	}
 	if e.Result == "" {
@@ -79,14 +82,14 @@ func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
 		if e.TenantID == "" {
 			e.TenantID = sc.TenantID
 		}
-		if e.ActorRole == "" && e.ActorType == ActorUser {
+		if e.ActorRole == "" && (e.ActorType == ActorUser || e.ActorType == ActorServiceAccount) {
 			e.ActorRole = sc.ActorRole()
 		}
 	} else if id, ok := auth.FromContext(ctx); ok && id.IsSuperAdmin && e.ActorRole == "" && e.ActorType == ActorUser {
 		e.ActorRole = "super_admin"
 	}
-	// 经个人 API Token 发起的操作记录 Token ID（M5 A1）。
-	if id, ok := auth.FromContext(ctx); ok && id.TokenID != "" && e.ActorType == ActorUser && e.ActorID == id.UserID {
+	// 经个人 API Token 或服务账号 Key 发起的操作记录 Token ID（M5 A1、A2）。
+	if id, ok := auth.FromContext(ctx); ok && id.TokenID != "" && e.ActorType != ActorSystem && e.ActorID == id.UserID {
 		merged := make(map[string]any, len(e.Params)+1)
 		for k, v := range e.Params {
 			merged[k] = v

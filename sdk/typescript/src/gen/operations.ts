@@ -194,6 +194,15 @@ export const operations = {
     setInstanceBindings: { method: "put", path: "/instances/{instance}/secret-bindings", operationId: "setInstanceSecretBindings" },
     update: { method: "patch", path: "/secrets/{secret}", operationId: "updateSecret" },
   },
+  serviceAccounts: {
+    create: { method: "post", path: "/service-accounts", operationId: "createServiceAccount" },
+    createKey: { method: "post", path: "/service-accounts/{service_account}/keys", operationId: "createServiceAccountKey" },
+    get: { method: "get", path: "/service-accounts/{service_account}", operationId: "getServiceAccount" },
+    list: { method: "get", path: "/service-accounts", operationId: "listServiceAccounts" },
+    listKeys: { method: "get", path: "/service-accounts/{service_account}/keys", operationId: "listServiceAccountKeys" },
+    revokeKey: { method: "delete", path: "/service-accounts/{service_account}/keys/{key}", operationId: "revokeServiceAccountKey" },
+    update: { method: "patch", path: "/service-accounts/{service_account}", operationId: "updateServiceAccount" },
+  },
   skills: {
     create: { method: "post", path: "/skills", operationId: "createSkill" },
     createVersion: { method: "post", path: "/skills/{skill}/versions", operationId: "createSkillVersion" },

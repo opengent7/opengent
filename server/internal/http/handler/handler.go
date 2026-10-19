@@ -35,6 +35,17 @@ type AuthService interface {
 	ExchangeNativeAuthorization(ctx context.Context, in service.NativeTokenInput) (*service.Tokens, error)
 }
 
+// SAService 是服务账号接口依赖的用例（*service.SAService 满足该接口）。
+type SAService interface {
+	List(ctx context.Context) ([]service.SAView, error)
+	Get(ctx context.Context, id string) (service.SAView, error)
+	Create(ctx context.Context, in service.SAInput) (service.SAView, error)
+	Update(ctx context.Context, id string, in service.SAInput) (service.SAView, error)
+	ListKeys(ctx context.Context, id string) ([]sqlc.ApiToken, error)
+	CreateKey(ctx context.Context, id string, in service.SAKeyInput) (sqlc.ApiToken, string, error)
+	RevokeKey(ctx context.Context, id, keyID string) error
+}
+
 // MeService 是当前用户视图依赖的用例（*service.MeService 满足该接口）。
 type MeService interface {
 	Get(ctx context.Context, id auth.Identity) (*service.Me, error)
@@ -171,6 +182,8 @@ type API struct {
 	SSO           SSOService
 	Targets       TargetService
 	Instances     InstanceService
+	// ServiceAccounts 是服务账号与其 API Key（M5 A2）。
+	ServiceAccounts SAService
 	// InstanceClasses 是实例规格。
 	InstanceClasses InstanceClassService
 	// Quotas 是三级配额。
