@@ -15,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -180,6 +181,57 @@ func TestCapabilityChangeAndQueueAreAtomic(t *testing.T) {
 	if first.Revision <= 0 || second.Revision <= first.Revision || len(second.Skills) != 0 {
 		t.Fatalf("empty plan revisions = %d, %d; skills = %d", first.Revision, second.Revision, len(second.Skills))
 	}
+}
+
+func TestManagedOnlyCapabilityPolicyAndQueueAreAtomic(t *testing.T) {
+	c, built := newNodeClientWith(t, nil)
+	w := setupWorld(t, c)
+	ctx := tenant.With(auth.WithIdentity(context.Background(), auth.Identity{UserID: mustUserID(t, c, w.adminA)}), tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
+	s := service.NewTenantService(db, audit.NewRecorder(clock.Real{}), nil, nil)
+	queueErr := errors.New("queue unavailable")
+	s.SetCapabilitySyncer(capabilitySyncFunc(func(ctx context.Context, tx pgx.Tx, tenantID, instanceID string) error {
+		if tenantID != w.tenantA || instanceID != "" {
+			t.Fatalf("policy must enqueue tenant fanout, got tenant %q instance %q", tenantID, instanceID)
+		}
+		if err := built.Lifecycle.Queue.EnqueueCapabilitySync(ctx, tx, tenantID, instanceID); err != nil {
+			return err
+		}
+		return queueErr
+	}))
+	policy := domain.DefaultSecurityPolicy()
+	policy.AllowMemberCapabilities = false
+	if _, err := s.SetSecurityPolicy(ctx, policy); !errors.Is(err, queueErr) {
+		t.Fatalf("set policy error = %v, want queue failure", err)
+	}
+	check := func(wantAllow bool, wantJobs int) {
+		t.Helper()
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			raw, err := q.GetTenantSecurityPolicy(ctx, w.tenantA)
+			if err != nil {
+				return err
+			}
+			got, err := domain.ParseSecurityPolicy(raw)
+			if err != nil {
+				return err
+			}
+			var jobs int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind='capability_sync' AND args->>'tenant_id'=$1`, w.tenantA).Scan(&jobs); err != nil {
+				return err
+			}
+			if got.AllowMemberCapabilities != wantAllow || jobs != wantJobs {
+				t.Fatalf("allow_member_capabilities/jobs = %v/%d, want %v/%d", got.AllowMemberCapabilities, jobs, wantAllow, wantJobs)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true, 0)
+	s.SetCapabilitySyncer(built.Lifecycle.Queue)
+	if _, err := s.SetSecurityPolicy(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	check(false, 1)
 }
 
 func TestCapabilityReconciliationRecoversFailedInstances(t *testing.T) {

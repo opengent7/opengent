@@ -269,6 +269,15 @@ const MaxConfigBytes = 160 << 20
 type SyncResult struct {
 	RestartRequired bool     `json:"restart_required"`
 	Warnings        []string `json:"warnings,omitempty"`
+	Removed         []string `json:"removed,omitempty"`
+}
+
+// writeSyncError 保留已完成清理的结果，避免部分失败后的重试丢失审计信息。
+func writeSyncError(w http.ResponseWriter, err error, res SyncResult) {
+	writeJSON(w, http.StatusUnprocessableEntity, struct {
+		SyncResult
+		Error string `json:"error"`
+	}{SyncResult: res, Error: err.Error()})
 }
 
 // Secret 是一个下发到实例的密钥。
@@ -313,9 +322,14 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
 	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: ex.Env, Files: ex.Files, Secrets: secrets, Capabilities: plan})
+	res := SyncResult{Warnings: ex.Warnings}
+	if resp != nil {
+		res.Warnings = append(res.Warnings, resp.Warnings...)
+		res.Removed = resp.Removed
+	}
 	if err != nil {
 		a.cfg.Logger.Warn("apply config", "error", err)
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		writeSyncError(w, err, res)
 		return
 	}
 	if resp.Stale {
@@ -324,9 +338,13 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.runEnv, a.provider = ex.Env, ex.Plan.CodexProvider
-	a.logWarnings(append(ex.Warnings, resp.Warnings...))
+	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
 		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins))
+	if len(res.Removed) > 0 {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -360,12 +378,15 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpSyncCapabilities, Capabilities: raw})
+	if resp != nil {
+		res.Warnings = append(res.Warnings, resp.Warnings...)
+		res.Removed = resp.Removed
+	}
 	if err != nil {
 		a.cfg.Logger.Warn("sync capabilities", "error", err)
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		writeSyncError(w, err, res)
 		return
 	}
-	res.Warnings = append(res.Warnings, resp.Warnings...)
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("capabilities synced", "skills", len(plan.Skills), "mcp", len(plan.MCP), "plugins", len(plan.Plugins),
 		"restart_required", res.RestartRequired)

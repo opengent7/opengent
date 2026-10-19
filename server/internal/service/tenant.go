@@ -37,7 +37,11 @@ type TenantService struct {
 	hasher   PasswordHasher
 	stops    InstanceStopper
 	notifier *notify.Notifier
+	capSync  CapabilitySyncer
 }
+
+// SetCapabilitySyncer 设置安全策略变更后的实例能力推送（应用组装时注入）。
+func (s *TenantService) SetCapabilitySyncer(syncer CapabilitySyncer) { s.capSync = syncer }
 
 // SetNotifier 设置通知（修改受控访问审批方式时通知全体成员）；不设置时只写审计。
 func (s *TenantService) SetNotifier(n *notify.Notifier) { s.notifier = n }
