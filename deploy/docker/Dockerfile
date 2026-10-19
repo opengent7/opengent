@@ -12,6 +12,7 @@ ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches/ patches/
 COPY admin-web/package.json admin-web/
 COPY sdk/typescript/package.json sdk/typescript/
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \

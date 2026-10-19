@@ -4,6 +4,14 @@ packages:
   - admin-web
   - sdk/typescript
 
+overrides:
+  # CVE-2021-3807: pretty-format's compatible range still resolved to 5.0.0.
+  ansi-regex@5.0.0: 5.0.1
+
+patchedDependencies:
+  # CVE-2026-93687: bound recursive brace/paren nesting until an upstream fix is released.
+  braces@3.0.3: patches/braces@3.0.3.patch
+
 catalog:
   "@tailwindcss/vite": 4.3.3
   "@types/node": 24.12.4

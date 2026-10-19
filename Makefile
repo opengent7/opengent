@@ -60,7 +60,7 @@ NO_PNPM := ; else echo "pnpm 不可用，跳过 admin-web"; fi
 
 test: ## 单元测试：go test + admin-web vp test
 	cd $(SERVER_DIR) && go test ./...
-	$(WEB) test $(NO_PNPM)
+	$(WEB) test && pnpm test:dependency-security $(NO_PNPM)
 
 test-int: ## 集成测试（testcontainers + 本机 Docker）
 	@# -p 1：多个包同时创建 / 删除 Docker 网络时，macOS 上（OrbStack / Docker Desktop）到新网络的路由会滞后，
