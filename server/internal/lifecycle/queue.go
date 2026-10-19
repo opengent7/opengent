@@ -302,6 +302,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &tenantPurgeWorker{c: c})
 	river.AddWorker(ws, &snapshotScheduleWorker{c: c})
 	river.AddWorker(ws, &runtimeRolloutWorker{c: c})
+	river.AddWorker(ws, &runtimeVerificationWorker{c: c})
 	river.AddWorker(ws, &egressSyncWorker{c: c})
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
@@ -319,6 +320,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(ReclaimCheckInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return ReclaimSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(time.Minute),
+			func() (river.JobArgs, *river.InsertOpts) { return RuntimeVerificationSweepArgs{}, nil },
 			nil,
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(RuntimeRolloutInterval),
@@ -531,5 +536,32 @@ func (w *runtimeRolloutWorker) Work(ctx context.Context, _ *river.Job[RuntimeRol
 }
 
 func (w *runtimeRolloutWorker) Timeout(*river.Job[RuntimeRolloutSweepArgs]) time.Duration {
+	return 5 * time.Minute
+}
+
+// RuntimeVerificationSweepArgs advances verification instances once per minute.
+type RuntimeVerificationSweepArgs struct{}
+
+// Kind implements river.JobArgs.
+func (RuntimeVerificationSweepArgs) Kind() string { return "runtime_verification_sweep" }
+
+// InsertOpts prevents overlapping sweeps across platform replicas.
+func (RuntimeVerificationSweepArgs) InsertOpts() river.InsertOpts {
+	return IdleSweepArgs{}.InsertOpts()
+}
+
+type runtimeVerificationWorker struct {
+	river.WorkerDefaults[RuntimeVerificationSweepArgs]
+	c *Controller
+}
+
+func (w *runtimeVerificationWorker) Work(ctx context.Context, _ *river.Job[RuntimeVerificationSweepArgs]) error {
+	if w.c.runtimeVerification == nil {
+		return nil
+	}
+	return w.c.runtimeVerification.SweepVerifications(ctx, timeNow())
+}
+
+func (*runtimeVerificationWorker) Timeout(*river.Job[RuntimeVerificationSweepArgs]) time.Duration {
 	return 5 * time.Minute
 }

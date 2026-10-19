@@ -49,7 +49,7 @@ func TestInstanceClasses(t *testing.T) {
 		t.Fatalf("created class: %v", r.body)
 	}
 	expect(t, c.do(http.MethodPost, "/instance-classes", build, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
-	bad := map[string]any{"key": "secure", "name": "Secure", "cpu_millis": 2000, "memory_bytes": 4 << 30, "disk_bytes": 20 << 30, "sandbox_level": "gvisor"}
+	bad := map[string]any{"key": "secure", "name": "Secure", "cpu_millis": 2000, "memory_bytes": 4 << 30, "disk_bytes": 20 << 30, "sandbox_level": "kata"}
 	expect(t, c.do(http.MethodPost, "/instance-classes", bad, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	bad = map[string]any{"key": "tiny", "name": "Tiny", "cpu_millis": 100, "memory_bytes": 4 << 30, "disk_bytes": 20 << 30}
 	expect(t, c.do(http.MethodPost, "/instance-classes", bad, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")

@@ -1,0 +1,28 @@
+-- name: CreateRuntimeVerification :one
+INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by)
+VALUES ($1, $2, $3, $4, $5) RETURNING *;
+
+-- name: GetLatestRuntimeVerification :one
+SELECT * FROM runtime_verifications WHERE runtime_version_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1;
+
+-- name: ListRuntimeVerifications :many
+SELECT * FROM runtime_verifications
+WHERE runtime_version_id = sqlc.arg(runtime_version_id)
+  AND (sqlc.narg(before_at)::timestamptz IS NULL OR (created_at, id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::text))
+ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(max_rows);
+
+-- name: ListUnfinishedRuntimeVerifications :many
+-- Include completed rows until their instance is purged, so cleanup survives crashes and transitional states.
+SELECT v.* FROM runtime_verifications v
+WHERE (sqlc.arg(after_id)::text = '' OR v.id > sqlc.arg(after_id))
+  AND (v.status IN ('pending', 'running') OR EXISTS (
+      SELECT 1 FROM agent_instances i WHERE i.tenant_id = v.tenant_id AND i.id = v.instance_id AND i.state <> 'purged'))
+ORDER BY v.id LIMIT sqlc.arg(max_rows);
+
+-- name: LockRuntimeVerification :one
+SELECT * FROM runtime_verifications WHERE id = $1 FOR UPDATE SKIP LOCKED;
+
+-- name: UpdateRuntimeVerification :one
+UPDATE runtime_verifications
+SET status = $2, instance_id = $3, report = $4, error = $5, finished_at = $6, updated_at = now()
+WHERE id = $1 RETURNING *;

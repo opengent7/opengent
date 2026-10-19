@@ -273,102 +273,7 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, in.IdempotencyKey, fingerprint); out != nil || err != nil {
-			if err != nil {
-				return err
-			}
-			return s.auditReplay(ctx, q, "createInstance", out)
-		}
-		project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: in.ProjectID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.NotFound("project")
-		}
-		if err != nil {
-			return err
-		}
-		role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: sc.TenantID, ProjectID: project.ID, UserID: p.UserID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if err := authz.CanProject(p, role, authz.ProjectCreateInstance); err != nil {
-			return err
-		}
-		if ids.IsServiceAccount(p.UserID) {
-			if err := checkInstanceOwner(ctx, q, project, ownerID); err != nil {
-				return err
-			}
-		}
-		if err := projectActive(project); err != nil {
-			return err
-		}
-		cls, err := resolveInstanceClass(ctx, q, sc.TenantID, project.ID, in.InstanceClass)
-		if err != nil {
-			return err
-		}
-		class := classResources(cls)
-		var targetID pgtype.Text
-		if in.TargetID != "" {
-			targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-				TenantID: sc.TenantID, ProjectIds: []string{project.ID}, TargetID: text(in.TargetID),
-			})
-			if err != nil {
-				return err
-			}
-			if len(targets) == 0 {
-				return errs.NotFound("target")
-			}
-			if !domain.TargetTypeAllowed(cls.AllowedTargetTypes, targets[0].Type) {
-				return invalidArgument("target_id", domain.ErrTargetTypeNotAllowed)
-			}
-			targetID = text(in.TargetID)
-		}
-		rv, err := q.GetDefaultRuntimeVersion(ctx)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNoDefaultRuntime
-		}
-		if err != nil {
-			return err
-		}
-		if err := s.checkQuota(ctx, q, project, ownerID, class, true); err != nil {
-			return err
-		}
-		// 实例的沙箱等级取规格与租户最低等级中较强者（规格在租户提高最低等级前保存时可能更弱）。
-		minLevel, err := tenantMinSandboxLevel(ctx, q, sc.TenantID)
-		if err != nil {
-			return err
-		}
-		inst, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
-			ID: ids.New(ids.Instance), TenantID: sc.TenantID, ProjectID: project.ID, OwnerID: ownerID, Name: name,
-			TargetID: targetID, InstanceClass: class.Key, CpuMillis: class.CPUMillis, MemoryBytes: class.MemoryBytes,
-			DiskBytes: class.DiskBytes, RuntimeVersionID: rv.ID, Image: rv.ImageRef, SandboxLevel: domain.StrongerSandbox(cls.SandboxLevel, minLevel),
-		})
-		if isUniqueViolation(err) {
-			return errs.New(errs.CodeConflict, "an instance with this name already exists").WithDetails(map[string]any{"field": "name"})
-		}
-		if err != nil {
-			return err
-		}
-		if len(in.SecretIDs) > 0 {
-			if err := bindInstanceSecrets(ctx, q, inst, in.SecretIDs, !ids.IsServiceAccount(p.UserID)); err != nil {
-				return err
-			}
-		}
-		op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpCreate, domain.StatePending,
-			lifecycle.Actor{UserID: p.UserID}, in.IdempotencyKey)
-		if err != nil {
-			return err
-		}
-		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
-			return err
-		}
-		out = &InstanceOp{Instance: inst, Operation: op}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "createInstance", ResourceType: "instance", ResourceID: inst.ID,
-			Params: map[string]any{
-				"name": name, "project_id": project.ID, "instance_class": class.Key, "target_id": in.TargetID,
-				"runtime_version_id": rv.ID, "operation_id": op.ID, "secret_ids": in.SecretIDs, "owner_id": ownerID,
-			},
-		})
+		return s.createInTx(ctx, q, tx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, p, in, ownerID, "", lifecycle.Actor{UserID: p.UserID}, name, fingerprint, &out)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create instance: %w", instanceErr(err))
@@ -947,4 +852,120 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, insts []sqlc.Agent
 		return nil, fmt.Errorf("lifecycle times: %w", err)
 	}
 	return out, nil
+}
+
+// createInTx is shared by member creation and platform verification. The caller owns the transaction,
+// so a verification and its explicit-runtime instance cannot become detached after a crash.
+func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, sc store.Scope, p authz.Principal,
+	in CreateInstanceInput, ownerID, runtimeID string, actor lifecycle.Actor, name string, fingerprint string, out **InstanceOp,
+) error {
+	var err error
+	if *out, err = s.replay(ctx, q, sc.TenantID, p.UserID, in.IdempotencyKey, fingerprint); *out != nil || err != nil {
+		if err != nil {
+			return err
+		}
+		return s.auditReplay(ctx, q, "createInstance", *out)
+	}
+	project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: in.ProjectID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.NotFound("project")
+	}
+	if err != nil {
+		return err
+	}
+	role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: sc.TenantID, ProjectID: project.ID, UserID: p.UserID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err := authz.CanProject(p, role, authz.ProjectCreateInstance); err != nil {
+		return err
+	}
+	if ids.IsServiceAccount(p.UserID) || actor.System {
+		if err := checkInstanceOwner(ctx, q, project, ownerID); err != nil {
+			return err
+		}
+	}
+	if err := projectActive(project); err != nil {
+		return err
+	}
+	cls, err := resolveInstanceClass(ctx, q, sc.TenantID, project.ID, in.InstanceClass)
+	if err != nil {
+		return err
+	}
+	class := classResources(cls)
+	var targetID pgtype.Text
+	if in.TargetID != "" {
+		targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+			TenantID: sc.TenantID, ProjectIds: []string{project.ID}, TargetID: text(in.TargetID),
+		})
+		if err != nil {
+			return err
+		}
+		if len(targets) == 0 {
+			return errs.NotFound("target")
+		}
+		if !domain.TargetTypeAllowed(cls.AllowedTargetTypes, targets[0].Type) {
+			return invalidArgument("target_id", domain.ErrTargetTypeNotAllowed)
+		}
+		targetID = text(in.TargetID)
+	}
+	var rv sqlc.RuntimeVersion
+	if runtimeID == "" {
+		rv, err = q.GetDefaultRuntimeVersion(ctx)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoDefaultRuntime
+		}
+	} else {
+		rv, err = q.GetRuntimeVersion(ctx, runtimeID)
+		if err == nil && rv.Status == domain.RuntimeBlocked {
+			return errs.New(errs.CodeInvalidState, "runtime version is blocked")
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.checkQuota(ctx, q, project, ownerID, class, true); err != nil {
+		return err
+	}
+	// 实例的沙箱等级取规格与租户最低等级中较强者（规格在租户提高最低等级前保存时可能更弱）。
+	minLevel, err := tenantMinSandboxLevel(ctx, q, sc.TenantID)
+	if err != nil {
+		return err
+	}
+	inst, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
+		ID: ids.New(ids.Instance), TenantID: sc.TenantID, ProjectID: project.ID, OwnerID: ownerID, Name: name,
+		TargetID: targetID, InstanceClass: class.Key, CpuMillis: class.CPUMillis, MemoryBytes: class.MemoryBytes,
+		DiskBytes: class.DiskBytes, RuntimeVersionID: rv.ID, Image: rv.ImageRef, SandboxLevel: domain.StrongerSandbox(cls.SandboxLevel, minLevel),
+	})
+	if isUniqueViolation(err) {
+		return errs.New(errs.CodeConflict, "an instance with this name already exists").WithDetails(map[string]any{"field": "name"})
+	}
+	if err != nil {
+		return err
+	}
+	if len(in.SecretIDs) > 0 {
+		if err := bindInstanceSecrets(ctx, q, inst, in.SecretIDs, !ids.IsServiceAccount(p.UserID)); err != nil {
+			return err
+		}
+	}
+	op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpCreate, domain.StatePending,
+		actor, in.IdempotencyKey)
+	if err != nil {
+		return err
+	}
+	if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
+		return err
+	}
+	*out = &InstanceOp{Instance: inst, Operation: op}
+	entry := audit.Entry{
+		TenantID: sc.TenantID, Action: "createInstance", ResourceType: "instance", ResourceID: inst.ID,
+		Params: map[string]any{
+			"name": name, "project_id": project.ID, "instance_class": class.Key, "target_id": in.TargetID,
+			"runtime_version_id": rv.ID, "operation_id": op.ID, "secret_ids": in.SecretIDs, "owner_id": ownerID,
+		},
+	}
+	if actor.System {
+		entry.ActorType, entry.ActorID = audit.ActorSystem, "runtime-verification"
+	}
+	return s.audit.Record(ctx, q, entry)
 }

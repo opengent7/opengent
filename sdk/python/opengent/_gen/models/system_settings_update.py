@@ -7,6 +7,7 @@ from typing import (
   Optional,
   TextIO,
   TypeVar,
+  Union,
   cast,
 )
 
@@ -20,6 +21,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
   from ..models.branding import Branding
+  from ..models.runtime_verification_settings import RuntimeVerificationSettings
 
 
 
@@ -36,11 +38,13 @@ class SystemSettingsUpdate:
             branding (Branding):
             default_locale (SystemSettingsUpdateDefaultLocale):
             default_timezone (str):
+            verification (Union[Unset, RuntimeVerificationSettings]): 平台运行验证实例的位置；省略时保留已有配置。owner 必须是可在该项目创建实例的有效成员。
      """
 
     branding: 'Branding'
     default_locale: SystemSettingsUpdateDefaultLocale
     default_timezone: str
+    verification: Union[Unset, 'RuntimeVerificationSettings'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -49,11 +53,16 @@ class SystemSettingsUpdate:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.branding import Branding
+        from ..models.runtime_verification_settings import RuntimeVerificationSettings
         branding = self.branding.to_dict()
 
         default_locale = self.default_locale.value
 
         default_timezone = self.default_timezone
+
+        verification: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.verification, Unset):
+            verification = self.verification.to_dict()
 
 
         field_dict: dict[str, Any] = {}
@@ -63,6 +72,8 @@ class SystemSettingsUpdate:
             "default_locale": default_locale,
             "default_timezone": default_timezone,
         })
+        if verification is not UNSET:
+            field_dict["verification"] = verification
 
         return field_dict
 
@@ -71,6 +82,7 @@ class SystemSettingsUpdate:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.branding import Branding
+        from ..models.runtime_verification_settings import RuntimeVerificationSettings
         d = dict(src_dict)
         branding = Branding.from_dict(d.pop("branding"))
 
@@ -84,10 +96,21 @@ class SystemSettingsUpdate:
 
         default_timezone = d.pop("default_timezone")
 
+        _verification = d.pop("verification", UNSET)
+        verification: Union[Unset, RuntimeVerificationSettings]
+        if isinstance(_verification,  Unset):
+            verification = UNSET
+        else:
+            verification = RuntimeVerificationSettings.from_dict(_verification)
+
+
+
+
         system_settings_update = cls(
             branding=branding,
             default_locale=default_locale,
             default_timezone=default_timezone,
+            verification=verification,
         )
 
 

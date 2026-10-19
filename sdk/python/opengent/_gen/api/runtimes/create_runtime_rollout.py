@@ -109,8 +109,8 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, RuntimeRollout]]:
     """ 创建 Runtime 发布计划并设为平台默认版本
 
-     超级管理员；目标版本必须已发布；最多一个 active 或 paused
-    计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+     超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused
+    计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -146,8 +146,8 @@ def sync(
 ) -> Optional[Union[ErrorBody, RuntimeRollout]]:
     """ 创建 Runtime 发布计划并设为平台默认版本
 
-     超级管理员；目标版本必须已发布；最多一个 active 或 paused
-    计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+     超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused
+    计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -178,8 +178,8 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, RuntimeRollout]]:
     """ 创建 Runtime 发布计划并设为平台默认版本
 
-     超级管理员；目标版本必须已发布；最多一个 active 或 paused
-    计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+     超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused
+    计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
@@ -215,8 +215,8 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, RuntimeRollout]]:
     """ 创建 Runtime 发布计划并设为平台默认版本
 
-     超级管理员；目标版本必须已发布；最多一个 active 或 paused
-    计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+     超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused
+    计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
 
     Args:
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.

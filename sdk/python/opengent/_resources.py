@@ -109,6 +109,7 @@ from ._gen.models.list_my_sessions_response_200 import ListMySessionsResponse200
 from ._gen.models.list_plans_response_200 import ListPlansResponse200
 from ._gen.models.list_platform_audit_logs_result import ListPlatformAuditLogsResult
 from ._gen.models.list_project_members_response_200 import ListProjectMembersResponse200
+from ._gen.models.list_runtime_verifications_response_200 import ListRuntimeVerificationsResponse200
 from ._gen.models.list_runtimes_response_200 import ListRuntimesResponse200
 from ._gen.models.list_secrets_scope import ListSecretsScope
 from ._gen.models.list_service_account_keys_response_200 import ListServiceAccountKeysResponse200
@@ -153,6 +154,8 @@ from ._gen.models.reject_signup_request_body import RejectSignupRequestBody
 from ._gen.models.restore_instance_request import RestoreInstanceRequest
 from ._gen.models.runtime_rollout import RuntimeRollout
 from ._gen.models.runtime_rollout_list import RuntimeRolloutList
+from ._gen.models.runtime_verification import RuntimeVerification
+from ._gen.models.runtime_verification_override import RuntimeVerificationOverride
 from ._gen.models.runtime_version import RuntimeVersion
 from ._gen.models.sandbox_credential import SandboxCredential
 from ._gen.models.sandbox_credential_input import SandboxCredentialInput
@@ -830,6 +833,10 @@ from ._gen.api.runtimes.list_runtime_rollouts import (
     sync_detailed as _list_runtime_rollouts_sync,
     asyncio_detailed as _list_runtime_rollouts_async,
 )
+from ._gen.api.runtimes.list_runtime_verifications import (
+    sync_detailed as _list_runtime_verifications_sync,
+    asyncio_detailed as _list_runtime_verifications_async,
+)
 from ._gen.api.runtimes.list_runtimes import (
     sync_detailed as _list_runtimes_sync,
     asyncio_detailed as _list_runtimes_async,
@@ -853,6 +860,10 @@ from ._gen.api.runtimes.resume_runtime_rollout import (
 from ._gen.api.runtimes.set_default_runtime import (
     sync_detailed as _set_default_runtime_sync,
     asyncio_detailed as _set_default_runtime_async,
+)
+from ._gen.api.runtimes.verify_runtime import (
+    sync_detailed as _verify_runtime_sync,
+    asyncio_detailed as _verify_runtime_async,
 )
 from ._gen.api.secrets.create_secret import (
     sync_detailed as _create_secret_sync,
@@ -2728,6 +2739,16 @@ class RuntimesResource:
         """listRuntimeRollouts（GET /runtime-rollouts）。"""
         return _ok(_list_runtime_rollouts_sync(client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
 
+    def list_verifications(
+        self, runtime_version: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ListRuntimeVerificationsResponse200:
+        """listRuntimeVerifications（GET /runtimes/{runtime_version}/verifications）。"""
+        return _ok(
+            _list_runtime_verifications_sync(
+                runtime_version, client=self._c._raw, page_size=page_size, page_token=page_token
+            )
+        )  # type: ignore[return-value]
+
     def pause_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
         """pauseRuntimeRollout（POST /runtime-rollouts/{rollout}:pause）。"""
         return _ok(_pause_runtime_rollout_sync(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
@@ -2748,9 +2769,17 @@ class RuntimesResource:
         """resumeRuntimeRollout（POST /runtime-rollouts/{rollout}:resume）。"""
         return _ok(_resume_runtime_rollout_sync(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
-    def set_default(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
+    def set_default(
+        self, runtime_version: str, *, body: RuntimeVerificationOverride, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RuntimeVersion:
         """setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。"""
-        return _ok(_set_default_runtime_sync(runtime_version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(
+            _set_default_runtime_sync(runtime_version, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
+    def verify(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVerification:
+        """verifyRuntime（POST /runtimes/{runtime_version}:verify）。"""
+        return _ok(_verify_runtime_sync(runtime_version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
 
 class SecretsResource:
@@ -5085,6 +5114,16 @@ class AsyncRuntimesResource:
         """listRuntimeRollouts（GET /runtime-rollouts）。"""
         return _ok(await _list_runtime_rollouts_async(client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
 
+    async def list_verifications(
+        self, runtime_version: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ListRuntimeVerificationsResponse200:
+        """listRuntimeVerifications（GET /runtimes/{runtime_version}/verifications）。"""
+        return _ok(
+            await _list_runtime_verifications_async(
+                runtime_version, client=self._c._raw, page_size=page_size, page_token=page_token
+            )
+        )  # type: ignore[return-value]
+
     async def pause_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
         """pauseRuntimeRollout（POST /runtime-rollouts/{rollout}:pause）。"""
         return _ok(await _pause_runtime_rollout_async(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
@@ -5107,11 +5146,19 @@ class AsyncRuntimesResource:
         """resumeRuntimeRollout（POST /runtime-rollouts/{rollout}:resume）。"""
         return _ok(await _resume_runtime_rollout_async(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
-    async def set_default(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
+    async def set_default(
+        self, runtime_version: str, *, body: RuntimeVerificationOverride, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RuntimeVersion:
         """setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。"""
         return _ok(
-            await _set_default_runtime_async(runtime_version, client=self._c._raw, idempotency_key=idempotency_key)
+            await _set_default_runtime_async(
+                runtime_version, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
         )  # type: ignore[return-value]
+
+    async def verify(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVerification:
+        """verifyRuntime（POST /runtimes/{runtime_version}:verify）。"""
+        return _ok(await _verify_runtime_async(runtime_version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
 
 class AsyncSecretsResource:
@@ -5837,6 +5884,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "promoteRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:promote"),
     "listRuntimes": ("GET", "/runtimes"),
     "createRuntime": ("POST", "/runtimes"),
+    "verifyRuntime": ("POST", "/runtimes/{runtime_version}:verify"),
+    "listRuntimeVerifications": ("GET", "/runtimes/{runtime_version}/verifications"),
     "publishRuntime": ("POST", "/runtimes/{runtime_version}:publish"),
     "setDefaultRuntime": ("POST", "/runtimes/{runtime_version}:set-default"),
     "deprecateRuntime": ("POST", "/runtimes/{runtime_version}:deprecate"),

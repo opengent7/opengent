@@ -161,7 +161,11 @@ func (a *API) PublishRuntime(ctx context.Context, req gen.PublishRuntimeRequestO
 
 // SetDefaultRuntime 设为默认版本。
 func (a *API) SetDefaultRuntime(ctx context.Context, req gen.SetDefaultRuntimeRequestObject) (gen.SetDefaultRuntimeResponseObject, error) {
-	dto, err := a.changeRuntime(ctx, req.RuntimeVersion, "set-default", "")
+	override := gen.RuntimeVerificationOverride{}
+	if req.Body != nil {
+		override = *req.Body
+	}
+	dto, err := a.changeRuntime(ctx, req.RuntimeVersion, "set-default", deref(override.Reason), deref(override.Force))
 	if err != nil {
 		return nil, err
 	}
@@ -189,8 +193,8 @@ func (a *API) BlockRuntime(ctx context.Context, req gen.BlockRuntimeRequestObjec
 	return gen.BlockRuntime200JSONResponse(dto), nil
 }
 
-func (a *API) changeRuntime(ctx context.Context, ref, op, reason string) (gen.RuntimeVersion, error) {
-	r, err := a.Catalog.ChangeRuntime(ctx, ref, op, reason)
+func (a *API) changeRuntime(ctx context.Context, ref, op, reason string, force ...bool) (gen.RuntimeVersion, error) {
+	r, err := a.Catalog.ChangeRuntime(ctx, ref, op, reason, force...)
 	if err != nil {
 		return gen.RuntimeVersion{}, err
 	}
@@ -219,14 +223,18 @@ func agentVersionDTO(v service.AgentVersionView) gen.AgentVersion {
 	return out
 }
 
-func runtimeDTO(r sqlc.RuntimeVersion) (gen.RuntimeVersion, error) {
+func runtimeDTO(r service.RuntimeVersionView) (gen.RuntimeVersion, error) {
 	constraints := map[string]string{}
 	if err := json.Unmarshal(r.AgentConstraints, &constraints); err != nil {
 		return gen.RuntimeVersion{}, err
 	}
-	return gen.RuntimeVersion{
+	out := gen.RuntimeVersion{
 		Id: r.ID, Version: r.Version, Image: r.ImageRef, T3Version: r.T3Version,
 		RuntimeAgentVersion: r.RuntimeAgentVersion, MinClientVersion: r.MinClientVersion, AgentConstraints: constraints,
 		Status: gen.RuntimeVersionStatus(r.Status), IsDefault: r.IsDefault, BlockedReason: r.BlockedReason, CreatedAt: r.CreatedAt.Time,
-	}, nil
+	}
+	if v := r.LatestVerification; v != nil {
+		out.LatestVerification = &gen.RuntimeVerificationSummary{Id: v.ID, Status: gen.RuntimeVerificationSummaryStatus(v.Status), FinishedAt: timePtr(v.FinishedAt)}
+	}
+	return out, nil
 }

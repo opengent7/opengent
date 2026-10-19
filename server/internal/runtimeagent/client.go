@@ -10,6 +10,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+
+	"github.com/opengent7/opengent/server/internal/oginit"
 )
 
 // ControlPort 是 Runtime Agent 的 mTLS 控制端口。
@@ -228,5 +230,15 @@ func (c *Client) jobStatus(ctx context.Context, path string) (JobStatus, error) 
 	if errors.As(err, &se) && se.Code == http.StatusNotFound {
 		return out, ErrNoJob
 	}
+	return out, err
+}
+
+// Check is an instance self-check result, containing no configuration or credentials.
+type Check = oginit.Check
+
+// SelfCheck verifies the T3 and agent CLIs, agent home, and running Runtime.
+func (c *Client) SelfCheck(ctx context.Context) ([]Check, error) {
+	var out []Check
+	err := c.do(ctx, http.MethodGet, "/v1/selfcheck", nil, &out, http.StatusOK)
 	return out, err
 }

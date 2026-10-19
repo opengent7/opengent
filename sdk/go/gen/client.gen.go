@@ -1803,6 +1803,75 @@ func (e RuntimeRolloutStrategy) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeVerificationStatus.
+const (
+	RuntimeVerificationStatusFailed  RuntimeVerificationStatus = "failed"
+	RuntimeVerificationStatusPassed  RuntimeVerificationStatus = "passed"
+	RuntimeVerificationStatusPending RuntimeVerificationStatus = "pending"
+	RuntimeVerificationStatusRunning RuntimeVerificationStatus = "running"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeVerificationStatus enum.
+func (e RuntimeVerificationStatus) Valid() bool {
+	switch e {
+	case RuntimeVerificationStatusFailed:
+		return true
+	case RuntimeVerificationStatusPassed:
+		return true
+	case RuntimeVerificationStatusPending:
+		return true
+	case RuntimeVerificationStatusRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeVerificationCheckStatus.
+const (
+	Fail RuntimeVerificationCheckStatus = "fail"
+	Pass RuntimeVerificationCheckStatus = "pass"
+	Skip RuntimeVerificationCheckStatus = "skip"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeVerificationCheckStatus enum.
+func (e RuntimeVerificationCheckStatus) Valid() bool {
+	switch e {
+	case Fail:
+		return true
+	case Pass:
+		return true
+	case Skip:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeVerificationSummaryStatus.
+const (
+	RuntimeVerificationSummaryStatusFailed  RuntimeVerificationSummaryStatus = "failed"
+	RuntimeVerificationSummaryStatusPassed  RuntimeVerificationSummaryStatus = "passed"
+	RuntimeVerificationSummaryStatusPending RuntimeVerificationSummaryStatus = "pending"
+	RuntimeVerificationSummaryStatusRunning RuntimeVerificationSummaryStatus = "running"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeVerificationSummaryStatus enum.
+func (e RuntimeVerificationSummaryStatus) Valid() bool {
+	switch e {
+	case RuntimeVerificationSummaryStatusFailed:
+		return true
+	case RuntimeVerificationSummaryStatusPassed:
+		return true
+	case RuntimeVerificationSummaryStatusPending:
+		return true
+	case RuntimeVerificationSummaryStatusRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeVersionStatus.
 const (
 	RuntimeVersionStatusBlocked    RuntimeVersionStatus = "blocked"
@@ -3957,10 +4026,14 @@ type CreateRuntimeRequest struct {
 // CreateRuntimeRolloutRequest defines model for CreateRuntimeRolloutRequest.
 type CreateRuntimeRolloutRequest struct {
 	// CanaryPercent 仅 canary 使用；其他策略为 100
-	CanaryPercent           *int                                `json:"canary_percent,omitempty"`
-	FailureThresholdPercent *int                                `json:"failure_threshold_percent,omitempty"`
-	RuntimeVersionId        string                              `json:"runtime_version_id"`
-	Strategy                CreateRuntimeRolloutRequestStrategy `json:"strategy"`
+	CanaryPercent           *int  `json:"canary_percent,omitempty"`
+	FailureThresholdPercent *int  `json:"failure_threshold_percent,omitempty"`
+	Force                   *bool `json:"force,omitempty"`
+
+	// Reason force=true 时必填；绕过验证门禁并审计
+	Reason           *string                             `json:"reason,omitempty"`
+	RuntimeVersionId string                              `json:"runtime_version_id"`
+	Strategy         CreateRuntimeRolloutRequestStrategy `json:"strategy"`
 }
 
 // CreateRuntimeRolloutRequestStrategy defines model for CreateRuntimeRolloutRequest.Strategy.
@@ -5383,6 +5456,67 @@ type RuntimeRolloutProgress struct {
 	Upgrading         int64 `json:"upgrading"`
 }
 
+// RuntimeVerification defines model for RuntimeVerification.
+type RuntimeVerification struct {
+	CreatedAt        time.Time                 `json:"created_at"`
+	CreatedBy        string                    `json:"created_by"`
+	Error            string                    `json:"error"`
+	FinishedAt       *time.Time                `json:"finished_at,omitempty"`
+	Id               string                    `json:"id"`
+	InstanceId       *string                   `json:"instance_id,omitempty"`
+	Report           RuntimeVerificationReport `json:"report"`
+	RuntimeVersionId string                    `json:"runtime_version_id"`
+	Status           RuntimeVerificationStatus `json:"status"`
+	TenantId         string                    `json:"tenant_id"`
+	UpdatedAt        time.Time                 `json:"updated_at"`
+}
+
+// RuntimeVerificationStatus defines model for RuntimeVerification.Status.
+type RuntimeVerificationStatus string
+
+// RuntimeVerificationCheck defines model for RuntimeVerificationCheck.
+type RuntimeVerificationCheck struct {
+	Detail string                         `json:"detail"`
+	Name   string                         `json:"name"`
+	Status RuntimeVerificationCheckStatus `json:"status"`
+}
+
+// RuntimeVerificationCheckStatus defines model for RuntimeVerificationCheck.Status.
+type RuntimeVerificationCheckStatus string
+
+// RuntimeVerificationOverride defines model for RuntimeVerificationOverride.
+type RuntimeVerificationOverride struct {
+	Force *bool `json:"force,omitempty"`
+
+	// Reason force=true 时必须非空，记入审计
+	Reason *string `json:"reason,omitempty"`
+}
+
+// RuntimeVerificationReport defines model for RuntimeVerificationReport.
+type RuntimeVerificationReport struct {
+	Checks     []RuntimeVerificationCheck `json:"checks"`
+	DurationMs *int64                     `json:"duration_ms,omitempty"`
+	StartedAt  *time.Time                 `json:"started_at,omitempty"`
+}
+
+// RuntimeVerificationSettings 平台运行验证实例的位置；省略时保留已有配置。owner 必须是可在该项目创建实例的有效成员。
+type RuntimeVerificationSettings struct {
+	InstanceClass *string `json:"instance_class,omitempty"`
+	OwnerId       string  `json:"owner_id"`
+	ProjectId     string  `json:"project_id"`
+	TenantId      string  `json:"tenant_id"`
+}
+
+// RuntimeVerificationSummary defines model for RuntimeVerificationSummary.
+type RuntimeVerificationSummary struct {
+	FinishedAt *time.Time                       `json:"finished_at,omitempty"`
+	Id         string                           `json:"id"`
+	Status     RuntimeVerificationSummaryStatus `json:"status"`
+}
+
+// RuntimeVerificationSummaryStatus defines model for RuntimeVerificationSummary.Status.
+type RuntimeVerificationSummaryStatus string
+
 // RuntimeVersion defines model for RuntimeVersion.
 type RuntimeVersion struct {
 	// AgentConstraints 各 Agent 的兼容版本范围，键为 Agent key
@@ -5392,13 +5526,14 @@ type RuntimeVersion struct {
 	Id               string            `json:"id"`
 
 	// Image 固定 digest 的镜像引用
-	Image               string               `json:"image"`
-	IsDefault           bool                 `json:"is_default"`
-	MinClientVersion    string               `json:"min_client_version"`
-	RuntimeAgentVersion string               `json:"runtime_agent_version"`
-	Status              RuntimeVersionStatus `json:"status"`
-	T3Version           string               `json:"t3_version"`
-	Version             string               `json:"version"`
+	Image               string                      `json:"image"`
+	IsDefault           bool                        `json:"is_default"`
+	LatestVerification  *RuntimeVerificationSummary `json:"latest_verification,omitempty"`
+	MinClientVersion    string                      `json:"min_client_version"`
+	RuntimeAgentVersion string                      `json:"runtime_agent_version"`
+	Status              RuntimeVersionStatus        `json:"status"`
+	T3Version           string                      `json:"t3_version"`
+	Version             string                      `json:"version"`
 }
 
 // RuntimeVersionStatus defines model for RuntimeVersion.Status.
@@ -5958,6 +6093,9 @@ type SystemSettings struct {
 	// PublicUrl 部署配置 `http.public_url`
 	PublicUrl *string   `json:"public_url,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// Verification 平台运行验证实例的位置；省略时保留已有配置。owner 必须是可在该项目创建实例的有效成员。
+	Verification *RuntimeVerificationSettings `json:"verification,omitempty"`
 }
 
 // SystemSettingsDefaultLocale defines model for SystemSettings.DefaultLocale.
@@ -5968,6 +6106,9 @@ type SystemSettingsUpdate struct {
 	Branding        Branding                          `json:"branding"`
 	DefaultLocale   SystemSettingsUpdateDefaultLocale `json:"default_locale"`
 	DefaultTimezone string                            `json:"default_timezone"`
+
+	// Verification 平台运行验证实例的位置；省略时保留已有配置。owner 必须是可在该项目创建实例的有效成员。
+	Verification *RuntimeVerificationSettings `json:"verification,omitempty"`
 }
 
 // SystemSettingsUpdateDefaultLocale defines model for SystemSettingsUpdate.DefaultLocale.
@@ -7601,6 +7742,14 @@ type CreateRuntimeParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// ListRuntimeVerificationsParams defines parameters for ListRuntimeVerifications.
+type ListRuntimeVerificationsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+}
+
 // BlockRuntimeParams defines parameters for BlockRuntime.
 type BlockRuntimeParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -7621,6 +7770,12 @@ type PublishRuntimeParams struct {
 
 // SetDefaultRuntimeParams defines parameters for SetDefaultRuntime.
 type SetDefaultRuntimeParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// VerifyRuntimeParams defines parameters for VerifyRuntime.
+type VerifyRuntimeParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -8417,6 +8572,9 @@ type CreateRuntimeJSONRequestBody = CreateRuntimeRequest
 
 // BlockRuntimeJSONRequestBody defines body for BlockRuntime for application/json ContentType.
 type BlockRuntimeJSONRequestBody = BlockRequest
+
+// SetDefaultRuntimeJSONRequestBody defines body for SetDefaultRuntime for application/json ContentType.
+type SetDefaultRuntimeJSONRequestBody = RuntimeVerificationOverride
 
 // CreateSecretJSONRequestBody defines body for CreateSecret for application/json ContentType.
 type CreateSecretJSONRequestBody = CreateSecretRequest
@@ -10566,7 +10724,7 @@ type ClientInterface interface {
 
 	// CreateRuntimeRolloutWithBody 创建 Runtime 发布计划并设为平台默认版本
 	//
-	// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	// 超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused 计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -10575,7 +10733,7 @@ type ClientInterface interface {
 
 	// CreateRuntimeRollout 创建 Runtime 发布计划并设为平台默认版本
 	//
-	// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	// 超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused 计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -10655,6 +10813,13 @@ type ClientInterface interface {
 	// Corresponds with POST /runtimes (the `CreateRuntime` operationId).
 	CreateRuntime(ctx context.Context, params *CreateRuntimeParams, body CreateRuntimeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListRuntimeVerifications 查询 Runtime 验证报告
+	//
+	// 超级管理员；最新优先，游标分页。错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`。.
+	//
+	// Corresponds with GET /runtimes/{runtime_version}/verifications (the `ListRuntimeVerifications` operationId).
+	ListRuntimeVerifications(ctx context.Context, runtimeVersion string, params *ListRuntimeVerificationsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// BlockRuntimeWithBody 拉黑 Runtime 版本
 	//
 	// 超级管理员，必须填写原因；默认版本不能拉黑。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
@@ -10687,12 +10852,30 @@ type ClientInterface interface {
 	// Corresponds with POST /runtimes/{runtime_version}:publish (the `PublishRuntime` operationId).
 	PublishRuntime(ctx context.Context, runtimeVersion string, params *PublishRuntimeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetDefaultRuntime 设为默认版本
+	// SetDefaultRuntimeWithBody 设为默认版本
 	//
-	// 超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+	// 超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason 非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+	//
+	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /runtimes/{runtime_version}:set-default (the `SetDefaultRuntime` operationId).
-	SetDefaultRuntime(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	SetDefaultRuntimeWithBody(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetDefaultRuntime 设为默认版本
+	//
+	// 超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason 非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /runtimes/{runtime_version}:set-default (the `SetDefaultRuntime` operationId).
+	SetDefaultRuntime(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, body SetDefaultRuntimeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// VerifyRuntime 自动验证 Runtime 及镜像中的 Agent
+	//
+	// 超级管理员。在系统设置指定的项目创建候选版本实例并自检。错误码：`INVALID_STATE`（未配置验证项目或版本已拉黑）、`CONFLICT`（已有进行中的验证）、`NOT_FOUND`、`PERMISSION_DENIED`。.
+	//
+	// Corresponds with POST /runtimes/{runtime_version}:verify (the `VerifyRuntime` operationId).
+	VerifyRuntime(ctx context.Context, runtimeVersion string, params *VerifyRuntimeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListSandboxDrivers 可用的沙箱平台驱动
 	//
@@ -15800,7 +15983,7 @@ func (c *Client) ListRuntimeRollouts(ctx context.Context, params *ListRuntimeRol
 
 // CreateRuntimeRolloutWithBody 创建 Runtime 发布计划并设为平台默认版本
 //
-// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+// 超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused 计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
 //
 // Takes any type of body and a specified content type.
 //
@@ -15819,7 +16002,7 @@ func (c *Client) CreateRuntimeRolloutWithBody(ctx context.Context, params *Creat
 
 // CreateRuntimeRollout 创建 Runtime 发布计划并设为平台默认版本
 //
-// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+// 超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused 计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -15999,6 +16182,23 @@ func (c *Client) CreateRuntime(ctx context.Context, params *CreateRuntimeParams,
 	return c.Client.Do(req)
 }
 
+// ListRuntimeVerifications 查询 Runtime 验证报告
+//
+// 超级管理员；最新优先，游标分页。错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`。.
+//
+// Corresponds with GET /runtimes/{runtime_version}/verifications (the `ListRuntimeVerifications` operationId).
+func (c *Client) ListRuntimeVerifications(ctx context.Context, runtimeVersion string, params *ListRuntimeVerificationsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListRuntimeVerificationsRequest(c.Server, runtimeVersion, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // BlockRuntimeWithBody 拉黑 Runtime 版本
 //
 // 超级管理员，必须填写原因；默认版本不能拉黑。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
@@ -16071,13 +16271,51 @@ func (c *Client) PublishRuntime(ctx context.Context, runtimeVersion string, para
 	return c.Client.Do(req)
 }
 
-// SetDefaultRuntime 设为默认版本
+// SetDefaultRuntimeWithBody 设为默认版本
 //
-// 超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+// 超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason 非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+//
+// Takes any type of body and a specified content type.
 //
 // Corresponds with POST /runtimes/{runtime_version}:set-default (the `SetDefaultRuntime` operationId).
-func (c *Client) SetDefaultRuntime(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewSetDefaultRuntimeRequest(c.Server, runtimeVersion, params)
+func (c *Client) SetDefaultRuntimeWithBody(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetDefaultRuntimeRequestWithBody(c.Server, runtimeVersion, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetDefaultRuntime 设为默认版本
+//
+// 超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason 非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /runtimes/{runtime_version}:set-default (the `SetDefaultRuntime` operationId).
+func (c *Client) SetDefaultRuntime(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, body SetDefaultRuntimeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetDefaultRuntimeRequest(c.Server, runtimeVersion, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// VerifyRuntime 自动验证 Runtime 及镜像中的 Agent
+//
+// 超级管理员。在系统设置指定的项目创建候选版本实例并自检。错误码：`INVALID_STATE`（未配置验证项目或版本已拉黑）、`CONFLICT`（已有进行中的验证）、`NOT_FOUND`、`PERMISSION_DENIED`。.
+//
+// Corresponds with POST /runtimes/{runtime_version}:verify (the `VerifyRuntime` operationId).
+func (c *Client) VerifyRuntime(ctx context.Context, runtimeVersion string, params *VerifyRuntimeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewVerifyRuntimeRequest(c.Server, runtimeVersion, params)
 	if err != nil {
 		return nil, err
 	}
@@ -27654,6 +27892,79 @@ func NewCreateRuntimeRequestWithBody(server string, params *CreateRuntimeParams,
 	return req, nil
 }
 
+// NewListRuntimeVerificationsRequest constructs an http.Request for the ListRuntimeVerifications method
+func NewListRuntimeVerificationsRequest(server string, runtimeVersion string, params *ListRuntimeVerificationsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "runtime_version", runtimeVersion, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/runtimes/%s/verifications", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewBlockRuntimeRequest calls the generic BlockRuntime builder with application/json body
 func NewBlockRuntimeRequest(server string, runtimeVersion string, params *BlockRuntimeParams, body BlockRuntimeJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -27814,8 +28125,19 @@ func NewPublishRuntimeRequest(server string, runtimeVersion string, params *Publ
 	return req, nil
 }
 
-// NewSetDefaultRuntimeRequest constructs an http.Request for the SetDefaultRuntime method
-func NewSetDefaultRuntimeRequest(server string, runtimeVersion string, params *SetDefaultRuntimeParams) (*http.Request, error) {
+// NewSetDefaultRuntimeRequest calls the generic SetDefaultRuntime builder with application/json body
+func NewSetDefaultRuntimeRequest(server string, runtimeVersion string, params *SetDefaultRuntimeParams, body SetDefaultRuntimeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetDefaultRuntimeRequestWithBody(server, runtimeVersion, params, "application/json", bodyReader)
+}
+
+// NewSetDefaultRuntimeRequestWithBody constructs an http.Request for the SetDefaultRuntime method, with any body, and a specified content type
+func NewSetDefaultRuntimeRequestWithBody(server string, runtimeVersion string, params *SetDefaultRuntimeParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -27831,6 +28153,57 @@ func NewSetDefaultRuntimeRequest(server string, runtimeVersion string, params *S
 	}
 
 	operationPath := fmt.Sprintf("/runtimes/%s:set-default", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewVerifyRuntimeRequest constructs an http.Request for the VerifyRuntime method
+func NewVerifyRuntimeRequest(server string, runtimeVersion string, params *VerifyRuntimeParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "runtime_version", runtimeVersion, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/runtimes/%s:verify", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -34919,7 +35292,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateRuntimeRolloutWithBodyWithResponse 创建 Runtime 发布计划并设为平台默认版本
 	//
-	// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	// 超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused 计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -34928,7 +35301,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateRuntimeRolloutWithResponse 创建 Runtime 发布计划并设为平台默认版本
 	//
-	// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	// 超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused 计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -35018,6 +35391,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /runtimes (the `CreateRuntime` operationId).
 	CreateRuntimeWithResponse(ctx context.Context, params *CreateRuntimeParams, body CreateRuntimeJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateRuntimeResp, error)
 
+	// ListRuntimeVerificationsWithResponse 查询 Runtime 验证报告
+	//
+	// 超级管理员；最新优先，游标分页。错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /runtimes/{runtime_version}/verifications (the `ListRuntimeVerifications` operationId).
+	ListRuntimeVerificationsWithResponse(ctx context.Context, runtimeVersion string, params *ListRuntimeVerificationsParams, reqEditors ...RequestEditorFn) (*ListRuntimeVerificationsResp, error)
+
 	// BlockRuntimeWithBodyWithResponse 拉黑 Runtime 版本
 	//
 	// 超级管理员，必须填写原因；默认版本不能拉黑。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
@@ -35054,14 +35436,32 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /runtimes/{runtime_version}:publish (the `PublishRuntime` operationId).
 	PublishRuntimeWithResponse(ctx context.Context, runtimeVersion string, params *PublishRuntimeParams, reqEditors ...RequestEditorFn) (*PublishRuntimeResp, error)
 
+	// SetDefaultRuntimeWithBodyWithResponse 设为默认版本
+	//
+	// 超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason 非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /runtimes/{runtime_version}:set-default (the `SetDefaultRuntime` operationId).
+	SetDefaultRuntimeWithBodyWithResponse(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetDefaultRuntimeResp, error)
+
 	// SetDefaultRuntimeWithResponse 设为默认版本
 	//
-	// 超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+	// 超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason 非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /runtimes/{runtime_version}:set-default (the `SetDefaultRuntime` operationId).
+	SetDefaultRuntimeWithResponse(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, body SetDefaultRuntimeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetDefaultRuntimeResp, error)
+
+	// VerifyRuntimeWithResponse 自动验证 Runtime 及镜像中的 Agent
+	//
+	// 超级管理员。在系统设置指定的项目创建候选版本实例并自检。错误码：`INVALID_STATE`（未配置验证项目或版本已拉黑）、`CONFLICT`（已有进行中的验证）、`NOT_FOUND`、`PERMISSION_DENIED`。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
-	// Corresponds with POST /runtimes/{runtime_version}:set-default (the `SetDefaultRuntime` operationId).
-	SetDefaultRuntimeWithResponse(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, reqEditors ...RequestEditorFn) (*SetDefaultRuntimeResp, error)
+	// Corresponds with POST /runtimes/{runtime_version}:verify (the `VerifyRuntime` operationId).
+	VerifyRuntimeWithResponse(ctx context.Context, runtimeVersion string, params *VerifyRuntimeParams, reqEditors ...RequestEditorFn) (*VerifyRuntimeResp, error)
 
 	// ListSandboxDriversWithResponse 可用的沙箱平台驱动
 	//
@@ -46596,6 +46996,81 @@ func (r CreateRuntimeResp) ContentType() string {
 	return ""
 }
 
+type ListRuntimeVerificationsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Items         []RuntimeVerification `json:"items"`
+		NextPageToken *string               `json:"next_page_token,omitempty"`
+	}
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListRuntimeVerificationsResp) GetJSON200() *struct {
+	Items         []RuntimeVerification `json:"items"`
+	NextPageToken *string               `json:"next_page_token,omitempty"`
+} {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListRuntimeVerificationsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListRuntimeVerificationsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListRuntimeVerificationsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListRuntimeVerificationsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListRuntimeVerificationsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListRuntimeVerificationsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListRuntimeVerificationsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListRuntimeVerificationsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type BlockRuntimeResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -46894,6 +47369,75 @@ func (r SetDefaultRuntimeResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetDefaultRuntimeResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type VerifyRuntimeResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *RuntimeVerification
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r VerifyRuntimeResp) GetJSON202() *RuntimeVerification {
+	return r.JSON202
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r VerifyRuntimeResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r VerifyRuntimeResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r VerifyRuntimeResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r VerifyRuntimeResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r VerifyRuntimeResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r VerifyRuntimeResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r VerifyRuntimeResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r VerifyRuntimeResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -55957,7 +56501,7 @@ func (c *ClientWithResponses) ListRuntimeRolloutsWithResponse(ctx context.Contex
 
 // CreateRuntimeRolloutWithBodyWithResponse 创建 Runtime 发布计划并设为平台默认版本
 //
-// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+// 超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused 计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -55972,7 +56516,7 @@ func (c *ClientWithResponses) CreateRuntimeRolloutWithBodyWithResponse(ctx conte
 
 // CreateRuntimeRolloutWithResponse 创建 Runtime 发布计划并设为平台默认版本
 //
-// 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+// 超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused 计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -56122,6 +56666,21 @@ func (c *ClientWithResponses) CreateRuntimeWithResponse(ctx context.Context, par
 	return ParseCreateRuntimeResp(rsp)
 }
 
+// ListRuntimeVerificationsWithResponse 查询 Runtime 验证报告
+//
+// 超级管理员；最新优先，游标分页。错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /runtimes/{runtime_version}/verifications (the `ListRuntimeVerifications` operationId).
+func (c *ClientWithResponses) ListRuntimeVerificationsWithResponse(ctx context.Context, runtimeVersion string, params *ListRuntimeVerificationsParams, reqEditors ...RequestEditorFn) (*ListRuntimeVerificationsResp, error) {
+	rsp, err := c.ListRuntimeVerifications(ctx, runtimeVersion, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListRuntimeVerificationsResp(rsp)
+}
+
 // BlockRuntimeWithBodyWithResponse 拉黑 Runtime 版本
 //
 // 超级管理员，必须填写原因；默认版本不能拉黑。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
@@ -56182,19 +56741,49 @@ func (c *ClientWithResponses) PublishRuntimeWithResponse(ctx context.Context, ru
 	return ParsePublishRuntimeResp(rsp)
 }
 
-// SetDefaultRuntimeWithResponse 设为默认版本
+// SetDefaultRuntimeWithBodyWithResponse 设为默认版本
 //
-// 超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+// 超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason 非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /runtimes/{runtime_version}:set-default (the `SetDefaultRuntime` operationId).
-func (c *ClientWithResponses) SetDefaultRuntimeWithResponse(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, reqEditors ...RequestEditorFn) (*SetDefaultRuntimeResp, error) {
-	rsp, err := c.SetDefaultRuntime(ctx, runtimeVersion, params, reqEditors...)
+func (c *ClientWithResponses) SetDefaultRuntimeWithBodyWithResponse(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetDefaultRuntimeResp, error) {
+	rsp, err := c.SetDefaultRuntimeWithBody(ctx, runtimeVersion, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseSetDefaultRuntimeResp(rsp)
+}
+
+// SetDefaultRuntimeWithResponse 设为默认版本
+//
+// 超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason 非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /runtimes/{runtime_version}:set-default (the `SetDefaultRuntime` operationId).
+func (c *ClientWithResponses) SetDefaultRuntimeWithResponse(ctx context.Context, runtimeVersion string, params *SetDefaultRuntimeParams, body SetDefaultRuntimeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetDefaultRuntimeResp, error) {
+	rsp, err := c.SetDefaultRuntime(ctx, runtimeVersion, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetDefaultRuntimeResp(rsp)
+}
+
+// VerifyRuntimeWithResponse 自动验证 Runtime 及镜像中的 Agent
+//
+// 超级管理员。在系统设置指定的项目创建候选版本实例并自检。错误码：`INVALID_STATE`（未配置验证项目或版本已拉黑）、`CONFLICT`（已有进行中的验证）、`NOT_FOUND`、`PERMISSION_DENIED`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /runtimes/{runtime_version}:verify (the `VerifyRuntime` operationId).
+func (c *ClientWithResponses) VerifyRuntimeWithResponse(ctx context.Context, runtimeVersion string, params *VerifyRuntimeParams, reqEditors ...RequestEditorFn) (*VerifyRuntimeResp, error) {
+	rsp, err := c.VerifyRuntime(ctx, runtimeVersion, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseVerifyRuntimeResp(rsp)
 }
 
 // ListSandboxDriversWithResponse 可用的沙箱平台驱动
@@ -66178,6 +66767,63 @@ func ParseCreateRuntimeResp(rsp *http.Response) (*CreateRuntimeResp, error) {
 	return response, nil
 }
 
+// ParseListRuntimeVerificationsResp parses an HTTP response from a ListRuntimeVerificationsWithResponse call
+func ParseListRuntimeVerificationsResp(rsp *http.Response) (*ListRuntimeVerificationsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListRuntimeVerificationsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Items         []RuntimeVerification `json:"items"`
+			NextPageToken *string               `json:"next_page_token,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseBlockRuntimeResp parses an HTTP response from a BlockRuntimeWithResponse call
 func ParseBlockRuntimeResp(rsp *http.Response) (*BlockRuntimeResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -66388,6 +67034,60 @@ func ParseSetDefaultRuntimeResp(rsp *http.Response) (*SetDefaultRuntimeResp, err
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseVerifyRuntimeResp parses an HTTP response from a VerifyRuntimeWithResponse call
+func ParseVerifyRuntimeResp(rsp *http.Response) (*VerifyRuntimeResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &VerifyRuntimeResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest RuntimeVerification
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

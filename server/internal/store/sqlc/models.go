@@ -617,6 +617,7 @@ type PlatformSetting struct {
 	DefaultTimezone string
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	Verification    []byte
 }
 
 type Project struct {
@@ -727,6 +728,20 @@ type RuntimeRolloutInstance struct {
 	Status      string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+}
+
+type RuntimeVerification struct {
+	ID               string
+	RuntimeVersionID string
+	Status           string
+	InstanceID       pgtype.Text
+	TenantID         string
+	Report           []byte
+	Error            string
+	CreatedBy        string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
 }
 
 type RuntimeVersion struct {

@@ -6,6 +6,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error_body import ErrorBody
+from ...models.runtime_verification_override import RuntimeVerificationOverride
 from ...models.runtime_version import RuntimeVersion
 from ...types import UNSET, Response, Unset
 
@@ -13,6 +14,7 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     runtime_version: str,
     *,
+    body: RuntimeVerificationOverride,
     idempotency_key: Union[Unset, str] = UNSET,
 
 ) -> dict[str, Any]:
@@ -31,6 +33,10 @@ def _get_kwargs(
         "url": "/runtimes/{runtime_version}:set-default".format(runtime_version=runtime_version,),
     }
 
+    _kwargs["json"] = body.to_dict()
+
+
+    headers["Content-Type"] = "application/json"
 
     _kwargs["headers"] = headers
     return _kwargs
@@ -99,16 +105,19 @@ def sync_detailed(
     runtime_version: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: RuntimeVerificationOverride,
     idempotency_key: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[ErrorBody, RuntimeVersion]]:
     """ 设为默认版本
 
-     超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+     超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason
+    非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
 
     Args:
         runtime_version (str):  Example: rt-1.0.0.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
+        body (RuntimeVerificationOverride):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -121,6 +130,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         runtime_version=runtime_version,
+body=body,
 idempotency_key=idempotency_key,
 
     )
@@ -135,16 +145,19 @@ def sync(
     runtime_version: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: RuntimeVerificationOverride,
     idempotency_key: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[ErrorBody, RuntimeVersion]]:
     """ 设为默认版本
 
-     超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+     超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason
+    非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
 
     Args:
         runtime_version (str):  Example: rt-1.0.0.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
+        body (RuntimeVerificationOverride):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -158,6 +171,7 @@ def sync(
     return sync_detailed(
         runtime_version=runtime_version,
 client=client,
+body=body,
 idempotency_key=idempotency_key,
 
     ).parsed
@@ -166,16 +180,19 @@ async def asyncio_detailed(
     runtime_version: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: RuntimeVerificationOverride,
     idempotency_key: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[ErrorBody, RuntimeVersion]]:
     """ 设为默认版本
 
-     超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+     超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason
+    非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
 
     Args:
         runtime_version (str):  Example: rt-1.0.0.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
+        body (RuntimeVerificationOverride):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,6 +205,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         runtime_version=runtime_version,
+body=body,
 idempotency_key=idempotency_key,
 
     )
@@ -202,16 +220,19 @@ async def asyncio(
     runtime_version: str,
     *,
     client: Union[AuthenticatedClient, Client],
+    body: RuntimeVerificationOverride,
     idempotency_key: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[ErrorBody, RuntimeVersion]]:
     """ 设为默认版本
 
-     超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+     超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason
+    非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
 
     Args:
         runtime_version (str):  Example: rt-1.0.0.
         idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
+        body (RuntimeVerificationOverride):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -225,6 +246,7 @@ async def asyncio(
     return (await asyncio_detailed(
         runtime_version=runtime_version,
 client=client,
+body=body,
 idempotency_key=idempotency_key,
 
     )).parsed

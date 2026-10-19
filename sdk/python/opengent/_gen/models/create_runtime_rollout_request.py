@@ -28,12 +28,16 @@ class CreateRuntimeRolloutRequest:
         Attributes:
             runtime_version_id (str):
             strategy (CreateRuntimeRolloutRequestStrategy):
+            force (Union[Unset, bool]):  Default: False.
+            reason (Union[Unset, str]): force=true 时必填；绕过验证门禁并审计
             canary_percent (Union[Unset, int]): 仅 canary 使用；其他策略为 100 Default: 100.
             failure_threshold_percent (Union[Unset, int]):  Default: 20.
      """
 
     runtime_version_id: str
     strategy: CreateRuntimeRolloutRequestStrategy
+    force: Union[Unset, bool] = False
+    reason: Union[Unset, str] = UNSET
     canary_percent: Union[Unset, int] = 100
     failure_threshold_percent: Union[Unset, int] = 20
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -47,6 +51,10 @@ class CreateRuntimeRolloutRequest:
 
         strategy = self.strategy.value
 
+        force = self.force
+
+        reason = self.reason
+
         canary_percent = self.canary_percent
 
         failure_threshold_percent = self.failure_threshold_percent
@@ -58,6 +66,10 @@ class CreateRuntimeRolloutRequest:
             "runtime_version_id": runtime_version_id,
             "strategy": strategy,
         })
+        if force is not UNSET:
+            field_dict["force"] = force
+        if reason is not UNSET:
+            field_dict["reason"] = reason
         if canary_percent is not UNSET:
             field_dict["canary_percent"] = canary_percent
         if failure_threshold_percent is not UNSET:
@@ -77,6 +89,10 @@ class CreateRuntimeRolloutRequest:
 
 
 
+        force = d.pop("force", UNSET)
+
+        reason = d.pop("reason", UNSET)
+
         canary_percent = d.pop("canary_percent", UNSET)
 
         failure_threshold_percent = d.pop("failure_threshold_percent", UNSET)
@@ -84,6 +100,8 @@ class CreateRuntimeRolloutRequest:
         create_runtime_rollout_request = cls(
             runtime_version_id=runtime_version_id,
             strategy=strategy,
+            force=force,
+            reason=reason,
             canary_percent=canary_percent,
             failure_threshold_percent=failure_threshold_percent,
         )

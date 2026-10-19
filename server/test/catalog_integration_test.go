@@ -133,12 +133,12 @@ func TestRuntimeVersions(t *testing.T) {
 	expect(t, act(w.super, v1, "set-default", nil), http.StatusConflict, "INVALID_STATE")
 	expect(t, act(w.adminA, v1, "publish", nil), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, act(w.super, v1, "publish", nil), http.StatusOK, "")
-	if r = act(w.super, v1, "set-default", nil); r.body["is_default"] != true {
+	if r = act(w.super, v1, "set-default", runtimeTestOverride()); r.body["is_default"] != true {
 		t.Fatalf("set default: %v", r.body)
 	}
 	create(w.super, v2, nil)
 	expect(t, act(w.super, v2, "publish", nil), http.StatusOK, "")
-	expect(t, act(w.super, v2, "set-default", nil), http.StatusOK, "")
+	expect(t, act(w.super, v2, "set-default", runtimeTestOverride()), http.StatusOK, "")
 	defaults := 0
 	for _, it := range c.do(http.MethodGet, "/runtimes", nil, bearer(w.memberA)).body["items"].([]any) {
 		rt := it.(map[string]any)

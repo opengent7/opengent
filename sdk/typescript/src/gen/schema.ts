@@ -1602,7 +1602,7 @@ export interface paths {
     put?: never;
     /**
      * 创建 Runtime 发布计划并设为平台默认版本
-     * @description 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+     * @description 超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused 计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
      */
     post: operations["createRuntimeRollout"];
     delete?: never;
@@ -1746,6 +1746,50 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/runtimes/{runtime_version}:verify": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        runtime_version: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 自动验证 Runtime 及镜像中的 Agent
+     * @description 超级管理员。在系统设置指定的项目创建候选版本实例并自检。错误码：`INVALID_STATE`（未配置验证项目或版本已拉黑）、`CONFLICT`（已有进行中的验证）、`NOT_FOUND`、`PERMISSION_DENIED`。
+     */
+    post: operations["verifyRuntime"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/runtimes/{runtime_version}/verifications": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        runtime_version: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 查询 Runtime 验证报告
+     * @description 超级管理员；最新优先，游标分页。错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`。
+     */
+    get: operations["listRuntimeVerifications"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/runtimes/{runtime_version}:publish": {
     parameters: {
       query?: never;
@@ -1783,7 +1827,7 @@ export interface paths {
     put?: never;
     /**
      * 设为默认版本
-     * @description 超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+     * @description 超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason 非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
      */
     post: operations["setDefaultRuntime"];
     delete?: never;
@@ -5373,6 +5417,7 @@ export interface components {
       next_page_token?: string;
     };
     SystemSettings: {
+      verification?: components["schemas"]["RuntimeVerificationSettings"];
       branding: components["schemas"]["Branding"];
       /** @enum {string} */
       default_locale: "zh-CN" | "en-US";
@@ -5385,6 +5430,7 @@ export interface components {
       updated_at: string;
     };
     SystemSettingsUpdate: {
+      verification?: components["schemas"]["RuntimeVerificationSettings"];
       branding: components["schemas"]["Branding"];
       /** @enum {string} */
       default_locale: "zh-CN" | "en-US";
@@ -5591,6 +5637,10 @@ export interface components {
       duration_minutes: number;
     };
     CreateRuntimeRolloutRequest: {
+      /** @default false */
+      force: boolean;
+      /** @description force=true 时必填；绕过验证门禁并审计 */
+      reason?: string;
       runtime_version_id: string;
       /** @enum {string} */
       strategy: "on_next_start" | "when_idle" | "scheduled" | "canary";
@@ -5641,7 +5691,58 @@ export interface components {
       items: components["schemas"]["RuntimeRollout"][];
       next_page_token?: string;
     };
+    RuntimeVerificationOverride: {
+      /** @default false */
+      force: boolean;
+      /** @description force=true 时必须非空，记入审计 */
+      reason?: string;
+    };
+    /** @description 平台运行验证实例的位置；省略时保留已有配置。owner 必须是可在该项目创建实例的有效成员。 */
+    RuntimeVerificationSettings: {
+      tenant_id: string;
+      project_id: string;
+      owner_id: string;
+      instance_class?: string;
+    };
+    RuntimeVerificationSummary: {
+      id: string;
+      /** @enum {string} */
+      status: "pending" | "running" | "passed" | "failed";
+      /** Format: date-time */
+      finished_at?: string;
+    };
+    RuntimeVerificationCheck: {
+      name: string;
+      /** @enum {string} */
+      status: "pass" | "fail" | "skip";
+      detail: string;
+    };
+    RuntimeVerificationReport: {
+      checks: components["schemas"]["RuntimeVerificationCheck"][];
+      /** Format: date-time */
+      started_at?: string;
+      /** Format: int64 */
+      duration_ms?: number;
+    };
+    RuntimeVerification: {
+      id: string;
+      runtime_version_id: string;
+      /** @enum {string} */
+      status: "pending" | "running" | "passed" | "failed";
+      instance_id?: string;
+      tenant_id: string;
+      report: components["schemas"]["RuntimeVerificationReport"];
+      error: string;
+      created_by: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+      /** Format: date-time */
+      finished_at?: string;
+    };
     RuntimeVersion: {
+      latest_verification?: components["schemas"]["RuntimeVerificationSummary"];
       id: string;
       version: string;
       /** @description 固定 digest 的镜像引用 */
@@ -10967,6 +11068,88 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  verifyRuntime: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        runtime_version: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已接受验证 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "rvf_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "status": "pending",
+           *       "tenant_id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "report": {
+           *         "checks": []
+           *       },
+           *       "error": "",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-19T08:00:00Z",
+           *       "updated_at": "2026-10-19T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeVerification"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listRuntimeVerifications: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header?: never;
+      path: {
+        runtime_version: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 验证报告 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": []
+           *     }
+           */
+          "application/json": {
+            items: components["schemas"]["RuntimeVerification"][];
+            next_page_token?: string;
+          };
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
   publishRuntime: {
     parameters: {
       query?: never;
@@ -11028,7 +11211,17 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "force": true,
+         *       "reason": "Emergency rollback reviewed by operator"
+         *     }
+         */
+        "application/json": components["schemas"]["RuntimeVerificationOverride"];
+      };
+    };
     responses: {
       /** @description 修改后的 Runtime 版本 */
       200: {

@@ -38,6 +38,8 @@ const (
 	Notification   Kind = "ntf"
 	AgentVersion   Kind = "agv"
 	RuntimeVersion Kind = "rtv"
+	// RuntimeVerification identifies a platform Runtime verification report.
+	RuntimeVerification Kind = "rvf"
 	// RuntimeRollout is a platform Runtime release plan.
 	RuntimeRollout Kind = "rlo"
 	// DesktopRelease 是桌面端版本。
@@ -84,7 +86,7 @@ var prefixes = map[Kind]bool{
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
-	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, RuntimeRollout: true,
+	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, RuntimeRollout: true, RuntimeVerification: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

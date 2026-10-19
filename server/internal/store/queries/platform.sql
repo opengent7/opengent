@@ -3,7 +3,7 @@ SELECT * FROM platform_settings WHERE id = 'default';
 
 -- name: UpdatePlatformSettings :one
 UPDATE platform_settings
-SET branding = $1, default_locale = $2, default_timezone = $3, updated_at = now()
+SET branding = $1, default_locale = $2, default_timezone = $3, verification = coalesce(sqlc.narg(verification)::jsonb, verification), updated_at = now()
 WHERE id = 'default'
 RETURNING *;
 

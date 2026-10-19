@@ -26,6 +26,7 @@ type Runtime interface {
 
 // Agent 以 agent 身份执行操作。
 type Agent interface {
+	SelfCheck(ctx context.Context) ([]Check, error)
 	WriteFiles(ctx context.Context, files []File) error
 	// WriteSecrets 整体替换 SecretsDir 中的密钥文件。
 	WriteSecrets(ctx context.Context, files []SecretFile) error
@@ -244,6 +245,16 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return response
 		}
 		return Response{OK: true, Warnings: report.Warnings, Removed: report.Removed}
+	case OpSelfCheck:
+		checks, err := s.Agent.SelfCheck(ctx)
+		if err != nil {
+			return Response{Error: "selfcheck failed"}
+		}
+		c := Check{Name: "runtime_running", Status: "pass", Detail: "T3 runtime is running"}
+		if !s.Runtime.Status().RuntimeRunning {
+			c.Status, c.Detail = "fail", "T3 runtime is not running"
+		}
+		return Response{OK: true, Checks: append(checks, c)}
 	case OpIssuePairing:
 		scopes, label := MemberScopes, "opengent"
 		if len(req.Scopes) > 0 || req.Label != "" {

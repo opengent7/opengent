@@ -32,6 +32,7 @@ const (
 	OpIssuePairing   = "issue_pairing"
 	OpRevokeSessions = "revoke_sessions"
 	OpStatus         = "status"
+	OpSelfCheck      = "selfcheck"
 	// OpIssueReaderSession 签发只读的 T3 会话（ReaderScopes），供 Runtime Agent 读取编排状态（需求文档 §5.3.1 条件 2）。
 	OpIssueReaderSession = "issue_reader_session"
 	// OpSyncCapabilities 同步 Skill、MCP 与 Agent 插件，不重启 T3 Runtime（M1b S2）。
@@ -162,6 +163,7 @@ type Response struct {
 	// Removed 只包含因仅托管策略而移除的条目名称，供控制面审计。
 	Removed []string `json:"removed,omitempty"`
 	Status  *Status  `json:"status,omitempty"`
+	Checks  []Check  `json:"checks,omitempty"`
 	// Token 是 issue_reader_session / issue_drain_session 签发的 Bearer 令牌（只出现在响应中）。
 	Token string `json:"token,omitempty"`
 }

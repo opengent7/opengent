@@ -46,6 +46,7 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
       if (rollout) await mutations.promote.mutateAsync({ id: rollout.id, canary_percent: canary });
       else
         await mutations.create.mutateAsync({
+          force: false,
           runtime_version_id: version!,
           strategy,
           canary_percent: strategy === "canary" ? canary : 100,

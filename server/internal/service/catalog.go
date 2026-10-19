@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -203,11 +204,41 @@ func (s *CatalogService) ChangeAgentVersion(ctx context.Context, ref, version st
 	return out, err
 }
 
-// ListRuntimes 返回 Runtime 版本。
-func (s *CatalogService) ListRuntimes(ctx context.Context) ([]sqlc.RuntimeVersion, error) {
-	out, err := s.store.Queries().ListRuntimeVersions(ctx)
+// RuntimeVersionView adds the latest automatic verification to catalog metadata.
+type RuntimeVersionView struct {
+	sqlc.RuntimeVersion
+	LatestVerification *sqlc.RuntimeVerification
+}
+
+func (s *CatalogService) runtimeView(ctx context.Context, rv sqlc.RuntimeVersion, err error) (RuntimeVersionView, error) {
+	out := RuntimeVersionView{RuntimeVersion: rv}
+	if err != nil {
+		return out, err
+	}
+	v, err := s.store.Queries().GetLatestRuntimeVerification(ctx, rv.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	out.LatestVerification = &v
+	return out, nil
+}
+
+// ListRuntimes returns Runtime versions with their latest verification summary.
+func (s *CatalogService) ListRuntimes(ctx context.Context) ([]RuntimeVersionView, error) {
+	rows, err := s.store.Queries().ListRuntimeVersions(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list runtimes: %w", err)
+	}
+	out := make([]RuntimeVersionView, 0, len(rows))
+	for _, row := range rows {
+		v, err := s.runtimeView(ctx, row, nil)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -235,21 +266,21 @@ type CreateRuntimeInput struct {
 }
 
 // CreateRuntime 登记 Runtime 版本（超级管理员），初始状态 testing。
-func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInput) (sqlc.RuntimeVersion, error) {
+func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInput) (RuntimeVersionView, error) {
 	var out sqlc.RuntimeVersion
 	if err := domain.ValidateVersion(in.Version); err != nil {
-		return out, invalidArgument("version", err)
+		return RuntimeVersionView{}, invalidArgument("version", err)
 	}
 	if err := domain.ValidateImageRef(in.Image); err != nil {
-		return out, invalidArgument("image", err)
+		return RuntimeVersionView{}, invalidArgument("image", err)
 	}
 	if err := domain.ValidateVersion(in.T3Version); err != nil {
-		return out, invalidArgument("t3_version", err)
+		return RuntimeVersionView{}, invalidArgument("t3_version", err)
 	}
 	for field, v := range map[string]string{"runtime_agent_version": in.RuntimeAgentVersion, "min_client_version": in.MinClientVersion} {
 		if v != "" {
 			if err := domain.ValidateVersion(v); err != nil {
-				return out, invalidArgument(field, err)
+				return RuntimeVersionView{}, invalidArgument(field, err)
 			}
 		}
 	}
@@ -258,7 +289,7 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 	}
 	constraints, err := json.Marshal(in.AgentConstraints)
 	if err != nil {
-		return out, err
+		return RuntimeVersionView{}, err
 	}
 	err = s.manage(ctx, func(q *sqlc.Queries) error {
 		for key := range in.AgentConstraints {
@@ -283,15 +314,15 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 			Params: map[string]any{"version": in.Version, "image": in.Image},
 		})
 	})
-	return out, err
+	return s.runtimeView(ctx, out, err)
 }
 
 // ChangeRuntime 执行 publish / set-default / deprecate / block（超级管理员）。
-func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason string) (sqlc.RuntimeVersion, error) {
+func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason string, force ...bool) (RuntimeVersionView, error) {
 	var out sqlc.RuntimeVersion
 	reason = strings.TrimSpace(reason)
 	if op == "block" && reason == "" {
-		return out, invalidArgument("reason", domain.ErrBlockReasonRequired)
+		return RuntimeVersionView{}, invalidArgument("reason", domain.ErrBlockReasonRequired)
 	}
 	action := map[string]string{"publish": "publishRuntime", "set-default": "setDefaultRuntime", "deprecate": "deprecateRuntime", "block": "blockRuntime"}[op]
 	err := s.manage(ctx, func(q *sqlc.Queries) error {
@@ -306,7 +337,7 @@ func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason stri
 			return errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(map[string]any{"status": rv.Status})
 		}
 		if op == "set-default" {
-			if out, err = setDefaultRuntime(ctx, q, rv); err != nil {
+			if out, err = setDefaultRuntime(ctx, q, rv, RuntimeVerificationOverride{Force: len(force) > 0 && force[0], Reason: reason}); err != nil {
 				return err
 			}
 		} else {
@@ -326,10 +357,10 @@ func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason stri
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: action, ResourceType: "runtime_version", ResourceID: rv.ID,
-			Params: map[string]any{"version": rv.Version, "from": rv.Status, "to": out.Status, "reason": reason},
+			Params: map[string]any{"version": rv.Version, "from": rv.Status, "to": out.Status, "reason": reason, "force": len(force) > 0 && force[0]},
 		})
 	})
-	return out, err
+	return s.runtimeView(ctx, out, err)
 }
 
 // manage 校验超级管理员身份后在事务中执行目录写操作。
@@ -356,12 +387,35 @@ func agentByRef(ctx context.Context, q *sqlc.Queries, ref string) (sqlc.AgentDef
 }
 
 // setDefaultRuntime is shared by direct catalog changes and rollout creation in their business transaction.
-func setDefaultRuntime(ctx context.Context, q *sqlc.Queries, rv sqlc.RuntimeVersion) (sqlc.RuntimeVersion, error) {
+func setDefaultRuntime(ctx context.Context, q *sqlc.Queries, rv sqlc.RuntimeVersion, override RuntimeVerificationOverride) (sqlc.RuntimeVersion, error) {
 	if rv.Status != domain.RuntimePublished {
 		return rv, errs.Wrap(errs.CodeInvalidState, domain.ErrInvalidVersionOperation.Error(), domain.ErrInvalidVersionOperation).WithDetails(map[string]any{"status": rv.Status})
+	}
+	if err := requireRuntimeVerification(ctx, q, rv.ID, override); err != nil {
+		return rv, err
 	}
 	if err := q.ClearDefaultRuntimeVersion(ctx); err != nil {
 		return rv, err
 	}
 	return q.SetDefaultRuntimeVersion(ctx, rv.ID)
+}
+
+// RuntimeVerificationOverride explicitly bypasses the verification gate for a reviewed reason.
+type RuntimeVerificationOverride struct {
+	Force  bool
+	Reason string
+}
+
+func requireRuntimeVerification(ctx context.Context, q *sqlc.Queries, runtimeID string, in RuntimeVerificationOverride) error {
+	if in.Force {
+		if strings.TrimSpace(in.Reason) == "" || utf8.RuneCountInString(in.Reason) > 500 {
+			return invalidArgument("reason", errors.New("force requires a non-empty reason of at most 500 characters"))
+		}
+		return nil
+	}
+	latest, err := q.GetLatestRuntimeVerification(ctx, runtimeID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && latest.Status != "passed") {
+		return errs.New(errs.CodeInvalidState, "the runtime version's latest verification must pass before release")
+	}
+	return err
 }

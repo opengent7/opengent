@@ -189,6 +189,33 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	}
 	eventually(t, "runtime ready", func() bool { return status().Ready })
 
+	// The actual og-init subprocess must check the 0700 home as agent, with no installed Agent CLIs.
+	resp, err = api.Get("https://instance/v1/selfcheck")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checks []runtimeagent.Check
+	err = json.NewDecoder(resp.Body).Decode(&checks)
+	_ = resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK || len(checks) != 5 {
+		t.Fatalf("selfcheck: status=%d checks=%+v err=%v", resp.StatusCode, checks, err)
+	}
+	for _, check := range checks {
+		want := "pass"
+		if check.Name == "codex" || check.Name == "claude" {
+			want = "skip"
+		}
+		if check.Status != want {
+			t.Fatalf("selfcheck: %+v", check)
+		}
+		if strings.Contains(check.Detail, "secret") {
+			t.Fatal("selfcheck must not contain credentials")
+		}
+	}
+	if got := strings.TrimSpace(dockerExec(t, "agent", name, "cat", "/home/agent/.t3/selfcheck.log")); got != "uid=10001" {
+		t.Fatalf("selfcheck must run as agent: %q", got)
+	}
+
 	// 进程身份：og-init 是 root，Runtime Agent 是 og-runtime，T3 是 agent；密钥不在任何进程参数中。
 	ps := dockerExec(t, "", name, "ps", "-o", "user,args")
 	// busybox ps 把用户名截断为 8 个字符（og-runtime → og-runti）。

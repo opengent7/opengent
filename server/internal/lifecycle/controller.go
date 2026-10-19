@@ -170,18 +170,19 @@ type Controller struct {
 	configByOp   map[string]*configEntry
 	// pausedOps 记录本进程已为哪些操作记过"因防火墙暂停"的 Warn 日志：暂停期间每个轮询周期都会经过
 	// 暂停检查，只在进入和恢复时各记一次，避免刷屏又不让操作无声地卡住。
-	pauseMu        sync.Mutex
-	pausedOps      map[string]struct{}
-	idle           IdleSweeper
-	reclaim        ReclaimSweeper
-	breakGlass     BreakGlassSweeper
-	tenantPurger   TenantPurger
-	snapshotSched  SnapshotScheduler
-	runtimeRollout RuntimeRolloutSweeper
-	egress         EgressSyncer
-	usage          UsageRoller
-	caps           CapabilitySource
-	hibernateGrace func(context.Context, sqlc.AgentInstance) (time.Duration, error)
+	pauseMu             sync.Mutex
+	pausedOps           map[string]struct{}
+	idle                IdleSweeper
+	reclaim             ReclaimSweeper
+	breakGlass          BreakGlassSweeper
+	tenantPurger        TenantPurger
+	runtimeVerification RuntimeVerificationSweeper
+	snapshotSched       SnapshotScheduler
+	runtimeRollout      RuntimeRolloutSweeper
+	egress              EgressSyncer
+	usage               UsageRoller
+	caps                CapabilitySource
+	hibernateGrace      func(context.Context, sqlc.AgentInstance) (time.Duration, error)
 }
 
 // UsageRoller 把原始用量事件按小时汇总（G7，由 service 层实现）。
@@ -1573,4 +1574,24 @@ func (c *Controller) sweepRuntimeRollouts(ctx context.Context) error {
 		return nil
 	}
 	return c.runtimeRollout.Sweep(ctx, timeNow())
+}
+
+// SelfCheck runs the instance checks through the Runtime Agent's platform-only endpoint.
+func (c *Controller) SelfCheck(ctx context.Context, inst sqlc.AgentInstance) ([]runtimeagent.Check, error) {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return nil, errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	return c.agent(inst).SelfCheck(ctx)
+}
+
+// RuntimeVerificationSweeper advances platform-run Runtime verification.
+type RuntimeVerificationSweeper interface {
+	SweepVerifications(context.Context, time.Time) error
+}
+
+// SetRuntimeVerificationSweeper injects the verifier at application assembly time.
+func (c *Controller) SetRuntimeVerificationSweeper(s RuntimeVerificationSweeper) {
+	c.runtimeVerification = s
 }

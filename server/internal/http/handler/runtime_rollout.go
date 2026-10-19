@@ -21,7 +21,7 @@ func (a *API) CreateRuntimeRollout(ctx context.Context, req gen.CreateRuntimeRol
 		return nil, errInvalidBody
 	}
 	b := req.Body
-	v, err := a.RuntimeRollouts.Create(ctx, service.CreateRuntimeRolloutInput{RuntimeVersionID: b.RuntimeVersionId, Strategy: string(b.Strategy), CanaryPercent: b.CanaryPercent, FailureThresholdPercent: b.FailureThresholdPercent})
+	v, err := a.RuntimeRollouts.Create(ctx, service.CreateRuntimeRolloutInput{Force: deref(b.Force), Reason: deref(b.Reason), RuntimeVersionID: b.RuntimeVersionId, Strategy: string(b.Strategy), CanaryPercent: b.CanaryPercent, FailureThresholdPercent: b.FailureThresholdPercent})
 	if err != nil {
 		return nil, err
 	}
