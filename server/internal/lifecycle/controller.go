@@ -1077,7 +1077,11 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	// 配置中带有 Skill 与插件包，Runtime Agent 安装插件会调用 Agent 的命令行，给足时间。
 	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
-	if err := c.agent(inst).PutConfig(cctx, cfg); err != nil {
+	res, err := c.agent(inst).PutConfigWithResult(cctx, cfg)
+	if auditErr := c.auditRemovedCapabilities(ctx, inst, res.Removed); auditErr != nil {
+		return next{}, errors.Join(err, auditErr)
+	}
+	if err != nil {
 		if errors.Is(err, runtimeagent.ErrStaleConfiguration) {
 			c.clearConfig(op.ID)
 			return waitFor(c.o.PollInterval), nil
@@ -1394,6 +1398,9 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 		res, err := c.agent(inst).PutCapabilities(cctx, *caps)
 		cancel()
+		if auditErr := c.auditRemovedCapabilities(ctx, inst, res.Removed); auditErr != nil {
+			failures = append(failures, auditErr)
+		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("push capabilities to %s: %w", inst.ID, err))
 			continue
@@ -1401,6 +1408,23 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "restart_required", res.RestartRequired, "warnings", len(res.Warnings))
 	}
 	return errors.Join(failures...)
+}
+
+func (c *Controller) auditRemovedCapabilities(ctx context.Context, inst sqlc.AgentInstance, removed []string) error {
+	if len(removed) == 0 {
+		return nil
+	}
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		return c.o.Audit.Record(ctx, q, audit.Entry{
+			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle",
+			Action: "removeUnmanagedCapabilities", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{"removed": removed, "count": len(removed)},
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("audit removed capabilities for %s: %w", inst.ID, err)
+	}
+	return nil
 }
 
 // SetUsageRoller 设置用量小时汇总（应用组装时注入）。

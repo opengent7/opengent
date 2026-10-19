@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -37,6 +40,14 @@ var marketplace = capsync.Marketplace{
 
 // ApplyCapabilities 把计划写入 Claude Code：Skill 目录、~/.claude.json 中的托管 MCP Server、本地插件市场与插件安装。
 func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error {
+	if p.ManagedOnly {
+		if err := capsync.RemoveUnmanagedSkills(e, SkillsDir, Agent); err != nil {
+			return fmt.Errorf("claude unmanaged skills: %w", err)
+		}
+		if err := disableUnmanagedPlugins(e, p.Plugins); err != nil {
+			return fmt.Errorf("claude unmanaged plugins: %w", err)
+		}
+	}
 	if err := capsync.SyncSkills(e, SkillsDir, capsync.For(p.Skills, Agent), p.Skills); err != nil {
 		return fmt.Errorf("claude skills: %w", err)
 	}
@@ -48,10 +59,15 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 			origins[m.Name] = m.Origin()
 		}
 	}
-	if err := capsync.MergeConfig(e, UserConfig, "json", "claude-mcp.json", capsync.Managed{
+	managed := capsync.Managed{
 		Sections: map[string]map[string]any{"mcpServers": servers},
 		Origins:  map[string]map[string]capsync.Origin{"mcpServers": origins},
-	}); err != nil {
+	}
+	if p.ManagedOnly {
+		managed.Only = map[string]string{"mcpServers": Agent + " mcp"}
+		managed.NestedOnly = map[string]map[string]string{"projects": {"mcpServers": Agent + " mcp"}}
+	}
+	if err := capsync.MergeConfig(e, UserConfig, "json", "claude-mcp.json", managed); err != nil {
 		return fmt.Errorf("claude mcp: %w", err)
 	}
 	var plugins []capsync.Plugin
@@ -197,4 +213,65 @@ func truncate(s string, n int) string {
 		return s[:n]
 	}
 	return s
+}
+
+// Claude records installed plugins separately from their enablement preferences.
+// Explicit false entries also disable installed plugins with no existing setting.
+func disableUnmanagedPlugins(e capsync.Env, plugins []capsync.Plugin) error {
+	var managed []string
+	for _, plugin := range plugins {
+		if plugin.Agent == Agent {
+			managed = append(managed, plugin.Name+"@"+capsync.MarketplaceName)
+		}
+	}
+	b, err := os.ReadFile(e.Path(".claude/plugins/installed_plugins.json")) //nolint:gosec // Fixed native state path.
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var state struct {
+		Plugins map[string][]struct {
+			ProjectPath string `json:"projectPath"`
+		} `json:"plugins"`
+	}
+	if len(b) > 0 && json.Unmarshal(b, &state) != nil {
+		return errors.New("invalid Claude installed plugin state")
+	}
+	if err := capsync.DisableUnmanagedPlugins(e, ".claude/settings.json", "json", "enabledPlugins", "", Agent, slices.Sorted(maps.Keys(state.Plugins)), managed); err != nil {
+		return err
+	}
+	// Project and local enablement overrides user settings. Visit only project roots
+	// recorded by Claude; do not scan workspace files or interpret their contents.
+	projects := map[string]bool{}
+	for _, records := range state.Plugins {
+		for _, record := range records {
+			if filepath.IsAbs(record.ProjectPath) {
+				projects[record.ProjectPath] = true
+			}
+		}
+	}
+	b, err = os.ReadFile(e.Path(UserConfig)) //nolint:gosec // Fixed native state path.
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var config struct {
+		Projects map[string]json.RawMessage `json:"projects"`
+	}
+	if len(b) > 0 && json.Unmarshal(b, &config) != nil {
+		return errors.New("invalid Claude user configuration")
+	}
+	for project := range config.Projects {
+		if filepath.IsAbs(project) {
+			projects[project] = true
+		}
+	}
+	for _, project := range slices.Sorted(maps.Keys(projects)) {
+		projectEnv := e
+		projectEnv.Home = project
+		for _, rel := range []string{".claude/settings.json", ".claude/settings.local.json"} {
+			if err := capsync.DisableUnmanagedPlugins(projectEnv, rel, "json", "enabledPlugins", "", Agent, nil, managed); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

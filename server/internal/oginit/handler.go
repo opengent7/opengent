@@ -29,8 +29,8 @@ type Agent interface {
 	WriteFiles(ctx context.Context, files []File) error
 	// WriteSecrets 整体替换 SecretsDir 中的密钥文件。
 	WriteSecrets(ctx context.Context, files []SecretFile) error
-	// SyncCapabilities 执行 Skill、MCP 与插件的同步计划，返回警告。
-	SyncCapabilities(ctx context.Context, plan json.RawMessage) ([]string, error)
+	// SyncCapabilities 执行 Skill、MCP 与插件的同步计划，返回警告与移除条目名称。
+	SyncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error)
 	// IssuePairing 签发配对凭据；label 写入凭据，经它建立的会话带同样的标签。
 	IssuePairing(ctx context.Context, scopes []string, label string) (*Pairing, error)
 	// RevokeSessions 吊销会话：label 为空时全部，否则只吊销该标签的会话。
@@ -197,14 +197,18 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return fail(err)
 		}
 		// 适配器安装失败不阻止 T3 启动；协议、配置与执行错误仍阻止实例就绪。
-		warnings, syncErr := s.syncCapabilities(ctx, req.Capabilities)
+		report, syncErr := s.syncCapabilities(ctx, req.Capabilities)
 		var applyErr *CapabilityApplyError
 		if syncErr != nil && !errors.As(syncErr, &applyErr) {
-			return fail(syncErr)
+			response := fail(syncErr)
+			response.Warnings, response.Removed = report.Warnings, report.Removed
+			return response
 		}
 		if err := s.Runtime.Start(req.Env); err != nil {
 			s.appliedPlan = ""
-			return fail(err)
+			response := fail(err)
+			response.Warnings, response.Removed = report.Warnings, report.Removed
+			return response
 		}
 		// T3 刚（重新）启动，已经加载了这份计划；部分失败的计划在重试成功后仍需通知。
 		s.appliedPlan = ""
@@ -212,11 +216,11 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			s.appliedPlan = planDigest(req.Capabilities)
 		}
 		if applyErr != nil {
-			warnings = append(warnings, applyErr.Error())
+			report.Warnings = append(report.Warnings, applyErr.Error())
 			s.Logger.Warn("runtime started with capability failures", "failures", len(applyErr.Failures))
 		}
 		s.Logger.Info("runtime (re)started", "env_keys", len(req.Env), "files", len(req.Files), "secrets", len(req.Secrets))
-		return Response{OK: true, Warnings: warnings}
+		return Response{OK: true, Warnings: report.Warnings, Removed: report.Removed}
 	case OpSyncCapabilities:
 		if len(req.Capabilities) == 0 {
 			return fail(errors.New("capabilities are required"))
@@ -226,14 +230,20 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if s.acceptCapabilityRevision(req.Capabilities) {
 			return Response{OK: true, Stale: true}
 		}
-		warnings, err := s.syncCapabilities(ctx, req.Capabilities)
+		report, err := s.syncCapabilities(ctx, req.Capabilities)
+		// 相同计划也会清理同步间隙新增的个人条目，已加载的会话必须重新读取配置。
+		if len(report.Removed) > 0 {
+			s.appliedPlan = ""
+		}
 		if w := s.reloadAfterSync(ctx, req.Capabilities, err); w != "" {
-			warnings = append(warnings, w)
+			report.Warnings = append(report.Warnings, w)
 		}
 		if err != nil {
-			return fail(err)
+			response := fail(err)
+			response.Warnings, response.Removed = report.Warnings, report.Removed
+			return response
 		}
-		return Response{OK: true, Warnings: warnings}
+		return Response{OK: true, Warnings: report.Warnings, Removed: report.Removed}
 	case OpIssuePairing:
 		scopes, label := MemberScopes, "opengent"
 		if len(req.Scopes) > 0 || req.Label != "" {
@@ -348,19 +358,19 @@ func planDigest(plan json.RawMessage) string {
 }
 
 // syncCapabilities 以 agent 身份执行同步计划。
-func (s *Server) syncCapabilities(ctx context.Context, plan json.RawMessage) ([]string, error) {
+func (s *Server) syncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
 	if len(plan) == 0 {
-		return nil, nil
+		return CapabilityReport{}, nil
 	}
-	warnings, err := s.Agent.SyncCapabilities(ctx, plan)
-	for _, w := range warnings {
+	report, err := s.Agent.SyncCapabilities(ctx, plan)
+	for _, w := range report.Warnings {
 		s.Logger.Warn("capability sync", "warning", w)
 	}
 	if err != nil {
-		return warnings, fmt.Errorf("sync capabilities: %w", err)
+		return report, fmt.Errorf("sync capabilities: %w", err)
 	}
-	if len(warnings) == 0 {
+	if len(report.Warnings) == 0 {
 		s.Logger.Info("capabilities synced")
 	}
-	return warnings, nil
+	return report, nil
 }

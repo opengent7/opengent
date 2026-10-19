@@ -412,6 +412,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetEgressSyncer(egressSvc)
 	lc.Controller.SetCapabilitySource(caps.InstancePayload)
 	caps.SetSyncer(lc.Queue)
+	tenants.SetCapabilitySyncer(lc.Queue)
 	caps.SetEgress(egressSvc)
 	usage := service.NewUsageService(db, logger.With("component", "usage"))
 	lc.Controller.SetUsageRoller(usage)
