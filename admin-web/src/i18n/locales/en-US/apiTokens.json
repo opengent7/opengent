@@ -1,0 +1,37 @@
+{
+  "title": "API tokens",
+  "description": "Use personal tokens for CLI and scripts with your permissions. Tokens cannot enter instances or access sessions.",
+  "create": "Create API token",
+  "revoked": "Token revoked",
+  "neverUsed": "Never used",
+  "fields": {
+    "name": "Name",
+    "token": "Token",
+    "scopes": "Scopes",
+    "expiryDays": "Expiry (days)",
+    "overlapHours": "Overlap (hours)",
+    "expiresAt": "Expires",
+    "lastUsed": "Last used"
+  },
+  "scopes": { "read": "Read", "write": "Write" },
+  "empty": {
+    "title": "No API tokens",
+    "description": "Create a token to authenticate CLI tools or scripts."
+  },
+  "once": {
+    "title": "Save your token",
+    "warning": "Copy this token now. It will not be shown again.",
+    "copyFailed": "Copy failed. Select the token and copy it manually."
+  },
+  "validation": {
+    "name": "Enter a name between 1 and 100 characters.",
+    "scopes": "Select at least one scope.",
+    "expiry": "Enter a whole number of days between 1 and 365.",
+    "overlap": "Enter a whole number of hours between 0 and 168."
+  },
+  "revoke": {
+    "action": "Revoke",
+    "title": "Revoke API token",
+    "description": "Revoke {name}? Scripts using this token will immediately lose access."
+  }
+}

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isNavActive, tenantSection } from "~/features/shell/nav";
+import { isNavActive, TENANT_NAV, tenantSection } from "~/features/shell/nav";
 
 describe("tenantSection", () => {
   it.each([
     ["/t/acme", "/t/$tenantSlug"],
     ["/t/acme/", "/t/$tenantSlug"],
+    ["/t/acme/service-accounts", "/t/$tenantSlug/service-accounts"],
     ["/t/acme/projects", "/t/$tenantSlug/projects"],
     ["/t/acme/projects/prj_1", "/t/$tenantSlug/projects"],
     ["/t/acme/config/quotas", "/t/$tenantSlug/config/quotas"],
@@ -26,5 +27,15 @@ describe("isNavActive", () => {
     ["/platform/tenants", "/platform/tenants", true],
   ])("%s at %s", (to, pathname, want) => {
     expect(isNavActive(to, { tenantSlug: "acme" }, pathname)).toBe(want);
+  });
+});
+
+describe("service account navigation", () => {
+  it("places service accounts beside users with tenant admin permission", () => {
+    const group = TENANT_NAV.find((entry) => entry.items.some((item) => item.key === "users"));
+    expect(group?.items.find((item) => item.key === "serviceAccounts")).toMatchObject({
+      to: "/t/$tenantSlug/service-accounts",
+      action: "service_accounts.view",
+    });
   });
 });

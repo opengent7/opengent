@@ -6,6 +6,7 @@ const TENANT_MENU = [
   "概览",
   "项目",
   "用户",
+  "服务账号",
   "执行目标",
   "节点",
   "实例",
@@ -223,7 +224,7 @@ test.describe("shell", () => {
     await page.getByRole("menuitem", { name: "时区" }).click();
     const dialog = page.getByRole("dialog", { name: "个人时区" });
     await dialog.getByLabel("时区").click();
-    await page.getByRole("option", { name: "Pacific/Honolulu", exact: true }).click();
+    await page.getByRole("option", { name: /^Pacific\/Honolulu[（(]/ }).click();
     await dialog.getByRole("button", { name: "保存" }).click();
 
     await expect(dialog).toHaveCount(0);

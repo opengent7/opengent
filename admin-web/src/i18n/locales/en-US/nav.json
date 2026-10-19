@@ -29,7 +29,8 @@
     "agentCatalog": "Agent catalog",
     "runtimes": "Runtime versions",
     "platformAudit": "Cross-tenant audit",
-    "systemSettings": "System settings"
+    "systemSettings": "System settings",
+    "serviceAccounts": "Service accounts"
   },
   "descriptions": {
     "dashboard": "Machines, instances and alerts in this tenant.",
@@ -55,6 +56,7 @@
     "agentCatalog": "Agent artifacts, verification and platform channels.",
     "runtimes": "Runtime versions and compatibility.",
     "platformAudit": "Activity across the platform.",
-    "systemSettings": "Domains, authentication, email and platform branding."
+    "systemSettings": "Domains, authentication, email and platform branding.",
+    "serviceAccounts": "Automation identities, permissions and API keys."
   }
 }

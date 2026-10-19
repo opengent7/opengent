@@ -24,6 +24,7 @@ export type Action =
   | "project.create"
   | "project.manage"
   | "users.view"
+  | "service_accounts.view"
   | "machines.view"
   | "instances.view"
   | "agents.view"
@@ -39,6 +40,7 @@ const TENANT_ADMIN_ACTIONS: ReadonlySet<Action> = new Set([
   "project.create",
   "project.manage",
   "users.view",
+  "service_accounts.view",
   "machines.view",
   "instances.view",
   "agents.view",

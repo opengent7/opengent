@@ -17,6 +17,7 @@ import { Route as NoAccessRouteImport } from './routes/no-access'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppPlatformRouteImport } from './routes/_app/platform'
 import { Route as SsoVerifyRouteImport } from './routes/sso/verify'
+import { Route as AppAccountApiTokensRouteImport } from './routes/_app/account/api-tokens'
 import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/index'
 import { Route as AppPlatformAgentsRouteImport } from './routes/_app/platform/agents'
 import { Route as AppPlatformAuditRouteImport } from './routes/_app/platform/audit'
@@ -33,6 +34,7 @@ import { Route as AppTTenantSlugAuditRouteImport } from './routes/_app/t/$tenant
 import { Route as AppTTenantSlugCapabilitiesRouteImport } from './routes/_app/t/$tenantSlug/capabilities'
 import { Route as AppTTenantSlugInstancesRouteImport } from './routes/_app/t/$tenantSlug/instances'
 import { Route as AppTTenantSlugNodesRouteImport } from './routes/_app/t/$tenantSlug/nodes'
+import { Route as AppTTenantSlugServiceAccountsRouteImport } from './routes/_app/t/$tenantSlug/service-accounts'
 import { Route as AppTTenantSlugSettingsRouteImport } from './routes/_app/t/$tenantSlug/settings'
 import { Route as AppTTenantSlugTargetsRouteImport } from './routes/_app/t/$tenantSlug/targets'
 import { Route as AppTTenantSlugUsersRouteImport } from './routes/_app/t/$tenantSlug/users'
@@ -87,6 +89,11 @@ const SsoVerifyRoute = SsoVerifyRouteImport.update({
   id: '/sso/verify',
   path: '/sso/verify',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppAccountApiTokensRoute = AppAccountApiTokensRouteImport.update({
+  id: '/account/api-tokens',
+  path: '/account/api-tokens',
+  getParentRoute: () => AppRoute,
 } as any)
 const AppPlatformIndexRoute = AppPlatformIndexRouteImport.update({
   id: '/',
@@ -169,6 +176,12 @@ const AppTTenantSlugNodesRoute = AppTTenantSlugNodesRouteImport.update({
   path: '/nodes',
   getParentRoute: () => AppTTenantSlugRoute,
 } as any)
+const AppTTenantSlugServiceAccountsRoute =
+  AppTTenantSlugServiceAccountsRouteImport.update({
+    id: '/service-accounts',
+    path: '/service-accounts',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
 const AppTTenantSlugSettingsRoute = AppTTenantSlugSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -265,6 +278,7 @@ export interface FileRoutesByFullPath {
   '/no-access': typeof NoAccessRoute
   '/platform': typeof AppPlatformRouteWithChildren
   '/sso/verify': typeof SsoVerifyRoute
+  '/account/api-tokens': typeof AppAccountApiTokensRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/plans': typeof AppPlatformPlansRoute
@@ -280,6 +294,7 @@ export interface FileRoutesByFullPath {
   '/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
   '/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesRouteWithChildren
   '/t/$tenantSlug/nodes': typeof AppTTenantSlugNodesRoute
+  '/t/$tenantSlug/service-accounts': typeof AppTTenantSlugServiceAccountsRoute
   '/t/$tenantSlug/settings': typeof AppTTenantSlugSettingsRoute
   '/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRouteWithChildren
   '/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
@@ -304,6 +319,7 @@ export interface FileRoutesByTo {
   '/no-access': typeof NoAccessRoute
   '/sso/verify': typeof SsoVerifyRoute
   '/': typeof AppIndexRoute
+  '/account/api-tokens': typeof AppAccountApiTokensRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/plans': typeof AppPlatformPlansRoute
@@ -317,6 +333,7 @@ export interface FileRoutesByTo {
   '/t/$tenantSlug/audit': typeof AppTTenantSlugAuditRoute
   '/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
   '/t/$tenantSlug/nodes': typeof AppTTenantSlugNodesRoute
+  '/t/$tenantSlug/service-accounts': typeof AppTTenantSlugServiceAccountsRoute
   '/t/$tenantSlug/settings': typeof AppTTenantSlugSettingsRoute
   '/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
   '/t/$tenantSlug': typeof AppTTenantSlugIndexRoute
@@ -343,6 +360,7 @@ export interface FileRoutesById {
   '/_app/platform': typeof AppPlatformRouteWithChildren
   '/sso/verify': typeof SsoVerifyRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/account/api-tokens': typeof AppAccountApiTokensRoute
   '/_app/platform/agents': typeof AppPlatformAgentsRoute
   '/_app/platform/audit': typeof AppPlatformAuditRoute
   '/_app/platform/plans': typeof AppPlatformPlansRoute
@@ -358,6 +376,7 @@ export interface FileRoutesById {
   '/_app/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
   '/_app/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesRouteWithChildren
   '/_app/t/$tenantSlug/nodes': typeof AppTTenantSlugNodesRoute
+  '/_app/t/$tenantSlug/service-accounts': typeof AppTTenantSlugServiceAccountsRoute
   '/_app/t/$tenantSlug/settings': typeof AppTTenantSlugSettingsRoute
   '/_app/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRouteWithChildren
   '/_app/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
@@ -385,6 +404,7 @@ export interface FileRouteTypes {
     | '/no-access'
     | '/platform'
     | '/sso/verify'
+    | '/account/api-tokens'
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/plans'
@@ -400,6 +420,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/capabilities'
     | '/t/$tenantSlug/instances'
     | '/t/$tenantSlug/nodes'
+    | '/t/$tenantSlug/service-accounts'
     | '/t/$tenantSlug/settings'
     | '/t/$tenantSlug/targets'
     | '/t/$tenantSlug/users'
@@ -424,6 +445,7 @@ export interface FileRouteTypes {
     | '/no-access'
     | '/sso/verify'
     | '/'
+    | '/account/api-tokens'
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/plans'
@@ -437,6 +459,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/audit'
     | '/t/$tenantSlug/capabilities'
     | '/t/$tenantSlug/nodes'
+    | '/t/$tenantSlug/service-accounts'
     | '/t/$tenantSlug/settings'
     | '/t/$tenantSlug/users'
     | '/t/$tenantSlug'
@@ -462,6 +485,7 @@ export interface FileRouteTypes {
     | '/_app/platform'
     | '/sso/verify'
     | '/_app/'
+    | '/_app/account/api-tokens'
     | '/_app/platform/agents'
     | '/_app/platform/audit'
     | '/_app/platform/plans'
@@ -477,6 +501,7 @@ export interface FileRouteTypes {
     | '/_app/t/$tenantSlug/capabilities'
     | '/_app/t/$tenantSlug/instances'
     | '/_app/t/$tenantSlug/nodes'
+    | '/_app/t/$tenantSlug/service-accounts'
     | '/_app/t/$tenantSlug/settings'
     | '/_app/t/$tenantSlug/targets'
     | '/_app/t/$tenantSlug/users'
@@ -561,6 +586,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/sso/verify'
       preLoaderRoute: typeof SsoVerifyRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_app/account/api-tokens': {
+      id: '/_app/account/api-tokens'
+      path: '/account/api-tokens'
+      fullPath: '/account/api-tokens'
+      preLoaderRoute: typeof AppAccountApiTokensRouteImport
+      parentRoute: typeof AppRoute
     }
     '/_app/platform/': {
       id: '/_app/platform/'
@@ -672,6 +704,13 @@ declare module '@tanstack/react-router' {
       path: '/nodes'
       fullPath: '/t/$tenantSlug/nodes'
       preLoaderRoute: typeof AppTTenantSlugNodesRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
+    '/_app/t/$tenantSlug/service-accounts': {
+      id: '/_app/t/$tenantSlug/service-accounts'
+      path: '/service-accounts'
+      fullPath: '/t/$tenantSlug/service-accounts'
+      preLoaderRoute: typeof AppTTenantSlugServiceAccountsRouteImport
       parentRoute: typeof AppTTenantSlugRoute
     }
     '/_app/t/$tenantSlug/settings': {
@@ -848,6 +887,7 @@ interface AppTTenantSlugRouteChildren {
   AppTTenantSlugCapabilitiesRoute: typeof AppTTenantSlugCapabilitiesRoute
   AppTTenantSlugInstancesRoute: typeof AppTTenantSlugInstancesRouteWithChildren
   AppTTenantSlugNodesRoute: typeof AppTTenantSlugNodesRoute
+  AppTTenantSlugServiceAccountsRoute: typeof AppTTenantSlugServiceAccountsRoute
   AppTTenantSlugSettingsRoute: typeof AppTTenantSlugSettingsRoute
   AppTTenantSlugTargetsRoute: typeof AppTTenantSlugTargetsRouteWithChildren
   AppTTenantSlugUsersRoute: typeof AppTTenantSlugUsersRoute
@@ -868,6 +908,7 @@ const AppTTenantSlugRouteChildren: AppTTenantSlugRouteChildren = {
   AppTTenantSlugCapabilitiesRoute: AppTTenantSlugCapabilitiesRoute,
   AppTTenantSlugInstancesRoute: AppTTenantSlugInstancesRouteWithChildren,
   AppTTenantSlugNodesRoute: AppTTenantSlugNodesRoute,
+  AppTTenantSlugServiceAccountsRoute: AppTTenantSlugServiceAccountsRoute,
   AppTTenantSlugSettingsRoute: AppTTenantSlugSettingsRoute,
   AppTTenantSlugTargetsRoute: AppTTenantSlugTargetsRouteWithChildren,
   AppTTenantSlugUsersRoute: AppTTenantSlugUsersRoute,
@@ -892,12 +933,14 @@ const AppTTenantSlugRouteWithChildren = AppTTenantSlugRoute._addFileChildren(
 interface AppRouteChildren {
   AppPlatformRoute: typeof AppPlatformRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
+  AppAccountApiTokensRoute: typeof AppAccountApiTokensRoute
   AppTTenantSlugRoute: typeof AppTTenantSlugRouteWithChildren
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppPlatformRoute: AppPlatformRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
+  AppAccountApiTokensRoute: AppAccountApiTokensRoute,
   AppTTenantSlugRoute: AppTTenantSlugRouteWithChildren,
 }
 

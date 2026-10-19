@@ -39,6 +39,7 @@ const ALL: Action[] = [
   "projects.view",
   "project.create",
   "users.view",
+  "service_accounts.view",
   "machines.view",
   "instances.view",
   "agents.view",
