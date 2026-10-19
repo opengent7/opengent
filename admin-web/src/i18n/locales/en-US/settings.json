@@ -66,7 +66,7 @@
   },
   "security": {
     "title": "Security",
-    "description": "Applies to instances created from now on; existing instances keep their level until rebuilt.",
+    "description": "Configure sandbox levels, member capabilities and break-glass access. The minimum sandbox level applies to newly created or rebuilt instances.",
     "minSandbox": "Minimum sandbox level",
     "minSandboxHelp": "An instance runs at the stronger of its class level and the tenant minimum.",
     "memberCapabilities": "Members can add their own skills / MCP servers",
@@ -76,7 +76,11 @@
     "directModelKeys": "Allow injecting model keys",
     "directModelKeysHelp": "When off, model providers can only use substitution and real keys never enter an instance.",
     "directBlockedTitle": "Some providers still inject keys",
-    "directBlocked": "Switch {count, plural, one {# provider} other {# providers}} to substitution first (Model providers page)."
+    "directBlocked": "Switch {count, plural, one {# provider} other {# providers}} to substitution first (Model providers page).",
+    "breakGlassApproval": "Break-glass approval mode",
+    "breakGlassNotify": "Activate immediately and notify the owner",
+    "breakGlassOwnerApproval": "Owner approval required (within 30 minutes; automatically denied on timeout)",
+    "breakGlassApprovalWarning": "Changing the approval mode notifies every tenant member by in-app notification and email."
   },
   "plan": {
     "title": "Plan & usage",

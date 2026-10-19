@@ -12,6 +12,7 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { can, isTenantAdmin } from "~/features/access/permissions";
+import { InstanceBreakGlassCard } from "~/features/breakGlass/components/InstanceBreakGlassCard";
 import { canRun, type InstanceAction } from "~/features/instances/actions";
 import { instanceQuery } from "~/features/instances/api";
 import { LIFECYCLE } from "~/features/instances/components/InstanceActionsMenu";
@@ -20,7 +21,7 @@ import { formatResources } from "~/features/instances/format";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
 import { allTenantMembersQuery } from "~/features/projects/api";
-import { useCurrentAccess } from "~/features/shell/context";
+import { useCurrentAccess, useCurrentTenant } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
@@ -35,6 +36,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["instances", "nav"]);
   const access = useCurrentAccess();
+  const currentTenant = useCurrentTenant();
   const query = useQuery(instanceQuery(tenant, instanceId));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const members = useQuery(allTenantMembersQuery(tenant));
@@ -216,6 +218,15 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         instance={inst}
         onRebuildFrom={(snap) => ui.request("rebuild", inst, { snapshotId: snap.id })}
       />
+      {currentTenant ? (
+        <InstanceBreakGlassCard
+          key={`${currentTenant.id}:${inst.id}`}
+          tenantId={currentTenant.id}
+          instance={inst}
+          approvalMode={currentTenant.security_policy.break_glass_approval ?? "notify"}
+          members={members.data}
+        />
+      ) : null}
       {ui.dialog}
     </div>
   );

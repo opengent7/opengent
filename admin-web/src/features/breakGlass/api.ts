@@ -1,0 +1,92 @@
+import type { components } from "@opengent/sdk";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { api } from "~/api/client";
+
+export type BreakGlassGrant = components["schemas"]["BreakGlassGrant"];
+export type BreakGlassRequest = components["schemas"]["CreateBreakGlassGrantRequest"];
+
+/** Use the tenant ID in both cache keys and headers, including outside the tenant shell. */
+export const breakGlassKeys = {
+  list: (tenantId: string, instanceId: string) =>
+    [tenantId, "breakGlass", "list", instanceId] as const,
+  detail: (tenantId: string, grantId: string) =>
+    [tenantId, "breakGlass", "detail", grantId] as const,
+};
+
+export function useBreakGlassGrants(tenantId: string, instanceId: string, cursor?: string) {
+  return useQuery({
+    queryKey: [...breakGlassKeys.list(tenantId, instanceId), cursor],
+    queryFn: () =>
+      api.breakGlass.listGrants({
+        headers: { "X-OpenGent-Tenant": tenantId },
+        query: { instance_id: instanceId, page_size: 20, page_token: cursor },
+      }),
+    refetchInterval: (query) =>
+      query.state.data?.items.some((grant) => ["pending", "active"].includes(grant.status))
+        ? 15_000
+        : false,
+  });
+}
+
+export function useBreakGlassGrant(tenantId: string, grantId: string) {
+  return useQuery({
+    queryKey: breakGlassKeys.detail(tenantId, grantId),
+    queryFn: () =>
+      api.breakGlass.getGrant({
+        path: { grant: grantId },
+        headers: { "X-OpenGent-Tenant": tenantId },
+      }),
+    enabled: Boolean(tenantId && grantId),
+    refetchInterval: (query) =>
+      query.state.data && ["pending", "active"].includes(query.state.data.status) ? 15_000 : false,
+  });
+}
+
+export function useCreateBreakGlassGrant(tenantId: string, instanceId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: BreakGlassRequest) =>
+      api.breakGlass.createGrant({
+        path: { instance: instanceId },
+        headers: { "X-OpenGent-Tenant": tenantId },
+        body,
+      }),
+    onSuccess: async (grant) => {
+      client.setQueryData(breakGlassKeys.detail(tenantId, grant.id), grant);
+      await client.invalidateQueries({ queryKey: breakGlassKeys.list(tenantId, instanceId) });
+    },
+  });
+}
+
+type GrantAction = { grant: BreakGlassGrant; action: "approve" | "deny" | "revoke" };
+
+export function useBreakGlassAction(tenantId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ grant, action }: GrantAction) => {
+      const methods = {
+        approve: api.breakGlass.approveGrant,
+        deny: api.breakGlass.denyGrant,
+        revoke: api.breakGlass.revokeGrant,
+      };
+      return methods[action]({
+        path: { grant: grant.id },
+        headers: { "X-OpenGent-Tenant": tenantId },
+      });
+    },
+    onSuccess: (grant) => {
+      client.setQueryData(breakGlassKeys.detail(tenantId, grant.id), grant);
+    },
+    // Refresh conflicts too: the grant may have expired or been decided in another tab.
+    onSettled: async (_data, _error, { grant }) => {
+      await Promise.all([
+        client.invalidateQueries({
+          queryKey: breakGlassKeys.detail(tenantId, grant.id),
+          exact: true,
+        }),
+        client.invalidateQueries({ queryKey: breakGlassKeys.list(tenantId, grant.instance_id) }),
+      ]);
+    },
+  });
+}

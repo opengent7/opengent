@@ -66,7 +66,7 @@
   },
   "security": {
     "title": "安全策略",
-    "description": "对之后创建的实例生效；已有实例保持创建时的等级，重建后按新等级运行。",
+    "description": "设置沙箱等级、成员能力与受控访问规则。最低沙箱等级对之后创建或重建的实例生效。",
     "minSandbox": "最低沙箱等级",
     "minSandboxHelp": "实例的沙箱等级取规格与租户最低等级中较强者。",
     "memberCapabilities": "允许成员自行添加 Skill / MCP",
@@ -76,7 +76,11 @@
     "directModelKeys": "允许直接注入模型 Key",
     "directModelKeysHelp": "关闭后模型供应商只能使用代换方式，真实 Key 不会进入任何实例。",
     "directBlockedTitle": "有供应商仍在直接注入 Key",
-    "directBlocked": "请先把 {count} 个供应商改为代换方式（模型供应商页面）。"
+    "directBlocked": "请先把 {count} 个供应商改为代换方式（模型供应商页面）。",
+    "breakGlassApproval": "受控访问审批方式",
+    "breakGlassNotify": "立即生效并通知所有者",
+    "breakGlassOwnerApproval": "需所有者审批（30 分钟内，超时自动拒绝）",
+    "breakGlassApprovalWarning": "更改审批方式会通过站内信和邮件通知租户全体成员。"
   },
   "plan": {
     "title": "套餐与用量",

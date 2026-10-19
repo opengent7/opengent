@@ -1,0 +1,73 @@
+{
+  "title": "Controlled access",
+  "description": "Request read-only, time-limited access to another member’s instance. All actions are audited.",
+  "empty": "No controlled access grants",
+  "emptyDescription": "Requests and their decisions will appear here.",
+  "approval": {
+    "title": "Controlled access approval",
+    "description": "Review this read-only, time-limited access request. All actions are audited."
+  },
+  "fields": {
+    "instance": "Instance",
+    "requester": "Requester",
+    "reason": "Reason",
+    "duration": "Duration",
+    "includeFiles": "File access",
+    "status": "Status",
+    "approvalDeadline": "Approval deadline",
+    "created": "Requested at",
+    "expires": "Expires at",
+    "decision": "Decision",
+    "times": "Times",
+    "actions": "Actions"
+  },
+  "durationMinutes": "{count, number} minutes",
+  "filesIncluded": "Read-only file access allowed",
+  "filesExcluded": "File access not allowed",
+  "noDeadline": "Not applicable",
+  "notAvailable": "—",
+  "actions": {
+    "request": "Request controlled access",
+    "approve": "Approve",
+    "deny": "Deny",
+    "revoke": "Revoke",
+    "connect": "Open read-only session"
+  },
+  "revoke": {
+    "title": "Revoke controlled access",
+    "description": "This grant will become invalid immediately and the requester will lose access to the instance."
+  },
+  "errors": {
+    "invalidLink": "This link is invalid or you do not have access to this request.",
+    "invalidState": "This grant has expired or changed. Refresh and try again.",
+    "waking": "The instance is waking. Please try again shortly.",
+    "unavailable": "The instance is unavailable. Its Runtime may need an upgrade; contact an administrator."
+  },
+  "success": {
+    "approve": "Controlled access approved",
+    "deny": "Controlled access denied",
+    "revoke": "Controlled access revoked"
+  },
+  "request": {
+    "title": "Request controlled access",
+    "description": "Explain why you need access and select a duration.",
+    "note": "Access is read-only and time-limited. All actions are audited.",
+    "notify": "The request takes effect immediately and notifies the instance owner.",
+    "ownerApproval": "The instance owner must approve within 30 minutes; otherwise the request is automatically denied.",
+    "reasonHelp": "Enter a specific reason of 10–500 characters.",
+    "durationLabel": "Duration (minutes)",
+    "durationHelp": "15–240 minutes; defaults to 60 minutes.",
+    "includeFiles": "Allow read-only file access",
+    "reasonInvalid": "The reason must contain 10–500 characters.",
+    "durationInvalid": "Duration must be a whole number between 15 and 240."
+  },
+  "decision": {
+    "by": "Decided by: {name}",
+    "at": "Decided at: {time}",
+    "automatic": "Automatic system decision",
+    "pending": "Awaiting owner approval",
+    "notRequired": "Effective immediately; approval not required",
+    "revokedBy": "Revoked by: {name}",
+    "revokedAt": "Revoked at: {time}"
+  }
+}

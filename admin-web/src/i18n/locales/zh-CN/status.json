@@ -71,5 +71,12 @@
     "building": "构建中",
     "ready": "就绪",
     "failed": "构建失败"
+  },
+  "breakGlass": {
+    "pending": "待审批",
+    "active": "生效中",
+    "denied": "已拒绝",
+    "expired": "已过期",
+    "revoked": "已撤销"
   }
 }

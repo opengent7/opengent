@@ -20,6 +20,8 @@ type ConfirmDialogProps = {
   onOpenChange: (open: boolean) => void;
   title: string;
   description: ReactNode;
+  /** Inline feedback outside the description's paragraph, for retryable failures. */
+  error?: ReactNode;
   confirmLabel: string;
   /** 破坏性操作用 destructive。 */
   destructive?: boolean;
@@ -34,6 +36,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
+  error,
   confirmLabel,
   destructive,
   typeToConfirm,
@@ -67,6 +70,7 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {error}
         {typeToConfirm !== undefined ? (
           <Field>
             <FieldLabel htmlFor="confirm-input">
