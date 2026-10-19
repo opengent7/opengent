@@ -38,6 +38,7 @@ from ._gen.models.create_mcp_server_request import CreateMcpServerRequest
 from ._gen.models.create_model_provider_request import CreateModelProviderRequest
 from ._gen.models.create_project_request import CreateProjectRequest
 from ._gen.models.create_runtime_request import CreateRuntimeRequest
+from ._gen.models.create_runtime_rollout_request import CreateRuntimeRolloutRequest
 from ._gen.models.create_secret_request import CreateSecretRequest
 from ._gen.models.create_service_account_key_request import CreateServiceAccountKeyRequest
 from ._gen.models.create_service_account_request import CreateServiceAccountRequest
@@ -133,6 +134,7 @@ from ._gen.models.project import Project
 from ._gen.models.project_list import ProjectList
 from ._gen.models.project_member import ProjectMember
 from ._gen.models.project_update import ProjectUpdate
+from ._gen.models.promote_runtime_rollout_request import PromoteRuntimeRolloutRequest
 from ._gen.models.public_branding import PublicBranding
 from ._gen.models.publish_agent_version_request import PublishAgentVersionRequest
 from ._gen.models.quota_limits import QuotaLimits
@@ -140,6 +142,8 @@ from ._gen.models.rebuild_instance_request import RebuildInstanceRequest
 from ._gen.models.refresh_request import RefreshRequest
 from ._gen.models.registration_token import RegistrationToken
 from ._gen.models.restore_instance_request import RestoreInstanceRequest
+from ._gen.models.runtime_rollout import RuntimeRollout
+from ._gen.models.runtime_rollout_list import RuntimeRolloutList
 from ._gen.models.runtime_version import RuntimeVersion
 from ._gen.models.sandbox_credential import SandboxCredential
 from ._gen.models.sandbox_credential_input import SandboxCredentialInput
@@ -747,21 +751,49 @@ from ._gen.api.runtimes.block_runtime import (
     sync_detailed as _block_runtime_sync,
     asyncio_detailed as _block_runtime_async,
 )
+from ._gen.api.runtimes.cancel_runtime_rollout import (
+    sync_detailed as _cancel_runtime_rollout_sync,
+    asyncio_detailed as _cancel_runtime_rollout_async,
+)
 from ._gen.api.runtimes.create_runtime import (
     sync_detailed as _create_runtime_sync,
     asyncio_detailed as _create_runtime_async,
+)
+from ._gen.api.runtimes.create_runtime_rollout import (
+    sync_detailed as _create_runtime_rollout_sync,
+    asyncio_detailed as _create_runtime_rollout_async,
 )
 from ._gen.api.runtimes.deprecate_runtime import (
     sync_detailed as _deprecate_runtime_sync,
     asyncio_detailed as _deprecate_runtime_async,
 )
+from ._gen.api.runtimes.get_runtime_rollout import (
+    sync_detailed as _get_runtime_rollout_sync,
+    asyncio_detailed as _get_runtime_rollout_async,
+)
+from ._gen.api.runtimes.list_runtime_rollouts import (
+    sync_detailed as _list_runtime_rollouts_sync,
+    asyncio_detailed as _list_runtime_rollouts_async,
+)
 from ._gen.api.runtimes.list_runtimes import (
     sync_detailed as _list_runtimes_sync,
     asyncio_detailed as _list_runtimes_async,
 )
+from ._gen.api.runtimes.pause_runtime_rollout import (
+    sync_detailed as _pause_runtime_rollout_sync,
+    asyncio_detailed as _pause_runtime_rollout_async,
+)
+from ._gen.api.runtimes.promote_runtime_rollout import (
+    sync_detailed as _promote_runtime_rollout_sync,
+    asyncio_detailed as _promote_runtime_rollout_async,
+)
 from ._gen.api.runtimes.publish_runtime import (
     sync_detailed as _publish_runtime_sync,
     asyncio_detailed as _publish_runtime_async,
+)
+from ._gen.api.runtimes.resume_runtime_rollout import (
+    sync_detailed as _resume_runtime_rollout_sync,
+    asyncio_detailed as _resume_runtime_rollout_async,
 )
 from ._gen.api.runtimes.set_default_runtime import (
     sync_detailed as _set_default_runtime_sync,
@@ -2487,21 +2519,57 @@ class RuntimesResource:
             _block_runtime_sync(runtime_version, client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
+    def cancel_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """cancelRuntimeRollout（POST /runtime-rollouts/{rollout}:cancel）。"""
+        return _ok(_cancel_runtime_rollout_sync(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
     def create(self, *, body: CreateRuntimeRequest, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """createRuntime（POST /runtimes）。"""
         return _ok(_create_runtime_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def create_rollout(
+        self, *, body: CreateRuntimeRolloutRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RuntimeRollout:
+        """createRuntimeRollout（POST /runtime-rollouts）。"""
+        return _ok(_create_runtime_rollout_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def deprecate(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """deprecateRuntime（POST /runtimes/{runtime_version}:deprecate）。"""
         return _ok(_deprecate_runtime_sync(runtime_version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
+    def get_rollout(self, rollout: str) -> RuntimeRollout:
+        """getRuntimeRollout（GET /runtime-rollouts/{rollout}）。"""
+        return _ok(_get_runtime_rollout_sync(rollout, client=self._c._raw))  # type: ignore[return-value]
+
     def list(self) -> ListRuntimesResponse200:
         """listRuntimes（GET /runtimes）。"""
         return _ok(_list_runtimes_sync(client=self._c._raw))  # type: ignore[return-value]
 
+    def list_rollouts(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> RuntimeRolloutList:
+        """listRuntimeRollouts（GET /runtime-rollouts）。"""
+        return _ok(_list_runtime_rollouts_sync(client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
+
+    def pause_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """pauseRuntimeRollout（POST /runtime-rollouts/{rollout}:pause）。"""
+        return _ok(_pause_runtime_rollout_sync(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def promote_rollout(
+        self, rollout: str, *, body: PromoteRuntimeRolloutRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RuntimeRollout:
+        """promoteRuntimeRollout（POST /runtime-rollouts/{rollout}:promote）。"""
+        return _ok(
+            _promote_runtime_rollout_sync(rollout, client=self._c._raw, body=body, idempotency_key=idempotency_key)
+        )  # type: ignore[return-value]
+
     def publish(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """publishRuntime（POST /runtimes/{runtime_version}:publish）。"""
         return _ok(_publish_runtime_sync(runtime_version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def resume_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """resumeRuntimeRollout（POST /runtime-rollouts/{rollout}:resume）。"""
+        return _ok(_resume_runtime_rollout_sync(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     def set_default(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。"""
@@ -4676,9 +4744,19 @@ class AsyncRuntimesResource:
             await _block_runtime_async(runtime_version, client=self._c._raw, body=body, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
+    async def cancel_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """cancelRuntimeRollout（POST /runtime-rollouts/{rollout}:cancel）。"""
+        return _ok(await _cancel_runtime_rollout_async(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
     async def create(self, *, body: CreateRuntimeRequest, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """createRuntime（POST /runtimes）。"""
         return _ok(await _create_runtime_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def create_rollout(
+        self, *, body: CreateRuntimeRolloutRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RuntimeRollout:
+        """createRuntimeRollout（POST /runtime-rollouts）。"""
+        return _ok(await _create_runtime_rollout_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def deprecate(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """deprecateRuntime（POST /runtimes/{runtime_version}:deprecate）。"""
@@ -4686,13 +4764,41 @@ class AsyncRuntimesResource:
             await _deprecate_runtime_async(runtime_version, client=self._c._raw, idempotency_key=idempotency_key)
         )  # type: ignore[return-value]
 
+    async def get_rollout(self, rollout: str) -> RuntimeRollout:
+        """getRuntimeRollout（GET /runtime-rollouts/{rollout}）。"""
+        return _ok(await _get_runtime_rollout_async(rollout, client=self._c._raw))  # type: ignore[return-value]
+
     async def list(self) -> ListRuntimesResponse200:
         """listRuntimes（GET /runtimes）。"""
         return _ok(await _list_runtimes_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def list_rollouts(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> RuntimeRolloutList:
+        """listRuntimeRollouts（GET /runtime-rollouts）。"""
+        return _ok(await _list_runtime_rollouts_async(client=self._c._raw, page_size=page_size, page_token=page_token))  # type: ignore[return-value]
+
+    async def pause_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """pauseRuntimeRollout（POST /runtime-rollouts/{rollout}:pause）。"""
+        return _ok(await _pause_runtime_rollout_async(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def promote_rollout(
+        self, rollout: str, *, body: PromoteRuntimeRolloutRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> RuntimeRollout:
+        """promoteRuntimeRollout（POST /runtime-rollouts/{rollout}:promote）。"""
+        return _ok(
+            await _promote_runtime_rollout_async(
+                rollout, client=self._c._raw, body=body, idempotency_key=idempotency_key
+            )
+        )  # type: ignore[return-value]
+
     async def publish(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """publishRuntime（POST /runtimes/{runtime_version}:publish）。"""
         return _ok(await _publish_runtime_async(runtime_version, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def resume_rollout(self, rollout: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeRollout:
+        """resumeRuntimeRollout（POST /runtime-rollouts/{rollout}:resume）。"""
+        return _ok(await _resume_runtime_rollout_async(rollout, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
     async def set_default(self, runtime_version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> RuntimeVersion:
         """setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。"""
@@ -5376,6 +5482,13 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "publishAgentVersion": ("POST", "/agents/{agent}/versions/{version}:publish"),
     "deprecateAgentVersion": ("POST", "/agents/{agent}/versions/{version}:deprecate"),
     "blockAgentVersion": ("POST", "/agents/{agent}/versions/{version}:block"),
+    "listRuntimeRollouts": ("GET", "/runtime-rollouts"),
+    "createRuntimeRollout": ("POST", "/runtime-rollouts"),
+    "getRuntimeRollout": ("GET", "/runtime-rollouts/{rollout}"),
+    "pauseRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:pause"),
+    "resumeRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:resume"),
+    "cancelRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:cancel"),
+    "promoteRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:promote"),
     "listRuntimes": ("GET", "/runtimes"),
     "createRuntime": ("POST", "/runtimes"),
     "publishRuntime": ("POST", "/runtimes/{runtime_version}:publish"),

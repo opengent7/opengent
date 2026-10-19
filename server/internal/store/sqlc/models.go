@@ -687,6 +687,37 @@ type RiverQueue struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type RuntimeBlockedNotice struct {
+	TenantID         string
+	InstanceID       string
+	RuntimeVersionID string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type RuntimeRollout struct {
+	ID                      string
+	RuntimeVersionID        string
+	Strategy                string
+	CanaryPercent           int32
+	FailureThresholdPercent int32
+	Status                  string
+	PauseReason             string
+	CreatedBy               string
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+}
+
+type RuntimeRolloutInstance struct {
+	TenantID    string
+	RolloutID   string
+	InstanceID  string
+	OperationID pgtype.Text
+	Status      string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type RuntimeVersion struct {
 	ID                  string
 	Version             string
@@ -938,6 +969,7 @@ type Tenant struct {
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
 	MemberQuotaDefaults []byte
+	MaintenanceWindow   []byte
 }
 
 type TenantInvitation struct {

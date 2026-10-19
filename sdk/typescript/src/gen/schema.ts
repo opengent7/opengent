@@ -1231,6 +1231,140 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/runtime-rollouts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 列出 Runtime 发布计划
+     * @description 超级管理员。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listRuntimeRollouts"];
+    put?: never;
+    /**
+     * 创建 Runtime 发布计划并设为平台默认版本
+     * @description 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+     */
+    post: operations["createRuntimeRollout"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/runtime-rollouts/{rollout}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 获取 Runtime 发布计划
+     * @description 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
+     */
+    get: operations["getRuntimeRollout"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/runtime-rollouts/{rollout}:pause": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 暂停 Runtime 发布计划
+     * @description 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
+     */
+    post: operations["pauseRuntimeRollout"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/runtime-rollouts/{rollout}:resume": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 恢复 Runtime 发布计划
+     * @description 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
+     */
+    post: operations["resumeRuntimeRollout"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/runtime-rollouts/{rollout}:cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 取消 Runtime 发布计划
+     * @description 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
+     */
+    post: operations["cancelRuntimeRollout"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/runtime-rollouts/{rollout}:promote": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 扩大灰度比例 Runtime 发布计划
+     * @description 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
+     */
+    post: operations["promoteRuntimeRollout"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/runtimes": {
     parameters: {
       query?: never;
@@ -4451,6 +4585,8 @@ export interface components {
       default_locale: "zh-CN" | "en-US";
       /** @description IANA 时区名 */
       default_timezone: string;
+      /** @description null 表示未配置维护窗口 */
+      maintenance_window?: components["schemas"]["MaintenanceWindow"] | null;
       quota_overrides: components["schemas"]["Quotas"];
       /** @description 生效配额（套餐默认值叠加覆盖）；缺少的键表示不限制 */
       quotas: components["schemas"]["Quotas"];
@@ -4737,6 +4873,8 @@ export interface components {
       /** @enum {string} */
       default_locale?: "zh-CN" | "en-US";
       default_timezone?: string;
+      /** @description 省略时不修改，null 清除窗口 */
+      maintenance_window?: components["schemas"]["MaintenanceWindow"] | null;
     };
     Project: {
       id: string;
@@ -5080,6 +5218,63 @@ export interface components {
     };
     BlockRequest: {
       reason: string;
+    };
+    /** @description 按租户 default_timezone 解释；days 为窗口开始日（0 为星期日），窗口可以跨午夜。开始时刻包含，结束时刻不包含。 */
+    MaintenanceWindow: {
+      days: number[];
+      start: string;
+      duration_minutes: number;
+    };
+    CreateRuntimeRolloutRequest: {
+      runtime_version_id: string;
+      /** @enum {string} */
+      strategy: "on_next_start" | "when_idle" | "scheduled" | "canary";
+      /**
+       * @description 仅 canary 使用；其他策略为 100
+       * @default 100
+       */
+      canary_percent: number;
+      /** @default 20 */
+      failure_threshold_percent: number;
+    };
+    PromoteRuntimeRolloutRequest: {
+      canary_percent: number;
+    };
+    RuntimeRollout: {
+      id: string;
+      runtime_version_id: string;
+      /** @enum {string} */
+      strategy: "on_next_start" | "when_idle" | "scheduled" | "canary";
+      canary_percent: number;
+      failure_threshold_percent: number;
+      /** @enum {string} */
+      status: "active" | "paused" | "completed" | "cancelled";
+      pause_reason: string;
+      created_by: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+      progress: components["schemas"]["RuntimeRolloutProgress"];
+    };
+    RuntimeRolloutProgress: {
+      /** Format: int64 */
+      pending: number;
+      /** Format: int64 */
+      upgrading: number;
+      /** Format: int64 */
+      applied: number;
+      /** Format: int64 */
+      failed: number;
+      /**
+       * Format: int64
+       * @description 尚未运行目标版本的稳定状态实例数量；canary 按当前比例筛选，包含已有进度行的候选实例
+       */
+      remaining_eligible: number;
+    };
+    RuntimeRolloutList: {
+      items: components["schemas"]["RuntimeRollout"][];
+      next_page_token?: string;
     };
     RuntimeVersion: {
       id: string;
@@ -9251,6 +9446,360 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["AgentVersion"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listRuntimeRollouts: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 发布计划，按 ID 升序游标分页 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": []
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRolloutList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  createRuntimeRollout: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+         *       "strategy": "canary",
+         *       "canary_percent": 50,
+         *       "failure_threshold_percent": 20
+         *     }
+         */
+        "application/json": components["schemas"]["CreateRuntimeRolloutRequest"];
+      };
+    };
+    responses: {
+      /** @description Runtime 发布计划 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "rlo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "strategy": "canary",
+           *       "canary_percent": 50,
+           *       "failure_threshold_percent": 20,
+           *       "status": "active",
+           *       "pause_reason": "",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-19T08:00:00Z",
+           *       "updated_at": "2026-10-19T08:00:00Z",
+           *       "progress": {
+           *         "pending": 2,
+           *         "upgrading": 1,
+           *         "applied": 4,
+           *         "failed": 0,
+           *         "remaining_eligible": 3
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRollout"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  getRuntimeRollout: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Runtime 发布计划 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "rlo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "strategy": "canary",
+           *       "canary_percent": 50,
+           *       "failure_threshold_percent": 20,
+           *       "status": "active",
+           *       "pause_reason": "",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-19T08:00:00Z",
+           *       "updated_at": "2026-10-19T08:00:00Z",
+           *       "progress": {
+           *         "pending": 2,
+           *         "upgrading": 1,
+           *         "applied": 4,
+           *         "failed": 0,
+           *         "remaining_eligible": 3
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRollout"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  pauseRuntimeRollout: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Runtime 发布计划 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "rlo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "strategy": "canary",
+           *       "canary_percent": 50,
+           *       "failure_threshold_percent": 20,
+           *       "status": "active",
+           *       "pause_reason": "",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-19T08:00:00Z",
+           *       "updated_at": "2026-10-19T08:00:00Z",
+           *       "progress": {
+           *         "pending": 2,
+           *         "upgrading": 1,
+           *         "applied": 4,
+           *         "failed": 0,
+           *         "remaining_eligible": 3
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRollout"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  resumeRuntimeRollout: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Runtime 发布计划 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "rlo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "strategy": "canary",
+           *       "canary_percent": 50,
+           *       "failure_threshold_percent": 20,
+           *       "status": "active",
+           *       "pause_reason": "",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-19T08:00:00Z",
+           *       "updated_at": "2026-10-19T08:00:00Z",
+           *       "progress": {
+           *         "pending": 2,
+           *         "upgrading": 1,
+           *         "applied": 4,
+           *         "failed": 0,
+           *         "remaining_eligible": 3
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRollout"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  cancelRuntimeRollout: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Runtime 发布计划 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "rlo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "strategy": "canary",
+           *       "canary_percent": 50,
+           *       "failure_threshold_percent": 20,
+           *       "status": "active",
+           *       "pause_reason": "",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-19T08:00:00Z",
+           *       "updated_at": "2026-10-19T08:00:00Z",
+           *       "progress": {
+           *         "pending": 2,
+           *         "upgrading": 1,
+           *         "applied": 4,
+           *         "failed": 0,
+           *         "remaining_eligible": 3
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRollout"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  promoteRuntimeRollout: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "canary_percent": 100
+         *     }
+         */
+        "application/json": components["schemas"]["PromoteRuntimeRolloutRequest"];
+      };
+    };
+    responses: {
+      /** @description Runtime 发布计划 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "rlo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "strategy": "canary",
+           *       "canary_percent": 50,
+           *       "failure_threshold_percent": 20,
+           *       "status": "active",
+           *       "pause_reason": "",
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-19T08:00:00Z",
+           *       "updated_at": "2026-10-19T08:00:00Z",
+           *       "progress": {
+           *         "pending": 2,
+           *         "upgrading": 1,
+           *         "applied": 4,
+           *         "failed": 0,
+           *         "remaining_eligible": 3
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRollout"];
         };
       };
       400: components["responses"]["Error"];

@@ -290,3 +290,21 @@ other = """你好，
 受控访问用于排障：管理员填写原因后，限时只读查看你的实例，全程审计。
 {{.URL}}
 """
+
+[notification.runtime_blocked.title]
+other = "实例 Runtime 版本已被拉黑"
+
+[notification.runtime_blocked.body]
+other = "实例 {{.Instance}} 使用的 Runtime {{.Version}} 已被拉黑。平台将在实例空闲时升级；停止或休眠的实例在下次启动时生效。"
+
+[mail.runtime_blocked.subject]
+other = "实例 Runtime 版本已被拉黑"
+
+[mail.runtime_blocked.body]
+other = "实例 {{.Instance}} 使用的 Runtime {{.Version}} 已被拉黑。平台将在实例空闲时升级；停止或休眠的实例在下次启动时生效。 {{.URL}}"
+
+[notification.runtime_rollout_paused.title]
+other = "Runtime 发布计划已自动暂停"
+
+[notification.runtime_rollout_paused.body]
+other = "发布计划 {{.Rollout}} 已自动暂停。{{if .Blocked}}目标 Runtime 版本已被拉黑。{{else}}实例升级失败率达到 {{.Threshold}}% 暂停阈值。{{end}}请检查实例升级结果后恢复或取消。"

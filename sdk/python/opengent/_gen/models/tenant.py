@@ -8,6 +8,7 @@ from typing import (
   Optional,
   TextIO,
   TypeVar,
+  Union,
   cast,
 )
 
@@ -21,6 +22,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
   from ..models.branding import Branding
+  from ..models.maintenance_window import MaintenanceWindow
   from ..models.quotas import Quotas
   from ..models.tenant_security_policy import TenantSecurityPolicy
 
@@ -48,6 +50,7 @@ class Tenant:
             branding (Branding):
             security_policy (TenantSecurityPolicy):
             created_at (datetime.datetime):
+            maintenance_window (Union['MaintenanceWindow', None, Unset]): null 表示未配置维护窗口
      """
 
     id: str
@@ -62,6 +65,7 @@ class Tenant:
     branding: 'Branding'
     security_policy: 'TenantSecurityPolicy'
     created_at: datetime.datetime
+    maintenance_window: Union['MaintenanceWindow', None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -70,6 +74,7 @@ class Tenant:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.branding import Branding
+        from ..models.maintenance_window import MaintenanceWindow
         from ..models.quotas import Quotas
         from ..models.tenant_security_policy import TenantSecurityPolicy
         id = self.id
@@ -96,6 +101,14 @@ class Tenant:
 
         created_at = self.created_at.isoformat()
 
+        maintenance_window: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.maintenance_window, Unset):
+            maintenance_window = UNSET
+        elif isinstance(self.maintenance_window, MaintenanceWindow):
+            maintenance_window = self.maintenance_window.to_dict()
+        else:
+            maintenance_window = self.maintenance_window
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -113,6 +126,8 @@ class Tenant:
             "security_policy": security_policy,
             "created_at": created_at,
         })
+        if maintenance_window is not UNSET:
+            field_dict["maintenance_window"] = maintenance_window
 
         return field_dict
 
@@ -121,6 +136,7 @@ class Tenant:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.branding import Branding
+        from ..models.maintenance_window import MaintenanceWindow
         from ..models.quotas import Quotas
         from ..models.tenant_security_policy import TenantSecurityPolicy
         d = dict(src_dict)
@@ -169,6 +185,26 @@ class Tenant:
 
 
 
+        def _parse_maintenance_window(data: object) -> Union['MaintenanceWindow', None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                maintenance_window_type_1 = MaintenanceWindow.from_dict(data)
+
+
+
+                return maintenance_window_type_1
+            except: # noqa: E722
+                pass
+            return cast(Union['MaintenanceWindow', None, Unset], data)
+
+        maintenance_window = _parse_maintenance_window(d.pop("maintenance_window", UNSET))
+
+
         tenant = cls(
             id=id,
             slug=slug,
@@ -182,6 +218,7 @@ class Tenant:
             branding=branding,
             security_policy=security_policy,
             created_at=created_at,
+            maintenance_window=maintenance_window,
         )
 
 

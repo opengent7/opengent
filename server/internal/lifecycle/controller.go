@@ -135,6 +135,11 @@ type ReclaimSweeper interface {
 	SweepReclaim(ctx context.Context, now time.Time) error
 }
 
+// RuntimeRolloutSweeper reconciles Runtime releases and blocked versions.
+type RuntimeRolloutSweeper interface {
+	Sweep(ctx context.Context, now time.Time) error
+}
+
 // SnapshotScheduler 按生命周期策略创建定时快照并回收多余的定时快照（M5 P1）。
 type SnapshotScheduler interface {
 	SweepSnapshots(ctx context.Context, now time.Time) error
@@ -166,6 +171,7 @@ type Controller struct {
 	reclaim        ReclaimSweeper
 	breakGlass     BreakGlassSweeper
 	snapshotSched  SnapshotScheduler
+	runtimeRollout RuntimeRolloutSweeper
 	egress         EgressSyncer
 	usage          UsageRoller
 	caps           CapabilitySource
@@ -1529,4 +1535,14 @@ func (c *Controller) RevokeBreakGlassSessions(ctx context.Context, inst sqlc.Age
 	defer cancel()
 	_, err := c.agent(inst).RevokeLabeledSessions(ctx, label)
 	return err
+}
+
+// SetRuntimeRolloutSweeper injects Runtime release reconciliation.
+func (c *Controller) SetRuntimeRolloutSweeper(s RuntimeRolloutSweeper) { c.runtimeRollout = s }
+
+func (c *Controller) sweepRuntimeRollouts(ctx context.Context) error {
+	if c.runtimeRollout == nil {
+		return nil
+	}
+	return c.runtimeRollout.Sweep(ctx, timeNow())
 }

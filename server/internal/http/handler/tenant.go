@@ -23,7 +23,7 @@ func (a *API) UpdateTenant(ctx context.Context, req gen.UpdateTenantRequestObjec
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	in := service.TenantUpdate{Name: req.Body.Name, DefaultTimezone: req.Body.DefaultTimezone}
+	in := service.TenantUpdate{Name: req.Body.Name, DefaultTimezone: req.Body.DefaultTimezone, MaintenanceWindow: req.Body.MaintenanceWindow}
 	if req.Body.DefaultLocale != nil {
 		l := string(*req.Body.DefaultLocale)
 		in.DefaultLocale = &l
@@ -145,8 +145,13 @@ func statusReason(b *gen.TenantStatusChange) string {
 
 func tenantDTO(v *service.TenantView) gen.Tenant {
 	t := v.Tenant
+	var window *gen.MaintenanceWindow
+	if w := v.MaintenanceWindow; w != nil {
+		window = &gen.MaintenanceWindow{Days: w.Days, Start: w.Start, DurationMinutes: w.DurationMinutes}
+	}
 	return gen.Tenant{
-		Id: t.ID, Slug: t.Slug, Name: t.Name, Status: gen.TenantStatus(t.Status), PlanId: t.PlanID,
+		MaintenanceWindow: window,
+		Id:                t.ID, Slug: t.Slug, Name: t.Name, Status: gen.TenantStatus(t.Status), PlanId: t.PlanID,
 		DefaultLocale: gen.TenantDefaultLocale(t.DefaultLocale), DefaultTimezone: t.DefaultTimezone,
 		QuotaOverrides: quotasDTO(v.Overrides), Quotas: quotasDTO(v.Quotas), CreatedAt: t.CreatedAt.Time,
 		Branding: brandingDTO(v.Branding),

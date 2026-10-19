@@ -306,13 +306,7 @@ func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason stri
 			return errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(map[string]any{"status": rv.Status})
 		}
 		if op == "set-default" {
-			if rv.Status != domain.RuntimePublished {
-				return invalid(domain.ErrInvalidVersionOperation)
-			}
-			if err := q.ClearDefaultRuntimeVersion(ctx); err != nil {
-				return err
-			}
-			if out, err = q.SetDefaultRuntimeVersion(ctx, rv.ID); err != nil {
+			if out, err = setDefaultRuntime(ctx, q, rv); err != nil {
 				return err
 			}
 		} else {
@@ -359,4 +353,15 @@ func agentByRef(ctx context.Context, q *sqlc.Queries, ref string) (sqlc.AgentDef
 		return a, errs.NotFound("agent")
 	}
 	return a, err
+}
+
+// setDefaultRuntime is shared by direct catalog changes and rollout creation in their business transaction.
+func setDefaultRuntime(ctx context.Context, q *sqlc.Queries, rv sqlc.RuntimeVersion) (sqlc.RuntimeVersion, error) {
+	if rv.Status != domain.RuntimePublished {
+		return rv, errs.Wrap(errs.CodeInvalidState, domain.ErrInvalidVersionOperation.Error(), domain.ErrInvalidVersionOperation).WithDetails(map[string]any{"status": rv.Status})
+	}
+	if err := q.ClearDefaultRuntimeVersion(ctx); err != nil {
+		return rv, err
+	}
+	return q.SetDefaultRuntimeVersion(ctx, rv.ID)
 }

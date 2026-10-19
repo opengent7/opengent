@@ -290,3 +290,21 @@ An admin of {{.Tenant}} changed break-glass approval to: {{if .OwnerApproval}}th
 Break-glass access is for troubleshooting: after giving a reason, an admin can view your instance read-only for a limited time, and everything is audited.
 {{.URL}}
 """
+
+[notification.runtime_blocked.title]
+other = "Instance Runtime version blocked"
+
+[notification.runtime_blocked.body]
+other = "Runtime {{.Version}} used by instance {{.Instance}} has been blocked. The platform will upgrade the instance when idle; stopped or hibernated instances upgrade on their next start."
+
+[mail.runtime_blocked.subject]
+other = "Instance Runtime version blocked"
+
+[mail.runtime_blocked.body]
+other = "Runtime {{.Version}} used by instance {{.Instance}} has been blocked. The platform will upgrade the instance when idle; stopped or hibernated instances upgrade on their next start. {{.URL}}"
+
+[notification.runtime_rollout_paused.title]
+other = "Runtime rollout automatically paused"
+
+[notification.runtime_rollout_paused.body]
+other = "Rollout {{.Rollout}} was automatically paused. {{if .Blocked}}The target Runtime version has been blocked.{{else}}The instance upgrade failure rate reached the {{.Threshold}}% pause threshold.{{end}} Review instance upgrade results before resuming or cancelling."
