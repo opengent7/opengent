@@ -2746,6 +2746,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"drainNode":                     {"POST", "/targets/{target}/nodes/{node}:drain"},
 	"enterTenantView":               {"POST", "/tenants/{tenant}:enter-view"},
 	"exchangeNativeAuthorization":   {"POST", "/auth/native/token"},
+	"exportTenantData":              {"GET", "/tenants/{tenant}/export"},
 	"exportUsageReport":             {"GET", "/usage/report/export"},
 	"getAgent":                      {"GET", "/agents/{agent}"},
 	"getAgentPlugin":                {"GET", "/agent-plugins/{plugin}"},

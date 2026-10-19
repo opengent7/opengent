@@ -431,6 +431,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	tenantDeletion := service.NewTenantDeletionService(db, rec, clk, lc.Queue, instances, snapshots, snapshotObjects, notifier, 0,
 		logger.With("component", "tenant-deletion"))
 	api.TenantDeletion = tenantDeletion
+	api.TenantExport = service.NewTenantExportService(db, rec, clk)
 	lc.Controller.SetTenantPurger(tenantDeletion)
 	var scheduledSnapshots *service.SnapshotService
 	if snapshotStorage != nil {
