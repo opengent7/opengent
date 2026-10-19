@@ -45,6 +45,7 @@ const ALL: Action[] = [
   "agents.view",
   "capabilities.view",
   "config.view",
+  "usage.view",
   "audit.view",
   "settings.view",
 ];
@@ -67,7 +68,7 @@ const cases: { name: string; access: TenantAccess | null; visible: Action[]; man
     {
       name: "project admin",
       access: tenantAccess(me({ role: "member" }), tenant, projects),
-      visible: ["projects.view"],
+      visible: ["projects.view", "usage.view"],
       manages: ["prj_1"],
     },
     {
@@ -100,6 +101,14 @@ describe("can", () => {
   it("does not let a project admin manage a project without an id", () => {
     const a = tenantAccess(me({ role: "member" }), tenant, projects)!;
     expect(can(a, "project.manage")).toBe(false);
+  });
+
+  it("limits project admin usage to managed projects", () => {
+    const a = tenantAccess(me({ role: "member" }), tenant, projects)!;
+    expect(can(a, "usage.view")).toBe(true);
+    expect(can(a, "usage.view", { projectId: "prj_1" })).toBe(true);
+    expect(can(a, "usage.view", { projectId: "prj_2" })).toBe(false);
+    expect(can(a, "usage.view", { projectId: "prj_other_tenant" })).toBe(false);
   });
 });
 

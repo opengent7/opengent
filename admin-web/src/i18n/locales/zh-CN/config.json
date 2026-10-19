@@ -98,7 +98,9 @@
       "reclaim_after_days": "长期未用回收（天）",
       "reclaim_notice_days": "回收前通知（提前天数）",
       "snapshot_on_reclaim": "回收前创建快照",
-      "archive_retention_days": "归档保留（天）"
+      "archive_retention_days": "归档保留（天）",
+      "snapshot_interval_hours": "定时快照间隔（小时）",
+      "snapshot_retain": "定时快照保留份数"
     },
     "help": {
       "idle_timeout_minutes": "没有活跃会话、终端命令与待确认操作超过这段时间后自动休眠。",
@@ -111,7 +113,9 @@
       "reclaim_after_days": "长期未使用的实例被回收（M4 生效，当前只保存）。",
       "reclaim_notice_days": "回收前按这些天数提前通知所有者。",
       "snapshot_on_reclaim": "回收前保存快照以便恢复。",
-      "archive_retention_days": "归档实例的保留时间。"
+      "archive_retention_days": "归档实例的保留时间。",
+      "snapshot_interval_hours": "定时创建快照的间隔，0 表示关闭，可设置 6–720 小时。",
+      "snapshot_retain": "保留最近 1–30 份可用的定时快照；不影响手动、重建前与回收快照。"
     },
     "projectTitle": "项目策略",
     "projectDescription": "覆盖本项目的生命周期策略；未设置的字段继承租户层。",

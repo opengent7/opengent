@@ -17,6 +17,7 @@ const TENANT_MENU = [
   "配额",
   "模型供应商与密钥",
   "网络出站策略",
+  "用量",
   "审计日志",
   "租户设置",
 ];
@@ -96,7 +97,12 @@ test.describe("login", () => {
 test.describe("menus by role", () => {
   const cases: { persona: Persona; start: string; url: RegExp; items: string[] }[] = [
     { persona: "tenantAdmin", start: "./", url: /\/t\/acme$/, items: TENANT_MENU },
-    { persona: "projectAdmin", start: "./", url: /\/t\/acme\/projects$/, items: ["项目", "Web"] },
+    {
+      persona: "projectAdmin",
+      start: "./",
+      url: /\/t\/acme\/projects$/,
+      items: ["项目", "Web", "用量"],
+    },
     { persona: "auditor", start: "./", url: /\/t\/acme\/audit$/, items: ["审计日志"] },
   ];
   for (const c of cases) {

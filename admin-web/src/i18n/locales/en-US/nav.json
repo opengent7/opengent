@@ -6,6 +6,7 @@
     "platform": "Platform"
   },
   "items": {
+    "usage": "Usage",
     "dashboard": "Overview",
     "projects": "Projects",
     "users": "Users",
@@ -33,6 +34,7 @@
     "serviceAccounts": "Service accounts"
   },
   "descriptions": {
+    "usage": "Resource usage reports and CSV export.",
     "dashboard": "Machines, instances and alerts in this tenant.",
     "projects": "Projects, members and project settings.",
     "users": "Tenant members, invitations and roles.",
