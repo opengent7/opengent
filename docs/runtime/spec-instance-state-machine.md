@@ -1,8 +1,8 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-19（M4：回收、归档、恢复与转移所有权）
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/service/instance_offboarding.go、server/internal/service/reclaim.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql
+> 最后核对：2026-10-19（M5 V1：实例升级）
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/service/instance_offboarding.go、server/internal/service/instance_upgrade.go、server/internal/service/reclaim.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -32,6 +32,7 @@
 ## 异步操作
 
 - `POST /instances`、`:start`、`:stop`、`:hibernate`、`:wake`、`:restart`、`:keep-awake`、`:retry`、`:snapshot`、`:rebuild`、`DELETE /instances/{id}` 返回 `202` 与 `{instance, operation}`；`:undelete`、对休眠实例的 `:stop`、对运行中实例或 `hours=0` 的 `:keep-awake` 同步完成，操作状态直接为 `succeeded`。进度用 `GET /operations/{id}` 查询或订阅事件流（`pending → running → succeeded | failed`）。
+- `:upgrade`（M5 V1）把实例换到已发布的 Runtime 版本（默认为平台默认版本），先写入 `pending_runtime_version_id`：运行中的实例以重启操作立即生效（`202`），休眠或停止的实例返回 `200`、没有操作，下次启动时生效。控制器在下发 Ensure 前把待生效版本写入 `runtime_version_id` 与镜像，Provider 发现镜像变化后重建容器、Pod 或单元，持久卷不变；待生效版本此时已被拉黑时保留原版本。
 - 同一实例同时只有一个进行中的操作（`operations` 的部分唯一索引）；冲突返回 `OPERATION_IN_PROGRESS`。
 - 除返回一次性凭据的创建租户、节点注册令牌、实例 `:connect` 与 Gateway 票据接口外，认证写操作支持 24 小时 `Idempotency-Key`，键绑定调用者、租户、方法、路径与请求体。完全相同的请求返回已保存的响应；实例生命周期操作返回第一次创建的 Operation，并对重放写审计。不同请求复用同一键返回 `409`；通用写请求重放时若调用者角色快照已变化，也返回 `409`（`authorization_changed`），不重放旧权限下的响应。通用写请求在处理崩溃或响应保存失败后保留 pending 预约，后续重试返回 `409`，调用方应查询资源的实际结果；预约在 24 小时后过期。实例生命周期的 Operation 与请求指纹在同一业务事务中保存。
 - 一次性凭据接口不缓存响应；即使带相同 `Idempotency-Key` 也重新执行，仍按业务规则检查冲突，不能靠重试找回初始密码或已签发令牌。

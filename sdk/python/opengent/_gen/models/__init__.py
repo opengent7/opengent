@@ -402,6 +402,8 @@ from .update_skill_request_status import UpdateSkillRequestStatus
 from .update_target_request import UpdateTargetRequest
 from .update_target_request_labels import UpdateTargetRequestLabels
 from .update_target_request_min_sandbox_level import UpdateTargetRequestMinSandboxLevel
+from .upgrade_instance_request import UpgradeInstanceRequest
+from .upgrade_instance_response import UpgradeInstanceResponse
 from .usage_metrics import UsageMetrics
 from .usage_report import UsageReport
 from .usage_report_group_by import UsageReportGroupBy
@@ -790,6 +792,8 @@ __all__ = (
     "UpdateTargetRequest",
     "UpdateTargetRequestLabels",
     "UpdateTargetRequestMinSandboxLevel",
+    "UpgradeInstanceRequest",
+    "UpgradeInstanceResponse",
     "UsageMetrics",
     "UsageReport",
     "UsageReportGroupBy",

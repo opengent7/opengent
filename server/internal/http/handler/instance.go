@@ -12,6 +12,7 @@ import (
 
 // InstanceService 是实例接口依赖的用例。
 type InstanceService interface {
+	Upgrade(ctx context.Context, instanceID, runtimeVersionID, idempotencyKey string) (*service.UpgradeResult, error)
 	LifecycleTimes(ctx context.Context, insts []sqlc.AgentInstance) (map[string]service.InstanceTimes, error)
 	List(ctx context.Context, f service.InstanceFilter, pageSize int, pageToken string) (*service.InstancePage, error)
 	Get(ctx context.Context, instanceID string) (sqlc.AgentInstance, error)
@@ -190,6 +191,9 @@ func instanceDTO(i sqlc.AgentInstance) gen.Instance {
 		Resources:        gen.InstanceResources{CpuMillis: i.CpuMillis, MemoryBytes: i.MemoryBytes, DiskBytes: i.DiskBytes},
 		RuntimeVersionId: i.RuntimeVersionID, StatusReason: i.StatusReason, StatusMessage: i.StatusMessage,
 		CreatedAt: i.CreatedAt.Time.UTC(), UpdatedAt: i.UpdatedAt.Time.UTC(),
+	}
+	if i.PendingRuntimeVersionID.Valid {
+		out.PendingRuntimeVersionId = &i.PendingRuntimeVersionID.String
 	}
 	if i.TargetID.Valid {
 		out.TargetId = &i.TargetID.String
@@ -370,4 +374,23 @@ func operationDTO(o sqlc.Operation) gen.Operation {
 
 func instanceOpDTO(o *service.InstanceOp) gen.InstanceOperation {
 	return gen.InstanceOperation{Instance: instanceDTO(o.Instance), Operation: operationDTO(o.Operation)}
+}
+
+// UpgradeInstance 升级实例的 Runtime：运行中的实例以重启立即生效（202），否则下次启动时生效（200）。
+func (a *API) UpgradeInstance(ctx context.Context, req gen.UpgradeInstanceRequestObject) (gen.UpgradeInstanceResponseObject, error) {
+	var target string
+	if req.Body != nil {
+		target = deref(req.Body.RuntimeVersionId)
+	}
+	out, err := a.Instances.Upgrade(ctx, req.Instance, target, deref(req.Params.IdempotencyKey))
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.UpgradeInstanceResponse{Instance: instanceDTO(out.Instance)}
+	if out.Operation == nil {
+		return gen.UpgradeInstance200JSONResponse(resp), nil
+	}
+	op := operationDTO(*out.Operation)
+	resp.Operation = &op
+	return gen.UpgradeInstance202JSONResponse(resp), nil
 }

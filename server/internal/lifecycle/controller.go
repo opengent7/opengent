@@ -798,6 +798,24 @@ func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sql
 
 // sendEnsureTo 下发 Ensure；快照前启动已停止的实例时使用独立的阶段（之后不下发配置，T3 不启动）。
 func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
+	// 待生效的 Runtime 版本（:upgrade，M5 V1）在正常启动前写入实例；Provider 发现镜像变化后重建，持久卷不变。
+	// 快照前的临时启动不换版本。
+	if sendPhase == phaseEnsure && inst.PendingRuntimeVersionID.Valid {
+		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			cur, err := q.ApplyPendingRuntime(ctx, sqlc.ApplyPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			inst = cur
+			return nil
+		}); err != nil {
+			return next{}, fmt.Errorf("apply pending runtime of %s: %w", inst.ID, err)
+		}
+		c.o.Logger.InfoContext(ctx, "instance runtime upgraded", "instance_id", inst.ID, "runtime_version_id", inst.RuntimeVersionID)
+	}
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string) error {
 		env := map[string]string{"OPENGENT_PLATFORM_CA": c.o.PlatformCAPEM, "OPENGENT_INSTANCE_ID": inst.ID}
 		// 每次启动都为实例签发引导令牌换取实例证书（M2 V1）：没有节点的目标用它建立实例主动隧道（必需），节点型目标用它
