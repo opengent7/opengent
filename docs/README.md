@@ -111,6 +111,7 @@ flowchart LR
 | [prd-opengent-overview.html](design/prd-opengent-overview.html) | 有效 | 需求概览页（单文件 HTML，浏览器直接打开）：系统是什么、架构、租户与角色、核心能力、生命周期、典型流程、推进计划；内容随 PRD 更新 |
 | [plan-api-and-data-model.md](design/plan-api-and-data-model.md) | 进行中 | 平台 API、Gateway 代理、隧道协议与数据模型初版设计（从 PRD §15–16 拆出） |
 | [plan-execution-runtime.md](design/plan-execution-runtime.md) | 进行中 | Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（从 PRD §8、§9.7、附录 A 拆出） |
+| [plan-m5-enhancements.md](design/plan-m5-enhancements.md) | 进行中 | M5 执行计划：P1 增强功能（身份、SDK、受控访问、策略与数据、Docker gVisor、版本发布、租户、离线部署、客户端）的范围、推进顺序与任务清单 |
 | [plan-m4-ssh-lifecycle.md](design/plan-m4-ssh-lifecycle.md) | 进行中 | M4 执行计划：长期未用回收与归档恢复、成员离职处理（归档 / 删除 / 转移所有权）、SSH 主机目标的任务清单、范围边界与推进顺序 |
 | [plan-m3-client.md](design/plan-m3-client.md) | 进行中 | M3 执行计划：T3 Code 改造版 Web 与桌面端的任务清单（平台前置、Runtime、客户端、桌面分发）、范围边界、推进顺序与待确认事项 |
 | [plan-model-gateway-plugins.md](design/plan-model-gateway-plugins.md) | 草稿（评审中） | 基于 Magpie fork 的 OpenGent 自有 Provider 与 CLIProxyAPI、New API、Sub2API 外部插件：核心改造、路由组、虚拟 Key、成员用量成本与 T3 SPI 边界 |
