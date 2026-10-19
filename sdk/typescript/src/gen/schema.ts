@@ -6679,6 +6679,7 @@ export interface components {
       tenant_slug: string;
       /** @description `approved` 时为登录得到的 Access Token */
       access_token?: string;
+      /** @description 只在 `refresh_token_delivery` 为 `body` 时返回 */
       refresh_token?: string;
       expires_in?: number;
     };
@@ -9043,6 +9044,12 @@ export interface operations {
       content: {
         "application/json": {
           token: string;
+          /**
+           * @description `approved` 时 Refresh Token 的下发方式，与登录相同：Web 端用 `cookie`，其他客户端用 `body`。
+           * @default cookie
+           * @enum {string}
+           */
+          refresh_token_delivery?: "cookie" | "body";
         };
       };
     };
@@ -9050,6 +9057,8 @@ export interface operations {
       /** @description 结果 */
       200: {
         headers: {
+          /** @description `__Host-og_refresh`（`approved` 且为 cookie 方式时） */
+          "Set-Cookie"?: string;
           [name: string]: unknown;
         };
         content: {

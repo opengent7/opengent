@@ -22,3 +22,9 @@ export const publicBrandingQuery = () =>
     queryFn: () => api.branding.getPublic(),
     staleTime: 5 * 60_000,
   });
+
+export const signupOptionsQuery = () =>
+  queryOptions({
+    queryKey: ["public", "signup-options"] as const,
+    queryFn: () => api.auth.getSignupOptions(),
+  });

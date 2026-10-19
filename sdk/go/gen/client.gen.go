@@ -1250,16 +1250,16 @@ func (e LifecyclePolicyLevel) Valid() bool {
 
 // Defines values for LoginRequestRefreshTokenDelivery.
 const (
-	Body   LoginRequestRefreshTokenDelivery = "body"
-	Cookie LoginRequestRefreshTokenDelivery = "cookie"
+	LoginRequestRefreshTokenDeliveryBody   LoginRequestRefreshTokenDelivery = "body"
+	LoginRequestRefreshTokenDeliveryCookie LoginRequestRefreshTokenDelivery = "cookie"
 )
 
 // Valid indicates whether the value is a known member of the LoginRequestRefreshTokenDelivery enum.
 func (e LoginRequestRefreshTokenDelivery) Valid() bool {
 	switch e {
-	case Body:
+	case LoginRequestRefreshTokenDeliveryBody:
 		return true
-	case Cookie:
+	case LoginRequestRefreshTokenDeliveryCookie:
 		return true
 	default:
 		return false
@@ -3213,6 +3213,24 @@ func (e GetSignupOptions200JSONResponseBodyMode) Valid() bool {
 	case GetSignupOptions200JSONResponseBodyModeDisabled:
 		return true
 	case GetSignupOptions200JSONResponseBodyModeOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VerifySignupJSONBodyRefreshTokenDelivery.
+const (
+	VerifySignupJSONBodyRefreshTokenDeliveryBody   VerifySignupJSONBodyRefreshTokenDelivery = "body"
+	VerifySignupJSONBodyRefreshTokenDeliveryCookie VerifySignupJSONBodyRefreshTokenDelivery = "cookie"
+)
+
+// Valid indicates whether the value is a known member of the VerifySignupJSONBodyRefreshTokenDelivery enum.
+func (e VerifySignupJSONBodyRefreshTokenDelivery) Valid() bool {
+	switch e {
+	case VerifySignupJSONBodyRefreshTokenDeliveryBody:
+		return true
+	case VerifySignupJSONBodyRefreshTokenDeliveryCookie:
 		return true
 	default:
 		return false
@@ -5990,8 +6008,10 @@ type SignupRequestRecordStatus string
 // SignupResult defines model for SignupResult.
 type SignupResult struct {
 	// AccessToken `approved` 时为登录得到的 Access Token
-	AccessToken  *string            `json:"access_token,omitempty"`
-	ExpiresIn    *int               `json:"expires_in,omitempty"`
+	AccessToken *string `json:"access_token,omitempty"`
+	ExpiresIn   *int    `json:"expires_in,omitempty"`
+
+	// RefreshToken 只在 `refresh_token_delivery` 为 `body` 时返回
 	RefreshToken *string            `json:"refresh_token,omitempty"`
 	Status       SignupResultStatus `json:"status"`
 	TenantSlug   string             `json:"tenant_slug"`
@@ -6794,8 +6814,13 @@ type GetSignupOptions200JSONResponseBodyMode string
 
 // VerifySignupJSONBody defines parameters for VerifySignup.
 type VerifySignupJSONBody struct {
-	Token string `json:"token"`
+	// RefreshTokenDelivery `approved` 时 Refresh Token 的下发方式，与登录相同：Web 端用 `cookie`，其他客户端用 `body`。
+	RefreshTokenDelivery *VerifySignupJSONBodyRefreshTokenDelivery `json:"refresh_token_delivery,omitempty"`
+	Token                string                                    `json:"token"`
 }
+
+// VerifySignupJSONBodyRefreshTokenDelivery defines parameters for VerifySignup.
+type VerifySignupJSONBodyRefreshTokenDelivery string
 
 // GetSSORouteParams defines parameters for GetSSORoute.
 type GetSSORouteParams struct {
@@ -38708,6 +38733,11 @@ func (r GetSignupOptionsResp) ContentType() string {
 	return ""
 }
 
+// VerifySignupResp200Headers the declared response headers of an HTTP 200 response for VerifySignup
+type VerifySignupResp200Headers struct {
+	SetCookie *string
+}
+
 type VerifySignupResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -38719,6 +38749,8 @@ type VerifySignupResp struct {
 	JSON403 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *VerifySignupResp200Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -60324,6 +60356,19 @@ func ParseVerifySignupResp(rsp *http.Response) (*VerifySignupResp, error) {
 		}
 		response.JSON409 = &dest
 
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers VerifySignupResp200Headers
+		if values := rsp.Header.Values("Set-Cookie"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Set-Cookie", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.SetCookie = &value
+		}
+		response.Headers200 = &headers
 	}
 
 	return response, nil

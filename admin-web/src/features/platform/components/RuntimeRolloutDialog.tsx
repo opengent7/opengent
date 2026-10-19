@@ -17,6 +17,9 @@ import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useRolloutMutations } from "~/features/platform/api";
+import { forceReasonSchema, isVerificationGateError } from "~/features/platform/verification";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Textarea } from "~/components/ui/textarea";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
 type Rollout = components["schemas"]["RuntimeRollout"];
@@ -34,6 +37,8 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
   const [strategy, setStrategy] = useState<(typeof strategies)[number]>("on_next_start");
   const [canary, setCanary] = useState(rollout ? Math.min(rollout.canary_percent + 10, 100) : 10);
   const [threshold, setThreshold] = useState(20);
+  const [gateVersion, setGateVersion] = useState<string>();
+  const [reason, setReason] = useState("");
   const canaryValid =
     percent.safeParse(canary).success && (!rollout || canary > rollout.canary_percent);
   const valid = rollout
@@ -41,19 +46,22 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
     : published.some((rt) => rt.id === version) &&
       (strategy !== "canary" || (canaryValid && percent.safeParse(threshold).success));
   const mutation = rollout ? mutations.promote : mutations.create;
-  const submit = async () => {
+  const submit = async (force = false) => {
+    if (force && !forceReasonSchema.safeParse(reason).success) return;
     try {
       if (rollout) await mutations.promote.mutateAsync({ id: rollout.id, canary_percent: canary });
       else
         await mutations.create.mutateAsync({
-          force: false,
+          force,
+          reason: force ? reason.trim() : undefined,
           runtime_version_id: version!,
           strategy,
           canary_percent: strategy === "canary" ? canary : 100,
           failure_threshold_percent: strategy === "canary" ? threshold : 20,
         });
       onClose();
-    } catch {
+    } catch (error) {
+      if (!rollout && isVerificationGateError(error)) setGateVersion(version);
       /* Keep the form for retry; the mutation displays the API error. */
     }
   };
@@ -76,7 +84,12 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
                 <OptionSelect
                   label={t("platform:rollouts.version")}
                   value={version}
-                  onChange={setVersion}
+                  onChange={(value) => {
+                    setVersion(value);
+                    setGateVersion(undefined);
+                    setReason("");
+                    mutations.create.reset();
+                  }}
                   options={published.map((rt) => ({ value: rt.id, label: rt.version }))}
                 />
               </Field>
@@ -127,6 +140,24 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
             </>
           ) : null}
           {mutation.error ? <ErrorAlert error={mutation.error} /> : null}
+          {!rollout && gateVersion === version && gateVersion ? (
+            <>
+              <Alert>
+                <AlertDescription>{t("platform:verification.gateHelp")}</AlertDescription>
+              </Alert>
+              <Field>
+                <FieldLabel htmlFor="rollout-force-reason">
+                  {t("platform:verification.reason")}
+                </FieldLabel>
+                <Textarea
+                  id="rollout-force-reason"
+                  value={reason}
+                  maxLength={500}
+                  onChange={(event) => setReason(event.target.value)}
+                />
+              </Field>
+            </>
+          ) : null}
         </FieldGroup>
         <DialogFooter>
           <Button variant="ghost" disabled={mutation.isPending} onClick={onClose}>
@@ -135,6 +166,17 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
           <Button disabled={!valid || mutation.isPending} onClick={() => void submit()}>
             {t(rollout ? "platform:rollouts.promote" : "platform:rollouts.create")}
           </Button>
+          {!rollout && gateVersion === version && gateVersion ? (
+            <Button
+              variant="destructive"
+              disabled={
+                !valid || !forceReasonSchema.safeParse(reason).success || mutation.isPending
+              }
+              onClick={() => void submit(true)}
+            >
+              {t("platform:verification.force")}
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogContent>
     </Dialog>

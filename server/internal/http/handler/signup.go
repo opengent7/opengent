@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -41,19 +42,27 @@ func (a *API) Signup(ctx context.Context, req gen.SignupRequestObject) (gen.Sign
 	return gen.Signup202Response{}, nil
 }
 
-// VerifySignup 兑换注册验证令牌（公开）。
+// VerifySignup 兑换注册验证令牌（公开）。approved 时与登录相同：默认以 Cookie 下发 Refresh Token。
 func (a *API) VerifySignup(ctx context.Context, req gen.VerifySignupRequestObject) (gen.VerifySignupResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody
+	}
+	useCookie := true
+	if d := req.Body.RefreshTokenDelivery; d != nil {
+		if !d.Valid() {
+			return nil, errs.New(errs.CodeInvalidArgument, "invalid refresh_token_delivery")
+		}
+		useCookie = *d == gen.VerifySignupJSONBodyRefreshTokenDeliveryCookie
 	}
 	res, err := a.Signups.Verify(ctx, req.Body.Token)
 	if err != nil {
 		return nil, err
 	}
-	out := gen.VerifySignup200JSONResponse{Status: gen.SignupResultStatus(res.Status), TenantSlug: res.TenantSlug}
+	out := gen.VerifySignup200JSONResponse{Body: gen.SignupResult{Status: gen.SignupResultStatus(res.Status), TenantSlug: res.TenantSlug}}
 	if res.Tokens != nil {
-		body, _ := a.tokenResponse(res.Tokens, false)
-		out.AccessToken, out.RefreshToken, out.ExpiresIn = &body.AccessToken, body.RefreshToken, &body.ExpiresIn
+		body, cookie := a.tokenResponse(res.Tokens, useCookie)
+		out.Body.AccessToken, out.Body.RefreshToken, out.Body.ExpiresIn = &body.AccessToken, body.RefreshToken, &body.ExpiresIn
+		out.Headers.SetCookie = cookie
 	}
 	return out, nil
 }

@@ -18,6 +18,25 @@ export type StatusStyle = { tone: Tone; icon: LucideIcon };
 
 /** 各资源的状态 → 样式。新增状态在这里登记，文案在 status 命名空间 <kind>.<status>。 */
 export const STATUS_STYLES = {
+  signup: {
+    pending_email: { tone: "info", icon: CircleDashedIcon },
+    pending_approval: { tone: "warning", icon: CircleDashedIcon },
+    approved: { tone: "success", icon: CircleCheckIcon },
+    rejected: { tone: "error", icon: CircleXIcon },
+    expired: { tone: "neutral", icon: CircleMinusIcon },
+  },
+  verification: {
+    none: { tone: "neutral", icon: CircleDashedIcon },
+    pending: { tone: "info", icon: CircleDashedIcon },
+    running: { tone: "progress", icon: LoaderCircleIcon },
+    passed: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+  },
+  verificationCheck: {
+    pass: { tone: "success", icon: CircleCheckIcon },
+    fail: { tone: "error", icon: CircleXIcon },
+    skip: { tone: "neutral", icon: CircleMinusIcon },
+  },
   breakGlass: {
     pending: { tone: "warning", icon: CircleDashedIcon },
     active: { tone: "success", icon: CircleCheckIcon },

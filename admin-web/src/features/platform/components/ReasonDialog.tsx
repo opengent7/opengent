@@ -21,6 +21,8 @@ type ReasonDialogProps = {
   confirmLabel: string;
   onConfirm: (reason: string) => Promise<unknown>;
   onClose: () => void;
+  optional?: boolean;
+  maxLength?: number;
 };
 
 /** 需要填写原因的破坏性操作（拉黑版本等，原因会记录并展示给租户）。 */
@@ -31,12 +33,14 @@ export function ReasonDialog({
   confirmLabel,
   onConfirm,
   onClose,
+  optional = false,
+  maxLength,
 }: ReasonDialogProps) {
   const { t } = useTranslation("common");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -47,17 +51,22 @@ export function ReasonDialog({
           <Textarea
             id="reason"
             rows={3}
+            maxLength={maxLength}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
         </Field>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
             {t("actions.cancel")}
           </Button>
           <Button
             variant="destructive"
-            disabled={reason.trim() === "" || busy}
+            disabled={
+              (!optional && reason.trim() === "") ||
+              (maxLength !== undefined && reason.trim().length > maxLength) ||
+              busy
+            }
             onClick={async () => {
               setBusy(true);
               try {

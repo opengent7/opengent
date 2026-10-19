@@ -19,7 +19,7 @@ func (a *API) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginR
 		return nil, errInvalidBody
 	}
 	b := req.Body
-	delivery := gen.Cookie
+	delivery := gen.LoginRequestRefreshTokenDeliveryCookie
 	if b.RefreshTokenDelivery != nil {
 		if !b.RefreshTokenDelivery.Valid() {
 			return nil, errs.New(errs.CodeInvalidArgument, "invalid refresh_token_delivery")
@@ -37,7 +37,7 @@ func (a *API) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginR
 	if err != nil {
 		return nil, err
 	}
-	body, cookie := a.tokenResponse(tokens, delivery == gen.Cookie)
+	body, cookie := a.tokenResponse(tokens, delivery == gen.LoginRequestRefreshTokenDeliveryCookie)
 	return gen.Login200JSONResponse{Body: body, Headers: gen.Login200ResponseHeaders{SetCookie: cookie}}, nil
 }
 

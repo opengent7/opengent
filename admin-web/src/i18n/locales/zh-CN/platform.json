@@ -93,7 +93,8 @@
     "default": "默认",
     "maxProjects": "项目数上限",
     "maxProjectsHelp": "留空表示不限",
-    "saved": "套餐已保存"
+    "saved": "套餐已保存",
+    "selfService": "允许租户自助切换"
   },
   "agents": {
     "executable": "可执行文件 {executable}",
@@ -153,7 +154,9 @@
       "setDefault": "已设为默认版本",
       "deprecate": "已弃用",
       "block": "Runtime {version} 已拉黑"
-    }
+    },
+    "trustedIssuer": "接受平台连接断言（受信签发方）",
+    "trustedIssuerHelp": "镜像中的 t3 包含受信签发方（R9）时开启：成员连接时由平台直接签发凭据，不再经实例内的 og-init。"
   },
   "audit": {
     "title": "跨租户审计",
@@ -240,5 +243,54 @@
     "promote": "扩大灰度",
     "promoteHelp": "只能增加灰度比例，最大 100%。",
     "empty": "暂无发布计划"
+  },
+  "signupRequests": {
+    "email": "邮箱",
+    "name": "姓名",
+    "tenant": "租户名称 / 标识",
+    "status": "申请状态",
+    "created": "申请时间",
+    "decided": "决定时间",
+    "approve": "批准",
+    "reject": "拒绝",
+    "reason": "拒绝原因（可选）",
+    "all": "全部状态",
+    "empty": "没有匹配的注册申请",
+    "approved": "注册申请已批准",
+    "rejected": "注册申请已拒绝",
+    "approveHelp": "批准 {email} 的申请并创建租户 {tenant}？",
+    "rejectHelp": "拒绝 {email} 的申请？原因将通过邮件告知申请人。"
+  },
+  "verification": {
+    "settingsTitle": "Runtime 验证",
+    "settingsHelp": "选择验证实例使用的租户、项目和所有者。验证消耗正常配额；实例规格可留空使用默认值。",
+    "tenant": "验证租户",
+    "project": "验证项目",
+    "owner": "验证所有者",
+    "ownerHelp": "所有者必须有权在所选项目创建实例，由服务端校验。",
+    "instanceClass": "实例规格标识（可选）",
+    "invalidClass": "规格标识最长 64 位，以字母或数字开头，仅含字母、数字、点、下划线和连字符。",
+    "latest": "最新验证",
+    "verify": "验证",
+    "reports": "验证报告",
+    "reportsTitle": "{version} 验证报告",
+    "reportsHelp": "最新报告优先。验证只覆盖运行环境自检；报告完成不代表临时实例数据已清理。",
+    "report": "报告",
+    "finished": " · 完成于 {date}",
+    "duration": " · 耗时 {duration} 毫秒",
+    "failure": "失败原因：{error}",
+    "noChecks": "尚无检查结果",
+    "empty": "尚无验证报告",
+    "started": "验证已受理，可在报告中查看进度",
+    "force": "强制继续",
+    "reason": "强制操作原因",
+    "gateHelp": "服务端拒绝了此发布操作（INVALID_STATE）。最新验证须通过；紧急继续需填写原因（最多 500 字），原因将写入审计。版本仍须已发布，其他状态限制仍由服务端校验。",
+    "checks": {
+      "t3": "T3 版本",
+      "codex": "Codex 版本",
+      "claude": "Claude 版本",
+      "home_writable": "家目录可写",
+      "runtime_running": "Runtime 运行状态"
+    }
   }
 }

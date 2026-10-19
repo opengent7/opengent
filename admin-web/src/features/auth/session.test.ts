@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   getOIDCVerificationInfo: vi.fn(),
   verifyOIDCEmail: vi.fn(),
+  verifySignup: vi.fn(),
   setTokens: vi.fn(),
 }));
 
@@ -11,13 +12,14 @@ vi.mock("~/api/client", () => ({
     auth: {
       getOIDCVerificationInfo: mocks.getOIDCVerificationInfo,
       verifyOIDCEmail: mocks.verifyOIDCEmail,
+      verifySignup: mocks.verifySignup,
     },
     session: {},
     setTokens: mocks.setTokens,
   },
 }));
 
-import { getOIDCVerificationInfo, verifyOIDCEmail } from "~/features/auth/session";
+import { getOIDCVerificationInfo, verifyOIDCEmail, verifySignup } from "~/features/auth/session";
 
 describe("OIDC verification session", () => {
   beforeEach(() => {
@@ -44,5 +46,24 @@ describe("OIDC verification session", () => {
       returnTo: "/admin/t/acme/projects",
     });
     expect(mocks.setTokens).toHaveBeenCalledWith({ accessToken: "access" });
+  });
+});
+
+describe("signup session", () => {
+  beforeEach(() => vi.clearAllMocks());
+  it("keeps only the access token in memory; the refresh token arrives as a cookie", async () => {
+    mocks.verifySignup.mockResolvedValue({
+      status: "approved",
+      tenant_slug: "new",
+      access_token: "at",
+    });
+    await verifySignup("ogs_test");
+    expect(mocks.verifySignup).toHaveBeenCalledWith({ body: { token: "ogs_test" } });
+    expect(mocks.setTokens).toHaveBeenCalledWith({ accessToken: "at" });
+  });
+  it("does not start a session while the request waits for approval", async () => {
+    mocks.verifySignup.mockResolvedValue({ status: "pending_approval", tenant_slug: "new" });
+    await expect(verifySignup("ogs_test")).resolves.toMatchObject({ status: "pending_approval" });
+    expect(mocks.setTokens).not.toHaveBeenCalled();
   });
 });

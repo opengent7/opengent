@@ -1,5 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -16,6 +17,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { signIn, ssoLoginURL } from "~/features/auth/session";
+import { signupOptionsQuery } from "~/features/auth/api";
 
 type LoginPageProps = { redirectTo: string; ssoError?: string };
 
@@ -34,6 +36,7 @@ type LoginFormProps = { redirectTo: string };
 
 export function LoginPage({ redirectTo, ssoError }: LoginPageProps) {
   const { t } = useTranslation("auth");
+  const signup = useQuery(signupOptionsQuery());
   return (
     <AuthLayout>
       {(product) => (
@@ -60,6 +63,11 @@ export function LoginPage({ redirectTo, ssoError }: LoginPageProps) {
                 <SSOForm redirectTo={redirectTo} />
               </TabsContent>
             </Tabs>
+            {signup.data && signup.data.mode !== "disabled" ? (
+              <Button variant="link" render={<Link to="/signup" />}>
+                {t("signup.title")}
+              </Button>
+            ) : null}
           </CardContent>
         </Card>
       )}

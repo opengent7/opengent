@@ -51,6 +51,7 @@ export type PlatformRoute =
   | "/platform/tenants"
   | "/platform/projects"
   | "/platform/users"
+  | "/platform/signup-requests"
   | "/platform/plans"
   | "/platform/agents"
   | "/platform/runtimes"
@@ -167,6 +168,7 @@ export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
       { key: "allProjects", to: "/platform/projects", icon: FolderKanbanIcon },
       { key: "allUsers", to: "/platform/users", icon: UsersIcon },
       { key: "plans", to: "/platform/plans", icon: WalletCardsIcon },
+      { key: "signupRequests", to: "/platform/signup-requests", icon: UsersIcon },
       { key: "agentCatalog", to: "/platform/agents", icon: BotIcon },
       { key: "runtimes", to: "/platform/runtimes", icon: PackageIcon },
       { key: "platformAudit", to: "/platform/audit", icon: ShieldHalfIcon },

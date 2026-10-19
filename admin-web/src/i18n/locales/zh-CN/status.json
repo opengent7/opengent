@@ -78,5 +78,24 @@
     "denied": "已拒绝",
     "expired": "已过期",
     "revoked": "已撤销"
+  },
+  "signup": {
+    "pending_email": "待邮箱验证",
+    "pending_approval": "待平台审批",
+    "approved": "已批准",
+    "rejected": "已拒绝",
+    "expired": "已过期"
+  },
+  "verification": {
+    "none": "未验证",
+    "pending": "等待验证",
+    "running": "验证中",
+    "passed": "验证通过",
+    "failed": "验证失败"
+  },
+  "verificationCheck": {
+    "pass": "通过",
+    "fail": "失败",
+    "skip": "跳过"
   }
 }

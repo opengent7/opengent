@@ -19,6 +19,7 @@ import { GeneralCard } from "~/features/settings/components/GeneralCard";
 import { SecurityCard } from "~/features/settings/components/SecurityCard";
 import { SSOCard } from "~/features/settings/components/SSOCard";
 import { tenantQuery } from "~/features/tenants/api";
+import { SelfServicePlansCard } from "~/features/settings/components/SelfServicePlansCard";
 
 export const SETTINGS_TABS = ["general", "branding", "sso", "security", "plan"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
@@ -68,8 +69,9 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
           <TabsContent value="security" className="pt-4">
             <SecurityCard tenant={query.data} />
           </TabsContent>
-          <TabsContent value="plan" className="pt-4">
+          <TabsContent value="plan" className="flex flex-col gap-6 pt-4">
             <PlanCard tenant={tenant} planId={query.data.plan_id} />
+            <SelfServicePlansCard tenant={query.data} />
           </TabsContent>
         </Tabs>
       )}

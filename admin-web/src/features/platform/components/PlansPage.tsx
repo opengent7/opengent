@@ -28,6 +28,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
 import { platformKeys, plansQuery } from "~/features/platform/api";
 import { PlanQuotasForm, planQuotasValid } from "~/features/platform/components/PlanQuotasForm";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -69,7 +70,9 @@ function PlanCard({ plan }: PlanCardProps) {
   const [name, setName] = useState(plan.name);
   const [maxProjects, setMaxProjects] = useState(plan.max_projects ?? 0);
   const [quotas, setQuotas] = useState(plan.default_quotas);
+  const [selfService, setSelfService] = useState(plan.self_service ?? false);
   const dirty =
+    selfService !== (plan.self_service ?? false) ||
     name !== plan.name ||
     maxProjects !== (plan.max_projects ?? 0) ||
     JSON.stringify(quotas) !== JSON.stringify(plan.default_quotas);
@@ -82,7 +85,12 @@ function PlanCard({ plan }: PlanCardProps) {
     mutationFn: () =>
       api.tenants.updatePlan({
         path: { plan: plan.id },
-        body: { name: name.trim(), max_projects: maxProjects, default_quotas: quotas },
+        body: {
+          name: name.trim(),
+          max_projects: maxProjects,
+          default_quotas: quotas,
+          self_service: selfService,
+        },
       }),
     invalidate: [platformKeys.plans()],
     success: t("platform:plans.saved"),
@@ -123,6 +131,16 @@ function PlanCard({ plan }: PlanCardProps) {
             </Field>
           </div>
           <PlanQuotasForm idPrefix={`plan-${plan.id}`} value={quotas} onChange={setQuotas} />
+          <Field orientation="horizontal">
+            <FieldLabel htmlFor={`plan-${plan.id}-self-service`}>
+              {t("platform:plans.selfService")}
+            </FieldLabel>
+            <Switch
+              id={`plan-${plan.id}-self-service`}
+              checked={selfService}
+              onCheckedChange={setSelfService}
+            />
+          </Field>
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end pt-4">

@@ -454,6 +454,9 @@ from .user_preferences import UserPreferences
 from .user_preferences_color_theme import UserPreferencesColorTheme
 from .user_preferences_theme import UserPreferencesTheme
 from .verify_signup_body import VerifySignupBody
+from .verify_signup_body_refresh_token_delivery import (
+    VerifySignupBodyRefreshTokenDelivery,
+)
 
 __all__ = (
     "AcceptInvitationRequest",
@@ -886,4 +889,5 @@ __all__ = (
     "UserPreferencesColorTheme",
     "UserPreferencesTheme",
     "VerifySignupBody",
+    "VerifySignupBodyRefreshTokenDelivery",
 )

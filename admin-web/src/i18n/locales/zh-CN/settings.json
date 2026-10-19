@@ -174,5 +174,13 @@
     "expected": "预期 TXT 记录：{name} = {value}。请核对配置并等待 DNS 生效后重试。",
     "deleteTitle": "删除邮箱域名",
     "deleteDescription": "删除 {domain} 后，该域名的自动加入和强制 SSO 策略将停止生效。"
+  },
+  "selfService": {
+    "title": "可自选套餐",
+    "description": "切换后套餐配额立即生效，平台设置的配额覆盖保留；此操作不涉及计费。",
+    "current": "当前套餐",
+    "switch": "切换套餐",
+    "confirm": "切换到 {plan}？套餐配额将立即生效，已有的配额覆盖保持不变。",
+    "changed": "套餐已切换"
   }
 }

@@ -18,6 +18,9 @@ const ROLE: Record<Persona, "tenant_admin" | "member" | "auditor" | null> = {
 };
 
 export type MockOptions = {
+  signupMode?: "disabled" | "open" | "approval";
+  runtimeGate?: boolean;
+  runtimeVerificationStatus?: "passed" | "failed";
   persona: Persona;
   loggedIn?: boolean;
   mustChangePassword?: boolean;
@@ -245,6 +248,13 @@ export type MockState = {
   /** 平台区（超级管理员）。 */
   tenants: Record<string, unknown>[];
   plans: Record<string, unknown>[];
+  signupMode: "disabled" | "open" | "approval";
+  signupError?: string;
+  signupRequests: components["schemas"]["SignupRequestRecord"][];
+  runtimeGate: boolean;
+  runtimeVerificationStatus: "passed" | "failed";
+  runtimeVerifications: components["schemas"]["RuntimeVerification"][];
+  verificationSettings?: components["schemas"]["RuntimeVerificationSettings"];
   runtimes: Record<string, unknown>[];
   desktopReleases: Record<string, unknown>[];
   desktopPolicies: {
@@ -272,6 +282,11 @@ function error(route: Route, status: number, code: string) {
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
   const state: MockState = {
+    signupMode: opts.signupMode ?? "disabled",
+    signupRequests: [],
+    runtimeGate: opts.runtimeGate ?? false,
+    runtimeVerificationStatus: opts.runtimeVerificationStatus ?? "passed",
+    runtimeVerifications: [],
     rollouts: [],
     domains: [],
     domainVerificationReady: true,
@@ -697,6 +712,30 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
 
     if (key === "GET /branding") {
       return json(route, 200, { branding: { display_name: "OpenGent" }, default_locale: "zh-CN" });
+    }
+    if (key === "GET /auth/signup-options") return json(route, 200, { mode: state.signupMode });
+    if (key === "POST /auth/signup") {
+      const body = req.postDataJSON() as components["schemas"]["SignupRequest"];
+      state.writes.push({ key, body });
+      if (state.signupMode === "disabled") return error(route, 403, "PERMISSION_DENIED");
+      if (state.signupError)
+        return error(route, state.signupError === "RATE_LIMITED" ? 429 : 409, state.signupError);
+      return route.fulfill({ status: 202 });
+    }
+    if (key === "POST /auth/signup:verify") {
+      const body = req.postDataJSON() as { token: string };
+      state.writes.push({ key, body });
+      if (body.token !== "ogs_test") return error(route, 400, "INVALID_ARGUMENT");
+      if (state.signupMode === "disabled") return error(route, 403, "PERMISSION_DENIED");
+      if (state.signupMode === "approval")
+        return json(route, 200, { status: "pending_approval", tenant_slug: "acme" });
+      state.loggedIn = true;
+      return json(route, 200, {
+        status: "approved",
+        tenant_slug: "acme",
+        access_token: "signup-at",
+        expires_in: 900,
+      });
     }
     if (key === "POST /auth/login") {
       const body = req.postDataJSON() as { email: string; password: string };
@@ -2181,6 +2220,68 @@ function platformRoute(
   now: string,
 ): { status: number; body: unknown } | undefined {
   const ok = (b: unknown, status = 200) => ({ status, body: b });
+  const invalidState = () =>
+    ok({ error: { code: "INVALID_STATE", message: "verification required" } }, 409);
+  if (key === "GET /signup-requests")
+    return ok({
+      items: state.signupRequests.filter(
+        (r) => !url.searchParams.get("status") || r.status === url.searchParams.get("status"),
+      ),
+    });
+  const signupAction = /^POST \/signup-requests\/([^/:]+):(approve|reject)$/.exec(key);
+  if (signupAction) {
+    const b = body();
+    const request = state.signupRequests.find((r) => r.id === signupAction[1])!;
+    request.status = signupAction[2] === "approve" ? "approved" : "rejected";
+    request.reject_reason = typeof b?.reason === "string" ? b.reason : undefined;
+    request.decided_at = now;
+    return ok(request);
+  }
+  const available = /^GET \/tenants\/([^/:]+)\/available-plans$/.exec(key);
+  if (available) return ok({ items: state.plans.filter((p) => p.self_service) });
+  const changePlan = /^POST \/tenants\/([^/:]+):change-plan$/.exec(key);
+  if (changePlan) {
+    const tenant = state.tenants.find((t) => t.id === changePlan[1] || t.slug === changePlan[1])!;
+    tenant.plan_id = body().plan_id;
+    return ok(tenant);
+  }
+  const reports = /^GET \/runtimes\/([^/:]+)\/verifications$/.exec(key);
+  if (reports) {
+    const runtime = state.runtimes.find((r) => r.version === reports[1])!;
+    return ok({
+      items: state.runtimeVerifications.filter((r) => r.runtime_version_id === runtime.id),
+    });
+  }
+  const verify = /^POST \/runtimes\/([^/:]+):verify$/.exec(key);
+  if (verify) {
+    body();
+    const runtime = state.runtimes.find((r) => r.version === verify[1])!;
+    const report: components["schemas"]["RuntimeVerification"] = {
+      id: `rvf_${state.runtimeVerifications.length + 1}`,
+      runtime_version_id: String(runtime.id),
+      status: state.runtimeVerificationStatus,
+      tenant_id: "tnt_acme",
+      report: {
+        checks: [
+          {
+            name: "t3",
+            status: state.runtimeVerificationStatus === "passed" ? "pass" : "fail",
+            detail: "0.0.47",
+          },
+          { name: "codex", status: "skip", detail: "not installed" },
+        ],
+        duration_ms: 1200,
+      },
+      error: "",
+      created_by: "usr_1",
+      created_at: now,
+      updated_at: now,
+      finished_at: now,
+    };
+    state.runtimeVerifications.unshift(report);
+    runtime.latest_verification = { id: report.id, status: report.status };
+    return ok(report, 202);
+  }
   if (key === "POST /tenants") {
     const b = body();
     const t = {
@@ -2232,6 +2333,13 @@ function platformRoute(
   if (key === "GET /runtime-rollouts") return ok({ items: state.rollouts });
   if (key === "POST /runtime-rollouts") {
     const b = body() as components["schemas"]["CreateRuntimeRolloutRequest"];
+    const runtime = state.runtimes.find((r) => r.id === b.runtime_version_id);
+    if (
+      state.runtimeGate &&
+      (!b.force || !b.reason?.trim()) &&
+      (runtime?.latest_verification as { status?: string } | undefined)?.status !== "passed"
+    )
+      return invalidState();
     const rollout = {
       ...b,
       id: `rrl_${state.rollouts.length + 1}`,
@@ -2305,6 +2413,12 @@ function platformRoute(
     const b = body();
     const r = state.runtimes.find((x) => x.version === rt[1])!;
     if (rt[2] === "set-default") {
+      if (
+        state.runtimeGate &&
+        (!b.force || typeof b.reason !== "string" || !b.reason.trim()) &&
+        (r.latest_verification as { status?: string } | undefined)?.status !== "passed"
+      )
+        return invalidState();
       for (const x of state.runtimes) x.is_default = x === r;
     } else {
       r.status = { publish: "published", deprecate: "deprecated", block: "blocked" }[rt[2]!];
@@ -2451,6 +2565,7 @@ function platformRoute(
   }
   if (key === "GET /settings") {
     return ok({
+      verification: state.verificationSettings,
       branding: { display_name: "OpenGent" },
       default_locale: "zh-CN",
       default_timezone: "Asia/Shanghai",
@@ -2459,12 +2574,18 @@ function platformRoute(
       updated_at: now,
     });
   }
-  if (key === "PUT /settings")
+  if (key === "PUT /settings") {
+    const b = body();
+    if (b.verification)
+      state.verificationSettings =
+        b.verification as components["schemas"]["RuntimeVerificationSettings"];
     return ok({
-      ...body(),
+      ...b,
+      verification: state.verificationSettings,
       public_url: "https://console.example.com",
       env_domain: "env.console.example.com",
       updated_at: now,
     });
+  }
   return undefined;
 }

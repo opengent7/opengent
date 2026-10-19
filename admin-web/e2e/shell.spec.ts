@@ -145,6 +145,7 @@ test.describe("menus by role", () => {
         "全部项目",
         "全部用户",
         "套餐定义",
+        "注册申请",
         "Agent 目录",
         "Runtime 版本",
         "跨租户审计",
