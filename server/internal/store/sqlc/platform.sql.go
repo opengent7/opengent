@@ -181,9 +181,10 @@ SET name = coalesce($1, name),
                         WHEN $3::integer = 0 THEN NULL
                         ELSE $3::integer END,
     allow_saas_sandbox = coalesce($4, allow_saas_sandbox),
+    self_service = coalesce($5, self_service),
     updated_at = now()
-WHERE id = $5
-RETURNING id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox
+WHERE id = $6
+RETURNING id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service
 `
 
 type UpdatePlanParams struct {
@@ -191,6 +192,7 @@ type UpdatePlanParams struct {
 	DefaultQuotas    []byte
 	MaxProjects      pgtype.Int4
 	AllowSaasSandbox pgtype.Bool
+	SelfService      pgtype.Bool
 	ID               string
 }
 
@@ -201,6 +203,7 @@ func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, e
 		arg.DefaultQuotas,
 		arg.MaxProjects,
 		arg.AllowSaasSandbox,
+		arg.SelfService,
 		arg.ID,
 	)
 	var i Plan
@@ -215,6 +218,7 @@ func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AllowSaasSandbox,
+		&i.SelfService,
 	)
 	return i, err
 }

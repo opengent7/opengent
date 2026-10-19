@@ -22,6 +22,8 @@ tags:
     description: 当前用户
   - name: tenants
     description: 租户
+  - name: domains
+    description: 租户邮箱域名与验证
   - name: projects
     description: 项目
   - name: plans
@@ -96,6 +98,216 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /auth/sso-route:
+    get:
+      operationId: getSSORoute
+      tags: [auth]
+      summary: 按已验证邮箱域名查询租户 SSO 入口
+      description: 公开接口，按客户端 IP 限流。仅返回有效租户启用的 SSO。错误码：`NOT_FOUND`、`RATE_LIMITED`。
+      security: []
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 254
+          example: alice@acme.com
+      responses:
+        "200":
+          description: 对应租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SSORoute"
+              example: {tenant_slug: acme, require_sso: true}
+        "404":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+
+  /tenant-domains:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listTenantDomains
+      tags: [domains]
+      summary: 列出租户邮箱域名
+      description: 租户管理员（SSOManage）。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 域名列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/TenantDomain"
+                  next_page_token:
+                    type: string
+              example: {items: []}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createTenantDomain
+      tags: [domains]
+      summary: 登记待验证邮箱域名
+      description: 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain]
+              properties:
+                domain:
+                  type: string
+                  maxLength: 253
+            example: {domain: acme.com}
+      responses:
+        "201":
+          description: 域名及 DNS TXT 验证说明
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantDomain"
+              example:
+                id: tdm_01j9example
+                tenant_id: tnt_01j9example
+                domain: acme.com
+                verification_token: random-token
+                status: pending
+                auto_join: false
+                require_sso: false
+                txt_record_name: _opengent-verification.acme.com
+                txt_record_value: opengent-verification=random-token
+                created_by: usr_01j9example
+                created_at: "2026-10-19T00:00:00Z"
+                updated_at: "2026-10-19T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /tenant-domains/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        example: tdm_01j9example
+    patch:
+      operationId: updateTenantDomain
+      tags: [domains]
+      summary: 设置已验证域名的自动加入与强制 SSO
+      description: 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                auto_join:
+                  type: boolean
+                require_sso:
+                  type: boolean
+            example: {auto_join: true, require_sso: true}
+      responses:
+        "200":
+          description: 已更新的域名
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantDomain"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteTenantDomain
+      tags: [domains]
+      summary: 删除邮箱域名
+      description: 租户管理员。立即停止该域名的自动加入与强制 SSO。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /tenant-domains/{id}:verify:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        example: tdm_01j9example
+    post:
+      operationId: verifyTenantDomain
+      tags: [domains]
+      summary: 通过 DNS TXT 验证邮箱域名
+      description: |
+        租户管理员。查询 _opengent-verification.<domain>，TXT 必须精确匹配 opengent-verification=<token>。
+        失败为 INVALID_STATE，details 包含 expected_name、expected_value；其他租户已验证为 CONFLICT。
+        错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 已验证的域名
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantDomain"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /auth/login:
     post:
       operationId: login
@@ -103,7 +315,7 @@ paths:
       summary: 账号密码登录
       description: |
         连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-        错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+        错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
       security: []
       requestBody:
         required: true
@@ -180,7 +392,7 @@ paths:
       tags: [auth]
       summary: 验证邮箱并绑定单点登录身份
       description: |
-        首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+        需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
         验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
         成功后按服务端保存并校验的 `return_to` 返回原站内页面。
         错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -1393,6 +1605,263 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+
+  /auth/signup:
+    post:
+      operationId: signup
+      tags: [auth]
+      summary: 自助注册租户
+      security: []
+      description: |
+        公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+        租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+        错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignupRequest"
+            example: {email: alice@example.com, name: Alice, password: correct-horse-battery, tenant_name: Acme, tenant_slug: acme}
+      responses:
+        "202":
+          description: 已受理，请查收邮件
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+
+  /auth/signup:verify:
+    post:
+      operationId: verifySignup
+      tags: [auth]
+      summary: 验证注册邮箱
+      security: []
+      description: |
+        公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+        （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+        错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignupResult"
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /auth/signup-options:
+    get:
+      operationId: getSignupOptions
+      tags: [auth]
+      summary: 自助注册是否开放
+      security: []
+      description: 公开接口。返回注册方式，登录页据此显示"注册"入口。
+      responses:
+        "200":
+          description: 注册方式
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mode]
+                properties:
+                  mode:
+                    type: string
+                    enum: [disabled, open, approval]
+
+  /signup-requests:
+    get:
+      operationId: listSignupRequests
+      tags: [platform]
+      summary: 注册申请列表
+      description: 超级管理员。按创建时间倒序。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending_email, pending_approval, approved, rejected, expired]
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 申请
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SignupRequestRecord"
+                  next_page_token:
+                    type: string
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /signup-requests/{signup_request}:approve:
+    parameters:
+      - name: signup_request
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: approveSignupRequest
+      tags: [platform]
+      summary: 批准注册申请
+      description: 超级管理员。创建租户、首个租户管理员与默认项目，邮件通知申请人。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 已批准
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignupRequestRecord"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /signup-requests/{signup_request}:reject:
+    parameters:
+      - name: signup_request
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: rejectSignupRequest
+      tags: [platform]
+      summary: 拒绝注册申请
+      description: 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        "200":
+          description: 已拒绝
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignupRequestRecord"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}/available-plans:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    get:
+      operationId: listAvailablePlans
+      tags: [tenants]
+      summary: 可自选的套餐
+      description: 租户管理员。返回标记为自助的套餐。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 套餐
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Plan"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}:change-plan:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    post:
+      operationId: changeTenantPlan
+      tags: [tenants]
+      summary: 切换到自助套餐
+      description: |
+        租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id]
+              properties:
+                plan_id:
+                  type: string
+      responses:
+        "200":
+          description: 已切换
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 
   /tenants/{tenant}/plan:
@@ -3757,7 +4226,7 @@ paths:
       summary: SSO 回调
       description: |
         公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-        失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+        失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
       security: []
       parameters:
         - name: code
@@ -3768,6 +4237,12 @@ paths:
         - name: state
           in: query
           required: false
+          schema:
+            type: string
+        - name: authCode
+          in: query
+          required: false
+          description: 钉钉回调中的授权码（与 `code` 等价）
           schema:
             type: string
         - name: error
@@ -9495,6 +9970,7 @@ components:
         - INVALID_CURRENT_PASSWORD
         - ACCOUNT_LOCKED
         - ACCOUNT_DISABLED
+        - SSO_REQUIRED
         - PASSWORD_CHANGE_REQUIRED
         - WEAK_PASSWORD
         - TENANT_SUSPENDED
@@ -10404,6 +10880,9 @@ components:
         allow_saas_sandbox:
           type: boolean
           description: 是否允许本套餐的租户接入 SaaS 托管的沙箱平台（需求文档 §8.8.4，默认关闭）
+        self_service:
+          type: boolean
+          description: 租户管理员可以自行切换到本套餐（需求文档 §6.8.4，M5 T4；不涉及计费）
 
     PlanUpdate:
       type: object
@@ -10419,6 +10898,8 @@ components:
           minimum: 0
           description: 项目数上限；0 表示不限
         allow_saas_sandbox:
+          type: boolean
+        self_service:
           type: boolean
 
     PlatformProject:
@@ -11221,12 +11702,79 @@ components:
           type: string
           enum: [tenant_admin, member, auditor]
 
+    SSORoute:
+      type: object
+      required: [tenant_slug, require_sso]
+      properties:
+        tenant_slug:
+          type: string
+        require_sso:
+          type: boolean
+    TenantDomain:
+      type: object
+      required: [id, tenant_id, domain, verification_token, status, auto_join, require_sso, txt_record_name, txt_record_value, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        domain:
+          type: string
+        verification_token:
+          type: string
+          description: DNS TXT 所需的随机所有权证明，非登录凭据。
+        status:
+          type: string
+          enum: [pending, verified]
+        verified_at:
+          type: string
+          format: date-time
+        auto_join:
+          type: boolean
+        require_sso:
+          type: boolean
+        txt_record_name:
+          type: string
+        txt_record_value:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      example:
+        id: tdm_01j9example
+        tenant_id: tnt_01j9example
+        domain: acme.com
+        verification_token: random-token
+        status: verified
+        verified_at: "2026-10-19T00:00:00Z"
+        auto_join: true
+        require_sso: true
+        txt_record_name: _opengent-verification.acme.com
+        txt_record_value: opengent-verification=random-token
+        created_by: usr_01j9example
+        created_at: "2026-10-19T00:00:00Z"
+        updated_at: "2026-10-19T00:00:00Z"
+
     SSOConfig:
       type: object
-      required: [issuer, client_id, client_secret_last4, groups_claim, role_mappings, default_role, enabled, callback_url, login_url]
+      required: [protocol, issuer, client_id, client_secret_last4, groups_claim, role_mappings, default_role, enabled, callback_url, login_url]
       properties:
+        protocol:
+          $ref: "#/components/schemas/SSOProtocol"
         issuer:
           type: string
+          description: OIDC 为 Issuer；国内协议为平台生成的身份签发方（`<protocol>:<client_id>`）
+        org_id:
+          type: string
+          description: 只允许该组织的用户登录（飞书 tenant_key、钉钉 corpId）；为空表示不限制
+        agent_id:
+          type: string
+          description: 企业微信自建应用的 AgentId
         client_id:
           type: string
         client_secret_last4:
@@ -11249,16 +11797,37 @@ components:
           type: string
           description: 本租户成员的 SSO 登录入口
 
+    SSOProtocol:
+      type: string
+      enum: [oidc, feishu, dingtalk, wecom]
+      description: |
+        `oidc` 为标准 OIDC（授权码 + PKCE）；`feishu`、`dingtalk`、`wecom` 为飞书、钉钉、企业微信的网页登录（M5 T5）。
+        国内协议没有组声明，登录时使用 `default_role`（必填），`role_mappings` 不生效。
+
     SSOConfigInput:
       type: object
-      required: [issuer, client_id, role_mappings, enabled]
+      required: [client_id, role_mappings, enabled]
       properties:
+        protocol:
+          allOf:
+            - $ref: "#/components/schemas/SSOProtocol"
+          default: oidc
         issuer:
           type: string
           maxLength: 512
+          description: OIDC 必填；国内协议忽略
         client_id:
           type: string
           maxLength: 256
+          description: OIDC Client ID；飞书 App ID；钉钉 Client ID（AppKey）；企业微信企业 ID（corpid）
+        org_id:
+          type: string
+          maxLength: 128
+          description: 飞书 / 钉钉可选，只允许该组织（tenant_key / corpId）的用户登录
+        agent_id:
+          type: string
+          maxLength: 32
+          description: 企业微信必填，自建应用的 AgentId
         client_secret:
           type: string
           maxLength: 1024
@@ -12534,6 +13103,81 @@ components:
         reason:
           type: string
           maxLength: 500
+    SignupRequest:
+      type: object
+      required: [email, name, password, tenant_name, tenant_slug]
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 256
+        tenant_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        tenant_slug:
+          type: string
+          minLength: 2
+          maxLength: 63
+        locale:
+          type: string
+          enum: [zh-CN, en-US]
+    SignupResult:
+      type: object
+      required: [status, tenant_slug]
+      properties:
+        status:
+          type: string
+          enum: [approved, pending_approval]
+        tenant_slug:
+          type: string
+        access_token:
+          type: string
+          description: "`approved` 时为登录得到的 Access Token"
+        refresh_token:
+          type: string
+        expires_in:
+          type: integer
+    SignupRequestRecord:
+      type: object
+      required: [id, email, name, tenant_name, tenant_slug, status, created_at]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        tenant_name:
+          type: string
+        tenant_slug:
+          type: string
+        status:
+          type: string
+          enum: [pending_email, pending_approval, approved, rejected, expired]
+        reject_reason:
+          type: string
+        tenant_id:
+          type: string
+        verified_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+        decided_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
     ApiToken:
       type: object
       required: [id, name, prefix, last4, scopes, expires_at, created_at]

@@ -35,6 +35,7 @@ const (
 	CodeAccountDisabled        Code = "ACCOUNT_DISABLED"
 	CodePasswordChangeRequired Code = "PASSWORD_CHANGE_REQUIRED"
 	CodeWeakPassword           Code = "WEAK_PASSWORD"
+	CodeSSORequired            Code = "SSO_REQUIRED"
 
 	// 租户（需求文档 §6.8.2）。
 	CodeTenantSuspended Code = "TENANT_SUSPENDED"
@@ -74,6 +75,7 @@ var statusByCode = map[Code]int{
 	CodeAccountDisabled:        http.StatusForbidden,
 	CodePasswordChangeRequired: http.StatusForbidden,
 	CodeWeakPassword:           http.StatusBadRequest,
+	CodeSSORequired:            http.StatusForbidden,
 	CodeTenantSuspended:        http.StatusForbidden,
 	CodeInvitationInvalid:      http.StatusGone,
 	CodeInstanceWaking:         http.StatusServiceUnavailable,

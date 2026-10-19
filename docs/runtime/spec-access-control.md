@@ -1,7 +1,7 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-19（M5 B1：受控访问；服务账号权限修改与 Key 创建并发保护）
+> 最后核对：2026-10-19（M5 T3：租户邮箱域名验证与 SSO 登录策略）
 > 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
@@ -58,6 +58,14 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 | 经 Gateway 进入实例 | ✓ | 404 | 404 |
 
 **成员私有**：管理员可以管理他人实例的生命周期与资源，但不能进入他人实例、读取会话或 Workspace，除非经过受控访问（见下文）。所有者被移出项目或停用后，自己也不能再操作该实例（管理员可以），其实例转为 `stopped`。
+
+## 邮箱域名与租户 SSO（M5 T3）
+
+租户管理员通过 DNS TXT 证明邮箱域名所有权，管理权限复用 `SSOManage`。未验证域名不能开启登录策略；同一域名可以有多个待验证声明，但只能由一个租户验证成功。域名按完整名称匹配，不把子域名自动视为已验证。
+
+公开登录路由按邮箱域名返回启用中的租户 SSO 入口，按客户端 IP 限流。开启 `require_sso` 需租户 SSO 已启用；密码登录返回 `SSO_REQUIRED` 和 `tenant_slug`，超级管理员豁免，既有账号锁定仍优先。SSO 被禁用或租户不再有效时，不提供公开登录路由；已经生效的强制 SSO 标志仍阻止密码登录，需管理员显式关闭或删除域名。
+
+开启 `auto_join` 后，仅当本租户已验证该邮箱域名、IdP 邮箱声明有效且平台中没有该邮箱账号时，首次 SSO 登录可以直接创建账号、绑定身份并同步成员关系，无需验证邮件。已有平台账号仍须独立邮件确认，租户控制的 IdP 不能凭邮箱声明接管已有账号。自动加入的身份、成员关系、会话和 `autoJoinTenantDomain` 审计在同一事务内提交。
 
 ## 个人 API Token
 

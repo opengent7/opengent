@@ -21,6 +21,111 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/auth/sso-route": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 按已验证邮箱域名查询租户 SSO 入口
+     * @description 公开接口，按客户端 IP 限流。仅返回有效租户启用的 SSO。错误码：`NOT_FOUND`、`RATE_LIMITED`。
+     */
+    get: operations["getSSORoute"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenant-domains": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 列出租户邮箱域名
+     * @description 租户管理员（SSOManage）。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["listTenantDomains"];
+    put?: never;
+    /**
+     * 登记待验证邮箱域名
+     * @description 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+     */
+    post: operations["createTenantDomain"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenant-domains/{id}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @example tdm_01j9example */
+        id: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * 删除邮箱域名
+     * @description 租户管理员。立即停止该域名的自动加入与强制 SSO。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    delete: operations["deleteTenantDomain"];
+    options?: never;
+    head?: never;
+    /**
+     * 设置已验证域名的自动加入与强制 SSO
+     * @description 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     */
+    patch: operations["updateTenantDomain"];
+    trace?: never;
+  };
+  "/tenant-domains/{id}:verify": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @example tdm_01j9example */
+        id: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 通过 DNS TXT 验证邮箱域名
+     * @description 租户管理员。查询 _opengent-verification.<domain>，TXT 必须精确匹配 opengent-verification=<token>。
+     *     失败为 INVALID_STATE，details 包含 expected_name、expected_value；其他租户已验证为 CONFLICT。
+     *     错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+     */
+    post: operations["verifyTenantDomain"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/auth/login": {
     parameters: {
       query?: never;
@@ -33,7 +138,7 @@ export interface paths {
     /**
      * 账号密码登录
      * @description 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-     *     错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+     *     错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
      */
     post: operations["login"];
     delete?: never;
@@ -75,7 +180,7 @@ export interface paths {
     put?: never;
     /**
      * 验证邮箱并绑定单点登录身份
-     * @description 首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+     * @description 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
      *     验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
      *     成功后按服务端保存并校验的 `return_to` 返回原站内页面。
      *     错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -760,6 +865,181 @@ export interface paths {
     get: operations["exportTenantData"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/auth/signup": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 自助注册租户
+     * @description 公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+     *     租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+     *     错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+     */
+    post: operations["signup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/auth/signup:verify": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 验证注册邮箱
+     * @description 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+     *     （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+     *     错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+     */
+    post: operations["verifySignup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/auth/signup-options": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 自助注册是否开放
+     * @description 公开接口。返回注册方式，登录页据此显示"注册"入口。
+     */
+    get: operations["getSignupOptions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/signup-requests": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 注册申请列表
+     * @description 超级管理员。按创建时间倒序。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listSignupRequests"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/signup-requests/{signup_request}:approve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        signup_request: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 批准注册申请
+     * @description 超级管理员。创建租户、首个租户管理员与默认项目，邮件通知申请人。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+     */
+    post: operations["approveSignupRequest"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/signup-requests/{signup_request}:reject": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        signup_request: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 拒绝注册申请
+     * @description 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     */
+    post: operations["rejectSignupRequest"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenants/{tenant}/available-plans": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 可自选的套餐
+     * @description 租户管理员。返回标记为自助的套餐。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["listAvailablePlans"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenants/{tenant}:change-plan": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 切换到自助套餐
+     * @description 租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+     */
+    post: operations["changeTenantPlan"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1885,7 +2165,7 @@ export interface paths {
     /**
      * SSO 回调
      * @description 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-     *     失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+     *     失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
      */
     get: operations["oidcCallback"];
     put?: never;
@@ -4543,6 +4823,7 @@ export interface components {
       | "INVALID_CURRENT_PASSWORD"
       | "ACCOUNT_LOCKED"
       | "ACCOUNT_DISABLED"
+      | "SSO_REQUIRED"
       | "PASSWORD_CHANGE_REQUIRED"
       | "WEAK_PASSWORD"
       | "TENANT_SUSPENDED"
@@ -5082,6 +5363,8 @@ export interface components {
       is_default: boolean;
       /** @description 是否允许本套餐的租户接入 SaaS 托管的沙箱平台（需求文档 §8.8.4，默认关闭） */
       allow_saas_sandbox?: boolean;
+      /** @description 租户管理员可以自行切换到本套餐（需求文档 §6.8.4，M5 T4；不涉及计费） */
+      self_service?: boolean;
     };
     PlanUpdate: {
       name?: string;
@@ -5089,6 +5372,7 @@ export interface components {
       /** @description 项目数上限；0 表示不限 */
       max_projects?: number;
       allow_saas_sandbox?: boolean;
+      self_service?: boolean;
     };
     PlatformProject: {
       id: string;
@@ -5513,8 +5797,55 @@ export interface components {
       /** @enum {string} */
       role: "tenant_admin" | "member" | "auditor";
     };
+    SSORoute: {
+      tenant_slug: string;
+      require_sso: boolean;
+    };
+    /**
+     * @example {
+     *       "id": "tdm_01j9example",
+     *       "tenant_id": "tnt_01j9example",
+     *       "domain": "acme.com",
+     *       "verification_token": "random-token",
+     *       "status": "verified",
+     *       "verified_at": "2026-10-19T00:00:00Z",
+     *       "auto_join": true,
+     *       "require_sso": true,
+     *       "txt_record_name": "_opengent-verification.acme.com",
+     *       "txt_record_value": "opengent-verification=random-token",
+     *       "created_by": "usr_01j9example",
+     *       "created_at": "2026-10-19T00:00:00Z",
+     *       "updated_at": "2026-10-19T00:00:00Z"
+     *     }
+     */
+    TenantDomain: {
+      id: string;
+      tenant_id: string;
+      domain: string;
+      /** @description DNS TXT 所需的随机所有权证明，非登录凭据。 */
+      verification_token: string;
+      /** @enum {string} */
+      status: "pending" | "verified";
+      /** Format: date-time */
+      verified_at?: string;
+      auto_join: boolean;
+      require_sso: boolean;
+      txt_record_name: string;
+      txt_record_value: string;
+      created_by: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
     SSOConfig: {
+      protocol: components["schemas"]["SSOProtocol"];
+      /** @description OIDC 为 Issuer；国内协议为平台生成的身份签发方（`<protocol>:<client_id>`） */
       issuer: string;
+      /** @description 只允许该组织的用户登录（飞书 tenant_key、钉钉 corpId）；为空表示不限制 */
+      org_id?: string;
+      /** @description 企业微信自建应用的 AgentId */
+      agent_id?: string;
       client_id: string;
       client_secret_last4: string;
       groups_claim: string;
@@ -5527,9 +5858,23 @@ export interface components {
       /** @description 本租户成员的 SSO 登录入口 */
       login_url: string;
     };
+    /**
+     * @description `oidc` 为标准 OIDC（授权码 + PKCE）；`feishu`、`dingtalk`、`wecom` 为飞书、钉钉、企业微信的网页登录（M5 T5）。
+     *     国内协议没有组声明，登录时使用 `default_role`（必填），`role_mappings` 不生效。
+     * @enum {string}
+     */
+    SSOProtocol: "oidc" | "feishu" | "dingtalk" | "wecom";
     SSOConfigInput: {
-      issuer: string;
+      /** @default oidc */
+      protocol: components["schemas"]["SSOProtocol"];
+      /** @description OIDC 必填；国内协议忽略 */
+      issuer?: string;
+      /** @description OIDC Client ID；飞书 App ID；钉钉 Client ID（AppKey）；企业微信企业 ID（corpid） */
       client_id: string;
+      /** @description 飞书 / 钉钉可选，只允许该组织（tenant_key / corpId）的用户登录 */
+      org_id?: string;
+      /** @description 企业微信必填，自建应用的 AgentId */
+      agent_id?: string;
       client_secret?: string;
       /** @default groups */
       groups_claim: string;
@@ -6304,6 +6649,44 @@ export interface components {
       confirm_slug: string;
       reason?: string;
     };
+    SignupRequest: {
+      /** Format: email */
+      email: string;
+      name: string;
+      /** Format: password */
+      password: string;
+      tenant_name: string;
+      tenant_slug: string;
+      /** @enum {string} */
+      locale?: "zh-CN" | "en-US";
+    };
+    SignupResult: {
+      /** @enum {string} */
+      status: "approved" | "pending_approval";
+      tenant_slug: string;
+      /** @description `approved` 时为登录得到的 Access Token */
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+    SignupRequestRecord: {
+      id: string;
+      email: string;
+      name: string;
+      tenant_name: string;
+      tenant_slug: string;
+      /** @enum {string} */
+      status: "pending_email" | "pending_approval" | "approved" | "rejected" | "expired";
+      reject_reason?: string;
+      tenant_id?: string;
+      /** Format: date-time */
+      verified_at?: string;
+      /** Format: date-time */
+      decided_at?: string;
+      decided_by?: string;
+      /** Format: date-time */
+      created_at: string;
+    };
     ApiToken: {
       id: string;
       name: string;
@@ -6965,6 +7348,240 @@ export interface operations {
         };
       };
       503: components["responses"]["Error"];
+    };
+  };
+  getSSORoute: {
+    parameters: {
+      query: {
+        /** @example alice@acme.com */
+        email: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 对应租户 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "tenant_slug": "acme",
+           *       "require_sso": true
+           *     }
+           */
+          "application/json": components["schemas"]["SSORoute"];
+        };
+      };
+      404: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+    };
+  };
+  listTenantDomains: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 域名列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": []
+           *     }
+           */
+          "application/json": {
+            items: components["schemas"]["TenantDomain"][];
+            next_page_token?: string;
+          };
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createTenantDomain: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "domain": "acme.com"
+         *     }
+         */
+        "application/json": {
+          domain: string;
+        };
+      };
+    };
+    responses: {
+      /** @description 域名及 DNS TXT 验证说明 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "tdm_01j9example",
+           *       "tenant_id": "tnt_01j9example",
+           *       "domain": "acme.com",
+           *       "verification_token": "random-token",
+           *       "status": "pending",
+           *       "auto_join": false,
+           *       "require_sso": false,
+           *       "txt_record_name": "_opengent-verification.acme.com",
+           *       "txt_record_value": "opengent-verification=random-token",
+           *       "created_by": "usr_01j9example",
+           *       "created_at": "2026-10-19T00:00:00Z",
+           *       "updated_at": "2026-10-19T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["TenantDomain"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  deleteTenantDomain: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @example tdm_01j9example */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已删除 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateTenantDomain: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @example tdm_01j9example */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "auto_join": true,
+         *       "require_sso": true
+         *     }
+         */
+        "application/json": {
+          auto_join?: boolean;
+          require_sso?: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description 已更新的域名 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TenantDomain"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  verifyTenantDomain: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @example tdm_01j9example */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已验证的域名 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TenantDomain"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   login: {
@@ -8365,6 +8982,253 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+    };
+  };
+  signup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "email": "alice@example.com",
+         *       "name": "Alice",
+         *       "password": "correct-horse-battery",
+         *       "tenant_name": "Acme",
+         *       "tenant_slug": "acme"
+         *     }
+         */
+        "application/json": components["schemas"]["SignupRequest"];
+      };
+    };
+    responses: {
+      /** @description 已受理，请查收邮件 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+    };
+  };
+  verifySignup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          token: string;
+        };
+      };
+    };
+    responses: {
+      /** @description 结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SignupResult"];
+        };
+      };
+      400: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  getSignupOptions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 注册方式 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {string} */
+            mode: "disabled" | "open" | "approval";
+          };
+        };
+      };
+    };
+  };
+  listSignupRequests: {
+    parameters: {
+      query?: {
+        status?: "pending_email" | "pending_approval" | "approved" | "rejected" | "expired";
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 申请 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            items: components["schemas"]["SignupRequestRecord"][];
+            next_page_token?: string;
+          };
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  approveSignupRequest: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        signup_request: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已批准 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SignupRequestRecord"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  rejectSignupRequest: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        signup_request: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          reason?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description 已拒绝 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SignupRequestRecord"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listAvailablePlans: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 套餐 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            items: components["schemas"]["Plan"][];
+          };
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  changeTenantPlan: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          plan_id: string;
+        };
+      };
+    };
+    responses: {
+      /** @description 已切换 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Tenant"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   setTenantPlan: {
@@ -11073,6 +11937,8 @@ export interface operations {
       query?: {
         code?: string;
         state?: string;
+        /** @description 钉钉回调中的授权码（与 `code` 等价） */
+        authCode?: string;
         error?: string;
       };
       header?: never;

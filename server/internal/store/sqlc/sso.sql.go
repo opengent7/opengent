@@ -223,7 +223,7 @@ func (q *Queries) GetOIDCVerification(ctx context.Context, tokenHash string) (Oi
 }
 
 const getTenantSSOProvider = `-- name: GetTenantSSOProvider :one
-SELECT id, tenant_id, issuer, client_id, client_secret_enc, client_secret_last4, groups_claim, role_mappings, default_role, enabled, created_at, updated_at FROM tenant_sso_providers WHERE tenant_id = $1
+SELECT id, tenant_id, issuer, client_id, client_secret_enc, client_secret_last4, groups_claim, role_mappings, default_role, enabled, created_at, updated_at, protocol, org_id, agent_id FROM tenant_sso_providers WHERE tenant_id = $1
 `
 
 func (q *Queries) GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error) {
@@ -242,6 +242,9 @@ func (q *Queries) GetTenantSSOProvider(ctx context.Context, tenantID string) (Te
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Protocol,
+		&i.OrgID,
+		&i.AgentID,
 	)
 	return i, err
 }
@@ -285,14 +288,15 @@ func (q *Queries) PruneOIDCVerifications(ctx context.Context, expiresAt pgtype.T
 
 const upsertTenantSSOProvider = `-- name: UpsertTenantSSOProvider :one
 INSERT INTO tenant_sso_providers (id, tenant_id, issuer, client_id, client_secret_enc, client_secret_last4,
-                                  groups_claim, role_mappings, default_role, enabled)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                  groups_claim, role_mappings, default_role, enabled, protocol, org_id, agent_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (tenant_id) DO UPDATE
 SET issuer = EXCLUDED.issuer, client_id = EXCLUDED.client_id, client_secret_enc = EXCLUDED.client_secret_enc,
     client_secret_last4 = EXCLUDED.client_secret_last4, groups_claim = EXCLUDED.groups_claim,
     role_mappings = EXCLUDED.role_mappings, default_role = EXCLUDED.default_role, enabled = EXCLUDED.enabled,
+    protocol = EXCLUDED.protocol, org_id = EXCLUDED.org_id, agent_id = EXCLUDED.agent_id,
     updated_at = now()
-RETURNING id, tenant_id, issuer, client_id, client_secret_enc, client_secret_last4, groups_claim, role_mappings, default_role, enabled, created_at, updated_at
+RETURNING id, tenant_id, issuer, client_id, client_secret_enc, client_secret_last4, groups_claim, role_mappings, default_role, enabled, created_at, updated_at, protocol, org_id, agent_id
 `
 
 type UpsertTenantSSOProviderParams struct {
@@ -306,6 +310,9 @@ type UpsertTenantSSOProviderParams struct {
 	RoleMappings      []byte
 	DefaultRole       pgtype.Text
 	Enabled           bool
+	Protocol          string
+	OrgID             string
+	AgentID           string
 }
 
 func (q *Queries) UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantSSOProviderParams) (TenantSsoProvider, error) {
@@ -320,6 +327,9 @@ func (q *Queries) UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantS
 		arg.RoleMappings,
 		arg.DefaultRole,
 		arg.Enabled,
+		arg.Protocol,
+		arg.OrgID,
+		arg.AgentID,
 	)
 	var i TenantSsoProvider
 	err := row.Scan(
@@ -335,6 +345,9 @@ func (q *Queries) UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantS
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Protocol,
+		&i.OrgID,
+		&i.AgentID,
 	)
 	return i, err
 }

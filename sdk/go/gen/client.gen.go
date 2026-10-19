@@ -1962,6 +1962,30 @@ func (e SSOConfigInputDefaultRole) Valid() bool {
 	}
 }
 
+// Defines values for SSOProtocol.
+const (
+	Dingtalk SSOProtocol = "dingtalk"
+	Feishu   SSOProtocol = "feishu"
+	Oidc     SSOProtocol = "oidc"
+	Wecom    SSOProtocol = "wecom"
+)
+
+// Valid indicates whether the value is a known member of the SSOProtocol enum.
+func (e SSOProtocol) Valid() bool {
+	switch e {
+	case Dingtalk:
+		return true
+	case Feishu:
+		return true
+	case Oidc:
+		return true
+	case Wecom:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SandboxDriverDriver.
 const (
 	SandboxDriverDriverE2b         SandboxDriverDriver = "e2b"
@@ -2268,6 +2292,69 @@ func (e SetTargetVisibilityRequestMode) Valid() bool {
 	}
 }
 
+// Defines values for SignupRequestLocale.
+const (
+	SignupRequestLocaleEnUS SignupRequestLocale = "en-US"
+	SignupRequestLocaleZhCN SignupRequestLocale = "zh-CN"
+)
+
+// Valid indicates whether the value is a known member of the SignupRequestLocale enum.
+func (e SignupRequestLocale) Valid() bool {
+	switch e {
+	case SignupRequestLocaleEnUS:
+		return true
+	case SignupRequestLocaleZhCN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SignupRequestRecordStatus.
+const (
+	SignupRequestRecordStatusApproved        SignupRequestRecordStatus = "approved"
+	SignupRequestRecordStatusExpired         SignupRequestRecordStatus = "expired"
+	SignupRequestRecordStatusPendingApproval SignupRequestRecordStatus = "pending_approval"
+	SignupRequestRecordStatusPendingEmail    SignupRequestRecordStatus = "pending_email"
+	SignupRequestRecordStatusRejected        SignupRequestRecordStatus = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the SignupRequestRecordStatus enum.
+func (e SignupRequestRecordStatus) Valid() bool {
+	switch e {
+	case SignupRequestRecordStatusApproved:
+		return true
+	case SignupRequestRecordStatusExpired:
+		return true
+	case SignupRequestRecordStatusPendingApproval:
+		return true
+	case SignupRequestRecordStatusPendingEmail:
+		return true
+	case SignupRequestRecordStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SignupResultStatus.
+const (
+	SignupResultStatusApproved        SignupResultStatus = "approved"
+	SignupResultStatusPendingApproval SignupResultStatus = "pending_approval"
+)
+
+// Valid indicates whether the value is a known member of the SignupResultStatus enum.
+func (e SignupResultStatus) Valid() bool {
+	switch e {
+	case SignupResultStatusApproved:
+		return true
+	case SignupResultStatusPendingApproval:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SkillMode.
 const (
 	SkillModeDefault  SkillMode = "default"
@@ -2568,6 +2655,24 @@ func (e TenantStatus) Valid() bool {
 	case TenantStatusDeleting:
 		return true
 	case TenantStatusSuspended:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantDomainStatus.
+const (
+	TenantDomainStatusPending  TenantDomainStatus = "pending"
+	TenantDomainStatusVerified TenantDomainStatus = "verified"
+)
+
+// Valid indicates whether the value is a known member of the TenantDomainStatus enum.
+func (e TenantDomainStatus) Valid() bool {
+	switch e {
+	case TenantDomainStatusPending:
+		return true
+	case TenantDomainStatusVerified:
 		return true
 	default:
 		return false
@@ -3078,6 +3183,27 @@ func (e ListAuditLogsParamsResult) Valid() bool {
 	}
 }
 
+// Defines values for GetSignupOptions200JSONResponseBodyMode.
+const (
+	GetSignupOptions200JSONResponseBodyModeApproval GetSignupOptions200JSONResponseBodyMode = "approval"
+	GetSignupOptions200JSONResponseBodyModeDisabled GetSignupOptions200JSONResponseBodyMode = "disabled"
+	GetSignupOptions200JSONResponseBodyModeOpen     GetSignupOptions200JSONResponseBodyMode = "open"
+)
+
+// Valid indicates whether the value is a known member of the GetSignupOptions200JSONResponseBodyMode enum.
+func (e GetSignupOptions200JSONResponseBodyMode) Valid() bool {
+	switch e {
+	case GetSignupOptions200JSONResponseBodyModeApproval:
+		return true
+	case GetSignupOptions200JSONResponseBodyModeDisabled:
+		return true
+	case GetSignupOptions200JSONResponseBodyModeOpen:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListBreakGlassGrantsParamsStatus.
 const (
 	ListBreakGlassGrantsParamsStatusActive  ListBreakGlassGrantsParamsStatus = "active"
@@ -3291,6 +3417,33 @@ func (e ListSecretsParamsScope) Valid() bool {
 	case ListSecretsParamsScopeTenant:
 		return true
 	case ListSecretsParamsScopeUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListSignupRequestsParamsStatus.
+const (
+	ListSignupRequestsParamsStatusApproved        ListSignupRequestsParamsStatus = "approved"
+	ListSignupRequestsParamsStatusExpired         ListSignupRequestsParamsStatus = "expired"
+	ListSignupRequestsParamsStatusPendingApproval ListSignupRequestsParamsStatus = "pending_approval"
+	ListSignupRequestsParamsStatusPendingEmail    ListSignupRequestsParamsStatus = "pending_email"
+	ListSignupRequestsParamsStatusRejected        ListSignupRequestsParamsStatus = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the ListSignupRequestsParamsStatus enum.
+func (e ListSignupRequestsParamsStatus) Valid() bool {
+	switch e {
+	case ListSignupRequestsParamsStatusApproved:
+		return true
+	case ListSignupRequestsParamsStatusExpired:
+		return true
+	case ListSignupRequestsParamsStatusPendingApproval:
+		return true
+	case ListSignupRequestsParamsStatusPendingEmail:
+		return true
+	case ListSignupRequestsParamsStatusRejected:
 		return true
 	default:
 		return false
@@ -4980,6 +5133,9 @@ type Plan struct {
 	// MaxProjects 项目数上限；缺省表示不限
 	MaxProjects *int   `json:"max_projects,omitempty"`
 	Name        string `json:"name"`
+
+	// SelfService 租户管理员可以自行切换到本套餐（需求文档 §6.8.4，M5 T4；不涉及计费）
+	SelfService *bool `json:"self_service,omitempty"`
 }
 
 // PlanUpdate defines model for PlanUpdate.
@@ -4992,6 +5148,7 @@ type PlanUpdate struct {
 	// MaxProjects 项目数上限；0 表示不限
 	MaxProjects *int    `json:"max_projects,omitempty"`
 	Name        *string `json:"name,omitempty"`
+	SelfService *bool   `json:"self_service,omitempty"`
 }
 
 // PlatformProject defines model for PlatformProject.
@@ -5430,6 +5587,9 @@ type SSHInstallRequest struct {
 
 // SSOConfig defines model for SSOConfig.
 type SSOConfig struct {
+	// AgentId 企业微信自建应用的 AgentId
+	AgentId *string `json:"agent_id,omitempty"`
+
 	// CallbackUrl 需要在身份提供方登记的回调地址
 	CallbackUrl       string `json:"callback_url"`
 	ClientId          string `json:"client_id"`
@@ -5439,26 +5599,55 @@ type SSOConfig struct {
 	DefaultRole string `json:"default_role"`
 	Enabled     bool   `json:"enabled"`
 	GroupsClaim string `json:"groups_claim"`
-	Issuer      string `json:"issuer"`
+
+	// Issuer OIDC 为 Issuer；国内协议为平台生成的身份签发方（`<protocol>:<client_id>`）
+	Issuer string `json:"issuer"`
 
 	// LoginUrl 本租户成员的 SSO 登录入口
-	LoginUrl     string        `json:"login_url"`
+	LoginUrl string `json:"login_url"`
+
+	// OrgId 只允许该组织的用户登录（飞书 tenant_key、钉钉 corpId）；为空表示不限制
+	OrgId *string `json:"org_id,omitempty"`
+
+	// Protocol `oidc` 为标准 OIDC（授权码 + PKCE）；`feishu`、`dingtalk`、`wecom` 为飞书、钉钉、企业微信的网页登录（M5 T5）。
+	// 国内协议没有组声明，登录时使用 `default_role`（必填），`role_mappings` 不生效。
+	Protocol     SSOProtocol   `json:"protocol"`
 	RoleMappings []RoleMapping `json:"role_mappings"`
 }
 
 // SSOConfigInput defines model for SSOConfigInput.
 type SSOConfigInput struct {
+	// AgentId 企业微信必填，自建应用的 AgentId
+	AgentId *string `json:"agent_id,omitempty"`
+
+	// ClientId OIDC Client ID；飞书 App ID；钉钉 Client ID（AppKey）；企业微信企业 ID（corpid）
 	ClientId     string                     `json:"client_id"`
 	ClientSecret *string                    `json:"client_secret,omitempty"`
 	DefaultRole  *SSOConfigInputDefaultRole `json:"default_role,omitempty"`
 	Enabled      bool                       `json:"enabled"`
 	GroupsClaim  *string                    `json:"groups_claim,omitempty"`
-	Issuer       string                     `json:"issuer"`
-	RoleMappings []RoleMapping              `json:"role_mappings"`
+
+	// Issuer OIDC 必填；国内协议忽略
+	Issuer *string `json:"issuer,omitempty"`
+
+	// OrgId 飞书 / 钉钉可选，只允许该组织（tenant_key / corpId）的用户登录
+	OrgId        *string       `json:"org_id,omitempty"`
+	Protocol     *SSOProtocol  `json:"protocol,omitempty"`
+	RoleMappings []RoleMapping `json:"role_mappings"`
 }
 
 // SSOConfigInputDefaultRole defines model for SSOConfigInput.DefaultRole.
 type SSOConfigInputDefaultRole string
+
+// SSOProtocol `oidc` 为标准 OIDC（授权码 + PKCE）；`feishu`、`dingtalk`、`wecom` 为飞书、钉钉、企业微信的网页登录（M5 T5）。
+// 国内协议没有组声明，登录时使用 `default_role`（必填），`role_mappings` 不生效。
+type SSOProtocol string
+
+// SSORoute defines model for SSORoute.
+type SSORoute struct {
+	RequireSso bool   `json:"require_sso"`
+	TenantSlug string `json:"tenant_slug"`
+}
 
 // SSOTestResult defines model for SSOTestResult.
 type SSOTestResult struct {
@@ -5742,6 +5931,51 @@ type SetTenantPlanRequest struct {
 	QuotaOverrides Quotas `json:"quota_overrides"`
 }
 
+// SignupRequest defines model for SignupRequest.
+type SignupRequest struct {
+	Email      openapi_types.Email  `json:"email"`
+	Locale     *SignupRequestLocale `json:"locale,omitempty"`
+	Name       string               `json:"name"`
+	Password   string               `json:"password"`
+	TenantName string               `json:"tenant_name"`
+	TenantSlug string               `json:"tenant_slug"`
+}
+
+// SignupRequestLocale defines model for SignupRequest.Locale.
+type SignupRequestLocale string
+
+// SignupRequestRecord defines model for SignupRequestRecord.
+type SignupRequestRecord struct {
+	CreatedAt    time.Time                 `json:"created_at"`
+	DecidedAt    *time.Time                `json:"decided_at,omitempty"`
+	DecidedBy    *string                   `json:"decided_by,omitempty"`
+	Email        string                    `json:"email"`
+	Id           string                    `json:"id"`
+	Name         string                    `json:"name"`
+	RejectReason *string                   `json:"reject_reason,omitempty"`
+	Status       SignupRequestRecordStatus `json:"status"`
+	TenantId     *string                   `json:"tenant_id,omitempty"`
+	TenantName   string                    `json:"tenant_name"`
+	TenantSlug   string                    `json:"tenant_slug"`
+	VerifiedAt   *time.Time                `json:"verified_at,omitempty"`
+}
+
+// SignupRequestRecordStatus defines model for SignupRequestRecord.Status.
+type SignupRequestRecordStatus string
+
+// SignupResult defines model for SignupResult.
+type SignupResult struct {
+	// AccessToken `approved` 时为登录得到的 Access Token
+	AccessToken  *string            `json:"access_token,omitempty"`
+	ExpiresIn    *int               `json:"expires_in,omitempty"`
+	RefreshToken *string            `json:"refresh_token,omitempty"`
+	Status       SignupResultStatus `json:"status"`
+	TenantSlug   string             `json:"tenant_slug"`
+}
+
+// SignupResultStatus defines model for SignupResult.Status.
+type SignupResultStatus string
+
 // Skill defines model for Skill.
 type Skill struct {
 	ApplicableAgents []AgentKind `json:"applicable_agents"`
@@ -5947,6 +6181,28 @@ type TenantDefaultLocale string
 
 // TenantStatus defines model for Tenant.Status.
 type TenantStatus string
+
+// TenantDomain defines model for TenantDomain.
+type TenantDomain struct {
+	AutoJoin       bool               `json:"auto_join"`
+	CreatedAt      time.Time          `json:"created_at"`
+	CreatedBy      string             `json:"created_by"`
+	Domain         string             `json:"domain"`
+	Id             string             `json:"id"`
+	RequireSso     bool               `json:"require_sso"`
+	Status         TenantDomainStatus `json:"status"`
+	TenantId       string             `json:"tenant_id"`
+	TxtRecordName  string             `json:"txt_record_name"`
+	TxtRecordValue string             `json:"txt_record_value"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+
+	// VerificationToken DNS TXT 所需的随机所有权证明，非登录凭据。
+	VerificationToken string     `json:"verification_token"`
+	VerifiedAt        *time.Time `json:"verified_at,omitempty"`
+}
+
+// TenantDomainStatus defines model for TenantDomain.Status.
+type TenantDomainStatus string
 
 // TenantList defines model for TenantList.
 type TenantList struct {
@@ -6497,13 +6753,29 @@ type OidcAuthorizeParams struct {
 type OidcCallbackParams struct {
 	Code  *string `form:"code,omitempty" json:"code,omitempty"`
 	State *string `form:"state,omitempty" json:"state,omitempty"`
-	Error *string `form:"error,omitempty" json:"error,omitempty"`
+
+	// AuthCode 钉钉回调中的授权码（与 `code` 等价）
+	AuthCode *string `form:"authCode,omitempty" json:"authCode,omitempty"`
+	Error    *string `form:"error,omitempty" json:"error,omitempty"`
 }
 
 // RefreshTokenParams defines parameters for RefreshToken.
 type RefreshTokenParams struct {
 	// UnderscoreUnderscoreHostOgRefresh Web 端的 Refresh Token
 	UnderscoreUnderscoreHostOgRefresh *RefreshCookie `form:"__Host-og_refresh,omitempty" json:"__Host-og_refresh,omitempty"`
+}
+
+// GetSignupOptions200JSONResponseBodyMode defines parameters for GetSignupOptions.
+type GetSignupOptions200JSONResponseBodyMode string
+
+// VerifySignupJSONBody defines parameters for VerifySignup.
+type VerifySignupJSONBody struct {
+	Token string `json:"token"`
+}
+
+// GetSSORouteParams defines parameters for GetSSORoute.
+type GetSSORouteParams struct {
+	Email string `form:"email" json:"email"`
 }
 
 // ListBreakGlassGrantsParams defines parameters for ListBreakGlassGrants.
@@ -7613,6 +7885,35 @@ type UpdateSystemSettingsParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// ListSignupRequestsParams defines parameters for ListSignupRequests.
+type ListSignupRequestsParams struct {
+	Status   *ListSignupRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+	PageSize *PageSize                       `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+}
+
+// ListSignupRequestsParamsStatus defines parameters for ListSignupRequests.
+type ListSignupRequestsParamsStatus string
+
+// ApproveSignupRequestParams defines parameters for ApproveSignupRequest.
+type ApproveSignupRequestParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// RejectSignupRequestJSONBody defines parameters for RejectSignupRequest.
+type RejectSignupRequestJSONBody struct {
+	Reason *string `json:"reason,omitempty"`
+}
+
+// RejectSignupRequestParams defines parameters for RejectSignupRequest.
+type RejectSignupRequestParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListSkillsParams defines parameters for ListSkills.
 type ListSkillsParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
@@ -7836,6 +8137,64 @@ type SetTargetVisibilityParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListTenantDomainsParams defines parameters for ListTenantDomains.
+type ListTenantDomainsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateTenantDomainJSONBody defines parameters for CreateTenantDomain.
+type CreateTenantDomainJSONBody struct {
+	Domain string `json:"domain"`
+}
+
+// CreateTenantDomainParams defines parameters for CreateTenantDomain.
+type CreateTenantDomainParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteTenantDomainParams defines parameters for DeleteTenantDomain.
+type DeleteTenantDomainParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateTenantDomainJSONBody defines parameters for UpdateTenantDomain.
+type UpdateTenantDomainJSONBody struct {
+	AutoJoin   *bool `json:"auto_join,omitempty"`
+	RequireSso *bool `json:"require_sso,omitempty"`
+}
+
+// UpdateTenantDomainParams defines parameters for UpdateTenantDomain.
+type UpdateTenantDomainParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// VerifyTenantDomainParams defines parameters for VerifyTenantDomain.
+type VerifyTenantDomainParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListTenantsParams defines parameters for ListTenants.
 type ListTenantsParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -7926,6 +8285,17 @@ type PutTenantSSOParams struct {
 
 // TestTenantSSOParams defines parameters for TestTenantSSO.
 type TestTenantSSOParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// ChangeTenantPlanJSONBody defines parameters for ChangeTenantPlan.
+type ChangeTenantPlanJSONBody struct {
+	PlanId string `json:"plan_id"`
+}
+
+// ChangeTenantPlanParams defines parameters for ChangeTenantPlan.
+type ChangeTenantPlanParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -8061,6 +8431,12 @@ type VerifyOIDCEmailJSONRequestBody = OIDCVerificationTokenRequest
 
 // RefreshTokenJSONRequestBody defines body for RefreshToken for application/json ContentType.
 type RefreshTokenJSONRequestBody = RefreshRequest
+
+// SignupJSONRequestBody defines body for Signup for application/json ContentType.
+type SignupJSONRequestBody = SignupRequest
+
+// VerifySignupJSONRequestBody defines body for VerifySignup for application/json ContentType.
+type VerifySignupJSONRequestBody VerifySignupJSONBody
 
 // SetCapabilityAssignmentJSONRequestBody defines body for SetCapabilityAssignment for application/json ContentType.
 type SetCapabilityAssignmentJSONRequestBody = SetCapabilityAssignmentRequest
@@ -8215,6 +8591,9 @@ type CreateServiceAccountKeyJSONRequestBody = CreateServiceAccountKeyRequest
 // UpdateSystemSettingsJSONRequestBody defines body for UpdateSystemSettings for application/json ContentType.
 type UpdateSystemSettingsJSONRequestBody = SystemSettingsUpdate
 
+// RejectSignupRequestJSONRequestBody defines body for RejectSignupRequest for application/json ContentType.
+type RejectSignupRequestJSONRequestBody RejectSignupRequestJSONBody
+
 // CreateSkillJSONRequestBody defines body for CreateSkill for application/json ContentType.
 type CreateSkillJSONRequestBody = CreateSkillRequest
 
@@ -8241,6 +8620,12 @@ type CreateSSHInstallJSONRequestBody = SSHInstallRequest
 
 // SetTargetVisibilityJSONRequestBody defines body for SetTargetVisibility for application/json ContentType.
 type SetTargetVisibilityJSONRequestBody = SetTargetVisibilityRequest
+
+// CreateTenantDomainJSONRequestBody defines body for CreateTenantDomain for application/json ContentType.
+type CreateTenantDomainJSONRequestBody CreateTenantDomainJSONBody
+
+// UpdateTenantDomainJSONRequestBody defines body for UpdateTenantDomain for application/json ContentType.
+type UpdateTenantDomainJSONRequestBody UpdateTenantDomainJSONBody
 
 // CreateTenantJSONRequestBody defines body for CreateTenant for application/json ContentType.
 type CreateTenantJSONRequestBody = CreateTenantRequest
@@ -8271,6 +8656,9 @@ type SetTenantSecurityPolicyJSONRequestBody = TenantSecurityPolicy
 
 // PutTenantSSOJSONRequestBody defines body for PutTenantSSO for application/json ContentType.
 type PutTenantSSOJSONRequestBody = SSOConfigInput
+
+// ChangeTenantPlanJSONRequestBody defines body for ChangeTenantPlan for application/json ContentType.
+type ChangeTenantPlanJSONRequestBody ChangeTenantPlanJSONBody
 
 // DeleteTenantJSONRequestBody defines body for DeleteTenant for application/json ContentType.
 type DeleteTenantJSONRequestBody = DeleteTenantRequest
@@ -8634,7 +9022,7 @@ type ClientInterface interface {
 	// LoginWithBody 账号密码登录
 	//
 	// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8644,7 +9032,7 @@ type ClientInterface interface {
 	// Login 账号密码登录
 	//
 	// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8730,7 +9118,7 @@ type ClientInterface interface {
 	// OidcCallback SSO 回调
 	//
 	// 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
 	//
 	// Corresponds with GET /auth/oidc/{tenant_slug}/callback (the `OidcCallback` operationId).
 	OidcCallback(ctx context.Context, tenantSlug string, params *OidcCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8759,7 +9147,7 @@ type ClientInterface interface {
 
 	// VerifyOIDCEmailWithBody 验证邮箱并绑定单点登录身份
 	//
-	// 首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+	// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 	// 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
 	// 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -8771,7 +9159,7 @@ type ClientInterface interface {
 
 	// VerifyOIDCEmail 验证邮箱并绑定单点登录身份
 	//
-	// 首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+	// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 	// 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
 	// 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -8806,6 +9194,64 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /auth/refresh (the `RefreshToken` operationId).
 	RefreshToken(ctx context.Context, params *RefreshTokenParams, body RefreshTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SignupWithBody 自助注册租户
+	//
+	// 公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+	// 租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /auth/signup (the `Signup` operationId).
+	SignupWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// Signup 自助注册租户
+	//
+	// 公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+	// 租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /auth/signup (the `Signup` operationId).
+	Signup(ctx context.Context, body SignupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSignupOptions 自助注册是否开放
+	//
+	// 公开接口。返回注册方式，登录页据此显示"注册"入口。.
+	//
+	// Corresponds with GET /auth/signup-options (the `GetSignupOptions` operationId).
+	GetSignupOptions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// VerifySignupWithBody 验证注册邮箱
+	//
+	// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+	// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /auth/signup:verify (the `VerifySignup` operationId).
+	VerifySignupWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// VerifySignup 验证注册邮箱
+	//
+	// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+	// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /auth/signup:verify (the `VerifySignup` operationId).
+	VerifySignup(ctx context.Context, body VerifySignupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSSORoute 按已验证邮箱域名查询租户 SSO 入口
+	//
+	// 公开接口，按客户端 IP 限流。仅返回有效租户启用的 SSO。错误码：`NOT_FOUND`、`RATE_LIMITED`。.
+	//
+	// Corresponds with GET /auth/sso-route (the `GetSSORoute` operationId).
+	GetSSORoute(ctx context.Context, params *GetSSORouteParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetBrandAsset 读取品牌素材
 	//
@@ -10638,6 +11084,38 @@ type ClientInterface interface {
 	// Corresponds with PUT /settings (the `UpdateSystemSettings` operationId).
 	UpdateSystemSettings(ctx context.Context, params *UpdateSystemSettingsParams, body UpdateSystemSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListSignupRequests 注册申请列表
+	//
+	// 超级管理员。按创建时间倒序。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Corresponds with GET /signup-requests (the `ListSignupRequests` operationId).
+	ListSignupRequests(ctx context.Context, params *ListSignupRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveSignupRequest 批准注册申请
+	//
+	// 超级管理员。创建租户、首个租户管理员与默认项目，邮件通知申请人。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。.
+	//
+	// Corresponds with POST /signup-requests/{signup_request}:approve (the `ApproveSignupRequest` operationId).
+	ApproveSignupRequest(ctx context.Context, signupRequest string, params *ApproveSignupRequestParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RejectSignupRequestWithBody 拒绝注册申请
+	//
+	// 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /signup-requests/{signup_request}:reject (the `RejectSignupRequest` operationId).
+	RejectSignupRequestWithBody(ctx context.Context, signupRequest string, params *RejectSignupRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RejectSignupRequest 拒绝注册申请
+	//
+	// 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /signup-requests/{signup_request}:reject (the `RejectSignupRequest` operationId).
+	RejectSignupRequest(ctx context.Context, signupRequest string, params *RejectSignupRequestParams, body RejectSignupRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListSkills Skill列表
 	//
 	// 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
@@ -10993,6 +11471,65 @@ type ClientInterface interface {
 	// Corresponds with PUT /targets/{target}/visibility (the `SetTargetVisibility` operationId).
 	SetTargetVisibility(ctx context.Context, target string, params *SetTargetVisibilityParams, body SetTargetVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListTenantDomains 列出租户邮箱域名
+	//
+	// 租户管理员（SSOManage）。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with GET /tenant-domains (the `ListTenantDomains` operationId).
+	ListTenantDomains(ctx context.Context, params *ListTenantDomainsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateTenantDomainWithBody 登记待验证邮箱域名
+	//
+	// 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /tenant-domains (the `CreateTenantDomain` operationId).
+	CreateTenantDomainWithBody(ctx context.Context, params *CreateTenantDomainParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateTenantDomain 登记待验证邮箱域名
+	//
+	// 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /tenant-domains (the `CreateTenantDomain` operationId).
+	CreateTenantDomain(ctx context.Context, params *CreateTenantDomainParams, body CreateTenantDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteTenantDomain 删除邮箱域名
+	//
+	// 租户管理员。立即停止该域名的自动加入与强制 SSO。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with DELETE /tenant-domains/{id} (the `DeleteTenantDomain` operationId).
+	DeleteTenantDomain(ctx context.Context, id string, params *DeleteTenantDomainParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateTenantDomainWithBody 设置已验证域名的自动加入与强制 SSO
+	//
+	// 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /tenant-domains/{id} (the `UpdateTenantDomain` operationId).
+	UpdateTenantDomainWithBody(ctx context.Context, id string, params *UpdateTenantDomainParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateTenantDomain 设置已验证域名的自动加入与强制 SSO
+	//
+	// 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /tenant-domains/{id} (the `UpdateTenantDomain` operationId).
+	UpdateTenantDomain(ctx context.Context, id string, params *UpdateTenantDomainParams, body UpdateTenantDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// VerifyTenantDomain 通过 DNS TXT 验证邮箱域名
+	//
+	// 租户管理员。查询 _opengent-verification.<domain>，TXT 必须精确匹配 opengent-verification=<token>。
+	// 失败为 INVALID_STATE，details 包含 expected_name、expected_value；其他租户已验证为 CONFLICT。
+	// 错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+	//
+	// Corresponds with POST /tenant-domains/{id}:verify (the `VerifyTenantDomain` operationId).
+	VerifyTenantDomain(ctx context.Context, id string, params *VerifyTenantDomainParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListTenants 租户列表
 	//
 	// 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
@@ -11048,6 +11585,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /tenants/{tenant} (the `UpdateTenant` operationId).
 	UpdateTenant(ctx context.Context, tenant TenantPath, params *UpdateTenantParams, body UpdateTenantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListAvailablePlans 可自选的套餐
+	//
+	// 租户管理员。返回标记为自助的套餐。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with GET /tenants/{tenant}/available-plans (the `ListAvailablePlans` operationId).
+	ListAvailablePlans(ctx context.Context, tenant TenantPath, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreateTenantBrandAssetWithBody 上传租户品牌素材
 	//
@@ -11279,6 +11823,26 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /tenants/{tenant}/sso:test (the `TestTenantSSO` operationId).
 	TestTenantSSO(ctx context.Context, tenant TenantPath, params *TestTenantSSOParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChangeTenantPlanWithBody 切换到自助套餐
+	//
+	// 租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /tenants/{tenant}:change-plan (the `ChangeTenantPlan` operationId).
+	ChangeTenantPlanWithBody(ctx context.Context, tenant TenantPath, params *ChangeTenantPlanParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChangeTenantPlan 切换到自助套餐
+	//
+	// 租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /tenants/{tenant}:change-plan (the `ChangeTenantPlan` operationId).
+	ChangeTenantPlan(ctx context.Context, tenant TenantPath, params *ChangeTenantPlanParams, body ChangeTenantPlanJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteTenantWithBody 删除租户
 	//
@@ -11957,7 +12521,7 @@ func (c *Client) ListAuditLogs(ctx context.Context, params *ListAuditLogsParams,
 // LoginWithBody 账号密码登录
 //
 // 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -11977,7 +12541,7 @@ func (c *Client) LoginWithBody(ctx context.Context, contentType string, body io.
 // Login 账号密码登录
 //
 // 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -12143,7 +12707,7 @@ func (c *Client) OidcAuthorize(ctx context.Context, tenantSlug string, params *O
 // OidcCallback SSO 回调
 //
 // 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
 //
 // Corresponds with GET /auth/oidc/{tenant_slug}/callback (the `OidcCallback` operationId).
 func (c *Client) OidcCallback(ctx context.Context, tenantSlug string, params *OidcCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12202,7 +12766,7 @@ func (c *Client) GetOIDCVerificationInfo(ctx context.Context, body GetOIDCVerifi
 
 // VerifyOIDCEmailWithBody 验证邮箱并绑定单点登录身份
 //
-// 首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 // 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
 // 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 // 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -12224,7 +12788,7 @@ func (c *Client) VerifyOIDCEmailWithBody(ctx context.Context, contentType string
 
 // VerifyOIDCEmail 验证邮箱并绑定单点登录身份
 //
-// 首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 // 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
 // 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 // 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -12280,6 +12844,124 @@ func (c *Client) RefreshTokenWithBody(ctx context.Context, params *RefreshTokenP
 // Corresponds with POST /auth/refresh (the `RefreshToken` operationId).
 func (c *Client) RefreshToken(ctx context.Context, params *RefreshTokenParams, body RefreshTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRefreshTokenRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SignupWithBody 自助注册租户
+//
+// 公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+// 租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /auth/signup (the `Signup` operationId).
+func (c *Client) SignupWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSignupRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// Signup 自助注册租户
+//
+// 公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+// 租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /auth/signup (the `Signup` operationId).
+func (c *Client) Signup(ctx context.Context, body SignupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSignupRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSignupOptions 自助注册是否开放
+//
+// 公开接口。返回注册方式，登录页据此显示"注册"入口。.
+//
+// Corresponds with GET /auth/signup-options (the `GetSignupOptions` operationId).
+func (c *Client) GetSignupOptions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSignupOptionsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// VerifySignupWithBody 验证注册邮箱
+//
+// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /auth/signup:verify (the `VerifySignup` operationId).
+func (c *Client) VerifySignupWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewVerifySignupRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// VerifySignup 验证注册邮箱
+//
+// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /auth/signup:verify (the `VerifySignup` operationId).
+func (c *Client) VerifySignup(ctx context.Context, body VerifySignupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewVerifySignupRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSSORoute 按已验证邮箱域名查询租户 SSO 入口
+//
+// 公开接口，按客户端 IP 限流。仅返回有效租户启用的 SSO。错误码：`NOT_FOUND`、`RATE_LIMITED`。.
+//
+// Corresponds with GET /auth/sso-route (the `GetSSORoute` operationId).
+func (c *Client) GetSSORoute(ctx context.Context, params *GetSSORouteParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSSORouteRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -16061,6 +16743,78 @@ func (c *Client) UpdateSystemSettings(ctx context.Context, params *UpdateSystemS
 	return c.Client.Do(req)
 }
 
+// ListSignupRequests 注册申请列表
+//
+// 超级管理员。按创建时间倒序。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Corresponds with GET /signup-requests (the `ListSignupRequests` operationId).
+func (c *Client) ListSignupRequests(ctx context.Context, params *ListSignupRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSignupRequestsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveSignupRequest 批准注册申请
+//
+// 超级管理员。创建租户、首个租户管理员与默认项目，邮件通知申请人。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。.
+//
+// Corresponds with POST /signup-requests/{signup_request}:approve (the `ApproveSignupRequest` operationId).
+func (c *Client) ApproveSignupRequest(ctx context.Context, signupRequest string, params *ApproveSignupRequestParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveSignupRequestRequest(c.Server, signupRequest, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RejectSignupRequestWithBody 拒绝注册申请
+//
+// 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /signup-requests/{signup_request}:reject (the `RejectSignupRequest` operationId).
+func (c *Client) RejectSignupRequestWithBody(ctx context.Context, signupRequest string, params *RejectSignupRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRejectSignupRequestRequestWithBody(c.Server, signupRequest, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RejectSignupRequest 拒绝注册申请
+//
+// 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /signup-requests/{signup_request}:reject (the `RejectSignupRequest` operationId).
+func (c *Client) RejectSignupRequest(ctx context.Context, signupRequest string, params *RejectSignupRequestParams, body RejectSignupRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRejectSignupRequestRequest(c.Server, signupRequest, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListSkills Skill列表
 //
 // 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
@@ -16786,6 +17540,135 @@ func (c *Client) SetTargetVisibility(ctx context.Context, target string, params 
 	return c.Client.Do(req)
 }
 
+// ListTenantDomains 列出租户邮箱域名
+//
+// 租户管理员（SSOManage）。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with GET /tenant-domains (the `ListTenantDomains` operationId).
+func (c *Client) ListTenantDomains(ctx context.Context, params *ListTenantDomainsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListTenantDomainsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateTenantDomainWithBody 登记待验证邮箱域名
+//
+// 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /tenant-domains (the `CreateTenantDomain` operationId).
+func (c *Client) CreateTenantDomainWithBody(ctx context.Context, params *CreateTenantDomainParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateTenantDomainRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateTenantDomain 登记待验证邮箱域名
+//
+// 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /tenant-domains (the `CreateTenantDomain` operationId).
+func (c *Client) CreateTenantDomain(ctx context.Context, params *CreateTenantDomainParams, body CreateTenantDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateTenantDomainRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteTenantDomain 删除邮箱域名
+//
+// 租户管理员。立即停止该域名的自动加入与强制 SSO。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with DELETE /tenant-domains/{id} (the `DeleteTenantDomain` operationId).
+func (c *Client) DeleteTenantDomain(ctx context.Context, id string, params *DeleteTenantDomainParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteTenantDomainRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateTenantDomainWithBody 设置已验证域名的自动加入与强制 SSO
+//
+// 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /tenant-domains/{id} (the `UpdateTenantDomain` operationId).
+func (c *Client) UpdateTenantDomainWithBody(ctx context.Context, id string, params *UpdateTenantDomainParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateTenantDomainRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateTenantDomain 设置已验证域名的自动加入与强制 SSO
+//
+// 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /tenant-domains/{id} (the `UpdateTenantDomain` operationId).
+func (c *Client) UpdateTenantDomain(ctx context.Context, id string, params *UpdateTenantDomainParams, body UpdateTenantDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateTenantDomainRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// VerifyTenantDomain 通过 DNS TXT 验证邮箱域名
+//
+// 租户管理员。查询 _opengent-verification.<domain>，TXT 必须精确匹配 opengent-verification=<token>。
+// 失败为 INVALID_STATE，details 包含 expected_name、expected_value；其他租户已验证为 CONFLICT。
+// 错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+//
+// Corresponds with POST /tenant-domains/{id}:verify (the `VerifyTenantDomain` operationId).
+func (c *Client) VerifyTenantDomain(ctx context.Context, id string, params *VerifyTenantDomainParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewVerifyTenantDomainRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListTenants 租户列表
 //
 // 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
@@ -16892,6 +17775,23 @@ func (c *Client) UpdateTenantWithBody(ctx context.Context, tenant TenantPath, pa
 // Corresponds with PATCH /tenants/{tenant} (the `UpdateTenant` operationId).
 func (c *Client) UpdateTenant(ctx context.Context, tenant TenantPath, params *UpdateTenantParams, body UpdateTenantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateTenantRequest(c.Server, tenant, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAvailablePlans 可自选的套餐
+//
+// 租户管理员。返回标记为自助的套餐。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with GET /tenants/{tenant}/available-plans (the `ListAvailablePlans` operationId).
+func (c *Client) ListAvailablePlans(ctx context.Context, tenant TenantPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAvailablePlansRequest(c.Server, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -17363,6 +18263,46 @@ func (c *Client) PutTenantSSO(ctx context.Context, tenant TenantPath, params *Pu
 // Corresponds with POST /tenants/{tenant}/sso:test (the `TestTenantSSO` operationId).
 func (c *Client) TestTenantSSO(ctx context.Context, tenant TenantPath, params *TestTenantSSOParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewTestTenantSSORequest(c.Server, tenant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ChangeTenantPlanWithBody 切换到自助套餐
+//
+// 租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /tenants/{tenant}:change-plan (the `ChangeTenantPlan` operationId).
+func (c *Client) ChangeTenantPlanWithBody(ctx context.Context, tenant TenantPath, params *ChangeTenantPlanParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeTenantPlanRequestWithBody(c.Server, tenant, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ChangeTenantPlan 切换到自助套餐
+//
+// 租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /tenants/{tenant}:change-plan (the `ChangeTenantPlan` operationId).
+func (c *Client) ChangeTenantPlan(ctx context.Context, tenant TenantPath, params *ChangeTenantPlanParams, body ChangeTenantPlanJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeTenantPlanRequest(c.Server, tenant, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -19167,6 +20107,18 @@ func NewOidcCallbackRequest(server string, tenantSlug string, params *OidcCallba
 
 		}
 
+		if params.AuthCode != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "authCode", *params.AuthCode, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Error != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "error", *params.Error, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
@@ -19327,6 +20279,163 @@ func NewRefreshTokenRequestWithBody(server string, params *RefreshTokenParams, c
 			req.AddCookie(cookie0)
 		}
 	}
+	return req, nil
+}
+
+// NewSignupRequest calls the generic Signup builder with application/json body
+func NewSignupRequest(server string, body SignupJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSignupRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSignupRequestWithBody constructs an http.Request for the Signup method, with any body, and a specified content type
+func NewSignupRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/auth/signup")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetSignupOptionsRequest constructs an http.Request for the GetSignupOptions method
+func NewGetSignupOptionsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/auth/signup-options")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewVerifySignupRequest calls the generic VerifySignup builder with application/json body
+func NewVerifySignupRequest(server string, body VerifySignupJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewVerifySignupRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewVerifySignupRequestWithBody constructs an http.Request for the VerifySignup method, with any body, and a specified content type
+func NewVerifySignupRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/auth/signup:verify")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetSSORouteRequest constructs an http.Request for the GetSSORoute method
+func NewGetSSORouteRequest(server string, params *GetSSORouteParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/auth/sso-route")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "email", params.Email, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
 	return req, nil
 }
 
@@ -27959,6 +29068,195 @@ func NewUpdateSystemSettingsRequestWithBody(server string, params *UpdateSystemS
 	return req, nil
 }
 
+// NewListSignupRequestsRequest constructs an http.Request for the ListSignupRequests method
+func NewListSignupRequestsRequest(server string, params *ListSignupRequestsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/signup-requests")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewApproveSignupRequestRequest constructs an http.Request for the ApproveSignupRequest method
+func NewApproveSignupRequestRequest(server string, signupRequest string, params *ApproveSignupRequestParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "signup_request", signupRequest, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/signup-requests/%s:approve", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewRejectSignupRequestRequest calls the generic RejectSignupRequest builder with application/json body
+func NewRejectSignupRequestRequest(server string, signupRequest string, params *RejectSignupRequestParams, body RejectSignupRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRejectSignupRequestRequestWithBody(server, signupRequest, params, "application/json", bodyReader)
+}
+
+// NewRejectSignupRequestRequestWithBody constructs an http.Request for the RejectSignupRequest method, with any body, and a specified content type
+func NewRejectSignupRequestRequestWithBody(server string, signupRequest string, params *RejectSignupRequestParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "signup_request", signupRequest, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/signup-requests/%s:reject", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListSkillsRequest constructs an http.Request for the ListSkills method
 func NewListSkillsRequest(server string, params *ListSkillsParams) (*http.Request, error) {
 	var err error
@@ -29640,6 +30938,336 @@ func NewSetTargetVisibilityRequestWithBody(server string, target string, params 
 	return req, nil
 }
 
+// NewListTenantDomainsRequest constructs an http.Request for the ListTenantDomains method
+func NewListTenantDomainsRequest(server string, params *ListTenantDomainsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenant-domains")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateTenantDomainRequest calls the generic CreateTenantDomain builder with application/json body
+func NewCreateTenantDomainRequest(server string, params *CreateTenantDomainParams, body CreateTenantDomainJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateTenantDomainRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateTenantDomainRequestWithBody constructs an http.Request for the CreateTenantDomain method, with any body, and a specified content type
+func NewCreateTenantDomainRequestWithBody(server string, params *CreateTenantDomainParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenant-domains")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteTenantDomainRequest constructs an http.Request for the DeleteTenantDomain method
+func NewDeleteTenantDomainRequest(server string, id string, params *DeleteTenantDomainParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenant-domains/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateTenantDomainRequest calls the generic UpdateTenantDomain builder with application/json body
+func NewUpdateTenantDomainRequest(server string, id string, params *UpdateTenantDomainParams, body UpdateTenantDomainJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateTenantDomainRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewUpdateTenantDomainRequestWithBody constructs an http.Request for the UpdateTenantDomain method, with any body, and a specified content type
+func NewUpdateTenantDomainRequestWithBody(server string, id string, params *UpdateTenantDomainParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenant-domains/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewVerifyTenantDomainRequest constructs an http.Request for the VerifyTenantDomain method
+func NewVerifyTenantDomainRequest(server string, id string, params *VerifyTenantDomainParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenant-domains/%s:verify", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewListTenantsRequest constructs an http.Request for the ListTenants method
 func NewListTenantsRequest(server string, params *ListTenantsParams) (*http.Request, error) {
 	var err error
@@ -29837,6 +31465,40 @@ func NewUpdateTenantRequestWithBody(server string, tenant TenantPath, params *Up
 			req.Header.Set("Idempotency-Key", headerParam0)
 		}
 
+	}
+
+	return req, nil
+}
+
+// NewListAvailablePlansRequest constructs an http.Request for the ListAvailablePlans method
+func NewListAvailablePlansRequest(server string, tenant TenantPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenants/%s/available-plans", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
 	}
 
 	return req, nil
@@ -30749,6 +32411,68 @@ func NewTestTenantSSORequest(server string, tenant TenantPath, params *TestTenan
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewChangeTenantPlanRequest calls the generic ChangeTenantPlan builder with application/json body
+func NewChangeTenantPlanRequest(server string, tenant TenantPath, params *ChangeTenantPlanParams, body ChangeTenantPlanJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewChangeTenantPlanRequestWithBody(server, tenant, params, "application/json", bodyReader)
+}
+
+// NewChangeTenantPlanRequestWithBody constructs an http.Request for the ChangeTenantPlan method, with any body, and a specified content type
+func NewChangeTenantPlanRequestWithBody(server string, tenant TenantPath, params *ChangeTenantPlanParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenants/%s:change-plan", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -31710,7 +33434,7 @@ type ClientWithResponsesInterface interface {
 	// LoginWithBodyWithResponse 账号密码登录
 	//
 	// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -31720,7 +33444,7 @@ type ClientWithResponsesInterface interface {
 	// LoginWithResponse 账号密码登录
 	//
 	// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -31808,7 +33532,7 @@ type ClientWithResponsesInterface interface {
 	// OidcCallbackWithResponse SSO 回调
 	//
 	// 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -31839,7 +33563,7 @@ type ClientWithResponsesInterface interface {
 
 	// VerifyOIDCEmailWithBodyWithResponse 验证邮箱并绑定单点登录身份
 	//
-	// 首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+	// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 	// 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
 	// 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -31851,7 +33575,7 @@ type ClientWithResponsesInterface interface {
 
 	// VerifyOIDCEmailWithResponse 验证邮箱并绑定单点登录身份
 	//
-	// 首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+	// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 	// 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
 	// 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -31886,6 +33610,68 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /auth/refresh (the `RefreshToken` operationId).
 	RefreshTokenWithResponse(ctx context.Context, params *RefreshTokenParams, body RefreshTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*RefreshTokenResp, error)
+
+	// SignupWithBodyWithResponse 自助注册租户
+	//
+	// 公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+	// 租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /auth/signup (the `Signup` operationId).
+	SignupWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SignupResp, error)
+
+	// SignupWithResponse 自助注册租户
+	//
+	// 公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+	// 租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /auth/signup (the `Signup` operationId).
+	SignupWithResponse(ctx context.Context, body SignupJSONRequestBody, reqEditors ...RequestEditorFn) (*SignupResp, error)
+
+	// GetSignupOptionsWithResponse 自助注册是否开放
+	//
+	// 公开接口。返回注册方式，登录页据此显示"注册"入口。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /auth/signup-options (the `GetSignupOptions` operationId).
+	GetSignupOptionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSignupOptionsResp, error)
+
+	// VerifySignupWithBodyWithResponse 验证注册邮箱
+	//
+	// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+	// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /auth/signup:verify (the `VerifySignup` operationId).
+	VerifySignupWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*VerifySignupResp, error)
+
+	// VerifySignupWithResponse 验证注册邮箱
+	//
+	// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+	// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /auth/signup:verify (the `VerifySignup` operationId).
+	VerifySignupWithResponse(ctx context.Context, body VerifySignupJSONRequestBody, reqEditors ...RequestEditorFn) (*VerifySignupResp, error)
+
+	// GetSSORouteWithResponse 按已验证邮箱域名查询租户 SSO 入口
+	//
+	// 公开接口，按客户端 IP 限流。仅返回有效租户启用的 SSO。错误码：`NOT_FOUND`、`RATE_LIMITED`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /auth/sso-route (the `GetSSORoute` operationId).
+	GetSSORouteWithResponse(ctx context.Context, params *GetSSORouteParams, reqEditors ...RequestEditorFn) (*GetSSORouteResp, error)
 
 	// GetBrandAssetWithResponse 读取品牌素材
 	//
@@ -33902,6 +35688,42 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /settings (the `UpdateSystemSettings` operationId).
 	UpdateSystemSettingsWithResponse(ctx context.Context, params *UpdateSystemSettingsParams, body UpdateSystemSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSystemSettingsResp, error)
 
+	// ListSignupRequestsWithResponse 注册申请列表
+	//
+	// 超级管理员。按创建时间倒序。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /signup-requests (the `ListSignupRequests` operationId).
+	ListSignupRequestsWithResponse(ctx context.Context, params *ListSignupRequestsParams, reqEditors ...RequestEditorFn) (*ListSignupRequestsResp, error)
+
+	// ApproveSignupRequestWithResponse 批准注册申请
+	//
+	// 超级管理员。创建租户、首个租户管理员与默认项目，邮件通知申请人。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /signup-requests/{signup_request}:approve (the `ApproveSignupRequest` operationId).
+	ApproveSignupRequestWithResponse(ctx context.Context, signupRequest string, params *ApproveSignupRequestParams, reqEditors ...RequestEditorFn) (*ApproveSignupRequestResp, error)
+
+	// RejectSignupRequestWithBodyWithResponse 拒绝注册申请
+	//
+	// 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /signup-requests/{signup_request}:reject (the `RejectSignupRequest` operationId).
+	RejectSignupRequestWithBodyWithResponse(ctx context.Context, signupRequest string, params *RejectSignupRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RejectSignupRequestResp, error)
+
+	// RejectSignupRequestWithResponse 拒绝注册申请
+	//
+	// 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /signup-requests/{signup_request}:reject (the `RejectSignupRequest` operationId).
+	RejectSignupRequestWithResponse(ctx context.Context, signupRequest string, params *RejectSignupRequestParams, body RejectSignupRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*RejectSignupRequestResp, error)
+
 	// ListSkillsWithResponse Skill列表
 	//
 	// 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
@@ -34295,6 +36117,71 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /targets/{target}/visibility (the `SetTargetVisibility` operationId).
 	SetTargetVisibilityWithResponse(ctx context.Context, target string, params *SetTargetVisibilityParams, body SetTargetVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTargetVisibilityResp, error)
 
+	// ListTenantDomainsWithResponse 列出租户邮箱域名
+	//
+	// 租户管理员（SSOManage）。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tenant-domains (the `ListTenantDomains` operationId).
+	ListTenantDomainsWithResponse(ctx context.Context, params *ListTenantDomainsParams, reqEditors ...RequestEditorFn) (*ListTenantDomainsResp, error)
+
+	// CreateTenantDomainWithBodyWithResponse 登记待验证邮箱域名
+	//
+	// 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tenant-domains (the `CreateTenantDomain` operationId).
+	CreateTenantDomainWithBodyWithResponse(ctx context.Context, params *CreateTenantDomainParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateTenantDomainResp, error)
+
+	// CreateTenantDomainWithResponse 登记待验证邮箱域名
+	//
+	// 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tenant-domains (the `CreateTenantDomain` operationId).
+	CreateTenantDomainWithResponse(ctx context.Context, params *CreateTenantDomainParams, body CreateTenantDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTenantDomainResp, error)
+
+	// DeleteTenantDomainWithResponse 删除邮箱域名
+	//
+	// 租户管理员。立即停止该域名的自动加入与强制 SSO。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /tenant-domains/{id} (the `DeleteTenantDomain` operationId).
+	DeleteTenantDomainWithResponse(ctx context.Context, id string, params *DeleteTenantDomainParams, reqEditors ...RequestEditorFn) (*DeleteTenantDomainResp, error)
+
+	// UpdateTenantDomainWithBodyWithResponse 设置已验证域名的自动加入与强制 SSO
+	//
+	// 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /tenant-domains/{id} (the `UpdateTenantDomain` operationId).
+	UpdateTenantDomainWithBodyWithResponse(ctx context.Context, id string, params *UpdateTenantDomainParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantDomainResp, error)
+
+	// UpdateTenantDomainWithResponse 设置已验证域名的自动加入与强制 SSO
+	//
+	// 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /tenant-domains/{id} (the `UpdateTenantDomain` operationId).
+	UpdateTenantDomainWithResponse(ctx context.Context, id string, params *UpdateTenantDomainParams, body UpdateTenantDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantDomainResp, error)
+
+	// VerifyTenantDomainWithResponse 通过 DNS TXT 验证邮箱域名
+	//
+	// 租户管理员。查询 _opengent-verification.<domain>，TXT 必须精确匹配 opengent-verification=<token>。
+	// 失败为 INVALID_STATE，details 包含 expected_name、expected_value；其他租户已验证为 CONFLICT。
+	// 错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tenant-domains/{id}:verify (the `VerifyTenantDomain` operationId).
+	VerifyTenantDomainWithResponse(ctx context.Context, id string, params *VerifyTenantDomainParams, reqEditors ...RequestEditorFn) (*VerifyTenantDomainResp, error)
+
 	// ListTenantsWithResponse 租户列表
 	//
 	// 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
@@ -34354,6 +36241,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /tenants/{tenant} (the `UpdateTenant` operationId).
 	UpdateTenantWithResponse(ctx context.Context, tenant TenantPath, params *UpdateTenantParams, body UpdateTenantJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantResp, error)
+
+	// ListAvailablePlansWithResponse 可自选的套餐
+	//
+	// 租户管理员。返回标记为自助的套餐。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tenants/{tenant}/available-plans (the `ListAvailablePlans` operationId).
+	ListAvailablePlansWithResponse(ctx context.Context, tenant TenantPath, reqEditors ...RequestEditorFn) (*ListAvailablePlansResp, error)
 
 	// CreateTenantBrandAssetWithBodyWithResponse 上传租户品牌素材
 	//
@@ -34601,6 +36497,26 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /tenants/{tenant}/sso:test (the `TestTenantSSO` operationId).
 	TestTenantSSOWithResponse(ctx context.Context, tenant TenantPath, params *TestTenantSSOParams, reqEditors ...RequestEditorFn) (*TestTenantSSOResp, error)
+
+	// ChangeTenantPlanWithBodyWithResponse 切换到自助套餐
+	//
+	// 租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tenants/{tenant}:change-plan (the `ChangeTenantPlan` operationId).
+	ChangeTenantPlanWithBodyWithResponse(ctx context.Context, tenant TenantPath, params *ChangeTenantPlanParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeTenantPlanResp, error)
+
+	// ChangeTenantPlanWithResponse 切换到自助套餐
+	//
+	// 租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tenants/{tenant}:change-plan (the `ChangeTenantPlan` operationId).
+	ChangeTenantPlanWithResponse(ctx context.Context, tenant TenantPath, params *ChangeTenantPlanParams, body ChangeTenantPlanJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeTenantPlanResp, error)
 
 	// DeleteTenantWithBodyWithResponse 删除租户
 	//
@@ -36655,6 +38571,230 @@ func (r RefreshTokenResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RefreshTokenResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SignupResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SignupResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SignupResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SignupResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r SignupResp) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetBody returns the raw response body bytes
+func (r SignupResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SignupResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SignupResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SignupResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSignupOptionsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Mode GetSignupOptions200JSONResponseBodyMode `json:"mode"`
+	}
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSignupOptionsResp) GetJSON200() *struct {
+	Mode GetSignupOptions200JSONResponseBodyMode `json:"mode"`
+} {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSignupOptionsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSignupOptionsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSignupOptionsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSignupOptionsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type VerifySignupResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SignupResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r VerifySignupResp) GetJSON200() *SignupResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r VerifySignupResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r VerifySignupResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r VerifySignupResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r VerifySignupResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r VerifySignupResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r VerifySignupResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r VerifySignupResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSSORouteResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SSORoute
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSSORouteResp) GetJSON200() *SSORoute {
+	return r.JSON200
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetSSORouteResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r GetSSORouteResp) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSSORouteResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSSORouteResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSSORouteResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSSORouteResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -46330,6 +48470,219 @@ func (r UpdateSystemSettingsResp) ContentType() string {
 	return ""
 }
 
+type ListSignupRequestsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Items         []SignupRequestRecord `json:"items"`
+		NextPageToken *string               `json:"next_page_token,omitempty"`
+	}
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListSignupRequestsResp) GetJSON200() *struct {
+	Items         []SignupRequestRecord `json:"items"`
+	NextPageToken *string               `json:"next_page_token,omitempty"`
+} {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListSignupRequestsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListSignupRequestsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListSignupRequestsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListSignupRequestsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSignupRequestsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListSignupRequestsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListSignupRequestsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveSignupRequestResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SignupRequestRecord
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveSignupRequestResp) GetJSON200() *SignupRequestRecord {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ApproveSignupRequestResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ApproveSignupRequestResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ApproveSignupRequestResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ApproveSignupRequestResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveSignupRequestResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveSignupRequestResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveSignupRequestResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveSignupRequestResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RejectSignupRequestResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SignupRequestRecord
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RejectSignupRequestResp) GetJSON200() *SignupRequestRecord {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r RejectSignupRequestResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RejectSignupRequestResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RejectSignupRequestResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RejectSignupRequestResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RejectSignupRequestResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r RejectSignupRequestResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RejectSignupRequestResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RejectSignupRequestResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RejectSignupRequestResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListSkillsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -48302,6 +50655,357 @@ func (r SetTargetVisibilityResp) ContentType() string {
 	return ""
 }
 
+type ListTenantDomainsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Items         []TenantDomain `json:"items"`
+		NextPageToken *string        `json:"next_page_token,omitempty"`
+	}
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListTenantDomainsResp) GetJSON200() *struct {
+	Items         []TenantDomain `json:"items"`
+	NextPageToken *string        `json:"next_page_token,omitempty"`
+} {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListTenantDomainsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListTenantDomainsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListTenantDomainsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListTenantDomainsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListTenantDomainsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListTenantDomainsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListTenantDomainsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListTenantDomainsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateTenantDomainResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *TenantDomain
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateTenantDomainResp) GetJSON201() *TenantDomain {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateTenantDomainResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateTenantDomainResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateTenantDomainResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateTenantDomainResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateTenantDomainResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateTenantDomainResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateTenantDomainResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateTenantDomainResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateTenantDomainResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteTenantDomainResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteTenantDomainResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteTenantDomainResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteTenantDomainResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteTenantDomainResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteTenantDomainResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteTenantDomainResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteTenantDomainResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateTenantDomainResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TenantDomain
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateTenantDomainResp) GetJSON200() *TenantDomain {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateTenantDomainResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateTenantDomainResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateTenantDomainResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateTenantDomainResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateTenantDomainResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateTenantDomainResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateTenantDomainResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateTenantDomainResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateTenantDomainResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type VerifyTenantDomainResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TenantDomain
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r VerifyTenantDomainResp) GetJSON200() *TenantDomain {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r VerifyTenantDomainResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r VerifyTenantDomainResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r VerifyTenantDomainResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r VerifyTenantDomainResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r VerifyTenantDomainResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r VerifyTenantDomainResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r VerifyTenantDomainResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r VerifyTenantDomainResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListTenantsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -48572,6 +51276,72 @@ func (r UpdateTenantResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateTenantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListAvailablePlansResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Items []Plan `json:"items"`
+	}
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAvailablePlansResp) GetJSON200() *struct {
+	Items []Plan `json:"items"`
+} {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListAvailablePlansResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListAvailablePlansResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListAvailablePlansResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAvailablePlansResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAvailablePlansResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAvailablePlansResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAvailablePlansResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -49721,6 +52491,75 @@ func (r TestTenantSSOResp) ContentType() string {
 	return ""
 }
 
+type ChangeTenantPlanResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Tenant
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ChangeTenantPlanResp) GetJSON200() *Tenant {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ChangeTenantPlanResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ChangeTenantPlanResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ChangeTenantPlanResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ChangeTenantPlanResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ChangeTenantPlanResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ChangeTenantPlanResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ChangeTenantPlanResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ChangeTenantPlanResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type DeleteTenantResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -50748,7 +53587,7 @@ func (c *ClientWithResponses) ListAuditLogsWithResponse(ctx context.Context, par
 // LoginWithBodyWithResponse 账号密码登录
 //
 // 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -50764,7 +53603,7 @@ func (c *ClientWithResponses) LoginWithBodyWithResponse(ctx context.Context, con
 // LoginWithResponse 账号密码登录
 //
 // 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -50900,7 +53739,7 @@ func (c *ClientWithResponses) OidcAuthorizeWithResponse(ctx context.Context, ten
 // OidcCallbackWithResponse SSO 回调
 //
 // 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -50949,7 +53788,7 @@ func (c *ClientWithResponses) GetOIDCVerificationInfoWithResponse(ctx context.Co
 
 // VerifyOIDCEmailWithBodyWithResponse 验证邮箱并绑定单点登录身份
 //
-// 首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 // 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
 // 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 // 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -50967,7 +53806,7 @@ func (c *ClientWithResponses) VerifyOIDCEmailWithBodyWithResponse(ctx context.Co
 
 // VerifyOIDCEmailWithResponse 验证邮箱并绑定单点登录身份
 //
-// 首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 // 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
 // 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 // 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -51019,6 +53858,104 @@ func (c *ClientWithResponses) RefreshTokenWithResponse(ctx context.Context, para
 		return nil, err
 	}
 	return ParseRefreshTokenResp(rsp)
+}
+
+// SignupWithBodyWithResponse 自助注册租户
+//
+// 公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+// 租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /auth/signup (the `Signup` operationId).
+func (c *ClientWithResponses) SignupWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SignupResp, error) {
+	rsp, err := c.SignupWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSignupResp(rsp)
+}
+
+// SignupWithResponse 自助注册租户
+//
+// 公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+// 租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /auth/signup (the `Signup` operationId).
+func (c *ClientWithResponses) SignupWithResponse(ctx context.Context, body SignupJSONRequestBody, reqEditors ...RequestEditorFn) (*SignupResp, error) {
+	rsp, err := c.Signup(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSignupResp(rsp)
+}
+
+// GetSignupOptionsWithResponse 自助注册是否开放
+//
+// 公开接口。返回注册方式，登录页据此显示"注册"入口。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /auth/signup-options (the `GetSignupOptions` operationId).
+func (c *ClientWithResponses) GetSignupOptionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSignupOptionsResp, error) {
+	rsp, err := c.GetSignupOptions(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSignupOptionsResp(rsp)
+}
+
+// VerifySignupWithBodyWithResponse 验证注册邮箱
+//
+// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /auth/signup:verify (the `VerifySignup` operationId).
+func (c *ClientWithResponses) VerifySignupWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*VerifySignupResp, error) {
+	rsp, err := c.VerifySignupWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseVerifySignupResp(rsp)
+}
+
+// VerifySignupWithResponse 验证注册邮箱
+//
+// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /auth/signup:verify (the `VerifySignup` operationId).
+func (c *ClientWithResponses) VerifySignupWithResponse(ctx context.Context, body VerifySignupJSONRequestBody, reqEditors ...RequestEditorFn) (*VerifySignupResp, error) {
+	rsp, err := c.VerifySignup(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseVerifySignupResp(rsp)
+}
+
+// GetSSORouteWithResponse 按已验证邮箱域名查询租户 SSO 入口
+//
+// 公开接口，按客户端 IP 限流。仅返回有效租户启用的 SSO。错误码：`NOT_FOUND`、`RATE_LIMITED`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /auth/sso-route (the `GetSSORoute` operationId).
+func (c *ClientWithResponses) GetSSORouteWithResponse(ctx context.Context, params *GetSSORouteParams, reqEditors ...RequestEditorFn) (*GetSSORouteResp, error) {
+	rsp, err := c.GetSSORoute(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSSORouteResp(rsp)
 }
 
 // GetBrandAssetWithResponse 读取品牌素材
@@ -54200,6 +57137,66 @@ func (c *ClientWithResponses) UpdateSystemSettingsWithResponse(ctx context.Conte
 	return ParseUpdateSystemSettingsResp(rsp)
 }
 
+// ListSignupRequestsWithResponse 注册申请列表
+//
+// 超级管理员。按创建时间倒序。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /signup-requests (the `ListSignupRequests` operationId).
+func (c *ClientWithResponses) ListSignupRequestsWithResponse(ctx context.Context, params *ListSignupRequestsParams, reqEditors ...RequestEditorFn) (*ListSignupRequestsResp, error) {
+	rsp, err := c.ListSignupRequests(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSignupRequestsResp(rsp)
+}
+
+// ApproveSignupRequestWithResponse 批准注册申请
+//
+// 超级管理员。创建租户、首个租户管理员与默认项目，邮件通知申请人。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /signup-requests/{signup_request}:approve (the `ApproveSignupRequest` operationId).
+func (c *ClientWithResponses) ApproveSignupRequestWithResponse(ctx context.Context, signupRequest string, params *ApproveSignupRequestParams, reqEditors ...RequestEditorFn) (*ApproveSignupRequestResp, error) {
+	rsp, err := c.ApproveSignupRequest(ctx, signupRequest, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveSignupRequestResp(rsp)
+}
+
+// RejectSignupRequestWithBodyWithResponse 拒绝注册申请
+//
+// 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /signup-requests/{signup_request}:reject (the `RejectSignupRequest` operationId).
+func (c *ClientWithResponses) RejectSignupRequestWithBodyWithResponse(ctx context.Context, signupRequest string, params *RejectSignupRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RejectSignupRequestResp, error) {
+	rsp, err := c.RejectSignupRequestWithBody(ctx, signupRequest, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRejectSignupRequestResp(rsp)
+}
+
+// RejectSignupRequestWithResponse 拒绝注册申请
+//
+// 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /signup-requests/{signup_request}:reject (the `RejectSignupRequest` operationId).
+func (c *ClientWithResponses) RejectSignupRequestWithResponse(ctx context.Context, signupRequest string, params *RejectSignupRequestParams, body RejectSignupRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*RejectSignupRequestResp, error) {
+	rsp, err := c.RejectSignupRequest(ctx, signupRequest, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRejectSignupRequestResp(rsp)
+}
+
 // ListSkillsWithResponse Skill列表
 //
 // 租户管理员看到全部条目；其他成员看到租户公用条目与所在项目的项目自用条目（被拉黑的只对管理员可见）。
@@ -54815,6 +57812,113 @@ func (c *ClientWithResponses) SetTargetVisibilityWithResponse(ctx context.Contex
 	return ParseSetTargetVisibilityResp(rsp)
 }
 
+// ListTenantDomainsWithResponse 列出租户邮箱域名
+//
+// 租户管理员（SSOManage）。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tenant-domains (the `ListTenantDomains` operationId).
+func (c *ClientWithResponses) ListTenantDomainsWithResponse(ctx context.Context, params *ListTenantDomainsParams, reqEditors ...RequestEditorFn) (*ListTenantDomainsResp, error) {
+	rsp, err := c.ListTenantDomains(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListTenantDomainsResp(rsp)
+}
+
+// CreateTenantDomainWithBodyWithResponse 登记待验证邮箱域名
+//
+// 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tenant-domains (the `CreateTenantDomain` operationId).
+func (c *ClientWithResponses) CreateTenantDomainWithBodyWithResponse(ctx context.Context, params *CreateTenantDomainParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateTenantDomainResp, error) {
+	rsp, err := c.CreateTenantDomainWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateTenantDomainResp(rsp)
+}
+
+// CreateTenantDomainWithResponse 登记待验证邮箱域名
+//
+// 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tenant-domains (the `CreateTenantDomain` operationId).
+func (c *ClientWithResponses) CreateTenantDomainWithResponse(ctx context.Context, params *CreateTenantDomainParams, body CreateTenantDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTenantDomainResp, error) {
+	rsp, err := c.CreateTenantDomain(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateTenantDomainResp(rsp)
+}
+
+// DeleteTenantDomainWithResponse 删除邮箱域名
+//
+// 租户管理员。立即停止该域名的自动加入与强制 SSO。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /tenant-domains/{id} (the `DeleteTenantDomain` operationId).
+func (c *ClientWithResponses) DeleteTenantDomainWithResponse(ctx context.Context, id string, params *DeleteTenantDomainParams, reqEditors ...RequestEditorFn) (*DeleteTenantDomainResp, error) {
+	rsp, err := c.DeleteTenantDomain(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteTenantDomainResp(rsp)
+}
+
+// UpdateTenantDomainWithBodyWithResponse 设置已验证域名的自动加入与强制 SSO
+//
+// 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /tenant-domains/{id} (the `UpdateTenantDomain` operationId).
+func (c *ClientWithResponses) UpdateTenantDomainWithBodyWithResponse(ctx context.Context, id string, params *UpdateTenantDomainParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantDomainResp, error) {
+	rsp, err := c.UpdateTenantDomainWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateTenantDomainResp(rsp)
+}
+
+// UpdateTenantDomainWithResponse 设置已验证域名的自动加入与强制 SSO
+//
+// 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /tenant-domains/{id} (the `UpdateTenantDomain` operationId).
+func (c *ClientWithResponses) UpdateTenantDomainWithResponse(ctx context.Context, id string, params *UpdateTenantDomainParams, body UpdateTenantDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantDomainResp, error) {
+	rsp, err := c.UpdateTenantDomain(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateTenantDomainResp(rsp)
+}
+
+// VerifyTenantDomainWithResponse 通过 DNS TXT 验证邮箱域名
+//
+// 租户管理员。查询 _opengent-verification.<domain>，TXT 必须精确匹配 opengent-verification=<token>。
+// 失败为 INVALID_STATE，details 包含 expected_name、expected_value；其他租户已验证为 CONFLICT。
+// 错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tenant-domains/{id}:verify (the `VerifyTenantDomain` operationId).
+func (c *ClientWithResponses) VerifyTenantDomainWithResponse(ctx context.Context, id string, params *VerifyTenantDomainParams, reqEditors ...RequestEditorFn) (*VerifyTenantDomainResp, error) {
+	rsp, err := c.VerifyTenantDomain(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseVerifyTenantDomainResp(rsp)
+}
+
 // ListTenantsWithResponse 租户列表
 //
 // 超级管理员，跨租户。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。.
@@ -54909,6 +58013,21 @@ func (c *ClientWithResponses) UpdateTenantWithResponse(ctx context.Context, tena
 		return nil, err
 	}
 	return ParseUpdateTenantResp(rsp)
+}
+
+// ListAvailablePlansWithResponse 可自选的套餐
+//
+// 租户管理员。返回标记为自助的套餐。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tenants/{tenant}/available-plans (the `ListAvailablePlans` operationId).
+func (c *ClientWithResponses) ListAvailablePlansWithResponse(ctx context.Context, tenant TenantPath, reqEditors ...RequestEditorFn) (*ListAvailablePlansResp, error) {
+	rsp, err := c.ListAvailablePlans(ctx, tenant, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAvailablePlansResp(rsp)
 }
 
 // CreateTenantBrandAssetWithBodyWithResponse 上传租户品牌素材
@@ -55300,6 +58419,38 @@ func (c *ClientWithResponses) TestTenantSSOWithResponse(ctx context.Context, ten
 		return nil, err
 	}
 	return ParseTestTenantSSOResp(rsp)
+}
+
+// ChangeTenantPlanWithBodyWithResponse 切换到自助套餐
+//
+// 租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tenants/{tenant}:change-plan (the `ChangeTenantPlan` operationId).
+func (c *ClientWithResponses) ChangeTenantPlanWithBodyWithResponse(ctx context.Context, tenant TenantPath, params *ChangeTenantPlanParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeTenantPlanResp, error) {
+	rsp, err := c.ChangeTenantPlanWithBody(ctx, tenant, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChangeTenantPlanResp(rsp)
+}
+
+// ChangeTenantPlanWithResponse 切换到自助套餐
+//
+// 租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tenants/{tenant}:change-plan (the `ChangeTenantPlan` operationId).
+func (c *ClientWithResponses) ChangeTenantPlanWithResponse(ctx context.Context, tenant TenantPath, params *ChangeTenantPlanParams, body ChangeTenantPlanJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeTenantPlanResp, error) {
+	rsp, err := c.ChangeTenantPlan(ctx, tenant, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChangeTenantPlanResp(rsp)
 }
 
 // DeleteTenantWithBodyWithResponse 删除租户
@@ -57024,6 +60175,171 @@ func ParseRefreshTokenResp(rsp *http.Response) (*RefreshTokenResp, error) {
 			headers.SetCookie = &value
 		}
 		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseSignupResp parses an HTTP response from a SignupWithResponse call
+func ParseSignupResp(rsp *http.Response) (*SignupResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SignupResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 202:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSignupOptionsResp parses an HTTP response from a GetSignupOptionsWithResponse call
+func ParseGetSignupOptionsResp(rsp *http.Response) (*GetSignupOptionsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSignupOptionsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Mode GetSignupOptions200JSONResponseBodyMode `json:"mode"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseVerifySignupResp parses an HTTP response from a VerifySignupWithResponse call
+func ParseVerifySignupResp(rsp *http.Response) (*VerifySignupResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &VerifySignupResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SignupResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSSORouteResp parses an HTTP response from a GetSSORouteWithResponse call
+func ParseGetSSORouteResp(rsp *http.Response) (*GetSSORouteResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSSORouteResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SSORoute
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	}
 
 	return response, nil
@@ -64609,6 +67925,171 @@ func ParseUpdateSystemSettingsResp(rsp *http.Response) (*UpdateSystemSettingsRes
 	return response, nil
 }
 
+// ParseListSignupRequestsResp parses an HTTP response from a ListSignupRequestsWithResponse call
+func ParseListSignupRequestsResp(rsp *http.Response) (*ListSignupRequestsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListSignupRequestsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Items         []SignupRequestRecord `json:"items"`
+			NextPageToken *string               `json:"next_page_token,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveSignupRequestResp parses an HTTP response from a ApproveSignupRequestWithResponse call
+func ParseApproveSignupRequestResp(rsp *http.Response) (*ApproveSignupRequestResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveSignupRequestResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SignupRequestRecord
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRejectSignupRequestResp parses an HTTP response from a RejectSignupRequestWithResponse call
+func ParseRejectSignupRequestResp(rsp *http.Response) (*RejectSignupRequestResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RejectSignupRequestResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SignupRequestRecord
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListSkillsResp parses an HTTP response from a ListSkillsWithResponse call
 func ParseListSkillsResp(rsp *http.Response) (*ListSkillsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -66164,6 +69645,282 @@ func ParseSetTargetVisibilityResp(rsp *http.Response) (*SetTargetVisibilityResp,
 	return response, nil
 }
 
+// ParseListTenantDomainsResp parses an HTTP response from a ListTenantDomainsWithResponse call
+func ParseListTenantDomainsResp(rsp *http.Response) (*ListTenantDomainsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListTenantDomainsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Items         []TenantDomain `json:"items"`
+			NextPageToken *string        `json:"next_page_token,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateTenantDomainResp parses an HTTP response from a CreateTenantDomainWithResponse call
+func ParseCreateTenantDomainResp(rsp *http.Response) (*CreateTenantDomainResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateTenantDomainResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest TenantDomain
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteTenantDomainResp parses an HTTP response from a DeleteTenantDomainWithResponse call
+func ParseDeleteTenantDomainResp(rsp *http.Response) (*DeleteTenantDomainResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteTenantDomainResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateTenantDomainResp parses an HTTP response from a UpdateTenantDomainWithResponse call
+func ParseUpdateTenantDomainResp(rsp *http.Response) (*UpdateTenantDomainResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateTenantDomainResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TenantDomain
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseVerifyTenantDomainResp parses an HTTP response from a VerifyTenantDomainWithResponse call
+func ParseVerifyTenantDomainResp(rsp *http.Response) (*VerifyTenantDomainResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &VerifyTenantDomainResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TenantDomain
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListTenantsResp parses an HTTP response from a ListTenantsWithResponse call
 func ParseListTenantsResp(rsp *http.Response) (*ListTenantsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -66374,6 +70131,55 @@ func ParseUpdateTenantResp(rsp *http.Response) (*UpdateTenantResp, error) {
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAvailablePlansResp parses an HTTP response from a ListAvailablePlansWithResponse call
+func ParseListAvailablePlansResp(rsp *http.Response) (*ListAvailablePlansResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAvailablePlansResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Items []Plan `json:"items"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 
@@ -67255,6 +71061,60 @@ func ParseTestTenantSSOResp(rsp *http.Response) (*TestTenantSSOResp, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest SSOTestResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseChangeTenantPlanResp parses an HTTP response from a ChangeTenantPlanWithResponse call
+func ParseChangeTenantPlanResp(rsp *http.Response) (*ChangeTenantPlanResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ChangeTenantPlanResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Tenant
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

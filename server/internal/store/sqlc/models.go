@@ -597,6 +597,7 @@ type Plan struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	AllowSaasSandbox bool
+	SelfService      bool
 }
 
 type PlatformSetting struct {
@@ -799,6 +800,26 @@ type ServiceAccount struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type SignupRequest struct {
+	ID           string
+	Email        string
+	Name         string
+	PasswordHash string
+	TenantName   string
+	TenantSlug   string
+	Locale       string
+	TokenHash    string
+	Status       string
+	ExpiresAt    pgtype.Timestamptz
+	VerifiedAt   pgtype.Timestamptz
+	DecidedAt    pgtype.Timestamptz
+	DecidedBy    pgtype.Text
+	RejectReason string
+	TenantID     pgtype.Text
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type Skill struct {
 	ID               string
 	TenantID         string
@@ -988,6 +1009,20 @@ type Tenant struct {
 	MaintenanceWindow   []byte
 }
 
+type TenantDomain struct {
+	ID                string
+	TenantID          string
+	Domain            string
+	VerificationToken string
+	Status            string
+	VerifiedAt        pgtype.Timestamptz
+	AutoJoin          bool
+	RequireSso        bool
+	CreatedBy         string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type TenantInvitation struct {
 	ID         string
 	TenantID   string
@@ -1016,6 +1051,9 @@ type TenantSsoProvider struct {
 	Enabled           bool
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+	Protocol          string
+	OrgID             string
+	AgentID           string
 }
 
 type UsageEvent struct {

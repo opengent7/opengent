@@ -44,6 +44,7 @@ from .capability_egress_status import CapabilityEgressStatus
 from .capability_mode import CapabilityMode
 from .capability_type import CapabilityType
 from .change_password_request import ChangePasswordRequest
+from .change_tenant_plan_body import ChangeTenantPlanBody
 from .cluster_info import ClusterInfo
 from .cluster_node import ClusterNode
 from .cluster_node_labels import ClusterNodeLabels
@@ -90,6 +91,7 @@ from .create_target_request_access_mode import CreateTargetRequestAccessMode
 from .create_target_request_labels import CreateTargetRequestLabels
 from .create_target_request_min_sandbox_level import CreateTargetRequestMinSandboxLevel
 from .create_target_request_type import CreateTargetRequestType
+from .create_tenant_domain_body import CreateTenantDomainBody
 from .create_tenant_request import CreateTenantRequest
 from .create_tenant_request_admin import CreateTenantRequestAdmin
 from .create_tenant_request_default_locale import CreateTenantRequestDefaultLocale
@@ -137,6 +139,8 @@ from .error_code import ErrorCode
 from .export_usage_report_group_by import ExportUsageReportGroupBy
 from .gateway_ticket import GatewayTicket
 from .get_health_response_200 import GetHealthResponse200
+from .get_signup_options_response_200 import GetSignupOptionsResponse200
+from .get_signup_options_response_200_mode import GetSignupOptionsResponse200Mode
 from .get_target_k8s_rbac_response_200 import GetTargetK8SRbacResponse200
 from .get_usage_report_group_by import GetUsageReportGroupBy
 from .git_package_source import GitPackageSource
@@ -184,6 +188,7 @@ from .lifecycle_values import LifecycleValues
 from .list_agent_versions_response_200 import ListAgentVersionsResponse200
 from .list_agents_response_200 import ListAgentsResponse200
 from .list_audit_logs_result import ListAuditLogsResult
+from .list_available_plans_response_200 import ListAvailablePlansResponse200
 from .list_break_glass_grants_response_200 import ListBreakGlassGrantsResponse200
 from .list_break_glass_grants_status import ListBreakGlassGrantsStatus
 from .list_egress_rule_requests_status import ListEgressRuleRequestsStatus
@@ -200,8 +205,11 @@ from .list_runtimes_response_200 import ListRuntimesResponse200
 from .list_secrets_scope import ListSecretsScope
 from .list_service_account_keys_response_200 import ListServiceAccountKeysResponse200
 from .list_service_accounts_response_200 import ListServiceAccountsResponse200
+from .list_signup_requests_response_200 import ListSignupRequestsResponse200
+from .list_signup_requests_status import ListSignupRequestsStatus
 from .list_target_nodes_response_200 import ListTargetNodesResponse200
 from .list_targets_response_200 import ListTargetsResponse200
+from .list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from .login_request import LoginRequest
 from .login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
 from .maintenance_window import MaintenanceWindow
@@ -276,6 +284,7 @@ from .quotas import Quotas
 from .rebuild_instance_request import RebuildInstanceRequest
 from .refresh_request import RefreshRequest
 from .registration_token import RegistrationToken
+from .reject_signup_request_body import RejectSignupRequestBody
 from .restore_instance_request import RestoreInstanceRequest
 from .role_mapping import RoleMapping
 from .role_mapping_role import RoleMappingRole
@@ -336,6 +345,12 @@ from .set_secret_bindings_request import SetSecretBindingsRequest
 from .set_target_visibility_request import SetTargetVisibilityRequest
 from .set_target_visibility_request_mode import SetTargetVisibilityRequestMode
 from .set_tenant_plan_request import SetTenantPlanRequest
+from .signup_request import SignupRequest
+from .signup_request_locale import SignupRequestLocale
+from .signup_request_record import SignupRequestRecord
+from .signup_request_record_status import SignupRequestRecordStatus
+from .signup_result import SignupResult
+from .signup_result_status import SignupResultStatus
 from .skill import Skill
 from .skill_list import SkillList
 from .skill_mode import SkillMode
@@ -355,6 +370,8 @@ from .ssh_install_status import SSHInstallStatus
 from .sso_config import SSOConfig
 from .sso_config_input import SSOConfigInput
 from .sso_config_input_default_role import SSOConfigInputDefaultRole
+from .sso_protocol import SSOProtocol
+from .sso_route import SSORoute
 from .sso_test_result import SSOTestResult
 from .stream_events_scope import StreamEventsScope
 from .system_settings import SystemSettings
@@ -370,6 +387,8 @@ from .target_type import TargetType
 from .target_visibility import TargetVisibility
 from .tenant import Tenant
 from .tenant_default_locale import TenantDefaultLocale
+from .tenant_domain import TenantDomain
+from .tenant_domain_status import TenantDomainStatus
 from .tenant_list import TenantList
 from .tenant_member import TenantMember
 from .tenant_member_list import TenantMemberList
@@ -422,6 +441,7 @@ from .update_skill_request_status import UpdateSkillRequestStatus
 from .update_target_request import UpdateTargetRequest
 from .update_target_request_labels import UpdateTargetRequestLabels
 from .update_target_request_min_sandbox_level import UpdateTargetRequestMinSandboxLevel
+from .update_tenant_domain_body import UpdateTenantDomainBody
 from .upgrade_instance_request import UpgradeInstanceRequest
 from .upgrade_instance_response import UpgradeInstanceResponse
 from .usage_metrics import UsageMetrics
@@ -432,6 +452,7 @@ from .user import User
 from .user_preferences import UserPreferences
 from .user_preferences_color_theme import UserPreferencesColorTheme
 from .user_preferences_theme import UserPreferencesTheme
+from .verify_signup_body import VerifySignupBody
 
 __all__ = (
     "AcceptInvitationRequest",
@@ -478,6 +499,7 @@ __all__ = (
     "CapabilityMode",
     "CapabilityType",
     "ChangePasswordRequest",
+    "ChangeTenantPlanBody",
     "ClusterInfo",
     "ClusterNode",
     "ClusterNodeLabels",
@@ -519,6 +541,7 @@ __all__ = (
     "CreateTargetRequestLabels",
     "CreateTargetRequestMinSandboxLevel",
     "CreateTargetRequestType",
+    "CreateTenantDomainBody",
     "CreateTenantRequest",
     "CreateTenantRequestAdmin",
     "CreateTenantRequestDefaultLocale",
@@ -561,6 +584,8 @@ __all__ = (
     "ExportUsageReportGroupBy",
     "GatewayTicket",
     "GetHealthResponse200",
+    "GetSignupOptionsResponse200",
+    "GetSignupOptionsResponse200Mode",
     "GetTargetK8SRbacResponse200",
     "GetUsageReportGroupBy",
     "GitPackageSource",
@@ -606,6 +631,7 @@ __all__ = (
     "ListAgentsResponse200",
     "ListAgentVersionsResponse200",
     "ListAuditLogsResult",
+    "ListAvailablePlansResponse200",
     "ListBreakGlassGrantsResponse200",
     "ListBreakGlassGrantsStatus",
     "ListEgressRuleRequestsStatus",
@@ -622,8 +648,11 @@ __all__ = (
     "ListSecretsScope",
     "ListServiceAccountKeysResponse200",
     "ListServiceAccountsResponse200",
+    "ListSignupRequestsResponse200",
+    "ListSignupRequestsStatus",
     "ListTargetNodesResponse200",
     "ListTargetsResponse200",
+    "ListTenantDomainsResponse200",
     "LoginRequest",
     "LoginRequestRefreshTokenDelivery",
     "MaintenanceWindow",
@@ -696,6 +725,7 @@ __all__ = (
     "RebuildInstanceRequest",
     "RefreshRequest",
     "RegistrationToken",
+    "RejectSignupRequestBody",
     "RestoreInstanceRequest",
     "RoleMapping",
     "RoleMappingRole",
@@ -754,6 +784,12 @@ __all__ = (
     "SetTargetVisibilityRequest",
     "SetTargetVisibilityRequestMode",
     "SetTenantPlanRequest",
+    "SignupRequest",
+    "SignupRequestLocale",
+    "SignupRequestRecord",
+    "SignupRequestRecordStatus",
+    "SignupResult",
+    "SignupResultStatus",
     "Skill",
     "SkillList",
     "SkillMode",
@@ -773,6 +809,8 @@ __all__ = (
     "SSOConfig",
     "SSOConfigInput",
     "SSOConfigInputDefaultRole",
+    "SSOProtocol",
+    "SSORoute",
     "SSOTestResult",
     "StreamEventsScope",
     "SystemSettings",
@@ -788,6 +826,8 @@ __all__ = (
     "TargetVisibility",
     "Tenant",
     "TenantDefaultLocale",
+    "TenantDomain",
+    "TenantDomainStatus",
     "TenantList",
     "TenantMember",
     "TenantMemberList",
@@ -832,6 +872,7 @@ __all__ = (
     "UpdateTargetRequest",
     "UpdateTargetRequestLabels",
     "UpdateTargetRequestMinSandboxLevel",
+    "UpdateTenantDomainBody",
     "UpgradeInstanceRequest",
     "UpgradeInstanceResponse",
     "UsageMetrics",
@@ -842,4 +883,5 @@ __all__ = (
     "UserPreferences",
     "UserPreferencesColorTheme",
     "UserPreferencesTheme",
+    "VerifySignupBody",
 )

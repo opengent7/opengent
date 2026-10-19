@@ -16,6 +16,7 @@ SET name = coalesce(sqlc.narg('name'), name),
                         WHEN sqlc.narg('max_projects')::integer = 0 THEN NULL
                         ELSE sqlc.narg('max_projects')::integer END,
     allow_saas_sandbox = coalesce(sqlc.narg('allow_saas_sandbox'), allow_saas_sandbox),
+    self_service = coalesce(sqlc.narg('self_service'), self_service),
     updated_at = now()
 WHERE id = sqlc.arg('id')
 RETURNING *;

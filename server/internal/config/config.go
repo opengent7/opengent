@@ -49,6 +49,38 @@ type Server struct {
 	Lifecycle Lifecycle `koanf:"lifecycle"`
 	// ObjectStore 是 S3 协议的对象存储（快照、桌面安装包；D-047）。Endpoint 为空表示未启用。
 	ObjectStore ObjectStore `koanf:"objectstore"`
+	// Signup 是租户自助注册（需求文档 §6.8.2，M5 T4）。
+	Signup Signup `koanf:"signup"`
+	// IDP 是国内身份提供方的开放平台地址（M5 T5）。
+	IDP IDP `koanf:"idp"`
+}
+
+// IDP 是飞书、钉钉、企业微信开放平台的地址。为空时使用各平台的公有云地址；使用 Lark 国际版
+// （accounts.larksuite.com、open.larksuite.com）或私有部署时修改。
+type IDP struct {
+	FeishuAccountsURL string `koanf:"feishu_accounts_url"`
+	FeishuOpenURL     string `koanf:"feishu_open_url"`
+	DingTalkLoginURL  string `koanf:"dingtalk_login_url"`
+	DingTalkAPIURL    string `koanf:"dingtalk_api_url"`
+	WeComLoginURL     string `koanf:"wecom_login_url"`
+	WeComAPIURL       string `koanf:"wecom_api_url"`
+}
+
+// 自助注册的方式。
+const (
+	SignupDisabled = "disabled"
+	SignupOpen     = "open"
+	SignupApproval = "approval"
+)
+
+// Signup 是租户自助注册的配置。
+type Signup struct {
+	// Mode：disabled（默认，不开放）、open（邮箱验证后立即创建租户）、approval（邮箱验证后等待超级管理员审批）。
+	Mode string `koanf:"mode"`
+	// PlanKey 是自助注册的租户使用的套餐；为空时为默认套餐。
+	PlanKey string `koanf:"plan_key"`
+	// RateLimit 是每个来源 IP 每小时允许的注册请求数。
+	RateLimit int `koanf:"rate_limit"`
 }
 
 // 对象存储的寻址风格：auto 由 SDK 按 Endpoint 判断；path 为 https://endpoint/bucket/key（MinIO 等自建服务常用）；
@@ -251,6 +283,8 @@ var serverDefaults = map[string]any{
 	"auth.login_rate_limit":           20,
 	"auth.login_rate_window":          "1m",
 	"auth.service_account_rate_limit": 600,
+	"signup.mode":                     "disabled",
+	"signup.rate_limit":               10,
 	"auth.native_redirect_uris":       []string{"opengent://auth/callback"},
 	"http.public_url":                 "http://localhost:8080",
 	"http.env_domain":                 defaultEnvDomain,
@@ -464,6 +498,27 @@ func (c *Gateway) Validate() error {
 // Validate 校验配置。
 func (c *Server) Validate() error {
 	var errs []error
+	switch c.Signup.Mode {
+	case SignupDisabled, SignupOpen, SignupApproval:
+	default:
+		errs = append(errs, errors.New("signup.mode must be disabled, open or approval"))
+	}
+	if c.Signup.RateLimit <= 0 {
+		errs = append(errs, errors.New("signup.rate_limit must be positive"))
+	}
+	for name, v := range map[string]string{
+		"idp.feishu_accounts_url": c.IDP.FeishuAccountsURL, "idp.feishu_open_url": c.IDP.FeishuOpenURL,
+		"idp.dingtalk_login_url": c.IDP.DingTalkLoginURL, "idp.dingtalk_api_url": c.IDP.DingTalkAPIURL,
+		"idp.wecom_login_url": c.IDP.WeComLoginURL, "idp.wecom_api_url": c.IDP.WeComAPIURL,
+	} {
+		if v == "" {
+			continue
+		}
+		u, err := url.Parse(v)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || c.Mode != ModeDevelopment)) {
+			errs = append(errs, fmt.Errorf("%s must be an https URL", name))
+		}
+	}
 	if c.Database.URL == "" {
 		errs = append(errs, errors.New("database.url is required (OPENGENT_DATABASE__URL)"))
 	}

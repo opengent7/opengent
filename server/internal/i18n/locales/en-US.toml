@@ -333,3 +333,47 @@ other = """Hello,
 
 The deletion of tenant {{.Tenant}} was cancelled. Instances stay stopped; members can start them when needed.
 """
+
+[error.SSO_REQUIRED]
+other = "Please sign in using your tenant SSO provider"
+
+[mail.signup_verify.subject]
+other = "Verify your email to finish signing up {{.Tenant}}"
+[mail.signup_verify.body]
+other = """Hello,
+
+You are signing up the tenant "{{.Tenant}}". Open the link below within 24 hours to verify your email:
+{{.URL}}
+
+If this wasn't you, ignore this email.
+"""
+[mail.signup_exists.subject]
+other = "You already have an account"
+[mail.signup_exists.body]
+other = """Hello,
+
+Someone used this email to sign up the tenant "{{.Tenant}}", but the email already has an account. Sign in instead:
+{{.URL}}
+
+If this wasn't you, ignore this email.
+"""
+[mail.signup_approved.subject]
+other = "Your tenant {{.Tenant}} has been approved"
+[mail.signup_approved.body]
+other = """Hello,
+
+Your tenant "{{.Tenant}}" has been approved. Sign in to get started:
+{{.URL}}
+"""
+[mail.signup_rejected.subject]
+other = "Your tenant {{.Tenant}} was not approved"
+[mail.signup_rejected.body]
+other = """Hello,
+
+Sorry, your tenant "{{.Tenant}}" was not approved.
+Reason: {{.Reason}}
+"""
+[notification.signup_pending.title]
+other = "New tenant signup awaiting approval: {{.Tenant}}"
+[notification.signup_pending.body]
+other = "{{.Email}} wants to sign up the tenant \"{{.Tenant}}\" ({{.Slug}}). Approve or reject it under Platform → Signup requests."

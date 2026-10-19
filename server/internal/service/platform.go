@@ -197,6 +197,8 @@ type PlanUpdate struct {
 	MaxProjects   *int32
 	// AllowSaaSSandbox 开放或关闭 SaaS 托管的沙箱平台（§8.8.4）。
 	AllowSaaSSandbox *bool
+	// SelfService 标记租户管理员可以自选本套餐（M5 T4）。
+	SelfService *bool
 }
 
 // UpdatePlan 修改套餐（超级管理员），对使用该套餐的租户立即生效。
@@ -224,6 +226,9 @@ func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in Plan
 	}
 	if in.AllowSaaSSandbox != nil {
 		arg.AllowSaasSandbox, changed["allow_saas_sandbox"] = pgtype.Bool{Bool: *in.AllowSaaSSandbox, Valid: true}, *in.AllowSaaSSandbox
+	}
+	if in.SelfService != nil {
+		arg.SelfService, changed["self_service"] = pgtype.Bool{Bool: *in.SelfService, Valid: true}, *in.SelfService
 	}
 	var out sqlc.Plan
 	err := s.platform(ctx, authz.PlatformManagePlans, func(q *sqlc.Queries, _ string) error {

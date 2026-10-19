@@ -17,6 +17,7 @@ type resources struct {
 	BreakGlass        *BreakGlassResource
 	Capabilities      *CapabilitiesResource
 	DesktopReleases   *DesktopReleasesResource
+	Domains           *DomainsResource
 	Egress            *EgressResource
 	InstanceClasses   *InstanceClassesResource
 	Instances         *InstancesResource
@@ -51,6 +52,7 @@ func newResources(c *Client) resources {
 		BreakGlass:        &BreakGlassResource{c: c},
 		Capabilities:      &CapabilitiesResource{c: c},
 		DesktopReleases:   &DesktopReleasesResource{c: c},
+		Domains:           &DomainsResource{c: c},
 		Egress:            &EgressResource{c: c},
 		InstanceClasses:   &InstanceClassesResource{c: c},
 		Instances:         &InstancesResource{c: c},
@@ -377,6 +379,32 @@ func (r *AuthResource) GetOIDCVerificationInfo(ctx context.Context, body gen.Get
 	return resp.JSON200, nil
 }
 
+// GetSSORoute 调用 getSSORoute（GET /auth/sso-route）。
+func (r *AuthResource) GetSSORoute(ctx context.Context, params *gen.GetSSORouteParams, reqEditors ...gen.RequestEditorFn) (*gen.SSORoute, error) {
+	resp, err := r.c.raw.GetSSORouteWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetSignupOptions 调用 getSignupOptions（GET /auth/signup-options）。
+func (r *AuthResource) GetSignupOptions(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+	Mode gen.GetSignupOptions200JSONResponseBodyMode `json:"mode"`
+}, error) {
+	resp, err := r.c.raw.GetSignupOptionsWithResponse(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Login 调用 login（POST /auth/login）。
 func (r *AuthResource) Login(ctx context.Context, body gen.LoginJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TokenResponse, error) {
 	resp, err := r.c.raw.LoginWithResponse(ctx, body, reqEditors...)
@@ -410,9 +438,30 @@ func (r *AuthResource) RefreshToken(ctx context.Context, params *gen.RefreshToke
 	return resp.JSON200, nil
 }
 
+// Signup 调用 signup（POST /auth/signup）。
+func (r *AuthResource) Signup(ctx context.Context, body gen.SignupJSONRequestBody, reqEditors ...gen.RequestEditorFn) error {
+	resp, err := r.c.raw.SignupWithResponse(ctx, body, reqEditors...)
+	if err != nil {
+		return err
+	}
+	return checkResponse(resp.HTTPResponse, resp.Body)
+}
+
 // VerifyOIDCEmail 调用 verifyOIDCEmail（POST /auth/oidc:verify）。
 func (r *AuthResource) VerifyOIDCEmail(ctx context.Context, body gen.VerifyOIDCEmailJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.OIDCVerificationResponse, error) {
 	resp, err := r.c.raw.VerifyOIDCEmailWithResponse(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// VerifySignup 调用 verifySignup（POST /auth/signup:verify）。
+func (r *AuthResource) VerifySignup(ctx context.Context, body gen.VerifySignupJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SignupResult, error) {
+	resp, err := r.c.raw.VerifySignupWithResponse(ctx, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -644,6 +693,69 @@ func (r *DesktopReleasesResource) List(ctx context.Context, params *gen.ListDesk
 // UpdatePolicy 调用 updateDesktopReleasePolicy（PUT /desktop-releases/policy/{channel}）。
 func (r *DesktopReleasesResource) UpdatePolicy(ctx context.Context, channel gen.DesktopChannel, body gen.UpdateDesktopReleasePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.DesktopChannelPolicy, error) {
 	resp, err := r.c.raw.UpdateDesktopReleasePolicyWithResponse(ctx, channel, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// DomainsResource 是 Domains 命名空间的接口。
+type DomainsResource struct{ c *Client }
+
+// CreateTenant 调用 createTenantDomain（POST /tenant-domains）。
+func (r *DomainsResource) CreateTenant(ctx context.Context, body gen.CreateTenantDomainJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantDomain, error) {
+	resp, err := r.c.raw.CreateTenantDomainWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// DeleteTenant 调用 deleteTenantDomain（DELETE /tenant-domains/{id}）。
+func (r *DomainsResource) DeleteTenant(ctx context.Context, id string, reqEditors ...gen.RequestEditorFn) error {
+	resp, err := r.c.raw.DeleteTenantDomainWithResponse(ctx, id, nil, reqEditors...)
+	if err != nil {
+		return err
+	}
+	return checkResponse(resp.HTTPResponse, resp.Body)
+}
+
+// ListTenant 调用 listTenantDomains（GET /tenant-domains）。
+func (r *DomainsResource) ListTenant(ctx context.Context, params *gen.ListTenantDomainsParams, reqEditors ...gen.RequestEditorFn) (*struct {
+	Items         []gen.TenantDomain `json:"items"`
+	NextPageToken *string            `json:"next_page_token,omitempty"`
+}, error) {
+	resp, err := r.c.raw.ListTenantDomainsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateTenant 调用 updateTenantDomain（PATCH /tenant-domains/{id}）。
+func (r *DomainsResource) UpdateTenant(ctx context.Context, id string, body gen.UpdateTenantDomainJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantDomain, error) {
+	resp, err := r.c.raw.UpdateTenantDomainWithResponse(ctx, id, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// VerifyTenant 调用 verifyTenantDomain（POST /tenant-domains/{id}:verify）。
+func (r *DomainsResource) VerifyTenant(ctx context.Context, id string, reqEditors ...gen.RequestEditorFn) (*gen.TenantDomain, error) {
+	resp, err := r.c.raw.VerifyTenantDomainWithResponse(ctx, id, nil, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -1558,6 +1670,18 @@ func (r *PlansResource) List(ctx context.Context, reqEditors ...gen.RequestEdito
 // PlatformResource 是 Platform 命名空间的接口。
 type PlatformResource struct{ c *Client }
 
+// ApproveSignupRequest 调用 approveSignupRequest（POST /signup-requests/{signup_request}:approve）。
+func (r *PlatformResource) ApproveSignupRequest(ctx context.Context, signupRequest string, reqEditors ...gen.RequestEditorFn) (*gen.SignupRequestRecord, error) {
+	resp, err := r.c.raw.ApproveSignupRequestWithResponse(ctx, signupRequest, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // CreateBrandAsset 调用 createPlatformBrandAsset（POST /platform/brand-assets）。
 func (r *PlatformResource) CreateBrandAsset(ctx context.Context, body gen.CreatePlatformBrandAssetJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.BrandAsset, error) {
 	resp, err := r.c.raw.CreatePlatformBrandAssetWithResponse(ctx, nil, body, reqEditors...)
@@ -1603,9 +1727,36 @@ func (r *PlatformResource) ListProjects(ctx context.Context, params *gen.ListPla
 	return resp.JSON200, nil
 }
 
+// ListSignupRequests 调用 listSignupRequests（GET /signup-requests）。
+func (r *PlatformResource) ListSignupRequests(ctx context.Context, params *gen.ListSignupRequestsParams, reqEditors ...gen.RequestEditorFn) (*struct {
+	Items         []gen.SignupRequestRecord `json:"items"`
+	NextPageToken *string                   `json:"next_page_token,omitempty"`
+}, error) {
+	resp, err := r.c.raw.ListSignupRequestsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListUsers 调用 listPlatformUsers（GET /platform/users）。
 func (r *PlatformResource) ListUsers(ctx context.Context, params *gen.ListPlatformUsersParams, reqEditors ...gen.RequestEditorFn) (*gen.PlatformUserList, error) {
 	resp, err := r.c.raw.ListPlatformUsersWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// RejectSignupRequest 调用 rejectSignupRequest（POST /signup-requests/{signup_request}:reject）。
+func (r *PlatformResource) RejectSignupRequest(ctx context.Context, signupRequest string, body gen.RejectSignupRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SignupRequestRecord, error) {
+	resp, err := r.c.raw.RejectSignupRequestWithResponse(ctx, signupRequest, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -2597,6 +2748,18 @@ func (r *TargetsResource) VerifySandboxCredential(ctx context.Context, target st
 // TenantsResource 是 Tenants 命名空间的接口。
 type TenantsResource struct{ c *Client }
 
+// ChangePlan 调用 changeTenantPlan（POST /tenants/{tenant}:change-plan）。
+func (r *TenantsResource) ChangePlan(ctx context.Context, tenant gen.TenantPath, body gen.ChangeTenantPlanJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
+	resp, err := r.c.raw.ChangeTenantPlanWithResponse(ctx, tenant, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Create 调用 createTenant（POST /tenants）。
 func (r *TenantsResource) Create(ctx context.Context, body gen.CreateTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CreateTenantResponse, error) {
 	resp, err := r.c.raw.CreateTenantWithResponse(ctx, body, reqEditors...)
@@ -2648,6 +2811,20 @@ func (r *TenantsResource) GetSSO(ctx context.Context, tenant gen.TenantPath, req
 // List 调用 listTenants（GET /tenants）。
 func (r *TenantsResource) List(ctx context.Context, params *gen.ListTenantsParams, reqEditors ...gen.RequestEditorFn) (*gen.TenantList, error) {
 	resp, err := r.c.raw.ListTenantsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListAvailablePlans 调用 listAvailablePlans（GET /tenants/{tenant}/available-plans）。
+func (r *TenantsResource) ListAvailablePlans(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*struct {
+	Items []gen.Plan `json:"items"`
+}, error) {
+	resp, err := r.c.raw.ListAvailablePlansWithResponse(ctx, tenant, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -2801,12 +2978,14 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"approveAgentPluginVersion":     {"POST", "/agent-plugins/{plugin}/versions/{version}:approve"},
 	"approveBreakGlassGrant":        {"POST", "/break-glass-grants/{grant}:approve"},
 	"approveEgressRuleRequest":      {"POST", "/egress-rule-requests/{egress_request}:approve"},
+	"approveSignupRequest":          {"POST", "/signup-requests/{signup_request}:approve"},
 	"archiveInstance":               {"POST", "/instances/{instance}:archive"},
 	"archiveProject":                {"POST", "/projects/{project}:archive"},
 	"blockAgentVersion":             {"POST", "/agents/{agent}/versions/{version}:block"},
 	"blockRuntime":                  {"POST", "/runtimes/{runtime_version}:block"},
 	"cancelRuntimeRollout":          {"POST", "/runtime-rollouts/{rollout}:cancel"},
 	"changeMyPassword":              {"PUT", "/me/password"},
+	"changeTenantPlan":              {"POST", "/tenants/{tenant}:change-plan"},
 	"connectBreakGlassGrant":        {"POST", "/break-glass-grants/{grant}:connect"},
 	"connectInstance":               {"POST", "/instances/{instance}:connect"},
 	"cordonNode":                    {"POST", "/targets/{target}/nodes/{node}:cordon"},
@@ -2838,6 +3017,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"createTarget":                  {"POST", "/targets"},
 	"createTenant":                  {"POST", "/tenants"},
 	"createTenantBrandAsset":        {"POST", "/tenants/{tenant}/brand-assets"},
+	"createTenantDomain":            {"POST", "/tenant-domains"},
 	"deleteAgentPlugin":             {"DELETE", "/agent-plugins/{plugin}"},
 	"deleteEgressRule":              {"DELETE", "/egress-rules/{rule}"},
 	"deleteInstance":                {"DELETE", "/instances/{instance}"},
@@ -2852,6 +3032,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"deleteTarget":                  {"DELETE", "/targets/{target}"},
 	"deleteTargetNode":              {"DELETE", "/targets/{target}/nodes/{node}"},
 	"deleteTenant":                  {"POST", "/tenants/{tenant}:delete"},
+	"deleteTenantDomain":            {"DELETE", "/tenant-domains/{id}"},
 	"denyBreakGlassGrant":           {"POST", "/break-glass-grants/{grant}:deny"},
 	"deprecateAgentVersion":         {"POST", "/agents/{agent}/versions/{version}:deprecate"},
 	"deprecateRuntime":              {"POST", "/runtimes/{runtime_version}:deprecate"},
@@ -2885,8 +3066,10 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"getPublicBranding":             {"GET", "/branding"},
 	"getRuntimeRollout":             {"GET", "/runtime-rollouts/{rollout}"},
 	"getSSHInstall":                 {"GET", "/targets/{target}/ssh-installs/{install}"},
+	"getSSORoute":                   {"GET", "/auth/sso-route"},
 	"getSecret":                     {"GET", "/secrets/{secret}"},
 	"getServiceAccount":             {"GET", "/service-accounts/{service_account}"},
+	"getSignupOptions":              {"GET", "/auth/signup-options"},
 	"getSkill":                      {"GET", "/skills/{skill}"},
 	"getSystemSettings":             {"GET", "/settings"},
 	"getTarget":                     {"GET", "/targets/{target}"},
@@ -2905,6 +3088,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"listAgentVersions":             {"GET", "/agents/{agent}/versions"},
 	"listAgents":                    {"GET", "/agents"},
 	"listAuditLogs":                 {"GET", "/audit-logs"},
+	"listAvailablePlans":            {"GET", "/tenants/{tenant}/available-plans"},
 	"listBreakGlassGrants":          {"GET", "/break-glass-grants"},
 	"listCapabilityAssignments":     {"GET", "/capability-assignments"},
 	"listDesktopReleases":           {"GET", "/desktop-releases"},
@@ -2937,10 +3121,12 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"listSecrets":                   {"GET", "/secrets"},
 	"listServiceAccountKeys":        {"GET", "/service-accounts/{service_account}/keys"},
 	"listServiceAccounts":           {"GET", "/service-accounts"},
+	"listSignupRequests":            {"GET", "/signup-requests"},
 	"listSkillVersions":             {"GET", "/skills/{skill}/versions"},
 	"listSkills":                    {"GET", "/skills"},
 	"listTargetNodes":               {"GET", "/targets/{target}/nodes"},
 	"listTargets":                   {"GET", "/targets"},
+	"listTenantDomains":             {"GET", "/tenant-domains"},
 	"listTenantMembers":             {"GET", "/tenants/{tenant}/members"},
 	"listTenants":                   {"GET", "/tenants"},
 	"login":                         {"POST", "/auth/login"},
@@ -2959,6 +3145,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"rebuildInstance":               {"POST", "/instances/{instance}:rebuild"},
 	"refreshToken":                  {"POST", "/auth/refresh"},
 	"rejectEgressRuleRequest":       {"POST", "/egress-rule-requests/{egress_request}:reject"},
+	"rejectSignupRequest":           {"POST", "/signup-requests/{signup_request}:reject"},
 	"removeProjectMember":           {"DELETE", "/projects/{project}/members/{user}"},
 	"restartInstance":               {"POST", "/instances/{instance}:restart"},
 	"restoreInstance":               {"POST", "/instances/{instance}:restore"},
@@ -2986,6 +3173,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"setTenantBranding":             {"PUT", "/tenants/{tenant}/branding"},
 	"setTenantPlan":                 {"PUT", "/tenants/{tenant}/plan"},
 	"setTenantSecurityPolicy":       {"PUT", "/tenants/{tenant}/security-policy"},
+	"signup":                        {"POST", "/auth/signup"},
 	"snapshotInstance":              {"POST", "/instances/{instance}:snapshot"},
 	"startInstance":                 {"POST", "/instances/{instance}:start"},
 	"stopInstance":                  {"POST", "/instances/{instance}:stop"},
@@ -3014,12 +3202,15 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"updateSystemSettings":          {"PUT", "/settings"},
 	"updateTarget":                  {"PATCH", "/targets/{target}"},
 	"updateTenant":                  {"PATCH", "/tenants/{tenant}"},
+	"updateTenantDomain":            {"PATCH", "/tenant-domains/{id}"},
 	"updateTenantMember":            {"PATCH", "/tenants/{tenant}/members/{user}"},
 	"upgradeInstance":               {"POST", "/instances/{instance}:upgrade"},
 	"verifyAgentVersion":            {"POST", "/agents/{agent}/versions/{version}:verify"},
 	"verifyOIDCEmail":               {"POST", "/auth/oidc:verify"},
 	"verifyRuntime":                 {"POST", "/runtimes/{runtime_version}:verify"},
+	"verifySignup":                  {"POST", "/auth/signup:verify"},
 	"verifyTargetK8sCredential":     {"POST", "/targets/{target}/k8s-credential:verify"},
 	"verifyTargetSandboxCredential": {"POST", "/targets/{target}/sandbox-credential:verify"},
+	"verifyTenantDomain":            {"POST", "/tenant-domains/{id}:verify"},
 	"wakeInstance":                  {"POST", "/instances/{instance}:wake"},
 }
