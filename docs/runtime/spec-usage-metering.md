@@ -1,10 +1,10 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-10-15（基线提交 e61cd0a；M1a/M1b 缺口修复）
-> 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/nodeagent/usage.go
+> 最后核对：2026-10-19（M5 P3：用量报表与导出）
+> 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go
 
-需求见 PRD §6.9。本期采集与按小时汇总，并提供 `GET /usage/daily` 供管理概览使用；完整报表与导出仍为 P1，不计费。表结构以迁移为准，这里说明口径。
+需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
 
 ## 原始事件 `usage_events`（保留 30 天）
 
@@ -37,3 +37,16 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 ## 每日概览
 
 `GET /usage/daily?days=7&tz=Asia/Shanghai` 按请求时区返回连续自然日；仅租户管理员或超级管理员可查询，可用 `project_id` 缩小范围。`wake_duration_ms` 为该日成功 `wake` 操作从创建到完成的总毫秒数（包含排队），`wake_duration_count` 为样本数。平均值用总耗时除以总样本数，分母为零时显示暂无数据；失败或未完成操作不计入。跨日区间按完成日归属，与运行时长的小时汇总分开计算。
+
+## 报表与导出（M5 P3）
+
+`GET /usage/report?group_by=…&from=…&to=…&tz=…&project_id=…` 汇总一段日期内的小时记录：
+
+- **分组：** `project`（项目）、`member`（实例所有者）、`instance`、`target`、`instance_class`。每行带显示名，对象已删除时显示 ID。
+- **排序与合计：** 按运行时长降序，另附合计。
+- **日期：** `from` / `to` 是按 `tz` 划分的日期（含两端），默认最近 30 天，最长 366 天。
+- **权限：** 租户管理员看全部；项目管理员只看所管理的项目，指定其他项目返回 `403`；其他角色 `403`。
+
+`GET /usage/report/export` 参数相同，返回 CSV：第一行是表头，指标单位与 JSON 一致；以 `= + - @` 等开头的显示名加 `'` 前缀，防止电子表格执行公式。导出写审计 `exportUsageReport`。
+
+快照存储（`snapshot_storage_gib_hours`）尚未计量，报表中没有这一项。

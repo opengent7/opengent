@@ -395,3 +395,200 @@ func (q *Queries) UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) 
 	}
 	return items, nil
 }
+
+const usageInstanceLabels = `-- name: UsageInstanceLabels :many
+SELECT id, name FROM agent_instances WHERE tenant_id = $1 AND id = ANY($2::text[])
+`
+
+type UsageInstanceLabelsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type UsageInstanceLabelsRow struct {
+	ID   string
+	Name string
+}
+
+func (q *Queries) UsageInstanceLabels(ctx context.Context, arg UsageInstanceLabelsParams) ([]UsageInstanceLabelsRow, error) {
+	rows, err := q.db.Query(ctx, usageInstanceLabels, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UsageInstanceLabelsRow{}
+	for rows.Next() {
+		var i UsageInstanceLabelsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usageMemberLabels = `-- name: UsageMemberLabels :many
+SELECT u.id, u.name, u.email FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.tenant_id = $1 AND u.id = ANY($2::text[])
+`
+
+type UsageMemberLabelsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type UsageMemberLabelsRow struct {
+	ID    string
+	Name  string
+	Email string
+}
+
+// 成员的显示名（只限本租户的成员）。
+func (q *Queries) UsageMemberLabels(ctx context.Context, arg UsageMemberLabelsParams) ([]UsageMemberLabelsRow, error) {
+	rows, err := q.db.Query(ctx, usageMemberLabels, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UsageMemberLabelsRow{}
+	for rows.Next() {
+		var i UsageMemberLabelsRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usageProjectLabels = `-- name: UsageProjectLabels :many
+SELECT id, name FROM projects WHERE tenant_id = $1 AND id = ANY($2::text[])
+`
+
+type UsageProjectLabelsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type UsageProjectLabelsRow struct {
+	ID   string
+	Name string
+}
+
+func (q *Queries) UsageProjectLabels(ctx context.Context, arg UsageProjectLabelsParams) ([]UsageProjectLabelsRow, error) {
+	rows, err := q.db.Query(ctx, usageProjectLabels, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UsageProjectLabelsRow{}
+	for rows.Next() {
+		var i UsageProjectLabelsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usageReport = `-- name: UsageReport :many
+SELECT (CASE $1::text
+            WHEN 'project' THEN project_id
+            WHEN 'member' THEN user_id
+            WHEN 'instance' THEN instance_id
+            WHEN 'target' THEN target_id
+            ELSE instance_class END)::text AS key,
+       metric, sum(value)::float8 AS total
+FROM usage_records
+WHERE tenant_id = $2 AND period_start >= $3 AND period_start < $4
+  AND ($5::text IS NULL OR project_id = $5)
+  AND ($6::text[] IS NULL OR project_id = ANY($6::text[]))
+GROUP BY 1, 2
+`
+
+type UsageReportParams struct {
+	GroupBy    string
+	TenantID   string
+	Since      pgtype.Timestamptz
+	Until      pgtype.Timestamptz
+	ProjectID  pgtype.Text
+	ProjectIds []string
+}
+
+type UsageReportRow struct {
+	Key    string
+	Metric string
+	Total  float64
+}
+
+// 用量报表：按分组维度与指标汇总 [since, until) 内的小时记录；project_ids 非空时只统计这些项目（项目管理员）。
+func (q *Queries) UsageReport(ctx context.Context, arg UsageReportParams) ([]UsageReportRow, error) {
+	rows, err := q.db.Query(ctx, usageReport,
+		arg.GroupBy,
+		arg.TenantID,
+		arg.Since,
+		arg.Until,
+		arg.ProjectID,
+		arg.ProjectIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UsageReportRow{}
+	for rows.Next() {
+		var i UsageReportRow
+		if err := rows.Scan(&i.Key, &i.Metric, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usageTargetLabels = `-- name: UsageTargetLabels :many
+SELECT id, name FROM execution_targets WHERE tenant_id = $1 AND id = ANY($2::text[])
+`
+
+type UsageTargetLabelsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type UsageTargetLabelsRow struct {
+	ID   string
+	Name string
+}
+
+func (q *Queries) UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error) {
+	rows, err := q.db.Query(ctx, usageTargetLabels, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UsageTargetLabelsRow{}
+	for rows.Next() {
+		var i UsageTargetLabelsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

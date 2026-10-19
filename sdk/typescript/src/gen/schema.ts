@@ -3553,6 +3553,49 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/usage/report": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 用量报表
+     * @description 按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
+     *     用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+     */
+    get: operations["getUsageReport"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/usage/report/export": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 导出用量报表（CSV）
+     * @description 与 `getUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头，指标单位与 JSON 相同）。导出写审计。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+     */
+    get: operations["exportUsageReport"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/usage/daily": {
     parameters: {
       query?: never;
@@ -5807,6 +5850,36 @@ export interface components {
       duration_minutes?: number;
       /** @description 是否允许只读查看文件（`filesystem:read`），默认 false */
       include_filesystem?: boolean;
+    };
+    UsageMetrics: {
+      /** Format: double */
+      instance_running_seconds: number;
+      /** Format: double */
+      vcpu_seconds: number;
+      /** Format: double */
+      memory_gib_seconds: number;
+      /** Format: double */
+      storage_gib_hours: number;
+      /** Format: double */
+      wake_count: number;
+    };
+    UsageReportRow: {
+      /** @description 分组的 ID（实例规格时为规格的 key）；没有执行目标的记录为空字符串 */
+      key: string;
+      /** @description 显示名（项目名、成员姓名或邮箱、实例名、机器名）；对象已删除时为 ID */
+      label: string;
+      metrics: components["schemas"]["UsageMetrics"];
+    };
+    UsageReport: {
+      /** @enum {string} */
+      group_by: "project" | "member" | "instance" | "target" | "instance_class";
+      /** Format: date */
+      from: string;
+      /** Format: date */
+      to: string;
+      tz: string;
+      items: components["schemas"]["UsageReportRow"][];
+      totals: components["schemas"]["UsageMetrics"];
     };
     ApiToken: {
       id: string;
@@ -14714,6 +14787,79 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  getUsageReport: {
+    parameters: {
+      query: {
+        group_by: "project" | "member" | "instance" | "target" | "instance_class";
+        /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
+        from?: string;
+        /** @description 结束日期（含），默认今天；范围最长 366 天 */
+        to?: string;
+        /** @description IANA 时区名，默认 UTC */
+        tz?: string;
+        project_id?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 报表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["UsageReport"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  exportUsageReport: {
+    parameters: {
+      query: {
+        group_by: "project" | "member" | "instance" | "target" | "instance_class";
+        /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
+        from?: string;
+        /** @description 结束日期（含），默认今天；范围最长 366 天 */
+        to?: string;
+        /** @description IANA 时区名，默认 UTC */
+        tz?: string;
+        project_id?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description CSV */
+      200: {
+        headers: {
+          "Content-Disposition"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "text/csv": string;
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   getDailyUsage: {

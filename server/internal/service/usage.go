@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -30,6 +31,7 @@ const (
 type UsageService struct {
 	store  Store
 	logger *slog.Logger
+	audit  *audit.Recorder
 }
 
 // NewUsageService 创建 UsageService。

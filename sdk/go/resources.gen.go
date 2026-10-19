@@ -2633,6 +2633,18 @@ func (r *UsageResource) GetDaily(ctx context.Context, params *gen.GetDailyUsageP
 	return resp.JSON200, nil
 }
 
+// GetReport 调用 getUsageReport（GET /usage/report）。
+func (r *UsageResource) GetReport(ctx context.Context, params *gen.GetUsageReportParams, reqEditors ...gen.RequestEditorFn) (*gen.UsageReport, error) {
+	resp, err := r.c.raw.GetUsageReportWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // operationTable 是 operationId 到 HTTP 方法与路径模板的映射（契约测试与 Client.Do 使用）。
 var operationTable = map[string]struct{ Method, Path string }{
 	"acceptInvitation":              {"POST", "/invitations:accept"},
@@ -2697,6 +2709,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"drainNode":                     {"POST", "/targets/{target}/nodes/{node}:drain"},
 	"enterTenantView":               {"POST", "/tenants/{tenant}:enter-view"},
 	"exchangeNativeAuthorization":   {"POST", "/auth/native/token"},
+	"exportUsageReport":             {"GET", "/usage/report/export"},
 	"getAgent":                      {"GET", "/agents/{agent}"},
 	"getAgentPlugin":                {"GET", "/agent-plugins/{plugin}"},
 	"getAgentPluginEgress":          {"GET", "/agent-plugins/{plugin}/egress"},
@@ -2731,6 +2744,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"getTenant":                     {"GET", "/tenants/{tenant}"},
 	"getTenantQuota":                {"GET", "/quotas"},
 	"getTenantSSO":                  {"GET", "/tenants/{tenant}/sso"},
+	"getUsageReport":                {"GET", "/usage/report"},
 	"hibernateInstance":             {"POST", "/instances/{instance}:hibernate"},
 	"inviteTenantMember":            {"POST", "/tenants/{tenant}/members"},
 	"keepInstanceAwake":             {"POST", "/instances/{instance}:keep-awake"},
