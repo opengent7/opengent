@@ -6,6 +6,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 // GetMe 返回当前用户与所属租户。
@@ -133,4 +134,79 @@ func (a *API) RevokeMySession(ctx context.Context, req gen.RevokeMySessionReques
 		return nil, err
 	}
 	return gen.RevokeMySession204Response{}, nil
+}
+
+func apiTokenDTO(t sqlc.ApiToken) gen.ApiToken {
+	scopes := make([]gen.ApiTokenScopes, 0, len(t.Scopes))
+	for _, s := range t.Scopes {
+		scopes = append(scopes, gen.ApiTokenScopes(s))
+	}
+	out := gen.ApiToken{
+		Id: t.ID, Name: t.Name, Prefix: t.Prefix, Last4: t.Last4, Scopes: scopes,
+		ExpiresAt: t.ExpiresAt.Time, CreatedAt: t.CreatedAt.Time,
+	}
+	if t.LastUsedAt.Valid {
+		at := t.LastUsedAt.Time
+		out.LastUsedAt = &at
+	}
+	return out
+}
+
+// ListMyAPITokens 返回当前用户的个人 API Token。
+func (a *API) ListMyAPITokens(ctx context.Context, _ gen.ListMyAPITokensRequestObject) (gen.ListMyAPITokensResponseObject, error) {
+	id, err := identity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := a.Auth.ListAPITokens(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]gen.ApiToken, 0, len(tokens))
+	for _, t := range tokens {
+		items = append(items, apiTokenDTO(t))
+	}
+	return gen.ListMyAPITokens200JSONResponse{Items: items}, nil
+}
+
+// CreateMyAPIToken 创建个人 API Token（令牌只在响应中出现一次）。
+func (a *API) CreateMyAPIToken(ctx context.Context, req gen.CreateMyAPITokenRequestObject) (gen.CreateMyAPITokenResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	id, err := identity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scopes := make([]string, 0, len(req.Body.Scopes))
+	for _, s := range req.Body.Scopes {
+		scopes = append(scopes, string(s))
+	}
+	rec, token, err := a.Auth.CreateAPIToken(ctx, id, service.CreateAPITokenInput{
+		Name: req.Body.Name, Scopes: scopes, ExpiresInDays: req.Body.ExpiresInDays,
+	})
+	if err != nil {
+		return nil, err
+	}
+	dto := apiTokenDTO(rec)
+	created := make([]gen.CreatedApiTokenScopes, 0, len(dto.Scopes))
+	for _, s := range dto.Scopes {
+		created = append(created, gen.CreatedApiTokenScopes(s))
+	}
+	return gen.CreateMyAPIToken201JSONResponse{
+		Id: dto.Id, Name: dto.Name, Prefix: dto.Prefix, Last4: dto.Last4, Scopes: created,
+		ExpiresAt: dto.ExpiresAt, CreatedAt: dto.CreatedAt, LastUsedAt: dto.LastUsedAt, Token: token,
+	}, nil
+}
+
+// RevokeMyAPIToken 吊销个人 API Token。
+func (a *API) RevokeMyAPIToken(ctx context.Context, req gen.RevokeMyAPITokenRequestObject) (gen.RevokeMyAPITokenResponseObject, error) {
+	id, err := identity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.Auth.RevokeAPIToken(ctx, id, req.Token); err != nil {
+		return nil, err
+	}
+	return gen.RevokeMyAPIToken204Response{}, nil
 }

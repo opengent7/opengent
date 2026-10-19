@@ -23,6 +23,12 @@ var allowedBeforePasswordChange = map[string]bool{
 	"GetMe": true, "ChangeMyPassword": true, "Logout": true,
 }
 
+// sessionOnlyOperations 只能以登录会话调用，个人 API Token 不能调用（M5 A1）：管理 Token、密码与登录会话。
+var sessionOnlyOperations = map[string]bool{
+	"CreateMyAPIToken": true, "RevokeMyAPIToken": true, "ChangeMyPassword": true, "Logout": true,
+	"RevokeMySession": true, "CreateNativeAuthorization": true,
+}
+
 // authenticate 对非公开接口校验 `Authorization: Bearer`，并把身份写入 request context。
 func authenticate(authn Authenticator, ops map[string]operation) gen.StrictMiddlewareFunc {
 	return func(next gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
@@ -40,6 +46,15 @@ func authenticate(authn Authenticator, ops map[string]operation) gen.StrictMiddl
 			}
 			if id.MustChangePassword && !allowedBeforePasswordChange[operationID] {
 				return nil, errs.New(errs.CodePasswordChangeRequired, "password change required")
+			}
+			if id.TokenID != "" {
+				if sessionOnlyOperations[operationID] {
+					return nil, errs.New(errs.CodePermissionDenied, "this operation requires a signed-in session, not an API token")
+				}
+				if ops[operationID].write && !id.HasScope("write") {
+					return nil, errs.New(errs.CodePermissionDenied, "the API token lacks the write scope").
+						WithDetails(map[string]any{"scope": "write"})
+				}
 			}
 			ctx := auth.WithIdentity(c.Request.Context(), id)
 			c.Request = c.Request.WithContext(logx.With(ctx, slog.String("user_id", id.UserID)))

@@ -218,6 +218,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/api-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 个人 API Token 列表
+         * @description 返回当前用户的个人 API Token（不含令牌本身，只有前缀与末 4 位）。错误码：`UNAUTHENTICATED`。
+         */
+        get: operations["listMyAPITokens"];
+        put?: never;
+        /**
+         * 创建个人 API Token
+         * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+         *     个人 API Token（需求文档 §6.2，P1）供 CLI 与脚本以本人身份调用平台 API：`Authorization: Bearer ogt_...`，
+         *     权限不超过本人在各租户中的角色，`scopes` 进一步限制：`read` 只能调用读取接口，`write` 可以调用全部接口。
+         *     必须设置过期时间（1–365 天）。API Token 不能管理 API Token、修改密码或登录会话。每个用户最多 50 个有效 Token。
+         *     错误码：`INVALID_ARGUMENT`、`QUOTA_EXCEEDED`、`UNAUTHENTICATED`、`PERMISSION_DENIED`（以 API Token 调用）。
+         */
+        post: operations["createMyAPIToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/api-tokens/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 吊销个人 API Token
+         * @description 立即失效；不属于当前用户的 Token 返回 404。错误码：`NOT_FOUND`、`UNAUTHENTICATED`、`PERMISSION_DENIED`（以 API Token 调用）。
+         */
+        delete: operations["revokeMyAPIToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plans/{plan}": {
         parameters: {
             query?: never;
@@ -5273,6 +5321,29 @@ export interface components {
             /** Format: date-time */
             finished_at?: string;
         };
+        ApiToken: {
+            id: string;
+            name: string;
+            /** @description 令牌开头（便于识别，例如 `ogt_k3mP`） */
+            prefix: string;
+            last4: string;
+            scopes: ("read" | "write")[];
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            last_used_at?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        CreateApiTokenRequest: {
+            name: string;
+            scopes: ("read" | "write")[];
+            expires_in_days: number;
+        };
+        CreatedApiToken: components["schemas"]["ApiToken"] & {
+            /** @description 令牌（只在创建时返回一次） */
+            token: string;
+        };
         RestoreInstanceRequest: {
             /** @description 恢复到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标 */
             target_id?: string;
@@ -6322,6 +6393,96 @@ export interface operations {
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    listMyAPITokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 个人 API Token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ApiToken"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    createMyAPIToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "ci-deploy",
+                 *       "scopes": [
+                 *         "read",
+                 *         "write"
+                 *       ],
+                 *       "expires_in_days": 90
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateApiTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建（`token` 只在本响应中返回） */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiToken"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    revokeMyAPIToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已吊销 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     updatePlan: {

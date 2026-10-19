@@ -11,6 +11,22 @@ type Identity struct {
 	Email              string
 	IsSuperAdmin       bool
 	MustChangePassword bool
+	// TokenID 非空表示经个人 API Token 认证（M5 A1），Scopes 是该 Token 的权限范围（read / write）。
+	TokenID string
+	Scopes  []string
+}
+
+// HasScope 报告经 API Token 认证的调用者是否有该范围；登录会话不受范围限制。
+func (id Identity) HasScope(scope string) bool {
+	if id.TokenID == "" {
+		return true
+	}
+	for _, s := range id.Scopes {
+		if s == scope {
+			return true
+		}
+	}
+	return false
 }
 
 type identityKey struct{}

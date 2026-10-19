@@ -67,6 +67,8 @@ const (
 	AgentPluginVersion Kind = "plv"
 	// SSHInstall 是平台经 SSH 代为安装 Node Agent 的一次执行（M4 S4）。
 	SSHInstall Kind = "ssi"
+	// APIToken 是个人 API Token（M5 A1）。
+	APIToken Kind = "apt"
 )
 
 var prefixes = map[Kind]bool{
@@ -75,7 +77,7 @@ var prefixes = map[Kind]bool{
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
-	SSHInstall: true,
+	SSHInstall: true, APIToken: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

@@ -164,6 +164,21 @@ type AgentVersion struct {
 	UpdatedAt         pgtype.Timestamptz
 }
 
+type ApiToken struct {
+	ID         string
+	UserID     string
+	Name       string
+	TokenHash  string
+	Prefix     string
+	Last4      string
+	Scopes     []string
+	ExpiresAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+	RevokedAt  pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type AuditLog struct {
 	ID           string
 	TenantID     pgtype.Text
