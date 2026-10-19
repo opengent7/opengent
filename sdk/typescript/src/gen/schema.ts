@@ -2121,7 +2121,7 @@ export interface paths {
     /**
      * SSO 回调
      * @description 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-     *     失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+     *     失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
      */
     get: operations["oidcCallback"];
     put?: never;
@@ -5738,7 +5738,13 @@ export interface components {
       updated_at: string;
     };
     SSOConfig: {
+      protocol: components["schemas"]["SSOProtocol"];
+      /** @description OIDC 为 Issuer；国内协议为平台生成的身份签发方（`<protocol>:<client_id>`） */
       issuer: string;
+      /** @description 只允许该组织的用户登录（飞书 tenant_key、钉钉 corpId）；为空表示不限制 */
+      org_id?: string;
+      /** @description 企业微信自建应用的 AgentId */
+      agent_id?: string;
       client_id: string;
       client_secret_last4: string;
       groups_claim: string;
@@ -5751,9 +5757,23 @@ export interface components {
       /** @description 本租户成员的 SSO 登录入口 */
       login_url: string;
     };
+    /**
+     * @description `oidc` 为标准 OIDC（授权码 + PKCE）；`feishu`、`dingtalk`、`wecom` 为飞书、钉钉、企业微信的网页登录（M5 T5）。
+     *     国内协议没有组声明，登录时使用 `default_role`（必填），`role_mappings` 不生效。
+     * @enum {string}
+     */
+    SSOProtocol: "oidc" | "feishu" | "dingtalk" | "wecom";
     SSOConfigInput: {
-      issuer: string;
+      /** @default oidc */
+      protocol: components["schemas"]["SSOProtocol"];
+      /** @description OIDC 必填；国内协议忽略 */
+      issuer?: string;
+      /** @description OIDC Client ID；飞书 App ID；钉钉 Client ID（AppKey）；企业微信企业 ID（corpid） */
       client_id: string;
+      /** @description 飞书 / 钉钉可选，只允许该组织（tenant_key / corpId）的用户登录 */
+      org_id?: string;
+      /** @description 企业微信必填，自建应用的 AgentId */
+      agent_id?: string;
       client_secret?: string;
       /** @default groups */
       groups_claim: string;
@@ -11724,6 +11744,8 @@ export interface operations {
       query?: {
         code?: string;
         state?: string;
+        /** @description 钉钉回调中的授权码（与 `code` 等价） */
+        authCode?: string;
         error?: string;
       };
       header?: never;

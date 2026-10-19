@@ -1036,6 +1036,9 @@ type TenantSsoProvider struct {
 	Enabled           bool
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+	Protocol          string
+	OrgID             string
+	AgentID           string
 }
 
 type UsageEvent struct {

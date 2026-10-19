@@ -1893,6 +1893,30 @@ func (e SSOConfigInputDefaultRole) Valid() bool {
 	}
 }
 
+// Defines values for SSOProtocol.
+const (
+	Dingtalk SSOProtocol = "dingtalk"
+	Feishu   SSOProtocol = "feishu"
+	Oidc     SSOProtocol = "oidc"
+	Wecom    SSOProtocol = "wecom"
+)
+
+// Valid indicates whether the value is a known member of the SSOProtocol enum.
+func (e SSOProtocol) Valid() bool {
+	switch e {
+	case Dingtalk:
+		return true
+	case Feishu:
+		return true
+	case Oidc:
+		return true
+	case Wecom:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SandboxDriverDriver.
 const (
 	SandboxDriverDriverE2b         SandboxDriverDriver = "e2b"
@@ -5428,6 +5452,9 @@ type SSHInstallRequest struct {
 
 // SSOConfig defines model for SSOConfig.
 type SSOConfig struct {
+	// AgentId 企业微信自建应用的 AgentId
+	AgentId *string `json:"agent_id,omitempty"`
+
 	// CallbackUrl 需要在身份提供方登记的回调地址
 	CallbackUrl       string `json:"callback_url"`
 	ClientId          string `json:"client_id"`
@@ -5437,26 +5464,49 @@ type SSOConfig struct {
 	DefaultRole string `json:"default_role"`
 	Enabled     bool   `json:"enabled"`
 	GroupsClaim string `json:"groups_claim"`
-	Issuer      string `json:"issuer"`
+
+	// Issuer OIDC 为 Issuer；国内协议为平台生成的身份签发方（`<protocol>:<client_id>`）
+	Issuer string `json:"issuer"`
 
 	// LoginUrl 本租户成员的 SSO 登录入口
-	LoginUrl     string        `json:"login_url"`
+	LoginUrl string `json:"login_url"`
+
+	// OrgId 只允许该组织的用户登录（飞书 tenant_key、钉钉 corpId）；为空表示不限制
+	OrgId *string `json:"org_id,omitempty"`
+
+	// Protocol `oidc` 为标准 OIDC（授权码 + PKCE）；`feishu`、`dingtalk`、`wecom` 为飞书、钉钉、企业微信的网页登录（M5 T5）。
+	// 国内协议没有组声明，登录时使用 `default_role`（必填），`role_mappings` 不生效。
+	Protocol     SSOProtocol   `json:"protocol"`
 	RoleMappings []RoleMapping `json:"role_mappings"`
 }
 
 // SSOConfigInput defines model for SSOConfigInput.
 type SSOConfigInput struct {
+	// AgentId 企业微信必填，自建应用的 AgentId
+	AgentId *string `json:"agent_id,omitempty"`
+
+	// ClientId OIDC Client ID；飞书 App ID；钉钉 Client ID（AppKey）；企业微信企业 ID（corpid）
 	ClientId     string                     `json:"client_id"`
 	ClientSecret *string                    `json:"client_secret,omitempty"`
 	DefaultRole  *SSOConfigInputDefaultRole `json:"default_role,omitempty"`
 	Enabled      bool                       `json:"enabled"`
 	GroupsClaim  *string                    `json:"groups_claim,omitempty"`
-	Issuer       string                     `json:"issuer"`
-	RoleMappings []RoleMapping              `json:"role_mappings"`
+
+	// Issuer OIDC 必填；国内协议忽略
+	Issuer *string `json:"issuer,omitempty"`
+
+	// OrgId 飞书 / 钉钉可选，只允许该组织（tenant_key / corpId）的用户登录
+	OrgId        *string       `json:"org_id,omitempty"`
+	Protocol     *SSOProtocol  `json:"protocol,omitempty"`
+	RoleMappings []RoleMapping `json:"role_mappings"`
 }
 
 // SSOConfigInputDefaultRole defines model for SSOConfigInput.DefaultRole.
 type SSOConfigInputDefaultRole string
+
+// SSOProtocol `oidc` 为标准 OIDC（授权码 + PKCE）；`feishu`、`dingtalk`、`wecom` 为飞书、钉钉、企业微信的网页登录（M5 T5）。
+// 国内协议没有组声明，登录时使用 `default_role`（必填），`role_mappings` 不生效。
+type SSOProtocol string
 
 // SSORoute defines model for SSORoute.
 type SSORoute struct {
@@ -6562,7 +6612,10 @@ type OidcAuthorizeParams struct {
 type OidcCallbackParams struct {
 	Code  *string `form:"code,omitempty" json:"code,omitempty"`
 	State *string `form:"state,omitempty" json:"state,omitempty"`
-	Error *string `form:"error,omitempty" json:"error,omitempty"`
+
+	// AuthCode 钉钉回调中的授权码（与 `code` 等价）
+	AuthCode *string `form:"authCode,omitempty" json:"authCode,omitempty"`
+	Error    *string `form:"error,omitempty" json:"error,omitempty"`
 }
 
 // RefreshTokenParams defines parameters for RefreshToken.
@@ -8907,7 +8960,7 @@ type ClientInterface interface {
 	// OidcCallback SSO 回调
 	//
 	// 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
 	//
 	// Corresponds with GET /auth/oidc/{tenant_slug}/callback (the `OidcCallback` operationId).
 	OidcCallback(ctx context.Context, tenantSlug string, params *OidcCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12471,7 +12524,7 @@ func (c *Client) OidcAuthorize(ctx context.Context, tenantSlug string, params *O
 // OidcCallback SSO 回调
 //
 // 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
 //
 // Corresponds with GET /auth/oidc/{tenant_slug}/callback (the `OidcCallback` operationId).
 func (c *Client) OidcCallback(ctx context.Context, tenantSlug string, params *OidcCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -19807,6 +19860,18 @@ func NewOidcCallbackRequest(server string, tenantSlug string, params *OidcCallba
 		if params.State != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "state", *params.State, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.AuthCode != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "authCode", *params.AuthCode, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -33094,7 +33159,7 @@ type ClientWithResponsesInterface interface {
 	// OidcCallbackWithResponse SSO 回调
 	//
 	// 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -53130,7 +53195,7 @@ func (c *ClientWithResponses) OidcAuthorizeWithResponse(ctx context.Context, ten
 // OidcCallbackWithResponse SSO 回调
 //
 // 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、no_role、membership_disabled 等）。
+// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
 //
 // Returns a wrapper object for the known response body format(s).
 //

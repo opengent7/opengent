@@ -51,6 +51,19 @@ type Server struct {
 	ObjectStore ObjectStore `koanf:"objectstore"`
 	// Signup 是租户自助注册（需求文档 §6.8.2，M5 T4）。
 	Signup Signup `koanf:"signup"`
+	// IDP 是国内身份提供方的开放平台地址（M5 T5）。
+	IDP IDP `koanf:"idp"`
+}
+
+// IDP 是飞书、钉钉、企业微信开放平台的地址。为空时使用各平台的公有云地址；使用 Lark 国际版
+// （accounts.larksuite.com、open.larksuite.com）或私有部署时修改。
+type IDP struct {
+	FeishuAccountsURL string `koanf:"feishu_accounts_url"`
+	FeishuOpenURL     string `koanf:"feishu_open_url"`
+	DingTalkLoginURL  string `koanf:"dingtalk_login_url"`
+	DingTalkAPIURL    string `koanf:"dingtalk_api_url"`
+	WeComLoginURL     string `koanf:"wecom_login_url"`
+	WeComAPIURL       string `koanf:"wecom_api_url"`
 }
 
 // 自助注册的方式。
@@ -492,6 +505,19 @@ func (c *Server) Validate() error {
 	}
 	if c.Signup.RateLimit <= 0 {
 		errs = append(errs, errors.New("signup.rate_limit must be positive"))
+	}
+	for name, v := range map[string]string{
+		"idp.feishu_accounts_url": c.IDP.FeishuAccountsURL, "idp.feishu_open_url": c.IDP.FeishuOpenURL,
+		"idp.dingtalk_login_url": c.IDP.DingTalkLoginURL, "idp.dingtalk_api_url": c.IDP.DingTalkAPIURL,
+		"idp.wecom_login_url": c.IDP.WeComLoginURL, "idp.wecom_api_url": c.IDP.WeComAPIURL,
+	} {
+		if v == "" {
+			continue
+		}
+		u, err := url.Parse(v)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || c.Mode != ModeDevelopment)) {
+			errs = append(errs, fmt.Errorf("%s must be an https URL", name))
+		}
 	}
 	if c.Database.URL == "" {
 		errs = append(errs, errors.New("database.url is required (OPENGENT_DATABASE__URL)"))
