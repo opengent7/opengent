@@ -142,11 +142,13 @@ func TestInstanceSnapshotAndRebuildStateMachine(t *testing.T) {
 		t.Fatal("a failed pre-rebuild snapshot must not delete the instance")
 	}
 
-	// 从 failed 重建并跳过重建前快照：从最近一份可用快照恢复，删除旧的容器与卷后重新创建。
-	r = act(w.memberA, "rebuild", map[string]any{"skip_snapshot": true})
+	// Failed 仍可能持有完整原数据，禁止跳过备份；选择历史快照时也必须先保存当前卷。
+	expect(t, act(w.memberA, "rebuild", map[string]any{"skip_snapshot": true}), http.StatusConflict, "INVALID_STATE")
+	f.rt.snapshotFails.Store(false)
+	r = act(w.memberA, "rebuild", map[string]any{"snapshot_id": goodSnap})
 	expect(t, r, http.StatusAccepted, "")
-	if opOf(r)["restore_snapshot_id"] != goodSnap || opOf(r)["snapshot_id"] != nil {
-		t.Fatalf("rebuild must restore the latest available snapshot: %v", opOf(r))
+	if opOf(r)["restore_snapshot_id"] != goodSnap || opOf(r)["snapshot_id"] == nil {
+		t.Fatalf("rebuild must back up current data before restoring the requested snapshot: %v", opOf(r))
 	}
 	if op := waitOp(opOf(r)["id"].(string)); op.str("status") != "succeeded" {
 		t.Fatalf("rebuild: %v", op.body)

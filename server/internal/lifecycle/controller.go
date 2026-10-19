@@ -811,6 +811,17 @@ func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sql
 
 // sendEnsureTo 下发 Ensure；快照前启动已停止的实例时使用独立的阶段（之后不下发配置，T3 不启动）。
 func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
+	allowCreateData := op.Type == OpCreate && sendPhase != phaseSnapshotEnsure
+	if sendPhase != phaseSnapshotEnsure && ((op.Type == OpRebuild && inst.State == string(domain.StateRebuilding)) ||
+		(op.Type == OpRestore && inst.State == string(domain.StateProvisioning))) {
+		if err := c.protectRecovery(ctx, op, inst); err != nil {
+			if errors.Is(err, domain.ErrInvalidState) {
+				return c.fail(ctx, op, inst, ReasonRestoreFailed, err.Error())
+			}
+			return next{}, fmt.Errorf("protect source before creating recovery volumes: %w", err)
+		}
+		allowCreateData = true
+	}
 	// 待生效的 Runtime 版本（:upgrade，M5 V1）在正常启动前写入实例；Provider 发现镜像变化后重建，持久卷不变。
 	// 快照前的临时启动不换版本。
 	if sendPhase == phaseEnsure && inst.PendingRuntimeVersionID.Valid {
@@ -849,9 +860,10 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 		}
 		return p.Ensure(ctx, provider.EnsureRequest{
 			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image,
-			Resources:      provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
-			SandboxRuntime: inst.SandboxRuntime,
-			Env:            env,
+			Resources:       provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
+			SandboxRuntime:  inst.SandboxRuntime,
+			Env:             env,
+			AllowCreateData: allowCreateData,
 		})
 	})
 }

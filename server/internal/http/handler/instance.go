@@ -253,6 +253,7 @@ func (a *API) RebuildInstance(ctx context.Context, req gen.RebuildInstanceReques
 	in := service.RebuildInput{IdempotencyKey: deref(req.Params.IdempotencyKey)}
 	if b := req.Body; b != nil {
 		in.SnapshotID, in.TargetID, in.SkipSnapshot = deref(b.SnapshotId), deref(b.TargetId), deref(b.SkipSnapshot)
+		in.RuntimeVersionID = deref(b.RuntimeVersionId)
 	}
 	out, err := a.Instances.Rebuild(ctx, req.Instance, in)
 	if err != nil {

@@ -418,6 +418,16 @@ type InstanceEvent struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type InstanceRecovery struct {
+	InstanceID       string
+	TenantID         string
+	ProjectID        string
+	SnapshotID       pgtype.Text
+	BackupSnapshotID pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
 type InstanceSecretBinding struct {
 	TenantID   string
 	InstanceID string

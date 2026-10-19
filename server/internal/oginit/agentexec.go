@@ -375,14 +375,23 @@ func (a *AgentExec) stream(ctx context.Context, sub string, format int, stdin io
 	if format == snapshotFormatRaw {
 		args = append(args, "--raw")
 	}
+	if stdin != nil {
+		args = append(args, "--framed")
+	}
 	cmd := exec.CommandContext(ctx, a.Self, args...) //nolint:gosec // 固定子命令与参数
 	cmd.Env = a.baseEnv()
 	cmd.Dir = a.Home
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: a.UID, Gid: a.GID, Groups: []uint32{}}}
-	cmd.Stdin, cmd.Stdout = stdin, stdout
+	cmd.Stdout = stdout
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	var err error
+	if stdin != nil {
+		err = runFramedInput(cmd, stdin)
+	} else {
+		err = cmd.Run()
+	}
+	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if len(msg) > 300 {
 			msg = msg[:300]
@@ -390,4 +399,25 @@ func (a *AgentExec) stream(ctx context.Context, sub string, format int, stdin io
 		return fmt.Errorf("og-init %s: %w: %s", sub, err, msg)
 	}
 	return nil
+}
+
+// runFramedInput preserves upstream read failures across the subprocess boundary.
+// os/exec's ordinary stdin copier closes the pipe on error, which otherwise looks
+// like a successful EOF to snapshot-unpack and could publish an unverified restore.
+func runFramedInput(cmd *exec.Cmd, r io.Reader) error {
+	w, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		_ = w.Close()
+		return err
+	}
+	fw := FrameWriter{W: w}
+	_, streamErr := io.Copy(fw, r)
+	if streamErr == nil {
+		streamErr = fw.Close()
+	}
+	closeErr := w.Close()
+	return errors.Join(streamErr, closeErr, cmd.Wait())
 }

@@ -174,10 +174,11 @@ func (s *InstanceService) Snapshot(ctx context.Context, instanceID, idempotencyK
 
 // RebuildInput 是 :rebuild 的参数。
 type RebuildInput struct {
-	SnapshotID     string
-	TargetID       string
-	SkipSnapshot   bool
-	IdempotencyKey string
+	SnapshotID       string
+	TargetID         string
+	RuntimeVersionID string
+	SkipSnapshot     bool
+	IdempotencyKey   string
 }
 
 // Rebuild 重建实例（需求文档 §5.3.7）：先创建重建前快照（节点可达且未跳过时），再销毁计算资源与卷、按当前规格重新创建
@@ -194,7 +195,7 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		InstanceID string
 		Action     domain.InstanceAction
 		Input      RebuildInput
-	}{instanceID, domain.ActionRebuild, RebuildInput{SnapshotID: in.SnapshotID, TargetID: in.TargetID, SkipSnapshot: in.SkipSnapshot}})
+	}{instanceID, domain.ActionRebuild, RebuildInput{SnapshotID: in.SnapshotID, TargetID: in.TargetID, RuntimeVersionID: in.RuntimeVersionID, SkipSnapshot: in.SkipSnapshot}})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if out, err = s.replay(ctx, q, sc.TenantID, p.UserID, in.IdempotencyKey, fingerprint); out != nil || err != nil {
@@ -229,8 +230,38 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 			return err
 		}
 		takeSnapshot := !in.SkipSnapshot && placed && inst.State != string(domain.StateUnavailable)
+		// 恢复失败留下的卷可能只有部分数据；重试必须复用最初来源，不能先对它制作“重建前快照”。
+		recovery, recoveryErr := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if recoveryErr != nil && !errors.Is(recoveryErr, pgx.ErrNoRows) {
+			return recoveryErr
+		}
+		if in.RuntimeVersionID != "" && recoveryErr != nil {
+			return errs.New(errs.CodeInvalidState, "changing the recovery runtime requires an unfinished protected recovery")
+		}
+		if recoveryErr != nil && in.SkipSnapshot && placed && inst.State != string(domain.StateUnavailable) {
+			return errs.New(errs.CodeInvalidState, "rebuilding an instance with existing data requires a pre-rebuild snapshot")
+		}
 		var restore pgtype.Text
+		if recoveryErr == nil {
+			if !recovery.SnapshotID.Valid {
+				return errs.New(errs.CodeInvalidState, "the unfinished recovery has lost its source; preserve the existing volumes and repair the recovery reference")
+			}
+			if in.SnapshotID != "" && in.SnapshotID != recovery.SnapshotID.String {
+				return errs.New(errs.CodeInvalidState, "an unfinished recovery must use its original snapshot").
+					WithDetails(map[string]any{"snapshot_id": recovery.SnapshotID.String})
+			}
+			takeSnapshot = false
+			restore = recovery.SnapshotID
+		}
 		switch {
+		case restore.Valid:
+			snap, err := q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: inst.TenantID, InstanceID: inst.ID, ID: restore.String})
+			if err != nil {
+				return err
+			}
+			if snap.Status != SnapshotAvailable {
+				return errs.New(errs.CodeInvalidState, "the original recovery snapshot is not available")
+			}
 		case in.SnapshotID != "":
 			snap, err := q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: inst.TenantID, InstanceID: inst.ID, ID: in.SnapshotID})
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -267,6 +298,25 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 				return err
 			}
 		}
+		previousRuntime := inst.RuntimeVersionID
+		if in.RuntimeVersionID != "" {
+			rv, err := q.GetRuntimeVersion(ctx, in.RuntimeVersionID)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && rv.ID != in.RuntimeVersionID) {
+				return errs.NotFound("runtime version")
+			}
+			if err != nil {
+				return err
+			}
+			if rv.Status != domain.RuntimePublished {
+				return errs.New(errs.CodeInvalidState, "the recovery runtime version must be published")
+			}
+			inst, err = q.SetInstanceRecoveryRuntime(ctx, sqlc.SetInstanceRecoveryRuntimeParams{
+				TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: rv.ID, Image: rv.ImageRef,
+			})
+			if err != nil {
+				return err
+			}
+		}
 		if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "running"}); err != nil {
 			return err
 		}
@@ -290,6 +340,11 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		}); err != nil {
 			return err
 		}
+		if !takeSnapshot {
+			if err := lifecycle.PinRecovery(ctx, q, inst, restore.String, pgtype.Text{}); err != nil {
+				return err
+			}
+		}
 		if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
 			return err
 		}
@@ -299,6 +354,7 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 			Params: map[string]any{
 				"operation_id": op.ID, "snapshot_id": pre.String, "restore_snapshot_id": restore.String,
 				"target_id": in.TargetID, "skip_snapshot": in.SkipSnapshot, "from_state": resume,
+				"from_runtime_version_id": previousRuntime, "runtime_version_id": inst.RuntimeVersionID,
 			},
 		})
 	})
@@ -531,6 +587,9 @@ func (s *InstanceService) Restore(ctx context.Context, instanceID string, in Res
 			return err
 		}
 		if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "running"}); err != nil {
+			return err
+		}
+		if err := lifecycle.PinRecovery(ctx, q, inst, snap.ID, pgtype.Text{}); err != nil {
 			return err
 		}
 		if err := q.ClearInstanceArchive(ctx, sqlc.ClearInstanceArchiveParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {

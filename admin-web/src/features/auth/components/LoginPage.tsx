@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
@@ -89,11 +90,32 @@ function PasswordForm({ redirectTo }: LoginFormProps) {
     }
   });
 
+  const requiredTenant =
+    isApiError(error, "SSO_REQUIRED") && typeof error.details?.tenant_slug === "string"
+      ? error.details.tenant_slug
+      : undefined;
   const { errors, isSubmitting } = form.formState;
   return (
     <form onSubmit={onSubmit} noValidate>
       <FieldGroup>
-        {error ? <ErrorAlert error={error} /> : null}
+        {requiredTenant ? (
+          <Alert>
+            <AlertDescription>
+              {t("login.sso_required", { tenant: requiredTenant })}
+            </AlertDescription>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                window.location.assign(ssoLoginURL(requiredTenant, `/admin${redirectTo}`))
+              }
+            >
+              {t("login.sso_required_button", { tenant: requiredTenant })}
+            </Button>
+          </Alert>
+        ) : error ? (
+          <ErrorAlert error={error} />
+        ) : null}
         <Field data-invalid={Boolean(errors.email)}>
           <FieldLabel htmlFor="login-email">{t("login.email")}</FieldLabel>
           <Input

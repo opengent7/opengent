@@ -211,7 +211,7 @@ func TestHandle(t *testing.T) {
 	if r := s.Handle(ctx, Request{Op: OpIssueReaderSession}); !r.OK || r.Token != "reader-token" {
 		t.Fatalf("reader session: %+v", r)
 	}
-	if r := s.Handle(ctx, Request{Op: OpStatus}); !r.OK || !r.Status.RuntimeRunning {
+	if r := s.Handle(ctx, Request{Op: OpStatus}); !r.OK || !r.Status.RuntimeRunning || r.Status.RestoreProtocol != RestoreProtocolStagedV1 {
 		t.Fatalf("status: %+v", r)
 	}
 	if r := s.Handle(ctx, Request{Op: "exec"}); r.OK {

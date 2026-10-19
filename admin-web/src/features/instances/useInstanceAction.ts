@@ -13,6 +13,7 @@ import { instanceKeys } from "~/features/instances/api";
 type Target = { id: string; name: string };
 /** 操作专用参数：保持唤醒时长、重建快照、归档原因或转移后的所有者。 */
 export type RunOptions = {
+  runtimeVersionId?: string;
   hours?: number;
   snapshotId?: string;
   reason?: string;
@@ -44,6 +45,12 @@ export function useInstanceAction(tenant: string) {
     const path = { instance: inst.id };
     const headers = { "Idempotency-Key": crypto.randomUUID() };
     switch (action) {
+      case "upgrade":
+        return api.instances.upgrade({
+          path,
+          headers: { ...headers, "X-OpenGent-Tenant": tenant },
+          body: { runtime_version_id: opts.runtimeVersionId },
+        });
       case "pin":
         return api.instances.pin({ path });
       case "unpin":
@@ -100,7 +107,13 @@ export function useInstanceAction(tenant: string) {
     }
     const op = (result as { operation?: { id: string; status: string } } | undefined)?.operation;
     if (!op || op.status === "succeeded") {
-      toast.add({ type: "success", title: t(`actions.${action}.done`, { name: inst.name }) });
+      toast.add({
+        type: "success",
+        title:
+          action === "upgrade" && !op
+            ? t("upgrade.nextStart")
+            : t(`actions.${action}.done`, { name: inst.name }),
+      });
       return;
     }
     const progress = toast.add({

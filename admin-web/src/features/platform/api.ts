@@ -1,7 +1,10 @@
-import { collect } from "@opengent/sdk";
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { collect, type components } from "@opengent/sdk";
+import { keepPreviousData, queryOptions, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { tenantKeys } from "~/features/tenants/api";
+import { meKeys } from "~/features/auth/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
 
 /** 平台区（超级管理员）的 query key：不属于任何租户，以 platform 开头。 */
 export const platformKeys = {
@@ -12,6 +15,7 @@ export const platformKeys = {
   plans: () => [...platformKeys.all, "plans"] as const,
   projects: (f: object) => [...platformKeys.all, "projects", f] as const,
   users: (f: object) => [...platformKeys.all, "users", f] as const,
+  rollouts: () => [...platformKeys.all, "runtime-rollouts"] as const,
   runtimes: () => [...platformKeys.all, "runtimes"] as const,
   settings: () => [...platformKeys.all, "settings"] as const,
 };
@@ -57,3 +61,51 @@ export const systemSettingsQuery = () =>
     queryKey: platformKeys.settings(),
     queryFn: () => api.platform.getSystemSettings(),
   });
+
+export const rolloutsQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.rollouts(),
+    queryFn: ({ signal }) =>
+      collect((page_token) =>
+        api.runtimes.listRollouts({ query: { page_size: 200, page_token }, signal }),
+      ),
+    refetchInterval: 15_000,
+  });
+
+export function useRolloutMutations() {
+  const invalidate = [platformKeys.rollouts()];
+  const create = useApiMutation({
+    mutationFn: (body: components["schemas"]["CreateRuntimeRolloutRequest"]) =>
+      api.runtimes.createRollout({ body }),
+    invalidate: [...invalidate, platformKeys.runtimes()],
+  });
+  const action = useApiMutation({
+    mutationFn: (v: { id: string; action: "pause" | "resume" | "cancel" }) => {
+      const path = { rollout: v.id };
+      if (v.action === "pause") return api.runtimes.pauseRollout({ path });
+      if (v.action === "resume") return api.runtimes.resumeRollout({ path });
+      return api.runtimes.cancelRollout({ path });
+    },
+    invalidate,
+  });
+  const promote = useApiMutation({
+    mutationFn: (v: { id: string; canary_percent: number }) =>
+      api.runtimes.promoteRollout({
+        path: { rollout: v.id },
+        body: { canary_percent: v.canary_percent },
+      }),
+    invalidate,
+  });
+  return { create, action, promote };
+}
+
+export function useRestoreTenant() {
+  const queryClient = useQueryClient();
+  return useApiMutation({
+    mutationFn: (tenant: components["schemas"]["Tenant"]) =>
+      api.tenants.restore({ path: { tenant: tenant.id } }),
+    invalidate: [platformKeys.tenants(), meKeys.me()],
+    onSuccess: (_, tenant) =>
+      queryClient.invalidateQueries({ queryKey: tenantKeys.detail(tenant.slug) }),
+  });
+}

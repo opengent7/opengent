@@ -1,5 +1,5 @@
 // Package opensandbox 是 OpenSandbox 生命周期 API 的沙箱驱动（需求文档 §8.8.2；M2 U6，协议见 OpenSandbox 的
-// specs/sandbox-lifecycle.yml）。以 OpenGent Runtime 镜像创建沙箱，家目录与 Workspace 是平台的命名卷（随沙箱删除），
+// specs/sandbox-lifecycle.yml）。以 OpenGent Runtime 镜像创建沙箱，家目录与 Workspace 是独立保留的命名卷，
 // 休眠映射为平台暂停，出站只放行 Gateway（实例经实例主动隧道访问与出站）。
 package opensandbox
 
@@ -27,7 +27,15 @@ import (
 const apiKeyHeader = "OPEN-SANDBOX-API-KEY"
 
 // metaInstance 是标记沙箱所属实例的元数据键。
-const metaInstance = "opengent.instance"
+const (
+	metaInstance    = "opengent.instance"
+	metaStorage     = "opengent.storage"
+	retainedStorage = "retained-v1"
+)
+
+// ErrDataCleanupRequired means compute deletion cannot prove deletion of independent data
+// volumes. OpenSandbox 1.1.1 has no public volume deletion API; never report a false purge.
+var ErrDataCleanupRequired = errors.New("opensandbox: DATA_CLEANUP_REQUIRED: persistent volumes are retained; verified backend volume cleanup is required")
 
 // defaultEntrypoint 与 Runtime 镜像的 ENTRYPOINT 相同（OpenSandbox 创建时必须给出入口，以便在其前注入 execd）。
 var defaultEntrypoint = []string{"tini", "--", "/opt/opengent/runtime/og-init"}
@@ -52,7 +60,7 @@ var _ sandbox.Driver = (*Driver)(nil)
 // Capabilities 实现 sandbox.Driver。
 func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
-		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
+		Persistence: provider.PersistenceDisk, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSelfHosted,
 		UserIsolation: true, CustomImage: true,
 	}
@@ -60,8 +68,9 @@ func (d *Driver) Capabilities() provider.Capabilities {
 
 // sandboxInfo 是生命周期 API 返回的沙箱（只取用到的字段）。
 type sandboxInfo struct {
-	ID     string `json:"id"`
-	Status struct {
+	ID       string            `json:"id"`
+	Metadata map[string]string `json:"metadata"`
+	Status   struct {
 		State   string `json:"state"`
 		Reason  string `json:"reason"`
 		Message string `json:"message"`
@@ -148,23 +157,37 @@ func (d *Driver) Check(ctx context.Context, endpoint, apiKey string) provider.Sa
 	return provider.SandboxCheck{Error: err.Error()}
 }
 
-// find 返回实例当前的沙箱（按元数据查找，跳过已终止的）；没有时返回 nil。
+// find includes stopping sandboxes: they may still own volumes and must not be mistaken for
+// missing compute. A duplicate active sandbox is ambiguous, so no mutation is safe.
 func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) (*sandboxInfo, error) {
-	var page struct {
-		Items []sandboxInfo `json:"items"`
-	}
-	q := url.Values{"metadata": {metaInstance + "=" + instanceID}, "pageSize": {"20"}}
-	if err := d.do(ctx, t, http.MethodGet, "/sandboxes?"+q.Encode(), nil, &page); err != nil {
-		return nil, err
-	}
-	for i := range page.Items {
-		switch page.Items[i].Status.State {
-		case "Terminated", "Stopping":
-			continue
+	var found *sandboxInfo
+	for number := 1; number <= 1000; number++ {
+		var page struct {
+			Items      []sandboxInfo `json:"items"`
+			Pagination struct {
+				TotalPages  int  `json:"totalPages"`
+				HasNextPage bool `json:"hasNextPage"`
+			} `json:"pagination"`
 		}
-		return &page.Items[i], nil
+		q := url.Values{"metadata": {metaInstance + "=" + instanceID}, "pageSize": {"100"}, "page": {strconv.Itoa(number)}}
+		if err := d.do(ctx, t, http.MethodGet, "/sandboxes?"+q.Encode(), nil, &page); err != nil {
+			return nil, err
+		}
+		for i := range page.Items {
+			s := &page.Items[i]
+			if s.Status.State == "Terminated" {
+				continue
+			}
+			if found != nil {
+				return nil, fmt.Errorf("opensandbox: multiple active sandboxes for %s; refusing to change persistent data", instanceID)
+			}
+			found = s
+		}
+		if !page.Pagination.HasNextPage && page.Pagination.TotalPages <= number {
+			return found, nil
+		}
 	}
-	return nil, nil
+	return nil, errors.New("opensandbox: sandbox listing exceeded the safe pagination limit")
 }
 
 // wait 轮询沙箱直到进入 want；进入 Failed 或消失时返回错误。等待暂停时，经过 Pausing 后又回到 Running 表示暂停失败
@@ -200,7 +223,8 @@ func (d *Driver) wait(ctx context.Context, t sandbox.Target, id, want string) er
 	}
 }
 
-// Ensure 实现 sandbox.Driver：已有沙箱时恢复（暂停中）或保持；失败的沙箱删除后重建（命名卷保留）；没有时创建。
+// Ensure replaces failed compute only when its volumes were created with independent retention.
+// Snapshot preparation and ordinary recovery must never create missing volumes.
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {
@@ -225,10 +249,15 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 			return d.deliverToken(ctx, t, s.ID, r.Env[sandbox.TokenEnv])
 		case "Pending", "Resuming":
 			return d.wait(ctx, t, s.ID, "Running")
-		default: // Failed：删除后重建，数据在命名卷中
-			if err := d.do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(s.ID), nil, nil); err != nil && !notFound(err) {
+		case "Failed":
+			if s.Metadata[metaStorage] != retainedStorage {
+				return fmt.Errorf("opensandbox: legacy sandbox %s may delete its data volumes; refusing automatic replacement; recover its data or rebuild from a verified snapshot", s.ID)
+			}
+			if err := d.deleteCompute(ctx, t, s.ID); err != nil {
 				return err
 			}
+		default:
+			return fmt.Errorf("opensandbox: sandbox %s is %s; refusing replacement until its state is safe", s.ID, s.Status.State)
 		}
 	}
 	var created sandboxInfo
@@ -309,7 +338,7 @@ func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[s
 	volume := func(name, path string) map[string]any {
 		return map[string]any{
 			"name": name, "mountPath": path,
-			"pvc": map[string]any{"claimName": "og-" + vol + "-" + name, "createIfNotExists": true, "deleteOnSandboxTermination": true},
+			"pvc": map[string]any{"claimName": "og-" + vol + "-" + name, "createIfNotExists": r.AllowCreateData, "deleteOnSandboxTermination": false},
 		}
 	}
 	var egress []map[string]any
@@ -332,7 +361,7 @@ func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[s
 		"resourceLimits": map[string]any{
 			"cpu": strconv.FormatInt(r.Resources.CPUMillis, 10) + "m", "memory": strconv.FormatInt(r.Resources.MemoryBytes>>20, 10) + "Mi",
 		},
-		"metadata": map[string]string{metaInstance: r.Instance.ID, "opengent.tenant": r.Instance.TenantID},
+		"metadata": map[string]string{metaInstance: r.Instance.ID, "opengent.tenant": r.Instance.TenantID, metaStorage: retainedStorage},
 		"volumes":  []any{volume("home", "/home/agent"), volume("workspace", "/workspace")},
 	}
 	if !t.ClusterEgress {
@@ -359,21 +388,49 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	return d.wait(ctx, t, s.ID, "Paused")
 }
 
-// Delete 实现 sandbox.Driver：删除沙箱与随之创建的命名卷。没有沙箱时视为已删除。
-func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
-	for range 10 {
-		s, err := d.find(ctx, t, r.Instance.ID)
-		if err != nil || s == nil {
-			return err
+// deleteCompute waits for termination before another sandbox can attach the retained volumes.
+func (d *Driver) deleteCompute(ctx context.Context, t sandbox.Target, id string) error {
+	if err := d.do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(id), nil, nil); err != nil && !notFound(err) {
+		return err
+	}
+	interval := d.PollInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+	for {
+		var s sandboxInfo
+		err := d.do(ctx, t, http.MethodGet, "/sandboxes/"+url.PathEscape(id), nil, &s)
+		if notFound(err) || (err == nil && s.Status.State == "Terminated") {
+			return nil
 		}
-		if err := d.do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(s.ID), nil, nil); err != nil && !notFound(err) {
+		if err != nil {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(d.PollInterval + 100*time.Millisecond):
+		case <-time.After(interval):
 		}
 	}
-	return fmt.Errorf("opensandbox: sandbox of %s still exists after deletion", r.Instance.ID)
+}
+
+// Delete replaces compute for a snapshot-backed rebuild. Final purge reports retained data
+// rather than releasing the instance record while unmanaged volumes still hold user data.
+func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
+	s, err := d.find(ctx, t, r.Instance.ID)
+	if err != nil {
+		return err
+	}
+	if s != nil {
+		if !r.Rebuild && s.Metadata[metaStorage] == retainedStorage {
+			return ErrDataCleanupRequired
+		}
+		if err := d.deleteCompute(ctx, t, s.ID); err != nil {
+			return err
+		}
+	}
+	if !r.Rebuild {
+		return ErrDataCleanupRequired
+	}
+	return nil
 }

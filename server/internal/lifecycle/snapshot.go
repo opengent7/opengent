@@ -272,6 +272,8 @@ func (c *Controller) awaitSnapshot(ctx context.Context, op sqlc.Operation, inst 
 		return waitFor(max(snapshotJobPollInterval, c.o.PollInterval)), nil
 	case st.State == runtimeagent.JobFailed:
 		return c.snapshotFailed(ctx, op, inst, st.Error)
+	case st.State != runtimeagent.JobSucceeded:
+		return c.snapshotFailed(ctx, op, inst, "the runtime agent returned an invalid snapshot status")
 	}
 	nextPhase := phaseSnapshotResume
 	switch op.Type {
@@ -288,6 +290,9 @@ func (c *Controller) awaitSnapshot(ctx context.Context, op sqlc.Operation, inst 
 		return next{}, fmt.Errorf("load snapshot %s: %w", op.SnapshotID.String, err)
 	}
 	err = c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+			return err
+		}
 		if snap.FormatVersion == snapshot.FormatV2 {
 			if err := completeSnapshotV2(ctx, q, inst, snap, st); err != nil {
 				return err
@@ -298,10 +303,16 @@ func (c *Controller) awaitSnapshot(ctx context.Context, op sqlc.Operation, inst 
 		}); err != nil {
 			return err
 		}
+		if op.Type == OpRebuild {
+			if err := PinRecovery(ctx, q, inst, restoreSnapshotID(op), op.SnapshotID); err != nil {
+				return err
+			}
+		}
 		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: nextPhase})
 		return err
 	})
-	if errors.Is(err, errSnapshotResult) {
+	if errors.Is(err, errSnapshotResult) || errors.Is(err, domain.ErrInvalidState) {
+		// 升级前已开始的重试可能仍在给部分恢复卷打快照；原来源冲突是业务终态，不应交给 River 无限重试。
 		return c.snapshotFailed(ctx, op, inst, err.Error())
 	}
 	if err != nil {
@@ -394,17 +405,12 @@ func snapshotOutcome(ctx context.Context, q *sqlc.Queries, op sqlc.Operation) (s
 }
 
 func (c *Controller) sendRebuildDelete(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	// 对升级前已失去来源引用的操作也必须 fail closed，不能先删卷再发现无数据可恢复。
-	id := restoreSnapshotID(op)
-	if id == "" {
-		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the operation has no snapshot to restore")
-	}
-	snap, err := c.loadSnapshot(ctx, op.TenantID, id)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && snap.Status != "available") {
-		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the snapshot "+id+" is not available")
-	}
-	if err != nil {
-		return next{}, fmt.Errorf("check rebuild snapshot %s: %w", id, err)
+	// 先持久保护来源，再发出任何销毁命令。操作失败或控制器重启不会释放保护。
+	if err := c.protectRecovery(ctx, op, inst); err != nil {
+		if errors.Is(err, domain.ErrInvalidState) {
+			return c.fail(ctx, op, inst, ReasonRestoreFailed, err.Error())
+		}
+		return next{}, fmt.Errorf("protect rebuild source: %w", err)
 	}
 	// 节点失联或已移除时无法删除旧的计算资源与卷，直接重建到其他节点（需求文档 §5.3.7）。
 	if !c.placed(ctx, inst) || op.ResumeState == string(domain.StateUnavailable) {
@@ -413,7 +419,7 @@ func (c *Controller) sendRebuildDelete(ctx context.Context, op sqlc.Operation, i
 		return c.rebuildDeleted(ctx, op, inst)
 	}
 	return c.send(ctx, op, inst, phaseRebuildDelete, phaseAwaitRebuildDelete, func(ctx context.Context, p Provider, attemptID string) error {
-		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst)})
+		return p.Delete(ctx, provider.DeleteRequest{AttemptID: attemptID, Instance: instanceRef(inst), Rebuild: true})
 	})
 }
 
@@ -500,6 +506,21 @@ func (c *Controller) startRestore(ctx context.Context, op sqlc.Operation, inst s
 	if err != nil {
 		return next{}, fmt.Errorf("load snapshot %s: %w", id, err)
 	}
+	if err := c.protectRecovery(ctx, op, inst); err != nil {
+		if errors.Is(err, domain.ErrInvalidState) {
+			return c.fail(ctx, op, inst, ReasonRestoreFailed, err.Error())
+		}
+		return next{}, fmt.Errorf("protect restore source: %w", err)
+	}
+	sctx, cancel := context.WithTimeout(ctx, snapshotStatusCallTimeout)
+	status, err := c.agent(inst).Status(sctx)
+	cancel()
+	if err != nil {
+		return c.retryAgentCall(ctx, op, inst, "the runtime agent did not report safe restore support in time")
+	}
+	if status.RestoreProtocol != runtimeagent.RestoreProtocolStagedV1 {
+		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the runtime image does not support safe staged restore; upgrade it before retrying")
+	}
 	if snap.FormatVersion == snapshot.FormatV2 {
 		return c.startRestoreV2(ctx, op, inst, snap)
 	}
@@ -539,6 +560,10 @@ func (c *Controller) awaitRestore(ctx context.Context, op sqlc.Operation, inst s
 		return waitFor(max(snapshotJobPollInterval, c.o.PollInterval)), nil
 	case st.State == runtimeagent.JobFailed:
 		return c.fail(ctx, op, inst, ReasonRestoreFailed, st.Error)
+	case st.State != runtimeagent.JobSucceeded:
+		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the runtime agent returned an invalid restore status")
+	case st.RestoreProtocol != runtimeagent.RestoreProtocolStagedV1:
+		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the restore job did not confirm safe staged completion; upgrade the runtime image before retrying")
 	}
 	c.o.Logger.InfoContext(ctx, "snapshot restored", "instance_id", inst.ID, "operation_id", op.ID, "snapshot_id", st.SnapshotID)
 	return c.restored(ctx, op, inst)
@@ -547,6 +572,18 @@ func (c *Controller) awaitRestore(ctx context.Context, op sqlc.Operation, inst s
 // restored 在数据恢复后进入启动：实例转 Starting（它同时标记恢复已完成，之后回到 ensure 不会再次恢复），然后下发配置。
 func (c *Controller) restored(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+			return err
+		}
+		n, err := q.CompleteInstanceRecovery(ctx, sqlc.CompleteInstanceRecoveryParams{
+			TenantID: inst.TenantID, InstanceID: inst.ID, SnapshotID: text(restoreSnapshotID(op)),
+		})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("the restored snapshot does not match the protected recovery source: %w", domain.ErrInvalidState)
+		}
 		if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
 			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateStarting),
 		}); err != nil {
@@ -556,7 +593,7 @@ func (c *Controller) restored(ctx context.Context, op sqlc.Operation, inst sqlc.
 		if inst.SessionRevokeVersion > 0 {
 			nextPhase = phaseRevokeBeforeConfigure
 		}
-		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: nextPhase})
+		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: nextPhase})
 		return err
 	})
 	if err != nil {

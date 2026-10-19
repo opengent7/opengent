@@ -465,6 +465,8 @@ type StatusResponse struct {
 	CredentialProxy string `json:"credential_proxy,omitempty"`
 	// SnapshotFormats 是支持的快照格式（M2 S6；旧版 Runtime 不报告，只支持格式 1）。
 	SnapshotFormats []int `json:"snapshot_formats,omitempty"`
+	// RestoreProtocol is advertised only when the connected og-init supports safe staged restores.
+	RestoreProtocol string `json:"restore_protocol,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
@@ -472,8 +474,11 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 		Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState(),
 		SnapshotFormats: []int{snapshot.FormatV1, snapshot.FormatV2},
 	}
-	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp.Status != nil {
+	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
 		out.RuntimeRunning, out.Restarts = resp.Status.RuntimeRunning, resp.Status.Restarts
+		if _, ok := a.cfg.Init.(VolumeStreamer); ok && resp.Status.RestoreProtocol == RestoreProtocolStagedV1 {
+			out.RestoreProtocol = RestoreProtocolStagedV1
+		}
 	}
 	if out.RuntimeRunning {
 		out.Ready = a.runtimeAnswers()

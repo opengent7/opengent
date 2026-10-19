@@ -292,6 +292,16 @@ func (s *SnapshotService) deleteUnregisteredPacks(ctx context.Context, os object
 
 // requireSnapshotDeletionIdle 在实例锁内检查整个快照操作的保护期。增量上传还未登记引用时也不能删除基线。
 func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, snap sqlc.Snapshot) error {
+	pinned, err := q.SnapshotRecoveryReferenced(ctx, sqlc.SnapshotRecoveryReferencedParams{
+		TenantID: snap.TenantID, InstanceID: snap.InstanceID, SnapshotID: text(snap.ID),
+	})
+	if err != nil {
+		return err
+	}
+	if pinned {
+		return errs.New(errs.CodeInvalidState, "the snapshot is required by an unfinished recovery").
+			WithDetails(map[string]any{"snapshot_id": snap.ID})
+	}
 	busy, err := q.SnapshotOperationInProgress(ctx, sqlc.SnapshotOperationInProgressParams{TenantID: snap.TenantID, InstanceID: snap.InstanceID})
 	if err != nil {
 		return err
@@ -316,6 +326,13 @@ func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, i
 		}
 		if busy {
 			return errors.New("snapshot operation is in progress; retry pack collection after it completes")
+		}
+		recovery, err := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: scope.TenantID, InstanceID: instanceID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && !recovery.SnapshotID.Valid {
+			return errors.New("the unfinished recovery source must be repaired before collecting snapshot packs")
 		}
 		if _, err := q.LockSnapshotPacksForGC(ctx, sqlc.LockSnapshotPacksForGCParams{TenantID: scope.TenantID, InstanceID: instanceID}); err != nil {
 			return err
