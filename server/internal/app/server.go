@@ -120,7 +120,9 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 
 // Server 是组装好的控制面组件。
 type Server struct {
-	Handler http.Handler
+	// TenantDomains manages DNS proofs; tests can replace its resolver.
+	TenantDomains *service.TenantDomainService
+	Handler       http.Handler
 	// Nodes 处理节点注册与隧道事件（注册服务与 Tunnel Hub 使用）。
 	Nodes *service.NodeService
 	// InstanceTunnels 兑换实例引导令牌、校验实例主动隧道（注册服务与 Tunnel Hub 使用）。
@@ -362,6 +364,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	breakGlass := service.NewBreakGlassService(db, rec, clk, notifier, instances, lc.Controller, logger.With("component", "break-glass"))
 	bus := pubsub.NewPostgres(db.Pool(), logger)
 	policies := service.NewLifecyclePolicyService(db, rec, clk)
+	tenantDomains := service.NewTenantDomainService(db, rec, clk)
 	snapshots := service.NewSnapshotService(db, rec, snapshotObjects)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
@@ -369,6 +372,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Members:         service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue),
 		ServiceAccounts: service.NewSAService(db, rec, clk),
 		BreakGlass:      breakGlass,
+		TenantDomains:   tenantDomains,
 		Catalog:         service.NewCatalogService(db, rec, clk),
 		Notifications:   service.NewNotificationService(db, rec, clk),
 		SSO: service.NewSSOService(db, rec, box, authSvc,
@@ -439,7 +443,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
-	return &Server{Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
+	return &Server{TenantDomains: tenantDomains, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

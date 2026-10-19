@@ -98,7 +98,8 @@ def sync_detailed(
     """ 账号密码登录
 
      连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-    错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+    错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`R
+    ATE_LIMITED`、`INVALID_ARGUMENT`。
 
     Args:
         body (LoginRequest):
@@ -132,7 +133,8 @@ def sync(
     """ 账号密码登录
 
      连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-    错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+    错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`R
+    ATE_LIMITED`、`INVALID_ARGUMENT`。
 
     Args:
         body (LoginRequest):
@@ -161,7 +163,8 @@ async def asyncio_detailed(
     """ 账号密码登录
 
      连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-    错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+    错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`R
+    ATE_LIMITED`、`INVALID_ARGUMENT`。
 
     Args:
         body (LoginRequest):
@@ -195,7 +198,8 @@ async def asyncio(
     """ 账号密码登录
 
      连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-    错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+    错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`R
+    ATE_LIMITED`、`INVALID_ARGUMENT`。
 
     Args:
         body (LoginRequest):

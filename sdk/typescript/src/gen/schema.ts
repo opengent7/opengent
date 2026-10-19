@@ -21,6 +21,111 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/auth/sso-route": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 按已验证邮箱域名查询租户 SSO 入口
+     * @description 公开接口，按客户端 IP 限流。仅返回有效租户启用的 SSO。错误码：`NOT_FOUND`、`RATE_LIMITED`。
+     */
+    get: operations["getSSORoute"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenant-domains": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 列出租户邮箱域名
+     * @description 租户管理员（SSOManage）。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["listTenantDomains"];
+    put?: never;
+    /**
+     * 登记待验证邮箱域名
+     * @description 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+     */
+    post: operations["createTenantDomain"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenant-domains/{id}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @example tdm_01j9example */
+        id: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * 删除邮箱域名
+     * @description 租户管理员。立即停止该域名的自动加入与强制 SSO。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    delete: operations["deleteTenantDomain"];
+    options?: never;
+    head?: never;
+    /**
+     * 设置已验证域名的自动加入与强制 SSO
+     * @description 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     */
+    patch: operations["updateTenantDomain"];
+    trace?: never;
+  };
+  "/tenant-domains/{id}:verify": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @example tdm_01j9example */
+        id: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 通过 DNS TXT 验证邮箱域名
+     * @description 租户管理员。查询 _opengent-verification.<domain>，TXT 必须精确匹配 opengent-verification=<token>。
+     *     失败为 INVALID_STATE，details 包含 expected_name、expected_value；其他租户已验证为 CONFLICT。
+     *     错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+     */
+    post: operations["verifyTenantDomain"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/auth/login": {
     parameters: {
       query?: never;
@@ -33,7 +138,7 @@ export interface paths {
     /**
      * 账号密码登录
      * @description 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-     *     错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+     *     错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
      */
     post: operations["login"];
     delete?: never;
@@ -75,7 +180,7 @@ export interface paths {
     put?: never;
     /**
      * 验证邮箱并绑定单点登录身份
-     * @description 首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+     * @description 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
      *     验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
      *     成功后按服务端保存并校验的 `return_to` 返回原站内页面。
      *     错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -4365,6 +4470,7 @@ export interface components {
       | "INVALID_CURRENT_PASSWORD"
       | "ACCOUNT_LOCKED"
       | "ACCOUNT_DISABLED"
+      | "SSO_REQUIRED"
       | "PASSWORD_CHANGE_REQUIRED"
       | "WEAK_PASSWORD"
       | "TENANT_SUSPENDED"
@@ -5216,6 +5322,47 @@ export interface components {
       group: string;
       /** @enum {string} */
       role: "tenant_admin" | "member" | "auditor";
+    };
+    SSORoute: {
+      tenant_slug: string;
+      require_sso: boolean;
+    };
+    /**
+     * @example {
+     *       "id": "tdm_01j9example",
+     *       "tenant_id": "tnt_01j9example",
+     *       "domain": "acme.com",
+     *       "verification_token": "random-token",
+     *       "status": "verified",
+     *       "verified_at": "2026-10-19T00:00:00Z",
+     *       "auto_join": true,
+     *       "require_sso": true,
+     *       "txt_record_name": "_opengent-verification.acme.com",
+     *       "txt_record_value": "opengent-verification=random-token",
+     *       "created_by": "usr_01j9example",
+     *       "created_at": "2026-10-19T00:00:00Z",
+     *       "updated_at": "2026-10-19T00:00:00Z"
+     *     }
+     */
+    TenantDomain: {
+      id: string;
+      tenant_id: string;
+      domain: string;
+      /** @description DNS TXT 所需的随机所有权证明，非登录凭据。 */
+      verification_token: string;
+      /** @enum {string} */
+      status: "pending" | "verified";
+      /** Format: date-time */
+      verified_at?: string;
+      auto_join: boolean;
+      require_sso: boolean;
+      txt_record_name: string;
+      txt_record_value: string;
+      created_by: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
     };
     SSOConfig: {
       issuer: string;
@@ -6669,6 +6816,240 @@ export interface operations {
         };
       };
       503: components["responses"]["Error"];
+    };
+  };
+  getSSORoute: {
+    parameters: {
+      query: {
+        /** @example alice@acme.com */
+        email: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 对应租户 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "tenant_slug": "acme",
+           *       "require_sso": true
+           *     }
+           */
+          "application/json": components["schemas"]["SSORoute"];
+        };
+      };
+      404: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+    };
+  };
+  listTenantDomains: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 域名列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": []
+           *     }
+           */
+          "application/json": {
+            items: components["schemas"]["TenantDomain"][];
+            next_page_token?: string;
+          };
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createTenantDomain: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "domain": "acme.com"
+         *     }
+         */
+        "application/json": {
+          domain: string;
+        };
+      };
+    };
+    responses: {
+      /** @description 域名及 DNS TXT 验证说明 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "tdm_01j9example",
+           *       "tenant_id": "tnt_01j9example",
+           *       "domain": "acme.com",
+           *       "verification_token": "random-token",
+           *       "status": "pending",
+           *       "auto_join": false,
+           *       "require_sso": false,
+           *       "txt_record_name": "_opengent-verification.acme.com",
+           *       "txt_record_value": "opengent-verification=random-token",
+           *       "created_by": "usr_01j9example",
+           *       "created_at": "2026-10-19T00:00:00Z",
+           *       "updated_at": "2026-10-19T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["TenantDomain"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  deleteTenantDomain: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @example tdm_01j9example */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已删除 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateTenantDomain: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @example tdm_01j9example */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "auto_join": true,
+         *       "require_sso": true
+         *     }
+         */
+        "application/json": {
+          auto_join?: boolean;
+          require_sso?: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description 已更新的域名 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TenantDomain"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  verifyTenantDomain: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @example tdm_01j9example */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已验证的域名 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TenantDomain"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   login: {

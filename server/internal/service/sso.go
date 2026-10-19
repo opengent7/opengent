@@ -423,7 +423,7 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError s
 	}
 	email, _ := claims["email"].(string)
 	email = domain.NormalizeEmail(email)
-	// IdP 声明必须有效；首次绑定仍须独立邮箱证明，不能只信任 email_verified。
+	// IdP 声明必须有效；已有账号首次绑定仍须独立邮箱证明，不能只信任 email_verified。
 	if verified, _ := claims["email_verified"].(bool); !verified || !validEmail(email) {
 		return nil, t.ID, email, ssoErr("email_not_verified", nil)
 	}
@@ -438,6 +438,13 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError s
 	name, _ := claims["name"].(string)
 	user, err := s.identityUser(ctx, t.ID, prov.Issuer, idToken.Subject)
 	if errors.Is(err, pgx.ErrNoRows) {
+		tokens, joinErr := s.autoJoinDomain(ctx, t, prov.Issuer, idToken.Subject, email, name, role)
+		if joinErr != nil {
+			return nil, t.ID, email, joinErr
+		}
+		if tokens != nil {
+			return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo}, t.ID, email, nil
+		}
 		err = s.requestEmailVerification(ctx, t, prov.Issuer, idToken.Subject, email, name,
 			domain.GroupsFromClaim(claims[prov.GroupsClaim]), st.ReturnTo)
 		if err == nil {

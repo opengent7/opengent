@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-19（M5 G：Docker 目标上的 gVisor）
+> 最后核对：2026-10-19（M5 G：Docker 目标上的 gVisor；M5 T3：域名与 SSO）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -126,7 +126,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 - Access Token：Ed25519 签名的 JWT（15 分钟，D-014），控制面与 Gateway 共用签名密钥；Refresh Token 为不透明令牌，按登录会话族轮换，宽限期外重放会吊销整个会话族。Web 端 Refresh Token 放在 `__Host-og_refresh` Cookie（Secure、HttpOnly、SameSite=Strict、Path=/）。刷新成功与轮换在同一事务中写 `refreshToken` / `session` 审计；拒绝和请求绑定失败也记录审计，令牌及其哈希不进入参数。格式错误或查不到的 Refresh Token 无法归属到会话，按来源 IP 限流：沿用 `auth.login_rate_limit` / `auth.login_rate_window`（默认每分钟 20 次），与登录分开计数；超出时返回 `429 RATE_LIMITED` 与 `Retry-After`，不写审计。能查到会话的令牌（包括有效、已轮换和已过期的令牌）不消耗该额度。
 - 桌面端登录（OAuth 2.0 原生应用授权码 + PKCE，RFC 8252 / 7636）：客户端在系统浏览器中打开 `/admin/native-login?code_challenge=…&redirect_uri=opengent://auth/callback&state=…`，用户以账号密码或租户 OIDC 登录后，页面调用 `POST /auth/native/authorizations` 取得一次性授权码并跳回客户端；客户端用 `POST /auth/native/token` 以授权码与 `code_verifier` 换取令牌（Refresh Token 只在响应体中返回，由客户端存系统钥匙串），每次兑换开始一个独立的登录会话。授权码只存哈希、2 分钟有效、只能兑换一次，绑定 S256 挑战值与跳回地址（`auth.native_redirect_uris`，只接受自定义协议或回环 http）；任何不匹配都作废授权码，已兑换的授权码被重放时吊销它开始的会话。
-- 本地账号 Argon2id；登录限流与连续失败锁定；首次启动生成超级管理员初始密码（写入 0600 文件，首次登录必须修改）。租户级 OIDC：授权码 + PKCE，组声明映射角色，Client Secret 信封加密。首次身份绑定必须独立验证邮箱，后续按 `(tenant_id, issuer, subject)` 登录；超级管理员禁止绑定。生产 OIDC HTTP 客户端只允许 HTTPS 公网目的地，在实际拨号时检查 IP，元数据地址始终拒绝；仅 development 模式允许回环 HTTP。
+- 本地账号 Argon2id；登录限流与连续失败锁定；首次启动生成超级管理员初始密码（写入 0600 文件，首次登录必须修改）。租户级 OIDC：授权码 + PKCE，组声明映射角色，Client Secret 信封加密。首次身份绑定默认独立验证邮箱；本租户已验证域名开启自动加入且平台尚无该邮箱账号时可以直接加入（见 `spec-access-control.md`）。后续按 `(tenant_id, issuer, subject)` 登录；超级管理员禁止绑定。生产 OIDC HTTP 客户端只允许 HTTPS 公网目的地，在实际拨号时检查 IP，元数据地址始终拒绝；仅 development 模式允许回环 HTTP。
 - 首次 SSO 邮件验证前，通过不消费令牌的预览接口显示可信租户名；令牌从地址栏片段移入页面内存。验证令牌消费、身份绑定、成员同步、会话创建与成功审计在同一事务中完成，临时错误回滚后可重试。原 `return_to` 随验证记录保存，成功响应再次校验站内路径。等待邮件验证属于正常绑定过程，不计作登录失败。
 - PostgreSQL 行级安全：应用以 `opengent_app` 角色查询，事务内设置作用域（`store.WithScope`）；未设置作用域时读不到租户数据。`audit_logs` 撤销了该角色的 UPDATE / DELETE 权限。
 - `tenants` / `memberships` 的 RLS 保留当前用户所属租户的读取路径，供 `/me` 与租户解析使用；写入仍要求显式租户或平台作用域。OIDC state 与邮箱验证表均启用 FORCE RLS。

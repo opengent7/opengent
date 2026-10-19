@@ -22,6 +22,8 @@ tags:
     description: 当前用户
   - name: tenants
     description: 租户
+  - name: domains
+    description: 租户邮箱域名与验证
   - name: projects
     description: 项目
   - name: plans
@@ -96,6 +98,216 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /auth/sso-route:
+    get:
+      operationId: getSSORoute
+      tags: [auth]
+      summary: 按已验证邮箱域名查询租户 SSO 入口
+      description: 公开接口，按客户端 IP 限流。仅返回有效租户启用的 SSO。错误码：`NOT_FOUND`、`RATE_LIMITED`。
+      security: []
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 254
+          example: alice@acme.com
+      responses:
+        "200":
+          description: 对应租户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SSORoute"
+              example: {tenant_slug: acme, require_sso: true}
+        "404":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+
+  /tenant-domains:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listTenantDomains
+      tags: [domains]
+      summary: 列出租户邮箱域名
+      description: 租户管理员（SSOManage）。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 域名列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/TenantDomain"
+                  next_page_token:
+                    type: string
+              example: {items: []}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createTenantDomain
+      tags: [domains]
+      summary: 登记待验证邮箱域名
+      description: 租户管理员。域名转为小写，必须是非 IP 的有效 DNS 名称且不能是公共后缀。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain]
+              properties:
+                domain:
+                  type: string
+                  maxLength: 253
+            example: {domain: acme.com}
+      responses:
+        "201":
+          description: 域名及 DNS TXT 验证说明
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantDomain"
+              example:
+                id: tdm_01j9example
+                tenant_id: tnt_01j9example
+                domain: acme.com
+                verification_token: random-token
+                status: pending
+                auto_join: false
+                require_sso: false
+                txt_record_name: _opengent-verification.acme.com
+                txt_record_value: opengent-verification=random-token
+                created_by: usr_01j9example
+                created_at: "2026-10-19T00:00:00Z"
+                updated_at: "2026-10-19T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /tenant-domains/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        example: tdm_01j9example
+    patch:
+      operationId: updateTenantDomain
+      tags: [domains]
+      summary: 设置已验证域名的自动加入与强制 SSO
+      description: 租户管理员。仅 verified 可更新；require_sso=true 要求租户 SSO 已启用。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                auto_join:
+                  type: boolean
+                require_sso:
+                  type: boolean
+            example: {auto_join: true, require_sso: true}
+      responses:
+        "200":
+          description: 已更新的域名
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantDomain"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteTenantDomain
+      tags: [domains]
+      summary: 删除邮箱域名
+      description: 租户管理员。立即停止该域名的自动加入与强制 SSO。错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /tenant-domains/{id}:verify:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        example: tdm_01j9example
+    post:
+      operationId: verifyTenantDomain
+      tags: [domains]
+      summary: 通过 DNS TXT 验证邮箱域名
+      description: |
+        租户管理员。查询 _opengent-verification.<domain>，TXT 必须精确匹配 opengent-verification=<token>。
+        失败为 INVALID_STATE，details 包含 expected_name、expected_value；其他租户已验证为 CONFLICT。
+        错误码：`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 已验证的域名
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantDomain"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /auth/login:
     post:
       operationId: login
@@ -103,7 +315,7 @@ paths:
       summary: 账号密码登录
       description: |
         连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-        错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+        错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
       security: []
       requestBody:
         required: true
@@ -180,7 +392,7 @@ paths:
       tags: [auth]
       summary: 验证邮箱并绑定单点登录身份
       description: |
-        首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
+        需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
         验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
         成功后按服务端保存并校验的 `return_to` 返回原站内页面。
         错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
@@ -9130,6 +9342,7 @@ components:
         - INVALID_CURRENT_PASSWORD
         - ACCOUNT_LOCKED
         - ACCOUNT_DISABLED
+        - SSO_REQUIRED
         - PASSWORD_CHANGE_REQUIRED
         - WEAK_PASSWORD
         - TENANT_SUSPENDED
@@ -10667,6 +10880,64 @@ components:
         role:
           type: string
           enum: [tenant_admin, member, auditor]
+
+    SSORoute:
+      type: object
+      required: [tenant_slug, require_sso]
+      properties:
+        tenant_slug:
+          type: string
+        require_sso:
+          type: boolean
+    TenantDomain:
+      type: object
+      required: [id, tenant_id, domain, verification_token, status, auto_join, require_sso, txt_record_name, txt_record_value, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        domain:
+          type: string
+        verification_token:
+          type: string
+          description: DNS TXT 所需的随机所有权证明，非登录凭据。
+        status:
+          type: string
+          enum: [pending, verified]
+        verified_at:
+          type: string
+          format: date-time
+        auto_join:
+          type: boolean
+        require_sso:
+          type: boolean
+        txt_record_name:
+          type: string
+        txt_record_value:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      example:
+        id: tdm_01j9example
+        tenant_id: tnt_01j9example
+        domain: acme.com
+        verification_token: random-token
+        status: verified
+        verified_at: "2026-10-19T00:00:00Z"
+        auto_join: true
+        require_sso: true
+        txt_record_name: _opengent-verification.acme.com
+        txt_record_value: opengent-verification=random-token
+        created_by: usr_01j9example
+        created_at: "2026-10-19T00:00:00Z"
+        updated_at: "2026-10-19T00:00:00Z"
 
     SSOConfig:
       type: object
