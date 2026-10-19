@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | B3 | 已完成 | #130 | Admin Web：实例详情的受控访问卡片、独立审批页（成员可打开）、安全策略中的审批方式；由 Codex 实现、我审核（去掉了 Admin Web 中多余的 connect 调用）。用户 Web 的只读打开页随 B4 |
 | P2 | 已完成 | #133 | 仅托管能力策略：租户变更触发同步，清理个人 Skill / MCP、禁用个人插件并记录名称审计 |
-| T1 | 已完成 | 见提交 | 租户删除宽限期与清除；顺带修复 V1 后 controller_reliability_test 的列数 |
+| T1 | 已完成 | #137 | 租户删除宽限期与清除；顺带修复 V1 后 controller_reliability_test 的列数 |
 | V1 | 已完成 | #136 | 实例 `:upgrade`：运行中重启生效，休眠 / 停止下次启动生效（`pending_runtime_version_id`）；操作类型复用 restart |
 | G | 进行中 | #135 | 允许 Docker 规格使用 gvisor（Kata 仍只在 K8s），Admin Web 提示节点需装 runsc；调度、运行时上报与 `--runtime runsc` 原已具备。真实主机验收待测试机可用（今晚两台测试机都连不上） |
 | P3 | 已完成 | #132 | 服务端 `GET /usage/report`（按项目 / 成员 / 实例 / 机器 / 规格，时区与项目管理员范围）与 CSV 导出；Admin Web 用量页面（由 Codex 实现、我审核） |
