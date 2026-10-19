@@ -2033,6 +2033,75 @@ func (q *Queries) SetInstancePlacement(ctx context.Context, arg SetInstancePlace
 	return err
 }
 
+const setInstanceRecoveryRuntime = `-- name: SetInstanceRecoveryRuntime :one
+UPDATE agent_instances SET runtime_version_id = $1,
+    image = $2, updated_at = now()
+WHERE agent_instances.tenant_id = $3 AND agent_instances.id = $4
+  AND EXISTS (SELECT 1 FROM instance_recoveries r
+              WHERE r.tenant_id = agent_instances.tenant_id AND r.instance_id = agent_instances.id
+                AND r.snapshot_id IS NOT NULL)
+RETURNING agent_instances.id, agent_instances.tenant_id, agent_instances.project_id, agent_instances.owner_id, agent_instances.name, agent_instances.state, agent_instances.desired_state, agent_instances.target_id, agent_instances.node_id, agent_instances.instance_class, agent_instances.cpu_millis, agent_instances.memory_bytes, agent_instances.disk_bytes, agent_instances.runtime_version_id, agent_instances.image, agent_instances.sandbox_runtime, agent_instances.actual_state, agent_instances.actual_detail, agent_instances.status_reason, agent_instances.status_message, agent_instances.delete_after, agent_instances.pinned, agent_instances.last_active_at, agent_instances.state_changed_at, agent_instances.created_at, agent_instances.updated_at, agent_instances.sandbox_level, agent_instances.keep_awake_until, agent_instances.session_revoke_version, agent_instances.actual_state_changed_at, agent_instances.node_recovery_attempts, agent_instances.node_recovery_not_before, agent_instances.tunnel_cert_serial, agent_instances.snapshot_key, agent_instances.reclaim_notice_ref, agent_instances.reclaim_notice_day, agent_instances.reclaim_notice_at, agent_instances.archive_snapshot_id, agent_instances.archive_expires_at
+`
+
+type SetInstanceRecoveryRuntimeParams struct {
+	RuntimeVersionID string
+	Image            string
+	TenantID         string
+	ID               string
+}
+
+func (q *Queries) SetInstanceRecoveryRuntime(ctx context.Context, arg SetInstanceRecoveryRuntimeParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, setInstanceRecoveryRuntime,
+		arg.RuntimeVersionID,
+		arg.Image,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+	)
+	return i, err
+}
+
 const setInstanceSnapshotKey = `-- name: SetInstanceSnapshotKey :one
 UPDATE agent_instances SET snapshot_key = coalesce(snapshot_key, $1), updated_at = now()
 WHERE tenant_id = $2 AND id = $3

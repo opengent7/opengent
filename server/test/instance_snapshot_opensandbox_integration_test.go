@@ -32,7 +32,7 @@ import (
 
 // TestInstanceSnapshotAndRebuildOnOpenSandbox 覆盖沙箱平台目标上的快照与重建（M2 完成标准第 5 项）：真实控制面把实例调度到
 // 本机 Docker 后端的 OpenSandbox，实例经实例主动隧道连入；Runtime Agent 经本地 CONNECT 入口与隧道出站把快照写入对象
-// 存储（沙箱的网络策略只放行 Gateway）；重建删除沙箱与命名卷后重新创建并恢复，数据完整。设置
+// 存储（沙箱的网络策略只放行 Gateway）；重建只替换计算沙箱、保留命名卷，并恢复受保护的快照，数据完整。设置
 // OPENGENT_TEST_OPENSANDBOX=1 时运行。
 func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_OPENSANDBOX") != "1" {
@@ -103,8 +103,8 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	}
 
 	// 沙箱只能访问 Gateway：注册服务与 Hub 监听所有地址，以 Docker 默认网桥上的宿主机地址公布。
-	enrollListen, enrollPublic := reachableFromContainers(t)
-	hubListen, hubPublic := reachableFromContainers(t)
+	enrollListen, enrollPublic := openSandboxPlatformAddress(t)
+	hubListen, hubPublic := openSandboxPlatformAddress(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.Tunnel.EnrollListenAddr, cfg.Tunnel.EnrollPublicAddr, cfg.Tunnel.HubPublicAddr = enrollListen, enrollPublic, hubPublic
 		cfg.Lifecycle.EnsureTimeout = 5 * time.Minute
@@ -151,7 +151,7 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
 	inst := provider.Instance{ID: id, TenantID: w.tenantA, TargetID: target}
-	harness := &openSandboxHarness{target: sandbox.Target{Endpoint: osbEndpoint, APIKey: openSandboxAPIKey}}
+	harness := &openSandboxHarness{driver: driver, target: sandbox.Target{Endpoint: osbEndpoint, APIKey: openSandboxAPIKey}}
 	t.Cleanup(func() {
 		if t.Failed() {
 			if sid, _, _ := harness.sandboxOf(context.Background(), inst); sid != "" {
@@ -159,7 +159,7 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 				t.Logf("sandbox logs:\n%s", out)
 			}
 		}
-		_ = driver.Delete(context.Background(), sandbox.Target{Endpoint: osbEndpoint, APIKey: openSandboxAPIKey}, provider.DeleteRequest{Instance: inst})
+		harness.cleanup(t, inst)
 	})
 	running := lp.waitState(t, id, "running")
 	if running.str("target_id") != target || running.str("node_id") != "" {
@@ -190,15 +190,20 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 
 	// 运行中的沙箱实例：快照后回到 running。
 	run("mkdir -p /workspace/proj /home/agent/.t3 && printf v1 > /workspace/proj/data.txt && printf v1 > /home/agent/.t3/state")
+	run("ln -s data.txt /workspace/proj/link && ln -s state /home/agent/.t3/link")
 	r = c.do(http.MethodPost, "/instances/"+id+":snapshot", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
+	snapshotV1, _ := opOf(r)["snapshot_id"].(string)
+	if snapshotV1 == "" {
+		t.Fatal("snapshot operation without snapshot_id")
+	}
 	if res := waitOp(opOf(r)["id"].(string)); res["status"] != "succeeded" {
 		t.Fatalf("snapshot of a running sandbox instance: %v", res)
 	}
 	lp.waitState(t, id, "running")
 	oldSandbox, _, _ := harness.sandboxOf(ctx, inst)
 
-	// 重建：重建前快照 → 删除沙箱与命名卷 → 重新创建 → 恢复，数据完整。
+	// 重建：重建前快照 → 替换计算沙箱（命名卷保留）→ 恢复，数据完整。
 	run("printf v2 > /workspace/proj/data.txt && printf v2 > /home/agent/.t3/state")
 	r = c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
@@ -213,4 +218,22 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	if got := run("cat /workspace/proj/data.txt; echo; cat /home/agent/.t3/state"); got != "v2\nv2" {
 		t.Fatalf("data after rebuild = %q", got)
 	}
+	if got := run("cat /workspace/proj/link; echo; cat /home/agent/.t3/link"); got != "v2\nv2" {
+		t.Fatalf("symlinks after rebuild = %q", got)
+	}
+
+	// Selecting an older snapshot must replace retained trees exactly. Files
+	// created after that snapshot cannot leak into restored data, and existing
+	// symlinks must not make a second extraction fail with EEXIST.
+	run("printf newer > /workspace/proj/newer && printf newer > /home/agent/.t3/newer")
+	r = c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{"snapshot_id": snapshotV1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	if res := waitOp(opOf(r)["id"].(string)); res["status"] != "succeeded" {
+		t.Fatalf("restore selected snapshot onto retained volumes: %v", res)
+	}
+	lp.waitState(t, id, "running")
+	if got := run("cat /workspace/proj/link; echo; cat /home/agent/.t3/link"); got != "v1\nv1" {
+		t.Fatalf("selected snapshot symlink contents = %q", got)
+	}
+	run("test ! -e /workspace/proj/newer && test ! -e /home/agent/.t3/newer")
 }

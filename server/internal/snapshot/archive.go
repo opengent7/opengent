@@ -108,19 +108,260 @@ func packRoot(tw *tar.Writer, name, dir string) error {
 	})
 }
 
-// Unpack 从 r 解压并恢复各目录（目录应为空的新卷）。归档项必须位于已知的顶层目录之下、不含 ".." 与绝对路径；写入
-// 经 os.Root 进行，不会经由归档中先前创建的符号链接写到目录之外。去掉 setuid / setgid 位。
+// Unpack validates and stages the complete archive before replacing persistent data.
+// Staging uses the destination volumes; insufficient space leaves existing data intact.
 func Unpack(r io.Reader, roots Roots) error {
-	zr, err := zstd.NewReader(r, zstd.WithDecoderMaxWindow(maxDecoderWindow), zstd.WithDecoderConcurrency(1))
+	input := &restoreSource{Reader: r}
+	zr, err := zstd.NewReader(input, zstd.WithDecoderMaxWindow(maxDecoderWindow), zstd.WithDecoderConcurrency(1))
 	if err != nil {
 		return err
 	}
 	defer zr.Close()
-	return UnpackTar(zr, roots)
+	return restoreArchive(zr, roots, func() error {
+		// A decoder can stop at its frame boundary before observing the framing or
+		// authentication result of its source. Verify that source independently.
+		_, err := io.Copy(io.Discard, input)
+		return err
+	})
 }
 
-// UnpackTar 与 Unpack 相同但输入是未压缩的 tar 流（格式 v2）。
+// UnpackTar restores an uncompressed archive, replacing rather than merging existing data.
+// Publication across volumes is not atomic: an interrupted publication must be retried
+// from the same protected snapshot before the instance is made available.
 func UnpackTar(r io.Reader, roots Roots) error {
+	return restoreArchive(r, roots, nil)
+}
+
+func restoreArchive(r io.Reader, roots Roots, verifySource func() error) error {
+	staged := Roots{}
+	type destination struct {
+		root     *os.Root
+		stage    string
+		mode     fs.FileMode
+		writable bool
+	}
+	destinations := map[string]*destination{}
+	defer func() {
+		for _, d := range destinations {
+			if d.stage != "" {
+				_ = removeRestoreEntry(d.root, d.stage)
+			}
+			if d.writable {
+				_ = d.root.Chmod(".", d.mode)
+			}
+			_ = d.root.Close()
+		}
+	}()
+	names := make([]string, 0, len(roots))
+	for name, dir := range roots {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return err
+		}
+		info, err := root.Stat(".")
+		if err != nil {
+			_ = root.Close()
+			return err
+		}
+		d := &destination{root: root, mode: info.Mode()}
+		destinations[name] = d
+		stage, err := os.MkdirTemp(dir, ".opengent-restore-")
+		if errors.Is(err, fs.ErrPermission) {
+			// A previous snapshot may have made an agent-owned root read-only.
+			// Restore its permissions on failure; root-owned writable mounts need no chmod.
+			if err = root.Chmod(".", info.Mode()|0o700); err != nil {
+				return err
+			}
+			d.writable = true
+			stage, err = os.MkdirTemp(dir, ".opengent-restore-")
+		}
+		if err != nil {
+			return err
+		}
+		d.stage = filepath.Base(stage)
+		staged[name] = stage
+		names = append(names, name)
+	}
+	if err := unpackTar(r, staged); err != nil {
+		return err
+	}
+	// Read past tar's end marker: the encrypted/compressed upstream may only report
+	// truncation or failed authentication when its final frame has been consumed.
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		return fmt.Errorf("finish snapshot stream: %w", err)
+	}
+	if verifySource != nil {
+		if err := verifySource(); err != nil {
+			return fmt.Errorf("verify snapshot source: %w", err)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		d := destinations[name]
+		// Persist the staging directory's parent entry before removing original data.
+		if err := syncRestoreDirectory(d.root, "."); err != nil {
+			return err
+		}
+		info, err := d.root.Stat(d.stage)
+		if err != nil {
+			return err
+		}
+		// The staged root can itself be read-only according to the archive.
+		if err := d.root.Chmod(d.stage, info.Mode()|0o700); err != nil {
+			return err
+		}
+		old, err := restoreEntries(d.root, ".")
+		if err != nil {
+			return err
+		}
+		for _, entry := range old {
+			if entry.Name() != d.stage {
+				if err := removeRestoreEntry(d.root, entry.Name()); err != nil {
+					return fmt.Errorf("reset %s: %w", name, err)
+				}
+			}
+		}
+		entries, err := restoreEntries(d.root, d.stage)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			from := path.Join(d.stage, entry.Name())
+			var mode fs.FileMode
+			var mtime time.Time
+			if entry.IsDir() {
+				info, err := entry.Info()
+				if err != nil {
+					return err
+				}
+				mode = info.Mode()
+				mtime = info.ModTime()
+				// Some hosts require the directory itself to be writable for rename.
+				if err := d.root.Chmod(from, mode|0o700); err != nil {
+					return err
+				}
+			}
+			if err := d.root.Rename(from, entry.Name()); err != nil {
+				return fmt.Errorf("publish %s: %w", name, err)
+			}
+			if entry.IsDir() {
+				if err := finishRestoreDirectory(d.root, entry.Name(), mode, mtime); err != nil {
+					return err
+				}
+			}
+		}
+		// Rename changes both directories. Persist the source before removing it,
+		// then persist the destination below before reporting a successful restore.
+		if err := syncRestoreDirectory(d.root, d.stage); err != nil {
+			return err
+		}
+		if err := d.root.Remove(d.stage); err != nil {
+			return err
+		}
+		d.stage = ""
+		if err := finishRestoreDirectory(d.root, ".", info.Mode(), info.ModTime()); err != nil {
+			return err
+		}
+		d.writable = false
+	}
+	return nil
+}
+
+// syncAndCloseRestore preserves either failure: reporting success releases the recovery pin.
+func syncAndCloseRestore(f *os.File) error {
+	return errors.Join(f.Sync(), f.Close())
+}
+
+func syncRestoreDirectory(root *os.Root, name string) error {
+	f, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	return syncAndCloseRestore(f)
+}
+
+func finishRestoreDirectory(root *os.Root, name string, mode fs.FileMode, mtime time.Time) error {
+	// Open before chmod: the archived mode may deny subsequent reads. These paths
+	// are directory entries, never archived symlinks; os.Root also prevents escape.
+	f, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	if err := root.Chmod(name, mode); err != nil && (name != "." || !errors.Is(err, fs.ErrPermission)) {
+		return errors.Join(err, f.Close())
+	}
+	if err := root.Chtimes(name, mtime, mtime); err != nil && (name != "." || !errors.Is(err, fs.ErrPermission)) {
+		return errors.Join(err, f.Close())
+	}
+	return syncAndCloseRestore(f)
+}
+
+func restoreEntries(root *os.Root, name string) ([]fs.DirEntry, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return f.ReadDir(-1)
+}
+
+// removeRestoreEntry never follows symlinks and handles read-only archived directories.
+func removeRestoreEntry(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		if err := root.Chmod(name, info.Mode()|0o700); err != nil {
+			return err
+		}
+		entries, err := restoreEntries(root, name)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := removeRestoreEntry(root, path.Join(name, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return root.Remove(name)
+}
+
+type archiveReader struct {
+	io.Reader
+	physicalEOF bool
+}
+
+// restoreSource remembers failures even when a decoder consumes them while finishing a frame.
+type restoreSource struct {
+	io.Reader
+	failure error
+}
+
+func (r *restoreSource) Read(p []byte) (int, error) {
+	if r.failure != nil {
+		return 0, r.failure
+	}
+	n, err := r.Reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.failure = err
+	}
+	return n, err
+}
+
+func (r *archiveReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n == 0 && errors.Is(err, io.EOF) {
+		r.physicalEOF = true
+	}
+	return n, err
+}
+
+func unpackTar(r io.Reader, roots Roots) error {
 	opened := map[string]*os.Root{}
 	defer func() {
 		for _, root := range opened {
@@ -134,7 +375,9 @@ func UnpackTar(r io.Reader, roots Roots) error {
 		mtime time.Time
 	}
 	var dirs []dirTime
-	tr := tar.NewReader(r)
+	input := &archiveReader{Reader: r}
+	tr := tar.NewReader(input)
+	seen := map[string]bool{}
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -149,6 +392,10 @@ func UnpackTar(r io.Reader, roots Roots) error {
 			return fmt.Errorf("%w: %q", ErrUnsafeEntry, hdr.Name)
 		}
 		if rest == "" {
+			if hdr.Typeflag != tar.TypeDir {
+				return fmt.Errorf("%w: root %q is not a directory", ErrUnsafeEntry, top)
+			}
+			seen[top] = true
 			rest = "."
 		}
 		if !filepath.IsLocal(rest) {
@@ -185,13 +432,13 @@ func UnpackTar(r io.Reader, roots Roots) error {
 				_ = f.Close()
 				return fmt.Errorf("%s: %w", hdr.Name, err)
 			}
-			if err := f.Close(); err != nil {
-				return err
-			}
 			if err := root.Chmod(rest, mode); err != nil {
-				return err
+				return errors.Join(err, f.Close())
 			}
 			if err := root.Chtimes(rest, hdr.ModTime, hdr.ModTime); err != nil {
+				return errors.Join(err, f.Close())
+			}
+			if err := syncAndCloseRestore(f); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -206,14 +453,19 @@ func UnpackTar(r io.Reader, roots Roots) error {
 			return fmt.Errorf("%w: %q (type %c)", ErrUnsafeEntry, hdr.Name, hdr.Typeflag)
 		}
 	}
+	if input.physicalEOF {
+		return fmt.Errorf("snapshot tar end marker: %w", io.ErrUnexpectedEOF)
+	}
+	for name := range roots {
+		if !seen[name] {
+			return fmt.Errorf("snapshot archive is missing root %q", name)
+		}
+	}
 	// 目录的权限与时间最后设置：先设置会妨碍写入其中的文件（只读目录）或被写入改掉修改时间。
 	// 卷的根目录属于平台的卷布局（K8s 的 subPath 目录由 kubelet 以 root 创建，agent 只有组写权限），不能修改时保持原样。
 	for i := len(dirs) - 1; i >= 0; i-- {
 		d := dirs[i]
-		if err := d.root.Chmod(d.rel, d.mode); err != nil && (d.rel != "." || !errors.Is(err, fs.ErrPermission)) {
-			return err
-		}
-		if err := d.root.Chtimes(d.rel, d.mtime, d.mtime); err != nil && (d.rel != "." || !errors.Is(err, fs.ErrPermission)) {
+		if err := finishRestoreDirectory(d.root, d.rel, d.mode, d.mtime); err != nil {
 			return err
 		}
 	}

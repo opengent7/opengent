@@ -1,7 +1,7 @@
 # 执行目标与 Provider
 
 > 状态：有效
-> 最后核对：2026-10-19（M4：SSH 主机目标）
+> 最后核对：2026-10-19（基线提交 36da987；D-068：数据保留与清理语义）
 > 关联代码：server/internal/lifecycle/provider.go、server/internal/provider/、server/internal/provider/node/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/provider/providertest/、server/internal/app/server.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/instance_tunnel.go、server/test/provider_conformance_*_integration_test.go
 
 需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
@@ -14,11 +14,13 @@
 | --- | --- |
 | `Ensure` | 让实例达到运行状态（创建或调和，幂等）：镜像、资源、沙箱运行时与引导变量（平台 CA、实例 ID、实例证书的引导令牌） |
 | `Stop` | 停止实例并保留持久数据（休眠与停止共用，区别只在控制面） |
-| `Delete` | 删除实例的计算资源与持久数据 |
+| `Delete` | 最终清除计算资源与持久数据；`DeleteRequest.Rebuild=true` 表示已有受保护快照的重建阶段，允许保留独立持久卷。不能确认最终数据清理时必须报错 |
 | `Dial` | 打开到实例端口（Runtime Agent 的 7443 / 7444）的连接：节点隧道或实例主动隧道 |
 | `Capabilities` | 目标的能力声明（下表） |
 
 每次 `Ensure` / `Stop` / `Delete` 只下发一次尝试，尝试编号为 `<操作 ID>.<发送次数>`。实现可以异步执行：节点型目标由节点经 NodeService 回报结果，沙箱平台由 Router 在后台调用平台后以 `Controller.RecordProviderResult` 写回；两者都写到操作记录（只接受当前这一次发送），控制器在等待阶段读取，超过上限（`lifecycle.ensure_timeout`，默认 15 分钟）按失败处理。重复下发同一次尝试不改变结果。
+
+`EnsureRequest.AllowCreateData` 仅在首次创建、或具有可用且受保护恢复来源的恢复阶段为 true。OpenSandbox 以它控制缺失卷的创建；普通启动和快照准备为 false，不能以空卷替代原数据。Failed 自动替换只适用于确认采用独立保留卷的沙箱；旧版未知策略不得删除。恢复来源由控制面持久化保护，跨重试语义见 `spec-snapshots.md`（D-068）。
 
 控制器的 `ProviderFor` 按实例的位置选择实现：有节点、尚未放置或目标不是沙箱平台时用节点型实现 `provider/node`；没有节点且目标类型为 `sandbox` 时用 `provider/sandbox.Router`（目标类型在进程内缓存）。"已放置"对有节点的目标看节点，对没有节点的目标看目标。
 
@@ -56,7 +58,7 @@
 
 快照与重建（M2 完成标准第 5 项）与节点型目标相同，Runtime Agent 经实例主动隧道的出站访问对象存储（`spec-snapshots.md`）。
 
-生命周期（U5 第二步）：调度先在自有机器上选节点，没有容量时才使用沙箱目标（§8.8.1：自有基础设施是默认形态，沙箱平台应对弹性峰值）——候选是规格允许、凭据健康且未达并发限额的沙箱目标，负载比例最低者优先（`domain.PickSandboxTarget`）；要求 gVisor 及以上的规格暂不调度到沙箱目标。放置后 `node_id` 为空、`target_id` 为沙箱目标；已放置的实例只回到原目标。控制器的 `ProviderFor` 按目标类型选择 Provider（类型缓存），沙箱目标交给 `provider/sandbox.Router`：每次调用前读取目标的驱动、Endpoint 与解密后的 API Key（不缓存 Key），在后台调用驱动（创建 / 恢复、暂停、删除），完成后以 `Controller.RecordProviderResult` 写回本次尝试的结果（只接受当前这一次发送、且实例没有节点），控制器在等待阶段读取，与节点回报相同；`Dial` 经实例主动隧道。休眠映射为平台暂停，删除先停止、清除时删除平台上的沙箱。
+生命周期（U5 第二步）：调度先在自有机器上选节点，没有容量时才使用沙箱目标（§8.8.1：自有基础设施是默认形态，沙箱平台应对弹性峰值）——候选是规格允许、凭据健康且未达并发限额的沙箱目标，负载比例最低者优先（`domain.PickSandboxTarget`）；要求 gVisor 及以上的规格暂不调度到沙箱目标。放置后 `node_id` 为空、`target_id` 为沙箱目标；已放置的实例只回到原目标。控制器的 `ProviderFor` 按目标类型选择 Provider（类型缓存），沙箱目标交给 `provider/sandbox.Router`：每次调用前读取目标的驱动、Endpoint 与解密后的 API Key（不缓存 Key），在后台调用驱动（创建 / 恢复、暂停、删除），完成后以 `Controller.RecordProviderResult` 写回本次尝试的结果（只接受当前这一次发送、且实例没有节点），控制器在等待阶段读取，与节点回报相同；`Dial` 经实例主动隧道。休眠映射为平台暂停，删除先停止；最终清除必须确认持久数据已清理。OpenSandbox 当前缺少独立卷删除 API，清除报告 `DATA_CLEANUP_REQUIRED` 并保留记录和配额，不能把沙箱消失当作清除完成。
 
 驱动接口 `sandbox.Driver`：`Check`（用 API Key 校验连通性与授权）、`Ensure`（创建或恢复直到平台确认运行，幂等）、`Stop`（暂停）、`Delete`；方法同步执行到平台给出结果，Router 在后台调用并回报，单次调用的上限与控制器的启动上限一致。驱动可以另外实现：
 
@@ -74,7 +76,7 @@
 
 ## 一致性测试
 
-每个执行目标的实现都必须通过同一组 Provider 一致性测试（`provider/providertest.Run`，PRD §8.8.3 第 8 点）；沙箱平台驱动通过后才注册。用例按顺序共用一个实例：能力声明完整 → `Ensure` 使实例运行 → 同一次尝试重复下发结果不变 → `Dial` 到达 Runtime Agent 的控制端口（mTLS，`/v1/status` 带版本）→ 以 agent 写入家目录与 Workspace → `Stop` 后实例仍存在 → 再次 `Ensure` 后两处数据完整 → `Delete` 后什么也不留下。快照与恢复不经 Provider（经 Runtime Agent 的控制 API，见 `spec-snapshots.md`），这一步跳过。
+每个执行目标的实现都必须通过同一组 Provider 一致性测试（`provider/providertest.Run`，PRD §8.8.3 第 8 点）；沙箱平台驱动通过后才注册。用例按顺序共用一个实例：能力声明完整 → `Ensure` 使实例运行 → 同一次尝试重复下发结果不变 → `Dial` 到达 Runtime Agent 的控制端口（mTLS，`/v1/status` 带版本）→ 以 agent 写入家目录与 Workspace → `Stop` 后实例仍存在 → 再次 `Ensure` 后两处数据完整 → `Delete` 后什么也不留下；不具备独立卷清理接口的 OpenSandbox 改用 `RetainedDeleteHarness` 检查明确的清理未完成错误及数据保留，测试 Harness 另行清理本次资源。该例外不表示其生产清理能力已完成。快照与恢复不经 Provider（经 Runtime Agent 的控制 API，见 `spec-snapshots.md`），这一步跳过。
 
 | 实现 | 测试 | 运行条件 |
 | --- | --- | --- |

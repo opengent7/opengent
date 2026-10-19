@@ -40,6 +40,13 @@ type Harness interface {
 	Timeout() time.Duration
 }
 
+// RetainedDeleteHarness verifies an explicit incomplete purge when the upstream
+// cannot safely delete persistent storage independently of compute resources.
+// Other providers must continue to satisfy complete deletion below.
+type RetainedDeleteHarness interface {
+	VerifyRetainedDelete(ctx context.Context, inst provider.Instance, deleteErr error) error
+}
+
 // 持久数据的两个位置（需求文档 §8.2）：家目录与 Workspace。
 var markers = []string{"/home/agent/.og-conformance", "/workspace/.og-conformance"}
 
@@ -79,6 +86,8 @@ func Run(t *testing.T, h Harness) {
 			t.Fatal(err)
 		}
 		waitFor(t, h, inst, "running", func(o Observation) bool { return o.Running })
+		// Creation permission must not survive into later starts or retries.
+		req.AllowCreateData = false
 	})
 	step("ensure is idempotent", func(t *testing.T) {
 		// 同一次尝试重复下发（控制器重试或回报丢失时会发生）不改变结果。
@@ -123,8 +132,21 @@ func Run(t *testing.T, h Harness) {
 	step("snapshot and restore", func(t *testing.T) {
 		t.Skip("the Provider interface has no Snapshot / Restore yet (M2 S3 / S4)")
 	})
-	step("delete leaves nothing behind", func(t *testing.T) {
-		if err := p.Delete(ctx, provider.DeleteRequest{AttemptID: nextAttempt(), Instance: inst}); err != nil {
+	deleteName := "delete leaves nothing behind"
+	retained, retainsData := h.(RetainedDeleteHarness)
+	if retainsData {
+		deleteName = "unsupported purge fails explicitly and preserves data"
+	}
+	step(deleteName, func(t *testing.T) {
+		err := p.Delete(ctx, provider.DeleteRequest{AttemptID: nextAttempt(), Instance: inst})
+		if retainsData {
+			if err := retained.VerifyRetainedDelete(ctx, inst, err); err != nil {
+				t.Fatal(err)
+			}
+			deleted = true // The harness owns explicit test-resource cleanup.
+			return
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, h, inst, "deleted", func(o Observation) bool { return !o.Exists })

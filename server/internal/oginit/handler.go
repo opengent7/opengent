@@ -275,6 +275,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{OK: true, Token: token}
 	case OpStatus:
 		st := s.Runtime.Status()
+		st.RestoreProtocol = RestoreProtocolStagedV1
 		return Response{OK: true, Status: &st}
 	}
 	return fail(errors.New("unknown operation"))

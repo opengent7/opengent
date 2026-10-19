@@ -259,7 +259,7 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 
 	// 删除第一份快照（其 pack 仍被后续快照引用）：其他快照照样能恢复。
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"/snapshots/"+snapV1, nil, bearer(w.memberA), h), http.StatusNoContent, "")
-	r = c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{"snapshot_id": snapV2, "skip_snapshot": true}, bearer(w.memberA), h)
+	r = c.do(http.MethodPost, "/instances/"+id+":rebuild", map[string]any{"snapshot_id": snapV2}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	if res := waitOp(opOf(r)["id"].(string)); res["status"] != "succeeded" {
 		t.Fatalf("rebuild after deleting the first snapshot: %v", res)

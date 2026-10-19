@@ -3,6 +3,7 @@ package opensandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,10 @@ type fakeServer struct {
 	sandboxes map[string]*fakeSandbox
 	created   []map[string]any
 	seq       int
+	volumes   map[string]*fakeVolume
+	deleted   []string
+	// loseDeleteResponse models a successful backend mutation whose response is lost.
+	loseDeleteResponse bool
 	// failPause 模拟 Kubernetes 后端提交镜像失败：暂停后报告一次 Pausing，随后回到 Running。
 	failPause bool
 	// uploads 是经服务端代理写入 execd 的文件（metadata 与内容）。
@@ -30,6 +35,12 @@ type fakeServer struct {
 
 type fakeSandbox struct {
 	id, instance, state string
+	metadata            map[string]string
+}
+
+type fakeVolume struct {
+	content    string
+	deleteWith string
 }
 
 func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +53,7 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/v1/sandboxes")
 	info := func(s *fakeSandbox) map[string]any {
-		return map[string]any{"id": s.id, "status": map[string]any{"state": s.state}, "metadata": map[string]string{metaInstance: s.instance}}
+		return map[string]any{"id": s.id, "status": map[string]any{"state": s.state}, "metadata": s.metadata}
 	}
 	switch {
 	case path == "" && r.Method == http.MethodGet:
@@ -58,8 +69,33 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.created = append(f.created, body)
+		if f.volumes == nil {
+			f.volumes = map[string]*fakeVolume{}
+		}
+		for _, v := range body["volumes"].([]any) {
+			pvc := v.(map[string]any)["pvc"].(map[string]any)
+			if f.volumes[pvc["claimName"].(string)] == nil && !pvc["createIfNotExists"].(bool) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"code":"PVC_VOLUME_NOT_FOUND","message":"original volume is missing"}`))
+				return
+			}
+		}
 		f.seq++
 		s := &fakeSandbox{id: fmt.Sprintf("sb-%d", f.seq), instance: body["metadata"].(map[string]any)[metaInstance].(string), state: "Running"}
+		s.metadata = map[string]string{}
+		for k, v := range body["metadata"].(map[string]any) {
+			s.metadata[k] = v.(string)
+		}
+		for _, v := range body["volumes"].([]any) {
+			pvc := v.(map[string]any)["pvc"].(map[string]any)
+			name := pvc["claimName"].(string)
+			if f.volumes[name] == nil {
+				f.volumes[name] = &fakeVolume{}
+				if pvc["deleteOnSandboxTermination"].(bool) {
+					f.volumes[name].deleteWith = s.id
+				}
+			}
+		}
 		f.sandboxes[s.id] = s
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(info(s))
@@ -96,7 +132,18 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.state = "Running"
 			w.WriteHeader(http.StatusAccepted)
 		case r.Method == http.MethodDelete:
+			f.deleted = append(f.deleted, id)
+			for name, v := range f.volumes {
+				if v.deleteWith == id {
+					delete(f.volumes, name)
+				}
+			}
 			delete(f.sandboxes, id)
+			if f.loseDeleteResponse {
+				f.loseDeleteResponse = false
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			_ = json.NewEncoder(w).Encode(info(s))
@@ -126,7 +173,8 @@ func TestDriverLifecycle(t *testing.T) {
 	}
 
 	req := provider.EnsureRequest{
-		Instance: provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1"}, Image: "registry.test/runtime@sha256:abc",
+		AllowCreateData: true,
+		Instance:        provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1"}, Image: "registry.test/runtime@sha256:abc",
 		Resources: provider.Resources{CPUMillis: 2000, MemoryBytes: 4 << 30}, Env: map[string]string{"OPENGENT_INSTANCE_ID": "ins_01ABC"},
 	}
 	if err := d.Ensure(ctx, tgt, req); err != nil {
@@ -148,6 +196,12 @@ func TestDriverLifecycle(t *testing.T) {
 	if strings.Contains(string(body), `"timeout"`) {
 		t.Error("sandboxes must not expire on their own")
 	}
+	if !strings.Contains(string(body), `"deleteOnSandboxTermination":false`) {
+		t.Fatal("persistent volumes must outlive compute")
+	}
+	req.AllowCreateData = false
+	f.volumes["og-01abc-home"].content = "home-session"
+	f.volumes["og-01abc-workspace"].content = "uncommitted-work"
 
 	if err := d.Stop(ctx, tgt, provider.StopRequest{Instance: req.Instance}); err != nil {
 		t.Fatal(err)
@@ -172,17 +226,25 @@ func TestDriverLifecycle(t *testing.T) {
 			t.Fatalf("ensure must resume: %s", s.state)
 		}
 	}
-	// 失败的沙箱：删除后重建（命名卷保留）。
-	for _, s := range f.sandboxes {
-		s.state = "Failed"
+	// Repeated compute failures must retain the same volumes and their latest data.
+	for round := range 10 {
+		for _, s := range f.sandboxes {
+			s.state = "Failed"
+		}
+		if err := d.Ensure(ctx, tgt, req); err != nil || len(f.sandboxes) != 1 {
+			t.Fatalf("recovery %d: %v, sandboxes %d", round, err, len(f.sandboxes))
+		}
+		if f.volumes["og-01abc-home"].content != "home-session" || f.volumes["og-01abc-workspace"].content != "uncommitted-work" {
+			t.Fatalf("recovery %d damaged persistent data", round)
+		}
 	}
-	if err := d.Ensure(ctx, tgt, req); err != nil || len(f.created) != 2 || len(f.sandboxes) != 1 {
-		t.Fatalf("failed sandbox must be replaced: %v, created %d, sandboxes %d", err, len(f.created), len(f.sandboxes))
+	if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}); !errors.Is(err, ErrDataCleanupRequired) || len(f.sandboxes) != 1 {
+		t.Fatalf("final purge must not claim retained volumes are gone: %v", err)
 	}
-	if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}); err != nil || len(f.sandboxes) != 0 {
+	if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance, Rebuild: true}); err != nil || len(f.sandboxes) != 0 {
 		t.Fatalf("delete: %v, left %d", err, len(f.sandboxes))
 	}
-	if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}); err != nil {
+	if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance, Rebuild: true}); err != nil {
 		t.Fatalf("delete of a missing sandbox: %v", err)
 	}
 	if err := d.Stop(ctx, tgt, provider.StopRequest{Instance: req.Instance}); err != nil {
@@ -212,11 +274,136 @@ func TestStopReportsFailedPause(t *testing.T) {
 	inst := provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1"}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := d.Ensure(ctx, tgt, provider.EnsureRequest{Instance: inst, Image: "runtime"}); err != nil {
+	if err := d.Ensure(ctx, tgt, provider.EnsureRequest{Instance: inst, Image: "runtime", AllowCreateData: true}); err != nil {
 		t.Fatal(err)
 	}
 	err := d.Stop(ctx, tgt, provider.StopRequest{Instance: inst})
 	if err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "pausing") {
 		t.Fatalf("stop after a failed pause: %v (ctx %v)", err, ctx.Err())
+	}
+}
+
+func TestRecoveryNeverRecreatesMissingData(t *testing.T) {
+	for _, missing := range []string{"home", "workspace"} {
+		t.Run(missing, func(t *testing.T) {
+			f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+			srv := httptest.NewServer(f)
+			defer srv.Close()
+			d := &Driver{}
+			tgt := sandbox.Target{Endpoint: srv.URL, APIKey: "key"}
+			req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins_01ABC"}, AllowCreateData: true}
+			ctx := context.Background()
+			if err := d.Ensure(ctx, tgt, req); err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range f.volumes {
+				v.content = "last-saved-data"
+			}
+			delete(f.volumes, "og-01abc-"+missing)
+			for _, s := range f.sandboxes {
+				s.state = "Failed"
+			}
+			req.AllowCreateData = false
+			for range 3 {
+				if err := d.Ensure(ctx, tgt, req); err == nil {
+					t.Fatal("missing original volume must fail recovery")
+				}
+				if f.volumes["og-01abc-"+missing] != nil {
+					t.Fatal("recovery created an empty replacement volume")
+				}
+				for _, v := range f.volumes {
+					if v.content != "last-saved-data" {
+						t.Fatal("surviving volume was damaged")
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRecoveryAfterLostComputeDeletionResponse(t *testing.T) {
+	f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	d := &Driver{}
+	tgt := sandbox.Target{Endpoint: srv.URL, APIKey: "key"}
+	req := provider.EnsureRequest{Instance: provider.Instance{ID: "ins_01ABC"}, AllowCreateData: true}
+	ctx := context.Background()
+	if err := d.Ensure(ctx, tgt, req); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range f.volumes {
+		v.content = "saved-before-network-failure"
+	}
+	for _, s := range f.sandboxes {
+		s.state = "Failed"
+	}
+	f.loseDeleteResponse = true
+	req.AllowCreateData = false
+	if err := d.Ensure(ctx, tgt, req); err == nil {
+		t.Fatal("expected lost deletion response")
+	}
+	if len(f.sandboxes) != 0 || len(f.volumes) != 2 {
+		t.Fatal("compute deletion removed original data")
+	}
+	if err := d.Ensure(ctx, tgt, req); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range f.volumes {
+		if v.content != "saved-before-network-failure" {
+			t.Fatal("retry damaged original data")
+		}
+	}
+}
+
+func TestUnsafeSandboxStatesPreserveOriginalData(t *testing.T) {
+	for _, state := range []string{"Failed", "Stopping", "Unknown"} {
+		t.Run(state, func(t *testing.T) {
+			f := &fakeServer{
+				sandboxes: map[string]*fakeSandbox{"legacy": {id: "legacy", instance: "ins_01ABC", state: state}},
+				volumes:   map[string]*fakeVolume{"og-01abc-home": {content: "session", deleteWith: "legacy"}, "og-01abc-workspace": {content: "work", deleteWith: "legacy"}},
+			}
+			srv := httptest.NewServer(f)
+			defer srv.Close()
+			d := &Driver{}
+			for range 3 {
+				err := d.Ensure(context.Background(), sandbox.Target{Endpoint: srv.URL, APIKey: "key"}, provider.EnsureRequest{Instance: provider.Instance{ID: "ins_01ABC"}})
+				if err == nil {
+					t.Fatal("unsafe state must block replacement")
+				}
+			}
+			if len(f.deleted) != 0 || len(f.created) != 0 || len(f.volumes) != 2 || f.volumes["og-01abc-workspace"].content != "work" {
+				t.Fatal("unsafe recovery changed original compute or data")
+			}
+		})
+	}
+}
+
+func TestFindDoesNotTreatFirstPageAsMissing(t *testing.T) {
+	for _, duplicate := range []bool{false, true} {
+		t.Run(fmt.Sprint(duplicate), func(t *testing.T) {
+			mutated := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					mutated = true
+					w.WriteHeader(500)
+					return
+				}
+				state := "Terminated"
+				if duplicate {
+					state = "Running"
+				}
+				if r.URL.Query().Get("page") == "1" {
+					_, _ = fmt.Fprintf(w, `{"items":[{"id":"old","status":{"state":%q}}],"pagination":{"totalPages":2,"hasNextPage":true}}`, state)
+				} else {
+					_, _ = w.Write([]byte(`{"items":[{"id":"current","status":{"state":"Running"}}],"pagination":{"totalPages":2}}`))
+				}
+			}))
+			defer srv.Close()
+			err := (&Driver{}).Ensure(context.Background(), sandbox.Target{Endpoint: srv.URL}, provider.EnsureRequest{Instance: provider.Instance{ID: "ins_1"}})
+			if duplicate != (err != nil) || mutated {
+				t.Fatalf("duplicate=%v, error=%v, mutated=%v", duplicate, err, mutated)
+			}
+		})
 	}
 }

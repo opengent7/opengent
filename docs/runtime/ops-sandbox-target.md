@@ -1,7 +1,7 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-10-19（M2 U6：OpenSandbox Kubernetes 后端 + gVisor，`egress_policy=cluster`）
+> 最后核对：2026-10-19（基线提交 36da987；D-068：保留卷与失败恢复保护）
 > 关联代码：server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go
 
 沙箱平台目标（`type=sandbox`）的模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。驱动只有通过 Provider 一致性测试才注册：目前为 `opensandbox`（自托管）与 `e2b`（E2B Embed 与 CubeSandbox 上通过）。
@@ -10,9 +10,9 @@
 
 平台以 OpenSandbox 的生命周期 API（`/v1/sandboxes`，认证头 `OPEN-SANDBOX-API-KEY`）管理沙箱：
 
-- 创建：镜像为实例的 Runtime 版本，入口与 Runtime 镜像相同（`tini -- og-init`，OpenSandbox 在其前注入 execd，两者共存）；资源上限按实例规格；元数据 `opengent.instance` 标记实例；家目录与 Workspace 是两个命名卷（`og-<实例 ULID>-home` / `-workspace`，随沙箱删除）；不设置自动过期。
+- 创建：镜像为实例的 Runtime 版本，入口与 Runtime 镜像相同（`tini -- og-init`，OpenSandbox 在其前注入 execd，两者共存）；资源上限按实例规格；元数据 `opengent.instance` 标记实例；家目录与 Workspace 是两个命名卷（`og-<实例 ULID>-home` / `-workspace`），设置 `deleteOnSandboxTermination=false`，并以 `opengent.storage=retained-v1` 标记沙箱；卷独立于计算资源保留，不设置自动过期。
 - 出站：创建时的网络策略为默认拒绝，只放行平台的注册服务、Tunnel Hub 与凭据代换端点（`tunnel.enroll_public_addr`、`tunnel.hub_public_addr`、`tunnel.credential_public_addr`，按主机与端口）；目标的 `egress_policy=cluster` 时不下发网络策略，由管理员在集群中限制（见下文"Kubernetes 后端与 gVisor"）。实例的其他出站经实例主动隧道交给 Gateway：OpenSandbox 的出站组件会截走实例的 DNS，Agent 进程经 `HTTPS_PROXY`（Runtime Agent 的 CONNECT 入口）出站，明文 HTTP 的转发代理请求不可用（`arch-egress.md`）。
-- 休眠为暂停（`/pause`；Docker 后端保留进程，Kubernetes 后端把容器提交为镜像后删除 Pod，数据在 PVC 中），唤醒为恢复；暂停后平台又报告运行（Kubernetes 后端提交镜像失败）时休眠操作立即失败；失败的沙箱在下一次启动时删除并重建（卷由创建它的沙箱带走，重建后是空卷，见"已知限制"）；清除时删除沙箱与命名卷。
+- 休眠为暂停（`/pause`；Docker 后端保留进程，Kubernetes 后端把容器提交为镜像后删除 Pod，数据在 PVC 中），唤醒为恢复；暂停后平台又报告运行（Kubernetes 后端提交镜像失败）时休眠操作立即失败；只有带 `retained-v1` 标记的 Failed 沙箱可自动替换计算资源，等待旧沙箱终止后重新挂载原卷，禁止补建缺失卷；旧版或未知保留策略的 Failed 沙箱保持不动并报错。最终清除不能确认卷已删除时报告清理未完成，见下文。
 
 OpenSandbox 服务端的要求（Docker 后端）：
 
@@ -45,11 +45,14 @@ OpenSandbox 服务端的要求（Docker 后端）：
 
   实例的出站规则仍由 Gateway 执行（Agent 进程经 CONNECT 入口）；集群的网络策略保证绕过 CONNECT 入口的连接（包括 DNS）到不了平台以外的地址。
 - 休眠：控制器把容器提交为镜像并推送到 `controller.snapshot.registry`，恢复时从那里拉取；K3s 上 `controller.snapshot.containerdSocketPath` 必须设为 `/run/k3s/containerd/containerd.sock`（默认路径在装有 Docker 的主机上会连到 Docker 的 containerd），节点必须能以镜像仓库要求的方式（HTTP 时在 `registries.yaml` 中声明）拉取快照镜像。
-- 家目录与 Workspace 是自动创建的 PVC（默认存储类），随沙箱删除。
+- 家目录与 Workspace 是 PVC（默认存储类），新版本不随沙箱删除。普通启动与快照准备必须挂载已有 PVC；只有首次创建或受保护快照恢复阶段允许创建缺失 PVC。此设置不改变存储类本身的冗余、备份和故障恢复能力。
 
 ### 已知限制
 
-- 卷以 `deleteOnSandboxTermination=true` 创建，OpenSandbox 删除创建它的沙箱时一并删除：沙箱进入 Failed 后删除重建会丢失家目录与 Workspace（平台的重建走快照恢复，不受影响）。OpenSandbox 没有单独删除卷的接口，暂不改为保留。
+- **最终清除未自动实现**：OpenSandbox 1.1.1 没有单独删除卷的 API。新卷独立保留后，驱动不能只删除沙箱就宣称数据清除成功；最终 purge / 归档清理报告 `DATA_CLEANUP_REQUIRED`，保留实例记录、资源归属与配额。已无沙箱也不代表卷已清除。后端卷清理与控制面确认流程尚未自动实现，不能靠手工删库或解除恢复引用绕过。
+- **旧版数据须安全迁移**：旧沙箱的卷可能仍为 `deleteOnSandboxTermination=true`，升级不会修改其既有删除行为；不要手改 `retained-v1` 元数据假装已迁移。旧沙箱可正常运行时，重建先生成并保护完整快照，再删除旧资源、以新保留策略恢复。旧沙箱已 Failed 时，禁止普通启动或快照准备自动删除它；须先在后端保全卷与数据，恢复原卷可读性，或在确认已有完整恢复来源后迁移。历史快照不包含之后的写入，不能静默替代最新数据。
+- **缺卷即失败**：普通启动和快照准备不会补空卷。保留卷恢复仍要求底层卷可挂载；存储损坏、PVC 丢失等问题须修复存储或使用受保护快照恢复，不能删除旧资源来掩盖错误。
+- **恢复镜像也须升级**：新版控制面只接受 `staged-v1` 安全恢复能力及成功标记。旧实例仍固定旧镜像，缺能力时保留恢复来源并失败；发布包含本修复的 Runtime 后，可在受保护重试的 `:rebuild` 请求中指定 `runtime_version_id` 继续从同一快照恢复，不能解除保护后直接启动。升级顺序与暂存空间要求见 `spec-snapshots.md`。
 - Kubernetes 后端的暂停把容器提交为镜像：用 runc 时根文件系统上的实例证书会进入快照镜像（恢复后由新证书取代）；用 gVisor 时根文件系统的改动不会被提交。恢复后驱动经服务端代理调用沙箱内的 execd，把这次启动签发的引导令牌写入 `/var/lib/opengent-runtime/identity/bootstrap-token`（og-runtime 所有，0600），Runtime Agent 没有证书时优先使用它。 注册前将文件原子移为同目录的 `bootstrap-token.pending`，注册取消、失败或证书保存失败时保留该文件供重启继续使用；证书保存成功后只删除本次使用的 pending 文件，注册期间新补发的 `bootstrap-token` 保留。
 
 - 实例证书保存在 og-runtime 的 0700 目录 `/var/lib/opengent-runtime`：OpenSandbox 没有 tmpfs 挂载，目录在沙箱的根文件系统上（由 og-init 创建并交给 og-runtime），随沙箱删除，不进入快照。
@@ -57,9 +60,11 @@ OpenSandbox 服务端的要求（Docker 后端）：
 
 ### 验证
 
-`scripts/e2e-m1a.sh` 的 `E2E_TARGET=opensandbox`：不设置 `E2E_OPENSANDBOX_ENDPOINT` 时在本机启动 Docker 后端；设置 `E2E_OPENSANDBOX_ENDPOINT`、`E2E_OPENSANDBOX_KEY_FILE`（与 `E2E_OPENSANDBOX_EGRESS_POLICY=cluster`、`E2E_OPENSANDBOX_EXEC=opensandbox-k8s`）时使用已部署的 OpenSandbox。2026-10-19 在家用测试机上 Docker 后端通过成员 Web 用例与 M2 检查，K3s 1.36 上的 Kubernetes 后端 + gVisor 通过 M2 检查。
+`scripts/e2e-m1a.sh` 的 `E2E_TARGET=opensandbox`：不设置 `E2E_OPENSANDBOX_ENDPOINT` 时在本机启动 Docker 后端；设置 `E2E_OPENSANDBOX_ENDPOINT`、`E2E_OPENSANDBOX_KEY_FILE`（与 `E2E_OPENSANDBOX_EGRESS_POLICY=cluster`、`E2E_OPENSANDBOX_EXEC=opensandbox-k8s`）时使用已部署的 OpenSandbox。2026-10-19 在家用测试机上 Docker 后端通过成员 Web 用例与 M2 检查，K3s 1.36 上的 Kubernetes 后端 + gVisor 通过 M2 检查。这些是 D-068 修复前的历史结果，不能作为保留卷、缺卷拒绝、连续故障恢复及清理未完成行为的验收证据。
 
-`TestOpenSandboxConformance`（`OPENGENT_TEST_OPENSANDBOX=1`，在 Linux 测试容器中运行）：以 Docker 后端的 OpenSandbox release-1.1.1 运行 Provider 一致性测试——创建、幂等、经实例主动隧道访问 Runtime Agent、暂停后数据保留、恢复后家目录与 Workspace 完整、删除后沙箱与命名卷都不存在。
+`TestOpenSandboxConformance`（`OPENGENT_TEST_OPENSANDBOX=1`，在 Linux 测试容器中运行）使用 Docker 后端的 OpenSandbox release-1.1.1。当前用例检查创建、幂等、经实例主动隧道访问 Runtime Agent、暂停恢复后的数据完整，并对最终删除检查“明确报告清理未完成、持久数据仍保留”；它不再用“删除沙箱后卷消失”作为通过条件。测试结束仅由测试 Harness 显式清理本次新建实例的后端资源，这不是生产卷清理接口。
+
+上线前须在 Docker 与 Kubernetes 后端分别验证：连续 Failed 后替换计算资源仍保留两处文件内容；缺卷拒绝且不生成空卷；旧版 Failed 沙箱不被删除；恢复过程中断并重复重建后仍使用原快照，手动删除与 GC 无法删除恢复来源；最终实际加载历史对话、回滚检查点并继续 CLI 会话。单元测试或测试程序已更新，不等于这些真机验收已执行。
 
 ## E2B 协议（E2B 云、E2B Embed、CubeSandbox）
 

@@ -30,6 +30,10 @@ type EnsureRequest struct {
 	Image          string
 	Resources      Resources
 	SandboxRuntime string
+	// AllowCreateData permits creating missing persistent storage only for a new instance or a
+	// restore whose complete source is protected. Ordinary recovery must fail on missing data.
+	// Currently enforced by the OpenSandbox driver; node protocols retain their own storage handling.
+	AllowCreateData bool
 	// Env 是实例启动时注入的引导变量（平台 CA、实例 ID），不含密钥。
 	Env map[string]string
 }
@@ -46,6 +50,9 @@ type StopRequest struct {
 type DeleteRequest struct {
 	AttemptID string
 	Instance  Instance
+	// Rebuild distinguishes compute replacement backed by a protected snapshot from final data
+	// cleanup. Drivers with independent retained volumes may leave those volumes for restoration.
+	Rebuild bool
 }
 
 // 能力声明的取值（plan-execution-runtime.md 第 1 节的 Capabilities 表）。

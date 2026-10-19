@@ -416,3 +416,12 @@ UPDATE agent_instances
 SET owner_id = sqlc.arg('owner_id'), session_revoke_version = session_revoke_version + 1, updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
+
+-- name: SetInstanceRecoveryRuntime :one
+UPDATE agent_instances SET runtime_version_id = sqlc.arg('runtime_version_id'),
+    image = sqlc.arg('image'), updated_at = now()
+WHERE agent_instances.tenant_id = sqlc.arg('tenant_id') AND agent_instances.id = sqlc.arg('id')
+  AND EXISTS (SELECT 1 FROM instance_recoveries r
+              WHERE r.tenant_id = agent_instances.tenant_id AND r.instance_id = agent_instances.id
+                AND r.snapshot_id IS NOT NULL)
+RETURNING agent_instances.*;

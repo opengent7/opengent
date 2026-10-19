@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -75,16 +76,20 @@ func main() {
 		roots := snapshot.Roots{"home": agentHome, "workspace": workspaceDir}
 		var err error
 		// --raw：未压缩的 tar 流（格式 v2，由 Runtime Agent 逐块压缩）。
-		raw := len(os.Args) > 2 && os.Args[2] == "--raw"
+		raw := slices.Contains(os.Args[2:], "--raw")
+		var input io.Reader = os.Stdin
+		if slices.Contains(os.Args[2:], "--framed") {
+			input = &oginit.FrameReader{R: os.Stdin}
+		}
 		switch {
 		case os.Args[1] == "snapshot-pack" && raw:
 			err = snapshot.PackTar(os.Stdout, roots)
 		case os.Args[1] == "snapshot-pack":
 			err = snapshot.Pack(os.Stdout, roots)
 		case raw:
-			err = snapshot.UnpackTar(os.Stdin, roots)
+			err = snapshot.UnpackTar(input, roots)
 		default:
-			err = snapshot.Unpack(os.Stdin, roots)
+			err = snapshot.Unpack(input, roots)
 		}
 		if err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")

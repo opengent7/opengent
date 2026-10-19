@@ -1,7 +1,7 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-10-19（M2 E2：K3s + gVisor 验收）
+> 最后核对：2026-10-19（基线提交 36da987；D-069：E2 验收与模式 B 自愈确认）
 > 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/internal/service/k8s_api.go、server/internal/domain/instance.go、deploy/helm/opengent-operator/
 
 接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
@@ -13,6 +13,8 @@
 - **可达性**：Operator（模式 A）或隧道组件（模式 B）能访问平台的注册服务与 Tunnel Hub；出站代理能访问外网与平台的凭据代换端点、对象存储（快照）；节点能拉取 Runtime 镜像与组件镜像。
 - **安全**：实例命名空间的 Pod Security 为 `baseline`（og-init 需要 SETUID / SETGID，`restricted` 不满足）。gVisor 等沙箱等级见下文。
 - 已验证：OrbStack Kubernetes（模式 A 与模式 B，`make e2e-m2`）、K3s 1.36 单节点（模式 A 与模式 B，gVisor，§8.3.3 全部条目，2026-10-19）。
+
+产品负责人已认可家用测试机（8C16G / Debian 12 / 单节点 K3s 1.36.1 + gVisor）的既有结果作为 M2 E2 验收（D-069）。各用例的实际环境沿用归档计划 E2 记录；这项确认不改变原记录的测试范围。
 
 ## 接入、升级与移除
 
@@ -36,6 +38,7 @@ kubectl -n og-<租户>-<项目> describe pod ins-<实例 ULID>-0
 | 实例失败，原因为无法调度 | 规格的资源超过节点可分配量，或沙箱等级要求的 RuntimeClass 不存在 |
 | 机器一直未就绪（模式 A） | Operator 不能访问注册服务 / Tunnel Hub，或注册令牌已过期（24 小时）：重新生成安装命令 |
 | 机器变为未就绪（模式 B） | 凭据校验失败（Token 吊销、权限收回）：按机器详情列出的缺少权限补齐后重新校验 |
+| 隧道组件缩容为 0 后又恢复（模式 B） | 凭据健康且平台仍在调和时，后续约 30 秒的调和周期会重新部署组件；这是已认可的自愈行为（D-069）。缩容不能维持断开，不能用该现象作为持续网络中断恢复的实测证据 |
 | 实例能直接访问外网 | CNI 没有执行 NetworkPolicy（见"集群要求"） |
 
 ## gVisor（沙箱等级 L2）
