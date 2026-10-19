@@ -415,6 +415,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	tenants.SetCapabilitySyncer(lc.Queue)
 	caps.SetEgress(egressSvc)
 	usage := service.NewUsageService(db, logger.With("component", "usage"))
+	usage.SetAudit(rec)
 	lc.Controller.SetUsageRoller(usage)
 	api.Usage = usage
 	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)

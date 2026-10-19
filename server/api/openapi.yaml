@@ -7286,6 +7286,127 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /usage/report:
+    get:
+      operationId: getUsageReport
+      tags: [usage]
+      summary: 用量报表
+      description: |
+        按项目、成员（实例所有者）、实例、执行目标或实例规格汇总一段日期内的用量（需求文档 §6.9、§10.2，P1）。数据来自按小时汇总的
+        用量记录，最近一小时可能尚未汇总。租户管理员看全部；项目管理员只看所管理的项目。按运行时长降序。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: group_by
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [project, member, instance, target, instance_class]
+        - name: from
+          in: query
+          required: false
+          description: 起始日期（含，按 `tz` 划分），默认结束日期前 29 天
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: 结束日期（含），默认今天；范围最长 366 天
+          schema:
+            type: string
+            format: date
+        - name: tz
+          in: query
+          required: false
+          description: IANA 时区名，默认 UTC
+          schema:
+            type: string
+            maxLength: 64
+            example: Asia/Shanghai
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 报表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageReport"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /usage/report/export:
+    get:
+      operationId: exportUsageReport
+      tags: [usage]
+      summary: 导出用量报表（CSV）
+      description: |
+        与 `getUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头，指标单位与 JSON 相同）。导出写审计。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - name: group_by
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [project, member, instance, target, instance_class]
+        - name: from
+          in: query
+          required: false
+          description: 起始日期（含，按 `tz` 划分），默认结束日期前 29 天
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: 结束日期（含），默认今天；范围最长 366 天
+          schema:
+            type: string
+            format: date
+        - name: tz
+          in: query
+          required: false
+          description: IANA 时区名，默认 UTC
+          schema:
+            type: string
+            maxLength: 64
+            example: Asia/Shanghai
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: CSV
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
   /usage/daily:
     get:
       operationId: getDailyUsage
@@ -11618,6 +11739,58 @@ components:
         include_filesystem:
           type: boolean
           description: 是否允许只读查看文件（`filesystem:read`），默认 false
+    UsageMetrics:
+      type: object
+      required: [instance_running_seconds, vcpu_seconds, memory_gib_seconds, storage_gib_hours, wake_count]
+      properties:
+        instance_running_seconds:
+          type: number
+          format: double
+        vcpu_seconds:
+          type: number
+          format: double
+        memory_gib_seconds:
+          type: number
+          format: double
+        storage_gib_hours:
+          type: number
+          format: double
+        wake_count:
+          type: number
+          format: double
+    UsageReportRow:
+      type: object
+      required: [key, label, metrics]
+      properties:
+        key:
+          type: string
+          description: 分组的 ID（实例规格时为规格的 key）；没有执行目标的记录为空字符串
+        label:
+          type: string
+          description: 显示名（项目名、成员姓名或邮箱、实例名、机器名）；对象已删除时为 ID
+        metrics:
+          $ref: "#/components/schemas/UsageMetrics"
+    UsageReport:
+      type: object
+      required: [group_by, from, to, tz, items, totals]
+      properties:
+        group_by:
+          type: string
+          enum: [project, member, instance, target, instance_class]
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        tz:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/UsageReportRow"
+        totals:
+          $ref: "#/components/schemas/UsageMetrics"
     ApiToken:
       type: object
       required: [id, name, prefix, last4, scopes, expires_at, created_at]

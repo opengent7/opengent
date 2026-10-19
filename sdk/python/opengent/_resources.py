@@ -68,6 +68,7 @@ from ._gen.models.error_body import ErrorBody
 from ._gen.models.gateway_ticket import GatewayTicket
 from ._gen.models.get_health_response_200 import GetHealthResponse200
 from ._gen.models.get_target_k8s_rbac_response_200 import GetTargetK8SRbacResponse200
+from ._gen.models.get_usage_report_group_by import GetUsageReportGroupBy
 from ._gen.models.git_package_source import GitPackageSource
 from ._gen.models.instance import Instance
 from ._gen.models.instance_capability_list import InstanceCapabilityList
@@ -190,6 +191,7 @@ from ._gen.models.update_secret_request import UpdateSecretRequest
 from ._gen.models.update_service_account_request import UpdateServiceAccountRequest
 from ._gen.models.update_skill_request import UpdateSkillRequest
 from ._gen.models.update_target_request import UpdateTargetRequest
+from ._gen.models.usage_report import UsageReport
 from ._gen.types import UNSET, Unset
 from dateutil.parser import isoparse
 from ._errors import _ok
@@ -953,6 +955,10 @@ from ._gen.api.tenants.update_tenant import (
 from ._gen.api.usage.get_daily_usage import (
     sync_detailed as _get_daily_usage_sync,
     asyncio_detailed as _get_daily_usage_async,
+)
+from ._gen.api.usage.get_usage_report import (
+    sync_detailed as _get_usage_report_sync,
+    asyncio_detailed as _get_usage_report_async,
 )
 
 if TYPE_CHECKING:
@@ -3026,6 +3032,28 @@ class UsageResource:
         return _ok(
             _get_daily_usage_sync(
                 client=self._c._raw, days=days, tz=tz, project_id=project_id, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def get_report(
+        self,
+        *,
+        group_by: GetUsageReportGroupBy,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+    ) -> UsageReport:
+        """getUsageReport（GET /usage/report）。"""
+        return _ok(
+            _get_usage_report_sync(
+                client=self._c._raw,
+                group_by=group_by,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
+                x_open_gent_tenant=self._c._tenant_value(),
             )
         )  # type: ignore[return-value]
 
@@ -5224,6 +5252,28 @@ class AsyncUsageResource:
             )
         )  # type: ignore[return-value]
 
+    async def get_report(
+        self,
+        *,
+        group_by: GetUsageReportGroupBy,
+        from_: Union[Unset, datetime.date] = UNSET,
+        to: Union[Unset, datetime.date] = UNSET,
+        tz: Union[Unset, str] = UNSET,
+        project_id: Union[Unset, str] = UNSET,
+    ) -> UsageReport:
+        """getUsageReport（GET /usage/report）。"""
+        return _ok(
+            await _get_usage_report_async(
+                client=self._c._raw,
+                group_by=group_by,
+                from_=from_,
+                to=to,
+                tz=tz,
+                project_id=project_id,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
 
 # operationId → (HTTP 方法, 路径模板)，契约测试与 Client.request 使用。
 OPERATIONS: dict[str, tuple[str, str]] = {
@@ -5410,6 +5460,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "setProjectQuota": ("PUT", "/projects/{project}/quota"),
     "getMemberQuota": ("GET", "/tenants/{tenant}/members/{user}/quota"),
     "setMemberQuota": ("PUT", "/tenants/{tenant}/members/{user}/quota"),
+    "getUsageReport": ("GET", "/usage/report"),
+    "exportUsageReport": ("GET", "/usage/report/export"),
     "getDailyUsage": ("GET", "/usage/daily"),
     "listAuditLogs": ("GET", "/audit-logs"),
     "listPlatformAuditLogs": ("GET", "/platform/audit-logs"),

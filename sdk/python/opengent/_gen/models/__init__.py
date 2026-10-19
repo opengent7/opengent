@@ -131,9 +131,11 @@ from .error_body import ErrorBody
 from .error_body_error import ErrorBodyError
 from .error_body_error_details import ErrorBodyErrorDetails
 from .error_code import ErrorCode
+from .export_usage_report_group_by import ExportUsageReportGroupBy
 from .gateway_ticket import GatewayTicket
 from .get_health_response_200 import GetHealthResponse200
 from .get_target_k8s_rbac_response_200 import GetTargetK8SRbacResponse200
+from .get_usage_report_group_by import GetUsageReportGroupBy
 from .git_package_source import GitPackageSource
 from .instance import Instance
 from .instance_capability import InstanceCapability
@@ -400,6 +402,10 @@ from .update_skill_request_status import UpdateSkillRequestStatus
 from .update_target_request import UpdateTargetRequest
 from .update_target_request_labels import UpdateTargetRequestLabels
 from .update_target_request_min_sandbox_level import UpdateTargetRequestMinSandboxLevel
+from .usage_metrics import UsageMetrics
+from .usage_report import UsageReport
+from .usage_report_group_by import UsageReportGroupBy
+from .usage_report_row import UsageReportRow
 from .user import User
 from .user_preferences import UserPreferences
 from .user_preferences_color_theme import UserPreferencesColorTheme
@@ -527,9 +533,11 @@ __all__ = (
     "ErrorBodyError",
     "ErrorBodyErrorDetails",
     "ErrorCode",
+    "ExportUsageReportGroupBy",
     "GatewayTicket",
     "GetHealthResponse200",
     "GetTargetK8SRbacResponse200",
+    "GetUsageReportGroupBy",
     "GitPackageSource",
     "Instance",
     "InstanceCapability",
@@ -782,6 +790,10 @@ __all__ = (
     "UpdateTargetRequest",
     "UpdateTargetRequestLabels",
     "UpdateTargetRequestMinSandboxLevel",
+    "UsageMetrics",
+    "UsageReport",
+    "UsageReportGroupBy",
+    "UsageReportRow",
     "User",
     "UserPreferences",
     "UserPreferencesColorTheme",
