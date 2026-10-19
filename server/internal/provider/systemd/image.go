@@ -92,9 +92,14 @@ func pullRootfs(ctx context.Context, dir, image string, insecure []string) (stri
 	if err := os.WriteFile(filepath.Join(tmp, completeMarker), []byte(digest.String()+"\n"), 0o644); err != nil { //nolint:gosec // 非机密标记
 		return "", err
 	}
-	_ = os.RemoveAll(final) // 中途中断留下的不完整目录
+	// 同一镜像可被不同实例并发拉取。完整目录是非空的，原子 rename 不会覆盖它；
+	// 另一个调用先发布时复用其结果，绝不能删除已经被运行中单元挂载的目录。
 	if err := os.Rename(tmp, final); err != nil {
-		return "", err
+		marker, readErr := os.ReadFile(filepath.Join(final, completeMarker))
+		if readErr == nil && strings.TrimSpace(string(marker)) == digest.String() {
+			return rootfs, nil
+		}
+		return "", fmt.Errorf("publish rootfs %s (existing incomplete directories must be inspected before removal): %w", final, err)
 	}
 	return rootfs, nil
 }

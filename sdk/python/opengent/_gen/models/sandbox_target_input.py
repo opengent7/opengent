@@ -1,0 +1,171 @@
+from collections.abc import Mapping
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    BinaryIO,
+    Generator,
+    Optional,
+    TextIO,
+    TypeVar,
+    Union,
+)
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.sandbox_target_input_driver import SandboxTargetInputDriver
+from ..models.sandbox_target_input_egress_policy import SandboxTargetInputEgressPolicy
+from ..models.sandbox_target_input_hosting import SandboxTargetInputHosting
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="SandboxTargetInput")
+
+
+
+@_attrs_define
+class SandboxTargetInput:
+    """ `type=sandbox` 时必填（需求文档 §8.8.3）。创建后驱动与托管方式不能修改；API Key 另行填写（`setTargetSandboxCredential`）。
+
+        Attributes:
+            driver (SandboxTargetInputDriver): 只接受已通过一致性测试的驱动（`listSandboxDrivers`）
+            hosting (SandboxTargetInputHosting): `opensandbox` 只支持 `self-hosted`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
+            endpoint (str): 平台 API 地址（http(s) URL）
+            max_concurrency (int): 平台账号的并发限额（同时占用计算资源的实例数上限，调度按它计算容量）
+            region (Union[Unset, str]): 数据驻留地域（`saas` 必填）
+            data_processor (Union[Unset, str]): 数据处理方（`saas` 必填）
+            acknowledge_data_processing (Union[Unset, bool]): `saas` 必须为 true：租户管理员确认代码与密钥将进入第三方平台（§8.8.4）
+            egress_policy (Union[Unset, SandboxTargetInputEgressPolicy]):
+                实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如
+                OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由
+                Gateway 执行 Default: SandboxTargetInputEgressPolicy.SANDBOX.
+            sandbox_url (Union[Unset, str]): 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的
+                `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http
+     """
+
+    driver: SandboxTargetInputDriver
+    hosting: SandboxTargetInputHosting
+    endpoint: str
+    max_concurrency: int
+    region: Union[Unset, str] = UNSET
+    data_processor: Union[Unset, str] = UNSET
+    acknowledge_data_processing: Union[Unset, bool] = UNSET
+    egress_policy: Union[Unset, SandboxTargetInputEgressPolicy] = SandboxTargetInputEgressPolicy.SANDBOX
+    sandbox_url: Union[Unset, str] = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+
+
+
+
+    def to_dict(self) -> dict[str, Any]:
+        driver = self.driver.value
+
+        hosting = self.hosting.value
+
+        endpoint = self.endpoint
+
+        max_concurrency = self.max_concurrency
+
+        region = self.region
+
+        data_processor = self.data_processor
+
+        acknowledge_data_processing = self.acknowledge_data_processing
+
+        egress_policy: Union[Unset, str] = UNSET
+        if not isinstance(self.egress_policy, Unset):
+            egress_policy = self.egress_policy.value
+
+
+        sandbox_url = self.sandbox_url
+
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update({
+            "driver": driver,
+            "hosting": hosting,
+            "endpoint": endpoint,
+            "max_concurrency": max_concurrency,
+        })
+        if region is not UNSET:
+            field_dict["region"] = region
+        if data_processor is not UNSET:
+            field_dict["data_processor"] = data_processor
+        if acknowledge_data_processing is not UNSET:
+            field_dict["acknowledge_data_processing"] = acknowledge_data_processing
+        if egress_policy is not UNSET:
+            field_dict["egress_policy"] = egress_policy
+        if sandbox_url is not UNSET:
+            field_dict["sandbox_url"] = sandbox_url
+
+        return field_dict
+
+
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        driver = SandboxTargetInputDriver(d.pop("driver"))
+
+
+
+
+        hosting = SandboxTargetInputHosting(d.pop("hosting"))
+
+
+
+
+        endpoint = d.pop("endpoint")
+
+        max_concurrency = d.pop("max_concurrency")
+
+        region = d.pop("region", UNSET)
+
+        data_processor = d.pop("data_processor", UNSET)
+
+        acknowledge_data_processing = d.pop("acknowledge_data_processing", UNSET)
+
+        _egress_policy = d.pop("egress_policy", UNSET)
+        egress_policy: Union[Unset, SandboxTargetInputEgressPolicy]
+        if isinstance(_egress_policy,  Unset):
+            egress_policy = UNSET
+        else:
+            egress_policy = SandboxTargetInputEgressPolicy(_egress_policy)
+
+
+
+
+        sandbox_url = d.pop("sandbox_url", UNSET)
+
+        sandbox_target_input = cls(
+            driver=driver,
+            hosting=hosting,
+            endpoint=endpoint,
+            max_concurrency=max_concurrency,
+            region=region,
+            data_processor=data_processor,
+            acknowledge_data_processing=acknowledge_data_processing,
+            egress_policy=egress_policy,
+            sandbox_url=sandbox_url,
+        )
+
+
+        sandbox_target_input.additional_properties = d
+        return sandbox_target_input
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

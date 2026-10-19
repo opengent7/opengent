@@ -1,0 +1,102 @@
+from collections.abc import Mapping
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    BinaryIO,
+    Generator,
+    Optional,
+    TextIO,
+    TypeVar,
+    Union,
+)
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.tenant_security_policy_min_sandbox_level import (
+    TenantSecurityPolicyMinSandboxLevel,
+)
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="TenantSecurityPolicy")
+
+
+
+@_attrs_define
+class TenantSecurityPolicy:
+    """ 
+        Attributes:
+            min_sandbox_level (TenantSecurityPolicyMinSandboxLevel):
+            allow_member_capabilities (bool): 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
+            allow_direct_model_keys (Union[Unset, bool]): 是否允许模型供应商以"直接注入"方式使用 Key（需求文档 §6.5，D-057）；省略时为
+                true。关闭时本租户不能存在直接注入的
+                供应商（否则 `INVALID_STATE`，`details.model_provider_ids` 列出它们），实例只经凭据代换使用模型。
+     """
+
+    min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
+    allow_member_capabilities: bool
+    allow_direct_model_keys: Union[Unset, bool] = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+
+
+
+
+    def to_dict(self) -> dict[str, Any]:
+        min_sandbox_level = self.min_sandbox_level.value
+
+        allow_member_capabilities = self.allow_member_capabilities
+
+        allow_direct_model_keys = self.allow_direct_model_keys
+
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update({
+            "min_sandbox_level": min_sandbox_level,
+            "allow_member_capabilities": allow_member_capabilities,
+        })
+        if allow_direct_model_keys is not UNSET:
+            field_dict["allow_direct_model_keys"] = allow_direct_model_keys
+
+        return field_dict
+
+
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        min_sandbox_level = TenantSecurityPolicyMinSandboxLevel(d.pop("min_sandbox_level"))
+
+
+
+
+        allow_member_capabilities = d.pop("allow_member_capabilities")
+
+        allow_direct_model_keys = d.pop("allow_direct_model_keys", UNSET)
+
+        tenant_security_policy = cls(
+            min_sandbox_level=min_sandbox_level,
+            allow_member_capabilities=allow_member_capabilities,
+            allow_direct_model_keys=allow_direct_model_keys,
+        )
+
+
+        tenant_security_policy.additional_properties = d
+        return tenant_security_policy
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

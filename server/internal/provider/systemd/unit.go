@@ -52,7 +52,7 @@ func UnitName(instanceID string) string {
 }
 
 // RenderUnit 渲染实例的单元文件。单元以 root 运行 og-init（只保留切换身份与修改属主的能力），其余沙箱选项限制对主机
-// 内核与文件系统的访问；/run/opengent、/var/lib/opengent-runtime 与 /tmp 是单元私有的 tmpfs（与容器目标的 tmpfs 相同）。
+// 内核与文件系统的访问；运行状态与临时目录使用单元私有的 tmpfs。
 func RenderUnit(s UnitSpec) string {
 	var b strings.Builder
 	w := func(k string, v any) { fmt.Fprintf(&b, "%s=%v\n", k, v) }
@@ -62,6 +62,9 @@ func RenderUnit(s UnitSpec) string {
 	b.WriteString("\n[Service]\n")
 	w("Type", "simple")
 	w("RootDirectory", s.Rootfs)
+	// RootDirectory 只改变进程根目录，不会使多个实例共用的镜像目录只读。
+	w("ProtectSystem", "strict")
+	w("ReadWritePaths", unitHome+" "+unitWorkspace)
 	w("MountAPIVFS", "yes")
 	w("PrivateDevices", "yes")
 	w("BindPaths", s.Home+":"+unitHome+" "+s.Workspace+":"+unitWorkspace)
@@ -69,7 +72,7 @@ func RenderUnit(s UnitSpec) string {
 	// 实例的网络命名空间只有回环接口：出站只能经 Node Agent 在其中提供的入口（DNS、80 / 443 与 CONNECT）。
 	w("NetworkNamespacePath", s.NetNS)
 	rt := strconv.Itoa(s.Identity.RuntimeUID)
-	w("TemporaryFileSystem", "/run/opengent:mode=0755 /var/lib/opengent-runtime:mode=0700,uid="+rt+",gid="+rt+" /tmp:mode=1777")
+	w("TemporaryFileSystem", "/run/opengent:mode=0755 /var/lib/opengent-runtime:mode=0700,uid="+rt+",gid="+rt+" /tmp:mode=1777 /var/tmp:mode=1777")
 	w("EnvironmentFile", s.EnvFile)
 	w("ExecStart", unitEntry+" -- "+unitOGInit)
 	w("KillMode", "mixed")

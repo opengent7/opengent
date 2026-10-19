@@ -110,6 +110,15 @@ jobs:
             sdk/go/go.sum
       - name: vet, lint and test
         run: make sdk-go
+  sdk-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: generated code is up to date
+        run: cd sdk/python && uv run --frozen --python 3.10 python scripts/generate.py && git diff --exit-code -- . && test -z "$(git ls-files --others --exclude-standard -- .)"
+      - name: lint, typecheck and test
+        run: make sdk-python
   sdk-typescript:
     runs-on: ubuntu-latest
     steps:

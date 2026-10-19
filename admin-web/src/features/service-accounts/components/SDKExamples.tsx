@@ -13,19 +13,12 @@ const client = createClient({
 });
 const projects = await client.projects.list();
 console.log(projects.items);`,
-  python: `import json
-import os
-from urllib.request import Request, urlopen
+  python: `from opengent import Client
 
-request = Request(
-    os.environ["OPENGENT_BASE_URL"].rstrip("/") + "/api/v1/projects",
-    headers={
-        "Authorization": "Bearer " + os.environ["OPENGENT_API_KEY"],
-        "X-OpenGent-Tenant": os.environ["OPENGENT_TENANT"],
-    },
-)
-with urlopen(request, timeout=30) as response:
-    print(json.load(response)["items"])`,
+# Reads OPENGENT_BASE_URL, OPENGENT_API_KEY and OPENGENT_TENANT
+with Client() as client:
+    projects = client.projects.list()
+    print(projects.items)`,
   go: `package main
 
 import (
