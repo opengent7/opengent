@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"io"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -210,4 +213,24 @@ func deref[T any](p *T) T {
 		return zero
 	}
 	return *p
+}
+
+// TenantExportService 是租户数据导出（M5 T2）。
+type TenantExportService interface {
+	Export(ctx context.Context, in service.TenantExportInput, w io.Writer) (*service.ExportManifest, error)
+}
+
+// ExportTenantData 以 ZIP 导出租户数据。
+func (a *API) ExportTenantData(ctx context.Context, req gen.ExportTenantDataRequestObject) (gen.ExportTenantDataResponseObject, error) {
+	in := service.TenantExportInput{From: deref(req.Params.From), To: deref(req.Params.To)}
+	var buf bytes.Buffer
+	m, err := a.TenantExport.Export(ctx, in, &buf)
+	if err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf(`attachment; filename="opengent-%s-%s.zip"`, m.Slug, m.ExportedAt.Format("20060102-150405"))
+	return gen.ExportTenantData200ApplicationzipResponse{
+		Body: bytes.NewReader(buf.Bytes()), ContentLength: int64(buf.Len()),
+		Headers: gen.ExportTenantData200ResponseHeaders{ContentDisposition: &name},
+	}, nil
 }

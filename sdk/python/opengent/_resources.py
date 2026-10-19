@@ -5374,6 +5374,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "resumeTenant": ("POST", "/tenants/{tenant}:resume"),
     "deleteTenant": ("POST", "/tenants/{tenant}:delete"),
     "restoreTenant": ("POST", "/tenants/{tenant}:restore"),
+    "exportTenantData": ("GET", "/tenants/{tenant}/export"),
     "setTenantPlan": ("PUT", "/tenants/{tenant}/plan"),
     "getTenant": ("GET", "/tenants/{tenant}"),
     "updateTenant": ("PATCH", "/tenants/{tenant}"),

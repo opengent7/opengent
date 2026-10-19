@@ -7529,6 +7529,12 @@ type SetTenantBrandingParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// ExportTenantDataParams defines parameters for ExportTenantData.
+type ExportTenantDataParams struct {
+	From *time.Time `form:"from,omitempty" json:"from,omitempty"`
+	To   *time.Time `form:"to,omitempty" json:"to,omitempty"`
+}
+
 // RevokeInvitationParams defines parameters for RevokeInvitation.
 type RevokeInvitationParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -10646,6 +10652,16 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /tenants/{tenant}/branding (the `SetTenantBranding` operationId).
 	SetTenantBranding(ctx context.Context, tenant TenantPath, params *SetTenantBrandingParams, body SetTenantBrandingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ExportTenantData 导出租户数据
+	//
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。返回 ZIP，包含 `members.csv`（成员列表）、`projects.csv`、`instances.csv`
+	// （实例元数据，不含密钥）、`audit_logs.csv`（`from` 到 `to` 的审计日志，默认最近 90 天，最长 366 天，最多 50 万条，超出时
+	// `manifest.json` 中 `audit_truncated` 为 true）与 `manifest.json`。Workspace 文件由成员自行下载。导出写审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
+	ExportTenantData(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListInvitations 待接受的邀请
 	//
@@ -16304,6 +16320,26 @@ func (c *Client) SetTenantBrandingWithBody(ctx context.Context, tenant TenantPat
 // Corresponds with PUT /tenants/{tenant}/branding (the `SetTenantBranding` operationId).
 func (c *Client) SetTenantBranding(ctx context.Context, tenant TenantPath, params *SetTenantBrandingParams, body SetTenantBrandingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetTenantBrandingRequest(c.Server, tenant, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ExportTenantData 导出租户数据
+//
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。返回 ZIP，包含 `members.csv`（成员列表）、`projects.csv`、`instances.csv`
+// （实例元数据，不含密钥）、`audit_logs.csv`（`from` 到 `to` 的审计日志，默认最近 90 天，最长 366 天，最多 50 万条，超出时
+// `manifest.json` 中 `audit_truncated` 为 true）与 `manifest.json`。Workspace 文件由成员自行下载。导出写审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
+func (c *Client) ExportTenantData(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExportTenantDataRequest(c.Server, tenant, params)
 	if err != nil {
 		return nil, err
 	}
@@ -28777,6 +28813,79 @@ func NewSetTenantBrandingRequestWithBody(server string, tenant TenantPath, param
 	return req, nil
 }
 
+// NewExportTenantDataRequest constructs an http.Request for the ExportTenantData method
+func NewExportTenantDataRequest(server string, tenant TenantPath, params *ExportTenantDataParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenant", tenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenants/%s/export", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.From != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", *params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date-time"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "date-time"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListInvitationsRequest constructs an http.Request for the ListInvitations method
 func NewListInvitationsRequest(server string, tenant TenantPath) (*http.Request, error) {
 	var err error
@@ -33026,6 +33135,18 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /tenants/{tenant}/branding (the `SetTenantBranding` operationId).
 	SetTenantBrandingWithResponse(ctx context.Context, tenant TenantPath, params *SetTenantBrandingParams, body SetTenantBrandingJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTenantBrandingResp, error)
+
+	// ExportTenantDataWithResponse 导出租户数据
+	//
+	// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。返回 ZIP，包含 `members.csv`（成员列表）、`projects.csv`、`instances.csv`
+	// （实例元数据，不含密钥）、`audit_logs.csv`（`from` 到 `to` 的审计日志，默认最近 90 天，最长 366 天，最多 50 万条，超出时
+	// `manifest.json` 中 `audit_truncated` 为 true）与 `manifest.json`。Workspace 文件由成员自行下载。导出写审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
+	ExportTenantDataWithResponse(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*ExportTenantDataResp, error)
 
 	// ListInvitationsWithResponse 待接受的邀请
 	//
@@ -46693,6 +46814,75 @@ func (r SetTenantBrandingResp) ContentType() string {
 	return ""
 }
 
+// ExportTenantDataResp200Headers the declared response headers of an HTTP 200 response for ExportTenantData
+type ExportTenantDataResp200Headers struct {
+	ContentDisposition *string
+}
+
+type ExportTenantDataResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *ExportTenantDataResp200Headers
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ExportTenantDataResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ExportTenantDataResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ExportTenantDataResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ExportTenantDataResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ExportTenantDataResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ExportTenantDataResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ExportTenantDataResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ExportTenantDataResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListInvitationsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -52682,6 +52872,24 @@ func (c *ClientWithResponses) SetTenantBrandingWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseSetTenantBrandingResp(rsp)
+}
+
+// ExportTenantDataWithResponse 导出租户数据
+//
+// 租户管理员或超级管理员（需求文档 §6.8.2，P1）。返回 ZIP，包含 `members.csv`（成员列表）、`projects.csv`、`instances.csv`
+// （实例元数据，不含密钥）、`audit_logs.csv`（`from` 到 `to` 的审计日志，默认最近 90 天，最长 366 天，最多 50 万条，超出时
+// `manifest.json` 中 `audit_truncated` 为 true）与 `manifest.json`。Workspace 文件由成员自行下载。导出写审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tenants/{tenant}/export (the `ExportTenantData` operationId).
+func (c *ClientWithResponses) ExportTenantDataWithResponse(ctx context.Context, tenant TenantPath, params *ExportTenantDataParams, reqEditors ...RequestEditorFn) (*ExportTenantDataResp, error) {
+	rsp, err := c.ExportTenantData(ctx, tenant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseExportTenantDataResp(rsp)
 }
 
 // ListInvitationsWithResponse 待接受的邀请
@@ -63669,6 +63877,66 @@ func ParseSetTenantBrandingResp(rsp *http.Response) (*SetTenantBrandingResp, err
 		}
 		response.JSON409 = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseExportTenantDataResp parses an HTTP response from a ExportTenantDataWithResponse call
+func ParseExportTenantDataResp(rsp *http.Response) (*ExportTenantDataResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ExportTenantDataResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers ExportTenantDataResp200Headers
+		if values := rsp.Header.Values("Content-Disposition"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Content-Disposition", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ContentDisposition = &value
+		}
+		response.Headers200 = &headers
 	}
 
 	return response, nil

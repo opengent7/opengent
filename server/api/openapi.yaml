@@ -1349,6 +1349,52 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /tenants/{tenant}/export:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    get:
+      operationId: exportTenantData
+      tags: [tenants]
+      summary: 导出租户数据
+      description: |
+        租户管理员或超级管理员（需求文档 §6.8.2，P1）。返回 ZIP，包含 `members.csv`（成员列表）、`projects.csv`、`instances.csv`
+        （实例元数据，不含密钥）、`audit_logs.csv`（`from` 到 `to` 的审计日志，默认最近 90 天，最长 366 天，最多 50 万条，超出时
+        `manifest.json` 中 `audit_truncated` 为 true）与 `manifest.json`。Workspace 文件由成员自行下载。导出写审计。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: ZIP
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /tenants/{tenant}/plan:
     parameters:
       - $ref: "#/components/parameters/TenantPath"
