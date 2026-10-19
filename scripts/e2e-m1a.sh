@@ -32,6 +32,10 @@
 #                                 成员 Web 用例，与 E2E_M2 一起在沙箱实例上检查出站负向用例、快照 / 重建往返与休眠唤醒；需要 Linux
 #                                 （沙箱经默认网桥的网关访问平台）。E2E_OPENSANDBOX_ENDPOINT + E2E_OPENSANDBOX_KEY_FILE 改用已部署的
 #                                 OpenSandbox（例如 K3s 上的 Kubernetes 后端，同时设置 E2E_K8S_PLATFORM_HOST 与 E2E_OPENSANDBOX_EXEC=opensandbox-k8s）
+#   E2E_TARGET=ssh                机器改为 SSH 主机（M4，D-065）：E2E_SSH_HOST（user@host，免密 sudo）上用安装脚本以 ssh 模式接入，
+#                                 平台地址用 E2E_K8S_PLATFORM_HOST（主机能访问的本机地址），本地镜像仓库经 ssh 反向转发给主机；
+#                                 与 E2E_M3 一起运行成员 Web 用例，与 E2E_M2 一起运行 M2 检查（ogctl m2 --exec systemd）；
+#                                 不保留环境时以 uninstall-node.sh --purge 清理主机
 #   E2E_NODE_EXTERNAL=1           与 E2E_TARGET=docker 一起使用：不在本机注册 Node Agent，把注册参数与令牌留在状态文件旁边
 #                                 （<state>.node-args / .node-token），由外部节点注册（例如虚拟机中的 ssh 模式）
 #   E2E_OBJECTSTORE=1             启用本地对象存储（E2E_M2 自动启用）：快照与重建，例如 Docker 目标上的重建用例
@@ -72,13 +76,19 @@ case "$TARGET" in
       exit 1
     fi
     ;;
+  ssh)
+    if [ -z "${E2E_SSH_HOST:-}" ] || [ -z "${E2E_K8S_PLATFORM_HOST:-}" ] || [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
+      echo "E2E_TARGET=ssh requires E2E_SSH_HOST (user@host), E2E_K8S_PLATFORM_HOST (platform address reachable from it) and E2E_RUNTIME_IMAGE." >&2
+      exit 1
+    fi
+    ;;
   opensandbox)
     if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
       echo "E2E_TARGET=opensandbox runs only the member Web checks; set E2E_RUNTIME_IMAGE (and E2E_M3=1)." >&2
       exit 1
     fi
     ;;
-  *) echo "E2E_TARGET must be docker, k8s or opensandbox" >&2; exit 1 ;;
+  *) echo "E2E_TARGET must be docker, k8s, ssh or opensandbox" >&2; exit 1 ;;
 esac
 # 实例访问平台（注册服务、Tunnel Hub、凭据代换端点）用的宿主机地址：K8s 集群访问不到 Compose 容器地址时由
 # E2E_K8S_PLATFORM_HOST 指定；OpenSandbox 的沙箱在默认网桥上，用该网桥的网关地址。
@@ -87,7 +97,7 @@ if [ "$TARGET" = opensandbox ] && [ -z "$PLATFORM_HOST" ]; then
   PLATFORM_HOST=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
 fi
 if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = docker ]; then
-  echo "E2E_M2 requires E2E_TARGET=k8s or opensandbox." >&2
+  echo "E2E_M2 requires E2E_TARGET=k8s, ssh or opensandbox." >&2
   exit 1
 fi
 SUBNET_PREFIX=${E2E_SUBNET_PREFIX:-172.30.42}
@@ -136,6 +146,12 @@ cleanup() {
     # 模式 B（E2E_M2）：管理员执行过的 RBAC 清单含集群级对象。
     [ ! -f "$WORK/rbac.yaml" ] || kube delete -f "$WORK/rbac.yaml" --wait=false >/dev/null 2>&1 || true
     kube delete ns opengent-system --wait=false >/dev/null 2>&1 || true
+  fi
+  if [ "$TARGET" = ssh ] && [ -S "$WORK/ssh-ctl" ]; then
+    if [ "${E2E_KEEP:-}" != 1 ]; then
+      ssh -S "$WORK/ssh-ctl" "$E2E_SSH_HOST" "sudo bash /tmp/og-uninstall-node.sh --purge" >/dev/null 2>&1 || true
+    fi
+    ssh -S "$WORK/ssh-ctl" -O exit "$E2E_SSH_HOST" >/dev/null 2>&1 || true
   fi
   if [ "${E2E_KEEP:-}" != 1 ]; then
     if [ "$TARGET" = opensandbox ]; then
@@ -301,7 +317,7 @@ export OPENGENT_BASE_URL=http://localhost:${E2E_HTTP_PORT:-8080}
 echo "==> prepare: tenants, project, member invitation, Runtime version, model provider, machine"
 ARGS=$(compose cp server:/var/lib/opengent/initial-admin-password - 2>/dev/null | tar -xO | \
   "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" --mailpit "http://localhost:${E2E_MAILPIT_PORT:-8025}" \
-    --target-type "$(case "$TARGET" in k8s) echo kubernetes ;; opensandbox) echo sandbox ;; *) echo docker ;; esac)" \
+    --target-type "$(case "$TARGET" in k8s) echo kubernetes ;; opensandbox) echo sandbox ;; ssh) echo ssh ;; *) echo docker ;; esac)" \
     --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}")
 
 if [ "$TARGET" = k8s ]; then
@@ -332,6 +348,29 @@ if [ "$TARGET" = k8s ]; then
     # §8.3.3：安装 Operator 后 2 分钟内 Ready。
     "$WORK/ogctl" e2e-m1a target-ready --state "$STATE" --within 2m
   fi
+elif [ "$TARGET" = ssh ]; then
+  echo "==> connecting $E2E_SSH_HOST as an SSH machine (install script, --mode ssh)"
+  arch=$(ssh "$E2E_SSH_HOST" uname -m)
+  case "$arch" in x86_64) goarch=amd64 ;; aarch64) goarch=arm64 ;; *) echo "unsupported architecture $arch" >&2; exit 1 ;; esac
+  if [ -n "${E2E_NODE_BINARY:-}" ]; then
+    cp "$E2E_NODE_BINARY" "$WORK/opengent-node"
+  else
+    (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath -o "$WORK/opengent-node" ./cmd/node)
+  fi
+  # 控制连接：之后的命令复用它；同时把本地镜像仓库反向转发给主机（Runtime 镜像按 127.0.0.1 上的仓库地址登记）。
+  # 主机就是运行平台的这台机器时仓库已经可以访问，不再转发。
+  if ssh "$E2E_SSH_HOST" "curl -fsS -m 5 http://127.0.0.1:${E2E_REGISTRY_PORT:-5000}/v2/ >/dev/null" 2>/dev/null; then
+    ssh -M -S "$WORK/ssh-ctl" -fN "$E2E_SSH_HOST"
+  else
+    ssh -M -S "$WORK/ssh-ctl" -fN -o ExitOnForwardFailure=yes -R "${E2E_REGISTRY_PORT:-5000}:127.0.0.1:${E2E_REGISTRY_PORT:-5000}" "$E2E_SSH_HOST"
+  fi
+  scp -q -o ControlPath="$WORK/ssh-ctl" "$WORK/opengent-node" deploy/scripts/install-node.sh "$E2E_SSH_HOST":/tmp/
+  scp -q -o ControlPath="$WORK/ssh-ctl" deploy/scripts/uninstall-node.sh "$E2E_SSH_HOST":/tmp/og-uninstall-node.sh
+  scp -q -o ControlPath="$WORK/ssh-ctl" "${STATE}.node-token" "$E2E_SSH_HOST":/tmp/og-node-token
+  rm -f "${STATE}.node-token"
+  # shellcheck disable=SC2086 # ARGS 是多个参数
+  ssh -S "$WORK/ssh-ctl" "$E2E_SSH_HOST" "chmod 600 /tmp/og-node-token && sudo bash /tmp/install-node.sh --mode ssh --binary /tmp/opengent-node ${ARGS% --token-stdin} --token-file /tmp/og-node-token; rc=\$?; rm -f /tmp/og-node-token; exit \$rc"
+  "$WORK/ogctl" e2e-m1a target-ready --state "$STATE" --within 3m
 elif [ "$TARGET" = docker ] && [ "${E2E_NODE_EXTERNAL:-}" = 1 ]; then
   # 节点在别处注册（例如虚拟机中的 ssh 模式 Node Agent，M4 S2）：保留一次性令牌与注册参数（0600）。
   (umask 077; echo "$ARGS" > "${STATE}.node-args")
@@ -362,7 +401,10 @@ if [ "${E2E_M3:-}" = 1 ]; then
   E2E_BASE_URL="$OPENGENT_BASE_URL" E2E_STATE_FILE="$STATE" pnpm -C admin-web e2e:live
 fi
 
-if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = opensandbox ]; then
+if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = ssh ]; then
+  echo "==> M2: egress negative cases, snapshot / rebuild round trip, hibernate and wake on an SSH instance"
+  "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec systemd --exec-host "$E2E_SSH_HOST"
+elif [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = opensandbox ]; then
   echo "==> M2: egress negative cases, snapshot / rebuild round trip, hibernate and wake on an OpenSandbox instance"
   "$WORK/ogctl" e2e-m1a m2 --state "$STATE" --exec "${E2E_OPENSANDBOX_EXEC:-opensandbox}" ${E2E_KUBECONTEXT:+--kube-context "$E2E_KUBECONTEXT"}
 elif [ "${E2E_M2:-}" = 1 ]; then

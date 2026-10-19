@@ -261,7 +261,7 @@ func prepare(c *client, stateFile, image, mailpit, superEmail, targetType, sandb
 		return err
 	}
 
-	if targetType == "kubernetes" || targetType == "sandbox" {
+	if targetType == "kubernetes" || targetType == "sandbox" || targetType == "ssh" {
 		step("tenant admin allows only " + targetType + " in every instance class (sandbox " + sandboxLevel + ")")
 		if err := allowTargetType(c, as(admin, s.Tenant), targetType, sandboxLevel); err != nil {
 			return err
