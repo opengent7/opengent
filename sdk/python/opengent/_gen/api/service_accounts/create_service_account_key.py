@@ -8,21 +8,17 @@ from ...client import AuthenticatedClient, Client
 from ...models.create_service_account_key_request import CreateServiceAccountKeyRequest
 from ...models.created_api_token import CreatedApiToken
 from ...models.error_body import ErrorBody
-from ...types import UNSET, Response, Unset
+from ...types import UNSET, Response
 
 
 def _get_kwargs(
     service_account: str,
     *,
     body: CreateServiceAccountKeyRequest,
-    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
-    if not isinstance(idempotency_key, Unset):
-        headers["Idempotency-Key"] = idempotency_key
-
     headers["X-OpenGent-Tenant"] = x_open_gent_tenant
 
 
@@ -116,7 +112,6 @@ def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateServiceAccountKeyRequest,
-    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[CreatedApiToken, ErrorBody]]:
@@ -130,7 +125,6 @@ def sync_detailed(
 
     Args:
         service_account (str):  Example: sa_01j9z3k6x8q2w5e7r9t1y3u5i7.
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (CreateServiceAccountKeyRequest):
 
@@ -146,7 +140,6 @@ def sync_detailed(
     kwargs = _get_kwargs(
         service_account=service_account,
 body=body,
-idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -162,7 +155,6 @@ def sync(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateServiceAccountKeyRequest,
-    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[CreatedApiToken, ErrorBody]]:
@@ -176,7 +168,6 @@ def sync(
 
     Args:
         service_account (str):  Example: sa_01j9z3k6x8q2w5e7r9t1y3u5i7.
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (CreateServiceAccountKeyRequest):
 
@@ -193,7 +184,6 @@ def sync(
         service_account=service_account,
 client=client,
 body=body,
-idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     ).parsed
@@ -203,7 +193,6 @@ async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateServiceAccountKeyRequest,
-    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[CreatedApiToken, ErrorBody]]:
@@ -217,7 +206,6 @@ async def asyncio_detailed(
 
     Args:
         service_account (str):  Example: sa_01j9z3k6x8q2w5e7r9t1y3u5i7.
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (CreateServiceAccountKeyRequest):
 
@@ -233,7 +221,6 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         service_account=service_account,
 body=body,
-idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -249,7 +236,6 @@ async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateServiceAccountKeyRequest,
-    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[CreatedApiToken, ErrorBody]]:
@@ -263,7 +249,6 @@ async def asyncio(
 
     Args:
         service_account (str):  Example: sa_01j9z3k6x8q2w5e7r9t1y3u5i7.
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
         body (CreateServiceAccountKeyRequest):
 
@@ -280,7 +265,6 @@ async def asyncio(
         service_account=service_account,
 client=client,
 body=body,
-idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )).parsed

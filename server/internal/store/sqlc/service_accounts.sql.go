@@ -229,6 +229,34 @@ func (q *Queries) ListUserProjectIDs(ctx context.Context, arg ListUserProjectIDs
 	return items, nil
 }
 
+const lockServiceAccount = `-- name: LockServiceAccount :one
+SELECT id, tenant_id, name, description, role, scopes, status, created_by, created_at, updated_at FROM service_accounts WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockServiceAccountParams struct {
+	TenantID string
+	ID       string
+}
+
+// 修改权限和创建 Key 使用同一行锁，等待锁之后才读取当前 scopes。
+func (q *Queries) LockServiceAccount(ctx context.Context, arg LockServiceAccountParams) (ServiceAccount, error) {
+	row := q.db.QueryRow(ctx, lockServiceAccount, arg.TenantID, arg.ID)
+	var i ServiceAccount
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Description,
+		&i.Role,
+		&i.Scopes,
+		&i.Status,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const removeUserProjectMemberships = `-- name: RemoveUserProjectMemberships :exec
 DELETE FROM project_members WHERE tenant_id = $1 AND user_id = $2
 `

@@ -129,6 +129,7 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 		if err != nil {
 			return err
 		}
+		// 同一事务转移快照索引和全部 pack 的计费所有者，GC 待删除的 pack 也仍占用存储。
 		if err := q.TransferInstanceSnapshots(ctx, sqlc.TransferInstanceSnapshotsParams{TenantID: inst.TenantID, InstanceID: inst.ID, OwnerID: ownerID}); err != nil {
 			return err
 		}

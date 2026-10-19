@@ -135,6 +135,20 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 	if role == "" && !id.IsSuperAdmin {
 		return tenant.Scope{}, errs.NotFound("tenant")
 	}
+	if id.IsServiceAccount() {
+		// Old invitations may have left a membership in another tenant. Such a
+		// membership must not expand the account's immutable owning tenant.
+		err := s.store.WithScope(ctx, store.Scope{TenantID: t.ID, UserID: id.UserID}, func(q *sqlc.Queries) error {
+			_, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: t.ID, ID: id.UserID})
+			return err
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tenant.Scope{}, errs.NotFound("tenant")
+		}
+		if err != nil {
+			return tenant.Scope{}, fmt.Errorf("resolve service account tenant %q: %w", ref, err)
+		}
+	}
 	if t.Status != domain.TenantActive && !id.IsSuperAdmin {
 		return tenant.Scope{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
 	}

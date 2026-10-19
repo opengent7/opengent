@@ -24,7 +24,7 @@
     "dist"
   ],
   "scripts": {
-    "gen": "openapi-typescript ../../server/api/openapi.yaml -o src/gen/schema.ts && node scripts/gen-operations.mjs",
+    "gen": "openapi-typescript ../../server/api/openapi.yaml -o src/gen/schema.ts && node scripts/gen-operations.mjs && vp fmt src/gen",
     "build": "vp pack",
     "test": "vp test run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.contract.json",

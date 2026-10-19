@@ -83,9 +83,13 @@ RETURNING *;
 
 -- name: LatestAvailableSnapshotV2 :one
 -- 同一实例最近一份可用的 v2 快照（增量快照以它的索引为基准）。
-SELECT * FROM snapshots
-WHERE tenant_id = $1 AND instance_id = $2 AND status = 'available' AND format_version = 2
-ORDER BY completed_at DESC, id DESC
+SELECT snapshots.* FROM snapshots
+WHERE snapshots.tenant_id = $1 AND snapshots.instance_id = $2 AND snapshots.status = 'available' AND snapshots.format_version = 2
+  AND NOT EXISTS (
+      SELECT 1 FROM snapshot_pack_refs r JOIN snapshot_packs p ON p.tenant_id = r.tenant_id AND p.id = r.pack_id
+      WHERE r.tenant_id = snapshots.tenant_id AND r.snapshot_id = snapshots.id AND p.deleting
+  )
+ORDER BY snapshots.completed_at DESC, snapshots.id DESC
 LIMIT 1;
 
 -- name: CreateSnapshotPack :exec
@@ -95,8 +99,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7);
 -- name: ListInstanceSnapshotPacks :many
 SELECT * FROM snapshot_packs WHERE tenant_id = $1 AND instance_id = $2 ORDER BY id;
 
--- name: CreateSnapshotPackRef :exec
-INSERT INTO snapshot_pack_refs (tenant_id, snapshot_id, pack_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;
+-- name: CreateSnapshotPackRef :execrows
+-- 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；零行表示 pack 不可引用。
+INSERT INTO snapshot_pack_refs (tenant_id, snapshot_id, pack_id)
+SELECT p.tenant_id, sqlc.arg('snapshot_id'), p.id
+FROM snapshot_packs p
+JOIN snapshots s ON s.tenant_id = p.tenant_id AND s.instance_id = p.instance_id AND s.id = sqlc.arg('snapshot_id')
+WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('pack_id') AND NOT p.deleting
+ON CONFLICT (snapshot_id, pack_id) DO UPDATE SET tenant_id = excluded.tenant_id;
 
 -- name: ListSnapshotPacks :many
 -- 快照引用的 pack（恢复时为它们签发预签名 GET）。
@@ -113,12 +123,44 @@ WHERE p.tenant_id = $1 AND p.instance_id = $2
 ORDER BY p.id;
 
 -- name: DeleteSnapshotPack :exec
--- 只删除仍未被引用的 pack（与新快照并发时以引用为准）。
+-- 仅删除已认领且仍未被引用的 pack；对象已删除后调用。
 DELETE FROM snapshot_packs p
-WHERE p.tenant_id = $1 AND p.id = $2
+WHERE p.tenant_id = $1 AND p.id = $2 AND p.deleting
   AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id);
 
 -- name: TransferInstanceSnapshots :exec
--- 快照随实例转给新所有者（存储配额按所有者计算）。
-UPDATE snapshots SET owner_id = sqlc.arg('owner_id'), updated_at = now()
-WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id');
+-- 调用方持有实例锁；索引与共享 pack 一起转移，包含仍计费的 deleting pack。
+WITH transferred_packs AS (
+    UPDATE snapshot_packs p SET owner_id = sqlc.arg('owner_id'), updated_at = now()
+    WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.instance_id = sqlc.arg('instance_id')
+)
+UPDATE snapshots s SET owner_id = sqlc.arg('owner_id'), updated_at = now()
+WHERE s.tenant_id = sqlc.arg('tenant_id') AND s.instance_id = sqlc.arg('instance_id');
+
+
+-- name: LockSnapshotInstance :one
+-- 快照引用与删除的统一锁，包含已清除但仍有快照的实例。锁顺序：实例、快照、pack。
+SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: SnapshotOperationInProgress :one
+-- 整个快照操作期间保护增量基线及恢复来源，不只保护最终登记的 pack 引用。
+SELECT EXISTS (
+    SELECT 1 FROM operations
+    WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running')
+      AND type IN ('snapshot', 'rebuild', 'restore', 'reclaim')
+)::boolean;
+
+-- name: ClaimOrphanSnapshotPacks :many
+-- 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
+UPDATE snapshot_packs p SET deleting = true, updated_at = now()
+WHERE p.tenant_id = $1 AND p.instance_id = $2
+  AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id)
+RETURNING p.*;
+
+-- name: DeleteSnapshotPackRefs :exec
+-- 快照已经标记 deleting；先释放引用，保留快照行作为对象/pack 清理失败的重试入口。
+DELETE FROM snapshot_pack_refs WHERE tenant_id = $1 AND snapshot_id = $2;
+
+-- name: LockSnapshotPacksForGC :many
+-- 等待旧版本已经开始的引用写入；下一条 Claim 查询才能看到这些事务提交的引用。
+SELECT id FROM snapshot_packs WHERE tenant_id = $1 AND instance_id = $2 ORDER BY id FOR UPDATE;

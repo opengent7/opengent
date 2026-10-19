@@ -21,6 +21,8 @@ type Querier interface {
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	// 回收完成：释放放置，记录回收快照；保留期截止时间在开始回收时按策略写入（SetArchiveExpiry）。
 	ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error)
+	// 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
+	ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error)
 	ClearDefaultInstanceClass(ctx context.Context, tenantID string) error
 	ClearDefaultRuntimeVersion(ctx context.Context) error
 	// 开始恢复归档的实例：不再适用保留期（回收快照保留为普通快照）。
@@ -100,7 +102,8 @@ type Querier interface {
 	// 实例快照（需求文档 §5.3.7；M2 S2）。
 	CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) (Snapshot, error)
 	CreateSnapshotPack(ctx context.Context, arg CreateSnapshotPackParams) error
-	CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotPackRefParams) error
+	// 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；零行表示 pack 不可引用。
+	CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotPackRefParams) (int64, error)
 	CreateTarget(ctx context.Context, arg CreateTargetParams) (ExecutionTarget, error)
 	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
@@ -131,8 +134,10 @@ type Querier interface {
 	DeleteSecret(ctx context.Context, arg DeleteSecretParams) (int64, error)
 	DeleteSkill(ctx context.Context, arg DeleteSkillParams) (int64, error)
 	DeleteSnapshot(ctx context.Context, arg DeleteSnapshotParams) error
-	// 只删除仍未被引用的 pack（与新快照并发时以引用为准）。
+	// 仅删除已认领且仍未被引用的 pack；对象已删除后调用。
 	DeleteSnapshotPack(ctx context.Context, arg DeleteSnapshotPackParams) error
+	// 快照已经标记 deleting；先释放引用，保留快照行作为对象/pack 清理失败的重试入口。
+	DeleteSnapshotPackRefs(ctx context.Context, arg DeleteSnapshotPackRefsParams) error
 	// 过期一天以上的授权码不再需要（重放检测只在有效期附近有意义）。
 	DeleteStaleNativeAuthCodes(ctx context.Context, before pgtype.Timestamptz) error
 	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
@@ -412,7 +417,13 @@ type Querier interface {
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
+	// 修改权限和创建 Key 使用同一行锁，等待锁之后才读取当前 scopes。
+	LockServiceAccount(ctx context.Context, arg LockServiceAccountParams) (ServiceAccount, error)
 	LockSnapshot(ctx context.Context, arg LockSnapshotParams) (Snapshot, error)
+	// 快照引用与删除的统一锁，包含已清除但仍有快照的实例。锁顺序：实例、快照、pack。
+	LockSnapshotInstance(ctx context.Context, arg LockSnapshotInstanceParams) (AgentInstance, error)
+	// 等待旧版本已经开始的引用写入；下一条 Claim 查询才能看到这些事务提交的引用。
+	LockSnapshotPacksForGC(ctx context.Context, arg LockSnapshotPacksForGCParams) ([]string, error)
 	// 删除目标时锁定目标行，和 target_nodes 的外键检查串行化，避免并发注册后被级联删除。
 	LockTarget(ctx context.Context, arg LockTargetParams) (ExecutionTarget, error)
 	// 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间
@@ -531,6 +542,8 @@ type Querier interface {
 	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
 	// 各 Skill 当前版本的版本号。
 	SkillVersionNumbers(ctx context.Context, tenantID string) ([]SkillVersionNumbersRow, error)
+	// 整个快照操作期间保护增量基线及恢复来源，不只保护最终登记的 pack 引用。
+	SnapshotOperationInProgress(ctx context.Context, arg SnapshotOperationInProgressParams) (bool, error)
 	// 快照占用的存储（需求文档 §5.3.7"配额"，D-058）：租户、项目、成员（实例所有者）三级。v1 快照计密文大小，v2 快照计
 	// 去重后的 pack 大小（每个 pack 只计一次）与各自的索引大小。
 	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
@@ -544,7 +557,7 @@ type Querier interface {
 	TouchInstanceActivity(ctx context.Context, arg TouchInstanceActivityParams) error
 	// 转移所有权：原所有者的 T3 会话在下次启动前清除（与移出项目相同的吊销标记）。
 	TransferInstance(ctx context.Context, arg TransferInstanceParams) (AgentInstance, error)
-	// 快照随实例转给新所有者（存储配额按所有者计算）。
+	// 调用方持有实例锁；索引与共享 pack 一起转移，包含仍计费的 deleting pack。
 	TransferInstanceSnapshots(ctx context.Context, arg TransferInstanceSnapshotsParams) error
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
 	UpdateAgentPlugin(ctx context.Context, arg UpdateAgentPluginParams) (AgentPlugin, error)

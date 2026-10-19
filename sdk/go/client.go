@@ -44,9 +44,9 @@ type Options struct {
 	Tenant string
 	// HTTPClient 默认是超时 60 秒的 http.Client。
 	HTTPClient *http.Client
-	// Retry 控制网络错误与 429 / 502 / 503 / 504 的重试，只对幂等请求（GET / HEAD / PUT / DELETE 或带 Idempotency-Key）。
+	// Retry 控制网络错误与 429 / 502 / 503 / 504 的重试：GET / HEAD，或已知支持幂等且带 key 的认证写请求。
 	Retry RetryOptions
-	// DisableAutoIdempotency 关闭为已认证的 POST / PATCH 自动生成 Idempotency-Key（开启时写请求的重试不会重复执行）。
+	// DisableAutoIdempotency 关闭为服务端支持幂等的认证写请求自动生成 Idempotency-Key。
 	DisableAutoIdempotency bool
 	// OnTokens 在登录或刷新得到新令牌时调用，用于持久化。
 	OnTokens func(Tokens)
@@ -73,6 +73,7 @@ type Client struct {
 
 	raw         *gen.ClientWithResponses
 	baseURL     string
+	origin      *url.URL
 	refreshPath string
 	http        *http.Client
 	opts        Options
@@ -81,6 +82,17 @@ type Client struct {
 	accessToken  string
 	refreshToken string
 	tenant       string
+	tokenVersion uint64
+	refreshTask  *tokenRefresh
+}
+
+// A refresh outlives any single waiter, but is bounded and canceled when nobody
+// needs it. All fields except done are protected by Client.mu.
+type tokenRefresh struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	success bool
 }
 
 // New 创建客户端。
@@ -93,8 +105,12 @@ func New(opts Options) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opengent: invalid BaseURL: %w", err)
 	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return nil, errors.New("opengent: BaseURL must be an absolute HTTP or HTTPS URL")
+	}
 	c := &Client{
 		baseURL:      strings.TrimRight(base, "/"),
+		origin:       u,
 		refreshPath:  u.Path,
 		opts:         opts,
 		accessToken:  firstNonEmpty(opts.AccessToken, opts.APIKey, os.Getenv("OPENGENT_API_KEY")),
@@ -140,6 +156,11 @@ func (c *Client) SetTenant(tenant string) {
 // SetTokens 设置令牌（例如从持久化存储恢复）。
 func (c *Client) SetTokens(t Tokens) {
 	c.mu.Lock()
+	c.tokenVersion++
+	if c.refreshTask != nil {
+		c.refreshTask.cancel()
+		c.refreshTask = nil
+	}
 	c.accessToken = t.AccessToken
 	if t.RefreshToken != "" {
 		c.refreshToken = t.RefreshToken
@@ -174,48 +195,114 @@ func (c *Client) Login(ctx context.Context, email, password string) (Tokens, err
 	return t, nil
 }
 
-// refresh 用 Refresh Token 换取新的 Access Token；used 是失败请求使用的令牌，已被并发请求刷新时直接返回成功。
-func (c *Client) refresh(ctx context.Context, used string) bool {
+// refresh coalesces concurrent 401 responses without holding state locks during
+// network I/O. Each caller can stop waiting independently of the shared request.
+func (c *Client) refresh(ctx context.Context, used string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.accessToken != used && c.accessToken != "" {
-		return true
+		c.mu.Unlock()
+		return true, nil
 	}
 	if c.refreshToken == "" || c.opts.APIKey != "" {
-		return false
+		c.mu.Unlock()
+		return false, nil
 	}
-	body, _ := json.Marshal(map[string]string{"refresh_token": c.refreshToken})
+	flight := c.refreshTask
+	if flight == nil {
+		timeout := c.http.Timeout
+		if timeout <= 0 {
+			timeout = 60 * time.Second
+		}
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		flight = &tokenRefresh{done: make(chan struct{}), cancel: cancel}
+		c.refreshTask = flight
+		go c.runRefresh(refreshCtx, flight, c.tokenVersion, c.refreshToken)
+	}
+	flight.waiters++
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		flight.waiters--
+		if flight.waiters == 0 {
+			flight.cancel()
+			if c.refreshTask == flight {
+				c.refreshTask = nil
+			}
+		}
+		c.mu.Unlock()
+	}()
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-flight.done:
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		c.mu.Lock()
+		success := flight.success || (c.accessToken != used && c.accessToken != "")
+		c.mu.Unlock()
+		return success, nil
+	}
+}
+
+func (c *Client) runRefresh(ctx context.Context, flight *tokenRefresh, version uint64, refreshToken string) {
+	defer flight.cancel()
+	tokens, rejected := c.fetchRefreshedTokens(ctx, refreshToken)
+	c.mu.Lock()
+	// SetTokens or a newer flight wins even if an old transport ignores cancellation.
+	if c.refreshTask == flight && c.tokenVersion == version && ctx.Err() == nil {
+		if tokens.AccessToken != "" {
+			c.accessToken = tokens.AccessToken
+			if tokens.RefreshToken != "" {
+				c.refreshToken = tokens.RefreshToken
+			}
+			tokens.RefreshToken = c.refreshToken
+			c.tokenVersion++
+			flight.success = true
+		} else if rejected {
+			c.accessToken = ""
+			c.tokenVersion++
+		}
+	}
+	if c.refreshTask == flight {
+		c.refreshTask = nil
+	}
+	close(flight.done)
+	notify := flight.success
+	c.mu.Unlock()
+	if notify && c.opts.OnTokens != nil {
+		c.opts.OnTokens(tokens)
+	}
+}
+
+func (c *Client) fetchRefreshedTokens(ctx context.Context, refreshToken string) (Tokens, bool) {
+	body, _ := json.Marshal(map[string]string{"refresh_token": refreshToken})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+APIPrefix+"/auth/refresh", bytes.NewReader(body))
 	if err != nil {
-		return false
+		return Tokens{}, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", userAgent)
 	inner := c.http.Transport.(*transport).next
 	resp, err := inner.RoundTrip(req)
 	if err != nil {
-		return false
+		return Tokens{}, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		c.accessToken = ""
-		return false
+		return Tokens{}, resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
 	}
 	var t struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&t); err != nil || t.AccessToken == "" {
-		return false
+		return Tokens{}, false
 	}
-	c.accessToken = t.AccessToken
-	if t.RefreshToken != "" {
-		c.refreshToken = t.RefreshToken
-	}
-	if c.opts.OnTokens != nil {
-		go c.opts.OnTokens(Tokens{AccessToken: t.AccessToken, RefreshToken: c.refreshToken})
-	}
-	return true
+	return Tokens{AccessToken: t.AccessToken, RefreshToken: t.RefreshToken}, false
 }
 
 // checkResponse 把非 2xx 响应转换为 *APIError。

@@ -1,7 +1,7 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-19（M5 A1、A2：个人 API Token 与服务账号）
+> 最后核对：2026-10-19（服务账号权限修改与 Key 创建并发保护）
 > 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
@@ -62,6 +62,7 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 ## 个人 API Token
 
 - 成员在 `/me/api-tokens` 创建个人 Token（`ogt_` 前缀），明文只在创建响应中出现一次；平台只保存哈希，列表只返回前缀与末 4 位。
+- 个人 Token 与服务账号 Key 的创建响应不进入幂等缓存，已有缓存也不会被重放。重复请求会重新执行并生成新凭据，客户端不得自动重试这些创建接口。
 - scope 只有 `read`、`write` 两种：只有 `read` 时写操作返回 `403`。权限不超过本人角色，判定规则与登录会话相同。
 - 过期时间必填，范围 1–365 天；每人最多 50 个有效 Token。过期、吊销或用户停用后返回 `401`。
 - Token 不能管理 Token 与会话，也不能改密码、登出或签发桌面端授权（`sessionOnlyOperations`），这些操作必须使用登录会话。
@@ -72,11 +73,13 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 
 - 租户管理员在 `/service-accounts` 管理服务账号（D-066）。创建、修改与 Key 的生成、轮换、吊销都必须使用登录会话；查看可以使用 Token。
 - 角色取 `tenant_admin`、`project_admin`、`project_member` 之一；项目角色必须限定项目，`tenant_admin` 不能限定项目。scope 与个人 Token 相同（`read` / `write`）。修改角色、项目与 scope 对已有 Key 立即生效。
+- 权限修改与 Key 创建按服务账号行锁串行执行：并发生成的 Key 要么被本次 scope 修改覆盖，要么读取修改后的 scope；只改名称等其他字段的请求也不会恢复旧权限。
 - API Key 前缀 `ogsa_`，只在创建响应中出现一次，过期时间必填（1–365 天）。每个服务账号最多 10 个有效 Key，每个租户最多 100 个服务账号。轮换时旧 Key 在重叠期（默认 24 小时，0–168）后失效。停用服务账号后其 Key 立即失效（`403 ACCOUNT_DISABLED`），恢复后未过期的 Key 重新可用。
 - 服务账号不能进入实例（`:connect` 返回 `403`，Gateway 不接受 Key）。以服务账号创建实例时必须给出 `owner_id`：须是本人就能在该项目中创建实例的有效成员，配额按归属成员计算，不能绑定该成员的个人密钥。用户创建实例时 `owner_id` 只能省略或填本人。
 - 审计主体为 `service_account`，`actor_id` 是服务账号 ID，参数带 `api_token_id`。
 - 每个服务账号按 `auth.service_account_rate_limit`（默认每分钟 600 次）单独限流，超过后返回 `429 RATE_LIMITED` 与 `Retry-After`。多副本时各副本独立计数。
 - 服务账号不出现在成员列表、项目成员列表与平台用户列表中，不计入"至少保留一个租户管理员"，也不能通过成员接口修改。
+- 服务账号不能通过成员邀请加入租户；接受旧邀请时也会检查账号类型。服务账号请求只能进入其创建时的所属租户，即使旧版本已留下其他租户的错误成员关系，跨租户请求仍返回 `404`。
 
 ## 审计
 

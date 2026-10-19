@@ -42,9 +42,10 @@ for e, err := range c.StreamEvents(ctx, opengent.StreamOptions{}) {
 
 - **命名：** 资源命名空间取 OpenAPI 的 tag（`Instances`、`AuditLogs`…），方法名取 operationId 去掉资源名词（`createInstance` → `Instances.Create`），规则与 TypeScript SDK 相同。方法返回成功响应体，非 2xx 返回 `*APIError`。
 - **参数：** 只含租户头与 `Idempotency-Key` 的参数结构不出现在方法签名中，由客户端统一注入。
-- **认证：** `Options.APIKey` 或 `OPENGENT_API_KEY` 作为 Bearer 发送，不刷新。用户登录（`Login` 或 `AccessToken` + `RefreshToken`）时，401 会刷新一次后重试。
-- **幂等：** 已认证的 POST / PATCH 自动带随机 `Idempotency-Key`（登录等公开接口不带，服务端不为它们保存幂等记录）（`DisableAutoIdempotency` 关闭），重试时复用同一个，服务端不会重复执行。返回一次性凭据的接口（创建 Token / Key）不重放响应，重试会重新执行。
-- **重试：** 网络错误与 429 / 502 / 503 / 504 只对幂等请求重试，遵循 `Retry-After`。
+- **认证：** `Options.APIKey` 或 `OPENGENT_API_KEY` 作为 Bearer 发送，不刷新。用户登录（`Login` 或 `AccessToken` + `RefreshToken`）时，401 会刷新一次后重试。并发 401 共享一次刷新，每个调用可独立取消等待；所有等待者取消后刷新也会取消。刷新不占用状态锁，`SetTenant` / `SetTokens` 可继续执行，旧刷新结果不会覆盖 `SetTokens` 设置的新令牌。共享刷新受 `HTTPClient.Timeout` 限制（未设置时为 60 秒）。
+- **目标地址：** 所有请求及重定向必须与 `BaseURL` 同源（协议、主机与有效端口一致）；跨源请求在发送前返回错误，避免泄露认证头或请求体。自定义 `HTTPClient.CheckRedirect` 和 `Raw` 请求编辑器也受此限制。
+- **幂等：** 仅对已知由服务端保证幂等的认证写接口自动添加随机 `Idempotency-Key`，包括 POST / PATCH / PUT / DELETE，重试复用同一个 key（可用 `DisableAutoIdempotency` 关闭）。公开写接口、创建租户、实例配对、Gateway Ticket、节点注册令牌、桌面授权码、个人 API Token 和服务账号 Key 不受此保证，SDK 不会自动重试；即使调用方显式提供 key，也会移除 `Idempotency-Key` / `X-Idempotency-Key`，避免底层 HTTP Transport 自动重放。`Do` / `Raw` 请求使用相同判定，未知写接口不自动重试。
+- **重试：** 网络错误与 429 / 502 / 503 / 504 仅对 GET / HEAD 或已知支持幂等且带 key 的认证写请求重试，遵循 `Retry-After`。关闭自动 key 后，写请求需要显式 key 才能重试；显式 key 不会让不受支持的接口变为可重试。
 - **业务规则：** SDK 不内置状态矩阵、配额等业务规则，以服务端返回为准。
 - **其他接口：** `Client.Do` 可以调用任意接口，`Client.Raw` 是生成层客户端。
 

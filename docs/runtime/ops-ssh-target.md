@@ -1,7 +1,7 @@
 # SSH 主机目标运维
 
 > 状态：有效
-> 最后核对：2026-10-19（M4 S2–S5：ssh 模式 Node Agent、网络命名空间与出站入口、安装脚本、经 SSH 代为安装）
+> 最后核对：2026-10-19（共享 rootfs 只读隔离、原子发布与删除失败保护）
 > 关联代码：server/internal/provider/systemd/、server/internal/service/target_ssh_install.go、server/internal/pkg/netns/、server/internal/app/node.go、server/cmd/node/、server/cmd/og-init/main.go、deploy/scripts/install-node.sh
 
 SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机（包括装不了 Docker 的 VPS）。实例与 Docker 目标运行同一个 Runtime 镜像、og-init 与 Runtime Agent，快照、重建、凭据代换与 Skill / MCP 同步的行为相同。实现决策见 D-065。
@@ -10,7 +10,7 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 
 - 每个实例使用两个独立的主机 UID：实例用户 `og-<短 ID>`，以及 Runtime Agent 使用的 `og-<短 ID>-rt`，从 200000 起分配。
 - 家目录与工作区为 0700，实例之间互相不可读。
-- 每个实例有自己的挂载命名空间：`RootDirectory=` 指向只读 rootfs，系统目录只读，`/run/opengent`、`/var/lib/opengent-runtime`、`/tmp` 是私有 tmpfs。
+- 每个实例有自己的挂载命名空间：`RootDirectory=` 指向共享 rootfs，`ProtectSystem=strict` 将文件系统设为只读；只有绑定的 `/home/agent`、`/workspace` 与私有 tmpfs 可写。`/run/opengent`、`/var/lib/opengent-runtime`、`/tmp`、`/var/tmp` 均为实例私有 tmpfs，临时文件不在实例间共享。
 - 每个实例有自己的网络命名空间，只有回环接口。实例之间、实例与主机的回环服务互不可见。
 - 实例与主机共用内核，没有容器边界，属于 L1 隔离。Admin Web 会把这类机器标注为"可信主机"。
 - 这类目标只支持 standard 沙箱等级：允许 ssh 的实例规格不能要求 gVisor 或 Kata，要求这些等级的实例不会调度到这里。
@@ -42,13 +42,14 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 - **主机密钥：** 给出 `host_key_fingerprint`（`SHA256:...`）时必须一致；省略时信任首次连接的主机密钥并记录，之后对同一主机的安装必须一致。
 - **执行内容：** 先做预检（发行版、架构、内核、systemd、cgroup、磁盘、能否提权、curl），再执行与安装命令相同的脚本。一次性注册令牌经 SSH 会话的标准输入传给远端 shell，不出现在命令行；输出中的令牌被替换，只保存末尾 16 KiB。
 - **主机网络：** 主机需要能访问平台地址，用于下载安装脚本与 Node Agent。
+- **连接与超时：** TCP 连接、SSH 握手和认证合计最多 20 秒；任务取消时立即关闭尚未完成握手的连接。握手成功后解除连接阶段的超时，安装会话受整体 15 分钟任务超时约束。
 - **限制：** 同一目标同时只能有一个进行中的安装；超过 30 分钟仍未结束（例如控制面重启）的安装会被标记为失败。
 
 ## 运行时布局
 
 | 路径 | 内容 |
 | --- | --- |
-| `/var/lib/opengent/runtimes/<digest>/rootfs` | Runtime 镜像按 digest 展平后的只读 rootfs，多个实例共用。展平时经 `os.Root` 写入，镜像中的符号链接不能把写入引到目录之外；设备文件跳过，setuid / setgid 位去掉 |
+| `/var/lib/opengent/runtimes/<digest>/rootfs` | Runtime 镜像按 digest 展平后的只读 rootfs，多个实例共用。展平时经 `os.Root` 写入，镜像中的符号链接不能把写入引到目录之外；设备文件跳过，setuid / setgid 位去掉。下载完成后原子发布；并发发布复用已经完成的目录，绝不删除已发布 rootfs |
 | `/var/lib/opengent/instances/<实例 ID>/` | 实例自己的文件：`home/`、`workspace/`（0700，属实例用户），`passwd`、`group`（把 agent / og-runtime 改为实例的 UID），`resolv.conf`（`127.0.0.53`），`hosts`，`env`（0600，平台下发的环境与身份，含引导令牌） |
 | `/var/lib/opengent/systemd-instances.json` | 实例到 UID 槽位的分配记录 |
 | `/etc/systemd/system/opengent-instance-<实例 ID>.service` | 实例单元。主要配置：`RootDirectory=`、`BindPaths=`（家目录与工作区）、`NetworkNamespacePath=`、资源限制（`CPUQuota`、`MemoryMax`、`TasksMax`）、`NoNewPrivileges` 与内核保护选项；能力集只保留 og-init 需要的几项 |
@@ -59,7 +60,9 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 
 - **启动：** 拉取镜像，准备 UID、目录与账户文件，创建网络命名空间与出站入口，写入单元与环境文件，然后 `systemctl start`。已在运行的实例只更新文件，不重启。
 - **休眠 / 停止：** `systemctl stop`，数据保留。
-- **删除：** 停止并删除单元、出站入口、命名空间、实例目录与主机用户。
+- **删除：** 先停止单元，停止失败则保留单元、出站入口、命名空间、实例目录、主机用户与 UID 分配，返回失败供重试；停止成功后才清理资源。
+
+升级 Node Agent 后，已有运行中实例的挂载不会自动改变。需要通过平台停止并重新启动实例，使新生成单元的只读设置和私有 `/var/tmp` 生效。镜像缓存目录若存在但没有 `.opengent-complete` 标记，启动会安全报错；先确认该目录未被任何实例使用，再由管理员处理，不会自动递归删除。
 
 ## 出站
 

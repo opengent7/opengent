@@ -95,7 +95,7 @@ func pullRootfs(ctx context.Context, dir, image string, insecure []string) (stri
 	// 同一镜像可被不同实例并发拉取。完整目录是非空的，原子 rename 不会覆盖它；
 	// 另一个调用先发布时复用其结果，绝不能删除已经被运行中单元挂载的目录。
 	if err := os.Rename(tmp, final); err != nil {
-		marker, readErr := os.ReadFile(filepath.Join(final, completeMarker))
+		marker, readErr := os.ReadFile(filepath.Join(final, completeMarker)) //nolint:gosec // 固定缓存目录与镜像 digest，不含用户路径
 		if readErr == nil && strings.TrimSpace(string(marker)) == digest.String() {
 			return rootfs, nil
 		}

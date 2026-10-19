@@ -50,7 +50,7 @@ OpenSandbox 服务端的要求（Docker 后端）：
 ### 已知限制
 
 - 卷以 `deleteOnSandboxTermination=true` 创建，OpenSandbox 删除创建它的沙箱时一并删除：沙箱进入 Failed 后删除重建会丢失家目录与 Workspace（平台的重建走快照恢复，不受影响）。OpenSandbox 没有单独删除卷的接口，暂不改为保留。
-- Kubernetes 后端的暂停把容器提交为镜像：用 runc 时根文件系统上的实例证书会进入快照镜像（恢复后由新证书取代）；用 gVisor 时根文件系统的改动不会被提交。恢复后驱动经服务端代理调用沙箱内的 execd，把这次启动签发的引导令牌写入 `/var/lib/opengent-runtime/identity/bootstrap-token`（og-runtime 所有，0600），Runtime Agent 没有证书时优先使用它。
+- Kubernetes 后端的暂停把容器提交为镜像：用 runc 时根文件系统上的实例证书会进入快照镜像（恢复后由新证书取代）；用 gVisor 时根文件系统的改动不会被提交。恢复后驱动经服务端代理调用沙箱内的 execd，把这次启动签发的引导令牌写入 `/var/lib/opengent-runtime/identity/bootstrap-token`（og-runtime 所有，0600），Runtime Agent 没有证书时优先使用它。 注册前将文件原子移为同目录的 `bootstrap-token.pending`，注册取消、失败或证书保存失败时保留该文件供重启继续使用；证书保存成功后只删除本次使用的 pending 文件，注册期间新补发的 `bootstrap-token` 保留。
 
 - 实例证书保存在 og-runtime 的 0700 目录 `/var/lib/opengent-runtime`：OpenSandbox 没有 tmpfs 挂载，目录在沙箱的根文件系统上（由 og-init 创建并交给 og-runtime），随沙箱删除，不进入快照。
 - OpenSandbox 的出站 sidecar 把实例的 DNS（53 端口）重定向到它自己的解析器，实例内 Runtime Agent 的回环 DNS（`127.0.0.53`，D-061）不会被使用；按域名的出站目前只对显式使用 CONNECT 入口（`127.0.0.1:3128`）的工具生效。
