@@ -98,6 +98,18 @@ jobs:
         with:
           name: admin-web-playwright-report
           path: admin-web/playwright-report
+  sdk-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            sdk/go/go.sum
+      - name: vet, lint and test
+        run: make sdk-go
   sdk-typescript:
     runs-on: ubuntu-latest
     steps:

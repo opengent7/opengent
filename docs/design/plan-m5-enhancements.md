@@ -10,6 +10,9 @@
 
 | 编号 | 状态 | PR | 说明 |
 | --- | --- | --- | --- |
+| K3 | 已完成 | #123 | TypeScript SDK 封装层原已具备刷新、重试、分页、等待操作与事件流重连；补上为 POST / PATCH 自动生成 `Idempotency-Key` |
+| K1 | 已完成 | #123 | Go SDK（`sdk/go`）：oapi-codegen 客户端 + `gensdk` 生成资源命名空间与错误码 + 封装层；契约测试随 K4 对真实环境运行 |
+| A3 | 已完成 | — | 核对：M1b 已实现（审计员只看到审计日志，shell 与 governance 的 Playwright 用例覆盖） |
 | A2 | 已完成 | #122 | 服务账号：复用用户记录（D-066）；Key 前缀 `ogsa_`，可轮换（重叠期）；不能 `:connect`；创建实例必须给 `owner_id`；按服务账号限流 |
 | A1 | 已完成 | #121 | 个人 API Token：scope 为 read / write（实例操作并入 write），过期必填（≤ 365 天），Token 不能访问实例与管理会话 |
 

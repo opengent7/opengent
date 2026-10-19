@@ -211,6 +211,24 @@ describe("retries", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("adds one Idempotency-Key to writes and reuses it across retries", async () => {
+    const { fetch, calls } = mockFetch(() =>
+      json(503, { error: { code: "UNAVAILABLE", message: "x" } }),
+    );
+    const client = createClient({
+      baseUrl: "https://og.test",
+      fetch,
+      retry: { attempts: 3, baseDelayMs: 1 },
+    });
+    await expect(client.instances.start({ path: { instance: "ins_1" } })).rejects.toBeInstanceOf(
+      OpenGentApiError,
+    );
+    expect(calls).toHaveLength(3);
+    const key = calls[0]!.headers.get("Idempotency-Key");
+    expect(key).toBeTruthy();
+    expect(calls.map((c) => c.headers.get("Idempotency-Key"))).toEqual([key, key, key]);
+  });
+
   it("retries POST only with an Idempotency-Key", async () => {
     const { fetch, calls } = mockFetch(() =>
       json(503, { error: { code: "UNAVAILABLE", message: "x" } }),
@@ -219,6 +237,7 @@ describe("retries", () => {
       baseUrl: "https://og.test",
       fetch,
       retry: { attempts: 2, baseDelayMs: 1 },
+      autoIdempotency: false,
     });
     await expect(client.instances.start({ path: { instance: "ins_1" } })).rejects.toMatchObject({
       code: "UNAVAILABLE",
