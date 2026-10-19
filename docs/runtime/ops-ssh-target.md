@@ -1,0 +1,79 @@
+# SSH 主机目标运维
+
+> 状态：有效
+> 最后核对：2026-10-19（M4 S2–S5：ssh 模式 Node Agent、网络命名空间与出站入口、安装脚本）
+> 关联代码：server/internal/provider/systemd/、server/internal/pkg/netns/、server/internal/app/node.go、server/cmd/node/、server/cmd/og-init/main.go、deploy/scripts/install-node.sh
+
+SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机（包括装不了 Docker 的 VPS）。实例与 Docker 目标运行同一个 Runtime 镜像、og-init 与 Runtime Agent，快照、重建、凭据代换与 Skill / MCP 同步的行为相同。实现决策见 D-065。
+
+## 隔离等级
+
+- 每个实例使用两个独立的主机 UID：实例用户 `og-<短 ID>`，以及 Runtime Agent 使用的 `og-<短 ID>-rt`，从 200000 起分配。
+- 家目录与工作区为 0700，实例之间互相不可读。
+- 每个实例有自己的挂载命名空间：`RootDirectory=` 指向只读 rootfs，系统目录只读，`/run/opengent`、`/var/lib/opengent-runtime`、`/tmp` 是私有 tmpfs。
+- 每个实例有自己的网络命名空间，只有回环接口。实例之间、实例与主机的回环服务互不可见。
+- 实例与主机共用内核，没有容器边界，属于 L1 隔离。Admin Web 会把这类机器标注为"可信主机"。
+- 这类目标只支持 standard 沙箱等级：允许 ssh 的实例规格不能要求 gVisor 或 Kata，要求这些等级的实例不会调度到这里。
+
+## 主机要求
+
+- Linux（x86_64 或 arm64），systemd ≥ 245，cgroup v2。
+- 能创建网络命名空间（`unshare --net true` 成功）。
+- 数据目录（默认 `/var/lib/opengent`）至少有 20 GiB 空闲空间。每个 Runtime 版本展平后约占 1–2 GB。
+- 能访问平台的注册服务与 Tunnel Hub，以及 Runtime 镜像所在的仓库：回环与私有地址上的仓库使用明文 HTTP，其他仓库用 `--insecure-registries` 声明。
+- 不需要 Docker 和 nftables。主机上已装 Docker 时，安装脚本会提示改用 Docker 模式以获得更强的隔离。
+
+已验收的发行版：Ubuntu 22.04、Ubuntu 24.04、Debian 12。
+
+## 接入
+
+1. 租户管理员在接入向导中选择"SSH 主机"（或调用 `POST /targets`，`type=ssh`），再签发注册令牌。
+2. 在主机上以 root 执行安装命令。安装命令会以 `--mode ssh` 调用 `install-node.sh`，脚本依次：
+   - 检查上述主机要求；
+   - 下载并校验 `opengent-node`（离线安装时用 `--binary`）；
+   - 用一次性令牌注册：`opengent-node register --mode ssh --data-dir …`；
+   - 安装 systemd 服务 `opengent-node.service`，执行 `opengent-node run --mode ssh`，`KillMode=process`，Node Agent 重启不影响实例。
+
+## 运行时布局
+
+| 路径 | 内容 |
+| --- | --- |
+| `/var/lib/opengent/runtimes/<digest>/rootfs` | Runtime 镜像按 digest 展平后的只读 rootfs，多个实例共用。展平时经 `os.Root` 写入，镜像中的符号链接不能把写入引到目录之外；设备文件跳过，setuid / setgid 位去掉 |
+| `/var/lib/opengent/instances/<实例 ID>/` | 实例自己的文件：`home/`、`workspace/`（0700，属实例用户），`passwd`、`group`（把 agent / og-runtime 改为实例的 UID），`resolv.conf`（`127.0.0.53`），`hosts`，`env`（0600，平台下发的环境与身份，含引导令牌） |
+| `/var/lib/opengent/systemd-instances.json` | 实例到 UID 槽位的分配记录 |
+| `/etc/systemd/system/opengent-instance-<实例 ID>.service` | 实例单元。主要配置：`RootDirectory=`、`BindPaths=`（家目录与工作区）、`NetworkNamespacePath=`、资源限制（`CPUQuota`、`MemoryMax`、`TasksMax`）、`NoNewPrivileges` 与内核保护选项；能力集只保留 og-init 需要的几项 |
+| `/run/netns/opengent-<短 ID>` | 实例的网络命名空间。主机重启后丢失，Node Agent 启动时重建 |
+| `/var/lib/opengent-egress/policy.json` | 控制面下发的出站策略。实例以 `127.77.x.y` 标识 |
+
+生命周期：
+
+- **启动：** 拉取镜像，准备 UID、目录与账户文件，创建网络命名空间与出站入口，写入单元与环境文件，然后 `systemctl start`。已在运行的实例只更新文件，不重启。
+- **休眠 / 停止：** `systemctl stop`，数据保留。
+- **删除：** 停止并删除单元、出站入口、命名空间、实例目录与主机用户。
+
+## 出站
+
+Node Agent 在每个实例的网络命名空间里创建出站入口，与实例主动隧道的约定相同（D-061）：
+
+| 入口 | 地址 |
+| --- | --- |
+| DNS | `127.0.0.53:53`（UDP / TCP） |
+| 透明转发 | `127.0.0.2:80` / `:443`，按 SNI / Host 转发 |
+| CONNECT | `127.0.0.1:3128`，即实例的 `OPENGENT_EGRESS_PROXY` |
+
+规则判定、私有地址与云元数据拒绝都用 Docker 目标出站代理的同一份代码；连接从主机命名空间发起。命名空间里没有其他接口，不经入口的连接没有路由。拦截记录保存在 Node Agent 内存中的日志里，由 BlockCollector 上报控制面。收到第一份策略之前，所有出站都被拒绝。
+
+## 排障
+
+- 实例日志：`journalctl -u opengent-instance-<实例 ID>`；Node Agent 日志：`journalctl -u opengent-node`。
+- 在实例中执行命令（以实例用户身份）：
+  ```
+  sudo nsenter -t $(systemctl show -p MainPID --value <单元>) -m -n -r -w -S <UID> -G <UID> sh
+  ```
+  UID 可以用 `stat -c %u /var/lib/opengent/instances/<id>/home` 查看。
+- `ogctl e2e-m1a ssh-target` 创建 SSH 机器并输出注册参数；`ogctl e2e-m1a m2 --exec systemd --exec-host user@host` 在 SSH 实例上运行 M2 检查，覆盖出站负向、重建往返与休眠唤醒。
+
+## 已知限制
+
+- 平台经 SSH 代为执行安装（PRD §8.5.2 的托管安装）尚未提供，目前需要管理员在主机上执行安装命令。
+- 实例与主机共用内核：内核漏洞的影响范围是整台主机。只接入可信主机。

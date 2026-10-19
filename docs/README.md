@@ -129,6 +129,7 @@ flowchart LR
 | [ops-deploy-compose.md](runtime/ops-deploy-compose.md) | 有效 | 单机 Compose 部署：首次启动、接入同机 Docker 机器、Runtime 镜像、使用实例、端到端检查、排障 |
 | [ops-deploy-helm.md](runtime/ops-deploy-helm.md) | 有效 | 平台 Helm Chart：安装、对外暴露（HTTP、节点注册与隧道）、数据库与对象存储、密钥与 CA 的生成与沿用、安全设置与当前限制 |
 | [ops-k8s-target.md](runtime/ops-k8s-target.md) | 有效 | K8s / K3s 执行目标的集群侧运维：接入（Operator / API 直连）与权限、K3s 上启用 gVisor、排障与已知限制 |
+| [ops-ssh-target.md](runtime/ops-ssh-target.md) | 有效 | SSH 主机目标：ssh 模式 Node Agent、systemd 单元与 rootfs、网络命名空间与出站入口、主机要求、接入与排障 |
 | [ops-sandbox-target.md](runtime/ops-sandbox-target.md) | 有效 | 沙箱平台目标：OpenSandbox 与 E2B 协议驱动的创建方式、模板、出站策略、平台侧要求、已知限制与一致性测试 |
 | [spec-instance-state-machine.md](runtime/spec-instance-state-machine.md) | 有效 | 实例状态、状态 × 操作矩阵、异步操作、调度、删除与清除、配额、策略触发的停止 |
 | [spec-api-errors.md](runtime/spec-api-errors.md) | 有效 | 平台 API 与 Gateway 的错误格式、错误码与实例失败原因 |

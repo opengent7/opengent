@@ -1,8 +1,8 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 E3：快照与重建、沙箱目标调度、Provider）
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql
+> 最后核对：2026-10-19（M4：回收、归档、恢复与转移所有权）
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/service/instance_offboarding.go、server/internal/service/reclaim.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -17,7 +17,7 @@
 
 ## 状态 × 操作矩阵
 
-`domain.CheckAction(state, action, admin)` 实现 PRD §5.2.1 的矩阵，`domain/instance_test.go` 以表驱动测试覆盖 19 个状态 × 17 个操作 × 是否管理员。判定结果与错误码：
+`domain.CheckAction(state, action, admin)` 实现 PRD §5.2.1 的矩阵，`domain/instance_test.go` 以表驱动测试覆盖 19 个状态 × 19 个操作 × 是否管理员。判定结果与错误码：
 
 | 结果 | 错误码 |
 | --- | --- |
@@ -100,6 +100,13 @@
 - 到期清除：宽限期到期的 River 任务把实例转为 `deleting` 并删除容器与卷，完成后为 `purged`（不再出现在列表与详情中，操作记录仍可查询）。
 - 立即删除（`DELETE ?force=true`，仅管理员）：宽限期为零，释放计算资源后立即清除；已在 `delete_pending` 的实例直接开始清除。
 
+## 归档、恢复与转移（M4）
+
+- 回收（`reclaim` 操作，系统发起见 `spec-lifecycle-policy.md`"长期未用回收"；管理员 `:archive` 立即发起，必须填写原因，总是快照）：实例转 `reclaiming`，有回收快照时先打包（与快照相同：不在运行的实例先启动容器），再删除计算资源与卷，实例转 `archived`（`archive_expires_at` 为保留期截止）；不快照时删除后转 `purged`；快照失败时回到回收前的状态，操作失败（D-064 增加的状态边）。`archived` 不计入实例数配额，回收快照计入存储配额。
+- 恢复（`:restore`，所有者、项目管理员、租户管理员；可选 `target_id`）：配额按新建校验，`restore` 操作重新调度、创建并从回收快照恢复（`archived → provisioning → running`）；开始后不再适用保留期，回收快照保留为普通快照，恢复失败时实例转 `failed`，可以经 `:rebuild` 再次恢复。
+- 清除：回收检查清除保留期已过的归档（系统审计 `purgeInstance`），并删除其回收快照（对象存储暂时不可用时快照保留为 `deleting`，下次重试）；删除 `archived` 的实例直接转 `purged`，回收快照同样由回收检查删除。
+- 转移所有权（`:transfer`，只有租户管理员；只允许 `stopped`、`hibernated`、`failed`、`archived`）：新所有者必须是该项目的成员且账号未停用；原所有者立即失去访问，实例的 T3 会话在下次启动前清除（与移出项目相同的吊销标记），原所有者的个人密钥绑定解除，实例的快照随实例转移；新所有者在项目中已有同名实例时 `CONFLICT`。
+
 ## 实例规格
 
 规格由租户定义（`/instance-classes`，租户管理员维护）：CPU、内存、磁盘、沙箱等级、允许的目标类型、可用项目（空表示全部）、是否默认。创建实例时未指定规格则使用租户默认规格（默认规格必须对全部项目可用，不能删除）；实例记录创建时的资源与沙箱等级（规格与租户最低沙箱等级中较强者），之后修改或删除规格、调整租户最低等级都不影响已有实例。已有租户第一次读取规格时补齐 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`。
@@ -114,7 +121,7 @@
 | 项目 | 项目覆盖 | `GET/PUT /projects/{project}/quota`（项目成员可读，租户管理员可写） |
 | 成员 | 套餐的成员默认值（`member_instances` 默认 3、`member_running_instances` 默认 2）叠加租户管理员设置的成员默认值，再叠加单个成员的覆盖；按租户统计 | `GET /quotas`、`PUT /quotas/member-defaults`；`GET/PUT /tenants/{tenant}/members/{user}/quota`（成员本人可读） |
 
-`PUT` 以整体替换方式写入该级覆盖（缺省的键回落到上一层）。创建检查全部配额，启动与重试只检查运行相关的配额。计入运行的状态：占用或即将占用计算资源的过渡状态与 `running`（`hibernated` 不计入，因此唤醒要检查运行配额）；计入总数：除 `purged`、`deleting` 外的全部状态。超限返回 `QUOTA_EXCEEDED`，`details` 给出 `scope`、`quota`、`limit`。
+`PUT` 以整体替换方式写入该级覆盖（缺省的键回落到上一层）。创建检查全部配额，启动与重试只检查运行相关的配额。计入运行的状态：占用或即将占用计算资源的过渡状态与 `running`（`hibernated` 不计入，因此唤醒要检查运行配额）；计入总数：除 `purged`、`deleting`、`archived` 外的全部状态。超限返回 `QUOTA_EXCEEDED`，`details` 给出 `scope`、`quota`、`limit`。
 
 ## 策略触发的停止
 
