@@ -30,6 +30,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { platformKeys, runtimesQuery } from "~/features/platform/api";
+import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -215,6 +216,7 @@ export function RuntimesPage() {
           description: t("platform:runtimes.emptyDescription"),
         }}
       />
+      <RuntimeRolloutsSection versions={query.data?.items ?? []} />
       {adding ? <AddRuntimeDialog onClose={() => setAdding(false)} /> : null}
       {blocking ? (
         <ReasonDialog

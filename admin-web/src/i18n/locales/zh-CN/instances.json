@@ -129,6 +129,13 @@
       "ownerPlaceholder": "选择项目成员",
       "ownerRequired": "请选择项目成员",
       "noCandidates": "暂无可接收此实例的项目成员"
+    },
+    "upgrade": {
+      "label": "升级 Runtime",
+      "title": "升级 Runtime",
+      "done": "{name} 的 Runtime 已升级",
+      "running": "正在升级 {name} 的 Runtime…",
+      "failed": "{name} 的 Runtime 升级失败"
     }
   },
   "actionsFor": "{name} 的操作",
@@ -237,5 +244,16 @@
     },
     "actionsFor": "快照 {id} 的操作",
     "referenced": "共引用 {size}"
+  },
+  "upgrade": {
+    "description": "选择已发布的 Runtime 版本，默认选择平台默认版本。运行中的实例会重启，停止或休眠的实例在下次启动时生效。",
+    "version": "目标 Runtime 版本",
+    "defaultVersion": "{version}（平台默认）",
+    "sameVersion": "请选择不同于当前和待生效版本的 Runtime。",
+    "empty": "暂无已发布的 Runtime 版本",
+    "pending": "待生效：{version}",
+    "nextStart": "将在下次启动时生效",
+    "confirmRunning": "将 {name} 升级到 Runtime {version} 并立即重启？",
+    "confirmNextStart": "将 {name} 升级到 Runtime {version}？将在下次启动时生效。"
   }
 }

@@ -70,7 +70,8 @@
     "remove": "Remove",
     "back": "Back",
     "next": "Next",
-    "confirm": "Confirm"
+    "confirm": "Confirm",
+    "continue": "Continue"
   },
   "table": {
     "columns": "Columns",

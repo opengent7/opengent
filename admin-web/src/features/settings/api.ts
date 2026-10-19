@@ -1,0 +1,85 @@
+import type { components } from "@opengent/sdk";
+import { queryOptions } from "@tanstack/react-query";
+
+import { api, ApiError } from "~/api/client";
+import { tenantKeys } from "~/features/tenants/api";
+import { downloadFilename, saveDownload } from "~/features/usage/download";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type Tenant = components["schemas"]["Tenant"];
+type Domain = components["schemas"]["TenantDomain"];
+
+export const settingsKeys = {
+  domains: (tenantId: string) => [tenantId, "settings", "domains"] as const,
+};
+
+export const domainsQuery = (tenantId: string) =>
+  queryOptions({
+    queryKey: settingsKeys.domains(tenantId),
+    queryFn: ({ signal }) =>
+      api.domains.listTenant({
+        headers: { "X-OpenGent-Tenant": tenantId },
+        signal,
+      }),
+  });
+
+export function useSaveMaintenanceWindow(tenant: Tenant, success: string) {
+  return useApiMutation({
+    mutationFn: (maintenance_window: components["schemas"]["MaintenanceWindow"] | null) =>
+      api.tenants.update({ path: { tenant: tenant.slug }, body: { maintenance_window } }),
+    invalidate: [tenantKeys.detail(tenant.slug)],
+    success,
+  });
+}
+
+export function useDeleteTenant(tenant: Tenant, onSuccess: () => Promise<void>) {
+  return useApiMutation({
+    mutationFn: (body: components["schemas"]["DeleteTenantRequest"]) =>
+      api.tenants.delete({ path: { tenant: tenant.slug }, body }),
+    // The caller removes inaccessible tenant caches before navigating to the landing route.
+    onSuccess,
+  });
+}
+
+export function useDomainMutations(tenantId: string) {
+  const headers = { "X-OpenGent-Tenant": tenantId };
+  const invalidate = [settingsKeys.domains(tenantId)];
+  const add = useApiMutation({
+    mutationFn: (domain: string) => api.domains.createTenant({ headers, body: { domain } }),
+    invalidate,
+  });
+  const verify = useApiMutation({
+    mutationFn: (domain: Domain) => api.domains.verifyTenant({ headers, path: { id: domain.id } }),
+    invalidate,
+  });
+  const update = useApiMutation({
+    mutationFn: (v: { domain: Domain; body: { auto_join?: boolean; require_sso?: boolean } }) =>
+      api.domains.updateTenant({ headers, path: { id: v.domain.id }, body: v.body }),
+    invalidate,
+  });
+  const remove = useApiMutation({
+    mutationFn: (domain: Domain) => api.domains.deleteTenant({ headers, path: { id: domain.id } }),
+    invalidate,
+  });
+  return { add, verify, update, remove };
+}
+
+export async function exportTenantData(tenant: string, range: { from: string; to: string }) {
+  const query =
+    range.from && range.to
+      ? {
+          from: new Date(range.from).toISOString(),
+          to: new Date(range.to).toISOString(),
+        }
+      : {};
+  const { data, error, response } = await api.raw.GET("/tenants/{tenant}/export", {
+    params: { path: { tenant }, query },
+    parseAs: "blob",
+  });
+  if (!response.ok || error !== undefined) throw await ApiError.fromResponse(response, error);
+  if (!data) throw await ApiError.fromResponse(response);
+  saveDownload(
+    data,
+    downloadFilename(response.headers.get("Content-Disposition"), `opengent-${tenant}.zip`),
+  );
+}

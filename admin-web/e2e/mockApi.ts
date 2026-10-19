@@ -120,6 +120,7 @@ type InstanceRow = {
   target_id?: string;
   node_id?: string;
   runtime_version_id: string;
+  pending_runtime_version_id?: string;
   status_reason: string;
   status_message: string;
   delete_after?: string;
@@ -169,6 +170,12 @@ const ACTION_RESULT: Record<string, string> = {
 };
 
 export type MockState = {
+  rollouts: components["schemas"]["RuntimeRollout"][];
+  domains: components["schemas"]["TenantDomain"][];
+  domainVerificationReady: boolean;
+  ssoRequiredTenant?: string;
+  ssoConfig: Record<string, unknown> | null;
+  exportRequests: { params: Record<string, string>; authorization?: string }[];
   usageRequests: {
     path: string;
     params: Record<string, string>;
@@ -265,6 +272,11 @@ function error(route: Route, status: number, code: string) {
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
   const state: MockState = {
+    rollouts: [],
+    domains: [],
+    domainVerificationReady: true,
+    ssoConfig: null,
+    exportRequests: [],
     breakGlassGrants: [],
     securityPolicy: {
       min_sandbox_level: "standard",
@@ -567,7 +579,15 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       must_change_password: state.mustChangePassword,
       timezone: state.userTimezone,
     },
-    tenants: role ? [{ ...acme, role }] : [],
+    tenants: role
+      ? [
+          {
+            ...acme,
+            status: state.tenants.find((t) => t.slug === acme.slug)?.status ?? "active",
+            role,
+          },
+        ]
+      : [],
     last_tenant_id: role ? acme.id : undefined,
   });
   state.projects = [
@@ -681,6 +701,14 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     if (key === "POST /auth/login") {
       const body = req.postDataJSON() as { email: string; password: string };
       if (body.password !== PASSWORD) return error(route, 401, "INVALID_CREDENTIALS");
+      if (state.ssoRequiredTenant)
+        return json(route, 403, {
+          error: {
+            code: "SSO_REQUIRED",
+            message: "SSO_REQUIRED",
+            details: { tenant_slug: state.ssoRequiredTenant },
+          },
+        });
       state.loggedIn = true;
       return json(route, 200, {
         access_token: "at",
@@ -777,7 +805,11 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       const t = [acme, globex].find((x) => x.slug === getTenant[1] || x.id === getTenant[1]);
       if (!t || (opts.persona !== "superAdmin" && t !== acme))
         return error(route, 404, "NOT_FOUND");
-      return json(route, 200, tenant(t));
+      return json(
+        route,
+        200,
+        state.tenants.find((row) => row.id === t.id),
+      );
     }
     const enter = /^POST \/tenants\/([^/:]+):enter-view$/.exec(key);
     if (enter) {
@@ -1202,9 +1234,79 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       ].filter((x) => !result || x.result === result);
       return json(route, 200, { items });
     }
-    if (key === "PATCH /tenants/acme") return json(route, 200, { ...tenant(acme), ...body() });
-    if (key === "PUT /tenants/acme/branding")
-      return json(route, 200, { ...tenant(acme), branding: body() });
+    if (key === "PATCH /tenants/acme") {
+      const row = state.tenants.find((t) => t.slug === "acme")!;
+      Object.assign(row, body());
+      return json(route, 200, row);
+    }
+    if (key === "GET /tenants/acme/export") {
+      state.exportRequests.push({
+        params: Object.fromEntries(url.searchParams),
+        authorization: req.headers().authorization,
+      });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/zip",
+        headers: { "Content-Disposition": 'attachment; filename="opengent-acme.zip"' },
+        body: Buffer.from("504b0506000000000000000000000000000000000000", "hex"),
+      });
+    }
+    if (key === "GET /tenant-domains") return json(route, 200, { items: state.domains });
+    if (key === "POST /tenant-domains") {
+      const b = body();
+      const domain = {
+        id: `tdm_${state.domains.length + 1}`,
+        tenant_id: req.headers()["x-opengent-tenant"] ?? acme.id,
+        domain: String(b.domain),
+        verification_token: "proof",
+        status: "pending" as const,
+        auto_join: false,
+        require_sso: false,
+        txt_record_name: `_opengent-verification.${b.domain}`,
+        txt_record_value: "opengent-verification=proof",
+        created_by: "usr_1",
+        created_at: now,
+        updated_at: now,
+      };
+      state.domains.push(domain);
+      return json(route, 201, domain);
+    }
+    const domainAction = /^(PATCH|POST|DELETE) \/tenant-domains\/([^/:]+)(:verify)?$/.exec(key);
+    if (domainAction) {
+      const domain = state.domains.find((d) => d.id === domainAction[2]);
+      if (!domain) return error(route, 404, "NOT_FOUND");
+      if (domainAction[3]) {
+        state.writes.push({ key, body: {} });
+        if (!state.domainVerificationReady)
+          return json(route, 409, {
+            error: {
+              code: "INVALID_STATE",
+              message: "DNS pending",
+              details: {
+                txt_record_name: domain.txt_record_name,
+                txt_record_value: domain.txt_record_value,
+              },
+            },
+          });
+        domain.status = "verified";
+        domain.verified_at = now;
+      } else if (domainAction[1] === "DELETE") {
+        state.writes.push({ key, body: {} });
+        state.domains = state.domains.filter((d) => d !== domain);
+        return route.fulfill({ status: 204 });
+      } else {
+        const b = body();
+        if (domain.status !== "verified" || (b.require_sso && !state.ssoConfig?.enabled))
+          return error(route, 409, "INVALID_STATE");
+        Object.assign(domain, b);
+      }
+      return json(route, 200, domain);
+    }
+    if (key === "PUT /tenants/acme/branding") {
+      const row = state.tenants.find((t) => t.slug === "acme")!;
+      row.branding = body();
+      return json(route, 200, row);
+    }
     if (key === "PUT /tenants/acme/security-policy") {
       const b = body();
       if (
@@ -1233,11 +1335,14 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         });
       }
       state.securityPolicy = { ...state.securityPolicy, ...b };
+      state.tenants.find((t) => t.slug === "acme")!.security_policy = state.securityPolicy;
       return json(route, 200, tenant(acme));
     }
-    if (key === "GET /tenants/acme/sso") return error(route, 404, "NOT_FOUND");
+    if (key === "GET /tenants/acme/sso")
+      return state.ssoConfig ? json(route, 200, state.ssoConfig) : error(route, 404, "NOT_FOUND");
     if (key === "PUT /tenants/acme/sso") {
       const b = body();
+      state.ssoConfig = { ...b, client_secret_last4: "abcd" };
       return json(route, 200, {
         ...b,
         client_secret_last4: "abcd",
@@ -1899,6 +2004,24 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             ? "purge"
             : "delete"
           : instAct[3]!;
+      if (action === "upgrade") {
+        const b = req.postDataJSON() as { runtime_version_id?: string };
+        i.pending_runtime_version_id =
+          b.runtime_version_id ?? String(state.runtimes.find((rt) => rt.is_default)?.id);
+        if (i.state !== "running") return json(route, 200, { instance: i });
+        i.state = "restarting";
+        const op = {
+          id: `op_${operations.size + 1}`,
+          instance_id: i.id,
+          type: "restart",
+          polls: 0,
+        };
+        operations.set(op.id, op);
+        return json(route, 202, {
+          instance: i,
+          operation: { ...op, status: "running", created_at: now },
+        });
+      }
       if (action === "pin" || action === "unpin") {
         i.pinned = action === "pin";
         return json(route, 200, i);
@@ -1925,6 +2048,12 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       const op = operations.get(getOp[1]!);
       if (!op) return error(route, 404, "NOT_FOUND");
       op.polls++;
+      const instance = state.instances.find((i) => i.id === op.instance_id);
+      if (instance?.pending_runtime_version_id && op.type === "restart") {
+        instance.runtime_version_id = instance.pending_runtime_version_id;
+        instance.pending_runtime_version_id = undefined;
+        instance.state = "running";
+      }
       return json(route, 200, {
         id: op.id,
         instance_id: op.instance_id,
@@ -2083,6 +2212,57 @@ function platformRoute(
       },
       201,
     );
+  }
+  const tenantDelete = /^POST \/tenants\/([^/:]+):(delete|restore)$/.exec(key);
+  if (tenantDelete) {
+    const row = state.tenants.find((t) => t.id === tenantDelete[1] || t.slug === tenantDelete[1])!;
+    const b = body();
+    if (tenantDelete[2] === "delete") {
+      if (b.confirm_slug !== row.slug)
+        return { status: 400, body: { error: { code: "VALIDATION_FAILED" } } };
+      row.previous_status = row.status;
+      row.status = "deleting";
+      row.delete_after = "2026-11-18T08:00:00Z";
+    } else {
+      row.status = row.previous_status ?? "active";
+      delete row.delete_after;
+    }
+    return ok(row);
+  }
+  if (key === "GET /runtime-rollouts") return ok({ items: state.rollouts });
+  if (key === "POST /runtime-rollouts") {
+    const b = body() as components["schemas"]["CreateRuntimeRolloutRequest"];
+    const rollout = {
+      ...b,
+      id: `rrl_${state.rollouts.length + 1}`,
+      status: "active" as const,
+      pause_reason: "",
+      created_by: "usr_1",
+      created_at: now,
+      updated_at: now,
+      progress: { pending: 2, upgrading: 0, applied: 0, failed: 0, remaining_eligible: 3 },
+    };
+    state.rollouts.unshift(rollout);
+    for (const rt of state.runtimes) rt.is_default = rt.id === b.runtime_version_id;
+    return ok(rollout, 201);
+  }
+  const rolloutAction = /^POST \/runtime-rollouts\/([^/:]+):(pause|resume|cancel|promote)$/.exec(
+    key,
+  );
+  if (rolloutAction) {
+    const rollout = state.rollouts.find((r) => r.id === rolloutAction[1])!;
+    const b = body();
+    if (rolloutAction[2] === "promote") rollout.canary_percent = Number(b.canary_percent);
+    else {
+      rollout.status =
+        rolloutAction[2] === "pause"
+          ? "paused"
+          : rolloutAction[2] === "resume"
+            ? "active"
+            : "cancelled";
+      rollout.pause_reason = rollout.status === "paused" ? "manual" : "";
+    }
+    return ok(rollout);
   }
   const tenantAction = /^POST \/tenants\/([^/:]+):(suspend|resume)$/.exec(key);
   if (tenantAction) {
