@@ -10,9 +10,9 @@
 
 | 编号 | 状态 | PR | 说明 |
 | --- | --- | --- | --- |
-| UI2 | 已完成 | 待定 | Admin Web：自助注册页与验证页、注册申请审批、套餐自助切换、Runtime 验证报告与强制设为默认 |
+| UI2 | 已完成 | #148 | Admin Web：自助注册页与验证页、注册申请审批、套餐自助切换、Runtime 验证报告与强制设为默认 |
 | T5 | 已完成 | #143 | 飞书 / 钉钉 / 企业微信登录：租户 SSO 增加 `protocol`，`internal/auth/idp` 实现三家 OAuth（飞书 PKCE），沿用首次绑定邮箱验证与域名自动加入；默认角色必填；可配置开放平台地址（Lark 国际版 / 私有部署）；Admin Web 单点登录表单支持切换。真实应用验收需要测试应用 |
-| T4 | 已完成 | #142 | 自助注册（配置 `signup.mode`：disabled / open / approval；邮箱验证、IP 限流、已注册邮箱不泄露、超级管理员审批与通知）与自助套餐（`plans.self_service` + 租户管理员 `:change-plan`）；Admin Web 注册页 / 审批页 / 套餐切换随后补 |
+| T4 | 已完成 | #142 | 自助注册（配置 `signup.mode`：disabled / open / approval；邮箱验证、IP 限流、已注册邮箱不泄露、超级管理员审批与通知）与自助套餐（`plans.self_service` + 租户管理员 `:change-plan`）；Admin Web 见 UI2 |
 | V3 | 已完成 | 见提交 | 平台验证项目配置、候选 Runtime 临时实例自检与报告、清理重试、默认版本及发布计划门禁；force + reason 审计；缩减版门禁 B，不包含完整 T3 RPC 回合；OpenSandbox 清理受 D-068 限制，需人工清理确认时保留资源与配额 |
 | R9 | 已完成 | #147 | 受信签发方：控制面签发连接断言（HKDF 派生的 Ed25519 密钥），Runtime 版本声明 `features: [trusted_issuer]` 时随启动配置下发公钥，`:connect` / 受控访问不再经 og-init；t3code 侧 opengent7/t3code#33。需要构建并发布包含 #33 的 t3 制品后，登记新 Runtime 时加上该能力 |
 | UI | 已完成 | #144 | Admin Web：实例 Runtime 升级、发布计划、租户维护窗口、ZIP 导出、删除与恢复、邮箱域名验证及强制 SSO 登录提示 |
