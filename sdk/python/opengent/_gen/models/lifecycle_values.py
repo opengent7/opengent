@@ -34,6 +34,8 @@ class LifecycleValues:
             reclaim_notice_days (list[int]):
             snapshot_on_reclaim (bool):
             archive_retention_days (int):
+            snapshot_interval_hours (int):
+            snapshot_retain (int):
      """
 
     idle_timeout_minutes: int
@@ -47,6 +49,8 @@ class LifecycleValues:
     reclaim_notice_days: list[int]
     snapshot_on_reclaim: bool
     archive_retention_days: int
+    snapshot_interval_hours: int
+    snapshot_retain: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -78,6 +82,10 @@ class LifecycleValues:
 
         archive_retention_days = self.archive_retention_days
 
+        snapshot_interval_hours = self.snapshot_interval_hours
+
+        snapshot_retain = self.snapshot_retain
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -93,6 +101,8 @@ class LifecycleValues:
             "reclaim_notice_days": reclaim_notice_days,
             "snapshot_on_reclaim": snapshot_on_reclaim,
             "archive_retention_days": archive_retention_days,
+            "snapshot_interval_hours": snapshot_interval_hours,
+            "snapshot_retain": snapshot_retain,
         })
 
         return field_dict
@@ -125,6 +135,10 @@ class LifecycleValues:
 
         archive_retention_days = d.pop("archive_retention_days")
 
+        snapshot_interval_hours = d.pop("snapshot_interval_hours")
+
+        snapshot_retain = d.pop("snapshot_retain")
+
         lifecycle_values = cls(
             idle_timeout_minutes=idle_timeout_minutes,
             member_adjustable=member_adjustable,
@@ -137,6 +151,8 @@ class LifecycleValues:
             reclaim_notice_days=reclaim_notice_days,
             snapshot_on_reclaim=snapshot_on_reclaim,
             archive_retention_days=archive_retention_days,
+            snapshot_interval_hours=snapshot_interval_hours,
+            snapshot_retain=snapshot_retain,
         )
 
 

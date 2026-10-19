@@ -36,6 +36,8 @@ class LifecycleSettings:
             reclaim_notice_days (Union[Unset, list[int]]):
             snapshot_on_reclaim (Union[Unset, bool]):
             archive_retention_days (Union[Unset, int]):
+            snapshot_interval_hours (Union[Unset, int]): 定时快照的间隔小时数（需求文档 §5.3.7），0 表示关闭，否则 6–720；只能由租户管理员设置
+            snapshot_retain (Union[Unset, int]): 每个实例保留的定时快照份数，超出时删除最旧的定时快照（手动等其他快照不受影响）
      """
 
     idle_timeout_minutes: Union[Unset, int] = UNSET
@@ -49,6 +51,8 @@ class LifecycleSettings:
     reclaim_notice_days: Union[Unset, list[int]] = UNSET
     snapshot_on_reclaim: Union[Unset, bool] = UNSET
     archive_retention_days: Union[Unset, int] = UNSET
+    snapshot_interval_hours: Union[Unset, int] = UNSET
+    snapshot_retain: Union[Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -82,6 +86,10 @@ class LifecycleSettings:
 
         archive_retention_days = self.archive_retention_days
 
+        snapshot_interval_hours = self.snapshot_interval_hours
+
+        snapshot_retain = self.snapshot_retain
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -109,6 +117,10 @@ class LifecycleSettings:
             field_dict["snapshot_on_reclaim"] = snapshot_on_reclaim
         if archive_retention_days is not UNSET:
             field_dict["archive_retention_days"] = archive_retention_days
+        if snapshot_interval_hours is not UNSET:
+            field_dict["snapshot_interval_hours"] = snapshot_interval_hours
+        if snapshot_retain is not UNSET:
+            field_dict["snapshot_retain"] = snapshot_retain
 
         return field_dict
 
@@ -140,6 +152,10 @@ class LifecycleSettings:
 
         archive_retention_days = d.pop("archive_retention_days", UNSET)
 
+        snapshot_interval_hours = d.pop("snapshot_interval_hours", UNSET)
+
+        snapshot_retain = d.pop("snapshot_retain", UNSET)
+
         lifecycle_settings = cls(
             idle_timeout_minutes=idle_timeout_minutes,
             member_adjustable=member_adjustable,
@@ -152,6 +168,8 @@ class LifecycleSettings:
             reclaim_notice_days=reclaim_notice_days,
             snapshot_on_reclaim=snapshot_on_reclaim,
             archive_retention_days=archive_retention_days,
+            snapshot_interval_hours=snapshot_interval_hours,
+            snapshot_retain=snapshot_retain,
         )
 
 
