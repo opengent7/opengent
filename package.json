@@ -2,6 +2,9 @@
   "name": "opengent",
   "private": true,
   "packageManager": "pnpm@11.10.0",
+  "scripts": {
+    "test:dependency-security": "node --test scripts/dependency-security.test.mjs"
+  },
   "engines": {
     "node": ">=24"
   }

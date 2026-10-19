@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -17,6 +18,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -100,9 +103,17 @@ func (reliabilityStore) WithScopeTx(context.Context, store.Scope, func(*sqlc.Que
 	return errors.New("unexpected transaction")
 }
 
-type reliabilityDB struct{ instances []sqlc.AgentInstance }
+type reliabilityDB struct {
+	instances []sqlc.AgentInstance
+	audits    [][]any
+	auditErr  error
+}
 
-func (*reliabilityDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+func (db *reliabilityDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(query, "InsertAuditLog") {
+		db.audits = append(db.audits, args)
+		return pgconn.NewCommandTag("INSERT 0 1"), db.auditErr
+	}
 	return pgconn.CommandTag{}, errors.New("unexpected exec")
 }
 
@@ -249,4 +260,99 @@ func TestFirewallPauseLogsWarnOncePerOperation(t *testing.T) {
 	if n := strings.Count(logs.String(), "level=WARN"); n != 2 {
 		t.Fatalf("a new pause after recovery must warn again; warnings = %d", n)
 	}
+}
+
+func TestSyncCapabilitiesAuditsRemovals(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"removed":["claude-code skill personal","codex mcp local"]}`))
+			}))
+			defer server.Close()
+			nodes := &reliabilityNodeControl{dial: func(ctx context.Context) (net.Conn, error) {
+				var dialer net.Dialer
+				return dialer.DialContext(ctx, "tcp", server.Listener.Addr().String())
+			}}
+			c := reliabilityController([]sqlc.AgentInstance{
+				{ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}},
+			}, nodes)
+			c.o.PlatformCert = server.TLS.Certificates[0]
+			c.o.Audit = audit.NewRecorder(clock.Real{})
+			c.SetCapabilitySource(func(context.Context, sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
+				return &runtimeagent.Capabilities{ManagedOnly: true}, nil
+			})
+			err := c.syncCapabilities(context.Background(), "tnt_test", "ins_test")
+			if (err != nil) != (status != http.StatusOK) {
+				t.Fatalf("sync error = %v for HTTP status %d", err, status)
+			}
+			db := c.o.Store.(reliabilityStore).db
+			if len(db.audits) != 1 {
+				t.Fatalf("audits = %d, want 1", len(db.audits))
+			}
+			args := db.audits[0]
+			if args[1] != (pgtype.Text{String: "tnt_test", Valid: true}) || args[2] != audit.ActorSystem ||
+				args[7] != "removeUnmanagedCapabilities" || args[8] != "instance" || args[9] != "ins_test" {
+				t.Fatalf("incorrect removal audit: %v", args)
+			}
+			var params struct {
+				Removed []string `json:"removed"`
+				Count   int      `json:"count"`
+			}
+			if err := json.Unmarshal(args[10].([]byte), &params); err != nil {
+				t.Fatal(err)
+			}
+			if params.Count != 2 || !reflect.DeepEqual(params.Removed, []string{"claude-code skill personal", "codex mcp local"}) {
+				t.Fatalf("incorrect removal params: %+v", params)
+			}
+		})
+	}
+}
+
+func TestAuditRemovedCapabilitiesPropagatesFailure(t *testing.T) {
+	writeErr := errors.New("audit unavailable")
+	db := &reliabilityDB{auditErr: writeErr}
+	c := NewController(Options{Store: reliabilityStore{db: db}, Audit: audit.NewRecorder(clock.Real{})})
+	inst := sqlc.AgentInstance{ID: "ins_test", TenantID: "tnt_test"}
+	if err := c.auditRemovedCapabilities(context.Background(), inst, nil); err != nil || len(db.audits) != 0 {
+		t.Fatalf("empty removal result wrote audit: err=%v audits=%d", err, len(db.audits))
+	}
+	if err := c.auditRemovedCapabilities(context.Background(), inst, []string{"codex mcp personal"}); !errors.Is(err, writeErr) {
+		t.Fatalf("audit error = %v, want %v", err, writeErr)
+	}
+}
+
+func TestConfigureAuditsRemovalsBeforeRetry(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/status" {
+			_, _ = w.Write([]byte(`{"ready":false}`))
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"removed":["codex mcp personal"]}`))
+	}))
+	defer server.Close()
+	nodes := &reliabilityNodeControl{dial: func(ctx context.Context) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}}
+	c := reliabilityController(nil, nodes)
+	c.o.PlatformCert = server.TLS.Certificates[0]
+	c.o.Audit = audit.NewRecorder(clock.Real{})
+	c.o.Config = func(context.Context, sqlc.AgentInstance, ConfigOptions) (runtimeagent.ConfigRequest, error) {
+		return runtimeagent.ConfigRequest{Capabilities: &runtimeagent.Capabilities{ManagedOnly: true}}, nil
+	}
+	inst := sqlc.AgentInstance{ID: "ins_test", TenantID: "tnt_test", NodeID: pgtype.Text{String: "nod_test", Valid: true}}
+	op := sqlc.Operation{ID: "op_test", TenantID: "tnt_test", PhaseStartedAt: pgtype.Timestamptz{Time: timeNow(), Valid: true}}
+	result, err := c.configure(context.Background(), op, inst)
+	if err != nil || result.wait == 0 {
+		t.Fatalf("failed configuration must retry: result=%+v err=%v", result, err)
+	}
+	db := c.o.Store.(reliabilityStore).db
+	if len(db.audits) != 1 || db.audits[0][7] != "removeUnmanagedCapabilities" {
+		t.Fatalf("partial startup removal was not audited: %v", db.audits)
+	}
+	c.clearConfig(op.ID)
 }

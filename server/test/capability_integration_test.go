@@ -502,6 +502,92 @@ func TestCapabilityDelivery(t *testing.T) {
 	})
 }
 
+// TestManagedOnlyCapabilities covers the tenant policy update through River delivery
+// and the system audit of names returned by the runtime agent.
+func TestManagedOnlyCapabilities(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "managed-only", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	instanceID := instOf(r)["id"].(string)
+	lp.waitState(t, instanceID, "running")
+	if caps := f.rt.lastConfig().Capabilities; caps == nil || caps.ManagedOnly {
+		t.Fatalf("default policy must allow personal capabilities: %+v", caps)
+	}
+
+	removed := []string{"claude-code skill personal-review", "codex mcp personal-search", "claude-code plugin personal@community"}
+	f.rt.setUnmanagedCapabilities(removed)
+	updatePolicy := func(allow bool) response {
+		t.Helper()
+		return c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+			"min_sandbox_level": "standard", "allow_member_capabilities": allow,
+		}, bearer(w.adminA))
+	}
+	pushes := f.rt.pushes.Load()
+	expect(t, updatePolicy(false), http.StatusOK, "")
+	eventually(t, "managed-only policy delivered", func() bool {
+		return f.rt.pushes.Load() > pushes && f.rt.lastCapabilities().ManagedOnly
+	})
+	eventually(t, "unmanaged capability removal audited", func() bool {
+		return auditCount(t, "removeUnmanagedCapabilities", instanceID, "success") == 1
+	})
+	r = c.do(http.MethodGet, "/audit-logs?action=removeUnmanagedCapabilities&resource_id="+instanceID, nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	items := r.body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("expected one removal audit, got %d", len(items))
+	}
+	entry := items[0].(map[string]any)
+	if entry["actor_type"] != "system" || entry["resource_type"] != "instance" || entry["resource_id"] != instanceID || entry["tenant_id"] != w.tenantA {
+		t.Fatalf("removal audit scope: %v", entry)
+	}
+	params := entry["params"].(map[string]any)
+	names, ok := params["removed"].([]any)
+	if !ok || len(names) != len(removed) || params["count"] != float64(len(removed)) || len(params) != 2 {
+		t.Fatalf("removal audit must contain only names and count: %v", params)
+	}
+	for i, name := range removed {
+		if names[i] != name {
+			t.Fatalf("removal audit names: %v", names)
+		}
+	}
+
+	// Relaxing the policy also resynchronizes the running instance without a removal audit.
+	pushes = f.rt.pushes.Load()
+	expect(t, updatePolicy(true), http.StatusOK, "")
+	eventually(t, "personal capabilities allowed again", func() bool {
+		return f.rt.pushes.Load() > pushes && !f.rt.lastCapabilities().ManagedOnly
+	})
+	if count := auditCount(t, "removeUnmanagedCapabilities", instanceID, "success"); count != 1 {
+		t.Fatalf("empty removal results must not emit audits, got %d", count)
+	}
+}
+
+func TestManagedOnlyCapabilitiesAtStartup(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": false,
+	}, bearer(w.adminA)), http.StatusOK, "")
+	f.rt.setUnmanagedCapabilities([]string{"codex skill personal-startup"})
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "managed-startup", "project_id": w.p1}, bearer(w.memberA), h)
+	expect(t, r, http.StatusAccepted, "")
+	instanceID := instOf(r)["id"].(string)
+	lp.waitState(t, instanceID, "running")
+	if caps := f.rt.lastConfig().Capabilities; caps == nil || !caps.ManagedOnly {
+		t.Fatalf("startup must enforce tenant managed-only policy: %+v", caps)
+	}
+	eventually(t, "startup capability removal audited", func() bool {
+		return auditCount(t, "removeUnmanagedCapabilities", instanceID, "success") == 1
+	})
+}
+
 // TestCapabilityEgress（M1b 任务 S3）：启用远程 MCP 或发布需要远程域名的插件时，平台列出未放行的域名；管理员确认后才加入
 // 出站白名单（租户公用 → 租户级规则；项目管理员确认项目自用 MCP → 放行申请，租户管理员审批后生效）。
 func TestCapabilityEgress(t *testing.T) {

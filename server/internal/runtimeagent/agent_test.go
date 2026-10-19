@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +45,8 @@ type directCapabilityAgent struct {
 	syncs     int
 	reloads   int
 	reloadErr error
+	removed   []string
+	plan      capsync.Plan
 }
 
 func (a *directCapabilityAgent) SignalProviderReload(context.Context, int64) error {
@@ -61,12 +64,16 @@ func (*directCapabilityAgent) WriteSecrets(context.Context, []oginit.SecretFile)
 	return nil
 }
 
-func (a *directCapabilityAgent) SyncCapabilities(context.Context, json.RawMessage) ([]string, error) {
+func (a *directCapabilityAgent) SyncCapabilities(_ context.Context, raw json.RawMessage) (oginit.CapabilityReport, error) {
 	a.syncs++
-	if a.fail {
-		return nil, &oginit.CapabilityApplyError{Failures: []string{"plugin install failed"}}
+	if err := json.Unmarshal(raw, &a.plan); err != nil {
+		return oginit.CapabilityReport{}, err
 	}
-	return nil, nil
+	report := oginit.CapabilityReport{Removed: a.removed}
+	if a.fail {
+		return report, &oginit.CapabilityApplyError{Failures: []string{"plugin install failed"}}
+	}
+	return report, nil
 }
 
 func (*directCapabilityAgent) IssuePairing(context.Context, []string, string) (*oginit.Pairing, error) {
@@ -428,5 +435,42 @@ func TestReadinessRequiresAResponse(t *testing.T) {
 	}
 	if time.Since(start) > 4*time.Second {
 		t.Fatal("readiness probe must be bounded")
+	}
+}
+
+func TestManagedOnlyCapabilityResultsReachControlPlane(t *testing.T) {
+	removed := []string{"claude-code skill personal", "codex mcp notes", "claude-code plugin demo@example"}
+	for _, operation := range []string{"start", "sync", "partial failure"} {
+		t.Run(operation, func(t *testing.T) {
+			capAgent := &directCapabilityAgent{removed: removed, fail: operation == "partial failure"}
+			init := directInit{server: &oginit.Server{Runtime: &directRuntime{}, Agent: capAgent, Logger: quiet}}
+			agent := &Agent{cfg: Config{Init: init, Logger: quiet}, runEnv: map[string]string{}}
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/config" {
+					agent.putConfig(w, r)
+					return
+				}
+				agent.putCapabilities(w, r)
+			}))
+			defer srv.Close()
+			client := &Client{Dial: func(ctx context.Context) (net.Conn, error) {
+				var dialer net.Dialer
+				return dialer.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+			}}
+			caps := Capabilities{Revision: 3, ManagedOnly: true}
+			var result SyncResult
+			var err error
+			if operation == "start" {
+				result, err = client.PutConfigWithResult(context.Background(), ConfigRequest{Capabilities: &caps})
+			} else {
+				result, err = client.PutCapabilities(context.Background(), caps)
+			}
+			if (err != nil) != (operation == "partial failure") {
+				t.Fatalf("unexpected sync error: %v", err)
+			}
+			if !capAgent.plan.ManagedOnly || !slices.Equal(result.Removed, removed) {
+				t.Fatalf("managed policy or removals lost: plan=%+v result=%+v", capAgent.plan, result)
+			}
+		})
 	}
 }

@@ -48,6 +48,15 @@ func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.Agent
 			return err
 		}
 		out.Revision = revision
+		raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
+		if err != nil {
+			return fmt.Errorf("load security policy: %w", err)
+		}
+		policy, err := domain.ParseSecurityPolicy(raw)
+		if err != nil {
+			return err
+		}
+		out.ManagedOnly = !policy.AllowMemberCapabilities
 		items, err := instanceCapabilities(ctx, q, inst)
 		if err != nil {
 			return err

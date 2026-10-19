@@ -203,14 +203,16 @@ type fakeRuntime struct {
 	pushes           atomic.Int32
 	failCapabilities atomic.Bool
 	lastCaps         runtimeagent.Capabilities
-	revokeCalls      atomic.Int32
-	revokeFailures   atomic.Int32
+	// unmanagedCapabilities is consumed once by the next managed-only config or capability push.
+	unmanagedCapabilities []string
+	revokeCalls           atomic.Int32
+	revokeFailures        atomic.Int32
 	// pairingLabels / revokeLabels 记录受控访问（M5 B1）配对与按标签吊销的标签；legacyPairing 模拟忽略请求范围的旧版
 	// Runtime Agent（总是签发成员凭据）。
 	pairingLabels []string
 	revokeLabels  []string
 	legacyPairing atomic.Bool
-	events           []string
+	events        []string
 	// drainFails 让 POST /v1/drain 返回 502（排空失败时停止仍要继续）。
 	drainFails atomic.Bool
 	// snapshotFails 让快照任务失败；jobs 记录最近的快照 / 恢复任务（"snapshot" / "restore" → 快照 ID），lastSnapshot
@@ -240,6 +242,12 @@ func (r *fakeRuntime) lastCapabilities() runtimeagent.Capabilities {
 	return r.lastCaps
 }
 
+func (r *fakeRuntime) setUnmanagedCapabilities(names []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unmanagedCapabilities = slices.Clone(names)
+}
+
 func (r *fakeRuntime) lastConfig() runtimeagent.ConfigRequest {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -260,8 +268,17 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.mu.Lock()
 		rt.last = req
 		rt.events = append(rt.events, "config")
+		var result runtimeagent.SyncResult
+		if req.Capabilities != nil && req.Capabilities.ManagedOnly {
+			result.Removed = rt.unmanagedCapabilities
+			rt.unmanagedCapabilities = nil
+		}
 		rt.mu.Unlock()
 		configs.Add(1)
+		if len(result.Removed) > 0 {
+			_ = json.NewEncoder(w).Encode(result)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("PUT /v1/capabilities", func(w http.ResponseWriter, r *http.Request) {
@@ -276,9 +293,14 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		rt.mu.Lock()
 		rt.lastCaps = caps
+		var result runtimeagent.SyncResult
+		if caps.ManagedOnly {
+			result.Removed = rt.unmanagedCapabilities
+			rt.unmanagedCapabilities = nil
+		}
 		rt.mu.Unlock()
 		rt.pushes.Add(1)
-		_ = json.NewEncoder(w).Encode(runtimeagent.SyncResult{})
+		_ = json.NewEncoder(w).Encode(result)
 	})
 	mux.HandleFunc("POST /v1/pairing", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

@@ -98,27 +98,27 @@ func (a *AgentExec) runFor(ctx context.Context, timeout time.Duration, stdin []b
 }
 
 // SyncCapabilities 以 agent 身份执行 Skill、MCP 与插件的同步计划（write-capabilities 子命令，计划经标准输入传递），
-// 返回子命令输出的警告。安装插件会调用 Agent 的命令行，最长 8 分钟（与实例配置调用预算一致）。
-func (a *AgentExec) SyncCapabilities(ctx context.Context, plan json.RawMessage) ([]string, error) {
+// 返回子命令输出的警告与移除条目名称。安装插件会调用 Agent 的命令行，最长 8 分钟（与实例配置调用预算一致）。
+func (a *AgentExec) SyncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
 	out, err := a.runFor(ctx, 8*time.Minute, plan, a.Self, "write-capabilities")
 	if err != nil {
-		return nil, err
+		return CapabilityReport{}, err
 	}
 	return decodeCapabilityReport(out)
 }
 
-func decodeCapabilityReport(out []byte) ([]string, error) {
+func decodeCapabilityReport(out []byte) (CapabilityReport, error) {
 	var rep struct {
-		Warnings []string `json:"warnings"`
+		CapabilityReport
 		Failures []string `json:"failures"`
 	}
 	if err := json.Unmarshal(lastJSON(out), &rep); err != nil {
-		return nil, fmt.Errorf("decode capability report: %w", err)
+		return CapabilityReport{}, fmt.Errorf("decode capability report: %w", err)
 	}
 	if len(rep.Failures) > 0 {
-		return rep.Warnings, &CapabilityApplyError{Failures: rep.Failures}
+		return rep.CapabilityReport, &CapabilityApplyError{Failures: rep.Failures}
 	}
-	return rep.Warnings, nil
+	return rep.CapabilityReport, nil
 }
 
 // WriteSecrets 以 agent 身份整体替换 SecretsDir 中的密钥文件（write-secrets 子命令，内容经标准输入传递）。

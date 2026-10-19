@@ -90,7 +90,7 @@ jobs:
       - name: lint, format and i18n keys
         run: pnpm -C admin-web lint && pnpm -C admin-web fmt:check
       - name: test
-        run: pnpm -C admin-web test
+        run: pnpm -C admin-web test && pnpm test:dependency-security
       - name: playwright
         run: pnpm -C admin-web exec playwright install --with-deps chromium && pnpm -C admin-web e2e
       - uses: actions/upload-artifact@v4

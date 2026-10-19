@@ -4,6 +4,7 @@ package capapply
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/claudecode"
@@ -39,5 +40,8 @@ func Apply(ctx context.Context, home string, plan capsync.Plan, runner capsync.R
 			break
 		}
 	}
+	// 同一插件可能在用户与项目配置中同时启用；审计只记录去重后的名称。
+	slices.Sort(rep.Removed)
+	rep.Removed = slices.Compact(rep.Removed)
 	return rep
 }

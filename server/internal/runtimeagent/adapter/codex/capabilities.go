@@ -17,6 +17,8 @@ const Agent = "codex"
 const (
 	// SkillsDir 是用户级 Skill 目录（$CODEX_HOME/skills）。
 	SkillsDir = ".codex/skills"
+	// SharedSkillsDir is the additional user skill root recognized by Codex.
+	SharedSkillsDir = ".agents/skills"
 	// MarketplaceDir 是平台本地插件市场。
 	MarketplaceDir = ".opengent/marketplaces/codex"
 	// ProviderName 是平台模型供应商在 config.toml 中的名称（平台保留）。
@@ -41,6 +43,22 @@ var marketplace = capsync.Marketplace{
 // ApplyCapabilities 把计划写入 Codex：Skill 目录、config.toml 中的托管段（平台模型供应商与 MCP Server，保留成员的其他设置）、
 // 本地插件市场与插件安装。
 func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error {
+	if p.ManagedOnly {
+		var managed []string
+		for _, plugin := range p.Plugins {
+			if plugin.Agent == Agent {
+				managed = append(managed, plugin.Name+"@"+capsync.MarketplaceName)
+			}
+		}
+		for _, root := range []string{SkillsDir, SharedSkillsDir} {
+			if err := capsync.RemoveUnmanagedSkills(e, root, Agent); err != nil {
+				return fmt.Errorf("codex unmanaged skills: %w", err)
+			}
+		}
+		if err := capsync.DisableUnmanagedPlugins(e, ConfigPath, "toml", "plugins", "enabled", Agent, nil, managed); err != nil {
+			return fmt.Errorf("codex unmanaged plugins: %w", err)
+		}
+	}
 	if err := capsync.SyncSkills(e, SkillsDir, capsync.For(p.Skills, Agent), p.Skills); err != nil {
 		return fmt.Errorf("codex skills: %w", err)
 	}
@@ -49,6 +67,9 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 		Top:      map[string]any{},
 		Owned:    map[string][]string{"model_providers": {ProviderName}},
 		Origins:  map[string]map[string]capsync.Origin{"mcp_servers": {}},
+	}
+	if p.ManagedOnly {
+		m.Only = map[string]string{"mcp_servers": Agent + " mcp"}
 	}
 	if cp := p.CodexProvider; cp != nil {
 		if cp.Model != "" {

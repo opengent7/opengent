@@ -24,10 +24,11 @@ import (
 
 // Plan 是一次同步的期望状态（实例启用的全部条目；未列出的托管条目会被移除）。
 type Plan struct {
-	Revision int64    `json:"revision,omitempty"`
-	Skills   []Skill  `json:"skills"`
-	MCP      []MCP    `json:"mcp"`
-	Plugins  []Plugin `json:"plugins"`
+	ManagedOnly bool     `json:"managed_only,omitempty"`
+	Revision    int64    `json:"revision,omitempty"`
+	Skills      []Skill  `json:"skills"`
+	MCP         []MCP    `json:"mcp"`
+	Plugins     []Plugin `json:"plugins"`
 	// CodexProvider 是 Codex 的平台模型供应商（config.toml 中的托管键）；nil 表示移除。
 	CodexProvider *CodexProvider `json:"codex_provider,omitempty"`
 }
@@ -97,6 +98,7 @@ func (m MCP) agents() []string   { return m.Agents }
 
 // Report 收集同步中的警告与失败，不含密钥。警告表示可降级或成员配置冲突；失败表示期望状态未完整应用，调用方应重试。
 type Report struct {
+	Removed  []string `json:"removed,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
 	Failures []string `json:"failures,omitempty"`
 }
@@ -364,6 +366,10 @@ type Managed struct {
 	Top      map[string]any
 	Owned    map[string][]string
 	Origins  map[string]map[string]Origin
+	// Only maps exclusive sections to the agent/kind prefix used in removal reports.
+	Only map[string]string
+	// NestedOnly covers unowned sections inside named scopes, such as project MCP settings.
+	NestedOnly map[string]map[string]string
 }
 
 // MergeConfig 把托管内容合并进配置文件（format 为 json 或 toml）：先删除上次托管而这次没有的键，再写入这次的；
@@ -381,6 +387,20 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	var removed []string
+	for scopes, sections := range m.NestedOnly {
+		scoped, _ := doc[scopes].(map[string]any)
+		for _, scope := range scoped {
+			config, _ := scope.(map[string]any)
+			for section, prefix := range sections {
+				table, _ := config[section].(map[string]any)
+				for _, name := range sortedNames(table) {
+					removed = append(removed, prefix+" "+name)
+				}
+				delete(config, section)
+			}
+		}
 	}
 	prev := loadState(e, stateName)
 	next := managedState{Sections: map[string][]string{}, Sources: map[string]map[string]Origin{}}
@@ -400,6 +420,9 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 	for s := range m.Sections {
 		sections[s] = true
 	}
+	for section := range m.Only {
+		sections[section] = true
+	}
 	for section := range sections {
 		table, _ := doc[section].(map[string]any)
 		if table == nil {
@@ -407,6 +430,12 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 		}
 		for _, name := range append(slices.Clone(prev.Sections[section]), m.Owned[section]...) {
 			delete(table, name)
+		}
+		if prefix, only := m.Only[section]; only {
+			for _, name := range sortedNames(table) {
+				removed = append(removed, prefix+" "+name)
+				delete(table, name)
+			}
 		}
 		names := sortedNames(m.Sections[section])
 		for _, name := range names {
@@ -443,6 +472,8 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 	if err := writeAtomic(path, out, 0o600); err != nil {
 		return err
 	}
+	sort.Strings(removed)
+	e.Report.Removed = append(e.Report.Removed, slices.Compact(removed)...)
 	return saveState(e, stateName, next)
 }
 

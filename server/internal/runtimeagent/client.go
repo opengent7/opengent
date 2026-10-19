@@ -89,8 +89,26 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// 未发生清理的完整配置及旧版 Runtime Agent 仍返回 204。
+	if path == "/v1/config" && resp.StatusCode == http.StatusNoContent {
+		return nil
+	}
 	if resp.StatusCode != want {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		limit := int64(512)
+		if _, ok := out.(*SyncResult); ok {
+			limit = 1 << 20
+		}
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
+		if result, ok := out.(*SyncResult); ok {
+			// 部分适配器失败时，成功执行的清理仍必须返回给控制面审计。
+			var partial SyncResult
+			if json.Unmarshal(msg, &partial) == nil {
+				*result = partial
+			}
+		}
+		if len(msg) > 512 {
+			msg = msg[:512]
+		}
 		if path == "/v1/config" && resp.StatusCode == http.StatusConflict {
 			return fmt.Errorf("%w: %s", ErrStaleConfiguration, bytes.TrimSpace(msg))
 		}
@@ -104,10 +122,18 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 
 // PutConfig 下发期望配置并启动 T3 Runtime。
 func (c *Client) PutConfig(ctx context.Context, cfg ConfigRequest) error {
+	_, err := c.PutConfigWithResult(ctx, cfg)
+	return err
+}
+
+// PutConfigWithResult 下发配置并返回启动时的能力清理结果；兼容旧版 Runtime Agent 的空响应。
+func (c *Client) PutConfigWithResult(ctx context.Context, cfg ConfigRequest) (SyncResult, error) {
 	if cfg.Env == nil {
 		cfg.Env = map[string]string{}
 	}
-	return c.do(ctx, http.MethodPut, "/v1/config", cfg, nil, http.StatusNoContent)
+	var out SyncResult
+	err := c.do(ctx, http.MethodPut, "/v1/config", cfg, &out, http.StatusOK)
+	return out, err
 }
 
 // PutCapabilities 同步 Skill、MCP 与插件（不重启 T3）。
