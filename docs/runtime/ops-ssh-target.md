@@ -1,8 +1,8 @@
 # SSH 主机目标运维
 
 > 状态：有效
-> 最后核对：2026-10-19（M4 S2–S5：ssh 模式 Node Agent、网络命名空间与出站入口、安装脚本）
-> 关联代码：server/internal/provider/systemd/、server/internal/pkg/netns/、server/internal/app/node.go、server/cmd/node/、server/cmd/og-init/main.go、deploy/scripts/install-node.sh
+> 最后核对：2026-10-19（M4 S2–S5：ssh 模式 Node Agent、网络命名空间与出站入口、安装脚本、经 SSH 代为安装）
+> 关联代码：server/internal/provider/systemd/、server/internal/service/target_ssh_install.go、server/internal/pkg/netns/、server/internal/app/node.go、server/cmd/node/、server/cmd/og-init/main.go、deploy/scripts/install-node.sh
 
 SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机（包括装不了 Docker 的 VPS）。实例与 Docker 目标运行同一个 Runtime 镜像、og-init 与 Runtime Agent，快照、重建、凭据代换与 Skill / MCP 同步的行为相同。实现决策见 D-065。
 
@@ -28,11 +28,21 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 ## 接入
 
 1. 租户管理员在接入向导中选择"SSH 主机"（或调用 `POST /targets`，`type=ssh`），再签发注册令牌。
-2. 在主机上以 root 执行安装命令。安装命令会以 `--mode ssh` 调用 `install-node.sh`，脚本依次：
+2. 二选一：在主机上以 root 执行安装命令；或让平台经 SSH 代为安装（见下文）。手动执行时，安装命令会以 `--mode ssh` 调用 `install-node.sh`，脚本依次：
    - 检查上述主机要求；
    - 下载并校验 `opengent-node`（离线安装时用 `--binary`）；
    - 用一次性令牌注册：`opengent-node register --mode ssh --data-dir …`；
    - 安装 systemd 服务 `opengent-node.service`，执行 `opengent-node run --mode ssh`，`KillMode=process`，Node Agent 重启不影响实例。
+
+### 平台经 SSH 代为安装
+
+`POST /targets/{id}/ssh-installs` 由租户管理员发起，需要提供主机、端口、用户以及私钥或密码中的一个；登录用户须是 root 或有免密 sudo。安装异步执行，`GET /targets/{id}/ssh-installs/{install}` 查看状态与输出：
+
+- **凭据：** 以主密钥信封加密，只在安装期间保存，结束后删除；`keep_credential=true` 时保留，供重装与升级使用。
+- **主机密钥：** 给出 `host_key_fingerprint`（`SHA256:...`）时必须一致；省略时信任首次连接的主机密钥并记录，之后对同一主机的安装必须一致。
+- **执行内容：** 先做预检（发行版、架构、内核、systemd、cgroup、磁盘、能否提权、curl），再执行与安装命令相同的脚本。一次性注册令牌经 SSH 会话的标准输入传给远端 shell，不出现在命令行；输出中的令牌被替换，只保存末尾 16 KiB。
+- **主机网络：** 主机需要能访问平台地址，用于下载安装脚本与 Node Agent。
+- **限制：** 同一目标同时只能有一个进行中的安装；超过 30 分钟仍未结束（例如控制面重启）的安装会被标记为失败。
 
 ## 运行时布局
 
@@ -75,5 +85,5 @@ Node Agent 在每个实例的网络命名空间里创建出站入口，与实例
 
 ## 已知限制
 
-- 平台经 SSH 代为执行安装（PRD §8.5.2 的托管安装）尚未提供，目前需要管理员在主机上执行安装命令。
+- 经 SSH 代为安装由控制面进程执行，控制面重启会中断进行中的安装，需要重新发起。
 - 实例与主机共用内核：内核漏洞的影响范围是整台主机。只接入可信主机。

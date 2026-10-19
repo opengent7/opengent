@@ -130,4 +130,3 @@ func Do(name string, fn func() error) error {
 	}()
 	return <-errc
 }
-

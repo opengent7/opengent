@@ -45,6 +45,7 @@ type Querier interface {
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
 	CountProvidersUsingSecret(ctx context.Context, arg CountProvidersUsingSecretParams) (int64, error)
+	CountRunningSSHInstalls(ctx context.Context, arg CountRunningSSHInstallsParams) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
 	// 沙箱目标上占用计算资源的实例数（并发限额，M2 U5）。
 	CountTargetInstances(ctx context.Context, arg CountTargetInstancesParams) (int64, error)
@@ -83,6 +84,7 @@ type Querier interface {
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateRegistrationToken(ctx context.Context, arg CreateRegistrationTokenParams) (RegistrationToken, error)
 	CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error)
+	CreateSSHInstall(ctx context.Context, arg CreateSSHInstallParams) (TargetSshInstall, error)
 	// 三作用域密钥（M1b G4，需求文档 §6.5）。value_enc 只在下发实例配置时读取。
 	CreateSecret(ctx context.Context, arg CreateSecretParams) (Secret, error)
 	// Skill、MCP 与 Agent 插件（M1b S1，需求文档 §9.8）。版本列表不读取包内容（content）。
@@ -133,7 +135,11 @@ type Querier interface {
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	// 未完成的快照标记为失败（已完成或正在删除的不变）。
 	FailSnapshot(ctx context.Context, arg FailSnapshotParams) error
+	// 控制面重启等原因中断、超过时限仍未结束的安装标记为失败（并删除不保留的凭据）。
+	FailStaleSSHInstalls(ctx context.Context, before pgtype.Timestamptz) error
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
+	// 结束安装：不保留凭据时同时删除密文。
+	FinishSSHInstall(ctx context.Context, arg FinishSSHInstallParams) error
 	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
@@ -199,6 +205,7 @@ type Querier interface {
 	// 平台作用域内调用（注册时节点尚无身份）；FOR UPDATE 防止同一令牌被并发使用两次。
 	GetRegistrationTokenByHash(ctx context.Context, tokenHash string) (RegistrationToken, error)
 	GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error)
+	GetSSHInstall(ctx context.Context, arg GetSSHInstallParams) (TargetSshInstall, error)
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
 	GetSecret(ctx context.Context, arg GetSecretParams) (Secret, error)
 	GetSecretForUpdate(ctx context.Context, arg GetSecretForUpdateParams) (Secret, error)
@@ -249,6 +256,8 @@ type Querier interface {
 	LatestAvailableSnapshot(ctx context.Context, arg LatestAvailableSnapshotParams) (Snapshot, error)
 	// 同一实例最近一份可用的 v2 快照（增量快照以它的索引为基准）。
 	LatestAvailableSnapshotV2(ctx context.Context, arg LatestAvailableSnapshotV2Params) (Snapshot, error)
+	// 同一目标同一主机最近记录的主机密钥指纹（重装时校验）。
+	LatestSSHInstallFingerprint(ctx context.Context, arg LatestSSHInstallFingerprintParams) (string, error)
 	// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
 	// 租户内有效的租户管理员（审批通知的接收人）。
@@ -487,6 +496,7 @@ type Querier interface {
 	SetOperationSnapshotParams(ctx context.Context, arg SetOperationSnapshotParamsParams) (Operation, error)
 	SetProjectQuota(ctx context.Context, arg SetProjectQuotaParams) (int64, error)
 	SetReclaimNotice(ctx context.Context, arg SetReclaimNoticeParams) error
+	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error
 	SetSnapshotFormat(ctx context.Context, arg SetSnapshotFormatParams) error
 	SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusParams) (Snapshot, error)
 	SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error)
@@ -501,6 +511,7 @@ type Querier interface {
 	// 快照占用的存储（需求文档 §5.3.7"配额"，D-058）：租户、项目、成员（实例所有者）三级。v1 快照计密文大小，v2 快照计
 	// 去重后的 pack 大小（每个 pack 只计一次）与各自的索引大小。
 	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
+	StartSSHInstall(ctx context.Context, arg StartSSHInstallParams) error
 	// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
 	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)
 	// 租户的套餐是否开放 SaaS 托管的沙箱平台（§8.8.4）。

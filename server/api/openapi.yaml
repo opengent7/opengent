@@ -3346,6 +3346,88 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /targets/{target}/ssh-installs:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/IdempotencyKey"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: createSSHInstall
+      tags: [targets]
+      summary: 经 SSH 代为安装 Node Agent
+      description: |
+        租户管理员。平台用提供的 SSH 凭据登录 SSH 主机（`type=ssh` 的目标），先做预检，再执行与安装命令相同的安装（签发一次性
+        注册令牌，经 SSH 会话的标准输入传入，不出现在命令行中），需求文档 §8.5.2。异步执行，返回 `202`，经
+        `getSSHInstall` 查看进度与输出。登录用户需要 root 或免密 sudo；主机需要能访问平台地址（下载安装脚本与 Node Agent）。
+        凭据以主密钥加密，只在安装期间保存，完成后删除，除非 `keep_credential` 为真（重装与升级时使用）。
+        `host_key_fingerprint`（`SHA256:...`）给出时必须与主机一致；省略时信任首次连接的主机密钥并记录下来，之后对同一主机的安装
+        必须一致。同一目标同时只能有一个进行中的安装（`409`）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`（不是 SSH 目标）、`CONFLICT`、`UNAVAILABLE`（平台未启用节点接入或未配置主密钥）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SSHInstallRequest"
+            example: {host: 10.0.0.21, port: 22, username: ubuntu, private_key: "-----BEGIN OPENSSH PRIVATE KEY-----\n...", keep_credential: false}
+      responses:
+        "202":
+          description: 已开始
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SSHInstall"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/ssh-installs/{install}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: install
+        in: path
+        required: true
+        schema:
+          type: string
+          example: ssi_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getSSHInstall
+      tags: [targets]
+      summary: 查看经 SSH 安装的进度
+      description: 租户管理员。返回状态、主机密钥指纹与安装输出的末尾。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 安装记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SSHInstall"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /targets/{target}/nodes:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -10698,6 +10780,75 @@ components:
         owner_id:
           type: string
           description: 新所有者（同一项目的成员，账号未停用）
+    SSHInstallRequest:
+      type: object
+      required: [host, username]
+      properties:
+        host:
+          type: string
+          maxLength: 253
+          description: 主机地址（IP 或域名）
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 22
+        username:
+          type: string
+          maxLength: 64
+          description: 登录用户（root 或有免密 sudo 的用户）
+        private_key:
+          type: string
+          maxLength: 16384
+          description: PEM / OpenSSH 格式私钥（与 password 二选一）；只写不读
+        password:
+          type: string
+          maxLength: 1024
+          description: 登录密码（与 private_key 二选一）；只写不读
+        host_key_fingerprint:
+          type: string
+          maxLength: 128
+          description: 主机密钥指纹（`SHA256:...`）；省略时信任首次连接并记录
+        keep_credential:
+          type: boolean
+          default: false
+          description: 安装完成后保留加密的凭据（重装与升级时使用）
+    SSHInstall:
+      type: object
+      required: [id, target_id, host, port, username, auth_method, status, host_key_fingerprint, keep_credential, error, output, created_at]
+      properties:
+        id:
+          type: string
+        target_id:
+          type: string
+        host:
+          type: string
+        port:
+          type: integer
+        username:
+          type: string
+        auth_method:
+          type: string
+          enum: [private_key, password]
+        status:
+          type: string
+          enum: [pending, running, succeeded, failed]
+        host_key_fingerprint:
+          type: string
+          description: 连接时记录的主机密钥指纹
+        keep_credential:
+          type: boolean
+        error:
+          type: string
+        output:
+          type: string
+          description: 预检与安装输出的末尾（最多 16 KiB）
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
     RestoreInstanceRequest:
       type: object
       properties:
