@@ -151,7 +151,9 @@ func TestValidateInstanceClass(t *testing.T) {
 		{"no target types", "x", std, "standard", nil, "", ErrInvalidTargetTypes},
 		{"unknown target type", "x", std, "standard", []string{"lambda"}, "", ErrInvalidTargetTypes},
 		{"kubernetes allows gvisor", "x", std, "gvisor", []string{"kubernetes"}, "", nil},
-		{"gvisor on docker", "x", std, "gvisor", docker, "", ErrSandboxNotSupported},
+		{"gvisor on docker", "x", std, "gvisor", docker, "", nil},
+		{"kata on docker", "x", std, "kata", docker, "", ErrSandboxNotSupported},
+		{"gvisor on ssh", "x", std, "gvisor", []string{"ssh"}, "", ErrSandboxNotSupported},
 		{"below tenant minimum", "x", std, "standard", docker, "gvisor", ErrSandboxBelowMinimum},
 	}
 	for _, tc := range cases {

@@ -6,7 +6,8 @@ export type LifecycleField = keyof Required<LifecycleSettings>;
 /** 表单字段与取值范围（与 openapi.yaml 的 LifecycleSettings 一致）；unit 决定输入单位。 */
 export const LIFECYCLE_FIELDS: {
   key: LifecycleField;
-  kind: "idle" | "number" | "bool" | "days";
+  /** off：0 表示关闭，其余取值在 min – max 之间。 */
+  kind: "idle" | "number" | "bool" | "days" | "off";
   min?: number;
   max?: number;
 }[] = [
@@ -21,6 +22,8 @@ export const LIFECYCLE_FIELDS: {
   { key: "reclaim_notice_days", kind: "days" },
   { key: "snapshot_on_reclaim", kind: "bool" },
   { key: "archive_retention_days", kind: "number", min: 0, max: 3650 },
+  { key: "snapshot_interval_hours", kind: "off", min: 6, max: 720 },
+  { key: "snapshot_retain", kind: "number", min: 1, max: 30 },
 ];
 
 /** 项目管理员可以在项目层设置的字段（D-029）。 */
@@ -46,6 +49,6 @@ export function fieldError(
   if (field.kind === "days") return Array.isArray(value) ? null : "days";
   const n = value as number;
   if (!Number.isInteger(n)) return "range";
-  if (field.kind === "idle" && n === 0) return null;
+  if ((field.kind === "idle" || field.kind === "off") && n === 0) return null;
   return n < (field.min ?? 0) || n > (field.max ?? Infinity) ? "range" : null;
 }

@@ -41,10 +41,11 @@
     "validation": {
       "key": "1–63 lowercase letters, digits or hyphens, starting with a letter or digit",
       "targetTypes": "Choose at least one machine type",
-      "dockerStandard": "Classes that allow Docker must use the standard sandbox",
+      "dockerStandard": "Classes that allow Docker cannot use kata",
       "sshStandard": "Classes that allow SSH must use the standard sandbox because SSH hosts share the host kernel",
       "defaultAllProjects": "The default class must be available to all projects"
-    }
+    },
+    "dockerGvisorHelp": "Docker machines need gVisor (runsc) installed and registered as a Docker runtime on their nodes; nodes without it are not used for these instances."
   },
   "lifecycle": {
     "tenantTitle": "Tenant policy",
@@ -98,7 +99,9 @@
       "reclaim_after_days": "Reclaim unused after (days)",
       "reclaim_notice_days": "Reclaim notices (days before)",
       "snapshot_on_reclaim": "Snapshot before reclaiming",
-      "archive_retention_days": "Archive retention (days)"
+      "archive_retention_days": "Archive retention (days)",
+      "snapshot_interval_hours": "Scheduled snapshot interval (hours)",
+      "snapshot_retain": "Scheduled snapshots to keep"
     },
     "help": {
       "idle_timeout_minutes": "Hibernate after this long without active sessions, terminal commands or pending approvals.",
@@ -111,7 +114,9 @@
       "reclaim_after_days": "Reclaim instances unused for this long (takes effect in M4; saved only).",
       "reclaim_notice_days": "Notify the owner this many days before reclaiming.",
       "snapshot_on_reclaim": "Keep a snapshot before reclaiming so it can be restored.",
-      "archive_retention_days": "How long archived instances are kept."
+      "archive_retention_days": "How long archived instances are kept.",
+      "snapshot_interval_hours": "Snapshot instances that changed at this interval; 0 turns it off, otherwise 6–720.",
+      "snapshot_retain": "How many scheduled snapshots each instance keeps; the oldest are deleted. Manual snapshots are not affected."
     },
     "projectTitle": "Project policy",
     "projectDescription": "Overrides the lifecycle policy for this project; unset fields are inherited from the tenant.",

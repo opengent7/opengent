@@ -27,3 +27,18 @@ describe("lifecycle fields", () => {
     expect(parseDays("0")).toBeNull();
   });
 });
+
+describe("snapshot fields", () => {
+  it("accepts 0 (off) or 6–720 hours for the interval", () => {
+    const interval = field("snapshot_interval_hours");
+    expect(fieldError(interval, 0)).toBeNull();
+    expect(fieldError(interval, 24)).toBeNull();
+    expect(fieldError(interval, 3)).toBe("range");
+    expect(fieldError(interval, 721)).toBe("range");
+  });
+
+  it("keeps 1–30 scheduled snapshots", () => {
+    expect(fieldError(field("snapshot_retain"), 0)).toBe("range");
+    expect(fieldError(field("snapshot_retain"), 7)).toBeNull();
+  });
+});

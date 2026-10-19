@@ -41,10 +41,11 @@
     "validation": {
       "key": "1–63 个小写字母、数字或连字符，以字母或数字开头",
       "targetTypes": "至少选择一种机器类型",
-      "dockerStandard": "允许 Docker 时沙箱等级只能是 standard",
+      "dockerStandard": "允许 Docker 时沙箱等级不能是 kata",
       "sshStandard": "SSH 主机与宿主机共享内核，允许 SSH 时沙箱等级只能是 standard",
       "defaultAllProjects": "默认规格必须对全部项目可用"
-    }
+    },
+    "dockerGvisorHelp": "Docker 机器需要在节点上安装 gVisor（runsc）并注册为 Docker 运行时，未安装的节点不会调度到这类实例。"
   },
   "lifecycle": {
     "tenantTitle": "租户策略",
@@ -98,7 +99,9 @@
       "reclaim_after_days": "长期未用回收（天）",
       "reclaim_notice_days": "回收前通知（提前天数）",
       "snapshot_on_reclaim": "回收前创建快照",
-      "archive_retention_days": "归档保留（天）"
+      "archive_retention_days": "归档保留（天）",
+      "snapshot_interval_hours": "定时快照间隔（小时）",
+      "snapshot_retain": "定时快照保留份数"
     },
     "help": {
       "idle_timeout_minutes": "没有活跃会话、终端命令与待确认操作超过这段时间后自动休眠。",
@@ -111,7 +114,9 @@
       "reclaim_after_days": "长期未使用的实例被回收（M4 生效，当前只保存）。",
       "reclaim_notice_days": "回收前按这些天数提前通知所有者。",
       "snapshot_on_reclaim": "回收前保存快照以便恢复。",
-      "archive_retention_days": "归档实例的保留时间。"
+      "archive_retention_days": "归档实例的保留时间。",
+      "snapshot_interval_hours": "按这个间隔为有变化的实例自动创建快照；0 表示关闭，否则 6–720。",
+      "snapshot_retain": "每个实例保留的定时快照份数，多出的删除最旧的；手动快照不受影响。"
     },
     "projectTitle": "项目策略",
     "projectDescription": "覆盖本项目的生命周期策略；未设置的字段继承租户层。",

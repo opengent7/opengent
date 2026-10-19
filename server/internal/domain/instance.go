@@ -277,7 +277,7 @@ var (
 	ErrInvalidClassResources = errors.New("cpu, memory or disk is out of range")
 	ErrInvalidTargetTypes    = errors.New("allowed target types must be a non-empty subset of the supported types")
 	ErrTargetTypeNotAllowed  = errors.New("target type is not allowed by the instance class")
-	ErrSandboxNotSupported   = errors.New("docker targets only support the standard sandbox level in this release")
+	ErrSandboxNotSupported   = errors.New("docker targets support the standard and gvisor sandbox levels; ssh targets only standard")
 	ErrSandboxBelowMinimum   = errors.New("sandbox level is below the tenant's minimum sandbox level")
 )
 
@@ -288,7 +288,7 @@ func TargetTypeAllowed(allowed []string, targetType string) bool {
 }
 
 // ValidateInstanceClass 校验规格（需求文档 §10.2.6）。tenantMinLevel 为租户安全策略中的最低沙箱等级（空表示 standard）。
-// M1b 只有 Docker 目标，Docker 上的 gVisor 为 P1（M5），因此允许 Docker 的规格只能是 standard。
+// Docker 目标支持 standard 与 gvisor（M5 G，节点需安装 runsc），Kata 只在 Kubernetes 目标上；SSH 主机只有 L1 隔离。
 func ValidateInstanceClass(key string, c InstanceClass, level string, targetTypes []string, tenantMinLevel string) error {
 	if ValidateProjectSlug(key) != nil {
 		return ErrInvalidClassKey
@@ -309,8 +309,8 @@ func ValidateInstanceClass(key string, c InstanceClass, level string, targetType
 			return ErrInvalidTargetTypes
 		}
 	}
-	// Docker 目标暂不提供 gVisor（M5），SSH 主机只有 L1 隔离（§8.5.3）。
-	if (slices.Contains(targetTypes, "docker") || slices.Contains(targetTypes, "ssh")) && level != "standard" {
+	// Docker 目标支持 gVisor（M5 G），不支持 Kata；SSH 主机只有 L1 隔离（§8.5.3）。
+	if (slices.Contains(targetTypes, "docker") && level == "kata") || (slices.Contains(targetTypes, "ssh") && level != "standard") {
 		return ErrSandboxNotSupported
 	}
 	if SandboxRank(level) < SandboxRank(tenantMinLevel) {
