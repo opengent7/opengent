@@ -35,12 +35,14 @@ class PlanUpdate:
             default_quotas (Union[Unset, Quotas]): 配额（需求文档 §6.6）。缺少的键表示不限制（或在覆盖中表示不覆盖）。
             max_projects (Union[Unset, int]): 项目数上限；0 表示不限
             allow_saas_sandbox (Union[Unset, bool]):
+            self_service (Union[Unset, bool]):
      """
 
     name: Union[Unset, str] = UNSET
     default_quotas: Union[Unset, 'Quotas'] = UNSET
     max_projects: Union[Unset, int] = UNSET
     allow_saas_sandbox: Union[Unset, bool] = UNSET
+    self_service: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -59,6 +61,8 @@ class PlanUpdate:
 
         allow_saas_sandbox = self.allow_saas_sandbox
 
+        self_service = self.self_service
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -72,6 +76,8 @@ class PlanUpdate:
             field_dict["max_projects"] = max_projects
         if allow_saas_sandbox is not UNSET:
             field_dict["allow_saas_sandbox"] = allow_saas_sandbox
+        if self_service is not UNSET:
+            field_dict["self_service"] = self_service
 
         return field_dict
 
@@ -97,11 +103,14 @@ class PlanUpdate:
 
         allow_saas_sandbox = d.pop("allow_saas_sandbox", UNSET)
 
+        self_service = d.pop("self_service", UNSET)
+
         plan_update = cls(
             name=name,
             default_quotas=default_quotas,
             max_projects=max_projects,
             allow_saas_sandbox=allow_saas_sandbox,
+            self_service=self_service,
         )
 
 

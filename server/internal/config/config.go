@@ -49,6 +49,25 @@ type Server struct {
 	Lifecycle Lifecycle `koanf:"lifecycle"`
 	// ObjectStore 是 S3 协议的对象存储（快照、桌面安装包；D-047）。Endpoint 为空表示未启用。
 	ObjectStore ObjectStore `koanf:"objectstore"`
+	// Signup 是租户自助注册（需求文档 §6.8.2，M5 T4）。
+	Signup Signup `koanf:"signup"`
+}
+
+// 自助注册的方式。
+const (
+	SignupDisabled = "disabled"
+	SignupOpen     = "open"
+	SignupApproval = "approval"
+)
+
+// Signup 是租户自助注册的配置。
+type Signup struct {
+	// Mode：disabled（默认，不开放）、open（邮箱验证后立即创建租户）、approval（邮箱验证后等待超级管理员审批）。
+	Mode string `koanf:"mode"`
+	// PlanKey 是自助注册的租户使用的套餐；为空时为默认套餐。
+	PlanKey string `koanf:"plan_key"`
+	// RateLimit 是每个来源 IP 每小时允许的注册请求数。
+	RateLimit int `koanf:"rate_limit"`
 }
 
 // 对象存储的寻址风格：auto 由 SDK 按 Endpoint 判断；path 为 https://endpoint/bucket/key（MinIO 等自建服务常用）；
@@ -251,6 +270,8 @@ var serverDefaults = map[string]any{
 	"auth.login_rate_limit":           20,
 	"auth.login_rate_window":          "1m",
 	"auth.service_account_rate_limit": 600,
+	"signup.mode":                     "disabled",
+	"signup.rate_limit":               10,
 	"auth.native_redirect_uris":       []string{"opengent://auth/callback"},
 	"http.public_url":                 "http://localhost:8080",
 	"http.env_domain":                 defaultEnvDomain,
@@ -464,6 +485,14 @@ func (c *Gateway) Validate() error {
 // Validate 校验配置。
 func (c *Server) Validate() error {
 	var errs []error
+	switch c.Signup.Mode {
+	case SignupDisabled, SignupOpen, SignupApproval:
+	default:
+		errs = append(errs, errors.New("signup.mode must be disabled, open or approval"))
+	}
+	if c.Signup.RateLimit <= 0 {
+		errs = append(errs, errors.New("signup.rate_limit must be positive"))
+	}
 	if c.Database.URL == "" {
 		errs = append(errs, errors.New("database.url is required (OPENGENT_DATABASE__URL)"))
 	}

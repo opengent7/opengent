@@ -871,6 +871,181 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/auth/signup": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 自助注册租户
+     * @description 公开接口（需求文档 §6.8.2，P1）。平台开放自助注册（配置 `signup.mode` 为 `open` 或 `approval`）时，提交邮箱、姓名、密码与
+     *     租户名、slug，平台发送验证邮件。无论邮箱是否已注册都返回 `202`（已注册的邮箱收到"已有账号"的邮件）。按来源 IP 限流。
+     *     错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`、`CONFLICT`（slug 已占用）、`RATE_LIMITED`。
+     */
+    post: operations["signup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/auth/signup:verify": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 验证注册邮箱
+     * @description 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+     *     （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
+     *     错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+     */
+    post: operations["verifySignup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/auth/signup-options": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 自助注册是否开放
+     * @description 公开接口。返回注册方式，登录页据此显示"注册"入口。
+     */
+    get: operations["getSignupOptions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/signup-requests": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 注册申请列表
+     * @description 超级管理员。按创建时间倒序。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listSignupRequests"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/signup-requests/{signup_request}:approve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        signup_request: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 批准注册申请
+     * @description 超级管理员。创建租户、首个租户管理员与默认项目，邮件通知申请人。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`CONFLICT`。
+     */
+    post: operations["approveSignupRequest"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/signup-requests/{signup_request}:reject": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        signup_request: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 拒绝注册申请
+     * @description 超级管理员。邮件通知申请人（附原因）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     */
+    post: operations["rejectSignupRequest"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenants/{tenant}/available-plans": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 可自选的套餐
+     * @description 租户管理员。返回标记为自助的套餐。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["listAvailablePlans"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenants/{tenant}:change-plan": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 切换到自助套餐
+     * @description 租户管理员把当前租户切换到一个自助套餐（`self_service`），超级管理员设置的配额覆盖保持不变；不涉及计费。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（套餐不存在或不是自助套餐）、`INVALID_STATE`（已是该套餐）。
+     */
+    post: operations["changeTenantPlan"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/tenants/{tenant}/plan": {
     parameters: {
       query?: never;
@@ -5144,6 +5319,8 @@ export interface components {
       is_default: boolean;
       /** @description 是否允许本套餐的租户接入 SaaS 托管的沙箱平台（需求文档 §8.8.4，默认关闭） */
       allow_saas_sandbox?: boolean;
+      /** @description 租户管理员可以自行切换到本套餐（需求文档 §6.8.4，M5 T4；不涉及计费） */
+      self_service?: boolean;
     };
     PlanUpdate: {
       name?: string;
@@ -5151,6 +5328,7 @@ export interface components {
       /** @description 项目数上限；0 表示不限 */
       max_projects?: number;
       allow_saas_sandbox?: boolean;
+      self_service?: boolean;
     };
     PlatformProject: {
       id: string;
@@ -6349,6 +6527,44 @@ export interface components {
       /** @description 租户的 slug，用于确认 */
       confirm_slug: string;
       reason?: string;
+    };
+    SignupRequest: {
+      /** Format: email */
+      email: string;
+      name: string;
+      /** Format: password */
+      password: string;
+      tenant_name: string;
+      tenant_slug: string;
+      /** @enum {string} */
+      locale?: "zh-CN" | "en-US";
+    };
+    SignupResult: {
+      /** @enum {string} */
+      status: "approved" | "pending_approval";
+      tenant_slug: string;
+      /** @description `approved` 时为登录得到的 Access Token */
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+    SignupRequestRecord: {
+      id: string;
+      email: string;
+      name: string;
+      tenant_name: string;
+      tenant_slug: string;
+      /** @enum {string} */
+      status: "pending_email" | "pending_approval" | "approved" | "rejected" | "expired";
+      reject_reason?: string;
+      tenant_id?: string;
+      /** Format: date-time */
+      verified_at?: string;
+      /** Format: date-time */
+      decided_at?: string;
+      decided_by?: string;
+      /** Format: date-time */
+      created_at: string;
     };
     ApiToken: {
       id: string;
@@ -8645,6 +8861,253 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+    };
+  };
+  signup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "email": "alice@example.com",
+         *       "name": "Alice",
+         *       "password": "correct-horse-battery",
+         *       "tenant_name": "Acme",
+         *       "tenant_slug": "acme"
+         *     }
+         */
+        "application/json": components["schemas"]["SignupRequest"];
+      };
+    };
+    responses: {
+      /** @description 已受理，请查收邮件 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+    };
+  };
+  verifySignup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          token: string;
+        };
+      };
+    };
+    responses: {
+      /** @description 结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SignupResult"];
+        };
+      };
+      400: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  getSignupOptions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 注册方式 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {string} */
+            mode: "disabled" | "open" | "approval";
+          };
+        };
+      };
+    };
+  };
+  listSignupRequests: {
+    parameters: {
+      query?: {
+        status?: "pending_email" | "pending_approval" | "approved" | "rejected" | "expired";
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 申请 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            items: components["schemas"]["SignupRequestRecord"][];
+            next_page_token?: string;
+          };
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  approveSignupRequest: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        signup_request: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已批准 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SignupRequestRecord"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  rejectSignupRequest: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        signup_request: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          reason?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description 已拒绝 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SignupRequestRecord"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listAvailablePlans: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 套餐 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            items: components["schemas"]["Plan"][];
+          };
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  changeTenantPlan: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 租户 ID 或 slug */
+        tenant: components["parameters"]["TenantPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          plan_id: string;
+        };
+      };
+    };
+    responses: {
+      /** @description 已切换 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Tenant"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   setTenantPlan: {

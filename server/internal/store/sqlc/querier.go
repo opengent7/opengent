@@ -101,6 +101,7 @@ type Querier interface {
 	CreateServiceAccount(ctx context.Context, arg CreateServiceAccountParams) (ServiceAccount, error)
 	// 服务账号对应的用户记录：没有密码，不能登录；邮箱使用保留域名 .invalid，不会与真实邮箱冲突。
 	CreateServiceAccountUser(ctx context.Context, arg CreateServiceAccountUserParams) error
+	CreateSignupRequest(ctx context.Context, arg CreateSignupRequestParams) (SignupRequest, error)
 	// Skill、MCP 与 Agent 插件（M1b S1，需求文档 §9.8）。版本列表不读取包内容（content）。
 	CreateSkill(ctx context.Context, arg CreateSkillParams) (Skill, error)
 	CreateSkillVersion(ctx context.Context, arg CreateSkillVersionParams) (CreateSkillVersionRow, error)
@@ -231,6 +232,7 @@ type Querier interface {
 	// Idempotency-Key 在 24 小时内有效（AGENTS.md §3.3）。
 	GetOperationByIdempotencyKey(ctx context.Context, arg GetOperationByIdempotencyKeyParams) (Operation, error)
 	GetPlan(ctx context.Context, id string) (Plan, error)
+	GetPlanByKey(ctx context.Context, key string) (Plan, error)
 	// 设置平台品牌时校验 Logo 是平台素材。
 	GetPlatformBrandAssetMeta(ctx context.Context, id string) (string, error)
 	GetPlatformSettings(ctx context.Context) (PlatformSetting, error)
@@ -251,6 +253,8 @@ type Querier interface {
 	GetSecret(ctx context.Context, arg GetSecretParams) (Secret, error)
 	GetSecretForUpdate(ctx context.Context, arg GetSecretForUpdateParams) (Secret, error)
 	GetServiceAccount(ctx context.Context, arg GetServiceAccountParams) (ServiceAccount, error)
+	GetSignupRequest(ctx context.Context, id string) (SignupRequest, error)
+	GetSignupRequestByToken(ctx context.Context, tokenHash string) (SignupRequest, error)
 	GetSkill(ctx context.Context, arg GetSkillParams) (Skill, error)
 	GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdateParams) (Skill, error)
 	// Skill 版本的包（下发到实例时读取）。
@@ -434,11 +438,14 @@ type Querier interface {
 	ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error)
 	// 定时快照的候选（平台作用域的系统任务，跨租户）：运行中、休眠或停止，创建已超过最短间隔。是否到期由调用方按生效策略判定。
 	ListScheduledSnapshotCandidates(ctx context.Context, arg ListScheduledSnapshotCandidatesParams) ([]AgentInstance, error)
+	ListSelfServicePlans(ctx context.Context) ([]Plan, error)
 	ListServiceAccounts(ctx context.Context, arg ListServiceAccountsParams) ([]ListServiceAccountsRow, error)
+	ListSignupRequests(ctx context.Context, arg ListSignupRequestsParams) ([]SignupRequest, error)
 	ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error)
 	ListSkills(ctx context.Context, tenantID string) ([]Skill, error)
 	// 快照引用的 pack（恢复时为它们签发预签名 GET）。
 	ListSnapshotPacks(ctx context.Context, arg ListSnapshotPacksParams) ([]SnapshotPack, error)
+	ListSuperAdmins(ctx context.Context) ([]ListSuperAdminsRow, error)
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
 	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
@@ -592,6 +599,7 @@ type Querier interface {
 	SetReclaimNotice(ctx context.Context, arg SetReclaimNoticeParams) error
 	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error
 	SetServiceAccountUser(ctx context.Context, arg SetServiceAccountUserParams) error
+	SetSignupRequestStatus(ctx context.Context, arg SetSignupRequestStatusParams) (SignupRequest, error)
 	SetSnapshotFormat(ctx context.Context, arg SetSnapshotFormatParams) error
 	SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusParams) (Snapshot, error)
 	SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error)
@@ -604,6 +612,8 @@ type Querier interface {
 	SetUsageRollupState(ctx context.Context, lastPeriod pgtype.Timestamptz) error
 	// 各 Skill 当前版本的版本号。
 	SkillVersionNumbers(ctx context.Context, tenantID string) ([]SkillVersionNumbersRow, error)
+	// 待审批的申请占用 slug，避免两个申请都通过验证后冲突。
+	SlugReservedBySignup(ctx context.Context, arg SlugReservedBySignupParams) (bool, error)
 	// 整个快照操作期间保护增量基线及恢复来源，不只保护最终登记的 pack 引用。
 	SnapshotOperationInProgress(ctx context.Context, arg SnapshotOperationInProgressParams) (bool, error)
 	// 快照占用的存储（需求文档 §5.3.7"配额"，D-058）：租户、项目、成员（实例所有者）三级。v1 快照计密文大小，v2 快照计
