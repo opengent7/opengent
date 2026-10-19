@@ -1,8 +1,8 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-14（基线提交 fd20c2f；M1b 收尾，含审计身份修复）
-> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
+> 最后核对：2026-10-19（M5 A1：个人 API Token）
+> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
 
@@ -58,6 +58,15 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 | 经 Gateway 进入实例 | ✓ | 404 | 404 |
 
 **成员私有**：管理员可以管理他人实例的生命周期与资源，但不能进入他人实例、读取会话或 Workspace（Break-glass 为 P1）。所有者被移出项目或停用后，自己也不能再操作该实例（管理员可以），其实例转为 `stopped`。
+
+## 个人 API Token
+
+- 成员在 `/me/api-tokens` 创建个人 Token（`ogt_` 前缀），明文只在创建响应中出现一次；平台只保存哈希，列表只返回前缀与末 4 位。
+- scope 只有 `read`、`write` 两种：只有 `read` 时写操作返回 `403`。权限不超过本人角色，判定规则与登录会话相同。
+- 过期时间必填，范围 1–365 天；每人最多 50 个有效 Token。过期、吊销或用户停用后返回 `401`。
+- Token 不能管理 Token 与会话，也不能改密码、登出或签发桌面端授权（`sessionOnlyOperations`），这些操作必须使用登录会话。
+- Token 不能访问实例：Gateway 只接受登录会话的 Access Token，签发 Gateway 票据也需要登录会话。
+- 经 Token 执行的操作，审计参数中带 `api_token_id`；`last_used_at` 最多每分钟更新一次。
 
 ## 审计
 

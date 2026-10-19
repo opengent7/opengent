@@ -455,6 +455,86 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /me/api-tokens:
+    get:
+      operationId: listMyAPITokens
+      tags: [me]
+      summary: 个人 API Token 列表
+      description: 返回当前用户的个人 API Token（不含令牌本身，只有前缀与末 4 位）。错误码：`UNAUTHENTICATED`。
+      responses:
+        "200":
+          description: 个人 API Token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ApiToken"
+        "401":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createMyAPIToken
+      tags: [me]
+      summary: 创建个人 API Token
+      description: |
+        本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+        个人 API Token（需求文档 §6.2，P1）供 CLI 与脚本以本人身份调用平台 API：`Authorization: Bearer ogt_...`，
+        权限不超过本人在各租户中的角色，`scopes` 进一步限制：`read` 只能调用读取接口，`write` 可以调用全部接口。
+        必须设置过期时间（1–365 天）。API Token 不能管理 API Token、修改密码或登录会话。每个用户最多 50 个有效 Token。
+        错误码：`INVALID_ARGUMENT`、`QUOTA_EXCEEDED`、`UNAUTHENTICATED`、`PERMISSION_DENIED`（以 API Token 调用）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateApiTokenRequest"
+            example: {name: ci-deploy, scopes: [read, write], expires_in_days: 90}
+      responses:
+        "201":
+          description: 已创建（`token` 只在本响应中返回）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedApiToken"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /me/api-tokens/{token}:
+    delete:
+      operationId: revokeMyAPIToken
+      tags: [me]
+      summary: 吊销个人 API Token
+      description: 立即失效；不属于当前用户的 Token 返回 404。错误码：`NOT_FOUND`、`UNAUTHENTICATED`、`PERMISSION_DENIED`（以 API Token 调用）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+            example: apt_01j9z3k6x8q2w5e7r9t1y3u5i7
+      responses:
+        "204":
+          description: 已吊销
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /plans/{plan}:
     patch:
       operationId: updatePlan
@@ -10849,6 +10929,60 @@ components:
         finished_at:
           type: string
           format: date-time
+    ApiToken:
+      type: object
+      required: [id, name, prefix, last4, scopes, expires_at, created_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        prefix:
+          type: string
+          description: 令牌开头（便于识别，例如 `ogt_k3mP`）
+        last4:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [read, write]
+        expires_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    CreateApiTokenRequest:
+      type: object
+      required: [name, scopes, expires_in_days]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        scopes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [read, write]
+        expires_in_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+    CreatedApiToken:
+      allOf:
+        - $ref: "#/components/schemas/ApiToken"
+        - type: object
+          required: [token]
+          properties:
+            token:
+              type: string
+              description: 令牌（只在创建时返回一次）
     RestoreInstanceRequest:
       type: object
       properties:

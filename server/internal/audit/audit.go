@@ -85,6 +85,15 @@ func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
 	} else if id, ok := auth.FromContext(ctx); ok && id.IsSuperAdmin && e.ActorRole == "" && e.ActorType == ActorUser {
 		e.ActorRole = "super_admin"
 	}
+	// 经个人 API Token 发起的操作记录 Token ID（M5 A1）。
+	if id, ok := auth.FromContext(ctx); ok && id.TokenID != "" && e.ActorType == ActorUser && e.ActorID == id.UserID {
+		merged := make(map[string]any, len(e.Params)+1)
+		for k, v := range e.Params {
+			merged[k] = v
+		}
+		merged["api_token_id"] = id.TokenID
+		e.Params = merged
+	}
 	params := []byte("{}")
 	if len(e.Params) > 0 {
 		var err error

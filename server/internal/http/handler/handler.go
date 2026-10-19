@@ -25,6 +25,9 @@ type AuthService interface {
 	Login(ctx context.Context, in service.LoginInput) (*service.Tokens, error)
 	Refresh(ctx context.Context, refreshToken string) (*service.Tokens, error)
 	Logout(ctx context.Context, refreshToken string) error
+	CreateAPIToken(ctx context.Context, id auth.Identity, in service.CreateAPITokenInput) (sqlc.ApiToken, string, error)
+	ListAPITokens(ctx context.Context, id auth.Identity) ([]sqlc.ApiToken, error)
+	RevokeAPIToken(ctx context.Context, id auth.Identity, tokenID string) error
 	ChangePassword(ctx context.Context, id auth.Identity, current, next string) error
 	ListSessions(ctx context.Context, id auth.Identity) ([]service.Session, error)
 	RevokeSession(ctx context.Context, id auth.Identity, sessionID string) error
