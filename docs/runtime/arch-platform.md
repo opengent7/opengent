@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-19（M5 P2：仅托管能力策略、同步清理与审计）
+> 最后核对：2026-10-19（M5 G：Docker 目标上的 gVisor）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -146,7 +146,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M2，依赖对象存储） |
 | 实例出站 | Docker：每实例内部网络 + 节点出站代理 + 宿主机 nftables（`arch-egress.md`）；开放模式只用于本地开发。K8s：集群内的代理 DaemonSet + 实例 NetworkPolicy 只放行代理（`arch-egress.md`"K8s / K3s 集群上的接入"）。沙箱平台：经实例主动隧道交给 Gateway（D-061） | — |
 | 生命周期 | 创建、启动、停止、休眠、唤醒（显式与访问唤醒）、重启、保持唤醒、钉住、删除（宽限与撤销）、重试、快照与重建（`spec-snapshots.md`）；空闲自动休眠（`spec-lifecycle-policy.md`） | 升级；空闲条件 5（标签页可见）与 7（CPU 阈值）细化（M2）；长期未用回收（M4） |
-| 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格只能是 `standard` 沙箱等级 | Docker 上的 gVisor（M5） |
+| 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格可以是 `standard` 或 `gvisor`（节点需安装 runsc），允许 SSH 的只能是 `standard` | Docker 上的 Kata |
 | Skill、MCP 与插件 | 包存于 PostgreSQL（单个 ≤ 10 MB）；适配 Claude Code 与 Codex | 对象存储（M2）；OpenCode、Cursor 适配 |
 | 用量 | 采集并按小时汇总（`spec-usage-metering.md`），概览页显示近 7 天运行时长 | 报表与导出（P1） |
 | 密钥 | 实例启动或重启时注入（`/run/opengent/secrets` 与环境变量） | 不重启的热加载（P1） |

@@ -33,6 +33,12 @@ Admin Web 位于平台域名的 `/admin/`；`/` 是成员使用的用户 Web（`
 - **Kubernetes / K3s（API 直连，模式 B）**：在向导第一步把接入方式选为"API 直连"，适用于平台能访问集群 API Server、又不想在集群里执行安装命令的情况。向导给出最小权限 RBAC 清单（`opengent-system` 命名空间、ServiceAccount `opengent-platform`、长期 Token Secret、ClusterRole / Role 与绑定），在集群中 `kubectl apply` 后，用 Secret `opengent-platform-token` 中的 `token` 与 `ca.crt` 填写"API Server + Token"，或粘贴只含内嵌 Token 与 CA 的 kubeconfig。保存时平台立即校验：连通性、版本、逐项缺少的权限、StorageClass 与 RuntimeClass；补齐权限后在机器详情点"重新校验"。凭据只写不读，只显示地址与 Token 末 4 位；生产环境不接受跳过 TLS 校验。同一个集群只能选择一种接入方式，API 直连的机器不生成安装命令。校验通过后平台在 1 分钟内把隧道组件与出站代理部署到 `opengent-system`，隧道组件连上平台后机器变为"就绪"；之后的实例调和由平台完成，组件随平台升级。平台每 2 分钟用保存的凭据重新校验一次：Token 被吊销或权限被收回时，机器在 5 分钟内变为"未就绪"、不再调度新实例，租户管理员收到站内信与邮件，已运行的实例与端口访问不受影响；凭据恢复后自动恢复就绪并再次通知。更换凭据时，如果当前凭据健康，新凭据必须先通过校验才会替换，否则继续使用原凭据并列出新凭据缺少的权限。
 
 - 主机需要 Docker 与 nftables，安装命令中的令牌只能使用一次、短时间有效。
+- **gVisor（沙箱等级 L2）**：要在 Docker 机器上运行 `gvisor` 规格的实例，先在节点上安装 gVisor：
+  1. 安装 `runsc`（gVisor 的 apt 源或发布页二进制）；
+  2. 执行 `runsc install` 把它注册为 Docker 运行时，然后 `systemctl restart docker`；
+  3. 重启 Node Agent，让它重新上报运行时。
+
+  节点在"节点"页上报运行时 `runsc` 后，`gvisor` 规格的实例才会调度到它，没有安装的节点不会被选中。
 - 节点列表的“出站防护”独立于在线状态：健康才能调度；“未上报”表示当前连接没有明确健康报告，请检查或升级 Node Agent；“故障”需查看节点日志并修复防火墙。仅重新连接或恢复心跳不会自动解除故障。
 - 节点可以**封锁**（不再调度新实例）、**排空**（封锁节点并逐个休眠其上的实例；正在启动的实例完成后继续休眠；排空期间该节点上的实例不能启动、唤醒或重试，解除封锁后恢复）或**移除**。节点离线、容量超过 85% 会出现在概览的告警中。
 

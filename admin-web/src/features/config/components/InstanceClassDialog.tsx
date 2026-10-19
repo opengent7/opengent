@@ -48,8 +48,8 @@ type InstanceClassDialogProps = {
 };
 
 /**
- * 新建 / 修改实例规格。取值范围与后端 domain.ValidateInstanceClass 一致；允许 Docker 或 SSH 的规格只能是
- * standard（Docker 上的 gVisor 为 P1，SSH 与宿主机共享内核）；gvisor / kata 提示当前支持该等级的机器数量
+ * 新建 / 修改实例规格。取值范围与后端 domain.ValidateInstanceClass 一致：允许 Docker 的规格不能是 kata，允许 SSH
+ * 的规格只能是 standard（SSH 与宿主机共享内核）；gvisor / kata 提示当前可能支持该等级的机器数量
  * （需求文档 §10.2.6）。
  */
 export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassDialogProps) {
@@ -78,7 +78,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
       allowed_project_ids: z.array(z.string()),
       default: z.boolean(),
     })
-    .refine((v) => !(v.allowed_target_types.includes("docker") && v.sandbox_level !== "standard"), {
+    .refine((v) => !(v.allowed_target_types.includes("docker") && v.sandbox_level === "kata"), {
       path: ["sandbox_level"],
       message: t("config:classes.validation.dockerStandard"),
     })
@@ -142,9 +142,11 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
   const level = useWatch({ control: form.control, name: "sandbox_level" });
   const allowedTargetTypes = useWatch({ control: form.control, name: "allowed_target_types" });
   const sshAllowed = allowedTargetTypes.includes("ssh");
-  // Docker 与 SSH 目标只支持 standard；能运行 gvisor / kata 的是就绪的 Kubernetes 目标。
+  // 能运行 gvisor 的是就绪的 Kubernetes 与 Docker 目标（节点需安装 runsc），kata 只有 Kubernetes；SSH 只支持 standard。
   const capable = (targets.data?.items ?? []).filter(
-    (x) => x.status === "ready" && x.type === "kubernetes",
+    (x) =>
+      x.status === "ready" &&
+      (x.type === "kubernetes" || (level === "gvisor" && x.type === "docker")),
   ).length;
   const { errors } = form.formState;
   const num = { valueAsNumber: true } as const;
@@ -286,6 +288,9 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
                 <Alert>
                   <AlertDescription>
                     {t("config:classes.capableTargets", { count: capable, level })}
+                    {level === "gvisor" && allowedTargetTypes.includes("docker")
+                      ? ` ${t("config:classes.dockerGvisorHelp")}`
+                      : null}
                   </AlertDescription>
                 </Alert>
               ) : null}

@@ -41,10 +41,11 @@
     "validation": {
       "key": "1–63 lowercase letters, digits or hyphens, starting with a letter or digit",
       "targetTypes": "Choose at least one machine type",
-      "dockerStandard": "Classes that allow Docker must use the standard sandbox",
+      "dockerStandard": "Classes that allow Docker cannot use kata",
       "sshStandard": "Classes that allow SSH must use the standard sandbox because SSH hosts share the host kernel",
       "defaultAllProjects": "The default class must be available to all projects"
-    }
+    },
+    "dockerGvisorHelp": "Docker machines need gVisor (runsc) installed and registered as a Docker runtime on their nodes; nodes without it are not used for these instances."
   },
   "lifecycle": {
     "tenantTitle": "Tenant policy",

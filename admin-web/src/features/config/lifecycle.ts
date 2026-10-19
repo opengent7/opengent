@@ -16,9 +16,12 @@ export const LIFECYCLE_FIELDS = [
   { key: "reclaim_notice_days", kind: "days" },
   { key: "snapshot_on_reclaim", kind: "bool" },
   { key: "archive_retention_days", kind: "number", min: 0, max: 3650 },
+  { key: "snapshot_interval_hours", kind: "off", min: 6, max: 720 },
+  { key: "snapshot_retain", kind: "number", min: 1, max: 30 },
 ] satisfies {
   key: LifecycleField;
-  kind: "idle" | "number" | "bool" | "days";
+  /** off：0 表示关闭，其余取值在 min – max 之间。 */
+  kind: "idle" | "number" | "bool" | "days" | "off";
   min?: number;
   max?: number;
 }[];
@@ -46,6 +49,6 @@ export function fieldError(
   if (field.kind === "days") return Array.isArray(value) ? null : "days";
   const n = value as number;
   if (!Number.isInteger(n)) return "range";
-  if (field.kind === "idle" && n === 0) return null;
+  if ((field.kind === "idle" || field.kind === "off") && n === 0) return null;
   return n < (field.min ?? 0) || n > (field.max ?? Infinity) ? "range" : null;
 }
