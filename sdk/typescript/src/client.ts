@@ -30,6 +30,8 @@ export type ClientOptions = {
   fetch?: typeof fetch;
   /** 重试：网络错误与 429 / 502 / 503 / 504，只对幂等请求（GET / HEAD / PUT / DELETE 或带 Idempotency-Key 的请求）。 */
   retry?: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number };
+  /** 为 POST / PATCH 自动生成 Idempotency-Key（默认开启），写请求的重试不会重复执行。 */
+  autoIdempotency?: boolean;
 };
 
 export const API_PREFIX = "/api/v1";
@@ -108,7 +110,8 @@ export class Session {
   }
 
   /** 发送请求：按需刷新令牌（401 时刷新一次后重试），并对幂等请求按退避重试。 */
-  async send(original: Request): Promise<Response> {
+  async send(request: Request): Promise<Response> {
+    const original = this.withIdempotencyKey(request);
     const isRefresh = new URL(original.url).pathname.endsWith(`${API_PREFIX}/auth/refresh`);
     const canRetryAuth = !isRefresh && this.canRefresh();
     // 第一次发送会消耗请求体，保留一份用于刷新令牌后的重试。
@@ -119,6 +122,18 @@ export class Session {
     if (!(await this.refresh(used))) return res;
     spare.headers.delete("Authorization");
     return this.withRetry(spare);
+  }
+
+  private withIdempotencyKey(req: Request): Request {
+    if (
+      this.options.autoIdempotency === false ||
+      (req.method !== "POST" && req.method !== "PATCH") ||
+      req.headers.has("Idempotency-Key")
+    )
+      return req;
+    const headers = new Headers(req.headers);
+    headers.set("Idempotency-Key", crypto.randomUUID());
+    return new Request(req, { headers });
   }
 
   private async withRetry(req: Request): Promise<Response> {

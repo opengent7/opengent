@@ -1,0 +1,9 @@
+# oapi-codegen 配置：生成 Go SDK 的类型与客户端（AGENTS.md §7）。由仓库根目录的 make gen 在 server/ 下调用，路径相对 server/。
+package: gen
+output: ../sdk/go/gen/client.gen.go
+generate:
+  client: true
+  models: true
+output-options:
+  skip-prune: false
+  response-type-suffix: Resp

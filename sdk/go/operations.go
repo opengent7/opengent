@@ -1,0 +1,53 @@
+package opengent
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/opengent7/opengent/sdk/go/gen"
+)
+
+// WaitOptions 是 WaitForOperation 的参数；零值表示默认（每秒轮询，最长 10 分钟）。
+type WaitOptions struct {
+	Interval time.Duration
+	Timeout  time.Duration
+}
+
+// WaitForOperation 轮询异步操作直到完成：成功返回操作；失败返回 *OperationError；超时或 ctx 取消返回对应错误。
+// 只做轮询，不在 SDK 中复制状态机等业务规则。
+func (c *Client) WaitForOperation(ctx context.Context, operationID string, o WaitOptions) (*gen.Operation, error) {
+	if o.Interval <= 0 {
+		o.Interval = time.Second
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = 10 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	for {
+		op, err := c.Instances.GetOperation(ctx, operationID)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("opengent: waiting for operation %s: %w", operationID, ctx.Err())
+			}
+			return nil, err
+		}
+		switch op.Status {
+		case "succeeded":
+			return op, nil
+		case "failed":
+			e := &OperationError{OperationID: operationID, Code: "OPERATION_FAILED", Message: "operation failed"}
+			if op.ErrorCode != "" {
+				e.Code = op.ErrorCode
+			}
+			if op.ErrorMessage != "" {
+				e.Message = op.ErrorMessage
+			}
+			return op, e
+		}
+		if err := sleep(ctx, o.Interval); err != nil {
+			return nil, fmt.Errorf("opengent: waiting for operation %s: %w", operationID, err)
+		}
+	}
+}

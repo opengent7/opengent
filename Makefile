@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk lint fmt runtime-image runtime-image-push
+.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go lint fmt runtime-image runtime-image-push
 
 # 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
 T3_ARTIFACT ?= registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(shell git ls-tree HEAD t3code | awk '{print substr($$3, 1, 10)}')
@@ -41,6 +41,8 @@ build: ## 构建全部 Go 组件到 bin/
 gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）生成；有 pnpm 时同时生成 TypeScript SDK（CI 的 sdk-typescript 任务检查一致性）
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool oapi-codegen -config api/oapi-codegen.yaml .build/openapi.server.yaml
+	cd $(SERVER_DIR) && go tool oapi-codegen -config ../sdk/go/oapi-codegen.yaml api/openapi.yaml
+	cd $(SERVER_DIR) && go run ./internal/tools/gensdk api/openapi.yaml ../sdk/go
 	cd $(SERVER_DIR) && go tool sqlc generate
 	cd $(SERVER_DIR)/proto && go tool buf lint && go tool buf generate
 	cd $(SERVER_DIR) && go tool controller-gen object paths=./internal/provider/k8s/api/... crd paths=./internal/provider/k8s/api/... output:crd:dir=./internal/provider/k8s/crd
@@ -82,13 +84,18 @@ e2e-m4: ## M4 端到端检查（SSH 目标）：E2E_SSH_HOST 上以 ssh 模式�
 e2e: ## admin-web Playwright 用例（首次运行前执行 pnpm -C admin-web exec playwright install chromium）
 	pnpm -C admin-web e2e
 
-sdk: ## 生成并检查 SDK（目前为 TypeScript；Go / Python 在 M5）：类型检查、lint、单元测试、构建
+sdk: ## 生成并检查 SDK（Go、TypeScript；Python 在 M5 K2）：类型检查、lint、单元测试、构建
+	$(MAKE) sdk-go
 	pnpm install --frozen-lockfile
 	pnpm -C sdk/typescript gen
 	pnpm -C sdk/typescript typecheck
 	pnpm -C sdk/typescript lint
 	pnpm -C sdk/typescript test
 	pnpm -C sdk/typescript build
+
+sdk-go: ## Go SDK：vet、golangci-lint（沿用 server 的配置）、单元测试；设置 OPENGENT_CONTRACT_STATE 时运行契约测试
+	cd $(SERVER_DIR) && go build -o .build/golangci-lint github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+	cd sdk/go && go vet ./... && ../../$(SERVER_DIR)/.build/golangci-lint run --config ../../$(SERVER_DIR)/.golangci.yml ./... && go test ./...
 
 lint: ## 静态检查：golangci-lint + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性
 	cd $(SERVER_DIR) && go tool golangci-lint run ./...
