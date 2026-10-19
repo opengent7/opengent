@@ -394,6 +394,18 @@ func snapshotOutcome(ctx context.Context, q *sqlc.Queries, op sqlc.Operation) (s
 }
 
 func (c *Controller) sendRebuildDelete(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	// 对升级前已失去来源引用的操作也必须 fail closed，不能先删卷再发现无数据可恢复。
+	id := restoreSnapshotID(op)
+	if id == "" {
+		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the operation has no snapshot to restore")
+	}
+	snap, err := c.loadSnapshot(ctx, op.TenantID, id)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && snap.Status != "available") {
+		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the snapshot "+id+" is not available")
+	}
+	if err != nil {
+		return next{}, fmt.Errorf("check rebuild snapshot %s: %w", id, err)
+	}
 	// 节点失联或已移除时无法删除旧的计算资源与卷，直接重建到其他节点（需求文档 §5.3.7）。
 	if !c.placed(ctx, inst) || op.ResumeState == string(domain.StateUnavailable) {
 		c.o.Logger.WarnContext(ctx, "rebuilding without deleting the old instance resources", "instance_id", inst.ID,
@@ -476,7 +488,7 @@ func restoreSnapshotID(op sqlc.Operation) string {
 func (c *Controller) startRestore(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	id := restoreSnapshotID(op)
 	if id == "" {
-		return c.restored(ctx, op, inst)
+		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the operation has no snapshot to restore")
 	}
 	if c.o.Snapshots == nil {
 		return c.fail(ctx, op, inst, ReasonRestoreFailed, "object storage is not configured")
@@ -672,6 +684,17 @@ func (c *Controller) startSnapshotUploadV2(ctx context.Context, op sqlc.Operatio
 
 // completeSnapshotV2 登记新 pack 与引用并完成快照：快照引用的 pack 必须是本快照新写入的或实例已有的。
 func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, snap sqlc.Snapshot, st runtimeagent.JobStatus) error {
+	// 与删除/GC 使用相同锁顺序，完成引用登记与 available 状态必须在同一事务中。
+	if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+		return err
+	}
+	current, err := q.LockSnapshot(ctx, sqlc.LockSnapshotParams{TenantID: inst.TenantID, InstanceID: inst.ID, ID: snap.ID})
+	if err != nil {
+		return err
+	}
+	if current.Status != "pending" && current.Status != "uploading" {
+		return fmt.Errorf("%w: the snapshot is no longer being created", errSnapshotResult)
+	}
 	prefix, err := packsPrefix(inst.TenantID, inst.ID)
 	if err != nil {
 		return err
@@ -682,7 +705,9 @@ func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 	}
 	sizes := make(map[string]int64, len(existing))
 	for _, p := range existing {
-		sizes[p.ID] = p.SizeBytes
+		if !p.Deleting {
+			sizes[p.ID] = p.SizeBytes
+		}
 	}
 	var added int64
 	for _, p := range st.NewPacks {
@@ -707,8 +732,12 @@ func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 		if !ok {
 			return fmt.Errorf("%w: the snapshot references an unknown pack %q", errSnapshotResult, name)
 		}
-		if err := q.CreateSnapshotPackRef(ctx, sqlc.CreateSnapshotPackRefParams{TenantID: inst.TenantID, SnapshotID: snap.ID, PackID: name}); err != nil {
+		n, err := q.CreateSnapshotPackRef(ctx, sqlc.CreateSnapshotPackRefParams{TenantID: inst.TenantID, SnapshotID: snap.ID, PackID: name})
+		if err != nil {
 			return err
+		}
+		if n != 1 {
+			return fmt.Errorf("%w: pack %q is no longer available", errSnapshotResult, name)
 		}
 		referenced += size
 	}
@@ -773,6 +802,9 @@ func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst
 	}
 	keys := []string{snap.ObjectKey + "/index"}
 	for _, p := range packs {
+		if p.Deleting {
+			return c.fail(ctx, op, inst, ReasonRestoreFailed, "the snapshot references a pack being deleted")
+		}
 		keys = append(keys, p.ObjectKey)
 	}
 	urls, err := c.o.Snapshots.PresignKeys(ctx, snap.TenantID, keys, false, presignTTL)

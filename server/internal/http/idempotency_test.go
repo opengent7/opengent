@@ -93,6 +93,9 @@ func TestIdempotencyNeverCachesCredentialResponses(t *testing.T) {
 		"ConnectInstance",
 		"CreateGatewayTicket",
 		"CreateRegistrationToken",
+		"CreateNativeAuthorization",
+		"CreateMyAPIToken",
+		"CreateServiceAccountKey",
 	} {
 		t.Run(operation, func(t *testing.T) {
 			store := &fakeIdempotencyStore{cached: &service.CachedHTTPResponse{

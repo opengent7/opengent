@@ -180,6 +180,11 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 		user, err := q.GetUserByEmail(ctx, email)
 		switch {
 		case err == nil:
+			// Service accounts belong to their creating tenant and are managed
+			// through the service-account API, never through member invitations.
+			if user.Kind != "human" {
+				return errs.NotFound("user")
+			}
 			ic.recipientLocale = user.Locale.String
 			if err := s.joinExisting(ctx, q, sc.TenantID, user.ID, in.Role, projectIDs, res); err != nil {
 				return err
@@ -483,6 +488,11 @@ func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResu
 			res.AccountCreated = true
 		case err != nil:
 			return err
+		}
+		// Also protect invitations issued before this address belonged to a
+		// service account, or persisted by an older server.
+		if user.Kind != "human" {
+			return errs.New(errs.CodeInvitationInvalid, "invitation is invalid")
 		}
 		res.UserID = user.ID
 		if _, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: inv.TenantID, UserID: user.ID}); err == nil {

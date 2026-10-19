@@ -6,10 +6,16 @@ package test
 import (
 	"context"
 	"net/http"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -66,6 +72,61 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 		t.Fatal("archiveInstance must be audited")
 	}
 
+	// Two v2 indexes share one pack; an orphan already claimed by GC still counts
+	// until its object deletion succeeds. Transfer must move all of this usage.
+	ctx := context.Background()
+	scope := store.Scope{TenantID: w.tenantA}
+	oldOwner := memberIDOf(t, c, w)
+	sharedPack, deletingPack := ids.New(ids.Snapshot)+"-pack", ids.New(ids.Snapshot)+"-pack"
+	if err := db.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		for _, pack := range []struct {
+			id   string
+			size int64
+		}{{sharedPack, 100}, {deletingPack, 50}} {
+			if err := q.CreateSnapshotPack(ctx, sqlc.CreateSnapshotPackParams{ID: pack.id, TenantID: w.tenantA, ProjectID: w.p1, InstanceID: id, OwnerID: oldOwner, ObjectKey: "packs/" + pack.id, SizeBytes: pack.size}); err != nil {
+				return err
+			}
+		}
+		for range 2 {
+			snap := ids.New(ids.Snapshot)
+			if _, err := q.CreateSnapshot(ctx, sqlc.CreateSnapshotParams{ID: snap, TenantID: w.tenantA, ProjectID: w.p1, InstanceID: id, OwnerID: oldOwner, Type: "manual", ObjectKey: "snapshots/" + snap}); err != nil {
+				return err
+			}
+			if _, err := q.CreateSnapshotPackRef(ctx, sqlc.CreateSnapshotPackRefParams{TenantID: w.tenantA, SnapshotID: snap, PackID: sharedPack}); err != nil {
+				return err
+			}
+			if _, err := q.CompleteSnapshotV2(ctx, sqlc.CompleteSnapshotV2Params{TenantID: w.tenantA, ID: snap, IndexBytes: 10}); err != nil {
+				return err
+			}
+		}
+		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: w.tenantA, ID: id}); err != nil {
+			return err
+		}
+		packs, err := q.ClaimOrphanSnapshotPacks(ctx, sqlc.ClaimOrphanSnapshotPacksParams{TenantID: w.tenantA, InstanceID: id})
+		if err == nil && (len(packs) != 1 || packs[0].ID != deletingPack) {
+			t.Fatalf("claimed packs = %+v", packs)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	usage := func(owner string) sqlc.SnapshotUsageRow {
+		t.Helper()
+		var out sqlc.SnapshotUsageRow
+		if err := db.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			var err error
+			out, err = q.SnapshotUsage(ctx, sqlc.SnapshotUsageParams{TenantID: w.tenantA, ProjectID: w.p1, OwnerID: owner})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := usage(oldOwner)
+	if before.MemberBytes < 170 || usage(heir).MemberBytes != 0 {
+		t.Fatalf("unexpected initial usage: old=%+v new=%+v", before, usage(heir))
+	}
+
 	// 转移：成员 403；新所有者不是项目成员 404；其他租户 404；转给项目成员后原所有者 404、新所有者可以访问与恢复。
 	expect(t, post(w.memberA, "transfer", map[string]any{"owner_id": heir}, h), http.StatusForbidden, "PERMISSION_DENIED")
 	outsider := createUser(t, "outsider-"+w.slugA+"@example.com", pw)
@@ -76,6 +137,33 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 	if r.str("owner_id") != heir {
 		t.Fatalf("transfer: %v", r.body)
 	}
+	if old, moved := usage(oldOwner), usage(heir); old.MemberBytes != 0 || moved.MemberBytes != before.MemberBytes || moved.ProjectBytes != before.ProjectBytes || moved.TenantBytes != before.TenantBytes {
+		t.Fatalf("usage after transfer: old=%+v new=%+v before=%+v", old, moved, before)
+	}
+	t.Run("repair historical pack ownership", func(t *testing.T) {
+		migration, err := os.ReadFile("../internal/store/migrations/20261019180000_snapshot_pack_owner.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, ok := strings.Cut(string(migration), "-- +goose Down")
+		if !ok {
+			t.Fatal("migration has no Down boundary")
+		}
+		if err := db.WithScopeTx(ctx, scope, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			// Reproduce the pre-fix state: instance/index ownership moved but packs did not.
+			if _, err := tx.Exec(ctx, "UPDATE snapshot_packs SET owner_id = $1 WHERE tenant_id = $2 AND instance_id = $3", oldOwner, w.tenantA, id); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, up)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if old, moved := usage(oldOwner), usage(heir); old.MemberBytes != 0 || moved != before {
+			t.Fatalf("usage after migration: old=%+v new=%+v before=%+v", old, moved, before)
+		}
+	})
+
 	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/instances/"+id, nil, bearer(heirToken), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/instances/"+id+"/snapshots", nil, bearer(heirToken), h), http.StatusOK, "")

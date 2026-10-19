@@ -817,6 +817,7 @@ type SnapshotPack struct {
 	SizeBytes  int64
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+	Deleting   bool
 }
 
 type SnapshotPackRef struct {

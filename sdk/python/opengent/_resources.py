@@ -2076,11 +2076,9 @@ class MeResource:
         """changeMyPassword（PUT /me/password）。"""
         return _ok(_change_my_password_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
-    def create_my_api_token(
-        self, *, body: CreateApiTokenRequest, idempotency_key: Union[Unset, str] = UNSET
-    ) -> CreatedApiToken:
+    def create_my_api_token(self, *, body: CreateApiTokenRequest) -> CreatedApiToken:
         """createMyAPIToken（POST /me/api-tokens）。"""
-        return _ok(_create_my_api_token_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(_create_my_api_token_sync(client=self._c._raw, body=body))  # type: ignore[return-value]
 
     def get(self) -> Me:
         """getMe（GET /me）。"""
@@ -2577,17 +2575,11 @@ class ServiceAccountsResource:
             )
         )  # type: ignore[return-value]
 
-    def create_key(
-        self, service_account: str, *, body: CreateServiceAccountKeyRequest, idempotency_key: Union[Unset, str] = UNSET
-    ) -> CreatedApiToken:
+    def create_key(self, service_account: str, *, body: CreateServiceAccountKeyRequest) -> CreatedApiToken:
         """createServiceAccountKey（POST /service-accounts/{service_account}/keys）。"""
         return _ok(
             _create_service_account_key_sync(
-                service_account,
-                client=self._c._raw,
-                body=body,
-                idempotency_key=idempotency_key,
-                x_open_gent_tenant=self._c._tenant_value(),
+                service_account, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -4205,11 +4197,9 @@ class AsyncMeResource:
         """changeMyPassword（PUT /me/password）。"""
         return _ok(await _change_my_password_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
-    async def create_my_api_token(
-        self, *, body: CreateApiTokenRequest, idempotency_key: Union[Unset, str] = UNSET
-    ) -> CreatedApiToken:
+    async def create_my_api_token(self, *, body: CreateApiTokenRequest) -> CreatedApiToken:
         """createMyAPIToken（POST /me/api-tokens）。"""
-        return _ok(await _create_my_api_token_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+        return _ok(await _create_my_api_token_async(client=self._c._raw, body=body))  # type: ignore[return-value]
 
     async def get(self) -> Me:
         """getMe（GET /me）。"""
@@ -4744,17 +4734,11 @@ class AsyncServiceAccountsResource:
             )
         )  # type: ignore[return-value]
 
-    async def create_key(
-        self, service_account: str, *, body: CreateServiceAccountKeyRequest, idempotency_key: Union[Unset, str] = UNSET
-    ) -> CreatedApiToken:
+    async def create_key(self, service_account: str, *, body: CreateServiceAccountKeyRequest) -> CreatedApiToken:
         """createServiceAccountKey（POST /service-accounts/{service_account}/keys）。"""
         return _ok(
             await _create_service_account_key_async(
-                service_account,
-                client=self._c._raw,
-                body=body,
-                idempotency_key=idempotency_key,
-                x_open_gent_tenant=self._c._tenant_value(),
+                service_account, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 

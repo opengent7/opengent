@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -128,7 +127,14 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
 	var snap sqlc.Snapshot
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
-		if _, err := s.instance(ctx, q, sc.TenantID, instanceID); err != nil {
+		inst, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: sc.TenantID, ID: instanceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("instance")
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 			return err
 		}
 		snap, err = q.LockSnapshot(ctx, sqlc.LockSnapshotParams{TenantID: sc.TenantID, InstanceID: instanceID, ID: snapshotID})
@@ -142,7 +148,11 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 		case SnapshotPending, SnapshotUploading:
 			return errs.New(errs.CodeInvalidState, "the snapshot is still being created").
 				WithDetails(map[string]any{"status": snap.Status})
-		case SnapshotDeleting:
+		}
+		if err := requireSnapshotDeletionIdle(ctx, q, snap); err != nil {
+			return err
+		}
+		if snap.Status == SnapshotDeleting {
 			return nil
 		}
 		snap, err = q.SetSnapshotStatus(ctx, sqlc.SetSnapshotStatusParams{TenantID: sc.TenantID, ID: snap.ID, Status: SnapshotDeleting, Error: snap.Error})
@@ -166,6 +176,17 @@ func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID
 		var err error
 		snap, err = q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{TenantID: tenantID, ID: snapshotID})
 		if err != nil {
+			return err
+		}
+		// 与 Restore/Rebuild 的入口共用实例锁；不能在只持快照锁时反向锁实例。
+		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: tenantID, ID: snap.InstanceID}); err != nil {
+			return err
+		}
+		snap, err = q.LockSnapshot(ctx, sqlc.LockSnapshotParams{TenantID: tenantID, InstanceID: snap.InstanceID, ID: snapshotID})
+		if err != nil {
+			return err
+		}
+		if err := requireSnapshotDeletionIdle(ctx, q, snap); err != nil {
 			return err
 		}
 		if snap.Status == SnapshotDeleting {
@@ -214,6 +235,17 @@ func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sq
 			}
 		}
 	}
+	if snap.FormatVersion == snapshot.FormatV2 {
+		// 保留 deleting 快照作为重试入口，直到共享 pack 的清理也成功。
+		if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			return q.DeleteSnapshotPackRefs(ctx, sqlc.DeleteSnapshotPackRefsParams{TenantID: snap.TenantID, SnapshotID: snap.ID})
+		}); err != nil {
+			return fmt.Errorf("release snapshot pack references: %w", err)
+		}
+		if err := s.collectPacks(ctx, scope, snap.InstanceID); err != nil {
+			return errs.Wrap(errs.CodeUnavailable, "could not collect snapshot packs; try again", err)
+		}
+	}
 	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: snap.TenantID, ID: snap.ID}); err != nil {
 			return err
@@ -222,12 +254,6 @@ func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sq
 	})
 	if err != nil {
 		return fmt.Errorf("delete snapshot %s: %w", snap.ID, err)
-	}
-	if snap.FormatVersion == snapshot.FormatV2 {
-		// 回收不再被任何快照引用的 pack。失败不影响删除结果：下次删除该实例的快照时再回收。
-		if err := s.collectPacks(ctx, scope, snap.InstanceID); err != nil {
-			slog.WarnContext(ctx, "collect unreferenced snapshot packs", "instance_id", snap.InstanceID, "error", err)
-		}
 	}
 	return nil
 }
@@ -264,15 +290,43 @@ func (s *SnapshotService) deleteUnregisteredPacks(ctx context.Context, os object
 	return nil
 }
 
-// collectPacks 删除实例中不再被引用的 pack：先删对象再删记录（记录只在仍未被引用时删除）。
+// requireSnapshotDeletionIdle 在实例锁内检查整个快照操作的保护期。增量上传还未登记引用时也不能删除基线。
+func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, snap sqlc.Snapshot) error {
+	busy, err := q.SnapshotOperationInProgress(ctx, sqlc.SnapshotOperationInProgressParams{TenantID: snap.TenantID, InstanceID: snap.InstanceID})
+	if err != nil {
+		return err
+	}
+	if busy {
+		return errs.New(errs.CodeInvalidState, "snapshots cannot be deleted while a snapshot or restore operation is in progress").
+			WithDetails(map[string]any{"snapshot_id": snap.ID})
+	}
+	return nil
+}
+
+// collectPacks 在实例锁内认领孤立 pack，事务提交后再删除对象。认领持久化后不能再被引用，删除失败可安全重试。
 func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, instanceID string) error {
 	var orphans []sqlc.SnapshotPack
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		var err error
-		orphans, err = q.ListOrphanSnapshotPacks(ctx, sqlc.ListOrphanSnapshotPacksParams{TenantID: scope.TenantID, InstanceID: instanceID})
+	if err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: scope.TenantID, ID: instanceID}); err != nil {
+			return err
+		}
+		busy, err := q.SnapshotOperationInProgress(ctx, sqlc.SnapshotOperationInProgressParams{TenantID: scope.TenantID, InstanceID: instanceID})
+		if err != nil {
+			return err
+		}
+		if busy {
+			return errors.New("snapshot operation is in progress; retry pack collection after it completes")
+		}
+		if _, err := q.LockSnapshotPacksForGC(ctx, sqlc.LockSnapshotPacksForGCParams{TenantID: scope.TenantID, InstanceID: instanceID}); err != nil {
+			return err
+		}
+		orphans, err = q.ClaimOrphanSnapshotPacks(ctx, sqlc.ClaimOrphanSnapshotPacksParams{TenantID: scope.TenantID, InstanceID: instanceID})
 		return err
 	}); err != nil || len(orphans) == 0 {
 		return err
+	}
+	if s.objects == nil {
+		return errs.New(errs.CodeUnavailable, "object storage is not configured")
 	}
 	os, err := objectstore.TenantScope(scope.TenantID)
 	if err != nil {

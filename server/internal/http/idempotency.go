@@ -50,6 +50,8 @@ var credentialResponseOperations = map[string]bool{
 	"CreateGatewayTicket":       true, // returns a one-time gateway ticket
 	"CreateRegistrationToken":   true, // returns a one-time node enrollment token
 	"CreateNativeAuthorization": true, // returns a one-time desktop authorization code
+	"CreateMyAPIToken":          true, // returns a personal token only at creation
+	"CreateServiceAccountKey":   true, // returns a service account key only at creation
 }
 
 func idempotencyWrites(store IdempotencyStore, logger *slog.Logger, ops map[string]operation,

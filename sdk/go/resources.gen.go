@@ -1285,7 +1285,7 @@ func (r *MeResource) ChangeMyPassword(ctx context.Context, body gen.ChangeMyPass
 
 // CreateMyAPIToken 调用 createMyAPIToken（POST /me/api-tokens）。
 func (r *MeResource) CreateMyAPIToken(ctx context.Context, body gen.CreateMyAPITokenJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CreatedApiToken, error) {
-	resp, err := r.c.raw.CreateMyAPITokenWithResponse(ctx, nil, body, reqEditors...)
+	resp, err := r.c.raw.CreateMyAPITokenWithResponse(ctx, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

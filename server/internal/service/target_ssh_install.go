@@ -41,15 +41,36 @@ type SSHInstallInput struct {
 type SSHDialer func(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error)
 
 func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	// NewClientConn does not apply ClientConfig.Timeout. Bound both TCP setup and
+	// authentication, including peers that accept TCP but never send an SSH banner.
+	if cfg.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, cfg.Timeout)
+		defer cancel()
+	}
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+		close(closed)
+	})
 	c, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
+	// Detach cancellation after the handshake; installation sessions own the
+	// established client. No temporary handshake deadline remains on the socket.
+	if !stop() {
+		<-closed
+	}
+	if ctx.Err() != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("SSH handshake: %w", ctx.Err())
+	}
 	if err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, fmt.Errorf("SSH handshake: %w", err)
 	}
 	return ssh.NewClient(c, chans, reqs), nil
 }

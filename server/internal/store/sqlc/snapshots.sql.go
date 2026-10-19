@@ -11,6 +11,50 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimOrphanSnapshotPacks = `-- name: ClaimOrphanSnapshotPacks :many
+UPDATE snapshot_packs p SET deleting = true, updated_at = now()
+WHERE p.tenant_id = $1 AND p.instance_id = $2
+  AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id)
+RETURNING p.id, p.tenant_id, p.project_id, p.instance_id, p.owner_id, p.object_key, p.size_bytes, p.created_at, p.updated_at, p.deleting
+`
+
+type ClaimOrphanSnapshotPacksParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+// 调用方先锁实例并确认没有快照操作；保留 deleting 行便于对象删除失败后重试。
+func (q *Queries) ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanSnapshotPacksParams) ([]SnapshotPack, error) {
+	rows, err := q.db.Query(ctx, claimOrphanSnapshotPacks, arg.TenantID, arg.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SnapshotPack{}
+	for rows.Next() {
+		var i SnapshotPack
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.InstanceID,
+			&i.OwnerID,
+			&i.ObjectKey,
+			&i.SizeBytes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Deleting,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const completeSnapshot = `-- name: CompleteSnapshot :one
 UPDATE snapshots SET status = 'available', size_bytes = $3, segments = $4, error = '', completed_at = now(), updated_at = now()
 WHERE tenant_id = $1 AND id = $2
@@ -203,19 +247,28 @@ func (q *Queries) CreateSnapshotPack(ctx context.Context, arg CreateSnapshotPack
 	return err
 }
 
-const createSnapshotPackRef = `-- name: CreateSnapshotPackRef :exec
-INSERT INTO snapshot_pack_refs (tenant_id, snapshot_id, pack_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+const createSnapshotPackRef = `-- name: CreateSnapshotPackRef :execrows
+INSERT INTO snapshot_pack_refs (tenant_id, snapshot_id, pack_id)
+SELECT p.tenant_id, $1, p.id
+FROM snapshot_packs p
+JOIN snapshots s ON s.tenant_id = p.tenant_id AND s.instance_id = p.instance_id AND s.id = $1
+WHERE p.tenant_id = $2 AND p.id = $3 AND NOT p.deleting
+ON CONFLICT (snapshot_id, pack_id) DO UPDATE SET tenant_id = excluded.tenant_id
 `
 
 type CreateSnapshotPackRefParams struct {
-	TenantID   string
 	SnapshotID string
+	TenantID   string
 	PackID     string
 }
 
-func (q *Queries) CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotPackRefParams) error {
-	_, err := q.db.Exec(ctx, createSnapshotPackRef, arg.TenantID, arg.SnapshotID, arg.PackID)
-	return err
+// 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；零行表示 pack 不可引用。
+func (q *Queries) CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotPackRefParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createSnapshotPackRef, arg.SnapshotID, arg.TenantID, arg.PackID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteSnapshot = `-- name: DeleteSnapshot :exec
@@ -234,7 +287,7 @@ func (q *Queries) DeleteSnapshot(ctx context.Context, arg DeleteSnapshotParams) 
 
 const deleteSnapshotPack = `-- name: DeleteSnapshotPack :exec
 DELETE FROM snapshot_packs p
-WHERE p.tenant_id = $1 AND p.id = $2
+WHERE p.tenant_id = $1 AND p.id = $2 AND p.deleting
   AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id)
 `
 
@@ -243,9 +296,24 @@ type DeleteSnapshotPackParams struct {
 	ID       string
 }
 
-// 只删除仍未被引用的 pack（与新快照并发时以引用为准）。
+// 仅删除已认领且仍未被引用的 pack；对象已删除后调用。
 func (q *Queries) DeleteSnapshotPack(ctx context.Context, arg DeleteSnapshotPackParams) error {
 	_, err := q.db.Exec(ctx, deleteSnapshotPack, arg.TenantID, arg.ID)
+	return err
+}
+
+const deleteSnapshotPackRefs = `-- name: DeleteSnapshotPackRefs :exec
+DELETE FROM snapshot_pack_refs WHERE tenant_id = $1 AND snapshot_id = $2
+`
+
+type DeleteSnapshotPackRefsParams struct {
+	TenantID   string
+	SnapshotID string
+}
+
+// 快照已经标记 deleting；先释放引用，保留快照行作为对象/pack 清理失败的重试入口。
+func (q *Queries) DeleteSnapshotPackRefs(ctx context.Context, arg DeleteSnapshotPackRefsParams) error {
+	_, err := q.db.Exec(ctx, deleteSnapshotPackRefs, arg.TenantID, arg.SnapshotID)
 	return err
 }
 
@@ -388,9 +456,13 @@ func (q *Queries) LatestAvailableSnapshot(ctx context.Context, arg LatestAvailab
 }
 
 const latestAvailableSnapshotV2 = `-- name: LatestAvailableSnapshotV2 :one
-SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes FROM snapshots
-WHERE tenant_id = $1 AND instance_id = $2 AND status = 'available' AND format_version = 2
-ORDER BY completed_at DESC, id DESC
+SELECT snapshots.id, snapshots.tenant_id, snapshots.project_id, snapshots.instance_id, snapshots.owner_id, snapshots.type, snapshots.status, snapshots.object_key, snapshots.size_bytes, snapshots.wrapped_key, snapshots.runtime_version_id, snapshots.operation_id, snapshots.error, snapshots.created_by, snapshots.created_at, snapshots.updated_at, snapshots.completed_at, snapshots.expires_at, snapshots.segments, snapshots.format_version, snapshots.index_bytes, snapshots.referenced_bytes FROM snapshots
+WHERE snapshots.tenant_id = $1 AND snapshots.instance_id = $2 AND snapshots.status = 'available' AND snapshots.format_version = 2
+  AND NOT EXISTS (
+      SELECT 1 FROM snapshot_pack_refs r JOIN snapshot_packs p ON p.tenant_id = r.tenant_id AND p.id = r.pack_id
+      WHERE r.tenant_id = snapshots.tenant_id AND r.snapshot_id = snapshots.id AND p.deleting
+  )
+ORDER BY snapshots.completed_at DESC, snapshots.id DESC
 LIMIT 1
 `
 
@@ -431,7 +503,7 @@ func (q *Queries) LatestAvailableSnapshotV2(ctx context.Context, arg LatestAvail
 }
 
 const listInstanceSnapshotPacks = `-- name: ListInstanceSnapshotPacks :many
-SELECT id, tenant_id, project_id, instance_id, owner_id, object_key, size_bytes, created_at, updated_at FROM snapshot_packs WHERE tenant_id = $1 AND instance_id = $2 ORDER BY id
+SELECT id, tenant_id, project_id, instance_id, owner_id, object_key, size_bytes, created_at, updated_at, deleting FROM snapshot_packs WHERE tenant_id = $1 AND instance_id = $2 ORDER BY id
 `
 
 type ListInstanceSnapshotPacksParams struct {
@@ -458,6 +530,7 @@ func (q *Queries) ListInstanceSnapshotPacks(ctx context.Context, arg ListInstanc
 			&i.SizeBytes,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Deleting,
 		); err != nil {
 			return nil, err
 		}
@@ -537,7 +610,7 @@ func (q *Queries) ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanc
 }
 
 const listOrphanSnapshotPacks = `-- name: ListOrphanSnapshotPacks :many
-SELECT p.id, p.tenant_id, p.project_id, p.instance_id, p.owner_id, p.object_key, p.size_bytes, p.created_at, p.updated_at FROM snapshot_packs p
+SELECT p.id, p.tenant_id, p.project_id, p.instance_id, p.owner_id, p.object_key, p.size_bytes, p.created_at, p.updated_at, p.deleting FROM snapshot_packs p
 WHERE p.tenant_id = $1 AND p.instance_id = $2
   AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id)
 ORDER BY p.id
@@ -568,6 +641,7 @@ func (q *Queries) ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSna
 			&i.SizeBytes,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Deleting,
 		); err != nil {
 			return nil, err
 		}
@@ -580,7 +654,7 @@ func (q *Queries) ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSna
 }
 
 const listSnapshotPacks = `-- name: ListSnapshotPacks :many
-SELECT p.id, p.tenant_id, p.project_id, p.instance_id, p.owner_id, p.object_key, p.size_bytes, p.created_at, p.updated_at FROM snapshot_packs p
+SELECT p.id, p.tenant_id, p.project_id, p.instance_id, p.owner_id, p.object_key, p.size_bytes, p.created_at, p.updated_at, p.deleting FROM snapshot_packs p
 JOIN snapshot_pack_refs r ON r.tenant_id = p.tenant_id AND r.pack_id = p.id
 WHERE r.tenant_id = $1 AND r.snapshot_id = $2
 ORDER BY p.id
@@ -611,6 +685,7 @@ func (q *Queries) ListSnapshotPacks(ctx context.Context, arg ListSnapshotPacksPa
 			&i.SizeBytes,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Deleting,
 		); err != nil {
 			return nil, err
 		}
@@ -660,6 +735,93 @@ func (q *Queries) LockSnapshot(ctx context.Context, arg LockSnapshotParams) (Sna
 		&i.ReferencedBytes,
 	)
 	return i, err
+}
+
+const lockSnapshotInstance = `-- name: LockSnapshotInstance :one
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at FROM agent_instances WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockSnapshotInstanceParams struct {
+	TenantID string
+	ID       string
+}
+
+// 快照引用与删除的统一锁，包含已清除但仍有快照的实例。锁顺序：实例、快照、pack。
+func (q *Queries) LockSnapshotInstance(ctx context.Context, arg LockSnapshotInstanceParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, lockSnapshotInstance, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+	)
+	return i, err
+}
+
+const lockSnapshotPacksForGC = `-- name: LockSnapshotPacksForGC :many
+SELECT id FROM snapshot_packs WHERE tenant_id = $1 AND instance_id = $2 ORDER BY id FOR UPDATE
+`
+
+type LockSnapshotPacksForGCParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+// 等待旧版本已经开始的引用写入；下一条 Claim 查询才能看到这些事务提交的引用。
+func (q *Queries) LockSnapshotPacksForGC(ctx context.Context, arg LockSnapshotPacksForGCParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, lockSnapshotPacksForGC, arg.TenantID, arg.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setSnapshotFormat = `-- name: SetSnapshotFormat :exec
@@ -723,6 +885,27 @@ func (q *Queries) SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusPa
 		&i.ReferencedBytes,
 	)
 	return i, err
+}
+
+const snapshotOperationInProgress = `-- name: SnapshotOperationInProgress :one
+SELECT EXISTS (
+    SELECT 1 FROM operations
+    WHERE tenant_id = $1 AND instance_id = $2 AND status IN ('pending', 'running')
+      AND type IN ('snapshot', 'rebuild', 'restore', 'reclaim')
+)::boolean
+`
+
+type SnapshotOperationInProgressParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+// 整个快照操作期间保护增量基线及恢复来源，不只保护最终登记的 pack 引用。
+func (q *Queries) SnapshotOperationInProgress(ctx context.Context, arg SnapshotOperationInProgressParams) (bool, error) {
+	row := q.db.QueryRow(ctx, snapshotOperationInProgress, arg.TenantID, arg.InstanceID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const snapshotUsage = `-- name: SnapshotUsage :one
@@ -807,8 +990,12 @@ func (q *Queries) StartSnapshotUpload(ctx context.Context, arg StartSnapshotUplo
 }
 
 const transferInstanceSnapshots = `-- name: TransferInstanceSnapshots :exec
-UPDATE snapshots SET owner_id = $1, updated_at = now()
-WHERE tenant_id = $2 AND instance_id = $3
+WITH transferred_packs AS (
+    UPDATE snapshot_packs p SET owner_id = $1, updated_at = now()
+    WHERE p.tenant_id = $2 AND p.instance_id = $3
+)
+UPDATE snapshots s SET owner_id = $1, updated_at = now()
+WHERE s.tenant_id = $2 AND s.instance_id = $3
 `
 
 type TransferInstanceSnapshotsParams struct {
@@ -817,7 +1004,7 @@ type TransferInstanceSnapshotsParams struct {
 	InstanceID string
 }
 
-// 快照随实例转给新所有者（存储配额按所有者计算）。
+// 调用方持有实例锁；索引与共享 pack 一起转移，包含仍计费的 deleting pack。
 func (q *Queries) TransferInstanceSnapshots(ctx context.Context, arg TransferInstanceSnapshotsParams) error {
 	_, err := q.db.Exec(ctx, transferInstanceSnapshots, arg.OwnerID, arg.TenantID, arg.InstanceID)
 	return err

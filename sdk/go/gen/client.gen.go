@@ -6717,12 +6717,6 @@ type UpdateMeParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
-// CreateMyAPITokenParams defines parameters for CreateMyAPIToken.
-type CreateMyAPITokenParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
-	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
-}
-
 // RevokeMyAPITokenParams defines parameters for RevokeMyAPIToken.
 type RevokeMyAPITokenParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -7112,9 +7106,6 @@ type ListServiceAccountKeysParams struct {
 
 // CreateServiceAccountKeyParams defines parameters for CreateServiceAccountKey.
 type CreateServiceAccountKeyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
-	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
-
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -9284,7 +9275,7 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /me/api-tokens (the `CreateMyAPIToken` operationId).
-	CreateMyAPITokenWithBody(ctx context.Context, params *CreateMyAPITokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateMyAPITokenWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CreateMyAPIToken 创建个人 API Token
 	//
@@ -9297,7 +9288,7 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /me/api-tokens (the `CreateMyAPIToken` operationId).
-	CreateMyAPIToken(ctx context.Context, params *CreateMyAPITokenParams, body CreateMyAPITokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateMyAPIToken(ctx context.Context, body CreateMyAPITokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RevokeMyAPIToken 吊销个人 API Token
 	//
@@ -13626,8 +13617,8 @@ func (c *Client) ListMyAPITokens(ctx context.Context, reqEditors ...RequestEdito
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /me/api-tokens (the `CreateMyAPIToken` operationId).
-func (c *Client) CreateMyAPITokenWithBody(ctx context.Context, params *CreateMyAPITokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateMyAPITokenRequestWithBody(c.Server, params, contentType, body)
+func (c *Client) CreateMyAPITokenWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateMyAPITokenRequestWithBody(c.Server, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -13649,8 +13640,8 @@ func (c *Client) CreateMyAPITokenWithBody(ctx context.Context, params *CreateMyA
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /me/api-tokens (the `CreateMyAPIToken` operationId).
-func (c *Client) CreateMyAPIToken(ctx context.Context, params *CreateMyAPITokenParams, body CreateMyAPITokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateMyAPITokenRequest(c.Server, params, body)
+func (c *Client) CreateMyAPIToken(ctx context.Context, body CreateMyAPITokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateMyAPITokenRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -23040,18 +23031,18 @@ func NewListMyAPITokensRequest(server string) (*http.Request, error) {
 }
 
 // NewCreateMyAPITokenRequest calls the generic CreateMyAPIToken builder with application/json body
-func NewCreateMyAPITokenRequest(server string, params *CreateMyAPITokenParams, body CreateMyAPITokenJSONRequestBody) (*http.Request, error) {
+func NewCreateMyAPITokenRequest(server string, body CreateMyAPITokenJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewCreateMyAPITokenRequestWithBody(server, params, "application/json", bodyReader)
+	return NewCreateMyAPITokenRequestWithBody(server, "application/json", bodyReader)
 }
 
 // NewCreateMyAPITokenRequestWithBody constructs an http.Request for the CreateMyAPIToken method, with any body, and a specified content type
-func NewCreateMyAPITokenRequestWithBody(server string, params *CreateMyAPITokenParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewCreateMyAPITokenRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -23075,21 +23066,6 @@ func NewCreateMyAPITokenRequestWithBody(server string, params *CreateMyAPITokenP
 	}
 
 	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		if params.IdempotencyKey != nil {
-			var headerParam0 string
-
-			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return nil, err
-			}
-
-			req.Header.Set("Idempotency-Key", headerParam0)
-		}
-
-	}
 
 	return req, nil
 }
@@ -26127,25 +26103,14 @@ func NewCreateServiceAccountKeyRequestWithBody(server string, serviceAccount Ser
 
 	if params != nil {
 
-		if params.IdempotencyKey != nil {
-			var headerParam0 string
+		var headerParam0 string
 
-			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return nil, err
-			}
-
-			req.Header.Set("Idempotency-Key", headerParam0)
-		}
-
-		var headerParam1 string
-
-		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
 
 	}
 
@@ -30952,7 +30917,7 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /me/api-tokens (the `CreateMyAPIToken` operationId).
-	CreateMyAPITokenWithBodyWithResponse(ctx context.Context, params *CreateMyAPITokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateMyAPITokenResp, error)
+	CreateMyAPITokenWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateMyAPITokenResp, error)
 
 	// CreateMyAPITokenWithResponse 创建个人 API Token
 	//
@@ -30965,7 +30930,7 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /me/api-tokens (the `CreateMyAPIToken` operationId).
-	CreateMyAPITokenWithResponse(ctx context.Context, params *CreateMyAPITokenParams, body CreateMyAPITokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateMyAPITokenResp, error)
+	CreateMyAPITokenWithResponse(ctx context.Context, body CreateMyAPITokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateMyAPITokenResp, error)
 
 	// RevokeMyAPITokenWithResponse 吊销个人 API Token
 	//
@@ -49412,8 +49377,8 @@ func (c *ClientWithResponses) ListMyAPITokensWithResponse(ctx context.Context, r
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /me/api-tokens (the `CreateMyAPIToken` operationId).
-func (c *ClientWithResponses) CreateMyAPITokenWithBodyWithResponse(ctx context.Context, params *CreateMyAPITokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateMyAPITokenResp, error) {
-	rsp, err := c.CreateMyAPITokenWithBody(ctx, params, contentType, body, reqEditors...)
+func (c *ClientWithResponses) CreateMyAPITokenWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateMyAPITokenResp, error) {
+	rsp, err := c.CreateMyAPITokenWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -49431,8 +49396,8 @@ func (c *ClientWithResponses) CreateMyAPITokenWithBodyWithResponse(ctx context.C
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /me/api-tokens (the `CreateMyAPIToken` operationId).
-func (c *ClientWithResponses) CreateMyAPITokenWithResponse(ctx context.Context, params *CreateMyAPITokenParams, body CreateMyAPITokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateMyAPITokenResp, error) {
-	rsp, err := c.CreateMyAPIToken(ctx, params, body, reqEditors...)
+func (c *ClientWithResponses) CreateMyAPITokenWithResponse(ctx context.Context, body CreateMyAPITokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateMyAPITokenResp, error) {
+	rsp, err := c.CreateMyAPIToken(ctx, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

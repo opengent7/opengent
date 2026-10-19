@@ -273,6 +273,11 @@ func (s *SAService) Create(ctx context.Context, in SAInput) (SAView, error) {
 func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, error) {
 	var out SAView
 	err := s.manage(ctx, true, func(q *sqlc.Queries, sc tenantScope) error {
+		// Serialize the read/modify/write with key creation: a key must either be
+		// included in this scope update or read the scopes committed by it.
+		if _, err := q.LockServiceAccount(ctx, sqlc.LockServiceAccountParams{TenantID: sc.tenantID, ID: id}); err != nil {
+			return notFoundIfNoRows(err)
+		}
 		cur, err := s.view(ctx, q, sc.tenantID, id)
 		if err != nil {
 			return err
@@ -389,7 +394,7 @@ func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (sq
 	now := s.clock.Now()
 	var rec sqlc.ApiToken
 	err = s.manage(ctx, true, func(q *sqlc.Queries, sc tenantScope) error {
-		sa, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: sc.tenantID, ID: id})
+		sa, err := q.LockServiceAccount(ctx, sqlc.LockServiceAccountParams{TenantID: sc.tenantID, ID: id})
 		if err != nil {
 			return notFoundIfNoRows(err)
 		}

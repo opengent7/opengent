@@ -48,7 +48,7 @@ type IdentityConfig struct {
 }
 
 // BootstrapTokenFile 是 Dir 中补发的引导令牌（sandbox.TokenFile）：恢复时重新创建容器的沙箱平台由驱动写入，没有证书时
-// 优先于环境变量中的令牌（创建时的令牌已经用过）。兑换后删除；已有证书时视为过期并删除。
+// 优先于环境变量中的令牌（创建时的令牌已经用过）。成功保存身份后只删除本次使用的文件。
 const BootstrapTokenFile = "bootstrap-token"
 
 // 证书文件。
@@ -95,15 +95,43 @@ const enrollRetry = 5 * time.Second
 func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, error) {
 	tokenFile := filepath.Join(cfg.Dir, BootstrapTokenFile)
 	if id, err := loadIdentity(cfg.Dir, cfg.InstanceID); err == nil {
-		_ = os.Remove(tokenFile)
 		cfg.Logger.InfoContext(ctx, "instance certificate loaded", "expires_at", id.crt.Leaf.NotAfter)
 		return id, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		cfg.Logger.WarnContext(ctx, "saved instance certificate is unusable; enrolling again", "error", err)
 	}
-	if b, err := os.ReadFile(tokenFile); err == nil && strings.TrimSpace(string(b)) != "" { //nolint:gosec // 固定的本机目录
-		cfg.Token = strings.TrimSpace(string(b))
-		defer func() { _ = os.Remove(tokenFile) }()
+	// Claim the file before enrollment. A replacement published during the RPC
+	// keeps its original name and must not be deleted by this attempt. Retain
+	// the claimed file on every failure, including cancellation and save errors.
+	pendingToken := tokenFile + ".pending"
+	claimedToken := tokenFile + ".claimed"
+	// Stage separately so an empty publication cannot replace the last usable
+	// pending token. Recover an interrupted claim before touching newer files.
+	if _, err := os.Stat(claimedToken); errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(tokenFile, claimedToken); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("claim bootstrap token: %w", err)
+		}
+	} else if err != nil {
+		return nil, fmt.Errorf("inspect claimed bootstrap token: %w", err)
+	}
+	if b, err := os.ReadFile(claimedToken); err == nil { //nolint:gosec // 固定的本机目录
+		if strings.TrimSpace(string(b)) != "" {
+			if err := os.Rename(claimedToken, pendingToken); err != nil {
+				return nil, fmt.Errorf("save pending bootstrap token: %w", err)
+			}
+		} else if err := os.Remove(claimedToken); err != nil {
+			return nil, fmt.Errorf("remove empty bootstrap token: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read claimed bootstrap token: %w", err)
+	}
+	usingFile := false
+	if b, err := os.ReadFile(pendingToken); err == nil { //nolint:gosec // 固定的本机目录
+		if token := strings.TrimSpace(string(b)); token != "" {
+			cfg.Token, usingFile = token, true
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read bootstrap token: %w", err)
 	}
 	if cfg.Token == "" {
 		return nil, errors.New("no instance certificate and no bootstrap token")
@@ -142,6 +170,11 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 			}
 			if err := writeIdentity(cfg.Dir, e.Cert, e.CA); err != nil {
 				return nil, fmt.Errorf("save instance certificate: %w", err)
+			}
+			if usingFile {
+				if err := os.Remove(pendingToken); err != nil && !errors.Is(err, os.ErrNotExist) {
+					cfg.Logger.WarnContext(ctx, "remove used bootstrap token", "error", err)
+				}
 			}
 			cfg.Logger.InfoContext(ctx, "instance certificate issued", "expires_at", e.Cert.Leaf.NotAfter)
 			return &Identity{dir: cfg.Dir, CA: e.CA, crt: e.Cert}, nil

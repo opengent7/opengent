@@ -194,26 +194,10 @@ func (a *Agent) Run(ctx context.Context) error {
 			return a.cfg.Certs.Certificate()
 		},
 	}
-	conn, err := grpc.NewClient(a.cfg.Address,
-		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
-		grpc.WithKeepaliveParams(clientKeepalive))
-	if err != nil {
-		return fmt.Errorf("create tunnel client: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-	client := tunnelv1.NewTunnelServiceClient(conn)
-	a.mu.Lock()
-	a.client = client
-	a.mu.Unlock()
-	defer func() {
-		a.mu.Lock()
-		a.client = nil
-		a.mu.Unlock()
-	}()
 	log := a.cfg.Logger.With("hub", a.cfg.Address)
 	bo := a.cfg.Backoff
 	for {
-		connected, err := a.session(ctx, client)
+		connected, err := a.connect(ctx, tlsCfg)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -228,6 +212,28 @@ func (a *Agent) Run(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+// connect gives each control session its own TLS connection. Closing it also
+// terminates data streams that were authenticated with the previous certificate.
+func (a *Agent) connect(ctx context.Context, tlsCfg *tls.Config) (bool, error) {
+	conn, err := grpc.NewClient(a.cfg.Address,
+		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
+		grpc.WithKeepaliveParams(clientKeepalive))
+	if err != nil {
+		return false, fmt.Errorf("create tunnel client: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	client := tunnelv1.NewTunnelServiceClient(conn)
+	a.mu.Lock()
+	a.client = client
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.client = nil
+		a.mu.Unlock()
+	}()
+	return a.session(ctx, client)
 }
 
 // session 运行一次控制通道，返回是否曾成功建立（收到 HelloAck）。
@@ -288,7 +294,17 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 		reconcileNow = make(chan struct{}, 1)
 		go a.reconcileLoop(ctx, reconcileNow)
 	}
-	go a.renewIfNeeded(ctx, client)
+	renewDone := make(chan struct{})
+	go func() {
+		defer close(renewDone)
+		if a.renewLoop(ctx, client) {
+			cancel() // The next control session must perform a new TLS handshake.
+		}
+	}()
+	defer func() {
+		cancel()
+		<-renewDone // Never let an old session replace the next session's identity.
+	}()
 
 	controlCh := make(chan *tunnelv1.ControlMessage, sendQueueDepth)
 	go func() {
@@ -412,34 +428,65 @@ func (a *Agent) openData(ctx context.Context, client tunnelv1.TunnelServiceClien
 	pipe(newStreamConn(open.GetStreamId(), stream, cancel, func() { _ = stream.CloseSend() }), target)
 }
 
-// renewIfNeeded 在证书剩余有效期不足三分之一时换取新证书。新证书在下一次连接时生效。
-func (a *Agent) renewIfNeeded(ctx context.Context, client tunnelv1.TunnelServiceClient) {
+// renewLoop waits until renewal is due and retries transient failures while the
+// session is alive. True means the caller must reconnect with the saved identity.
+func (a *Agent) renewLoop(ctx context.Context, client tunnelv1.TunnelServiceClient) bool {
+	for {
+		cur, err := a.cfg.Certs.Certificate()
+		if err != nil || cur.Leaf == nil {
+			return false
+		}
+		life := cur.Leaf.NotAfter.Sub(cur.Leaf.NotBefore)
+		wait := max(time.Until(cur.Leaf.NotAfter.Add(-life/3)), 0)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+		if a.renewIfNeeded(ctx, client) {
+			return true
+		}
+		timer.Reset(time.Minute)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
+}
+
+// renewIfNeeded stores a renewed certificate before asking the caller to reconnect.
+func (a *Agent) renewIfNeeded(ctx context.Context, client tunnelv1.TunnelServiceClient) bool {
 	cur, err := a.cfg.Certs.Certificate()
 	if err != nil || cur.Leaf == nil {
-		return
+		return false
 	}
 	lifetime := cur.Leaf.NotAfter.Sub(cur.Leaf.NotBefore)
 	if time.Until(cur.Leaf.NotAfter) > lifetime/3 {
-		return
+		return false
 	}
 	key, csr, err := pki.NewKeyAndCSR(cur.Leaf.Subject.CommonName)
 	if err != nil {
-		return
+		return false
 	}
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	resp, err := client.RenewCertificate(rctx, &tunnelv1.RenewCertificateRequest{CsrDer: csr})
 	if err != nil {
 		a.cfg.Logger.WarnContext(ctx, "renew node certificate", "error", err)
-		return
+		return false
 	}
 	leaf, err := x509.ParseCertificate(resp.GetCertificateDer())
 	if err != nil {
-		return
+		return false
 	}
 	if err := a.cfg.Certs.Replace(tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: key, Leaf: leaf}); err != nil {
 		a.cfg.Logger.ErrorContext(ctx, "store renewed certificate", "error", err)
-		return
+		return false
 	}
 	a.cfg.Logger.InfoContext(ctx, "node certificate renewed", "expires_at", leaf.NotAfter)
+	return true
 }

@@ -5,15 +5,20 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
 const tenantHeader = "X-OpenGent-Tenant"
 
 var userAgent = "opengent-sdk-go/" + Version
+
+var errCrossOriginRequest = errors.New("opengent: request URL must use the BaseURL origin")
 
 // transport 为每个请求补充认证、租户与客户端标识，按需刷新令牌，并对幂等请求按退避重试。
 type transport struct {
@@ -30,6 +35,15 @@ func retryableStatus(code int) bool {
 }
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Redirects pass through this transport again. Reject other origins before
+	// injecting credentials or sending a replayable request body, including when
+	// a caller supplies a permissive CheckRedirect or modifies a Raw request URL.
+	if !sameOrigin(req.URL, t.c.origin) {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, errCrossOriginRequest
+	}
 	req = req.Clone(req.Context())
 	// 请求体需要可以重放（重试与刷新令牌后重发）。
 	if req.Body != nil && req.GetBody == nil {
@@ -42,8 +56,15 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
 	}
 	access, _, tenant := t.c.state()
-	// 服务端只对已认证的写请求保存幂等记录：公开接口（登录、SSO 验证等）不自动添加，也就不会自动重试。
-	if (req.Method == http.MethodPost || req.Method == http.MethodPatch) && !t.c.opts.DisableAutoIdempotency &&
+	supported := t.c.supportsIdempotency(req)
+	if !supported && req.Method != http.MethodGet && req.Method != http.MethodHead {
+		// net/http also treats these headers as permission to replay on connection
+		// failures. Unsupported operations must not acquire that permission.
+		req.Header.Del("Idempotency-Key")
+		req.Header.Del("X-Idempotency-Key")
+	}
+	// Only known operations covered by server-side deduplication may be replayed.
+	if supported && !t.c.opts.DisableAutoIdempotency &&
 		req.Header.Get("Idempotency-Key") == "" && (access != "" || req.Header.Get("Authorization") != "") {
 		req.Header.Set("Idempotency-Key", newIdempotencyKey())
 	}
@@ -59,7 +80,12 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || resp.StatusCode != http.StatusUnauthorized || explicitAuth || req.URL.Path == t.c.refreshPath {
 		return resp, err
 	}
-	if !t.c.refresh(req.Context(), access) {
+	refreshed, refreshErr := t.c.refresh(req.Context(), access)
+	if refreshErr != nil {
+		_ = resp.Body.Close()
+		return nil, refreshErr
+	}
+	if !refreshed {
 		return resp, nil
 	}
 	_ = resp.Body.Close()
@@ -70,6 +96,20 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	newAccess, _, _ := t.c.state()
 	again.Header.Set("Authorization", "Bearer "+newAccess)
 	return t.withRetry(again)
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Hostname(), b.Hostname()) && urlPort(a) == urlPort(b)
+}
+
+func urlPort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
 }
 
 func rewind(req *http.Request) (*http.Request, error) {
@@ -96,8 +136,8 @@ func (t *transport) withRetry(req *http.Request) (*http.Response, error) {
 	if maxDelay <= 0 {
 		maxDelay = 5 * time.Second
 	}
-	retryable := req.Method == http.MethodGet || req.Method == http.MethodHead || req.Method == http.MethodPut ||
-		req.Method == http.MethodDelete || req.Header.Get("Idempotency-Key") != ""
+	retryable := req.Method == http.MethodGet || req.Method == http.MethodHead ||
+		(t.c.supportsIdempotency(req) && req.Header.Get("Authorization") != "" && req.Header.Get("Idempotency-Key") != "")
 	for attempt := 1; ; attempt++ {
 		last := !retryable || attempt >= attempts
 		r, err := rewind(req)

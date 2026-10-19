@@ -25,7 +25,7 @@ func TestSnapshotV2Accounting(t *testing.T) {
 	inst := ids.New(ids.Instance)
 	snaps := []string{ids.New(ids.Snapshot), ids.New(ids.Snapshot), ids.New(ids.Snapshot)}
 	tenant := store.Scope{TenantID: w.tenantA}
-	err := db.WithScopeTx(ctx, tenant, func(q *sqlc.Queries, tx pgx.Tx) error {
+	err := db.WithScopeTx(ctx, tenant, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
 			ID: inst, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "v2", InstanceClass: "standard-2c4g",
 			CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30, RuntimeVersionID: rv, Image: fakeDigestImage(), SandboxLevel: "standard",
@@ -57,7 +57,7 @@ func TestSnapshotV2Accounting(t *testing.T) {
 		}
 		for snap, packs := range map[string][]string{snaps[0]: {snaps[0] + "-a", snaps[0] + "-b"}, snaps[1]: {snaps[0] + "-b", snaps[1] + "-c"}} {
 			for _, p := range packs {
-				if err := q.CreateSnapshotPackRef(ctx, sqlc.CreateSnapshotPackRefParams{TenantID: w.tenantA, SnapshotID: snap, PackID: p}); err != nil {
+				if _, err := q.CreateSnapshotPackRef(ctx, sqlc.CreateSnapshotPackRefParams{TenantID: w.tenantA, SnapshotID: snap, PackID: p}); err != nil {
 					return err
 				}
 			}
@@ -98,6 +98,12 @@ func TestSnapshotV2Accounting(t *testing.T) {
 		}
 		if len(orphans) != 1 || orphans[0].ID != snaps[0]+"-a" {
 			t.Fatalf("orphans = %+v", orphans)
+		}
+		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: w.tenantA, ID: inst}); err != nil {
+			return err
+		}
+		if _, err := q.ClaimOrphanSnapshotPacks(ctx, sqlc.ClaimOrphanSnapshotPacksParams{TenantID: w.tenantA, InstanceID: inst}); err != nil {
+			return err
 		}
 		// 仍被引用的 pack 不会被删除。
 		if err := q.DeleteSnapshotPack(ctx, sqlc.DeleteSnapshotPackParams{TenantID: w.tenantA, ID: snaps[0] + "-b"}); err != nil {

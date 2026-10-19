@@ -31,6 +31,7 @@
 
 - 实例内：Runtime Agent（`OPENGENT_INSTANCE_TUNNEL=1`）在回环上提供 DNS `127.0.0.53:53`（所有 A 查询应答 `127.0.0.2`，AAAA 返回空结果）、透明入口 `127.0.0.2:80` / `:443` 与 CONNECT 入口 `127.0.0.1:3128`，连接一律经 `TunnelService.Egress` 流交给持有隧道会话的 Gateway（元数据 `og-egress`：`connect` 或 `transparent:<端口>`），实例内不判定规则。沙箱驱动负责把实例的 DNS 设为 `127.0.0.53`、只放行 Gateway；沙箱不允许绑定低端口时对应入口不可用（记录错误，其余入口照常）。沙箱里实例的 DNS 不一定能指向 Runtime Agent（OpenSandbox 的出站组件用 iptables 把 53 端口截给自己的 DNS 代理，E2B 不能改 DNS），透明入口因此可能收不到连接；Runtime Agent 另把 `HTTPS_PROXY` / `HTTP_PROXY`（CONNECT 入口）与 `NODE_USE_ENV_PROXY=1` 写入 Agent 进程（T3、终端、Agent CLI）的环境（管理员已设置的代理优先），读取代理变量的工具都经 CONNECT 入口出站。CONNECT 入口只接受 `CONNECT`：按转发代理发送绝对 URI 的明文 HTTP 请求（例如 `curl http://…`、apt 的 http 源）返回 405。
 - Gateway：进程内的 `egress.TunnelEgress` 以证书中的实例 ID 识别客户端，判定与转发复用代理代码（`Proxy.ConnectAs` / `TransparentAs`），放行后由 Gateway 解析域名并连接目标。只接受实例证书，且实例的控制通道必须连在同一副本上。
+- 流回收：请求头 / ClientHello 读取超过 10 秒、读写期限到期或实例控制会话结束时，Hub 结束对应的出站 RPC，解除阻塞中的 gRPC 读写；转发上下文同时取消并关闭上游连接，两个复制方向与转发协程随之退出。正常完成时先发送完响应数据，再结束 RPC。
 - 规则：控制面的出站同步为每个运行中的隧道实例（没有节点、持有实例证书）生成只含本实例的 `EgressPolicy`，经 `SendControl` 发到持有会话的副本；Hub 截下交给 `TunnelEgress`，不转发给实例。实例隧道连上时立即触发一次同步，收到策略之前拒绝一切出站；会话结束时清除策略。
 - 拦截记录：`TunnelEgress` 经 `BlockBatcher` 合并后每 10 秒直接写入 `egress_blocks`（只接受没有节点的实例）。实例内的 DNS 不按规则应答，因此不存在的域名也会解析，连接时被拒并记录 `domain_not_allowed`，不产生 `dns_not_allowed`。
 

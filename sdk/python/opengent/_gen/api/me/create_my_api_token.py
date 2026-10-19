@@ -8,19 +8,15 @@ from ...client import AuthenticatedClient, Client
 from ...models.create_api_token_request import CreateApiTokenRequest
 from ...models.created_api_token import CreatedApiToken
 from ...models.error_body import ErrorBody
-from ...types import UNSET, Response, Unset
+from ...types import UNSET, Response
 
 
 def _get_kwargs(
     *,
     body: CreateApiTokenRequest,
-    idempotency_key: Union[Unset, str] = UNSET,
 
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
-    if not isinstance(idempotency_key, Unset):
-        headers["Idempotency-Key"] = idempotency_key
-
 
 
     
@@ -97,7 +93,6 @@ def sync_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateApiTokenRequest,
-    idempotency_key: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[CreatedApiToken, ErrorBody]]:
     """ 创建个人 API Token
@@ -109,7 +104,6 @@ def sync_detailed(
     错误码：`INVALID_ARGUMENT`、`QUOTA_EXCEEDED`、`UNAUTHENTICATED`、`PERMISSION_DENIED`（以 API Token 调用）。
 
     Args:
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         body (CreateApiTokenRequest):
 
     Raises:
@@ -123,7 +117,6 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         body=body,
-idempotency_key=idempotency_key,
 
     )
 
@@ -137,7 +130,6 @@ def sync(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateApiTokenRequest,
-    idempotency_key: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[CreatedApiToken, ErrorBody]]:
     """ 创建个人 API Token
@@ -149,7 +141,6 @@ def sync(
     错误码：`INVALID_ARGUMENT`、`QUOTA_EXCEEDED`、`UNAUTHENTICATED`、`PERMISSION_DENIED`（以 API Token 调用）。
 
     Args:
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         body (CreateApiTokenRequest):
 
     Raises:
@@ -164,7 +155,6 @@ def sync(
     return sync_detailed(
         client=client,
 body=body,
-idempotency_key=idempotency_key,
 
     ).parsed
 
@@ -172,7 +162,6 @@ async def asyncio_detailed(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateApiTokenRequest,
-    idempotency_key: Union[Unset, str] = UNSET,
 
 ) -> Response[Union[CreatedApiToken, ErrorBody]]:
     """ 创建个人 API Token
@@ -184,7 +173,6 @@ async def asyncio_detailed(
     错误码：`INVALID_ARGUMENT`、`QUOTA_EXCEEDED`、`UNAUTHENTICATED`、`PERMISSION_DENIED`（以 API Token 调用）。
 
     Args:
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         body (CreateApiTokenRequest):
 
     Raises:
@@ -198,7 +186,6 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         body=body,
-idempotency_key=idempotency_key,
 
     )
 
@@ -212,7 +199,6 @@ async def asyncio(
     *,
     client: Union[AuthenticatedClient, Client],
     body: CreateApiTokenRequest,
-    idempotency_key: Union[Unset, str] = UNSET,
 
 ) -> Optional[Union[CreatedApiToken, ErrorBody]]:
     """ 创建个人 API Token
@@ -224,7 +210,6 @@ async def asyncio(
     错误码：`INVALID_ARGUMENT`、`QUOTA_EXCEEDED`、`UNAUTHENTICATED`、`PERMISSION_DENIED`（以 API Token 调用）。
 
     Args:
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         body (CreateApiTokenRequest):
 
     Raises:
@@ -239,6 +224,5 @@ async def asyncio(
     return (await asyncio_detailed(
         client=client,
 body=body,
-idempotency_key=idempotency_key,
 
     )).parsed

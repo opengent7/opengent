@@ -17,6 +17,10 @@ SELECT count(*) FROM service_accounts WHERE tenant_id = $1;
 -- name: GetServiceAccount :one
 SELECT * FROM service_accounts WHERE tenant_id = $1 AND id = $2;
 
+-- name: LockServiceAccount :one
+-- 修改权限和创建 Key 使用同一行锁，等待锁之后才读取当前 scopes。
+SELECT * FROM service_accounts WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
 -- name: UpdateServiceAccount :one
 UPDATE service_accounts
 SET name = sqlc.arg('name'), description = sqlc.arg('description'), role = sqlc.arg('role'), scopes = sqlc.arg('scopes'),

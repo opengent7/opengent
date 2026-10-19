@@ -490,8 +490,6 @@ paths:
         权限不超过本人在各租户中的角色，`scopes` 进一步限制：`read` 只能调用读取接口，`write` 可以调用全部接口。
         必须设置过期时间（1–365 天）。API Token 不能管理 API Token、修改密码或登录会话。每个用户最多 50 个有效 Token。
         错误码：`INVALID_ARGUMENT`、`QUOTA_EXCEEDED`、`UNAUTHENTICATED`、`PERMISSION_DENIED`（以 API Token 调用）。
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -701,8 +699,6 @@ paths:
         必须设置过期时间（1–365 天）。给出 `rotate_from` 时为轮换：旧 Key 在 `overlap_hours`（0–168，默认 24）后失效，期间新旧
         Key 并存。每个服务账号最多 10 个有效 Key。
         错误码：`INVALID_ARGUMENT`、`QUOTA_EXCEEDED`、`INVALID_STATE`（服务账号已停用）、`PERMISSION_DENIED`、`NOT_FOUND`。
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:

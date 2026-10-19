@@ -233,9 +233,13 @@ func (s *ReclaimService) expireArchives(ctx context.Context, now time.Time) erro
 			return err
 		}
 		if inst.State == string(domain.StateArchived) {
-			if err := s.purgeArchive(ctx, inst); err != nil {
+			purged, err := s.purgeArchive(ctx, inst)
+			if err != nil {
 				s.logger.WarnContext(ctx, "purge expired archive", "instance_id", inst.ID, "error", err)
 				continue
+			}
+			if !purged {
+				continue // 候选查询后已恢复或延长保留期；旧的快照 ID 不能再用于删除。
 			}
 		}
 		if inst.ArchiveSnapshotID.Valid && s.snapshot != nil {
@@ -247,14 +251,19 @@ func (s *ReclaimService) expireArchives(ctx context.Context, now time.Time) erro
 	return nil
 }
 
-func (s *ReclaimService) purgeArchive(ctx context.Context, inst sqlc.AgentInstance) error {
-	return s.store.WithScopeTx(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+func (s *ReclaimService) purgeArchive(ctx context.Context, inst sqlc.AgentInstance) (bool, error) {
+	purged := false
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		cur, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if cur.State == string(domain.StatePurged) {
+			purged = true
+			return nil
 		}
 		if cur.State != string(domain.StateArchived) || !cur.ArchiveExpiresAt.Valid || cur.ArchiveExpiresAt.Time.After(inst.ArchiveExpiresAt.Time) {
 			return nil
@@ -262,6 +271,7 @@ func (s *ReclaimService) purgeArchive(ctx context.Context, inst sqlc.AgentInstan
 		if _, _, err := lifecycle.Complete(ctx, q, cur, lifecycle.OpPurge, domain.StatePurged, lifecycle.Actor{System: true}, ""); err != nil {
 			return err
 		}
+		purged = true
 		s.logger.InfoContext(ctx, "archived instance expired", "instance_id", inst.ID)
 		return s.audit.Record(ctx, q, audit.Entry{
 			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
@@ -269,6 +279,7 @@ func (s *ReclaimService) purgeArchive(ctx context.Context, inst sqlc.AgentInstan
 			Params: map[string]any{"reason": "archive_expired", "snapshot_id": cur.ArchiveSnapshotID.String},
 		})
 	})
+	return purged && err == nil, err
 }
 
 // startReclaim 在调用方的事务中开始回收操作（自动回收与管理员归档共用）：snapshot 为 true 时登记回收快照并按保留天数
