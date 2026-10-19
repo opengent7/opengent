@@ -10,7 +10,7 @@
 
 | 编号 | 状态 | PR | 说明 |
 | --- | --- | --- | --- |
-| A1 | 已完成 | 见提交 | 个人 API Token：scope 为 read / write（实例操作并入 write），过期必填（≤ 365 天），Token 不能访问实例与管理会话 |
+| A1 | 已完成 | #121 | 个人 API Token：scope 为 read / write（实例操作并入 write），过期必填（≤ 365 天），Token 不能访问实例与管理会话 |
 
 ## 一、范围与完成标准
 
