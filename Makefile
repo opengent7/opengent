@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python lint fmt runtime-image runtime-image-push
+.PHONY: dev deps down admin-password node-up build gen migrate test test-int e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract lint fmt runtime-image runtime-image-push
 
 # 用户 Web（Gateway 在 / 提供）取自按子模块提交发布的 t3code 制品镜像；T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
 T3_ARTIFACT ?= registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(shell git ls-tree HEAD t3code | awk '{print substr($$3, 1, 10)}')
@@ -81,6 +81,9 @@ e2e-m2: ## M2 端到端检查（E1）：K8s 集群（E2E_KUBECONTEXT，一次性
 
 e2e-m4: ## M4 端到端检查（SSH 目标）：E2E_SSH_HOST 上以 ssh 模式接入，成员 Web、出站负向、重建往返与休眠唤醒（需要 E2E_K8S_PLATFORM_HOST、真实 E2E_RUNTIME_IMAGE、T3_ARTIFACT、Node.js 24 与 Playwright Chromium）；回收与归档由集成测试 TestInstanceReclaim / TestInstanceArchiveAndTransfer 覆盖
 	E2E_M2=1 E2E_M3=1 E2E_TARGET=ssh T3_ARTIFACT=$(T3_ARTIFACT) ./scripts/e2e-m1a.sh
+
+sdk-contract: ## 三种 SDK 的契约测试（M5 K4）：起一个 Compose 平台，准备租户与账号后运行 sdk/testdata 中的用例（需要 Docker、Go、pnpm 与 uv）
+	E2E_SDK_ONLY=1 ./scripts/e2e-m1a.sh
 
 e2e: ## admin-web Playwright 用例（首次运行前执行 pnpm -C admin-web exec playwright install chromium）
 	pnpm -C admin-web e2e
