@@ -757,6 +757,7 @@ type RuntimeVersion struct {
 	BlockedReason       string
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+	Features            []string
 }
 
 type SandboxTemplate struct {

@@ -263,11 +263,17 @@ type CreateRuntimeInput struct {
 	RuntimeAgentVersion string
 	MinClientVersion    string
 	AgentConstraints    map[string]string
+	// Features 是镜像声明的可选能力（domain.RuntimeFeatures）。
+	Features []string
 }
 
 // CreateRuntime 登记 Runtime 版本（超级管理员），初始状态 testing。
 func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInput) (RuntimeVersionView, error) {
 	var out sqlc.RuntimeVersion
+	features, err := domain.NormalizeRuntimeFeatures(in.Features)
+	if err != nil {
+		return RuntimeVersionView{}, invalidArgument("features", err)
+	}
 	if err := domain.ValidateVersion(in.Version); err != nil {
 		return RuntimeVersionView{}, invalidArgument("version", err)
 	}
@@ -302,6 +308,7 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 		out, err = q.CreateRuntimeVersion(ctx, sqlc.CreateRuntimeVersionParams{
 			ID: ids.New(ids.RuntimeVersion), Version: in.Version, ImageRef: in.Image, T3Version: in.T3Version,
 			RuntimeAgentVersion: in.RuntimeAgentVersion, MinClientVersion: in.MinClientVersion, AgentConstraints: constraints,
+			Features: features,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "runtime version already exists")

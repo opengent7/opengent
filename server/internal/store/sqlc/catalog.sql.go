@@ -61,9 +61,9 @@ func (q *Queries) CreateAgentVersion(ctx context.Context, arg CreateAgentVersion
 }
 
 const createRuntimeVersion = `-- name: CreateRuntimeVersion :one
-INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at
+INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text[])
+RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features
 `
 
 type CreateRuntimeVersionParams struct {
@@ -74,6 +74,7 @@ type CreateRuntimeVersionParams struct {
 	RuntimeAgentVersion string
 	MinClientVersion    string
 	AgentConstraints    []byte
+	Features            []string
 }
 
 func (q *Queries) CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error) {
@@ -85,6 +86,7 @@ func (q *Queries) CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVer
 		arg.RuntimeAgentVersion,
 		arg.MinClientVersion,
 		arg.AgentConstraints,
+		arg.Features,
 	)
 	var i RuntimeVersion
 	err := row.Scan(
@@ -100,6 +102,7 @@ func (q *Queries) CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVer
 		&i.BlockedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Features,
 	)
 	return i, err
 }
@@ -158,7 +161,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, arg GetAgentVersionParams
 }
 
 const getDefaultRuntimeVersion = `-- name: GetDefaultRuntimeVersion :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at FROM runtime_versions WHERE is_default
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features FROM runtime_versions WHERE is_default
 `
 
 func (q *Queries) GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error) {
@@ -177,12 +180,13 @@ func (q *Queries) GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion,
 		&i.BlockedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Features,
 	)
 	return i, err
 }
 
 const getRuntimeVersion = `-- name: GetRuntimeVersion :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at FROM runtime_versions WHERE version = $1 OR id = $1 FOR UPDATE
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features FROM runtime_versions WHERE version = $1 OR id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error) {
@@ -201,8 +205,21 @@ func (q *Queries) GetRuntimeVersion(ctx context.Context, version string) (Runtim
 		&i.BlockedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Features,
 	)
 	return i, err
+}
+
+const getRuntimeVersionFeatures = `-- name: GetRuntimeVersionFeatures :one
+SELECT features FROM runtime_versions WHERE id = $1
+`
+
+// 连接时判断实例的 Runtime 是否接受连接断言（M5 R9）；不加锁。
+func (q *Queries) GetRuntimeVersionFeatures(ctx context.Context, id string) ([]string, error) {
+	row := q.db.QueryRow(ctx, getRuntimeVersionFeatures, id)
+	var features []string
+	err := row.Scan(&features)
+	return features, err
 }
 
 const listAgentDefinitions = `-- name: ListAgentDefinitions :many
@@ -280,7 +297,7 @@ func (q *Queries) ListAgentVersions(ctx context.Context, agentID string) ([]Agen
 }
 
 const listRuntimeVersions = `-- name: ListRuntimeVersions :many
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at FROM runtime_versions ORDER BY created_at DESC, id DESC
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features FROM runtime_versions ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error) {
@@ -305,6 +322,7 @@ func (q *Queries) ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, er
 			&i.BlockedReason,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Features,
 		); err != nil {
 			return nil, err
 		}
@@ -317,7 +335,7 @@ func (q *Queries) ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, er
 }
 
 const setDefaultRuntimeVersion = `-- name: SetDefaultRuntimeVersion :one
-UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at
+UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features
 `
 
 func (q *Queries) SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error) {
@@ -336,6 +354,7 @@ func (q *Queries) SetDefaultRuntimeVersion(ctx context.Context, id string) (Runt
 		&i.BlockedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Features,
 	)
 	return i, err
 }
@@ -418,7 +437,7 @@ func (q *Queries) UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentV
 }
 
 const updateRuntimeVersionStatus = `-- name: UpdateRuntimeVersionStatus :one
-UPDATE runtime_versions SET status = $2, blocked_reason = $3, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at
+UPDATE runtime_versions SET status = $2, blocked_reason = $3, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features
 `
 
 type UpdateRuntimeVersionStatusParams struct {
@@ -443,6 +462,7 @@ func (q *Queries) UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRunt
 		&i.BlockedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Features,
 	)
 	return i, err
 }

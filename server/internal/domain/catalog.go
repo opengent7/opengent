@@ -2,7 +2,9 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
+	"slices"
 )
 
 // Agent 版本状态（需求文档 §9.1）。
@@ -108,4 +110,24 @@ func NextRuntimeStatus(current, op string, isDefault bool) (string, error) {
 		}
 	}
 	return "", ErrInvalidVersionOperation
+}
+
+// RuntimeFeatureTrustedIssuer 表示 Runtime 镜像中的 T3 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9）。
+const RuntimeFeatureTrustedIssuer = "trusted_issuer"
+
+// ErrUnknownRuntimeFeature 表示未知的 Runtime 能力。
+var ErrUnknownRuntimeFeature = errors.New("unknown runtime feature")
+
+// NormalizeRuntimeFeatures 去重并校验 Runtime 能力；返回值不为 nil。
+func NormalizeRuntimeFeatures(in []string) ([]string, error) {
+	out := make([]string, 0, len(in))
+	for _, f := range in {
+		if f != RuntimeFeatureTrustedIssuer {
+			return nil, fmt.Errorf("%w %q", ErrUnknownRuntimeFeature, f)
+		}
+		if !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	return out, nil
 }
