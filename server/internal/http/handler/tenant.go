@@ -131,7 +131,7 @@ func planDTO(p sqlc.Plan) (gen.Plan, error) {
 	if err != nil {
 		return gen.Plan{}, err
 	}
-	item := gen.Plan{Id: p.ID, Key: p.Key, Name: p.Name, DefaultQuotas: quotasDTO(q), IsDefault: p.IsDefault, AllowSaasSandbox: &p.AllowSaasSandbox}
+	item := gen.Plan{Id: p.ID, Key: p.Key, Name: p.Name, DefaultQuotas: quotasDTO(q), IsDefault: p.IsDefault, AllowSaasSandbox: &p.AllowSaasSandbox, SelfService: &p.SelfService}
 	if p.MaxProjects.Valid {
 		n := int(p.MaxProjects.Int32)
 		item.MaxProjects = &n

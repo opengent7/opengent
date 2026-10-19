@@ -76,6 +76,8 @@ type TenantService interface {
 	SetBranding(ctx context.Context, b domain.Branding) (*service.TenantView, error)
 	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy) (*service.TenantView, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
+	SelfServicePlans(ctx context.Context) ([]sqlc.Plan, error)
+	ChangePlan(ctx context.Context, planID string) (*service.TenantView, error)
 }
 
 // PlatformService 是平台管理接口依赖的用例（超级管理员）。
@@ -210,6 +212,8 @@ type API struct {
 	TenantExport TenantExportService
 	// TenantDeletion 是租户删除（M5 T1）。
 	TenantDeletion TenantDeletionService
+	// Signup 是租户自助注册（M5 T4）。
+	Signups SignupService
 	// BreakGlass 是受控访问（M5 B1）。
 	BreakGlass BreakGlassService
 	// ServiceAccounts 是服务账号与其 API Key（M5 A2）。

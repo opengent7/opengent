@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/auth/idp"
 	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -370,21 +372,25 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	snapshots := service.NewSnapshotService(db, rec, snapshotObjects)
 	runtimeRollouts := service.NewRuntimeRolloutService(db, lc.Queue, notifier, rec, logger.With("component", "runtime-rollout"))
 	lc.Controller.SetRuntimeRolloutSweeper(runtimeRollouts)
+	sso := service.NewSSOService(db, rec, box, authSvc,
+		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment)
+	sso.SetIDPEndpoints(idpEndpoints(cfg.IDP))
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
 		Members:         service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue),
 		ServiceAccounts: service.NewSAService(db, rec, clk),
 		BreakGlass:      breakGlass,
+		Signups: service.NewSignupService(db, hasher, rec, clk, notifier,
+			ratelimit.NewMemory(cfg.Signup.RateLimit, time.Hour, clk), authSvc, cfg.Signup, logger.With("component", "signup")),
 		TenantDomains:   tenantDomains,
 		Catalog:         service.NewCatalogService(db, rec, clk),
 		RuntimeRollouts: runtimeRollouts,
 		Notifications:   service.NewNotificationService(db, rec, clk),
-		SSO: service.NewSSOService(db, rec, box, authSvc,
-			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment),
-		PublicURL: cfg.HTTP.PublicURL,
-		Targets:   targets,
-		Instances: instances,
+		SSO:             sso,
+		PublicURL:       cfg.HTTP.PublicURL,
+		Targets:         targets,
+		Instances:       instances,
 
 		ModelProviders:    providers,
 		Secrets:           service.NewSecretService(db, rec, box),
@@ -664,4 +670,25 @@ func writeSecretFile(path, content string) error {
 		return fmt.Errorf("close %s: %w", path, err)
 	}
 	return nil
+}
+
+// idpEndpoints 用配置覆盖国内身份提供方的默认地址。
+func idpEndpoints(c config.IDP) idp.Endpoints {
+	ep := idp.DefaultEndpoints()
+	for _, o := range []struct {
+		dst *string
+		v   string
+	}{
+		{&ep.FeishuAccounts, c.FeishuAccountsURL},
+		{&ep.FeishuOpen, c.FeishuOpenURL},
+		{&ep.DingTalkLogin, c.DingTalkLoginURL},
+		{&ep.DingTalkAPI, c.DingTalkAPIURL},
+		{&ep.WeComLogin, c.WeComLoginURL},
+		{&ep.WeComAPI, c.WeComAPIURL},
+	} {
+		if v := strings.TrimRight(strings.TrimSpace(o.v), "/"); v != "" {
+			*o.dst = v
+		}
+	}
+	return ep
 }

@@ -41,7 +41,7 @@
   },
   "sso": {
     "title": "Single sign-on",
-    "description": "Members sign in with your organization's identity provider (OIDC).",
+    "description": "Members sign in with your organization's identity provider: standard OIDC, Feishu, DingTalk or WeCom.",
     "enabled": "Enable single sign-on",
     "issuer": "Issuer",
     "issuerHelp": "OIDC issuer URL of the identity provider (HTTPS).",
@@ -61,8 +61,38 @@
     "loginUrl": "Login URL",
     "copy": "Copy {what}",
     "test": "Test connection",
-    "testOk": "OIDC discovery succeeded",
-    "testFailed": "OIDC discovery failed"
+    "testOk": "Connection test succeeded",
+    "testFailed": "Connection test failed",
+    "protocol": "Identity provider",
+    "protocols": {
+      "oidc": "OIDC",
+      "feishu": "Feishu",
+      "dingtalk": "DingTalk",
+      "wecom": "WeCom"
+    },
+    "protocolHelp": {
+      "oidc": "Standard OIDC: authorization code with PKCE.",
+      "feishu": "Create a web app on the Feishu Open Platform, register the callback URL and grant the \"read user email\" permission. Use the App ID as Client ID.",
+      "dingtalk": "Create an app on the DingTalk Open Platform, register the callback URL and grant the contact profile and email permissions. Use the Client ID (AppKey).",
+      "wecom": "Create a custom app in the WeCom admin console, add the platform domain as a trusted domain and enable WeCom login. Use the corp ID as Client ID. Newly created apps may not be able to read member emails; sign-in then fails."
+    },
+    "clientIdLabel": {
+      "oidc": "Client ID",
+      "feishu": "App ID",
+      "dingtalk": "Client ID (AppKey)",
+      "wecom": "Corp ID"
+    },
+    "clientSecretLabel": {
+      "oidc": "Client secret",
+      "feishu": "App secret",
+      "dingtalk": "Client secret (AppSecret)",
+      "wecom": "App secret"
+    },
+    "orgId": "Restrict to organization",
+    "orgIdHelp": "Optional. Only members of this organization can sign in (Feishu tenant_key, DingTalk corpId).",
+    "agentId": "AgentId",
+    "agentIdHelp": "Numeric AgentId of the custom app.",
+    "domesticRoleHelp": "This identity provider has no groups; all members join with the default role."
   },
   "security": {
     "title": "Security",

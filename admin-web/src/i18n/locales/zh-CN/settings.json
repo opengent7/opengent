@@ -41,7 +41,7 @@
   },
   "sso": {
     "title": "单点登录",
-    "description": "成员使用所在组织的身份提供方（OIDC）登录。",
+    "description": "成员使用所在组织的身份提供方登录：标准 OIDC，或飞书、钉钉、企业微信。",
     "enabled": "启用单点登录",
     "issuer": "Issuer",
     "issuerHelp": "身份提供方的 OIDC Issuer 地址（HTTPS）。",
@@ -61,8 +61,38 @@
     "loginUrl": "登录地址",
     "copy": "复制{what}",
     "test": "测试连接",
-    "testOk": "OIDC 发现成功",
-    "testFailed": "OIDC 发现失败"
+    "testOk": "连接测试成功",
+    "testFailed": "连接测试失败",
+    "protocol": "身份提供方",
+    "protocols": {
+      "oidc": "OIDC",
+      "feishu": "飞书",
+      "dingtalk": "钉钉",
+      "wecom": "企业微信"
+    },
+    "protocolHelp": {
+      "oidc": "标准 OIDC：授权码 + PKCE。",
+      "feishu": "在飞书开放平台创建网页应用，登记回调地址，并开通“获取用户邮箱信息”权限。Client ID 填 App ID。",
+      "dingtalk": "在钉钉开放平台创建应用，登记回调地址，并开通通讯录个人信息与邮箱读取权限。Client ID 填 Client ID（AppKey）。",
+      "wecom": "在企业微信管理后台创建自建应用，把平台域名设为可信域名，并开启企业微信授权登录。Client ID 填企业 ID。新建应用可能读取不到成员邮箱，此时登录会失败。"
+    },
+    "clientIdLabel": {
+      "oidc": "Client ID",
+      "feishu": "App ID",
+      "dingtalk": "Client ID（AppKey）",
+      "wecom": "企业 ID（corpid）"
+    },
+    "clientSecretLabel": {
+      "oidc": "Client Secret",
+      "feishu": "App Secret",
+      "dingtalk": "Client Secret（AppSecret）",
+      "wecom": "应用 Secret"
+    },
+    "orgId": "限定组织",
+    "orgIdHelp": "可选。只允许该组织的成员登录（飞书 tenant_key、钉钉 corpId）。",
+    "agentId": "AgentId",
+    "agentIdHelp": "自建应用的 AgentId（数字）。",
+    "domesticRoleHelp": "该身份提供方不提供组信息，所有成员以默认角色加入。"
   },
   "security": {
     "title": "安全策略",

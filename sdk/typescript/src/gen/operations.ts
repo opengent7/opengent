@@ -92,11 +92,18 @@ export const operations = {
       path: "/auth/oidc:verification-info",
       operationId: "getOIDCVerificationInfo",
     },
+    getSignupOptions: {
+      method: "get",
+      path: "/auth/signup-options",
+      operationId: "getSignupOptions",
+    },
     getSSORoute: { method: "get", path: "/auth/sso-route", operationId: "getSSORoute" },
     login: { method: "post", path: "/auth/login", operationId: "login" },
     logout: { method: "post", path: "/auth/logout", operationId: "logout" },
     refreshToken: { method: "post", path: "/auth/refresh", operationId: "refreshToken" },
+    signup: { method: "post", path: "/auth/signup", operationId: "signup" },
     verifyOIDCEmail: { method: "post", path: "/auth/oidc:verify", operationId: "verifyOIDCEmail" },
+    verifySignup: { method: "post", path: "/auth/signup:verify", operationId: "verifySignup" },
   },
   branding: {
     createTenantBrandAsset: {
@@ -443,6 +450,11 @@ export const operations = {
     list: { method: "get", path: "/plans", operationId: "listPlans" },
   },
   platform: {
+    approveSignupRequest: {
+      method: "post",
+      path: "/signup-requests/{signup_request}:approve",
+      operationId: "approveSignupRequest",
+    },
     createBrandAsset: {
       method: "post",
       path: "/platform/brand-assets",
@@ -459,7 +471,17 @@ export const operations = {
       path: "/platform/projects",
       operationId: "listPlatformProjects",
     },
+    listSignupRequests: {
+      method: "get",
+      path: "/signup-requests",
+      operationId: "listSignupRequests",
+    },
     listUsers: { method: "get", path: "/platform/users", operationId: "listPlatformUsers" },
+    rejectSignupRequest: {
+      method: "post",
+      path: "/signup-requests/{signup_request}:reject",
+      operationId: "rejectSignupRequest",
+    },
     updateSystemSettings: { method: "put", path: "/settings", operationId: "updateSystemSettings" },
   },
   projects: {
@@ -750,11 +772,21 @@ export const operations = {
     },
   },
   tenants: {
+    changePlan: {
+      method: "post",
+      path: "/tenants/{tenant}:change-plan",
+      operationId: "changeTenantPlan",
+    },
     create: { method: "post", path: "/tenants", operationId: "createTenant" },
     delete: { method: "post", path: "/tenants/{tenant}:delete", operationId: "deleteTenant" },
     get: { method: "get", path: "/tenants/{tenant}", operationId: "getTenant" },
     getSSO: { method: "get", path: "/tenants/{tenant}/sso", operationId: "getTenantSSO" },
     list: { method: "get", path: "/tenants", operationId: "listTenants" },
+    listAvailablePlans: {
+      method: "get",
+      path: "/tenants/{tenant}/available-plans",
+      operationId: "listAvailablePlans",
+    },
     putSSO: { method: "put", path: "/tenants/{tenant}/sso", operationId: "putTenantSSO" },
     restore: { method: "post", path: "/tenants/{tenant}:restore", operationId: "restoreTenant" },
     resume: { method: "post", path: "/tenants/{tenant}:resume", operationId: "resumeTenant" },

@@ -89,6 +89,7 @@ func testConfig() *config.Server {
 			SigningKey:         "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
 			NativeRedirectURIs: []string{"opengent://auth/callback"},
 		},
+		Signup: config.Signup{Mode: config.SignupDisabled, RateLimit: 1000},
 		Bootstrap: config.Bootstrap{
 			AdminEmail: "admin@opengent.test", AdminName: "Admin", InitialPasswordFile: initialPasswordFile,
 		},

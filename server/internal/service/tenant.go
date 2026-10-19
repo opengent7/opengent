@@ -504,13 +504,7 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 		if err != nil {
 			return err
 		}
-		if _, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
-			ID: tenantID, Name: name, Slug: in.Slug, PlanID: plan.ID,
-			DefaultLocale: in.DefaultLocale, DefaultTimezone: in.DefaultTimezone,
-		}); err != nil {
-			if isUniqueViolation(err) {
-				return errs.New(errs.CodeConflict, "slug is already taken").WithDetails(map[string]any{"field": "slug"})
-			}
+		if err := insertTenant(ctx, q, tenantID, name, in.Slug, plan.ID, in.DefaultLocale, in.DefaultTimezone); err != nil {
 			return err
 		}
 		user, err := q.GetUserByEmail(ctx, email)
@@ -528,19 +522,7 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 			return err
 		}
 		res.AdminUserID = user.ID
-		if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{
-			TenantID: tenantID, UserID: user.ID, Role: authz.TenantAdmin,
-		}); err != nil {
-			return err
-		}
-		if err := seedInstanceClasses(ctx, q, tenantID); err != nil {
-			return err
-		}
-		res.DefaultProjectID = ids.New(ids.Project)
-		if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{
-			ID: res.DefaultProjectID, TenantID: tenantID, Name: "default", Slug: "default",
-			CreatedBy: pgtype.Text{String: actor.UserID, Valid: actor.UserID != ""},
-		}); err != nil {
+		if res.DefaultProjectID, err = setupTenant(ctx, q, tenantID, user.ID, actor.UserID); err != nil {
 			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
@@ -559,6 +541,39 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 		return nil, fmt.Errorf("create tenant %q: %w", in.Slug, err)
 	}
 	return res, nil
+}
+
+// insertTenant 写入租户记录；slug 已被占用时返回 CONFLICT。
+func insertTenant(ctx context.Context, q *sqlc.Queries, id, name, slug, planID, locale, timezone string) error {
+	if _, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
+		ID: id, Name: name, Slug: slug, PlanID: planID, DefaultLocale: locale, DefaultTimezone: timezone,
+	}); err != nil {
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "slug is already taken").WithDetails(map[string]any{"field": "slug"})
+		}
+		return err
+	}
+	return nil
+}
+
+// setupTenant 为新租户写入首个租户管理员、默认实例规格与默认项目，返回默认项目 ID。
+func setupTenant(ctx context.Context, q *sqlc.Queries, tenantID, adminUserID, actorUserID string) (string, error) {
+	if _, err := q.CreateMembership(ctx, sqlc.CreateMembershipParams{
+		TenantID: tenantID, UserID: adminUserID, Role: authz.TenantAdmin,
+	}); err != nil {
+		return "", err
+	}
+	if err := seedInstanceClasses(ctx, q, tenantID); err != nil {
+		return "", err
+	}
+	projectID := ids.New(ids.Project)
+	if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{
+		ID: projectID, TenantID: tenantID, Name: "default", Slug: "default",
+		CreatedBy: pgtype.Text{String: actorUserID, Valid: actorUserID != ""},
+	}); err != nil {
+		return "", err
+	}
+	return projectID, nil
 }
 
 // platform 判定平台级动作。
