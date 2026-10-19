@@ -1,4 +1,5 @@
 import type { Page, Route } from "@playwright/test";
+import type { components } from "@opengent/sdk";
 
 /**
  * 模拟平台 API（只覆盖壳层用到的接口），让壳层与权限的 Playwright 用例不依赖后端。与后端联调的流程用例在 E1 中运行。
@@ -168,6 +169,9 @@ const ACTION_RESULT: Record<string, string> = {
 };
 
 export type MockState = {
+  personalTokens: components["schemas"]["ApiToken"][];
+  serviceAccounts: components["schemas"]["ServiceAccount"][];
+  serviceAccountKeys: Record<string, components["schemas"]["ApiToken"][]>;
   skills: Record<string, unknown>[];
   mcps: Record<string, unknown>[];
   plugins: Record<string, unknown>[];
@@ -249,6 +253,9 @@ function error(route: Route, status: number, code: string) {
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
   const state: MockState = {
+    personalTokens: [],
+    serviceAccounts: [],
+    serviceAccountKeys: {},
     skills: [],
     mcps: [],
     plugins: [],
@@ -297,6 +304,26 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
   };
   const role = ROLE[opts.persona];
   const now = "2026-10-10T08:00:00Z";
+  let credentialSequence = 0;
+  let serviceAccountSequence = 0;
+  const serviceAccountTenants = new Map<string, string>();
+  const makeCredential = (
+    request: components["schemas"]["CreateApiTokenRequest"],
+    prefix: "ogt" | "ogk",
+  ): components["schemas"]["CreatedApiToken"] => {
+    const sequence = ++credentialSequence;
+    const last4 = sequence.toString().padStart(4, "0");
+    return {
+      id: `tok_${sequence}`,
+      name: request.name,
+      prefix: `${prefix}_test`,
+      last4,
+      scopes: request.scopes,
+      expires_at: new Date(Date.now() + request.expires_in_days * 86_400_000).toISOString(),
+      created_at: new Date().toISOString(),
+      token: `${prefix}_test_only_shown_once_${last4}`,
+    };
+  };
   state.members = [
     {
       user_id: "usr_1",
@@ -701,6 +728,100 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       state.writes.push({ key, body: b });
       return b;
     };
+    // Only create responses contain a credential; lists retain metadata alone.
+    if (key === "GET /me/api-tokens") return json(route, 200, { items: state.personalTokens });
+    if (key === "POST /me/api-tokens") {
+      const request = body() as components["schemas"]["CreateApiTokenRequest"];
+      const created = makeCredential(request, "ogt");
+      const { token: _token, ...metadata } = created;
+      state.personalTokens.push(metadata);
+      return json(route, 201, created);
+    }
+    const personalToken = /^DELETE \/me\/api-tokens\/([^/]+)$/.exec(key);
+    if (personalToken) {
+      const index = state.personalTokens.findIndex((item) => item.id === personalToken[1]);
+      if (index === -1) return error(route, 404, "NOT_FOUND");
+      state.personalTokens.splice(index, 1);
+      state.writes.push({ key, body: undefined });
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/service-accounts" || path.startsWith("/service-accounts/")) {
+      if (opts.persona !== "tenantAdmin" && opts.persona !== "superAdmin") {
+        return error(route, 403, "PERMISSION_DENIED");
+      }
+      const tenantHeader = req.headers()["x-opengent-tenant"];
+      const currentTenant = [acme, globex].find(
+        (item) => item.id === tenantHeader || item.slug === tenantHeader,
+      );
+      if (!currentTenant || (opts.persona !== "superAdmin" && currentTenant.id !== acme.id)) {
+        return error(route, 404, "NOT_FOUND");
+      }
+      if (key === "GET /service-accounts") {
+        return json(route, 200, {
+          items: state.serviceAccounts.filter(
+            (item) => (serviceAccountTenants.get(item.id) ?? acme.id) === currentTenant.id,
+          ),
+        });
+      }
+      if (key === "POST /service-accounts") {
+        const request = body() as components["schemas"]["CreateServiceAccountRequest"];
+        const account: components["schemas"]["ServiceAccount"] = {
+          id: `sa_${++serviceAccountSequence}`,
+          name: request.name,
+          description: request.description ?? "",
+          role: request.role,
+          project_ids: request.project_ids ?? [],
+          scopes: request.scopes,
+          status: "active",
+          key_count: 0,
+          created_by: "usr_1",
+          created_at: now,
+          updated_at: now,
+        };
+        state.serviceAccounts.push(account);
+        serviceAccountTenants.set(account.id, currentTenant.id);
+        state.serviceAccountKeys[account.id] = [];
+        return json(route, 201, account);
+      }
+      const accountPath = /^\/service-accounts\/([^/]+)(?:\/keys(?:\/([^/]+))?)?$/.exec(path);
+      const account = state.serviceAccounts.find((item) => item.id === accountPath?.[1]);
+      if (!account || (serviceAccountTenants.get(account.id) ?? acme.id) !== currentTenant.id) {
+        return error(route, 404, "NOT_FOUND");
+      }
+      if (!path.includes("/keys")) {
+        if (method === "GET") return json(route, 200, account);
+        if (method === "PATCH") {
+          Object.assign(account, body(), { updated_at: new Date().toISOString() });
+          return json(route, 200, account);
+        }
+      }
+      const keys = state.serviceAccountKeys[account.id] ?? [];
+      if (method === "GET") return json(route, 200, { items: keys });
+      if (method === "POST") {
+        const request = body() as components["schemas"]["CreateServiceAccountKeyRequest"];
+        if (request.rotate_from) {
+          const previous = keys.find((item) => item.id === request.rotate_from);
+          if (!previous) return error(route, 404, "NOT_FOUND");
+          previous.expires_at = new Date(
+            Date.now() + (request.overlap_hours ?? 24) * 3_600_000,
+          ).toISOString();
+        }
+        const created = makeCredential({ ...request, scopes: account.scopes }, "ogk");
+        const { token: _token, ...metadata } = created;
+        keys.push(metadata);
+        state.serviceAccountKeys[account.id] = keys;
+        account.key_count = keys.length;
+        return json(route, 201, created);
+      }
+      if (method === "DELETE") {
+        const index = keys.findIndex((item) => item.id === accountPath?.[2]);
+        if (index === -1) return error(route, 404, "NOT_FOUND");
+        keys.splice(index, 1);
+        account.key_count = keys.length;
+        state.writes.push({ key, body: undefined });
+        return route.fulfill({ status: 204 });
+      }
+    }
     // Skill、MCP 与插件。
     if (key === "GET /skills") return json(route, 200, { items: state.skills });
     if (key === "POST /skills") {

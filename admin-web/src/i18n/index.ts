@@ -3,6 +3,8 @@ import ICU from "i18next-icu";
 import { initReactI18next } from "react-i18next";
 
 import enAuth from "./locales/en-US/auth.json";
+import enApiTokens from "./locales/en-US/apiTokens.json";
+import enServiceAccounts from "./locales/en-US/serviceAccounts.json";
 import enCommon from "./locales/en-US/common.json";
 import enNav from "./locales/en-US/nav.json";
 import enShell from "./locales/en-US/shell.json";
@@ -19,6 +21,8 @@ import enProjects from "./locales/en-US/projects.json";
 import enUsers from "./locales/en-US/users.json";
 import enPlatform from "./locales/en-US/platform.json";
 import zhAuth from "./locales/zh-CN/auth.json";
+import zhApiTokens from "./locales/zh-CN/apiTokens.json";
+import zhServiceAccounts from "./locales/zh-CN/serviceAccounts.json";
 import zhCommon from "./locales/zh-CN/common.json";
 import zhNav from "./locales/zh-CN/nav.json";
 import zhShell from "./locales/zh-CN/shell.json";
@@ -46,6 +50,8 @@ export const resources = {
   "zh-CN": {
     common: zhCommon,
     auth: zhAuth,
+    apiTokens: zhApiTokens,
+    serviceAccounts: zhServiceAccounts,
     nav: zhNav,
     shell: zhShell,
     status: zhStatus,
@@ -64,6 +70,8 @@ export const resources = {
   "en-US": {
     common: enCommon,
     auth: enAuth,
+    apiTokens: enApiTokens,
+    serviceAccounts: enServiceAccounts,
     nav: enNav,
     shell: enShell,
     status: enStatus,
@@ -150,6 +158,8 @@ export function initI18n(locale: Locale = detectLocale()) {
       ns: [
         "common",
         "auth",
+        "apiTokens",
+        "serviceAccounts",
         "nav",
         "shell",
         "status",

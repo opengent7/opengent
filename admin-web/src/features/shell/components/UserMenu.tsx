@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Clock3Icon, KeyRoundIcon, LogOutIcon, PaletteIcon } from "lucide-react";
+import { Clock3Icon, KeyIcon, KeyRoundIcon, LogOutIcon, PaletteIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -21,7 +21,7 @@ import { useMe } from "~/features/shell/context";
 import { useShellStore } from "~/features/shell/store";
 import { initials } from "~/lib/format";
 
-/** 用户菜单：账号信息、外观设置、修改密码、退出登录。 */
+/** 用户菜单：账号信息、外观设置、API Token、修改密码、退出登录。 */
 export function UserMenu() {
   const { t } = useTranslation(["shell", "common"]);
   const me = useMe();
@@ -72,6 +72,10 @@ export function UserMenu() {
             <DropdownMenuItem onClick={() => setTimeZoneOpen(true)}>
               <Clock3Icon />
               {t("shell:userMenu.timeZone")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void navigate({ to: "/account/api-tokens" })}>
+              <KeyIcon />
+              {t("shell:userMenu.apiTokens")}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => void navigate({ to: "/change-password" })}>
               <KeyRoundIcon />

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
-import { ShieldIcon } from "lucide-react";
+import { KeyIcon, ShieldIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -31,11 +31,19 @@ type TenantNavProps = { access: TenantAccess };
 export function AppSidebar() {
   const access = useCurrentAccess();
   const platform = useIsPlatformArea();
+  const { pathname } = useLocation();
+  const account = pathname.startsWith("/account/");
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>{platform ? <PlatformHeader /> : <TenantHeader />}</SidebarHeader>
       <SidebarContent>
-        {platform ? <PlatformNav /> : access ? <TenantNav access={access} /> : null}
+        {platform ? (
+          <PlatformNav />
+        ) : access ? (
+          <TenantNav access={access} />
+        ) : account ? (
+          <AccountNav />
+        ) : null}
       </SidebarContent>
       <SidebarRail />
     </Sidebar>
@@ -161,4 +169,28 @@ function PlatformNav() {
       </SidebarGroupContent>
     </SidebarGroup>
   ));
+}
+
+function AccountNav() {
+  const { t } = useTranslation("shell");
+  const { pathname } = useLocation();
+  return (
+    <SidebarGroup>
+      <SidebarGroupLabel>{t("command.account")}</SidebarGroupLabel>
+      <SidebarGroupContent>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              tooltip={t("userMenu.apiTokens")}
+              isActive={pathname === "/account/api-tokens"}
+              render={<Link to="/account/api-tokens" />}
+            >
+              <KeyIcon />
+              <span>{t("userMenu.apiTokens")}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  );
 }

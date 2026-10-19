@@ -1,6 +1,7 @@
 import {
   BlocksIcon,
   BotIcon,
+  BotMessageSquareIcon,
   Building2Icon,
   CpuIcon,
   FolderKanbanIcon,
@@ -30,6 +31,7 @@ export type TenantRoute =
   | "/t/$tenantSlug"
   | "/t/$tenantSlug/projects"
   | "/t/$tenantSlug/users"
+  | "/t/$tenantSlug/service-accounts"
   | "/t/$tenantSlug/targets"
   | "/t/$tenantSlug/nodes"
   | "/t/$tenantSlug/instances"
@@ -76,6 +78,12 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         action: "projects.view",
       },
       { key: "users", to: "/t/$tenantSlug/users", icon: UsersIcon, action: "users.view" },
+      {
+        key: "serviceAccounts",
+        to: "/t/$tenantSlug/service-accounts",
+        icon: BotMessageSquareIcon,
+        action: "service_accounts.view",
+      },
       { key: "targets", to: "/t/$tenantSlug/targets", icon: ServerIcon, action: "machines.view" },
       { key: "nodes", to: "/t/$tenantSlug/nodes", icon: CpuIcon, action: "machines.view" },
       {
