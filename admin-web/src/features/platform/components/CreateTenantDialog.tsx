@@ -26,10 +26,9 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
 import { TIME_ZONES } from "~/lib/timezones";
+import { TENANT_SLUG } from "~/features/auth/signup";
 
 type Result = components["schemas"]["CreateTenantResponse"];
-/** 与后端 domain.ValidateTenantSlug 一致（保留字由后端校验）。 */
-const TENANT_SLUG = /^[a-z0-9][a-z0-9-]{1,62}$/;
 /** 新租户默认时区。 */
 const DEFAULT_TENANT_TIMEZONE = "Asia/Shanghai";
 type CreateTenantDialogProps = { onClose: () => void };

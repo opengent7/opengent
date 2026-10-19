@@ -93,7 +93,8 @@
     "default": "Default",
     "maxProjects": "Max projects",
     "maxProjectsHelp": "Leave empty for unlimited",
-    "saved": "Plan saved"
+    "saved": "Plan saved",
+    "selfService": "Allow tenants to select this plan"
   },
   "agents": {
     "executable": "Executable {executable}",
@@ -240,5 +241,54 @@
     "promote": "Promote canary",
     "promoteHelp": "Increase the canary percentage, up to 100%.",
     "empty": "No rollouts yet"
+  },
+  "signupRequests": {
+    "email": "Email",
+    "name": "Name",
+    "tenant": "Tenant name / slug",
+    "status": "Request status",
+    "created": "Created",
+    "decided": "Decided",
+    "approve": "Approve",
+    "reject": "Reject",
+    "reason": "Rejection reason (optional)",
+    "all": "All statuses",
+    "empty": "No matching signup requests",
+    "approved": "Signup request approved",
+    "rejected": "Signup request rejected",
+    "approveHelp": "Approve the request from {email} and create tenant {tenant}?",
+    "rejectHelp": "Reject the request from {email}? The reason will be emailed to the applicant."
+  },
+  "verification": {
+    "settingsTitle": "Runtime verification",
+    "settingsHelp": "Select the tenant, project and owner for verification instances. Normal quotas apply; leave the instance class empty for the default.",
+    "tenant": "Verification tenant",
+    "project": "Verification project",
+    "owner": "Verification owner",
+    "ownerHelp": "The server checks that the owner can create instances in the selected project.",
+    "instanceClass": "Instance class key (optional)",
+    "invalidClass": "Use up to 64 letters, digits, dots, underscores or hyphens, starting with a letter or digit.",
+    "latest": "Latest verification",
+    "verify": "Verify",
+    "reports": "Verification reports",
+    "reportsTitle": "Verification reports for {version}",
+    "reportsHelp": "Newest reports first. Verification covers runtime self-checks; a finished report does not imply temporary instance data has been cleaned up.",
+    "report": "Report",
+    "finished": " · Finished {date}",
+    "duration": " · Duration {duration} ms",
+    "failure": "Failure: {error}",
+    "noChecks": "No checks yet",
+    "empty": "No verification reports",
+    "started": "Verification accepted. View progress in the reports.",
+    "force": "Force continue",
+    "reason": "Reason for override",
+    "gateHelp": "The server rejected this release action (INVALID_STATE). The latest verification must pass. To proceed urgently, enter a reason (up to 500 characters) for the audit log. The version must still be published and other state restrictions remain enforced by the server.",
+    "checks": {
+      "t3": "T3 version",
+      "codex": "Codex version",
+      "claude": "Claude version",
+      "home_writable": "Writable home directory",
+      "runtime_running": "Runtime process"
+    }
   }
 }

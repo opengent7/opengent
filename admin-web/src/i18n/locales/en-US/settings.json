@@ -174,5 +174,13 @@
     "expected": "Expected TXT record: {name} = {value}. Check DNS configuration and propagation before retrying.",
     "deleteTitle": "Delete email domain",
     "deleteDescription": "Deleting {domain} disables its auto join and required SSO policies."
+  },
+  "selfService": {
+    "title": "Available plans",
+    "description": "Plan quotas apply immediately; platform quota overrides remain. This action does not involve billing.",
+    "current": "Current plan",
+    "switch": "Switch plan",
+    "confirm": "Switch to {plan}? Plan quotas apply immediately and existing quota overrides remain.",
+    "changed": "Plan changed"
   }
 }

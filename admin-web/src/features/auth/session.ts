@@ -76,3 +76,13 @@ export function ssoLoginURL(tenantSlug: string, returnTo: string): string {
   const q = new URLSearchParams({ return_to: returnTo });
   return `/api/v1/auth/oidc/${encodeURIComponent(tenantSlug)}/authorize?${q.toString()}`;
 }
+
+/** 兑换注册验证令牌；approved 时服务端以 Cookie 下发 Refresh Token，与密码登录相同。 */
+export async function verifySignup(token: string) {
+  const result = await api.auth.verifySignup({ body: { token } });
+  if (result.status === "approved") {
+    if (!result.access_token) throw new Error("Incomplete signup session");
+    accept({ access_token: result.access_token, must_change_password: false });
+  }
+  return result;
+}

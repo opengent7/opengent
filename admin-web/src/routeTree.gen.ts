@@ -17,6 +17,8 @@ import { Route as NoAccessRouteImport } from './routes/no-access'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppPlatformRouteImport } from './routes/_app/platform'
 import { Route as BreakGlassGrantIdRouteImport } from './routes/break-glass/$grantId'
+import { Route as SignupIndexRouteImport } from './routes/signup/index'
+import { Route as SignupVerifyRouteImport } from './routes/signup/verify'
 import { Route as SsoVerifyRouteImport } from './routes/sso/verify'
 import { Route as AppAccountApiTokensRouteImport } from './routes/_app/account/api-tokens'
 import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/index'
@@ -26,6 +28,7 @@ import { Route as AppPlatformPlansRouteImport } from './routes/_app/platform/pla
 import { Route as AppPlatformProjectsRouteImport } from './routes/_app/platform/projects'
 import { Route as AppPlatformRuntimesRouteImport } from './routes/_app/platform/runtimes'
 import { Route as AppPlatformSettingsRouteImport } from './routes/_app/platform/settings'
+import { Route as AppPlatformSignupRequestsRouteImport } from './routes/_app/platform/signup-requests'
 import { Route as AppPlatformTenantsRouteImport } from './routes/_app/platform/tenants'
 import { Route as AppPlatformUsersRouteImport } from './routes/_app/platform/users'
 import { Route as AppTTenantSlugRouteImport } from './routes/_app/t/$tenantSlug'
@@ -92,6 +95,16 @@ const BreakGlassGrantIdRoute = BreakGlassGrantIdRouteImport.update({
   path: '/break-glass/$grantId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SignupIndexRoute = SignupIndexRouteImport.update({
+  id: '/signup/',
+  path: '/signup/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignupVerifyRoute = SignupVerifyRouteImport.update({
+  id: '/signup/verify',
+  path: '/signup/verify',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SsoVerifyRoute = SsoVerifyRouteImport.update({
   id: '/sso/verify',
   path: '/sso/verify',
@@ -137,6 +150,12 @@ const AppPlatformSettingsRoute = AppPlatformSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppPlatformRoute,
 } as any)
+const AppPlatformSignupRequestsRoute =
+  AppPlatformSignupRequestsRouteImport.update({
+    id: '/signup-requests',
+    path: '/signup-requests',
+    getParentRoute: () => AppPlatformRoute,
+  } as any)
 const AppPlatformTenantsRoute = AppPlatformTenantsRouteImport.update({
   id: '/tenants',
   path: '/tenants',
@@ -290,7 +309,9 @@ export interface FileRoutesByFullPath {
   '/no-access': typeof NoAccessRoute
   '/platform': typeof AppPlatformRouteWithChildren
   '/break-glass/$grantId': typeof BreakGlassGrantIdRoute
+  '/signup/verify': typeof SignupVerifyRoute
   '/sso/verify': typeof SsoVerifyRoute
+  '/signup/': typeof SignupIndexRoute
   '/account/api-tokens': typeof AppAccountApiTokensRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
@@ -298,6 +319,7 @@ export interface FileRoutesByFullPath {
   '/platform/projects': typeof AppPlatformProjectsRoute
   '/platform/runtimes': typeof AppPlatformRuntimesRoute
   '/platform/settings': typeof AppPlatformSettingsRoute
+  '/platform/signup-requests': typeof AppPlatformSignupRequestsRoute
   '/platform/tenants': typeof AppPlatformTenantsRoute
   '/platform/users': typeof AppPlatformUsersRoute
   '/t/$tenantSlug': typeof AppTTenantSlugRouteWithChildren
@@ -332,8 +354,10 @@ export interface FileRoutesByTo {
   '/native-login': typeof NativeLoginRoute
   '/no-access': typeof NoAccessRoute
   '/break-glass/$grantId': typeof BreakGlassGrantIdRoute
+  '/signup/verify': typeof SignupVerifyRoute
   '/sso/verify': typeof SsoVerifyRoute
   '/': typeof AppIndexRoute
+  '/signup': typeof SignupIndexRoute
   '/account/api-tokens': typeof AppAccountApiTokensRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
@@ -341,6 +365,7 @@ export interface FileRoutesByTo {
   '/platform/projects': typeof AppPlatformProjectsRoute
   '/platform/runtimes': typeof AppPlatformRuntimesRoute
   '/platform/settings': typeof AppPlatformSettingsRoute
+  '/platform/signup-requests': typeof AppPlatformSignupRequestsRoute
   '/platform/tenants': typeof AppPlatformTenantsRoute
   '/platform/users': typeof AppPlatformUsersRoute
   '/platform': typeof AppPlatformIndexRoute
@@ -375,8 +400,10 @@ export interface FileRoutesById {
   '/no-access': typeof NoAccessRoute
   '/_app/platform': typeof AppPlatformRouteWithChildren
   '/break-glass/$grantId': typeof BreakGlassGrantIdRoute
+  '/signup/verify': typeof SignupVerifyRoute
   '/sso/verify': typeof SsoVerifyRoute
   '/_app/': typeof AppIndexRoute
+  '/signup/': typeof SignupIndexRoute
   '/_app/account/api-tokens': typeof AppAccountApiTokensRoute
   '/_app/platform/agents': typeof AppPlatformAgentsRoute
   '/_app/platform/audit': typeof AppPlatformAuditRoute
@@ -384,6 +411,7 @@ export interface FileRoutesById {
   '/_app/platform/projects': typeof AppPlatformProjectsRoute
   '/_app/platform/runtimes': typeof AppPlatformRuntimesRoute
   '/_app/platform/settings': typeof AppPlatformSettingsRoute
+  '/_app/platform/signup-requests': typeof AppPlatformSignupRequestsRoute
   '/_app/platform/tenants': typeof AppPlatformTenantsRoute
   '/_app/platform/users': typeof AppPlatformUsersRoute
   '/_app/t/$tenantSlug': typeof AppTTenantSlugRouteWithChildren
@@ -422,7 +450,9 @@ export interface FileRouteTypes {
     | '/no-access'
     | '/platform'
     | '/break-glass/$grantId'
+    | '/signup/verify'
     | '/sso/verify'
+    | '/signup/'
     | '/account/api-tokens'
     | '/platform/agents'
     | '/platform/audit'
@@ -430,6 +460,7 @@ export interface FileRouteTypes {
     | '/platform/projects'
     | '/platform/runtimes'
     | '/platform/settings'
+    | '/platform/signup-requests'
     | '/platform/tenants'
     | '/platform/users'
     | '/t/$tenantSlug'
@@ -464,8 +495,10 @@ export interface FileRouteTypes {
     | '/native-login'
     | '/no-access'
     | '/break-glass/$grantId'
+    | '/signup/verify'
     | '/sso/verify'
     | '/'
+    | '/signup'
     | '/account/api-tokens'
     | '/platform/agents'
     | '/platform/audit'
@@ -473,6 +506,7 @@ export interface FileRouteTypes {
     | '/platform/projects'
     | '/platform/runtimes'
     | '/platform/settings'
+    | '/platform/signup-requests'
     | '/platform/tenants'
     | '/platform/users'
     | '/platform'
@@ -506,8 +540,10 @@ export interface FileRouteTypes {
     | '/no-access'
     | '/_app/platform'
     | '/break-glass/$grantId'
+    | '/signup/verify'
     | '/sso/verify'
     | '/_app/'
+    | '/signup/'
     | '/_app/account/api-tokens'
     | '/_app/platform/agents'
     | '/_app/platform/audit'
@@ -515,6 +551,7 @@ export interface FileRouteTypes {
     | '/_app/platform/projects'
     | '/_app/platform/runtimes'
     | '/_app/platform/settings'
+    | '/_app/platform/signup-requests'
     | '/_app/platform/tenants'
     | '/_app/platform/users'
     | '/_app/t/$tenantSlug'
@@ -551,7 +588,9 @@ export interface RootRouteChildren {
   NativeLoginRoute: typeof NativeLoginRoute
   NoAccessRoute: typeof NoAccessRoute
   BreakGlassGrantIdRoute: typeof BreakGlassGrantIdRoute
+  SignupVerifyRoute: typeof SignupVerifyRoute
   SsoVerifyRoute: typeof SsoVerifyRoute
+  SignupIndexRoute: typeof SignupIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -610,6 +649,20 @@ declare module '@tanstack/react-router' {
       path: '/break-glass/$grantId'
       fullPath: '/break-glass/$grantId'
       preLoaderRoute: typeof BreakGlassGrantIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/signup/': {
+      id: '/signup/'
+      path: '/signup'
+      fullPath: '/signup/'
+      preLoaderRoute: typeof SignupIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/signup/verify': {
+      id: '/signup/verify'
+      path: '/signup/verify'
+      fullPath: '/signup/verify'
+      preLoaderRoute: typeof SignupVerifyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sso/verify': {
@@ -673,6 +726,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/platform/settings'
       preLoaderRoute: typeof AppPlatformSettingsRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
+    '/_app/platform/signup-requests': {
+      id: '/_app/platform/signup-requests'
+      path: '/signup-requests'
+      fullPath: '/platform/signup-requests'
+      preLoaderRoute: typeof AppPlatformSignupRequestsRouteImport
       parentRoute: typeof AppPlatformRoute
     }
     '/_app/platform/tenants': {
@@ -867,6 +927,7 @@ interface AppPlatformRouteChildren {
   AppPlatformProjectsRoute: typeof AppPlatformProjectsRoute
   AppPlatformRuntimesRoute: typeof AppPlatformRuntimesRoute
   AppPlatformSettingsRoute: typeof AppPlatformSettingsRoute
+  AppPlatformSignupRequestsRoute: typeof AppPlatformSignupRequestsRoute
   AppPlatformTenantsRoute: typeof AppPlatformTenantsRoute
   AppPlatformUsersRoute: typeof AppPlatformUsersRoute
   AppPlatformIndexRoute: typeof AppPlatformIndexRoute
@@ -879,6 +940,7 @@ const AppPlatformRouteChildren: AppPlatformRouteChildren = {
   AppPlatformProjectsRoute: AppPlatformProjectsRoute,
   AppPlatformRuntimesRoute: AppPlatformRuntimesRoute,
   AppPlatformSettingsRoute: AppPlatformSettingsRoute,
+  AppPlatformSignupRequestsRoute: AppPlatformSignupRequestsRoute,
   AppPlatformTenantsRoute: AppPlatformTenantsRoute,
   AppPlatformUsersRoute: AppPlatformUsersRoute,
   AppPlatformIndexRoute: AppPlatformIndexRoute,
@@ -994,7 +1056,9 @@ const rootRouteChildren: RootRouteChildren = {
   NativeLoginRoute: NativeLoginRoute,
   NoAccessRoute: NoAccessRoute,
   BreakGlassGrantIdRoute: BreakGlassGrantIdRoute,
+  SignupVerifyRoute: SignupVerifyRoute,
   SsoVerifyRoute: SsoVerifyRoute,
+  SignupIndexRoute: SignupIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -32,6 +32,9 @@ import { Spinner } from "~/components/ui/spinner";
 import { platformKeys, runtimesQuery } from "~/features/platform/api";
 import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
+import { RuntimeVerificationsDialog } from "~/features/platform/components/RuntimeVerificationsDialog";
+import { isVerificationGateError } from "~/features/platform/verification";
+import { StatusBadge } from "~/components/StatusBadge";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -46,16 +49,33 @@ export function RuntimesPage() {
   const query = useQuery(runtimesQuery());
   const [adding, setAdding] = useState(false);
   const [blocking, setBlocking] = useState<Runtime | null>(null);
+  const [reports, setReports] = useState<Runtime | null>(null);
+  const [forcing, setForcing] = useState<Runtime | null>(null);
   const invalidate = [platformKeys.runtimes()];
   const op = useApiMutation({
-    mutationFn: (v: { rt: Runtime; op: "publish" | "setDefault" | "deprecate" }) => {
+    mutationFn: (v: {
+      rt: Runtime;
+      op: "publish" | "setDefault" | "deprecate";
+      force?: boolean;
+      reason?: string;
+    }) => {
       const path = { runtime_version: v.rt.version };
       if (v.op === "publish") return api.runtimes.publish({ path });
-      if (v.op === "setDefault") return api.runtimes.setDefault({ path });
+      if (v.op === "setDefault")
+        return api.runtimes.setDefault({
+          path,
+          body: { force: v.force ?? false, reason: v.reason },
+        });
       return api.runtimes.deprecate({ path });
     },
     invalidate,
     success: (_, v) => t(`platform:runtimes.done.${v.op}`, { version: v.rt.version }),
+  });
+  const verify = useApiMutation({
+    mutationFn: (rt: Runtime) => api.runtimes.verify({ path: { runtime_version: rt.version } }),
+    invalidate,
+    success: t("platform:verification.started"),
+    onSuccess: (_, rt) => setReports(rt),
   });
   const block = useApiMutation({
     mutationFn: (v: { rt: Runtime; reason: string }) =>
@@ -94,6 +114,16 @@ export function RuntimesPage() {
             <span className="text-muted-foreground">{row.original.blocked_reason}</span>
           ) : null}
         </div>
+      ),
+    },
+    {
+      id: "verification",
+      header: t("platform:verification.latest"),
+      cell: ({ row }) => (
+        <StatusBadge
+          kind="verification"
+          status={row.original.latest_verification?.status ?? "none"}
+        />
       ),
     },
     {
@@ -144,6 +174,7 @@ export function RuntimesPage() {
                 <Button
                   variant="ghost"
                   size="icon-sm"
+                  disabled={op.isPending || verify.isPending}
                   aria-label={t("platform:actionsFor", { name: rt.version })}
                 />
               }
@@ -152,13 +183,37 @@ export function RuntimesPage() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuGroup>
+                <DropdownMenuItem
+                  disabled={
+                    s === "blocked" ||
+                    rt.latest_verification?.status === "pending" ||
+                    rt.latest_verification?.status === "running"
+                  }
+                  onClick={() => verify.mutate(rt)}
+                >
+                  {t("platform:verification.verify")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setReports(rt)}>
+                  {t("platform:verification.reports")}
+                </DropdownMenuItem>
                 {s === "testing" || s === "deprecated" ? (
                   <DropdownMenuItem onClick={() => op.mutate({ rt, op: "publish" })}>
                     {t("platform:runtimes.publish")}
                   </DropdownMenuItem>
                 ) : null}
                 {s === "published" && !rt.is_default ? (
-                  <DropdownMenuItem onClick={() => op.mutate({ rt, op: "setDefault" })}>
+                  <DropdownMenuItem
+                    onClick={() =>
+                      op.mutate(
+                        { rt, op: "setDefault" },
+                        {
+                          onError: (error) => {
+                            if (isVerificationGateError(error)) setForcing(rt);
+                          },
+                        },
+                      )
+                    }
+                  >
                     {t("platform:runtimes.setDefault")}
                   </DropdownMenuItem>
                 ) : null}
@@ -218,6 +273,22 @@ export function RuntimesPage() {
       />
       <RuntimeRolloutsSection versions={query.data?.items ?? []} />
       {adding ? <AddRuntimeDialog onClose={() => setAdding(false)} /> : null}
+      {reports ? (
+        <RuntimeVerificationsDialog version={reports.version} onClose={() => setReports(null)} />
+      ) : null}
+      {forcing ? (
+        <ReasonDialog
+          title={t("platform:verification.force")}
+          description={t("platform:verification.gateHelp")}
+          label={t("platform:verification.reason")}
+          confirmLabel={t("platform:verification.force")}
+          maxLength={500}
+          onConfirm={(reason) =>
+            op.mutateAsync({ rt: forcing, op: "setDefault", force: true, reason })
+          }
+          onClose={() => setForcing(null)}
+        />
+      ) : null}
       {blocking ? (
         <ReasonDialog
           title={t("platform:runtimes.blockTitle", { version: blocking.version })}

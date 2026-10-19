@@ -27,7 +27,7 @@ class SignupResult:
             status (SignupResultStatus):
             tenant_slug (str):
             access_token (Union[Unset, str]): `approved` 时为登录得到的 Access Token
-            refresh_token (Union[Unset, str]):
+            refresh_token (Union[Unset, str]): 只在 `refresh_token_delivery` 为 `body` 时返回
             expires_in (Union[Unset, int]):
      """
 

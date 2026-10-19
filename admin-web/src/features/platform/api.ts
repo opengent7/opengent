@@ -18,6 +18,9 @@ export const platformKeys = {
   rollouts: () => [...platformKeys.all, "runtime-rollouts"] as const,
   runtimes: () => [...platformKeys.all, "runtimes"] as const,
   settings: () => [...platformKeys.all, "settings"] as const,
+  signupRequests: () => [...platformKeys.all, "signup-requests"] as const,
+  verifications: (version: string) =>
+    [...platformKeys.runtimes(), version, "verifications"] as const,
 };
 
 export const catalogKeys = {
@@ -45,7 +48,57 @@ export const plansQuery = () =>
   queryOptions({ queryKey: platformKeys.plans(), queryFn: () => api.plans.list() });
 
 export const runtimesQuery = () =>
-  queryOptions({ queryKey: platformKeys.runtimes(), queryFn: () => api.runtimes.list() });
+  queryOptions({
+    queryKey: platformKeys.runtimes(),
+    queryFn: () => api.runtimes.list(),
+    refetchInterval: 15_000,
+  });
+
+export const signupRequestsQuery = (
+  status?: components["schemas"]["SignupRequestRecord"]["status"],
+  cursor?: string,
+) =>
+  queryOptions({
+    queryKey: [...platformKeys.signupRequests(), { status, cursor }],
+    queryFn: () =>
+      api.platform.listSignupRequests({ query: { status, page_size: 50, page_token: cursor } }),
+  });
+
+export const runtimeVerificationsQuery = (version: string) =>
+  queryOptions({
+    queryKey: platformKeys.verifications(version),
+    queryFn: ({ signal }) =>
+      collect((page_token) =>
+        api.runtimes.listVerifications({
+          path: { runtime_version: version },
+          query: { page_size: 100, page_token },
+          signal,
+        }),
+      ),
+    refetchInterval: 15_000,
+  });
+
+export const verificationProjectsQuery = (tenantId: string) =>
+  queryOptions({
+    queryKey: [tenantId, "verification", "projects"],
+    queryFn: ({ signal }) =>
+      collect((page_token) =>
+        api.platform.listProjects({
+          query: { tenant_id: tenantId, page_size: 200, page_token },
+          signal,
+        }),
+      ),
+    enabled: Boolean(tenantId),
+  });
+
+export const verificationUsersQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.users({ verification: true }),
+    queryFn: ({ signal }) =>
+      collect((page_token) =>
+        api.platform.listUsers({ query: { page_size: 200, page_token }, signal }),
+      ),
+  });
 
 export const agentsQuery = () =>
   queryOptions({ queryKey: catalogKeys.agents(), queryFn: () => api.agents.list() });

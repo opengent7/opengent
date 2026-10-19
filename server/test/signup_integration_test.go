@@ -63,7 +63,9 @@ func TestSignupOpenEndToEnd(t *testing.T) {
 	token := mp.token(t, email, "/admin/signup/verify")
 	r := c.do(http.MethodPost, "/auth/signup:verify", map[string]any{"token": token})
 	expect(t, r, http.StatusOK, "")
-	if r.str("status") != "approved" || r.str("tenant_slug") != slug || r.str("access_token") == "" || r.str("refresh_token") == "" {
+	// 与登录相同，Web 端默认以 HttpOnly Cookie 下发 Refresh Token，不出现在响应体中。
+	if r.str("status") != "approved" || r.str("tenant_slug") != slug || r.str("access_token") == "" ||
+		r.body["refresh_token"] != nil || r.refreshCookie() == "" {
 		t.Fatalf("verify: %v", r.body)
 	}
 	// 新用户是新租户的租户管理员，默认项目已创建。

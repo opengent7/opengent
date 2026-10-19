@@ -5,13 +5,35 @@ import { api, ApiError } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
 import { downloadFilename, saveDownload } from "~/features/usage/download";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { configKeys } from "~/features/config/api";
 
 type Tenant = components["schemas"]["Tenant"];
 type Domain = components["schemas"]["TenantDomain"];
 
 export const settingsKeys = {
+  availablePlans: (tenantId: string) => [tenantId, "settings", "available-plans"] as const,
   domains: (tenantId: string) => [tenantId, "settings", "domains"] as const,
 };
+
+export const availablePlansQuery = (tenantId: string) =>
+  queryOptions({
+    queryKey: settingsKeys.availablePlans(tenantId),
+    queryFn: () => api.tenants.listAvailablePlans({ path: { tenant: tenantId } }),
+  });
+
+export function useChangeTenantPlan(tenant: Tenant, success: string) {
+  return useApiMutation({
+    mutationFn: (plan_id: string) =>
+      api.tenants.changePlan({ path: { tenant: tenant.id }, body: { plan_id } }),
+    invalidate: [
+      tenantKeys.detail(tenant.slug),
+      settingsKeys.availablePlans(tenant.id),
+      configKeys.quotas(tenant.slug),
+      configKeys.quotas(tenant.id),
+    ],
+    success,
+  });
+}
 
 export const domainsQuery = (tenantId: string) =>
   queryOptions({

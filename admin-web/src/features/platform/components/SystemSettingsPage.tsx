@@ -31,6 +31,7 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
 import { TIME_ZONES } from "~/lib/timezones";
+import { RuntimeVerificationSettingsCard } from "~/features/platform/components/RuntimeVerificationSettingsCard";
 
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
@@ -55,6 +56,10 @@ export function SystemSettingsPage() {
       ) : (
         <>
           <SettingsForm key={query.data.updated_at} settings={query.data} />
+          <RuntimeVerificationSettingsCard
+            key={`verification:${query.data.updated_at}`}
+            settings={query.data}
+          />
           <DesktopReleasesSection />
         </>
       )}

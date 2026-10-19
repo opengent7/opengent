@@ -1656,9 +1656,19 @@ paths:
               properties:
                 token:
                   type: string
+                refresh_token_delivery:
+                  type: string
+                  enum: [cookie, body]
+                  default: cookie
+                  description: "`approved` 时 Refresh Token 的下发方式，与登录相同：Web 端用 `cookie`，其他客户端用 `body`。"
       responses:
         "200":
           description: 结果
+          headers:
+            Set-Cookie:
+              description: "`__Host-og_refresh`（`approved` 且为 cookie 方式时）"
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -13148,6 +13158,7 @@ components:
           description: "`approved` 时为登录得到的 Access Token"
         refresh_token:
           type: string
+          description: "只在 `refresh_token_delivery` 为 `body` 时返回"
         expires_in:
           type: integer
     SignupRequestRecord:

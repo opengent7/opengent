@@ -78,5 +78,24 @@
     "denied": "Denied",
     "expired": "Expired",
     "revoked": "Revoked"
+  },
+  "signup": {
+    "pending_email": "Pending email",
+    "pending_approval": "Pending approval",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "expired": "Expired"
+  },
+  "verification": {
+    "none": "Not verified",
+    "pending": "Pending verification",
+    "running": "Verifying",
+    "passed": "Passed",
+    "failed": "Failed"
+  },
+  "verificationCheck": {
+    "pass": "Pass",
+    "fail": "Fail",
+    "skip": "Skipped"
   }
 }

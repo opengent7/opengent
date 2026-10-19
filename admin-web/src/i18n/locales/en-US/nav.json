@@ -31,7 +31,8 @@
     "runtimes": "Runtime versions",
     "platformAudit": "Cross-tenant audit",
     "systemSettings": "System settings",
-    "serviceAccounts": "Service accounts"
+    "serviceAccounts": "Service accounts",
+    "signupRequests": "Signup requests"
   },
   "descriptions": {
     "usage": "Resource usage reports and CSV export.",
@@ -59,6 +60,7 @@
     "runtimes": "Runtime versions and compatibility.",
     "platformAudit": "Activity across the platform.",
     "systemSettings": "Domains, authentication, email and platform branding.",
-    "serviceAccounts": "Automation identities, permissions and API keys."
+    "serviceAccounts": "Automation identities, permissions and API keys.",
+    "signupRequests": "Review new tenant requests with verified email addresses."
   }
 }
