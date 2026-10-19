@@ -14,7 +14,7 @@ import (
 const createTenant = `-- name: CreateTenant :one
 INSERT INTO tenants (id, name, slug, plan_id, default_locale, default_timezone)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete
 `
 
 type CreateTenantParams struct {
@@ -52,8 +52,21 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) (Ten
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.MemberQuotaDefaults,
+		&i.StatusBeforeDelete,
 	)
 	return i, err
+}
+
+const deleteTenant = `-- name: DeleteTenant :execrows
+DELETE FROM tenants WHERE id = $1 AND status = 'deleting'
+`
+
+func (q *Queries) DeleteTenant(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTenant, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getDefaultPlan = `-- name: GetDefaultPlan :one
@@ -101,7 +114,7 @@ func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
 }
 
 const getTenant = `-- name: GetTenant :one
-SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults FROM tenants WHERE id = $1
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete FROM tenants WHERE id = $1
 `
 
 func (q *Queries) GetTenant(ctx context.Context, id string) (Tenant, error) {
@@ -123,12 +136,13 @@ func (q *Queries) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.MemberQuotaDefaults,
+		&i.StatusBeforeDelete,
 	)
 	return i, err
 }
 
 const getTenantBySlug = `-- name: GetTenantBySlug :one
-SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults FROM tenants WHERE slug = $1
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete FROM tenants WHERE slug = $1
 `
 
 func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (Tenant, error) {
@@ -150,6 +164,7 @@ func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (Tenant, err
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.MemberQuotaDefaults,
+		&i.StatusBeforeDelete,
 	)
 	return i, err
 }
@@ -200,8 +215,39 @@ func (q *Queries) ListPlans(ctx context.Context) ([]Plan, error) {
 	return items, nil
 }
 
+const listTenantAdminContacts = `-- name: ListTenantAdminContacts :many
+SELECT u.id, u.email, u.locale FROM memberships m JOIN users u ON u.id = m.user_id
+WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active' AND u.kind = 'human'
+`
+
+type ListTenantAdminContactsRow struct {
+	ID     string
+	Email  string
+	Locale pgtype.Text
+}
+
+func (q *Queries) ListTenantAdminContacts(ctx context.Context, tenantID string) ([]ListTenantAdminContactsRow, error) {
+	rows, err := q.db.Query(ctx, listTenantAdminContacts, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTenantAdminContactsRow{}
+	for rows.Next() {
+		var i ListTenantAdminContactsRow
+		if err := rows.Scan(&i.ID, &i.Email, &i.Locale); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTenants = `-- name: ListTenants :many
-SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults FROM tenants
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete FROM tenants
 WHERE ($1::timestamptz IS NULL
        OR (created_at, id) > ($1::timestamptz, $2::text))
 ORDER BY created_at, id
@@ -239,6 +285,7 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Ten
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.MemberQuotaDefaults,
+			&i.StatusBeforeDelete,
 		); err != nil {
 			return nil, err
 		}
@@ -248,6 +295,113 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Ten
 		return nil, err
 	}
 	return items, nil
+}
+
+const listTenantsToPurge = `-- name: ListTenantsToPurge :many
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete FROM tenants WHERE status = 'deleting' AND delete_after <= $1 ORDER BY delete_after LIMIT 20
+`
+
+// 删除宽限期已到的租户（平台作用域的系统任务）。
+func (q *Queries) ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz) ([]Tenant, error) {
+	rows, err := q.db.Query(ctx, listTenantsToPurge, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Tenant{}
+	for rows.Next() {
+		var i Tenant
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.Status,
+			&i.PlanID,
+			&i.QuotaOverrides,
+			&i.Branding,
+			&i.DefaultLocale,
+			&i.DefaultTimezone,
+			&i.SecurityPolicy,
+			&i.Settings,
+			&i.DeleteAfter,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.MemberQuotaDefaults,
+			&i.StatusBeforeDelete,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markTenantDeleting = `-- name: MarkTenantDeleting :one
+UPDATE tenants SET status = 'deleting', status_before_delete = status, delete_after = $1, updated_at = now()
+WHERE id = $2 AND status IN ('active', 'suspended')
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete
+`
+
+type MarkTenantDeletingParams struct {
+	DeleteAfter pgtype.Timestamptz
+	ID          string
+}
+
+func (q *Queries) MarkTenantDeleting(ctx context.Context, arg MarkTenantDeletingParams) (Tenant, error) {
+	row := q.db.QueryRow(ctx, markTenantDeleting, arg.DeleteAfter, arg.ID)
+	var i Tenant
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Status,
+		&i.PlanID,
+		&i.QuotaOverrides,
+		&i.Branding,
+		&i.DefaultLocale,
+		&i.DefaultTimezone,
+		&i.SecurityPolicy,
+		&i.Settings,
+		&i.DeleteAfter,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.MemberQuotaDefaults,
+		&i.StatusBeforeDelete,
+	)
+	return i, err
+}
+
+const restoreDeletingTenant = `-- name: RestoreDeletingTenant :one
+UPDATE tenants SET status = coalesce(status_before_delete, 'suspended'), status_before_delete = NULL, delete_after = NULL, updated_at = now()
+WHERE id = $1 AND status = 'deleting'
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete
+`
+
+func (q *Queries) RestoreDeletingTenant(ctx context.Context, id string) (Tenant, error) {
+	row := q.db.QueryRow(ctx, restoreDeletingTenant, id)
+	var i Tenant
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Status,
+		&i.PlanID,
+		&i.QuotaOverrides,
+		&i.Branding,
+		&i.DefaultLocale,
+		&i.DefaultTimezone,
+		&i.SecurityPolicy,
+		&i.Settings,
+		&i.DeleteAfter,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.MemberQuotaDefaults,
+		&i.StatusBeforeDelete,
+	)
+	return i, err
 }
 
 const setTenantBranding = `-- name: SetTenantBranding :exec
@@ -285,7 +439,7 @@ SET name = coalesce($1, name),
     default_timezone = coalesce($3, default_timezone),
     updated_at = now()
 WHERE id = $4
-RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete
 `
 
 type UpdateTenantParams struct {
@@ -319,12 +473,13 @@ func (q *Queries) UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Ten
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.MemberQuotaDefaults,
+		&i.StatusBeforeDelete,
 	)
 	return i, err
 }
 
 const updateTenantPlan = `-- name: UpdateTenantPlan :one
-UPDATE tenants SET plan_id = $2, quota_overrides = $3, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults
+UPDATE tenants SET plan_id = $2, quota_overrides = $3, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete
 `
 
 type UpdateTenantPlanParams struct {
@@ -352,12 +507,13 @@ func (q *Queries) UpdateTenantPlan(ctx context.Context, arg UpdateTenantPlanPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.MemberQuotaDefaults,
+		&i.StatusBeforeDelete,
 	)
 	return i, err
 }
 
 const updateTenantStatus = `-- name: UpdateTenantStatus :one
-UPDATE tenants SET status = $2, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults
+UPDATE tenants SET status = $2, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete
 `
 
 type UpdateTenantStatusParams struct {
@@ -384,6 +540,7 @@ func (q *Queries) UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatus
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.MemberQuotaDefaults,
+		&i.StatusBeforeDelete,
 	)
 	return i, err
 }

@@ -193,6 +193,8 @@ type API struct {
 	SSO           SSOService
 	Targets       TargetService
 	Instances     InstanceService
+	// TenantDeletion 是租户删除（M5 T1）。
+	TenantDeletion TenantDeletionService
 	// BreakGlass 是受控访问（M5 B1）。
 	BreakGlass BreakGlassService
 	// ServiceAccounts 是服务账号与其 API Key（M5 A2）。

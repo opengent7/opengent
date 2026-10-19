@@ -156,7 +156,35 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 			AllowDirectModelKeys:    &v.SecurityPolicy.AllowDirectModelKeys,
 			BreakGlassApproval:      (*gen.TenantSecurityPolicyBreakGlassApproval)(&v.SecurityPolicy.BreakGlassApproval),
 		},
+		DeleteAfter: timePtr(t.DeleteAfter),
 	}
+}
+
+// TenantDeletionService 是租户删除（M5 T1）。
+type TenantDeletionService interface {
+	RequestDeletion(ctx context.Context, confirmSlug, reason string) (*service.TenantView, error)
+	Restore(ctx context.Context) (*service.TenantView, error)
+}
+
+// DeleteTenant 让租户进入删除宽限期。
+func (a *API) DeleteTenant(ctx context.Context, req gen.DeleteTenantRequestObject) (gen.DeleteTenantResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	v, err := a.TenantDeletion.RequestDeletion(ctx, req.Body.ConfirmSlug, deref(req.Body.Reason))
+	if err != nil {
+		return nil, err
+	}
+	return gen.DeleteTenant200JSONResponse(tenantDTO(v)), nil
+}
+
+// RestoreTenant 取消删除租户（超级管理员）。
+func (a *API) RestoreTenant(ctx context.Context, _ gen.RestoreTenantRequestObject) (gen.RestoreTenantResponseObject, error) {
+	v, err := a.TenantDeletion.Restore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RestoreTenant200JSONResponse(tenantDTO(v)), nil
 }
 
 func quotasDTO(q domain.Quotas) gen.Quotas {

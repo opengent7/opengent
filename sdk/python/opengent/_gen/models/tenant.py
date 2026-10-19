@@ -8,6 +8,7 @@ from typing import (
   Optional,
   TextIO,
   TypeVar,
+  Union,
   cast,
 )
 
@@ -48,6 +49,7 @@ class Tenant:
             branding (Branding):
             security_policy (TenantSecurityPolicy):
             created_at (datetime.datetime):
+            delete_after (Union[Unset, datetime.datetime]): 处于 `deleting` 时，删除宽限期到期的时间（之后清除全部租户数据）
      """
 
     id: str
@@ -62,6 +64,7 @@ class Tenant:
     branding: 'Branding'
     security_policy: 'TenantSecurityPolicy'
     created_at: datetime.datetime
+    delete_after: Union[Unset, datetime.datetime] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -96,6 +99,10 @@ class Tenant:
 
         created_at = self.created_at.isoformat()
 
+        delete_after: Union[Unset, str] = UNSET
+        if not isinstance(self.delete_after, Unset):
+            delete_after = self.delete_after.isoformat()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -113,6 +120,8 @@ class Tenant:
             "security_policy": security_policy,
             "created_at": created_at,
         })
+        if delete_after is not UNSET:
+            field_dict["delete_after"] = delete_after
 
         return field_dict
 
@@ -169,6 +178,16 @@ class Tenant:
 
 
 
+        _delete_after = d.pop("delete_after", UNSET)
+        delete_after: Union[Unset, datetime.datetime]
+        if isinstance(_delete_after,  Unset):
+            delete_after = UNSET
+        else:
+            delete_after = isoparse(_delete_after)
+
+
+
+
         tenant = cls(
             id=id,
             slug=slug,
@@ -182,6 +201,7 @@ class Tenant:
             branding=branding,
             security_policy=security_policy,
             created_at=created_at,
+            delete_after=delete_after,
         )
 
 
