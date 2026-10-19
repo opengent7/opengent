@@ -46,7 +46,7 @@ type Options struct {
 	HTTPClient *http.Client
 	// Retry 控制网络错误与 429 / 502 / 503 / 504 的重试，只对幂等请求（GET / HEAD / PUT / DELETE 或带 Idempotency-Key）。
 	Retry RetryOptions
-	// DisableAutoIdempotency 关闭为 POST / PATCH 自动生成 Idempotency-Key（开启时写请求的重试不会重复执行）。
+	// DisableAutoIdempotency 关闭为已认证的 POST / PATCH 自动生成 Idempotency-Key（开启时写请求的重试不会重复执行）。
 	DisableAutoIdempotency bool
 	// OnTokens 在登录或刷新得到新令牌时调用，用于持久化。
 	OnTokens func(Tokens)

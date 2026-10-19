@@ -118,6 +118,21 @@ func TestNoRetryWithoutIdempotency(t *testing.T) {
 	}
 }
 
+func TestNoAutoIdempotencyWithoutAuth(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Idempotency-Key") != "" {
+			t.Error("unauthenticated writes must not carry an automatic Idempotency-Key")
+		}
+		writeJSON(w, 503, map[string]any{"error": map[string]any{"code": "INTERNAL", "message": "x"}})
+	}, func(o *Options) { o.APIKey = "" })
+	t.Setenv("OPENGENT_API_KEY", "")
+	if _, err := c.Login(context.Background(), "a@b.c", "p"); err == nil || calls.Load() != 1 {
+		t.Fatalf("login must not be retried: calls=%d err=%v", calls.Load(), err)
+	}
+}
+
 func TestRefreshOn401(t *testing.T) {
 	var refreshed atomic.Int32
 	var saved atomic.Value

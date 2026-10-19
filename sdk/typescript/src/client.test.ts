@@ -217,6 +217,7 @@ describe("retries", () => {
     );
     const client = createClient({
       baseUrl: "https://og.test",
+      apiKey: "ogsa_test",
       fetch,
       retry: { attempts: 3, baseDelayMs: 1 },
     });
@@ -227,6 +228,24 @@ describe("retries", () => {
     const key = calls[0]!.headers.get("Idempotency-Key");
     expect(key).toBeTruthy();
     expect(calls.map((c) => c.headers.get("Idempotency-Key"))).toEqual([key, key, key]);
+  });
+
+  it("does not add an Idempotency-Key to unauthenticated writes", async () => {
+    const { fetch, calls } = mockFetch(() =>
+      json(503, { error: { code: "INTERNAL", message: "x" } }),
+    );
+    const client = createClient({
+      baseUrl: "https://og.test",
+      fetch,
+      retry: { attempts: 3, baseDelayMs: 1 },
+    });
+    await expect(
+      client.auth.login({
+        body: { email: "a@b.c", password: "p", refresh_token_delivery: "body" },
+      }),
+    ).rejects.toBeInstanceOf(OpenGentApiError);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.headers.has("Idempotency-Key")).toBe(false);
   });
 
   it("retries POST only with an Idempotency-Key", async () => {
