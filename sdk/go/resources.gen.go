@@ -2498,6 +2498,18 @@ func (r *TenantsResource) Create(ctx context.Context, body gen.CreateTenantJSONR
 	return resp.JSON201, nil
 }
 
+// Delete 调用 deleteTenant（POST /tenants/{tenant}:delete）。
+func (r *TenantsResource) Delete(ctx context.Context, tenant gen.TenantPath, body gen.DeleteTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
+	resp, err := r.c.raw.DeleteTenantWithResponse(ctx, tenant, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Get 调用 getTenant（GET /tenants/{tenant}）。
 func (r *TenantsResource) Get(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
 	resp, err := r.c.raw.GetTenantWithResponse(ctx, tenant, reqEditors...)
@@ -2537,6 +2549,18 @@ func (r *TenantsResource) List(ctx context.Context, params *gen.ListTenantsParam
 // PutSSO 调用 putTenantSSO（PUT /tenants/{tenant}/sso）。
 func (r *TenantsResource) PutSSO(ctx context.Context, tenant gen.TenantPath, body gen.PutTenantSSOJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SSOConfig, error) {
 	resp, err := r.c.raw.PutTenantSSOWithResponse(ctx, tenant, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// Restore 调用 restoreTenant（POST /tenants/{tenant}:restore）。
+func (r *TenantsResource) Restore(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
+	resp, err := r.c.raw.RestoreTenantWithResponse(ctx, tenant, nil, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -2714,6 +2738,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"deleteSkill":                   {"DELETE", "/skills/{skill}"},
 	"deleteTarget":                  {"DELETE", "/targets/{target}"},
 	"deleteTargetNode":              {"DELETE", "/targets/{target}/nodes/{node}"},
+	"deleteTenant":                  {"POST", "/tenants/{tenant}:delete"},
 	"denyBreakGlassGrant":           {"POST", "/break-glass-grants/{grant}:deny"},
 	"deprecateAgentVersion":         {"POST", "/agents/{agent}/versions/{version}:deprecate"},
 	"deprecateRuntime":              {"POST", "/runtimes/{runtime_version}:deprecate"},
@@ -2818,6 +2843,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"removeProjectMember":           {"DELETE", "/projects/{project}/members/{user}"},
 	"restartInstance":               {"POST", "/instances/{instance}:restart"},
 	"restoreInstance":               {"POST", "/instances/{instance}:restore"},
+	"restoreTenant":                 {"POST", "/tenants/{tenant}:restore"},
 	"resumeTenant":                  {"POST", "/tenants/{tenant}:resume"},
 	"retryInstance":                 {"POST", "/instances/{instance}:retry"},
 	"revokeBreakGlassGrant":         {"POST", "/break-glass-grants/{grant}:revoke"},

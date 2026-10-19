@@ -33,6 +33,7 @@ var sessionOnlyOperations = map[string]bool{
 	"CreateServiceAccount": true, "UpdateServiceAccount": true, "CreateServiceAccountKey": true,
 	"RevokeServiceAccountKey": true, "CreateBreakGlassGrant": true, "ApproveBreakGlassGrant": true,
 	"DenyBreakGlassGrant": true, "RevokeBreakGlassGrant": true, "ConnectBreakGlassGrant": true,
+	"DeleteTenant": true,
 }
 
 // RateLimiter 按键限流；拒绝时返回距离窗口重置的时长。

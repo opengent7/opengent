@@ -290,3 +290,29 @@ other = """你好，
 受控访问用于排障：管理员填写原因后，限时只读查看你的实例，全程审计。
 {{.URL}}
 """
+
+[notification.tenant_deletion_scheduled.title]
+other = "租户将被删除：{{.Tenant}}"
+[notification.tenant_deletion_scheduled.body]
+other = "租户「{{.Tenant}}」已进入删除宽限期，全部实例已停止，成员不能再进入。{{.DeleteAfter}} 之后将删除实例、快照、密钥等全部数据，届时无法恢复；在此之前可以联系平台管理员恢复。"
+[mail.tenant_deletion_scheduled.subject]
+other = "租户将被删除：{{.Tenant}}"
+[mail.tenant_deletion_scheduled.body]
+other = """你好，
+
+租户「{{.Tenant}}」已进入删除宽限期：全部实例已停止，成员不能再进入该租户。
+{{.DeleteAfter}} 之后将删除实例、快照、密钥等全部数据，删除后无法恢复。
+
+如需恢复，请在此之前联系平台管理员。
+"""
+[notification.tenant_deletion_cancelled.title]
+other = "租户已恢复：{{.Tenant}}"
+[notification.tenant_deletion_cancelled.body]
+other = "租户「{{.Tenant}}」的删除已取消。实例保持停止，需要时由成员手动启动。"
+[mail.tenant_deletion_cancelled.subject]
+other = "租户已恢复：{{.Tenant}}"
+[mail.tenant_deletion_cancelled.body]
+other = """你好，
+
+租户「{{.Tenant}}」的删除已取消。实例保持停止，需要时由成员手动启动。
+"""

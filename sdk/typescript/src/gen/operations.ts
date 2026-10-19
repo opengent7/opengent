@@ -700,10 +700,12 @@ export const operations = {
   },
   tenants: {
     create: { method: "post", path: "/tenants", operationId: "createTenant" },
+    delete: { method: "post", path: "/tenants/{tenant}:delete", operationId: "deleteTenant" },
     get: { method: "get", path: "/tenants/{tenant}", operationId: "getTenant" },
     getSSO: { method: "get", path: "/tenants/{tenant}/sso", operationId: "getTenantSSO" },
     list: { method: "get", path: "/tenants", operationId: "listTenants" },
     putSSO: { method: "put", path: "/tenants/{tenant}/sso", operationId: "putTenantSSO" },
+    restore: { method: "post", path: "/tenants/{tenant}:restore", operationId: "restoreTenant" },
     resume: { method: "post", path: "/tenants/{tenant}:resume", operationId: "resumeTenant" },
     setPlan: { method: "put", path: "/tenants/{tenant}/plan", operationId: "setTenantPlan" },
     setSecurityPolicy: {

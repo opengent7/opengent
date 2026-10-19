@@ -1282,6 +1282,73 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /tenants/{tenant}:delete:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    post:
+      operationId: deleteTenant
+      tags: [tenants]
+      summary: 删除租户
+      description: |
+        租户管理员或超级管理员（需求文档 §6.8.2，P1）。租户进入删除宽限期（默认 30 天，状态 `deleting`）：全部实例停止，成员（包括租户管理员）
+        不能再进入该租户，租户管理员收到通知；宽限期内超级管理员可以 `:restore`。到期后清除实例、快照、对象存储中的数据与全部租户
+        记录，审计日志保留。必须以登录会话调用，并在 `confirm_slug` 中输入租户的 slug。删除前请先导出需要的数据。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（slug 不一致）、`INVALID_STATE`（已在删除中）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteTenantRequest"
+            example: {confirm_slug: acme, reason: 合同到期}
+      responses:
+        "200":
+          description: 已进入删除宽限期
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /tenants/{tenant}:restore:
+    parameters:
+      - $ref: "#/components/parameters/TenantPath"
+    post:
+      operationId: restoreTenant
+      tags: [tenants]
+      summary: 取消删除租户
+      description: |
+        超级管理员。删除宽限期内取消删除，租户回到删除前的状态；实例保持停止，由成员手动启动。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`（不在删除中）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 已恢复
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /tenants/{tenant}/plan:
     parameters:
       - $ref: "#/components/parameters/TenantPath"
@@ -9292,6 +9359,10 @@ components:
         status:
           type: string
           enum: [active, suspended, deleting]
+        delete_after:
+          type: string
+          format: date-time
+          description: 处于 `deleting` 时，删除宽限期到期的时间（之后清除全部租户数据）
         plan_id:
           type: string
         default_locale:
@@ -11854,6 +11925,16 @@ components:
           $ref: "#/components/schemas/Instance"
         operation:
           $ref: "#/components/schemas/Operation"
+    DeleteTenantRequest:
+      type: object
+      required: [confirm_slug]
+      properties:
+        confirm_slug:
+          type: string
+          description: 租户的 slug，用于确认
+        reason:
+          type: string
+          maxLength: 500
     ApiToken:
       type: object
       required: [id, name, prefix, last4, scopes, expires_at, created_at]

@@ -147,6 +147,7 @@ type Querier interface {
 	DeleteTarget(ctx context.Context, arg DeleteTargetParams) (int64, error)
 	DeleteTargetAssignments(ctx context.Context, arg DeleteTargetAssignmentsParams) error
 	DeleteTargetNode(ctx context.Context, arg DeleteTargetNodeParams) (int64, error)
+	DeleteTenant(ctx context.Context, id string) (int64, error)
 	// 第一次汇总从最早的原始事件开始。
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	// 轮换：旧 Key 在给定时间失效（已更早过期的保持不变）。
@@ -420,11 +421,17 @@ type Querier interface {
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
 	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
+	ListTenantAdminContacts(ctx context.Context, tenantID string) ([]ListTenantAdminContactsRow, error)
 	// 租户内全部租户级与项目级密钥，以及调用者本人的成员级密钥（租户管理员视图；可见性过滤在 service 层）。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
+	ListTenantSnapshotIDs(ctx context.Context, tenantID string) ([]string, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
+	// 删除宽限期已到的租户（平台作用域的系统任务）。
+	ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz) ([]Tenant, error)
 	// 经实例主动隧道出站的实例（没有节点、持有实例证书，D-061）：每个实例单独生成策略，发给持有其隧道会话的 Gateway。
 	ListTunnelEgressInstances(ctx context.Context, states []string) ([]ListTunnelEgressInstancesRow, error)
+	// 租户清除：尚未清除的实例。
+	ListUnpurgedTenantInstances(ctx context.Context, tenantID string) ([]AgentInstance, error)
 	// 用户有效（未吊销、未过期）的 API Token。
 	ListUserApiTokens(ctx context.Context, arg ListUserApiTokensParams) ([]ApiToken, error)
 	ListUserProjectIDs(ctx context.Context, arg ListUserProjectIDsParams) ([]string, error)
@@ -469,6 +476,7 @@ type Querier interface {
 	MarkNodeFirewallUnknown(ctx context.Context, arg MarkNodeFirewallUnknownParams) (int64, error)
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
+	MarkTenantDeleting(ctx context.Context, arg MarkTenantDeletingParams) (Tenant, error)
 	// 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
@@ -512,6 +520,7 @@ type Querier interface {
 	RenewInstanceTunnelCertSerial(ctx context.Context, arg RenewInstanceTunnelCertSerialParams) (int64, error)
 	// 修改生命周期策略后，从修改时刻重新计算受影响的运行中实例的空闲时长（需求文档 §5.3.1）。为空的条件不过滤。
 	ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error
+	RestoreDeletingTenant(ctx context.Context, id string) (Tenant, error)
 	RevokeApiToken(ctx context.Context, arg RevokeApiTokenParams) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) error
 	RevokeAuthSessionFamily(ctx context.Context, arg RevokeAuthSessionFamilyParams) (int64, error)
