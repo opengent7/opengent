@@ -154,7 +154,9 @@
       "setDefault": "Made the default version",
       "deprecate": "Deprecated",
       "block": "Runtime {version} blocked"
-    }
+    },
+    "trustedIssuer": "Accepts platform connect assertions (trusted issuer)",
+    "trustedIssuerHelp": "Turn on when the image's t3 includes the trusted issuer (R9): member connections get credentials signed by the platform instead of og-init in the instance."
   },
   "audit": {
     "title": "Cross-tenant audit",

@@ -26,8 +26,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Switch } from "~/components/ui/switch";
 import { Spinner } from "~/components/ui/spinner";
 import { platformKeys, runtimesQuery } from "~/features/platform/api";
 import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
@@ -314,6 +322,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
     runtime_agent_version: "",
     min_client_version: "",
   });
+  const [trustedIssuer, setTrustedIssuer] = useState(false);
   const imageOk = IMAGE.test(v.image);
   const valid =
     /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(v.version) && imageOk && v.t3_version.trim() !== "";
@@ -326,6 +335,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
           t3_version: v.t3_version.trim(),
           runtime_agent_version: v.runtime_agent_version || undefined,
           min_client_version: v.min_client_version || undefined,
+          features: trustedIssuer ? ["trusted_issuer"] : [],
         },
       }),
     invalidate: [platformKeys.runtimes()],
@@ -374,6 +384,19 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
             {field("runtime_agent_version", t("platform:runtimes.agentVersion"))}
             {field("min_client_version", t("platform:runtimes.minClient"))}
           </div>
+          <Field orientation="horizontal">
+            <Switch
+              id="rt-trusted-issuer"
+              checked={trustedIssuer}
+              onCheckedChange={setTrustedIssuer}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="rt-trusted-issuer">
+                {t("platform:runtimes.trustedIssuer")}
+              </FieldLabel>
+              <FieldDescription>{t("platform:runtimes.trustedIssuerHelp")}</FieldDescription>
+            </FieldContent>
+          </Field>
         </FieldGroup>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>

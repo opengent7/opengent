@@ -154,7 +154,9 @@
       "setDefault": "已设为默认版本",
       "deprecate": "已弃用",
       "block": "Runtime {version} 已拉黑"
-    }
+    },
+    "trustedIssuer": "接受平台连接断言（受信签发方）",
+    "trustedIssuerHelp": "镜像中的 t3 包含受信签发方（R9）时开启：成员连接时由平台直接签发凭据，不再经实例内的 og-init。"
   },
   "audit": {
     "title": "跨租户审计",
