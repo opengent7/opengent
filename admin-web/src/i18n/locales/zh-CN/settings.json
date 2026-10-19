@@ -85,5 +85,64 @@
   "plan": {
     "title": "套餐与用量",
     "description": "当前套餐：{plan}。上限由平台设置，只读。"
+  },
+  "maintenance": {
+    "title": "维护窗口",
+    "description": "计划升级只在租户时区 {timezone} 的窗口内主动重启空闲实例。未配置时等待下次启动。",
+    "enabled": "启用维护窗口",
+    "days": "开始日",
+    "start": "开始时间",
+    "duration": "持续时间（分钟）",
+    "durationHelp": "30–720 分钟，允许跨午夜。",
+    "invalidDays": "至少选择一个开始日。",
+    "invalidStart": "请输入有效的 HH:MM 时间。",
+    "invalidDuration": "持续时间须为 30–720 的整数。",
+    "weekdays": {
+      "0": "周日",
+      "1": "周一",
+      "2": "周二",
+      "3": "周三",
+      "4": "周四",
+      "5": "周五",
+      "6": "周六"
+    }
+  },
+  "export": {
+    "title": "导出数据",
+    "description": "下载成员、项目、实例元数据与审计日志的 ZIP；不包含密钥或 Workspace 文件。",
+    "rangeHelp": "审计日期可留空，默认最近 90 天；最长 366 天。日期按 UTC 零时解释，结束日期不包含在内。",
+    "from": "审计开始日期",
+    "to": "审计结束日期",
+    "invalidRange": "请同时填写起止日期，结束须晚于开始，范围不超过 366 天。",
+    "download": "下载数据 ZIP"
+  },
+  "danger": {
+    "title": "危险操作",
+    "delete": "删除租户",
+    "reason": "删除原因",
+    "description": "请先导出数据。删除后有 30 天宽限期，成员及租户管理员均不能进入；仅超级管理员可以取消删除。到期后全部租户数据将被清除。"
+  },
+  "domains": {
+    "title": "邮箱域名",
+    "description": "添加域名并配置 DNS TXT 以验证所有权，再启用自动加入或强制 SSO。",
+    "domain": "域名",
+    "placeholder": "example.com",
+    "empty": "尚未添加邮箱域名",
+    "status": {
+      "pending": "待验证",
+      "verified": "已验证"
+    },
+    "txt_record_name": "TXT 记录名称",
+    "txt_record_value": "TXT 记录值",
+    "copy": "复制{field}",
+    "copied": "已复制",
+    "verify": "验证",
+    "autoJoin": "首次 SSO 登录自动加入",
+    "requireSSO": "强制使用 SSO",
+    "policyHelp": "仅已验证域名可启用策略；强制 SSO 需要先启用租户 SSO。",
+    "ssoRequired": "请先启用租户 SSO，再启用强制 SSO（INVALID_STATE）。",
+    "expected": "预期 TXT 记录：{name} = {value}。请核对配置并等待 DNS 生效后重试。",
+    "deleteTitle": "删除邮箱域名",
+    "deleteDescription": "删除 {domain} 后，该域名的自动加入和强制 SSO 策略将停止生效。"
   }
 }

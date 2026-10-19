@@ -8,6 +8,7 @@ const ACTIONS: InstanceAction[] = [
   "hibernate",
   "wake",
   "restart",
+  "upgrade",
   "keepAwake",
   "snapshot",
   "rebuild",
@@ -30,6 +31,7 @@ const cases: [InstanceState, InstanceAction[]][] = [
       "stop",
       "hibernate",
       "restart",
+      "upgrade",
       "keepAwake",
       "snapshot",
       "rebuild",
@@ -44,6 +46,7 @@ const cases: [InstanceState, InstanceAction[]][] = [
     [
       "stop",
       "wake",
+      "upgrade",
       "keepAwake",
       "snapshot",
       "rebuild",
@@ -59,6 +62,7 @@ const cases: [InstanceState, InstanceAction[]][] = [
     "stopped",
     [
       "start",
+      "upgrade",
       "snapshot",
       "rebuild",
       "archive",

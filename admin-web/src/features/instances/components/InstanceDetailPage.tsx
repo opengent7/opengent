@@ -14,7 +14,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { can, isTenantAdmin } from "~/features/access/permissions";
 import { InstanceBreakGlassCard } from "~/features/breakGlass/components/InstanceBreakGlassCard";
 import { canRun, type InstanceAction } from "~/features/instances/actions";
-import { instanceQuery } from "~/features/instances/api";
+import { instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
 import { LIFECYCLE } from "~/features/instances/components/InstanceActionsMenu";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
 import { formatResources } from "~/features/instances/format";
@@ -34,14 +34,15 @@ type InstanceDetailPageProps = { tenant: string; instanceId: string };
  */
 export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
-  const { t } = useTranslation(["instances", "nav"]);
+  const { t } = useTranslation(["instances", "nav", "common"]);
   const access = useCurrentAccess();
   const currentTenant = useCurrentTenant();
   const query = useQuery(instanceQuery(tenant, instanceId));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const members = useQuery(allTenantMembersQuery(tenant));
   const targets = useQuery(targetsQuery(tenant));
-  const ui = useInstanceActionUI(tenant);
+  const ui = useInstanceActionUI(tenant, currentTenant?.id);
+  const runtimes = useQuery(instanceRuntimesQuery(currentTenant?.id ?? tenant));
 
   const back = (
     <Button
@@ -77,6 +78,10 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const owner = members.data?.find((m) => m.user_id === inst.owner_id);
   const target = targets.data?.items.find((x) => x.id === inst.target_id);
   const project = projects.data?.find((p) => p.id === inst.project_id);
+  const publishedRuntimes = runtimes.data?.items.filter((rt) => rt.status === "published") ?? [];
+  const upgradeTarget =
+    publishedRuntimes.find((rt) => rt.is_default) ??
+    publishedRuntimes.find((rt) => rt.id !== inst.runtime_version_id);
   const actions = LIFECYCLE.filter((a) => canRun(s, a, admin, tenantAdmin));
   const extra: InstanceAction[] = [
     ...(inst.pinned ? (["unpin"] as const) : (["pin"] as const)).filter((a) =>
@@ -109,6 +114,14 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
             {t(`instances:actions.${a}.label`)}
           </Button>
         ))}
+        {canRun(s, "upgrade", admin, tenantAdmin) &&
+        upgradeTarget &&
+        upgradeTarget.id !== inst.runtime_version_id &&
+        upgradeTarget.id !== inst.pending_runtime_version_id ? (
+          <Button variant="outline" size="sm" onClick={() => ui.request("upgrade", inst)}>
+            {t("instances:actions.upgrade.label")}
+          </Button>
+        ) : null}
         {extra.map((a) => (
           <Button
             key={a}
@@ -120,6 +133,14 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           </Button>
         ))}
       </div>
+      {runtimes.isError ? (
+        <div className="flex flex-col gap-2">
+          <ErrorAlert error={runtimes.error} />
+          <Button className="w-fit" variant="outline" onClick={() => void runtimes.refetch()}>
+            {t("common:actions.retry")}
+          </Button>
+        </div>
+      ) : null}
       {inst.status_reason || inst.status_message ? (
         <Alert variant={s === "failed" || s === "unavailable" ? "destructive" : "default"}>
           <InfoIcon />
@@ -204,7 +225,22 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
                 <span className="font-mono">{inst.node_id ?? "—"}</span>
               </Row>
               <Row label={t("instances:fields.runtime")}>
-                <span className="font-mono">{inst.runtime_version_id}</span>
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono">
+                    {runtimes.data?.items.find((rt) => rt.id === inst.runtime_version_id)
+                      ?.version ?? inst.runtime_version_id}
+                  </span>
+                  {inst.pending_runtime_version_id ? (
+                    <Badge variant="secondary">
+                      {t("instances:upgrade.pending", {
+                        version:
+                          runtimes.data?.items.find(
+                            (rt) => rt.id === inst.pending_runtime_version_id,
+                          )?.version ?? inst.pending_runtime_version_id,
+                      })}
+                    </Badge>
+                  ) : null}
+                </span>
               </Row>
               <Row label={t("instances:fields.desired")}>
                 {t(`instances:desired.${inst.desired_state}`)}

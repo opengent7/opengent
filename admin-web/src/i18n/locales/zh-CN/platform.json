@@ -59,7 +59,10 @@
     "suspendDescription": "暂停后 {name} 的成员无法登录，运行中的实例会被停止，数据保留。输入租户标识确认",
     "suspended": "租户 {name} 已暂停",
     "resume": "恢复",
-    "resumed": "租户 {name} 已恢复"
+    "resumed": "租户 {name} 已恢复",
+    "deleteAfter": "清除时间：{when}",
+    "restore": "取消删除",
+    "restoreHelp": "取消 {name} 的删除，恢复删除前的状态。实例保持停止，由成员手动启动。"
   },
   "projects": {
     "search": "搜索项目名称或标识",
@@ -197,5 +200,45 @@
     "updateUrl": "更新源地址",
     "updateUrlDescription": "自动更新从此地址读取 electron-builder 生成的清单。",
     "saved": "更新策略已保存"
+  },
+  "rollouts": {
+    "title": "发布计划",
+    "description": "统一安排现有实例的 Runtime 升级；同一时间最多一个进行中或已暂停的计划。",
+    "create": "创建发布计划",
+    "createHelp": "创建后会将所选版本设为平台默认，新实例立即使用该版本。",
+    "version": "Runtime 版本",
+    "strategy": "策略",
+    "strategies": {
+      "on_next_start": "下次启动",
+      "when_idle": "空闲时",
+      "scheduled": "维护窗口内",
+      "canary": "灰度发布"
+    },
+    "canary": "灰度比例（%）",
+    "threshold": "失败率暂停阈值（%）",
+    "canarySummary": "灰度 {percent}%，失败阈值 {threshold}%",
+    "status": "状态",
+    "statuses": {
+      "active": "进行中",
+      "paused": "已暂停",
+      "completed": "已完成",
+      "cancelled": "已取消"
+    },
+    "pauseReason": "暂停原因：{reason}",
+    "counts": {
+      "pending": "待升级",
+      "upgrading": "升级中",
+      "applied": "已生效",
+      "failed": "失败",
+      "remaining_eligible": "剩余候选"
+    },
+    "created": "创建时间",
+    "pause": "暂停",
+    "resume": "恢复",
+    "cancel": "取消计划",
+    "cancelHelp": "停止继续调度；平台默认版本、已登记的待升级版本和已开始的操作会保留。",
+    "promote": "扩大灰度",
+    "promoteHelp": "只能增加灰度比例，最大 100%。",
+    "empty": "暂无发布计划"
   }
 }

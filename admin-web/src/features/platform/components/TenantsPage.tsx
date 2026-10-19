@@ -20,7 +20,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { platformKeys, plansQuery, tenantPageQuery } from "~/features/platform/api";
+import {
+  platformKeys,
+  plansQuery,
+  tenantPageQuery,
+  useRestoreTenant,
+} from "~/features/platform/api";
 import { CreateTenantDialog } from "~/features/platform/components/CreateTenantDialog";
 import { TenantPlanDialog } from "~/features/platform/components/TenantPlanDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -32,7 +37,7 @@ type TenantsPageProps = { cursor?: string };
 
 /** 租户管理（需求文档 §10.2.14）：创建、进入租户视图、更换套餐与配额覆盖、停用 / 恢复。 */
 export function TenantsPage({ cursor }: TenantsPageProps) {
-  const { formatDate } = useTimeZoneFormats();
+  const { formatDate, formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "common"]);
   const navigate = useNavigate({ from: "/platform/tenants" });
   const query = useQuery(tenantPageQuery(cursor));
@@ -42,6 +47,8 @@ export function TenantsPage({ cursor }: TenantsPageProps) {
     (c) => void navigate({ search: { cursor: c }, replace: true }),
     query.data?.next_page_token,
   );
+  const restore = useRestoreTenant();
+  const [restoring, setRestoring] = useState<Tenant | null>(null);
   const [creating, setCreating] = useState(false);
   const [planOf, setPlanOf] = useState<Tenant | null>(null);
   const [suspending, setSuspending] = useState<Tenant | null>(null);
@@ -77,7 +84,18 @@ export function TenantsPage({ cursor }: TenantsPageProps) {
     {
       id: "status",
       header: t("platform:tenants.status"),
-      cell: ({ row }) => <StatusBadge kind="tenant" status={row.original.status} />,
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-1">
+          <StatusBadge kind="tenant" status={row.original.status} />
+          {row.original.status === "deleting" && row.original.delete_after ? (
+            <span className="text-muted-foreground">
+              {t("platform:tenants.deleteAfter", {
+                when: formatDateTime(row.original.delete_after),
+              })}
+            </span>
+          ) : null}
+        </div>
+      ),
     },
     {
       id: "plan",
@@ -129,11 +147,12 @@ export function TenantsPage({ cursor }: TenantsPageProps) {
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuGroup>
                 <DropdownMenuItem
+                  disabled={x.status === "deleting"}
                   render={<Link to="/t/$tenantSlug" params={{ tenantSlug: x.slug }} />}
                 >
                   {t("platform:tenants.enterView")}
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setPlanOf(x)}>
+                <DropdownMenuItem disabled={x.status === "deleting"} onClick={() => setPlanOf(x)}>
                   {t("platform:tenants.changePlan")}
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -146,6 +165,10 @@ export function TenantsPage({ cursor }: TenantsPageProps) {
                 ) : x.status === "suspended" ? (
                   <DropdownMenuItem onClick={() => resume.mutate(x)}>
                     {t("platform:tenants.resume")}
+                  </DropdownMenuItem>
+                ) : x.status === "deleting" ? (
+                  <DropdownMenuItem onClick={() => setRestoring(x)}>
+                    {t("platform:tenants.restore")}
                   </DropdownMenuItem>
                 ) : null}
               </DropdownMenuGroup>
@@ -179,6 +202,16 @@ export function TenantsPage({ cursor }: TenantsPageProps) {
       />
       {creating ? <CreateTenantDialog onClose={() => setCreating(false)} /> : null}
       {planOf ? <TenantPlanDialog tenant={planOf} onClose={() => setPlanOf(null)} /> : null}
+      {restoring ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setRestoring(null)}
+          title={t("platform:tenants.restore")}
+          description={t("platform:tenants.restoreHelp", { name: restoring.name })}
+          confirmLabel={t("platform:tenants.restore")}
+          onConfirm={() => restore.mutateAsync(restoring)}
+        />
+      ) : null}
       <ConfirmDialog
         open={suspending !== null}
         onOpenChange={(o) => !o && setSuspending(null)}

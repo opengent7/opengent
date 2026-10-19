@@ -59,7 +59,10 @@
     "suspendDescription": "Members of {name} will be unable to sign in and running instances will be stopped. Data is kept. Type the tenant slug to confirm",
     "suspended": "Tenant {name} suspended",
     "resume": "Resume",
-    "resumed": "Tenant {name} resumed"
+    "resumed": "Tenant {name} resumed",
+    "deleteAfter": "Purge after: {when}",
+    "restore": "Cancel deletion",
+    "restoreHelp": "Cancel deletion of {name} and restore its previous status. Instances remain stopped until members start them."
   },
   "projects": {
     "search": "Search project name or slug",
@@ -197,5 +200,45 @@
     "updateUrl": "Update source URL",
     "updateUrlDescription": "Automatic updates read the electron-builder manifest from this URL.",
     "saved": "Update policy saved"
+  },
+  "rollouts": {
+    "title": "Rollouts",
+    "description": "Schedule Runtime upgrades for existing instances. Only one active or paused rollout is allowed at a time.",
+    "create": "Create rollout",
+    "createHelp": "Creating a rollout makes the selected version the platform default. New instances use it immediately.",
+    "version": "Runtime version",
+    "strategy": "Strategy",
+    "strategies": {
+      "on_next_start": "On next start",
+      "when_idle": "When idle",
+      "scheduled": "Maintenance window",
+      "canary": "Canary"
+    },
+    "canary": "Canary percentage (%)",
+    "threshold": "Failure pause threshold (%)",
+    "canarySummary": "Canary {percent}%, failure threshold {threshold}%",
+    "status": "Status",
+    "statuses": {
+      "active": "Active",
+      "paused": "Paused",
+      "completed": "Completed",
+      "cancelled": "Cancelled"
+    },
+    "pauseReason": "Pause reason: {reason}",
+    "counts": {
+      "pending": "Pending",
+      "upgrading": "Upgrading",
+      "applied": "Applied",
+      "failed": "Failed",
+      "remaining_eligible": "Remaining eligible"
+    },
+    "created": "Created at",
+    "pause": "Pause",
+    "resume": "Resume",
+    "cancel": "Cancel rollout",
+    "cancelHelp": "Stop further scheduling. The platform default, registered pending versions and operations already started are retained.",
+    "promote": "Promote canary",
+    "promoteHelp": "Increase the canary percentage, up to 100%.",
+    "empty": "No rollouts yet"
   }
 }

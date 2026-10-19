@@ -85,5 +85,64 @@
   "plan": {
     "title": "Plan & usage",
     "description": "Current plan: {plan}. Limits are set by the platform and read-only."
+  },
+  "maintenance": {
+    "title": "Maintenance window",
+    "description": "Scheduled upgrades restart idle instances within this window in {timezone}. Without a window, upgrades wait for the next start.",
+    "enabled": "Enable maintenance window",
+    "days": "Start days",
+    "start": "Start time",
+    "duration": "Duration (minutes)",
+    "durationHelp": "30–720 minutes; may cross midnight.",
+    "invalidDays": "Select at least one start day.",
+    "invalidStart": "Enter a valid HH:MM time.",
+    "invalidDuration": "Duration must be an integer from 30 to 720.",
+    "weekdays": {
+      "0": "Sun",
+      "1": "Mon",
+      "2": "Tue",
+      "3": "Wed",
+      "4": "Thu",
+      "5": "Fri",
+      "6": "Sat"
+    }
+  },
+  "export": {
+    "title": "Export data",
+    "description": "Download members, projects, instance metadata and audit logs as ZIP. Secrets and workspace files are excluded.",
+    "rangeHelp": "Leave audit dates empty for the last 90 days; maximum 366 days. Dates use midnight UTC; the end date is exclusive.",
+    "from": "Audit start date",
+    "to": "Audit end date",
+    "invalidRange": "Enter both dates, with an end after the start and a range of at most 366 days.",
+    "download": "Download data ZIP"
+  },
+  "danger": {
+    "title": "Danger zone",
+    "delete": "Delete tenant",
+    "reason": "Reason for deletion",
+    "description": "Export your data first. Deletion starts a 30-day grace period. Members and tenant admins lose access; only a super admin can cancel deletion. All tenant data is purged after the deadline."
+  },
+  "domains": {
+    "title": "Email domains",
+    "description": "Add a domain and configure its DNS TXT record to verify ownership before enabling auto join or required SSO.",
+    "domain": "Domain",
+    "placeholder": "example.com",
+    "empty": "No email domains yet",
+    "status": {
+      "pending": "Pending verification",
+      "verified": "Verified"
+    },
+    "txt_record_name": "TXT record name",
+    "txt_record_value": "TXT record value",
+    "copy": "Copy {field}",
+    "copied": "Copied",
+    "verify": "Verify",
+    "autoJoin": "Auto join on first SSO login",
+    "requireSSO": "Require SSO",
+    "policyHelp": "Policies require a verified domain. Required SSO also needs tenant SSO enabled.",
+    "ssoRequired": "Enable tenant SSO before requiring SSO (INVALID_STATE).",
+    "expected": "Expected TXT record: {name} = {value}. Check DNS configuration and propagation before retrying.",
+    "deleteTitle": "Delete email domain",
+    "deleteDescription": "Deleting {domain} disables its auto join and required SSO policies."
   }
 }

@@ -15,6 +15,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import type { InstanceAction } from "~/features/instances/actions";
 import { ArchiveInstanceDialog } from "~/features/instances/components/ArchiveInstanceDialog";
+import { UpgradeInstanceDialog } from "~/features/instances/components/UpgradeInstanceDialog";
 import { TransferInstanceDialog } from "~/features/instances/components/TransferInstanceDialog";
 import { type RunOptions, useInstanceAction } from "~/features/instances/useInstanceAction";
 
@@ -33,7 +34,7 @@ const CONFIRM: Partial<Record<InstanceAction, { destructive: boolean; typeName?:
 const KEEP_AWAKE_HOURS = [1, 4, 8, 24, 49, 0] as const;
 
 /** 实例操作的统一入口：确认对话框、保持唤醒时长选择，然后交给 useInstanceAction 执行并跟踪操作。 */
-export function useInstanceActionUI(tenant: string) {
+export function useInstanceActionUI(tenant: string, tenantId = tenant) {
   const { t } = useTranslation(["instances", "common"]);
   const run = useInstanceAction(tenant);
   const [pending, setPending] = useState<{
@@ -44,7 +45,13 @@ export function useInstanceActionUI(tenant: string) {
   const [hours, setHours] = useState<number>(8);
 
   const request = (action: InstanceAction, inst: Instance, opts: RunOptions = {}) => {
-    if (CONFIRM[action] || action === "keepAwake" || action === "archive" || action === "transfer")
+    if (
+      action === "upgrade" ||
+      CONFIRM[action] ||
+      action === "keepAwake" ||
+      action === "archive" ||
+      action === "transfer"
+    )
       setPending({ action, inst, opts });
     else void run(action, inst, opts).catch(() => undefined);
   };
@@ -92,6 +99,16 @@ export function useInstanceActionUI(tenant: string) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    );
+  } else if (pending?.action === "upgrade") {
+    const { inst } = pending;
+    dialog = (
+      <UpgradeInstanceDialog
+        tenantId={tenantId}
+        instance={inst}
+        onClose={close}
+        onConfirm={(runtimeVersionId) => run("upgrade", inst, { runtimeVersionId })}
+      />
     );
   } else if (pending?.action === "archive") {
     const { inst } = pending;
