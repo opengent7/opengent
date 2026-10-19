@@ -72,6 +72,8 @@ tags:
     description: Skill、MCP 与插件的下发方式与实例开关
   - name: service-accounts
     description: 服务账号与 API Key
+  - name: break-glass
+    description: 受控访问（Break-glass）
 paths:
   /healthz:
     get:
@@ -753,6 +755,258 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}/break-glass-grants:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    post:
+      operationId: createBreakGlassGrant
+      tags: [break-glass]
+      summary: 申请受控访问
+      description: |
+        受控访问（Break-glass，需求文档 §3.2、§7.3，P1）。租户管理员或实例所在项目的项目管理员填写原因（10–500 字）与时长
+        （15–240 分钟，默认 60）后申请只读进入他人实例；实例所有者本人不需要申请（`INVALID_ARGUMENT`）。
+        租户审批方式为 `notify` 时立即生效并通知所有者；为 `owner_approval` 时等待所有者在 30 分钟内批准，超时自动拒绝。
+        同一申请人对同一实例同时只能有一个待审批或生效中的授权（`CONFLICT`）。必须以登录会话调用。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBreakGlassGrantRequest"
+            example: {reason: "排查实例中卡住的回合，所有者已在工单 OPS-123 中同意", duration_minutes: 60, include_filesystem: false}
+      responses:
+        "201":
+          description: 已申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BreakGlassGrant"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /break-glass-grants:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listBreakGlassGrants
+      tags: [break-glass]
+      summary: 受控访问授权列表
+      description: |
+        申请人看到自己的申请，实例所有者看到自己实例上的授权，项目管理员看到所管理项目中的授权，租户管理员看到全部。
+        按创建时间倒序。错误码：`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: instance_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, active, denied, expired, revoked]
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 授权
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BreakGlassGrant"
+                  next_page_token:
+                    type: string
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /break-glass-grants/{grant}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: grant
+        in: path
+        required: true
+        schema:
+          type: string
+          example: bkg_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getBreakGlassGrant
+      tags: [break-glass]
+      summary: 查看受控访问授权
+      description: 可见范围同列表。错误码：`NOT_FOUND`。
+      responses:
+        "200":
+          description: 授权
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BreakGlassGrant"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /break-glass-grants/{grant}:approve:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: grant
+        in: path
+        required: true
+        schema:
+          type: string
+          example: bkg_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: approveBreakGlassGrant
+      tags: [break-glass]
+      summary: 批准受控访问
+      description: |
+        实例所有者批准待审批的申请，授权立即生效、按申请的时长计时。必须以登录会话调用。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BreakGlassGrant"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /break-glass-grants/{grant}:deny:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: grant
+        in: path
+        required: true
+        schema:
+          type: string
+          example: bkg_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: denyBreakGlassGrant
+      tags: [break-glass]
+      summary: 拒绝受控访问
+      description: |
+        实例所有者拒绝待审批的申请。必须以登录会话调用。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_STATE`（不是待审批）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BreakGlassGrant"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /break-glass-grants/{grant}:revoke:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: grant
+        in: path
+        required: true
+        schema:
+          type: string
+          example: bkg_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: revokeBreakGlassGrant
+      tags: [break-glass]
+      summary: 吊销受控访问
+      description: |
+        实例所有者、申请人或租户管理员吊销待审批或生效中的授权，Gateway 立即拒绝该申请人的访问，实例内的受控访问会话随后被吊销。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（已结束）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BreakGlassGrant"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /break-glass-grants/{grant}:connect:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: grant
+        in: path
+        required: true
+        schema:
+          type: string
+          example: bkg_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: connectBreakGlassGrant
+      tags: [break-glass]
+      summary: 以受控访问连接实例
+      description: |
+        本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
+        申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
+        （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
+        `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectResponse"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
 
   /plans/{plan}:
@@ -2644,7 +2898,7 @@ paths:
         租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
         已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
         `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-        出站网络策略与 Break-glass 审批方式随对应功能提供。
+        `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -9309,6 +9563,12 @@ components:
           description: |
             是否允许模型供应商以"直接注入"方式使用 Key（需求文档 §6.5，D-057）；省略时为 true。关闭时本租户不能存在直接注入的
             供应商（否则 `INVALID_STATE`，`details.model_provider_ids` 列出它们），实例只经凭据代换使用模型。
+        break_glass_approval:
+          type: string
+          enum: [notify, owner_approval]
+          description: |
+            受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
+            30 分钟内批准，超时自动拒绝。
     BrandAssetUpload:
       type: object
       required: [content_type, data]
@@ -11277,6 +11537,74 @@ components:
           minimum: 0
           maximum: 168
           description: 新旧 Key 并存的小时数（只在轮换时有效），默认 24
+    BreakGlassGrant:
+      type: object
+      required: [id, instance_id, project_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, created_at]
+      properties:
+        id:
+          type: string
+        instance_id:
+          type: string
+        project_id:
+          type: string
+        owner_id:
+          type: string
+          description: 申请时的实例所有者
+        requester_id:
+          type: string
+        reason:
+          type: string
+        duration_minutes:
+          type: integer
+        include_filesystem:
+          type: boolean
+        approval_mode:
+          type: string
+          enum: [notify, owner_approval]
+          description: 申请时租户的审批方式
+        status:
+          type: string
+          enum: [pending, active, denied, expired, revoked]
+        approval_deadline:
+          type: string
+          format: date-time
+          description: 等待审批的截止时间（只在 pending 时有）
+        activated_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+        decided_by:
+          type: string
+          description: 批准或拒绝的人；超时自动拒绝时为空
+        revoked_at:
+          type: string
+          format: date-time
+        revoked_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    CreateBreakGlassGrantRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+        duration_minutes:
+          type: integer
+          minimum: 15
+          maximum: 240
+          description: 默认 60
+        include_filesystem:
+          type: boolean
+          description: 是否允许只读查看文件（`filesystem:read`），默认 false
     ApiToken:
       type: object
       required: [id, name, prefix, last4, scopes, expires_at, created_at]

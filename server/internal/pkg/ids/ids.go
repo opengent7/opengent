@@ -69,6 +69,8 @@ const (
 	SSHInstall Kind = "ssi"
 	// APIToken 是个人 API Token（M5 A1）。
 	APIToken Kind = "apt"
+	// BreakGlassGrant 是受控访问授权（M5 B1）。
+	BreakGlassGrant Kind = "bkg"
 )
 
 var prefixes = map[Kind]bool{
@@ -77,7 +79,7 @@ var prefixes = map[Kind]bool{
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
-	SSHInstall: true, APIToken: true,
+	SSHInstall: true, APIToken: true, BreakGlassGrant: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

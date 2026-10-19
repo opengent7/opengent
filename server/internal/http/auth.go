@@ -31,7 +31,8 @@ var sessionOnlyOperations = map[string]bool{
 	"CreateMyAPIToken": true, "RevokeMyAPIToken": true, "ChangeMyPassword": true, "Logout": true,
 	"RevokeMySession": true, "CreateNativeAuthorization": true, "ConnectInstance": true,
 	"CreateServiceAccount": true, "UpdateServiceAccount": true, "CreateServiceAccountKey": true,
-	"RevokeServiceAccountKey": true,
+	"RevokeServiceAccountKey": true, "CreateBreakGlassGrant": true, "ApproveBreakGlassGrant": true,
+	"DenyBreakGlassGrant": true, "RevokeBreakGlassGrant": true, "ConnectBreakGlassGrant": true,
 }
 
 // RateLimiter 按键限流；拒绝时返回距离窗口重置的时长。

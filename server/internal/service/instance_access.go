@@ -22,7 +22,8 @@ type TokenVerifier interface {
 }
 
 // InstanceAccessService 在 Gateway 中校验实例访问的平台层凭据（需求文档 §7.3、§3.2"成员私有"；任务 C2、C3）：
-// 只有实例所有者可以进入实例，管理员不例外（Break-glass 为 P1）；所有者被停用、移出项目或租户停用时立即拒绝。
+// 只有实例所有者，或持有该实例生效中受控访问授权的申请人（Break-glass，M5 B1）可以进入实例；所有者被停用、移出项目或
+// 租户停用时立即拒绝，授权到期或吊销后立即拒绝。
 type InstanceAccessService struct {
 	store  Store
 	tokens TokenVerifier
@@ -141,15 +142,23 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 	if err != nil {
 		return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
 	}
+	breakGlass := false
 	if r.OwnerID != userID {
-		return InstanceRoute{}, errs.NotFound("instance")
+		ok, err := s.activeBreakGlass(ctx, r.TenantID, r.ID, userID)
+		if err != nil {
+			return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
+		}
+		if !ok {
+			return InstanceRoute{}, errs.NotFound("instance")
+		}
+		breakGlass = true
 	}
 	switch {
 	case r.TenantStatus != "active":
 		return InstanceRoute{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
 	case r.ProjectStatus != "active":
 		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "project is archived")
-	case r.MembershipStatus != "active" || !r.OwnerInProject:
+	case !breakGlass && (r.MembershipStatus != "active" || !r.OwnerInProject):
 		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
 	}
 	// 访问休眠的实例时唤醒它（需求文档 §5.3.3、§7.4），只在完成上面的授权之后进行。
@@ -178,6 +187,28 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 	// 没有节点的运行中实例（沙箱平台等 API 型目标）经实例主动隧道到达，Gateway 以实例 ID 作为隧道键（§8.8.3）；
 	// 节点型目标上运行中的实例总有节点。隧道未连接时打开数据流失败，按实例不可用处理。
 	return InstanceRoute{InstanceID: r.ID, TenantID: r.TenantID, NodeID: r.NodeID.String, UserID: userID}, nil
+}
+
+// activeBreakGlass 报告 userID 是否持有实例生效中、未到期的受控访问授权，且仍是该租户的有效成员。
+func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, instanceID, userID string) (bool, error) {
+	ok := false
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		if _, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
+			TenantID: tenantID, InstanceID: instanceID, RequesterID: userID, Now: ts(s.clock.Now()),
+		}); err != nil {
+			return err
+		}
+		m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: userID})
+		if err != nil {
+			return err
+		}
+		ok = m.Status == "active"
+		return nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return ok, err
 }
 
 // InstanceReachable 按实例状态判断能否转发请求（需求文档 §7.4）：运行中可以；启动、唤醒中返回 INSTANCE_WAKING

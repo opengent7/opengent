@@ -13,6 +13,9 @@ from typing import (
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.tenant_security_policy_break_glass_approval import (
+    TenantSecurityPolicyBreakGlassApproval,
+)
 from ..models.tenant_security_policy_min_sandbox_level import (
     TenantSecurityPolicyMinSandboxLevel,
 )
@@ -31,11 +34,15 @@ class TenantSecurityPolicy:
             allow_direct_model_keys (Union[Unset, bool]): 是否允许模型供应商以"直接注入"方式使用 Key（需求文档 §6.5，D-057）；省略时为
                 true。关闭时本租户不能存在直接注入的
                 供应商（否则 `INVALID_STATE`，`details.model_provider_ids` 列出它们），实例只经凭据代换使用模型。
+            break_glass_approval (Union[Unset, TenantSecurityPolicyBreakGlassApproval]): 受控访问的审批方式（需求文档
+                §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
+                30 分钟内批准，超时自动拒绝。
      """
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
     allow_member_capabilities: bool
     allow_direct_model_keys: Union[Unset, bool] = UNSET
+    break_glass_approval: Union[Unset, TenantSecurityPolicyBreakGlassApproval] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -49,6 +56,11 @@ class TenantSecurityPolicy:
 
         allow_direct_model_keys = self.allow_direct_model_keys
 
+        break_glass_approval: Union[Unset, str] = UNSET
+        if not isinstance(self.break_glass_approval, Unset):
+            break_glass_approval = self.break_glass_approval.value
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -58,6 +70,8 @@ class TenantSecurityPolicy:
         })
         if allow_direct_model_keys is not UNSET:
             field_dict["allow_direct_model_keys"] = allow_direct_model_keys
+        if break_glass_approval is not UNSET:
+            field_dict["break_glass_approval"] = break_glass_approval
 
         return field_dict
 
@@ -75,10 +89,21 @@ class TenantSecurityPolicy:
 
         allow_direct_model_keys = d.pop("allow_direct_model_keys", UNSET)
 
+        _break_glass_approval = d.pop("break_glass_approval", UNSET)
+        break_glass_approval: Union[Unset, TenantSecurityPolicyBreakGlassApproval]
+        if isinstance(_break_glass_approval,  Unset):
+            break_glass_approval = UNSET
+        else:
+            break_glass_approval = TenantSecurityPolicyBreakGlassApproval(_break_glass_approval)
+
+
+
+
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
             allow_direct_model_keys=allow_direct_model_keys,
+            break_glass_approval=break_glass_approval,
         )
 
 

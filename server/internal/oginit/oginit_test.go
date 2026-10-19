@@ -40,6 +40,8 @@ type fakeAgent struct {
 	plan         json.RawMessage
 	plans        []json.RawMessage
 	scopes       []string
+	label        string
+	revokedLabel string
 	syncErr      error
 	fileWrites   int
 	secretWrites int
@@ -88,11 +90,15 @@ func (f *fakeAgent) WriteFiles(_ context.Context, files []File) error {
 	return nil
 }
 
-func (f *fakeAgent) IssuePairing(_ context.Context, scopes []string) (*Pairing, error) {
-	f.scopes = scopes
+func (f *fakeAgent) IssuePairing(_ context.Context, scopes []string, label string) (*Pairing, error) {
+	f.scopes, f.label = scopes, label
 	return &Pairing{ID: "p1", Credential: "secret-cred", Scopes: scopes}, nil
 }
-func (f *fakeAgent) RevokeSessions(context.Context) (int, error) { return 3, nil }
+
+func (f *fakeAgent) RevokeSessions(_ context.Context, label string) (int, error) {
+	f.revokedLabel = label
+	return 3, nil
+}
 
 func (f *fakeAgent) IssueSession(_ context.Context, scopes []string, ttl, label string) (string, error) {
 	switch {
@@ -175,6 +181,28 @@ func TestHandle(t *testing.T) {
 		if strings.HasPrefix(sc, "access:") || strings.HasPrefix(sc, "relay:") {
 			t.Fatalf("member scopes must not include %s", sc)
 		}
+	}
+	if ag.label != "opengent" {
+		t.Fatalf("member pairing label = %q", ag.label)
+	}
+	// 受控访问（M5 B1）：只能取只读范围，标签必须是 opengent-break-glass-<授权 ID>。
+	const label = "opengent-break-glass-bkg_01m5abcdefghjkmnpqrstvwxyz"
+	r = s.Handle(ctx, Request{Op: OpIssuePairing, Scopes: []string{"orchestration:read", "filesystem:read"}, Label: label})
+	if !r.OK || ag.label != label || len(ag.scopes) != 2 || ag.scopes[1] != "filesystem:read" {
+		t.Fatalf("break-glass pairing: %+v scopes=%v label=%q", r, ag.scopes, ag.label)
+	}
+	for _, bad := range []Request{
+		{Op: OpIssuePairing, Scopes: []string{"orchestration:operate"}, Label: label},
+		{Op: OpIssuePairing, Scopes: []string{"orchestration:read"}, Label: "opengent"},
+		{Op: OpIssuePairing, Label: label},
+		{Op: OpRevokeSessions, Label: "opengent"},
+	} {
+		if r := s.Handle(ctx, bad); r.OK {
+			t.Fatalf("request %+v must be rejected", bad)
+		}
+	}
+	if r := s.Handle(ctx, Request{Op: OpRevokeSessions, Label: label}); !r.OK || ag.revokedLabel != label {
+		t.Fatalf("labeled revoke: %+v %q", r, ag.revokedLabel)
 	}
 	if r := s.Handle(ctx, Request{Op: OpRevokeSessions}); !r.OK || r.Revoked != 3 {
 		t.Fatalf("revoke: %+v", r)

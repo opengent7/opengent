@@ -19,41 +19,63 @@ func TestDeletePreservesResourcesWhenStopFails(t *testing.T) {
 			base := t.TempDir()
 			rootfs := filepath.Join(base, "rootfs")
 			for _, dir := range []string{filepath.Join(rootfs, "etc"), filepath.Join(base, "units")} {
-				if err := os.MkdirAll(dir, 0o700); err != nil { t.Fatal(err) }
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
 			}
 			for _, file := range []string{"passwd", "group"} {
-				if err := os.WriteFile(filepath.Join(rootfs, "etc", file), nil, 0o600); err != nil { t.Fatal(err) }
+				if err := os.WriteFile(filepath.Join(rootfs, "etc", file), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			host := &fakeHost{active: map[string]bool{}}
 			ns := &fakeNetNS{created: map[string]bool{}}
 			egress := &fakeEgress{started: map[string]netip.Addr{}}
 			p, err := New(Options{
 				DataDir: filepath.Join(base, "data"), UnitDir: filepath.Join(base, "units"), Run: host.run,
-				Pull: func(context.Context, string) (string, error) { return rootfs, nil },
+				Pull:  func(context.Context, string) (string, error) { return rootfs, nil },
 				Chown: func(string, int, int) error { return nil }, NetNS: ns, Egress: egress,
 			})
-			if err != nil { t.Fatal(err) }
+			if err != nil {
+				t.Fatal(err)
+			}
 			ctx := context.Background()
 			spec := docker.Spec{InstanceID: "ins_stop_failure", TenantID: "tnt_test", Image: "runtime"}
-			if err := p.Ensure(ctx, spec); err != nil { t.Fatal(err) }
+			if err := p.Ensure(ctx, spec); err != nil {
+				t.Fatal(err)
+			}
 			before, _ := p.lookup(spec.InstanceID)
 			stopErr := errors.New("systemd bus unavailable")
 			p.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-				if name == "systemctl" && len(args) > 0 && args[0] == "stop" { return nil, stopErr }
+				if name == "systemctl" && len(args) > 0 && args[0] == "stop" {
+					return nil, stopErr
+				}
 				return host.run(ctx, name, args...)
 			}
-			if err := p.Delete(ctx, spec.InstanceID, keepVolume); !errors.Is(err, stopErr) { t.Fatalf("delete: %v", err) }
-			for _, path := range []string{p.instanceDir(spec.InstanceID), filepath.Join(p.o.UnitDir, UnitName(spec.InstanceID))} {
-				if _, err := os.Stat(path); err != nil { t.Fatalf("resource removed after failed stop: %s: %v", path, err) }
+			if err := p.Delete(ctx, spec.InstanceID, keepVolume); !errors.Is(err, stopErr) {
+				t.Fatalf("delete: %v", err)
 			}
-			if after, ok := p.lookup(spec.InstanceID); !ok || after != before { t.Fatal("instance allocation changed after failed stop") }
+			for _, path := range []string{p.instanceDir(spec.InstanceID), filepath.Join(p.o.UnitDir, UnitName(spec.InstanceID))} {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("resource removed after failed stop: %s: %v", path, err)
+				}
+			}
+			if after, ok := p.lookup(spec.InstanceID); !ok || after != before {
+				t.Fatal("instance allocation changed after failed stop")
+			}
 			if !ns.created[nsName(spec.InstanceID)] || !egress.started[spec.InstanceID].IsValid() || !host.active[UnitName(spec.InstanceID)] {
 				t.Fatal("running instance lost its namespace or egress after failed stop")
 			}
 			p.o.Run = host.run
-			if err := p.Delete(ctx, spec.InstanceID, keepVolume); err != nil { t.Fatalf("retry delete: %v", err) }
-			if host.active[UnitName(spec.InstanceID)] { t.Fatal("retry did not stop the workload") }
-			if _, ok := p.lookup(spec.InstanceID); ok != keepVolume { t.Fatalf("retry allocation kept=%v, want %v", ok, keepVolume) }
+			if err := p.Delete(ctx, spec.InstanceID, keepVolume); err != nil {
+				t.Fatalf("retry delete: %v", err)
+			}
+			if host.active[UnitName(spec.InstanceID)] {
+				t.Fatal("retry did not stop the workload")
+			}
+			if _, ok := p.lookup(spec.InstanceID); ok != keepVolume {
+				t.Fatalf("retry allocation kept=%v, want %v", ok, keepVolume)
+			}
 		})
 	}
 }

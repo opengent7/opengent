@@ -114,7 +114,7 @@ def sync_detailed(
      租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
     已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
     `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-    出站网络策略与 Break-glass 审批方式随对应功能提供。
+    `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 
     Args:
@@ -157,7 +157,7 @@ def sync(
      租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
     已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
     `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-    出站网络策略与 Break-glass 审批方式随对应功能提供。
+    `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 
     Args:
@@ -195,7 +195,7 @@ async def asyncio_detailed(
      租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
     已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
     `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-    出站网络策略与 Break-glass 审批方式随对应功能提供。
+    `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 
     Args:
@@ -238,7 +238,7 @@ async def asyncio(
      租户管理员（需求文档 §6.8.5）。最低沙箱等级对之后创建的实例生效：实例的沙箱等级取规格与租户最低等级中较强者；
     已有实例保持创建时的等级，重建后按新等级运行。提高最低等级时，本租户不能存在低于该等级的实例规格，否则返回
     `INVALID_STATE`（`details.instance_classes` 列出这些规格），需先修改或删除规格。
-    出站网络策略与 Break-glass 审批方式随对应功能提供。
+    `break_glass_approval` 是受控访问的审批方式（需求文档 §7.3）；省略时保持不变。修改后通知租户全体成员（站内信与邮件）。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
 
     Args:

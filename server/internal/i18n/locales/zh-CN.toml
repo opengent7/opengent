@@ -189,3 +189,104 @@ other = """你好，
 继续使用（唤醒或启动并访问）即可取消本次回收：
 {{.URL}}
 """
+
+[notification.break_glass_granted.title]
+other = "管理员正在受控访问你的实例：{{.Instance}}"
+[notification.break_glass_granted.body]
+other = "{{.Requester}}（{{.RequesterEmail}}）获得了实例「{{.Instance}}」的只读受控访问，到期时间 {{.ExpiresAt}}。原因：{{.Reason}}。如有异议，可以随时吊销。"
+[mail.break_glass_granted.subject]
+other = "管理员正在受控访问你的实例：{{.Instance}}"
+[mail.break_glass_granted.body]
+other = """你好，
+
+{{.Requester}}（{{.RequesterEmail}}）获得了你的实例「{{.Instance}}」的只读受控访问，有效期 {{.Minutes}} 分钟，到期时间 {{.ExpiresAt}}。
+原因：{{.Reason}}
+
+受控访问只能查看会话与（如果申请时选择）文件，不能操作实例，全程审计。如有异议，可以随时吊销：
+{{.URL}}
+"""
+[notification.break_glass_approval_requested.title]
+other = "受控访问申请待你审批：{{.Instance}}"
+[notification.break_glass_approval_requested.body]
+other = "{{.Requester}}（{{.RequesterEmail}}）申请只读访问实例「{{.Instance}}」{{.Minutes}} 分钟。原因：{{.Reason}}。请在 {{.Deadline}} 之前批准或拒绝，超时自动拒绝。"
+[mail.break_glass_approval_requested.subject]
+other = "受控访问申请待你审批：{{.Instance}}"
+[mail.break_glass_approval_requested.body]
+other = """你好，
+
+{{.Requester}}（{{.RequesterEmail}}）申请只读访问你的实例「{{.Instance}}」{{.Minutes}} 分钟。
+原因：{{.Reason}}
+
+请在 {{.Deadline}} 之前批准或拒绝，超时自动拒绝：
+{{.URL}}
+"""
+[notification.break_glass_approved.title]
+other = "受控访问已批准：{{.Instance}}"
+[notification.break_glass_approved.body]
+other = "实例「{{.Instance}}」的所有者批准了你的受控访问申请，到期时间 {{.ExpiresAt}}。"
+[mail.break_glass_approved.subject]
+other = "受控访问已批准：{{.Instance}}"
+[mail.break_glass_approved.body]
+other = """你好，
+
+实例「{{.Instance}}」的所有者批准了你的受控访问申请，到期时间 {{.ExpiresAt}}：
+{{.URL}}
+"""
+[notification.break_glass_denied.title]
+other = "受控访问被拒绝：{{.Instance}}"
+[notification.break_glass_denied.body]
+other = "实例「{{.Instance}}」的所有者拒绝了你的受控访问申请。"
+[mail.break_glass_denied.subject]
+other = "受控访问被拒绝：{{.Instance}}"
+[mail.break_glass_denied.body]
+other = """你好，
+
+实例「{{.Instance}}」的所有者拒绝了你的受控访问申请。
+"""
+[notification.break_glass_revoked.title]
+other = "受控访问已吊销：{{.Instance}}"
+[notification.break_glass_revoked.body]
+other = "{{.Requester}} 对实例「{{.Instance}}」的受控访问已被吊销。"
+[mail.break_glass_revoked.subject]
+other = "受控访问已吊销：{{.Instance}}"
+[mail.break_glass_revoked.body]
+other = """你好，
+
+{{.Requester}} 对实例「{{.Instance}}」的受控访问已被吊销。
+"""
+[notification.break_glass_expired.title]
+other = "受控访问已到期：{{.Instance}}"
+[notification.break_glass_expired.body]
+other = "你对实例「{{.Instance}}」的受控访问已到期，连接已断开。"
+[mail.break_glass_expired.subject]
+other = "受控访问已到期：{{.Instance}}"
+[mail.break_glass_expired.body]
+other = """你好，
+
+你对实例「{{.Instance}}」的受控访问已到期，连接已断开。
+"""
+[notification.break_glass_approval_timeout.title]
+other = "受控访问申请已超时：{{.Instance}}"
+[notification.break_glass_approval_timeout.body]
+other = "实例「{{.Instance}}」的所有者没有在截止时间前批准，你的受控访问申请已自动拒绝。"
+[mail.break_glass_approval_timeout.subject]
+other = "受控访问申请已超时：{{.Instance}}"
+[mail.break_glass_approval_timeout.body]
+other = """你好，
+
+实例「{{.Instance}}」的所有者没有在截止时间前批准，你的受控访问申请已自动拒绝。
+"""
+[notification.break_glass_policy_changed.title]
+other = "受控访问的审批方式已修改"
+[notification.break_glass_policy_changed.body]
+other = "{{.Tenant}} 的管理员把受控访问（Break-glass）的审批方式改为：{{if .OwnerApproval}}需实例所有者批准{{else}}立即生效并通知实例所有者{{end}}。"
+[mail.break_glass_policy_changed.subject]
+other = "受控访问的审批方式已修改"
+[mail.break_glass_policy_changed.body]
+other = """你好，
+
+{{.Tenant}} 的管理员把受控访问（Break-glass）的审批方式改为：{{if .OwnerApproval}}需实例所有者批准，超时未批准自动拒绝{{else}}立即生效，并通知实例所有者{{end}}。
+
+受控访问用于排障：管理员填写原因后，限时只读查看你的实例，全程审计。
+{{.URL}}
+"""

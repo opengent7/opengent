@@ -189,3 +189,104 @@ Your instance {{.Instance}} has not been used for a long time and will be reclai
 Using it again (wake or start it and open it) cancels this reclaim:
 {{.URL}}
 """
+
+[notification.break_glass_granted.title]
+other = "An admin has break-glass access to your instance: {{.Instance}}"
+[notification.break_glass_granted.body]
+other = "{{.Requester}} ({{.RequesterEmail}}) has read-only break-glass access to instance {{.Instance}} until {{.ExpiresAt}}. Reason: {{.Reason}}. You can revoke it at any time."
+[mail.break_glass_granted.subject]
+other = "An admin has break-glass access to your instance: {{.Instance}}"
+[mail.break_glass_granted.body]
+other = """Hello,
+
+{{.Requester}} ({{.RequesterEmail}}) has read-only break-glass access to your instance {{.Instance}} for {{.Minutes}} minutes, until {{.ExpiresAt}}.
+Reason: {{.Reason}}
+
+Break-glass access can only view sessions and, if requested, files. It cannot operate the instance, and everything is audited. You can revoke it at any time:
+{{.URL}}
+"""
+[notification.break_glass_approval_requested.title]
+other = "Break-glass request awaiting your approval: {{.Instance}}"
+[notification.break_glass_approval_requested.body]
+other = "{{.Requester}} ({{.RequesterEmail}}) requests read-only access to instance {{.Instance}} for {{.Minutes}} minutes. Reason: {{.Reason}}. Approve or deny before {{.Deadline}}; otherwise it is denied automatically."
+[mail.break_glass_approval_requested.subject]
+other = "Break-glass request awaiting your approval: {{.Instance}}"
+[mail.break_glass_approval_requested.body]
+other = """Hello,
+
+{{.Requester}} ({{.RequesterEmail}}) requests read-only access to your instance {{.Instance}} for {{.Minutes}} minutes.
+Reason: {{.Reason}}
+
+Approve or deny before {{.Deadline}}; otherwise it is denied automatically:
+{{.URL}}
+"""
+[notification.break_glass_approved.title]
+other = "Break-glass access approved: {{.Instance}}"
+[notification.break_glass_approved.body]
+other = "The owner of instance {{.Instance}} approved your break-glass request. It expires at {{.ExpiresAt}}."
+[mail.break_glass_approved.subject]
+other = "Break-glass access approved: {{.Instance}}"
+[mail.break_glass_approved.body]
+other = """Hello,
+
+The owner of instance {{.Instance}} approved your break-glass request. It expires at {{.ExpiresAt}}:
+{{.URL}}
+"""
+[notification.break_glass_denied.title]
+other = "Break-glass access denied: {{.Instance}}"
+[notification.break_glass_denied.body]
+other = "The owner of instance {{.Instance}} denied your break-glass request."
+[mail.break_glass_denied.subject]
+other = "Break-glass access denied: {{.Instance}}"
+[mail.break_glass_denied.body]
+other = """Hello,
+
+The owner of instance {{.Instance}} denied your break-glass request.
+"""
+[notification.break_glass_revoked.title]
+other = "Break-glass access revoked: {{.Instance}}"
+[notification.break_glass_revoked.body]
+other = "Break-glass access to instance {{.Instance}} by {{.Requester}} has been revoked."
+[mail.break_glass_revoked.subject]
+other = "Break-glass access revoked: {{.Instance}}"
+[mail.break_glass_revoked.body]
+other = """Hello,
+
+Break-glass access to instance {{.Instance}} by {{.Requester}} has been revoked.
+"""
+[notification.break_glass_expired.title]
+other = "Break-glass access expired: {{.Instance}}"
+[notification.break_glass_expired.body]
+other = "Your break-glass access to instance {{.Instance}} has expired and the connection was closed."
+[mail.break_glass_expired.subject]
+other = "Break-glass access expired: {{.Instance}}"
+[mail.break_glass_expired.body]
+other = """Hello,
+
+Your break-glass access to instance {{.Instance}} has expired and the connection was closed.
+"""
+[notification.break_glass_approval_timeout.title]
+other = "Break-glass request timed out: {{.Instance}}"
+[notification.break_glass_approval_timeout.body]
+other = "The owner of instance {{.Instance}} did not approve before the deadline, so your break-glass request was denied automatically."
+[mail.break_glass_approval_timeout.subject]
+other = "Break-glass request timed out: {{.Instance}}"
+[mail.break_glass_approval_timeout.body]
+other = """Hello,
+
+The owner of instance {{.Instance}} did not approve before the deadline, so your break-glass request was denied automatically.
+"""
+[notification.break_glass_policy_changed.title]
+other = "Break-glass approval setting changed"
+[notification.break_glass_policy_changed.body]
+other = "An admin of {{.Tenant}} changed break-glass approval to: {{if .OwnerApproval}}the instance owner must approve{{else}}access starts immediately and the instance owner is notified{{end}}."
+[mail.break_glass_policy_changed.subject]
+other = "Break-glass approval setting changed"
+[mail.break_glass_policy_changed.body]
+other = """Hello,
+
+An admin of {{.Tenant}} changed break-glass approval to: {{if .OwnerApproval}}the instance owner must approve, and requests not approved in time are denied automatically{{else}}access starts immediately and the instance owner is notified{{end}}.
+
+Break-glass access is for troubleshooting: after giving a reason, an admin can view your instance read-only for a limited time, and everything is audited.
+{{.URL}}
+"""

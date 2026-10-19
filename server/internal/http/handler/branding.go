@@ -32,7 +32,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 	}
 	v, err := a.Tenants.SetSecurityPolicy(ctx, domain.SecurityPolicy{
 		MinSandboxLevel: string(req.Body.MinSandboxLevel), AllowMemberCapabilities: req.Body.AllowMemberCapabilities,
-		AllowDirectModelKeys: allowDirect,
+		AllowDirectModelKeys: allowDirect, BreakGlassApproval: string(deref(req.Body.BreakGlassApproval)),
 	})
 	if err != nil {
 		return nil, err

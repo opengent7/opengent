@@ -1,8 +1,8 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 V4：凭据使用方式与下发规则）
-> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go
+> 最后核对：2026-10-19（M5 B1：受控访问）
+> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
 
@@ -35,12 +35,18 @@ Gateway 按 `Host` 分流：
 
 优先级：请求头 > 票据（仅 WebSocket 升级）> Cookie。每次校验都检查：登录会话未吊销、用户未停用且已修改初始密码、租户未停用、用户是实例所有者、所有者仍是租户有效成员与项目成员。因此会话吊销、成员停用、移出项目后，已发出的 Cookie 立即失效。
 
+### 受控访问（Break-glass）
+
+持有实例生效中、未到期的受控访问授权的申请人，按所有者同样的方式通过平台层鉴权（Access Token、`og_ticket` 与 `og_gw`），申请人须仍是该租户的有效成员。授权到期或吊销后，下一次请求与已建立连接的定期重验都会拒绝。
+
+申请人经 `POST /break-glass-grants/{id}:connect` 拿到的配对凭据只含 `orchestration:read`（申请时选择文件时另加 `filesystem:read`），带标签 `opengent-break-glass-<授权 ID>`。授权结束后，回收任务按标签吊销实例内的这类会话。规则见 `spec-access-control.md`"受控访问"。
+
 ### 授权结果
 
 | 情况 | 响应 |
 | --- | --- |
 | 没有平台层凭据、凭据无效、票据已使用或不属于该实例 | `401 UNAUTHENTICATED` |
-| 不是实例所有者（包括租户管理员、超级管理员、其他租户的用户），或实例不存在 | `404 NOT_FOUND`（成员私有，PRD §3.2；Break-glass 为 P1） |
+| 不是实例所有者（包括租户管理员、超级管理员、其他租户的用户），也没有该实例生效中的受控访问授权，或实例不存在 | `404 NOT_FOUND`（成员私有，PRD §3.2） |
 | 所有者已被停用或移出项目 | `403 PERMISSION_DENIED` |
 | 租户已停用 | `403 TENANT_SUSPENDED` |
 | 只有 Cookie 的状态变更请求（非 GET / HEAD）或 WebSocket 升级 | `403 PERMISSION_DENIED` |

@@ -69,11 +69,11 @@ func (a *directCapabilityAgent) SyncCapabilities(context.Context, json.RawMessag
 	return nil, nil
 }
 
-func (*directCapabilityAgent) IssuePairing(context.Context, []string) (*oginit.Pairing, error) {
+func (*directCapabilityAgent) IssuePairing(context.Context, []string, string) (*oginit.Pairing, error) {
 	return nil, nil
 }
 
-func (*directCapabilityAgent) RevokeSessions(context.Context) (int, error) { return 0, nil }
+func (*directCapabilityAgent) RevokeSessions(context.Context, string) (int, error) { return 0, nil }
 
 func (*directCapabilityAgent) IssueSession(context.Context, []string, string, string) (string, error) {
 	return "", nil

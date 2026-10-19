@@ -131,6 +131,23 @@ func (c *Client) IssuePairing(ctx context.Context) (Pairing, error) {
 	return out, err
 }
 
+// IssueBreakGlassPairing 签发受控访问（Break-glass）的只读配对凭据：范围只能取 orchestration:read / filesystem:read，
+// 经它建立的会话带 label，可按标签单独吊销。旧版 Runtime Agent 忽略请求体并签发成员凭据，调用方必须核对返回的范围。
+func (c *Client) IssueBreakGlassPairing(ctx context.Context, scopes []string, label string) (Pairing, error) {
+	var out Pairing
+	err := c.do(ctx, http.MethodPost, "/v1/pairing", map[string]any{"scopes": scopes, "label": label}, &out, http.StatusOK)
+	return out, err
+}
+
+// RevokeLabeledSessions 只吊销带该标签的 T3 会话（受控访问到期或吊销），返回吊销数量。
+func (c *Client) RevokeLabeledSessions(ctx context.Context, label string) (int, error) {
+	var out struct {
+		Revoked int `json:"revoked"`
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/sessions:revoke", map[string]string{"label": label}, &out, http.StatusOK)
+	return out.Revoked, err
+}
+
 // RevokeSessions 吊销实例内的全部 T3 会话，返回吊销数量。
 func (c *Client) RevokeSessions(ctx context.Context) (int, error) {
 	var out struct {

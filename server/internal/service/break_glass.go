@@ -1,0 +1,585 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/i18n"
+	"github.com/opengent7/opengent/server/internal/notify"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// BreakGlassRuntime 是受控访问在实例侧需要的操作（*lifecycle.Controller 满足）。
+type BreakGlassRuntime interface {
+	IssueBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, scopes []string, label string) (runtimeagent.Pairing, error)
+	RevokeBreakGlassSessions(ctx context.Context, inst sqlc.AgentInstance, label string) error
+}
+
+// BreakGlassService 实现受控访问（Break-glass，需求文档 §3.2、§7.3，M5 B1）：管理员填写原因后限时只读进入他人实例，
+// 默认只通知所有者，租户可以改为需所有者审批；全程审计。
+type BreakGlassService struct {
+	store     Store
+	audit     *audit.Recorder
+	clock     clock.Clock
+	notifier  *notify.Notifier
+	instances *InstanceService
+	runtime   BreakGlassRuntime
+	logger    *slog.Logger
+}
+
+// NewBreakGlassService 创建 BreakGlassService。notifier 为 nil 时不发通知；runtime 为 nil 时不能连接（503）。
+func NewBreakGlassService(s Store, rec *audit.Recorder, c clock.Clock, n *notify.Notifier, instances *InstanceService,
+	runtime BreakGlassRuntime, logger *slog.Logger,
+) *BreakGlassService {
+	return &BreakGlassService{store: s, audit: rec, clock: c, notifier: n, instances: instances, runtime: runtime, logger: logger}
+}
+
+// BreakGlassLabel 是受控访问会话在实例内的标签，到期或吊销时按标签单独吊销。
+func BreakGlassLabel(grantID string) string { return "opengent-break-glass-" + grantID }
+
+// BreakGlassFilter 是列表的筛选条件。
+type BreakGlassFilter struct {
+	InstanceID, Status string
+}
+
+// BreakGlassPage 是一页授权。
+type BreakGlassPage struct {
+	Items         []sqlc.BreakGlassGrant
+	NextPageToken string
+}
+
+// pendingNotice 是事务提交后要发送的邮件。
+type pendingNotice struct {
+	to, locale, key string
+	data            map[string]any
+}
+
+func timePtrTS(t *time.Time) pgtype.Timestamptz {
+	if t == nil {
+		return pgtype.Timestamptz{}
+	}
+	return ts(*t)
+}
+
+// Create 申请受控访问：租户管理员或实例所在项目的项目管理员，所有者本人不需要。
+func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req domain.BreakGlassRequest) (sqlc.BreakGlassGrant, error) {
+	req, err := req.Normalize()
+	if err != nil {
+		field := "reason"
+		if errors.Is(err, domain.ErrBreakGlassDuration) {
+			field = "duration_minutes"
+		}
+		return sqlc.BreakGlassGrant{}, invalidArgument(field, err)
+	}
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return sqlc.BreakGlassGrant{}, err
+	}
+	var (
+		out    sqlc.BreakGlassGrant
+		notice *pendingNotice
+	)
+	now := s.clock.Now()
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.NotFound("instance")
+		}
+		if err != nil {
+			return err
+		}
+		admin, err := instanceAccess(ctx, q, inst, p)
+		if err != nil {
+			return err
+		}
+		if inst.OwnerID == p.UserID {
+			return invalidArgument("instance", errors.New("the owner enters the instance directly and does not need break-glass access"))
+		}
+		if !admin {
+			return errs.New(errs.CodePermissionDenied, "only tenant admins and project admins can request break-glass access")
+		}
+		raw, err := q.GetTenantSecurityPolicy(ctx, sc.TenantID)
+		if err != nil {
+			return err
+		}
+		policy, err := domain.ParseSecurityPolicy(raw)
+		if err != nil {
+			return err
+		}
+		status, deadline, activated, expires := domain.BreakGlassStart(policy.BreakGlassApproval, req.DurationMinutes, now)
+		out, err = q.CreateBreakGlassGrant(ctx, sqlc.CreateBreakGlassGrantParams{
+			ID: ids.New(ids.BreakGlassGrant), TenantID: sc.TenantID, ProjectID: inst.ProjectID, InstanceID: inst.ID,
+			OwnerID: inst.OwnerID, RequesterID: p.UserID, Reason: req.Reason, DurationMinutes: int32(req.DurationMinutes), //nolint:gosec // 15–240
+			IncludeFilesystem: req.IncludeFilesystem, ApprovalMode: policy.BreakGlassApproval, Status: status,
+			ApprovalDeadline: timePtrTS(deadline), ActivatedAt: timePtrTS(activated), ExpiresAt: timePtrTS(expires),
+		})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "you already have a pending or active break-glass grant on this instance")
+		}
+		if err != nil {
+			return err
+		}
+		key := "break_glass_granted"
+		if status == domain.BreakGlassPending {
+			key = "break_glass_approval_requested"
+		}
+		if notice, err = s.notifyUser(ctx, q, out, inst, out.OwnerID, key, now); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "createBreakGlassGrant", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{
+				"grant_id": out.ID, "reason": req.Reason, "duration_minutes": req.DurationMinutes,
+				"include_filesystem": req.IncludeFilesystem, "approval_mode": policy.BreakGlassApproval, "status": status,
+			},
+		})
+	})
+	if err != nil {
+		return sqlc.BreakGlassGrant{}, fmt.Errorf("break-glass for %s: %w", instanceID, err)
+	}
+	s.sendMail(ctx, notice)
+	return out, nil
+}
+
+// visibility 是调用者能看到的授权范围。
+type visibility struct {
+	all     bool
+	managed []string
+}
+
+func (s *BreakGlassService) visibility(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (visibility, error) {
+	if authz.CanTenant(p, authz.InstanceListAll) == nil {
+		return visibility{all: true}, nil
+	}
+	roles, err := q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: tenantID, UserID: p.UserID})
+	if err != nil {
+		return visibility{}, err
+	}
+	v := visibility{managed: []string{}}
+	for _, r := range roles {
+		if r.Role == authz.ProjectAdmin {
+			v.managed = append(v.managed, r.ProjectID)
+		}
+	}
+	return v, nil
+}
+
+func (v visibility) sees(g sqlc.BreakGlassGrant, userID string) bool {
+	if v.all || g.RequesterID == userID || g.OwnerID == userID {
+		return true
+	}
+	for _, id := range v.managed {
+		if id == g.ProjectID {
+			return true
+		}
+	}
+	return false
+}
+
+// List 返回调用者能看到的授权，按创建时间倒序。
+func (s *BreakGlassService) List(ctx context.Context, f BreakGlassFilter, pageSize int, pageToken string) (*BreakGlassPage, error) {
+	switch f.Status {
+	case "", domain.BreakGlassPending, domain.BreakGlassActive, domain.BreakGlassDenied, domain.BreakGlassExpired, domain.BreakGlassRevoked:
+	default:
+		return nil, invalidArgument("status", errors.New("unknown status"))
+	}
+	cur, err := pagination.Decode(pageToken)
+	if err != nil {
+		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+	}
+	at, id, err := cursorArgs(cur)
+	if err != nil {
+		return nil, err
+	}
+	size := pagination.PageSize(pageSize)
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rows []sqlc.BreakGlassGrant
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		v, err := s.visibility(ctx, q, sc.TenantID, p)
+		if err != nil {
+			return err
+		}
+		rows, err = q.ListBreakGlassGrants(ctx, sqlc.ListBreakGlassGrantsParams{
+			TenantID: sc.TenantID, All: v.all, UserID: p.UserID, ManagedProjectIds: v.managed,
+			InstanceID: optText(f.InstanceID), Status: optText(f.Status), BeforeCreatedAt: at, BeforeID: id,
+			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
+		})
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list break-glass grants: %w", err)
+	}
+	page := &BreakGlassPage{Items: rows}
+	if len(rows) > size {
+		page.Items = rows[:size]
+		last := page.Items[size-1]
+		page.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339Nano), ID: last.ID})
+	}
+	return page, nil
+}
+
+// Get 返回一个授权；看不到时 NOT_FOUND。
+func (s *BreakGlassService) Get(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return sqlc.BreakGlassGrant{}, err
+	}
+	var out sqlc.BreakGlassGrant
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		var err error
+		out, err = s.load(ctx, q, sc.TenantID, grantID, p, false)
+		return err
+	})
+	return out, err
+}
+
+func (s *BreakGlassService) load(ctx context.Context, q *sqlc.Queries, tenantID, grantID string, p authz.Principal, lock bool) (sqlc.BreakGlassGrant, error) {
+	var (
+		g   sqlc.BreakGlassGrant
+		err error
+	)
+	if lock {
+		g, err = q.GetBreakGlassGrantForUpdate(ctx, sqlc.GetBreakGlassGrantForUpdateParams{TenantID: tenantID, ID: grantID})
+	} else {
+		g, err = q.GetBreakGlassGrant(ctx, sqlc.GetBreakGlassGrantParams{TenantID: tenantID, ID: grantID})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return g, errs.NotFound("break-glass grant")
+	}
+	if err != nil {
+		return g, err
+	}
+	v, err := s.visibility(ctx, q, tenantID, p)
+	if err != nil {
+		return g, err
+	}
+	if !v.sees(g, p.UserID) {
+		return g, errs.NotFound("break-glass grant")
+	}
+	return g, nil
+}
+
+// Approve 由实例所有者批准待审批的申请，授权立即生效。
+func (s *BreakGlassService) Approve(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error) {
+	return s.decide(ctx, grantID, true)
+}
+
+// Deny 由实例所有者拒绝待审批的申请。
+func (s *BreakGlassService) Deny(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error) {
+	return s.decide(ctx, grantID, false)
+}
+
+func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve bool) (sqlc.BreakGlassGrant, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return sqlc.BreakGlassGrant{}, err
+	}
+	now := s.clock.Now()
+	var (
+		out    sqlc.BreakGlassGrant
+		notice *pendingNotice
+	)
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		g, err := s.load(ctx, q, sc.TenantID, grantID, p, true)
+		if err != nil {
+			return err
+		}
+		if g.OwnerID != p.UserID {
+			return errs.New(errs.CodePermissionDenied, "only the instance owner can approve or deny break-glass access")
+		}
+		if g.Status != domain.BreakGlassPending || (g.ApprovalDeadline.Valid && !g.ApprovalDeadline.Time.After(now)) {
+			return errs.New(errs.CodeInvalidState, "the grant is not waiting for approval").WithDetails(map[string]any{"status": g.Status})
+		}
+		params := sqlc.DecideBreakGlassGrantParams{
+			Status: domain.BreakGlassDenied, Now: ts(now), DecidedBy: text(p.UserID), TenantID: sc.TenantID, ID: g.ID,
+		}
+		action, key := "denyBreakGlassGrant", "break_glass_denied"
+		if approve {
+			params.Status, params.ActivatedAt = domain.BreakGlassActive, ts(now)
+			params.ExpiresAt = ts(now.Add(time.Duration(g.DurationMinutes) * time.Minute))
+			action, key = "approveBreakGlassGrant", "break_glass_approved"
+		}
+		if out, err = q.DecideBreakGlassGrant(ctx, params); err != nil {
+			return err
+		}
+		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: g.InstanceID})
+		if err != nil {
+			return err
+		}
+		if notice, err = s.notifyUser(ctx, q, out, inst, out.RequesterID, key, now); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: action, ResourceType: "instance", ResourceID: g.InstanceID, Params: map[string]any{"grant_id": g.ID},
+		})
+	})
+	if err != nil {
+		return sqlc.BreakGlassGrant{}, fmt.Errorf("decide break-glass grant %s: %w", grantID, err)
+	}
+	s.sendMail(ctx, notice)
+	return out, nil
+}
+
+// Revoke 吊销待审批或生效中的授权：所有者、申请人或租户管理员。Gateway 立即拒绝，实例内的会话随后吊销。
+func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return sqlc.BreakGlassGrant{}, err
+	}
+	now := s.clock.Now()
+	var (
+		out    sqlc.BreakGlassGrant
+		inst   sqlc.AgentInstance
+		notice *pendingNotice
+	)
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		g, err := s.load(ctx, q, sc.TenantID, grantID, p, true)
+		if err != nil {
+			return err
+		}
+		if g.OwnerID != p.UserID && g.RequesterID != p.UserID && authz.CanTenant(p, authz.InstanceListAll) != nil {
+			return errs.New(errs.CodePermissionDenied, "only the owner, the requester or a tenant admin can revoke the grant")
+		}
+		if g.Status != domain.BreakGlassPending && g.Status != domain.BreakGlassActive {
+			return errs.New(errs.CodeInvalidState, "the grant has already ended").WithDetails(map[string]any{"status": g.Status})
+		}
+		if out, err = q.RevokeBreakGlassGrant(ctx, sqlc.RevokeBreakGlassGrantParams{
+			Now: ts(now), RevokedBy: text(p.UserID), TenantID: sc.TenantID, ID: g.ID,
+		}); err != nil {
+			return err
+		}
+		if inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: g.InstanceID}); err != nil {
+			return err
+		}
+		to := g.OwnerID
+		if p.UserID == g.OwnerID {
+			to = g.RequesterID
+		}
+		if notice, err = s.notifyUser(ctx, q, out, inst, to, "break_glass_revoked", now); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "revokeBreakGlassGrant", ResourceType: "instance", ResourceID: g.InstanceID, Params: map[string]any{"grant_id": g.ID},
+		})
+	})
+	if err != nil {
+		return sqlc.BreakGlassGrant{}, fmt.Errorf("revoke break-glass grant %s: %w", grantID, err)
+	}
+	s.sendMail(ctx, notice)
+	if out.ActivatedAt.Valid {
+		s.revokeSessions(ctx, out, inst)
+	}
+	return out, nil
+}
+
+// Connect 为申请人签发只读配对凭据，返回与 :connect 相同的连接信息。
+func (s *BreakGlassService) Connect(ctx context.Context, grantID string) (*ConnectResult, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+	var (
+		g    sqlc.BreakGlassGrant
+		inst sqlc.AgentInstance
+	)
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if g, err = s.load(ctx, q, sc.TenantID, grantID, p, false); err != nil {
+			return err
+		}
+		if g.RequesterID != p.UserID {
+			return errs.New(errs.CodePermissionDenied, "only the requester can use the grant")
+		}
+		if g.Status != domain.BreakGlassActive || !g.ExpiresAt.Time.After(now) {
+			return errs.New(errs.CodeInvalidState, "the grant is not active").WithDetails(map[string]any{"status": g.Status})
+		}
+		if inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: g.InstanceID}); err != nil {
+			return err
+		}
+		if inst.State == string(domain.StateHibernated) {
+			return nil
+		}
+		if err := wakeFailure(ctx, q, inst); err != nil {
+			return err
+		}
+		return connectStateErr(inst)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("break-glass connect %s: %w", grantID, err)
+	}
+	if inst.State == string(domain.StateHibernated) {
+		return nil, s.instances.WakeForAccess(ctx, sc.TenantID, inst.ID, p.UserID)
+	}
+	if s.runtime == nil {
+		return nil, errs.New(errs.CodeUnavailable, "instance access is not configured")
+	}
+	pairing, err := s.runtime.IssueBreakGlassPairing(ctx, inst, domain.BreakGlassScopes(g.IncludeFilesystem), BreakGlassLabel(g.ID))
+	if err != nil {
+		return nil, errs.Wrap(errs.CodeInstanceUnavailable, "the instance could not issue a read-only pairing credential", err).
+			WithDetails(map[string]any{"instance_id": inst.ID, "state": inst.State})
+	}
+	env := s.instances.environmentURL(inst.ID)
+	pair, _ := url.Parse(env)
+	pair.Path = "/pair"
+	pair.Fragment = url.Values{"token": {pairing.Credential}}.Encode()
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "connectBreakGlassGrant", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{"grant_id": g.ID, "pairing_id": pairing.ID, "scopes": pairing.Scopes},
+		})
+	}); err != nil {
+		return nil, fmt.Errorf("audit break-glass connect %s: %w", grantID, err)
+	}
+	return &ConnectResult{EnvironmentURL: env, PairingURL: pair.String(), Credential: pairing.Credential, ExpiresAt: pairing.ExpiresAt}, nil
+}
+
+// Sweep 结束到期的授权（生效中到期 → expired，等待审批超时 → denied），通知相关的人，并吊销实例内已结束授权的会话。
+// 由周期任务调用（平台作用域）。
+func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
+	var (
+		ended   []sqlc.BreakGlassGrant
+		notices []*pendingNotice
+	)
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		if ended, err = q.ExpireBreakGlassGrants(ctx, ts(now)); err != nil {
+			return err
+		}
+		for _, g := range ended {
+			inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: g.TenantID, ID: g.InstanceID})
+			if err != nil {
+				return err
+			}
+			key, action := "break_glass_expired", "expireBreakGlassGrant"
+			if g.Status == domain.BreakGlassDenied {
+				key, action = "break_glass_approval_timeout", "timeoutBreakGlassGrant"
+			}
+			n, err := s.notifyUser(ctx, q, g, inst, g.RequesterID, key, now)
+			if err != nil {
+				return err
+			}
+			notices = append(notices, n)
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				TenantID: g.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
+				Action: action, ResourceType: "instance", ResourceID: g.InstanceID, Params: map[string]any{"grant_id": g.ID},
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("expire break-glass grants: %w", err)
+	}
+	for _, n := range notices {
+		s.sendMail(ctx, n)
+	}
+	var pending []sqlc.BreakGlassGrant
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		pending, err = q.ListBreakGlassSessionsToRevoke(ctx)
+		return err
+	}); err != nil {
+		return fmt.Errorf("list break-glass sessions to revoke: %w", err)
+	}
+	for _, g := range pending {
+		var inst sqlc.AgentInstance
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
+			var err error
+			inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: g.TenantID, ID: g.InstanceID})
+			return err
+		}); err != nil {
+			return err
+		}
+		s.revokeSessions(ctx, g, inst)
+	}
+	return nil
+}
+
+// revokeSessions 请求实例吊销该授权的 T3 会话；实例不在运行时不需要（会话随停止的 Runtime 不可达，下次连接仍需授权）。
+// 成功或不需要时记下，失败时由下一次回收重试。
+func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance) {
+	if s.runtime != nil && inst.State == string(domain.StateRunning) {
+		if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, BreakGlassLabel(g.ID)); err != nil {
+			s.logger.WarnContext(ctx, "revoke break-glass sessions", "grant_id", g.ID, "instance_id", inst.ID, "error", err)
+			return
+		}
+	}
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
+		return q.MarkBreakGlassSessionsRevoked(ctx, sqlc.MarkBreakGlassSessionsRevokedParams{TenantID: g.TenantID, ID: g.ID})
+	}); err != nil {
+		s.logger.WarnContext(ctx, "mark break-glass sessions revoked", "grant_id", g.ID, "error", err)
+	}
+}
+
+// notifyUser 给 userID 写站内信，返回提交后要发送的邮件。
+func (s *BreakGlassService) notifyUser(ctx context.Context, q *sqlc.Queries, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance,
+	userID, key string, now time.Time,
+) (*pendingNotice, error) {
+	if s.notifier == nil {
+		return nil, nil
+	}
+	user, err := q.GetUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	requester, err := q.GetUser(ctx, g.RequesterID)
+	if err != nil {
+		return nil, err
+	}
+	locale := i18n.Resolve(user.Locale.String)
+	data := map[string]any{
+		"Instance": inst.Name, "Requester": requester.Name, "RequesterEmail": requester.Email, "Reason": g.Reason,
+		"Minutes": g.DurationMinutes, "URL": s.notifier.Link("/admin/break-glass/" + g.ID + "?tenant=" + url.QueryEscape(g.TenantID)),
+	}
+	if g.ExpiresAt.Valid {
+		data["ExpiresAt"] = g.ExpiresAt.Time.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	if g.ApprovalDeadline.Valid {
+		data["Deadline"] = g.ApprovalDeadline.Time.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	title, body, err := s.notifier.Render(key, locale, data)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := json.Marshal(map[string]string{"grant_id": g.ID, "instance_id": g.InstanceID})
+	if err != nil {
+		return nil, err
+	}
+	if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
+		ID: ids.New(ids.Notification), UserID: user.ID, TenantID: text(g.TenantID), Type: "break_glass." + key,
+		Title: title, Body: body, Data: ref, CreatedAt: ts(now),
+	}); err != nil {
+		return nil, err
+	}
+	return &pendingNotice{to: user.Email, locale: locale, key: key, data: data}, nil
+}
+
+func (s *BreakGlassService) sendMail(ctx context.Context, n *pendingNotice) {
+	if n == nil || !s.notifier.MailEnabled() {
+		return
+	}
+	if err := s.notifier.SendTemplate(ctx, n.to, n.locale, n.key, n.data); err != nil {
+		s.logger.DebugContext(ctx, "break-glass mail not sent", "key", n.key, "error", err)
+	}
+}

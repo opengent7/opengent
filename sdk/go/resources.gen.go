@@ -14,6 +14,7 @@ type resources struct {
 	AuditLogs         *AuditLogsResource
 	Auth              *AuthResource
 	Branding          *BrandingResource
+	BreakGlass        *BreakGlassResource
 	Capabilities      *CapabilitiesResource
 	DesktopReleases   *DesktopReleasesResource
 	Egress            *EgressResource
@@ -47,6 +48,7 @@ func newResources(c *Client) resources {
 		AuditLogs:         &AuditLogsResource{c: c},
 		Auth:              &AuthResource{c: c},
 		Branding:          &BrandingResource{c: c},
+		BreakGlass:        &BreakGlassResource{c: c},
 		Capabilities:      &CapabilitiesResource{c: c},
 		DesktopReleases:   &DesktopReleasesResource{c: c},
 		Egress:            &EgressResource{c: c},
@@ -450,6 +452,96 @@ func (r *BrandingResource) GetPublic(ctx context.Context, reqEditors ...gen.Requ
 // SetTenant 调用 setTenantBranding（PUT /tenants/{tenant}/branding）。
 func (r *BrandingResource) SetTenant(ctx context.Context, tenant gen.TenantPath, body gen.SetTenantBrandingJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
 	resp, err := r.c.raw.SetTenantBrandingWithResponse(ctx, tenant, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// BreakGlassResource 是 BreakGlass 命名空间的接口。
+type BreakGlassResource struct{ c *Client }
+
+// ApproveGrant 调用 approveBreakGlassGrant（POST /break-glass-grants/{grant}:approve）。
+func (r *BreakGlassResource) ApproveGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
+	resp, err := r.c.raw.ApproveBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ConnectGrant 调用 connectBreakGlassGrant（POST /break-glass-grants/{grant}:connect）。
+func (r *BreakGlassResource) ConnectGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.ConnectResponse, error) {
+	resp, err := r.c.raw.ConnectBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// CreateGrant 调用 createBreakGlassGrant（POST /instances/{instance}/break-glass-grants）。
+func (r *BreakGlassResource) CreateGrant(ctx context.Context, instance gen.InstancePath, body gen.CreateBreakGlassGrantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
+	resp, err := r.c.raw.CreateBreakGlassGrantWithResponse(ctx, instance, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// DenyGrant 调用 denyBreakGlassGrant（POST /break-glass-grants/{grant}:deny）。
+func (r *BreakGlassResource) DenyGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
+	resp, err := r.c.raw.DenyBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetGrant 调用 getBreakGlassGrant（GET /break-glass-grants/{grant}）。
+func (r *BreakGlassResource) GetGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
+	resp, err := r.c.raw.GetBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListGrants 调用 listBreakGlassGrants（GET /break-glass-grants）。
+func (r *BreakGlassResource) ListGrants(ctx context.Context, params *gen.ListBreakGlassGrantsParams, reqEditors ...gen.RequestEditorFn) (*struct {
+	Items         []gen.BreakGlassGrant `json:"items"`
+	NextPageToken *string               `json:"next_page_token,omitempty"`
+}, error) {
+	resp, err := r.c.raw.ListBreakGlassGrantsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// RevokeGrant 调用 revokeBreakGlassGrant（POST /break-glass-grants/{grant}:revoke）。
+func (r *BreakGlassResource) RevokeGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
+	resp, err := r.c.raw.RevokeBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -2548,17 +2640,20 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"allowAgentPluginEgress":        {"POST", "/agent-plugins/{plugin}/egress:allow"},
 	"allowMcpServerEgress":          {"POST", "/mcp-servers/{mcp_server}/egress:allow"},
 	"approveAgentPluginVersion":     {"POST", "/agent-plugins/{plugin}/versions/{version}:approve"},
+	"approveBreakGlassGrant":        {"POST", "/break-glass-grants/{grant}:approve"},
 	"approveEgressRuleRequest":      {"POST", "/egress-rule-requests/{egress_request}:approve"},
 	"archiveInstance":               {"POST", "/instances/{instance}:archive"},
 	"archiveProject":                {"POST", "/projects/{project}:archive"},
 	"blockAgentVersion":             {"POST", "/agents/{agent}/versions/{version}:block"},
 	"blockRuntime":                  {"POST", "/runtimes/{runtime_version}:block"},
 	"changeMyPassword":              {"PUT", "/me/password"},
+	"connectBreakGlassGrant":        {"POST", "/break-glass-grants/{grant}:connect"},
 	"connectInstance":               {"POST", "/instances/{instance}:connect"},
 	"cordonNode":                    {"POST", "/targets/{target}/nodes/{node}:cordon"},
 	"createAgentPlugin":             {"POST", "/agent-plugins"},
 	"createAgentPluginVersion":      {"POST", "/agent-plugins/{plugin}/versions"},
 	"createAgentVersion":            {"POST", "/agents/{agent}/versions"},
+	"createBreakGlassGrant":         {"POST", "/instances/{instance}/break-glass-grants"},
 	"createDesktopRelease":          {"POST", "/desktop-releases"},
 	"createEgressRule":              {"POST", "/egress-rules"},
 	"createEgressRuleRequest":       {"POST", "/egress-rule-requests"},
@@ -2595,6 +2690,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"deleteSkill":                   {"DELETE", "/skills/{skill}"},
 	"deleteTarget":                  {"DELETE", "/targets/{target}"},
 	"deleteTargetNode":              {"DELETE", "/targets/{target}/nodes/{node}"},
+	"denyBreakGlassGrant":           {"POST", "/break-glass-grants/{grant}:deny"},
 	"deprecateAgentVersion":         {"POST", "/agents/{agent}/versions/{version}:deprecate"},
 	"deprecateRuntime":              {"POST", "/runtimes/{runtime_version}:deprecate"},
 	"disableTenantMember":           {"DELETE", "/tenants/{tenant}/members/{user}"},
@@ -2605,6 +2701,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"getAgentPlugin":                {"GET", "/agent-plugins/{plugin}"},
 	"getAgentPluginEgress":          {"GET", "/agent-plugins/{plugin}/egress"},
 	"getBrandAsset":                 {"GET", "/brand-assets/{asset}"},
+	"getBreakGlassGrant":            {"GET", "/break-glass-grants/{grant}"},
 	"getDailyUsage":                 {"GET", "/usage/daily"},
 	"getDesktopReleasePolicy":       {"GET", "/desktop-releases/policy"},
 	"getEffectiveLifecyclePolicy":   {"GET", "/lifecycle-policies:effective"},
@@ -2642,6 +2739,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"listAgentVersions":             {"GET", "/agents/{agent}/versions"},
 	"listAgents":                    {"GET", "/agents"},
 	"listAuditLogs":                 {"GET", "/audit-logs"},
+	"listBreakGlassGrants":          {"GET", "/break-glass-grants"},
 	"listCapabilityAssignments":     {"GET", "/capability-assignments"},
 	"listDesktopReleases":           {"GET", "/desktop-releases"},
 	"listEgressBlocks":              {"GET", "/egress-blocks"},
@@ -2696,6 +2794,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"restoreInstance":               {"POST", "/instances/{instance}:restore"},
 	"resumeTenant":                  {"POST", "/tenants/{tenant}:resume"},
 	"retryInstance":                 {"POST", "/instances/{instance}:retry"},
+	"revokeBreakGlassGrant":         {"POST", "/break-glass-grants/{grant}:revoke"},
 	"revokeInvitation":              {"DELETE", "/tenants/{tenant}/invitations/{invitation}"},
 	"revokeMyAPIToken":              {"DELETE", "/me/api-tokens/{token}"},
 	"revokeMySession":               {"DELETE", "/me/sessions/{session}"},
