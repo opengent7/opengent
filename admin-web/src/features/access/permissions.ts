@@ -30,6 +30,7 @@ export type Action =
   | "agents.view"
   | "capabilities.view"
   | "config.view"
+  | "usage.view"
   | "audit.view"
   | "settings.view";
 
@@ -46,6 +47,7 @@ const TENANT_ADMIN_ACTIONS: ReadonlySet<Action> = new Set([
   "agents.view",
   "capabilities.view",
   "config.view",
+  "usage.view",
   "audit.view",
   "settings.view",
 ]);
@@ -55,7 +57,7 @@ export function isTenantAdmin(a: TenantAccess): boolean {
 }
 
 /**
- * 判断是否允许：租户管理员（含超级管理员）全部；项目管理员只有"项目"模块中自己管理的项目；审计员只读审计日志（P1）；
+ * 判断是否允许：租户管理员（含超级管理员）全部；项目管理员可管理自己的项目、查看其用量；审计员只读审计日志（P1）；
  * 项目成员不使用 Admin Web。
  */
 export function can(a: TenantAccess, action: Action, resource?: { projectId?: string }): boolean {
@@ -63,6 +65,11 @@ export function can(a: TenantAccess, action: Action, resource?: { projectId?: st
   switch (action) {
     case "projects.view":
       return a.managedProjectIds.length > 0;
+    case "usage.view":
+      return (
+        a.managedProjectIds.length > 0 &&
+        (resource?.projectId === undefined || a.managedProjectIds.includes(resource.projectId))
+      );
     case "project.manage":
       return resource?.projectId !== undefined && a.managedProjectIds.includes(resource.projectId);
     case "audit.view":

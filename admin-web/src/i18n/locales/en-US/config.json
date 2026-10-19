@@ -101,7 +101,7 @@
       "snapshot_on_reclaim": "Snapshot before reclaiming",
       "archive_retention_days": "Archive retention (days)",
       "snapshot_interval_hours": "Scheduled snapshot interval (hours)",
-      "snapshot_retain": "Scheduled snapshots to keep"
+      "snapshot_retain": "Scheduled snapshots to retain"
     },
     "help": {
       "idle_timeout_minutes": "Hibernate after this long without active sessions, terminal commands or pending approvals.",
@@ -115,8 +115,8 @@
       "reclaim_notice_days": "Notify the owner this many days before reclaiming.",
       "snapshot_on_reclaim": "Keep a snapshot before reclaiming so it can be restored.",
       "archive_retention_days": "How long archived instances are kept.",
-      "snapshot_interval_hours": "Snapshot instances that changed at this interval; 0 turns it off, otherwise 6–720.",
-      "snapshot_retain": "How many scheduled snapshots each instance keeps; the oldest are deleted. Manual snapshots are not affected."
+      "snapshot_interval_hours": "Create snapshots every 6–720 hours; 0 disables scheduled snapshots.",
+      "snapshot_retain": "Keep the latest 1–30 available scheduled snapshots; manual, pre-rebuild, and reclaim snapshots are unaffected."
     },
     "projectTitle": "Project policy",
     "projectDescription": "Overrides the lifecycle policy for this project; unset fields are inherited from the tenant.",

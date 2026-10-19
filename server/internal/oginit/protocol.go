@@ -159,9 +159,17 @@ type Response struct {
 	Revoked int      `json:"revoked,omitempty"`
 	// Warnings 是同步 Skill、MCP 与插件时的警告（不含密钥）。
 	Warnings []string `json:"warnings,omitempty"`
-	Status   *Status  `json:"status,omitempty"`
+	// Removed 只包含因仅托管策略而移除的条目名称，供控制面审计。
+	Removed []string `json:"removed,omitempty"`
+	Status  *Status  `json:"status,omitempty"`
 	// Token 是 issue_reader_session / issue_drain_session 签发的 Bearer 令牌（只出现在响应中）。
 	Token string `json:"token,omitempty"`
+}
+
+// CapabilityReport 是适配器同步的警告与移除条目名称，不包含配置值或密钥。
+type CapabilityReport struct {
+	Warnings []string `json:"warnings,omitempty"`
+	Removed  []string `json:"removed,omitempty"`
 }
 
 // Pairing 是签发的一次性配对凭据（`t3 auth pairing create --json` 的输出）。

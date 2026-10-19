@@ -4,13 +4,7 @@ export type LifecycleSettings = components["schemas"]["LifecycleSettings"];
 export type LifecycleField = keyof Required<LifecycleSettings>;
 
 /** 表单字段与取值范围（与 openapi.yaml 的 LifecycleSettings 一致）；unit 决定输入单位。 */
-export const LIFECYCLE_FIELDS: {
-  key: LifecycleField;
-  /** off：0 表示关闭，其余取值在 min – max 之间。 */
-  kind: "idle" | "number" | "bool" | "days" | "off";
-  min?: number;
-  max?: number;
-}[] = [
+export const LIFECYCLE_FIELDS = [
   { key: "idle_timeout_minutes", kind: "idle", min: 10, max: 43_200 },
   { key: "member_adjustable", kind: "bool" },
   { key: "keep_awake_max_hours", kind: "number", min: 1, max: 49 },
@@ -24,7 +18,13 @@ export const LIFECYCLE_FIELDS: {
   { key: "archive_retention_days", kind: "number", min: 0, max: 3650 },
   { key: "snapshot_interval_hours", kind: "off", min: 6, max: 720 },
   { key: "snapshot_retain", kind: "number", min: 1, max: 30 },
-];
+] satisfies {
+  key: LifecycleField;
+  /** off：0 表示关闭，其余取值在 min – max 之间。 */
+  kind: "idle" | "number" | "bool" | "days" | "off";
+  min?: number;
+  max?: number;
+}[];
 
 /** 项目管理员可以在项目层设置的字段（D-029）。 */
 export const PROJECT_ADMIN_FIELDS: LifecycleField[] = [

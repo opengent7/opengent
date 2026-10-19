@@ -43,6 +43,7 @@ type fakeAgent struct {
 	label        string
 	revokedLabel string
 	syncErr      error
+	removed      []string
 	fileWrites   int
 	secretWrites int
 	// reloads 是 SignalProviderReload 收到的版本；reloadErr 让它失败。
@@ -78,10 +79,10 @@ func (f *fakeAgent) WriteSecrets(_ context.Context, s []SecretFile) error {
 	return nil
 }
 
-func (f *fakeAgent) SyncCapabilities(_ context.Context, plan json.RawMessage) ([]string, error) {
+func (f *fakeAgent) SyncCapabilities(_ context.Context, plan json.RawMessage) (CapabilityReport, error) {
 	f.plan = plan
 	f.plans = append(f.plans, append(json.RawMessage(nil), plan...))
-	return []string{"skill x: skipped"}, f.syncErr
+	return CapabilityReport{Warnings: []string{"skill x: skipped"}, Removed: f.removed}, f.syncErr
 }
 
 func (f *fakeAgent) WriteFiles(_ context.Context, files []File) error {
@@ -240,10 +241,10 @@ type observingAgent struct {
 	once        sync.Once
 }
 
-func (a *observingAgent) SyncCapabilities(_ context.Context, plan json.RawMessage) ([]string, error) {
+func (a *observingAgent) SyncCapabilities(_ context.Context, plan json.RawMessage) (CapabilityReport, error) {
 	a.once.Do(func() { close(a.syncStarted) })
 	a.plan = plan
-	return nil, nil
+	return CapabilityReport{}, nil
 }
 
 func TestHandleSerializesRuntimeConfigurationAndCapabilitySync(t *testing.T) {
@@ -542,5 +543,27 @@ func TestIssueDrainSession(t *testing.T) {
 	r := s.Handle(context.Background(), Request{Op: OpIssueDrainSession})
 	if !r.OK || r.Token != "drain-token" {
 		t.Fatalf("drain session: %+v", r)
+	}
+}
+
+func TestManagedOnlyCleanupReloadsUnchangedPlan(t *testing.T) {
+	agent := &fakeAgent{}
+	server := &Server{Runtime: &fakeRuntime{}, Agent: agent, Logger: quiet}
+	request := Request{Op: OpSyncCapabilities, Capabilities: json.RawMessage(`{"revision":7,"managed_only":true}`)}
+	if response := server.Handle(context.Background(), request); !response.OK {
+		t.Fatal(response.Error)
+	}
+	if response := server.Handle(context.Background(), request); !response.OK || len(agent.reloads) != 1 {
+		t.Fatalf("unchanged plan without cleanup must not reload: %+v %v", response, agent.reloads)
+	}
+	agent.removed = []string{"codex mcp personal"}
+	response := server.Handle(context.Background(), request)
+	if !response.OK || !slices.Equal(response.Removed, agent.removed) || len(agent.reloads) != 2 {
+		t.Fatalf("new personal entry removed under unchanged plan must reload: %+v %v", response, agent.reloads)
+	}
+	agent.syncErr = &CapabilityApplyError{Failures: []string{"plugin install failed"}}
+	response = server.Handle(context.Background(), request)
+	if response.OK || !slices.Equal(response.Removed, agent.removed) {
+		t.Fatalf("partial failure lost removal report: %+v", response)
 	}
 }

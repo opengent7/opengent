@@ -115,8 +115,8 @@
       "reclaim_notice_days": "回收前按这些天数提前通知所有者。",
       "snapshot_on_reclaim": "回收前保存快照以便恢复。",
       "archive_retention_days": "归档实例的保留时间。",
-      "snapshot_interval_hours": "按这个间隔为有变化的实例自动创建快照；0 表示关闭，否则 6–720。",
-      "snapshot_retain": "每个实例保留的定时快照份数，多出的删除最旧的；手动快照不受影响。"
+      "snapshot_interval_hours": "定时创建快照的间隔，0 表示关闭，可设置 6–720 小时。",
+      "snapshot_retain": "保留最近 1–30 份可用的定时快照；不影响手动、重建前与回收快照。"
     },
     "projectTitle": "项目策略",
     "projectDescription": "覆盖本项目的生命周期策略；未设置的字段继承租户层。",

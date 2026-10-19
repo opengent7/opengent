@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-18（M2 E3：Provider 与 K8s 拆到 arch-provider.md / arch-k8s.md）
+> 最后核对：2026-10-19（M5 G：Docker 目标上的 gVisor）
 > 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -101,9 +101,13 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | MCP | `~/.claude.json` 的 `mcpServers`（`${VAR}`） | `~/.codex/config.toml` 的 `mcp_servers`（`env_vars`、`env_http_headers`；不支持 SSE） |
 | 插件 | 本地市场 `~/.opengent/marketplaces/claude` + `claude plugin marketplace add / install / update / uninstall` | 本地市场 `~/.opengent/marketplaces/codex` + `codex plugin marketplace add`、`codex plugin add / remove` |
 
-  远程 MCP 与插件需要的域名由管理员确认后才加入出站白名单（S3，见 arch-egress.md）。托管的 Skill 只在 `~/.opengent/skills` 存一份（带 `.opengent-managed.json`、只读），各 Agent 的 Skill 目录中是指向它的符号链接；成员自己的同名目录或链接不覆盖；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），MCP 来源信息写入状态文件；共用配置文件保持可编辑，已托管条目修改后会在下一次同步恢复。成员的条目保留，首次遇到同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
+  远程 MCP 与插件需要的域名由管理员确认后才加入出站白名单（S3，见 arch-egress.md）。托管的 Skill 只在 `~/.opengent/skills` 存一份（带 `.opengent-managed.json`、只读），各 Agent 的 Skill 目录中是指向它的符号链接；默认允许成员自行添加时，成员自己的同名目录或链接不覆盖；配置文件只替换平台上次写入的条目（状态在 `~/.opengent/state`），MCP 来源信息写入状态文件；共用配置文件保持可编辑，已托管条目修改后会在下一次同步恢复。成员的条目保留，首次遇到同名冲突时跳过并在 Runtime Agent 日志中警告。插件版本改写为 `<原版本>-og.<平台版本>`，版本未变化时不执行 Agent 命令。Codex 的平台模型供应商也以托管键写入 `config.toml`。
 
-热同步后让运行中的 Agent 加载新配置（R13，D-045）：og-init 在热同步成功（或适配器部分失败）且计划内容（不含版本号）与 T3 已加载的不同时，以 agent 身份写入 `~/.t3/opengent/provider-config-reload`；平台模式的 T3 每 2 秒读取该文件，内容变化时把所有 Provider 会话标记为"空闲即重建"：没有进行中回合的立即释放，忙碌的在回合结束后立即释放，后台任务未结束时与空闲回收一样延后。下一个回合经恢复路径重新打开会话（Claude 续接原会话，Codex `thread/resume`），线程上下文保留，进行中的回合不受影响。启动时的同步不写信号（T3 随后启动即读取新配置）；补偿同步内容不变时不写；写入失败只在同步结果中给出警告，下一次同步重试。需要新环境变量（`restart_required`）的条目仍要等 T3 重启后才可用。
+仅托管策略（M5 P2，PRD §9.8）：租户安全策略 `allow_member_capabilities=false` 时，控制面下发 `managed_only=true`。策略写入与租户级 `capability_sync` 任务在同一事务提交，运行中的实例立即安排同步，离线实例在下次启动时读取策略；每 15 分钟的补偿同步也执行检查。每次同步移除 Claude Code / Codex Skill 根目录下无平台来源标记的个人目录或链接（包括 Codex 的 `~/.agents/skills`，只移除链接本身），移除非托管 MCP 配置（包括 Claude Code 记录的项目级 MCP），并在 Agent 原生插件设置中禁用非平台市场的插件，保留缓存。平台托管条目继续同步，个人同名冲突会被清理后由托管条目替代；恢复允许策略后保留个人条目，但不会恢复已删除条目或自动重新启用已禁用插件。这是“策略 + 检测 + 审计”，不递归扫描工作区，也不阻止成员在两次同步之间重新添加。
+
+清理结果经 og-init 和 Runtime Agent 返回 `removed` 名称列表；控制面记录系统审计 `removeUnmanagedCapabilities`，资源为实例，参数仅含 `removed` 与 `count`，不含文件内容、密钥或配置值。启动同步与部分同步失败中已经完成的清理也返回并写审计。
+
+热同步后让运行中的 Agent 加载新配置（R13，D-045）：og-init 在热同步成功（或适配器部分失败）且计划内容（不含版本号）与 T3 已加载的不同，或本次移除了个人条目时，以 agent 身份写入 `~/.t3/opengent/provider-config-reload`；平台模式的 T3 每 2 秒读取该文件，内容变化时把所有 Provider 会话标记为"空闲即重建"：没有进行中回合的立即释放，忙碌的在回合结束后立即释放，后台任务未结束时与空闲回收一样延后。下一个回合经恢复路径重新打开会话（Claude 续接原会话，Codex `thread/resume`），线程上下文保留，进行中的回合不受影响。启动时的同步不写信号（T3 随后启动即读取新配置）；补偿同步内容不变且没有清理个人条目时不写；写入失败只在同步结果中给出警告，下一次同步重试。需要新环境变量（`restart_required`）的条目仍要等 T3 重启后才可用。
 
 控制面启动时和此后每 15 分钟还会向运行中的实例安排补偿同步。周期扫描仅对尚未结束的任务去重，已完成任务不阻止下一轮；普通变更任务独立入队，每个实例的同步失败由 River 重试。
 
@@ -112,7 +116,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 ## 租户、用户与平台设置（D-024）
 
 - 品牌：`PUT /tenants/{tenant}/branding`（显示名、主色 `#rrggbb`、浅色 / 深色 Logo），未设置的字段由界面继承平台品牌；对比度检查与回退在前端。Logo 先经 `POST /tenants/{tenant}/brand-assets` 上传（PNG / JPEG / WebP，≤ 256 KiB，存 PostgreSQL），通过 `GET /brand-assets/{asset}` 公开读取，素材不可变、可长期缓存。
-- 安全策略：`PUT /tenants/{tenant}/security-policy`，包括最低沙箱等级（默认 `standard`）与是否允许成员自行添加 Skill / MCP（默认允许）。新实例的沙箱等级取规格与租户最低等级中较强者，已有实例保持创建时的等级；提高最低等级前，必须先修改或删除低于该等级的规格（否则 `INVALID_STATE`）。
+- 安全策略：`PUT /tenants/{tenant}/security-policy`，包括最低沙箱等级（默认 `standard`）与是否允许成员自行添加 Skill / MCP / Agent 插件（默认允许；禁用时按上文仅托管策略同步清理）。新实例的沙箱等级取规格与租户最低等级中较强者，已有实例保持创建时的等级；提高最低等级前，必须先修改或删除低于该等级的规格（否则 `INVALID_STATE`）。
 - 默认语言与时区沿用 `PATCH /tenants/{tenant}`。所有修改写审计。
 - 用户偏好：`PATCH /me` 修改姓名、语言、时区（空字符串表示跟随租户默认）与界面偏好（明暗模式 `light` / `dark` / `system`，色彩主题 `zinc` / `slate` / `blue` / `violet` / `green` / `orange`，按项合并）；`GET /me` 返回偏好与 `preferences_updated_at`，桌面端据此按"最后一次修改"同步（需求文档 §10.4）。
 - 平台管理（超级管理员）：`GET/PUT /settings`（平台品牌、平台默认语言与时区；`public_url`、`env_domain` 只读展示部署配置）、`POST /platform/brand-assets`、`PATCH /plans/{plan}`（`max_projects` 为 0 表示不限）、`GET /platform/projects` 与 `GET /platform/users`（跨租户列表与搜索，每次查询写审计）。登录页使用公开的 `GET /branding`。Admin Web 以超级管理员身份切换到某个租户时调用 `POST /tenants/{tenant}:enter-view`，写一条 `enterTenantView` 审计作为进入租户视图的标记。
@@ -142,7 +146,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 | Agent CLI | 预装在 Runtime 镜像中，Agent 目录只记录版本 | Agent Package 分发（M2，依赖对象存储） |
 | 实例出站 | Docker：每实例内部网络 + 节点出站代理 + 宿主机 nftables（`arch-egress.md`）；开放模式只用于本地开发。K8s：集群内的代理 DaemonSet + 实例 NetworkPolicy 只放行代理（`arch-egress.md`"K8s / K3s 集群上的接入"）。沙箱平台：经实例主动隧道交给 Gateway（D-061） | — |
 | 生命周期 | 创建、启动、停止、休眠、唤醒（显式与访问唤醒）、重启、保持唤醒、钉住、删除（宽限与撤销）、重试、快照与重建（`spec-snapshots.md`）；空闲自动休眠（`spec-lifecycle-policy.md`） | 升级；空闲条件 5（标签页可见）与 7（CPU 阈值）细化（M2）；长期未用回收（M4） |
-| 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格只能是 `standard` 沙箱等级 | Docker 上的 gVisor（M5） |
+| 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格可以是 `standard` 或 `gvisor`（节点需安装 runsc），允许 SSH 的只能是 `standard` | Docker 上的 Kata |
 | Skill、MCP 与插件 | 包存于 PostgreSQL（单个 ≤ 10 MB）；适配 Claude Code 与 Codex | 对象存储（M2）；OpenCode、Cursor 适配 |
 | 用量 | 采集并按小时汇总（`spec-usage-metering.md`），概览页显示近 7 天运行时长 | 报表与导出（P1） |
 | 密钥 | 实例启动或重启时注入（`/run/opengent/secrets` 与环境变量） | 不重启的热加载（P1） |
