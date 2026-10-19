@@ -42,9 +42,9 @@ type Target = components["schemas"]["Target"];
 type Token = components["schemas"]["RegistrationToken"];
 type Step = "type" | "basics" | "visibility" | "install";
 const STEPS: Step[] = ["type", "basics", "visibility", "install"];
-/** 可接入的类型：Docker、K8s / K3s 与沙箱平台（有可用驱动时，M2 U5）；SSH 后续提供（需求文档 §17.1）。 */
+/** 沙箱平台需要可用驱动；SSH 主机以 systemd 服务运行实例（需求文档 §8.5.3）。 */
 const TYPES = ["docker", "kubernetes", "sandbox", "ssh"] as const;
-type TargetType = "docker" | "kubernetes" | "sandbox";
+type TargetType = (typeof TYPES)[number];
 
 type ConnectTargetWizardProps = {
   tenant: string;
@@ -74,10 +74,8 @@ export function ConnectTargetWizard({
   const [sandbox, setSandbox] = useState<SandboxInput>(emptySandboxInput);
   const drivers = useQuery({ ...sandboxDriversQuery(tenant), enabled: open && !existing });
   const driverList = drivers.data?.items ?? [];
-  const available = (x: (typeof TYPES)[number]) =>
-    x === "docker" || x === "kubernetes" || (x === "sandbox" && driverList.length > 0);
-  const kind: TargetType =
-    existing?.type === "kubernetes" ? "kubernetes" : existing ? "docker" : type;
+  const available = (x: TargetType) => x !== "sandbox" || driverList.length > 0;
+  const kind: TargetType = existing?.type ?? type;
   const [name, setName] = useState("");
   const [labelsText, setLabelsText] = useState("");
   const [visibility, setVisibility] = useState<Visibility>({ mode: "tenant", project_ids: [] });
@@ -201,7 +199,13 @@ export function ConnectTargetWizard({
             value={[type]}
             onValueChange={(v) => {
               const next = v[0];
-              if (next === "docker" || next === "kubernetes" || next === "sandbox") setType(next);
+              if (
+                next === "docker" ||
+                next === "kubernetes" ||
+                next === "sandbox" ||
+                next === "ssh"
+              )
+                setType(next);
             }}
           >
             {TYPES.map((x) => (
@@ -214,19 +218,20 @@ export function ConnectTargetWizard({
                 <div className="flex w-full items-center justify-between gap-2 text-left">
                   <div className="flex flex-col">
                     <span className="font-medium">{t(`machines:types.${x}`)}</span>
-                    <span className="font-normal text-muted-foreground">
+                    <span className="font-normal text-wrap text-muted-foreground">
                       {t(`machines:typeHelp.${x}`)}
                     </span>
                   </div>
                   {available(x) ? null : (
-                    <Badge variant="outline">
-                      {x === "sandbox" ? t("machines:sandbox.noDriver") : t("machines:comingSoon")}
-                    </Badge>
+                    <Badge variant="outline">{t("machines:sandbox.noDriver")}</Badge>
                   )}
                 </div>
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
+        ) : null}
+        {step === "type" && type === "ssh" ? (
+          <p className="text-xs text-muted-foreground">{t("machines:trustedHost.description")}</p>
         ) : null}
         {step === "type" && type === "kubernetes" ? (
           <Field>

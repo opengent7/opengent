@@ -24,8 +24,12 @@
   "typeHelp": {
     "docker": "Install the Node Agent on a Linux host; instances run as containers.",
     "kubernetes": "Install the operator in the cluster with Helm; instances run as pods (API access comes later).",
-    "ssh": "Run instances as systemd services on a host.",
+    "ssh": "Linux host with systemd ≥ 245 and cgroup v2; no Docker required.",
     "sandbox": "Instances run on sandbox platforms such as OpenSandbox (needs an available driver)."
+  },
+  "trustedHost": {
+    "label": "Trusted host",
+    "description": "Instances run as systemd services and share the host kernel, with weaker isolation than Docker (L1). Only use trusted hosts. Prefer Docker mode when Docker is available."
   },
   "labelsHelp": "Comma-separated key=value pairs, for example env=prod, zone=sh-a.",
   "settingsDescription": "Minimum sandbox level: {level}.",
@@ -128,7 +132,7 @@
   },
   "empty": {
     "title": "No machines yet",
-    "description": "Connect a Docker host so members can create instances on it."
+    "description": "Connect a machine so members can create instances on it."
   },
   "emptyNodes": {
     "title": "No nodes yet",

@@ -48,8 +48,9 @@ type InstanceClassDialogProps = {
 };
 
 /**
- * 新建 / 修改实例规格。取值范围与后端 domain.ValidateInstanceClass 一致；允许 Docker 的规格只能是 standard
- * （Docker 上的 gVisor 为 P1）；gvisor / kata 提示当前支持该等级的机器数量（需求文档 §10.2.6）。
+ * 新建 / 修改实例规格。取值范围与后端 domain.ValidateInstanceClass 一致；允许 Docker 或 SSH 的规格只能是
+ * standard（Docker 上的 gVisor 为 P1，SSH 与宿主机共享内核）；gvisor / kata 提示当前支持该等级的机器数量
+ * （需求文档 §10.2.6）。
  */
 export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassDialogProps) {
   const { t } = useTranslation(["config", "common"]);
@@ -80,6 +81,10 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
     .refine((v) => !(v.allowed_target_types.includes("docker") && v.sandbox_level !== "standard"), {
       path: ["sandbox_level"],
       message: t("config:classes.validation.dockerStandard"),
+    })
+    .refine((v) => !(v.allowed_target_types.includes("ssh") && v.sandbox_level !== "standard"), {
+      path: ["sandbox_level"],
+      message: t("config:classes.validation.sshStandard"),
     })
     .refine((v) => !v.default || v.allowed_project_ids.length === 0, {
       path: ["default"],
@@ -135,9 +140,11 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
   });
 
   const level = useWatch({ control: form.control, name: "sandbox_level" });
-  // 本版本 Docker 目标只支持 standard，能运行 gvisor / kata 的是就绪的非 Docker 目标。
+  const allowedTargetTypes = useWatch({ control: form.control, name: "allowed_target_types" });
+  const sshAllowed = allowedTargetTypes.includes("ssh");
+  // Docker 与 SSH 目标只支持 standard；能运行 gvisor / kata 的是就绪的 Kubernetes 目标。
   const capable = (targets.data?.items ?? []).filter(
-    (x) => x.status === "ready" && x.type !== "docker",
+    (x) => x.status === "ready" && x.type === "kubernetes",
   ).length;
   const { errors } = form.formState;
   const num = { valueAsNumber: true } as const;
@@ -226,11 +233,14 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
                         <Checkbox
                           id={`class-type-${x}`}
                           checked={field.value.includes(x)}
-                          onCheckedChange={(c) =>
+                          onCheckedChange={(c) => {
+                            if (c && x === "ssh") {
+                              form.setValue("sandbox_level", "standard", { shouldValidate: true });
+                            }
                             field.onChange(
                               c ? [...field.value, x] : field.value.filter((y) => y !== x),
-                            )
-                          }
+                            );
+                          }}
                         />
                         <FieldLabel htmlFor={`class-type-${x}`} className="font-normal">
                           {t(`config:targetTypes.${x}`)}
@@ -256,14 +266,21 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
                     onValueChange={(v) => v[0] && field.onChange(v[0])}
                   >
                     {LEVELS.map((l) => (
-                      <ToggleGroupItem key={l} value={l} className="font-mono">
+                      <ToggleGroupItem
+                        key={l}
+                        value={l}
+                        className="font-mono"
+                        disabled={sshAllowed && l !== "standard"}
+                      >
                         {l}
                       </ToggleGroupItem>
                     ))}
                   </ToggleGroup>
                 )}
               />
-              <FieldDescription>{t("config:classes.sandboxHelp")}</FieldDescription>
+              <FieldDescription>
+                {t(sshAllowed ? "config:classes.sshSandboxHelp" : "config:classes.sandboxHelp")}
+              </FieldDescription>
               <FieldError errors={[errors.sandbox_level]} />
               {level !== "standard" ? (
                 <Alert>

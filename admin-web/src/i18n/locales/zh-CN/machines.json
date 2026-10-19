@@ -24,8 +24,12 @@
   "typeHelp": {
     "docker": "在 Linux 主机上安装 Node Agent，实例以容器运行。",
     "kubernetes": "用 Helm 在集群中安装 Operator，实例以 Pod 运行（API 直连方式后续提供）。",
-    "ssh": "在主机上以 systemd 服务运行实例。",
+    "ssh": "需要 Linux 主机、systemd ≥ 245 与 cgroup v2，无需 Docker。",
     "sandbox": "实例运行在 OpenSandbox 等沙箱平台上（需要可用的驱动）。"
+  },
+  "trustedHost": {
+    "label": "可信主机",
+    "description": "实例以 systemd 服务运行，共享宿主机内核，隔离弱于 Docker（L1）。请仅使用可信主机；主机有 Docker 时建议使用 Docker 模式。"
   },
   "labelsHelp": "用逗号分隔的 key=value，例如 env=prod, zone=sh-a。",
   "settingsDescription": "最低沙箱等级：{level}。",
@@ -128,7 +132,7 @@
   },
   "empty": {
     "title": "还没有接入机器",
-    "description": "接入 Docker 主机后，成员就可以在上面创建实例。"
+    "description": "接入机器后，成员就可以在上面创建实例。"
   },
   "emptyNodes": {
     "title": "还没有节点",

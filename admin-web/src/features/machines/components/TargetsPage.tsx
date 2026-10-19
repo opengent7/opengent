@@ -13,6 +13,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { targetsQuery } from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
+import { TrustedHostBadge } from "~/features/machines/components/TrustedHostBadge";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -76,7 +77,16 @@ export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
         </Link>
       ),
     },
-    { id: "type", header: t("fields.type"), cell: ({ row }) => t(`types.${row.original.type}`) },
+    {
+      id: "type",
+      header: t("fields.type"),
+      cell: ({ row }) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {t(`types.${row.original.type}`)}
+          {row.original.type === "ssh" ? <TrustedHostBadge /> : null}
+        </div>
+      ),
+    },
     {
       id: "status",
       header: t("fields.status"),
