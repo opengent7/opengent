@@ -5754,6 +5754,7 @@ export interface components {
       agent_constraints: {
         [key: string]: string;
       };
+      features: components["schemas"]["RuntimeFeature"][];
       /** @enum {string} */
       status: "testing" | "published" | "deprecated" | "blocked";
       is_default: boolean;
@@ -5770,7 +5771,14 @@ export interface components {
       agent_constraints?: {
         [key: string]: string;
       };
+      features?: components["schemas"]["RuntimeFeature"][];
     };
+    /**
+     * @description Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
+     *     `:connect` 不再经实例内 og-init 签发配对凭据。
+     * @enum {string}
+     */
+    RuntimeFeature: "trusted_issuer";
     Notification: {
       id: string;
       /** @description 通知类型，例如 member.joined */

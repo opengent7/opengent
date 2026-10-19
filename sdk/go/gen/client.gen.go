@@ -1755,6 +1755,21 @@ func (e RoleMappingRole) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeFeature.
+const (
+	TrustedIssuer RuntimeFeature = "trusted_issuer"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeFeature enum.
+func (e RuntimeFeature) Valid() bool {
+	switch e {
+	case TrustedIssuer:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeRolloutStatus.
 const (
 	RuntimeRolloutStatusActive    RuntimeRolloutStatus = "active"
@@ -4034,6 +4049,7 @@ type CreateProjectRequest struct {
 // CreateRuntimeRequest defines model for CreateRuntimeRequest.
 type CreateRuntimeRequest struct {
 	AgentConstraints    *map[string]string `json:"agent_constraints,omitempty"`
+	Features            *[]RuntimeFeature  `json:"features,omitempty"`
 	Image               string             `json:"image"`
 	MinClientVersion    *string            `json:"min_client_version,omitempty"`
 	RuntimeAgentVersion *string            `json:"runtime_agent_version,omitempty"`
@@ -5436,6 +5452,10 @@ type RoleMapping struct {
 // RoleMappingRole defines model for RoleMapping.Role.
 type RoleMappingRole string
 
+// RuntimeFeature Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
+// `:connect` 不再经实例内 og-init 签发配对凭据。
+type RuntimeFeature string
+
 // RuntimeRollout defines model for RuntimeRollout.
 type RuntimeRollout struct {
 	CanaryPercent           int                    `json:"canary_percent"`
@@ -5541,6 +5561,7 @@ type RuntimeVersion struct {
 	AgentConstraints map[string]string `json:"agent_constraints"`
 	BlockedReason    string            `json:"blocked_reason"`
 	CreatedAt        time.Time         `json:"created_at"`
+	Features         []RuntimeFeature  `json:"features"`
 	Id               string            `json:"id"`
 
 	// Image 固定 digest 的镜像引用

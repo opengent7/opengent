@@ -11606,7 +11606,7 @@ components:
 
     RuntimeVersion:
       type: object
-      required: [id, version, image, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at]
+      required: [id, version, image, t3_version, runtime_agent_version, min_client_version, agent_constraints, features, status, is_default, blocked_reason, created_at]
       properties:
         latest_verification:
           $ref: "#/components/schemas/RuntimeVerificationSummary"
@@ -11628,6 +11628,10 @@ components:
           additionalProperties:
             type: string
           description: 各 Agent 的兼容版本范围，键为 Agent key
+        features:
+          type: array
+          items:
+            $ref: "#/components/schemas/RuntimeFeature"
         status:
           type: string
           enum: [testing, published, deprecated, blocked]
@@ -11662,6 +11666,19 @@ components:
           type: object
           additionalProperties:
             type: string
+        features:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/RuntimeFeature"
+
+    RuntimeFeature:
+      type: string
+      enum: [trusted_issuer]
+      description: |
+        Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
+        `:connect` 不再经实例内 og-init 签发配对凭据。
 
     Notification:
       type: object

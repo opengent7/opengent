@@ -78,6 +78,8 @@ const (
 	BreakGlassGrant Kind = "bkg"
 	// SignupRequest 是租户自助注册申请（M5 T4）。
 	SignupRequest Kind = "sgr"
+	// ConnectAssertion 是连接断言的 jti（M5 R9）。
+	ConnectAssertion Kind = "asr"
 )
 
 var prefixes = map[Kind]bool{
@@ -86,7 +88,7 @@ var prefixes = map[Kind]bool{
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
-	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, RuntimeRollout: true, RuntimeVerification: true,
+	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。
