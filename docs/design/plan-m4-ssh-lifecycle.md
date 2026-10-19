@@ -87,7 +87,7 @@
 | 编号 | 任务 | 完成标准 | 依赖 |
 | --- | --- | --- | --- |
 | E1 | `make e2e-m4`：回收（缩短时钟）→ 归档 → 恢复后数据完整；成员移出 → 管理员归档 / 转移；SSH 目标上成员 Web 用例 | 本机或测试主机通过 | R、O、S |
-| E2 | 运行时文档：`arch-lifecycle`（回收与归档）、`ops-ssh-target.md`、管理员指南 | 与代码一致 | 全部 |
+| E2 | 运行时文档：回收与归档写入 `spec-lifecycle-policy.md`、`spec-instance-state-machine.md`；`ops-ssh-target.md`、`arch-provider.md`、管理员指南（已完成） | 与代码一致 | 全部 |
 
 ## 四、SSH 目标的实现方案（S 线，D-065）
 

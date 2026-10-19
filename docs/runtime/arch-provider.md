@@ -1,7 +1,7 @@
 # 执行目标与 Provider
 
 > 状态：有效
-> 最后核对：2026-10-19（K8s 模式 B 一致性测试）
+> 最后核对：2026-10-19（M4：SSH 主机目标）
 > 关联代码：server/internal/lifecycle/provider.go、server/internal/provider/、server/internal/provider/node/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/provider/providertest/、server/internal/app/server.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/instance_tunnel.go、server/test/provider_conformance_*_integration_test.go
 
 需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
@@ -45,6 +45,10 @@
 | `Exec` / `PortPreview` / `CustomImage` | 布尔 | 预留：执行命令、端口预览、自定义镜像 |
 
 当前实现：Docker 与 K8s 的节点型实现为 `disk` / `stop` / `node-tunnel` / `proxy` / `l1`、`Nodes=true`、`Exec=true`（沙箱等级由实例规格映射为运行时，见 `arch-k8s.md`）；沙箱平台为 `pause` / `pause` / `instance-tunnel` / `tunnel` / `provider-managed`、`Nodes=false`、`UserIsolation=true`（OpenSandbox 与 E2B 都能以 root 启动 og-init）。
+
+## SSH 主机目标（PRD §8.5；M4，D-065）
+
+`type=ssh` 的目标与 Docker 目标一样是节点型目标（同一套注册、隧道与 `provider/node`），区别只在 Node Agent 内部：`--mode ssh` 时 Node Agent 使用 `provider/systemd`，每个实例是 Runtime 镜像 rootfs 上的 systemd 单元，有独立的主机 UID 与只有回环接口的网络命名空间，出站入口由 Node Agent 在命名空间中提供。只支持 standard 沙箱等级。运维与布局见 `ops-ssh-target.md`。
 
 ## 沙箱平台目标（PRD §8.8；M2 U5–U7）
 

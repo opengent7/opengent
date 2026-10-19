@@ -1,8 +1,8 @@
 # 生命周期策略与空闲休眠
 
 > 状态：有效
-> 最后核对：2026-10-16（M2 加固并入 main）
-> 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/gateway/、server/internal/runtimeagent/activity.go
+> 最后核对：2026-10-19（M4：长期未用回收）
+> 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/reclaim.go、server/internal/domain/reclaim.go、server/internal/gateway/、server/internal/runtimeagent/activity.go
 
 需求见 PRD §5.3（空闲判定、休眠、唤醒、保持唤醒、钉住、删除宽限）与 §5.3.6（策略层级）；决策见 D-025、D-029、D-030。接口以 `openapi.yaml` 的 `lifecycle-policies` 为准，实例状态与操作矩阵见 `spec-instance-state-machine.md`。
 
@@ -19,7 +19,7 @@
 | `deletion_grace_hours` 删除宽限 | 24 | 0 – 720 | 生效 |
 | `pending_approval_hold_minutes` 待处理确认阻止休眠 | 0（不阻止） | 0 – 10080 | 生效（见下文"空闲判定"） |
 | `hibernate_grace_seconds` 休眠优雅停止时间 | 60 | 10 – 600 | 保存与展示 |
-| `reclaim_after_days`、`reclaim_notice_days`、`snapshot_on_reclaim`、`archive_retention_days` | 30、[7, 1]、是、30 | 见校验 | 保存与展示（回收在 M4） |
+| `reclaim_after_days`、`reclaim_notice_days`、`snapshot_on_reclaim`、`archive_retention_days` | 30、[7, 1]、是、30 | 见校验 | 生效（见下文"长期未用回收"） |
 
 项目、机器、规格或实例记录物理删除时，其策略由数据库在同一事务中级联删除；项目删除时被级联删除的实例策略也随之清理。迁移会清理旧版本留下的孤儿策略，仍有效的策略保持不变。复合外键同时约束资源与策略属于同一租户，并防止并发写入重新留下孤儿。
 
@@ -53,6 +53,15 @@ PRD §5.3.1 的条件 5（浏览器标签页可见）与 7（CPU 阈值）目前
 - 显式：`:wake`（受运行配额限制）；`:keep-awake` 仅在 `hours>0` 时同时唤醒休眠实例；`hours=0` 只取消保持唤醒，不改变休眠状态。
 - 访问唤醒：通过平台层鉴权的**所有者**经 Gateway 访问休眠实例，或调用 `:connect`，在行锁内发起 `wake`，返回 `503 INSTANCE_WAKING`（`Retry-After: 3`）；并发请求只唤醒一次。匿名与非所有者的访问不会唤醒（401 / 404）。唤醒被拒绝或失败返回 `409 INSTANCE_WAKE_FAILED` 与 `details.reason`（错误码见 `spec-api-errors.md`，Gateway 行为见 `arch-gateway-auth.md`）。
 - 性能（测试主机 4 核 6G、真实 Runtime 镜像，各 20 次；2026-10-14 M1b 验收）：休眠 P95 2.2 秒，访问唤醒 P95 5.3 秒，`:wake` P95 6.3 秒，其中排队 ≤ 0.1 秒、容器启动到就绪约 4–6 秒、Runtime 首个响应 0.2 秒。复测方法见 `ops-deploy-compose.md` 的"端到端检查"。
+
+## 长期未用回收（M4，D-064）
+
+`ReclaimService`（River 周期任务，每 10 分钟，跨租户读取候选、按租户作用域判定与写入）：
+
+- 候选：`hibernated` / `stopped`、未钉住的实例。计时起点是最近一次访问，没有访问时为创建时间；到期时间 = 起点 + `reclaim_after_days`。
+- 提醒：到期前 `reclaim_notice_days` 中的每个时间点各发一次（站内信 `instance.reclaim.notice` + 邮件，发给所有者）；同时越过多个时间点只发最近的一次；记录在实例的 `reclaim_notice_ref / day / at`，实例再次活跃（起点变化）后作废。
+- 回收：到期且最后一次（天数最小的）提醒发出后至少经过该天数（没有配置提醒时到期即回收），开始 `reclaim` 操作（系统审计 `reclaimInstance`）。`snapshot_on_reclaim` 为真时登记回收快照（类型 `reclaim`）并写入归档截止时间 = 开始时间 + `archive_retention_days`；平台没有对象存储时不回收。
+- 管理员归档（`:archive`）与转移所有权（`:transfer`）见 `spec-instance-state-machine.md`"归档、恢复与转移"。
 
 ## 验证
 
