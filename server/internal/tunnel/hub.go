@@ -506,16 +506,23 @@ func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv
 	}
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
-	go func() { // 会话结束（实例删除、证书被取代）时结束出站
-		select {
-		case <-s.done:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
 	conn := newStreamConn("egress", stream, cancel, nil)
-	defer func() { _ = conn.Close() }()
-	h.cfg.Egress.Serve(ctx, id, mode, port, conn)
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		defer conn.stopTimers()
+		h.cfg.Egress.Serve(ctx, id, mode, port, conn)
+	}()
+	// A server stream's Send/Recv are canceled only after its RPC handler
+	// returns. Canceling our child context alone cannot interrupt them, and
+	// waiting for Serve here on cancellation would deadlock. Returning releases
+	// those calls; cancel also closes Proxy's upstream connection so both copy
+	// directions and the serving goroutine can finish.
+	select {
+	case <-served:
+	case <-s.done:
+	case <-ctx.Done():
+	}
 	return nil
 }
 

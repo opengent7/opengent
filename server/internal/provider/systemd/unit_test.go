@@ -14,6 +14,8 @@ func TestRenderUnit(t *testing.T) {
 	})
 	for _, want := range []string{
 		"RootDirectory=/var/lib/opengent/runtimes/sha256-x/rootfs",
+		"ProtectSystem=strict\n", "ReadWritePaths=/home/agent /workspace\n",
+		"/tmp:mode=1777 /var/tmp:mode=1777\n",
 		"BindPaths=/var/lib/opengent/instances/ins_01ABC/home:/home/agent /var/lib/opengent/instances/ins_01ABC/workspace:/workspace",
 		"BindReadOnlyPaths=/p:/etc/passwd /g:/etc/group /r:/etc/resolv.conf /h:/etc/hosts", "NetworkNamespacePath=/run/netns/og-1",
 		"/var/lib/opengent-runtime:mode=0700,uid=200011,gid=200011",
