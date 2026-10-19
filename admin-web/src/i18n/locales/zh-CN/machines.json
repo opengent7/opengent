@@ -234,5 +234,39 @@
     "templates": "模板",
     "templatesHelp": "实例由 Runtime 镜像构建的模板创建。校验通过后预先构建默认版本与默认规格的模板，其余在首次启动时构建。",
     "templateResources": "{cpu} vCPU · {memory} MiB"
+  },
+  "sshInstall": {
+    "method": "安装方式",
+    "manual": "手动安装命令",
+    "ssh": "经 SSH 安装",
+    "description": "可手动执行安装命令，或由平台经 SSH 连接主机安装 Node Agent。",
+    "host": "主机地址",
+    "port": "端口",
+    "username": "用户名",
+    "authMethod": "认证方式",
+    "privateKey": "私钥",
+    "password": "密码",
+    "fingerprint": "主机密钥指纹（可选）",
+    "fingerprintHelp": "指纹须以 SHA256: 开头。留空时信任首次连接的主机密钥，并固定该指纹用于后续连接校验。",
+    "keepCredential": "保留凭据以便重新安装",
+    "keepCredentialHelp": "凭据会加密保存，默认在安装结束后删除；选择保留后可用于重新安装。",
+    "submit": "开始 SSH 安装",
+    "started": "SSH 安装已加入队列",
+    "recordedFingerprint": "已记录的主机密钥指纹",
+    "error": "安装错误",
+    "output": "安装输出",
+    "noOutput": "等待安装输出…",
+    "validation": {
+      "host": "请输入主机地址",
+      "port": "请输入 1 至 65535 之间的整数端口",
+      "username": "请输入用户名",
+      "credential": "请提供且仅提供与所选认证方式对应的一项凭据。",
+      "fingerprint": "主机密钥指纹须以 SHA256: 开头。"
+    },
+    "errors": {
+      "CONFLICT": "此机器已有 SSH 安装正在进行。",
+      "INVALID_STATE": "机器当前状态不允许经 SSH 安装。",
+      "UNAVAILABLE": "SSH 安装服务暂不可用，请稍后重试。"
+    }
   }
 }

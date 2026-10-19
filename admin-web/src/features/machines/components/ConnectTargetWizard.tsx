@@ -25,6 +25,7 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { machineKeys, nodesQuery, sandboxDriversQuery } from "~/features/machines/api";
 import { K8sCredentialForm } from "~/features/machines/components/K8sCredentialForm";
 import { SandboxCredentialForm } from "~/features/machines/components/SandboxCredentialForm";
+import { SSHInstallForm } from "~/features/machines/components/SSHInstallForm";
 import {
   emptySandboxInput,
   sandboxBody,
@@ -71,6 +72,8 @@ export function ConnectTargetWizard({
   // K8s 的接入方式（需求文档 §8.3.1）：agent 为模式 A（Operator 安装命令），api 为模式 B（填写集群凭据）。
   const [accessMode, setAccessMode] = useState<"agent" | "api">("agent");
   const [credentialOk, setCredentialOk] = useState(false);
+  const [installMethod, setInstallMethod] = useState<"manual" | "ssh">("manual");
+  const [sshInstalling, setSSHInstalling] = useState(false);
   const [sandbox, setSandbox] = useState<SandboxInput>(emptySandboxInput);
   const drivers = useQuery({ ...sandboxDriversQuery(tenant), enabled: open && !existing });
   const driverList = drivers.data?.items ?? [];
@@ -87,7 +90,7 @@ export function ConnectTargetWizard({
 
   const nodes = useQuery({
     ...nodesQuery(tenant, target?.id ?? "", true),
-    enabled: Boolean(target && token),
+    enabled: open && step === "install" && Boolean(target && (token || kind === "ssh")),
   });
   const registered = nodes.data?.items ?? [];
   const connected = registered.length > 0;
@@ -127,11 +130,14 @@ export function ConnectTargetWizard({
   });
 
   function close(next: boolean) {
+    if (!next && sshInstalling) return;
     if (!next) {
       setStep(existing ? "install" : "type");
       setType("docker");
       setAccessMode("agent");
       setCredentialOk(false);
+      setInstallMethod("manual");
+      setSSHInstalling(false);
       setSandbox(emptySandboxInput);
       setName("");
       setLabelsText("");
@@ -150,14 +156,21 @@ export function ConnectTargetWizard({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        showCloseButton={!sshInstalling}
+      >
         <DialogHeader>
           <DialogTitle>
             {existing
               ? t("machines:wizard.addNode", { name: existing.name })
               : t("machines:wizard.title")}
           </DialogTitle>
-          <DialogDescription>{t(`machines:wizard.steps.${step}.description`)}</DialogDescription>
+          <DialogDescription>
+            {step === "install" && kind === "ssh"
+              ? t("machines:sshInstall.description")
+              : t(`machines:wizard.steps.${step}.description`)}
+          </DialogDescription>
         </DialogHeader>
         {existing ? null : (
           <ol
@@ -293,6 +306,33 @@ export function ConnectTargetWizard({
           <VisibilityEditor tenant={tenant} value={visibility} onChange={setVisibility} />
         ) : null}
 
+        {step === "install" && kind === "ssh" && target ? (
+          <>
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              aria-label={t("machines:sshInstall.method")}
+              disabled={sshInstalling}
+              value={[installMethod]}
+              onValueChange={(values) => {
+                if (values[0] === "manual" || values[0] === "ssh") setInstallMethod(values[0]);
+              }}
+            >
+              <ToggleGroupItem value="manual">{t("machines:sshInstall.manual")}</ToggleGroupItem>
+              <ToggleGroupItem value="ssh">{t("machines:sshInstall.ssh")}</ToggleGroupItem>
+            </ToggleGroup>
+            <div hidden={installMethod !== "ssh"}>
+              <SSHInstallForm
+                key={`${tenant}:${target.id}`}
+                tenant={tenant}
+                targetId={target.id}
+                active={installMethod === "ssh"}
+                onBusyChange={setSSHInstalling}
+              />
+            </div>
+          </>
+        ) : null}
+
         {step === "install" && target?.type === "sandbox" ? (
           <SandboxCredentialForm
             tenant={tenant}
@@ -305,7 +345,7 @@ export function ConnectTargetWizard({
             targetId={target.id}
             onSaved={(c) => setCredentialOk(c.check.ok)}
           />
-        ) : step === "install" ? (
+        ) : step === "install" && (kind !== "ssh" || installMethod === "manual") ? (
           token ? (
             <div className="flex flex-col gap-4">
               <Field>
@@ -416,6 +456,7 @@ export function ConnectTargetWizard({
           {step === "install" ? (
             (ready || credentialOk) && target && !existing ? (
               <Button
+                disabled={sshInstalling}
                 onClick={() => {
                   close(false);
                   void navigate({
@@ -427,7 +468,11 @@ export function ConnectTargetWizard({
                 {t("machines:wizard.finish")}
               </Button>
             ) : (
-              <Button variant={ready ? "default" : "outline"} onClick={() => close(false)}>
+              <Button
+                variant={ready ? "default" : "outline"}
+                disabled={sshInstalling}
+                onClick={() => close(false)}
+              >
                 {ready ? t("common:actions.done") : t("machines:wizard.later")}
               </Button>
             )
