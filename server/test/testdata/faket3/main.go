@@ -32,6 +32,9 @@ func main() {
 		}
 	}
 	switch {
+	case len(args) == 1 && args[0] == "--version":
+		logf("selfcheck.log", fmt.Sprintf("uid=%d", os.Getuid()))
+		fmt.Println("t3 1.2.3")
 	case len(args) > 0 && args[0] == "serve":
 		lis, err := net.Listen("tcp", "127.0.0.1:3773")
 		if err != nil {

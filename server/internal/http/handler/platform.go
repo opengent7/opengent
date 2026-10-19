@@ -22,7 +22,7 @@ func (a *API) UpdateSystemSettings(ctx context.Context, req gen.UpdateSystemSett
 		return nil, errInvalidBody
 	}
 	st, err := a.Platform.UpdateSettings(ctx, service.SystemSettingsUpdate{
-		Branding: brandingFrom(req.Body.Branding), DefaultLocale: string(req.Body.DefaultLocale), DefaultTimezone: req.Body.DefaultTimezone,
+		Verification: verificationSettingsFrom(req.Body.Verification), Branding: brandingFrom(req.Body.Branding), DefaultLocale: string(req.Body.DefaultLocale), DefaultTimezone: req.Body.DefaultTimezone,
 	})
 	if err != nil {
 		return nil, err
@@ -136,7 +136,21 @@ func (a *API) EnterTenantView(ctx context.Context, _ gen.EnterTenantViewRequestO
 func systemSettingsDTO(st *service.SystemSettings) gen.SystemSettings {
 	publicURL, envDomain := st.Deployment.PublicURL, st.Deployment.EnvDomain
 	return gen.SystemSettings{
-		Branding: brandingDTO(st.Branding), DefaultLocale: gen.SystemSettingsDefaultLocale(st.DefaultLocale),
+		Verification: verificationSettingsDTO(st.Verification), Branding: brandingDTO(st.Branding), DefaultLocale: gen.SystemSettingsDefaultLocale(st.DefaultLocale),
 		DefaultTimezone: st.DefaultTimezone, PublicUrl: &publicURL, EnvDomain: &envDomain, UpdatedAt: st.UpdatedAt,
 	}
+}
+
+func verificationSettingsFrom(v *gen.RuntimeVerificationSettings) *service.VerificationSettings {
+	if v == nil {
+		return nil
+	}
+	return &service.VerificationSettings{TenantID: v.TenantId, ProjectID: v.ProjectId, OwnerID: v.OwnerId, InstanceClass: deref(v.InstanceClass)}
+}
+
+func verificationSettingsDTO(v *service.VerificationSettings) *gen.RuntimeVerificationSettings {
+	if v == nil {
+		return nil
+	}
+	return &gen.RuntimeVerificationSettings{TenantId: v.TenantID, ProjectId: v.ProjectID, OwnerId: v.OwnerID, InstanceClass: &v.InstanceClass}
 }

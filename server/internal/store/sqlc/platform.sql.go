@@ -12,7 +12,7 @@ import (
 )
 
 const getPlatformSettings = `-- name: GetPlatformSettings :one
-SELECT id, branding, default_locale, default_timezone, created_at, updated_at FROM platform_settings WHERE id = 'default'
+SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification FROM platform_settings WHERE id = 'default'
 `
 
 func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -25,6 +25,7 @@ func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, err
 		&i.DefaultTimezone,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Verification,
 	)
 	return i, err
 }
@@ -220,19 +221,25 @@ func (q *Queries) UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, e
 
 const updatePlatformSettings = `-- name: UpdatePlatformSettings :one
 UPDATE platform_settings
-SET branding = $1, default_locale = $2, default_timezone = $3, updated_at = now()
+SET branding = $1, default_locale = $2, default_timezone = $3, verification = coalesce($4::jsonb, verification), updated_at = now()
 WHERE id = 'default'
-RETURNING id, branding, default_locale, default_timezone, created_at, updated_at
+RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification
 `
 
 type UpdatePlatformSettingsParams struct {
 	Branding        []byte
 	DefaultLocale   string
 	DefaultTimezone string
+	Verification    []byte
 }
 
 func (q *Queries) UpdatePlatformSettings(ctx context.Context, arg UpdatePlatformSettingsParams) (PlatformSetting, error) {
-	row := q.db.QueryRow(ctx, updatePlatformSettings, arg.Branding, arg.DefaultLocale, arg.DefaultTimezone)
+	row := q.db.QueryRow(ctx, updatePlatformSettings,
+		arg.Branding,
+		arg.DefaultLocale,
+		arg.DefaultTimezone,
+		arg.Verification,
+	)
 	var i PlatformSetting
 	err := row.Scan(
 		&i.ID,
@@ -241,6 +248,7 @@ func (q *Queries) UpdatePlatformSettings(ctx context.Context, arg UpdatePlatform
 		&i.DefaultTimezone,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Verification,
 	)
 	return i, err
 }

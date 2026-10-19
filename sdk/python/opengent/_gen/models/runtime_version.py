@@ -8,6 +8,7 @@ from typing import (
   Optional,
   TextIO,
   TypeVar,
+  Union,
   cast,
 )
 
@@ -19,6 +20,7 @@ from ..models.runtime_version_status import RuntimeVersionStatus
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+  from ..models.runtime_verification_summary import RuntimeVerificationSummary
   from ..models.runtime_version_agent_constraints import RuntimeVersionAgentConstraints
 
 
@@ -44,6 +46,7 @@ class RuntimeVersion:
             is_default (bool):
             blocked_reason (str):
             created_at (datetime.datetime):
+            latest_verification (Union[Unset, RuntimeVerificationSummary]):
      """
 
     id: str
@@ -57,6 +60,7 @@ class RuntimeVersion:
     is_default: bool
     blocked_reason: str
     created_at: datetime.datetime
+    latest_verification: Union[Unset, 'RuntimeVerificationSummary'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -64,6 +68,7 @@ class RuntimeVersion:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.runtime_verification_summary import RuntimeVerificationSummary
         from ..models.runtime_version_agent_constraints import (
           RuntimeVersionAgentConstraints,
         )
@@ -89,6 +94,10 @@ class RuntimeVersion:
 
         created_at = self.created_at.isoformat()
 
+        latest_verification: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.latest_verification, Unset):
+            latest_verification = self.latest_verification.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -105,6 +114,8 @@ class RuntimeVersion:
             "blocked_reason": blocked_reason,
             "created_at": created_at,
         })
+        if latest_verification is not UNSET:
+            field_dict["latest_verification"] = latest_verification
 
         return field_dict
 
@@ -112,6 +123,7 @@ class RuntimeVersion:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.runtime_verification_summary import RuntimeVerificationSummary
         from ..models.runtime_version_agent_constraints import (
           RuntimeVersionAgentConstraints,
         )
@@ -147,6 +159,16 @@ class RuntimeVersion:
 
 
 
+        _latest_verification = d.pop("latest_verification", UNSET)
+        latest_verification: Union[Unset, RuntimeVerificationSummary]
+        if isinstance(_latest_verification,  Unset):
+            latest_verification = UNSET
+        else:
+            latest_verification = RuntimeVerificationSummary.from_dict(_latest_verification)
+
+
+
+
         runtime_version = cls(
             id=id,
             version=version,
@@ -159,6 +181,7 @@ class RuntimeVersion:
             is_default=is_default,
             blocked_reason=blocked_reason,
             created_at=created_at,
+            latest_verification=latest_verification,
         )
 
 

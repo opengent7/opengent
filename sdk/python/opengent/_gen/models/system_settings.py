@@ -8,6 +8,7 @@ from typing import (
   Optional,
   TextIO,
   TypeVar,
+  Union,
   cast,
 )
 
@@ -20,6 +21,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
   from ..models.branding import Branding
+  from ..models.runtime_verification_settings import RuntimeVerificationSettings
 
 
 
@@ -39,6 +41,7 @@ class SystemSettings:
             public_url (str): 部署配置 `http.public_url`
             env_domain (str): 部署配置 `http.env_domain`
             updated_at (datetime.datetime):
+            verification (Union[Unset, RuntimeVerificationSettings]): 平台运行验证实例的位置；省略时保留已有配置。owner 必须是可在该项目创建实例的有效成员。
      """
 
     branding: 'Branding'
@@ -47,6 +50,7 @@ class SystemSettings:
     public_url: str
     env_domain: str
     updated_at: datetime.datetime
+    verification: Union[Unset, 'RuntimeVerificationSettings'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -55,6 +59,7 @@ class SystemSettings:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.branding import Branding
+        from ..models.runtime_verification_settings import RuntimeVerificationSettings
         branding = self.branding.to_dict()
 
         default_locale = self.default_locale.value
@@ -67,6 +72,10 @@ class SystemSettings:
 
         updated_at = self.updated_at.isoformat()
 
+        verification: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.verification, Unset):
+            verification = self.verification.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -78,6 +87,8 @@ class SystemSettings:
             "env_domain": env_domain,
             "updated_at": updated_at,
         })
+        if verification is not UNSET:
+            field_dict["verification"] = verification
 
         return field_dict
 
@@ -86,6 +97,7 @@ class SystemSettings:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.branding import Branding
+        from ..models.runtime_verification_settings import RuntimeVerificationSettings
         d = dict(src_dict)
         branding = Branding.from_dict(d.pop("branding"))
 
@@ -108,6 +120,16 @@ class SystemSettings:
 
 
 
+        _verification = d.pop("verification", UNSET)
+        verification: Union[Unset, RuntimeVerificationSettings]
+        if isinstance(_verification,  Unset):
+            verification = UNSET
+        else:
+            verification = RuntimeVerificationSettings.from_dict(_verification)
+
+
+
+
         system_settings = cls(
             branding=branding,
             default_locale=default_locale,
@@ -115,6 +137,7 @@ class SystemSettings:
             public_url=public_url,
             env_domain=env_domain,
             updated_at=updated_at,
+            verification=verification,
         )
 
 

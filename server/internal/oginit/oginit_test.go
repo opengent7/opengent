@@ -567,3 +567,7 @@ func TestManagedOnlyCleanupReloadsUnchangedPlan(t *testing.T) {
 		t.Fatalf("partial failure lost removal report: %+v", response)
 	}
 }
+
+func (*fakeAgent) SelfCheck(context.Context) ([]Check, error) {
+	return []Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}}, nil
+}

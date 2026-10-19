@@ -47,6 +47,14 @@ const (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "selfcheck" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			os.Exit(1)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(oginit.RunSelfCheck(context.Background(), home, os.Args[2]))
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "signal" {
 		// 内部子命令：以目标进程的用户身份运行，向其进程组发信号（og-init 本身没有 CAP_KILL）。
 		pgid, err1 := strconv.Atoi(os.Args[2])

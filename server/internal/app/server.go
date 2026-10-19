@@ -148,7 +148,8 @@ type Server struct {
 	// SnapshotSchedule 是定时快照（M5 P1），集成测试直接驱动检查。
 	SnapshotSchedule *service.SnapshotScheduleService
 	// RuntimeRollouts is the periodic Runtime release reconciler (also driven directly in tests).
-	RuntimeRollouts *service.RuntimeRolloutService
+	RuntimeRollouts      *service.RuntimeRolloutService
+	RuntimeVerifications *service.RuntimeVerificationService
 }
 
 // eventPruneInterval 是清理过期事件的间隔。
@@ -367,6 +368,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	snapshots := service.NewSnapshotService(db, rec, snapshotObjects)
 	runtimeRollouts := service.NewRuntimeRolloutService(db, lc.Queue, notifier, rec, logger.With("component", "runtime-rollout"))
 	lc.Controller.SetRuntimeRolloutSweeper(runtimeRollouts)
+	runtimeVerifications := service.NewRuntimeVerificationService(db, rec, instances, lc.Controller)
+	lc.Controller.SetRuntimeVerificationSweeper(runtimeVerifications)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
@@ -374,8 +377,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		ServiceAccounts: service.NewSAService(db, rec, clk),
 		BreakGlass:      breakGlass,
 		Catalog:         service.NewCatalogService(db, rec, clk),
-		RuntimeRollouts: runtimeRollouts,
-		Notifications:   service.NewNotificationService(db, rec, clk),
+		RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications,
+		Notifications: service.NewNotificationService(db, rec, clk),
 		SSO: service.NewSSOService(db, rec, box, authSvc,
 			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment),
 		PublicURL: cfg.HTTP.PublicURL,
@@ -444,7 +447,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
-	return &Server{RuntimeRollouts: runtimeRollouts, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
+	return &Server{RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

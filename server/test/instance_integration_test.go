@@ -100,7 +100,7 @@ func useDefaultRuntime(t *testing.T, c *client, super, image string) string {
 	expect(t, r, http.StatusCreated, "")
 	id := r.str("id")
 	expect(t, c.do(http.MethodPost, "/runtimes/"+id+":publish", nil, bearer(super)), http.StatusOK, "")
-	expect(t, c.do(http.MethodPost, "/runtimes/"+id+":set-default", nil, bearer(super)), http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/runtimes/"+id+":set-default", runtimeTestOverride(), bearer(super)), http.StatusOK, "")
 	return id
 }
 
@@ -194,9 +194,10 @@ func (f *fakeNode) count(m map[string]int, id string) int {
 // startFakeRuntimeAgent 模拟实例内 Runtime Agent 的控制 API：只接受平台 CA 签发的客户端证书。
 // fakeRuntime 记录下发的配置。
 type fakeRuntime struct {
-	configs atomic.Int32
-	mu      sync.Mutex
-	last    runtimeagent.ConfigRequest
+	selfcheckFails atomic.Bool
+	configs        atomic.Int32
+	mu             sync.Mutex
+	last           runtimeagent.ConfigRequest
 	// activity 是 GET /v1/activity 的响应；为 nil 时为"已知且空闲"。
 	activity atomic.Pointer[runtimeagent.Activity]
 	// pushes 是 PUT /v1/capabilities 收到的推送次数；lastCaps 为最近一次。
@@ -329,6 +330,14 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			a = *p
 		}
 		_ = json.NewEncoder(w).Encode(a)
+	})
+	mux.HandleFunc("GET /v1/selfcheck", func(w http.ResponseWriter, _ *http.Request) {
+		checks := []runtimeagent.Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}, {Name: "codex", Status: "pass", Detail: "1.0.0"}, {Name: "claude", Status: "skip", Detail: "not installed"}, {Name: "home_writable", Status: "pass", Detail: "writable"}, {Name: "runtime_running", Status: "pass", Detail: "running"}}
+		if rt.selfcheckFails.Load() {
+			checks[0].Status = "fail"
+			checks[0].Detail = "version command failed"
+		}
+		_ = json.NewEncoder(w).Encode(checks)
 	})
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		cp, _ := rt.credentialProxy.Load().(string)
@@ -1192,4 +1201,8 @@ func TestStopAndHibernateDrainRuntimeFirst(t *testing.T) {
 	if events := f.rt.eventSnapshot()[baseline:]; !drainedThenStopped(events) {
 		t.Fatalf("a failed drain must not block the stop: %v", events)
 	}
+}
+
+func runtimeTestOverride() map[string]any {
+	return map[string]any{"force": true, "reason": "Integration fixture uses a fake Runtime"}
 }

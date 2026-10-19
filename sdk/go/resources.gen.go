@@ -1931,6 +1931,21 @@ func (r *RuntimesResource) ListRollouts(ctx context.Context, params *gen.ListRun
 	return resp.JSON200, nil
 }
 
+// ListVerifications 调用 listRuntimeVerifications（GET /runtimes/{runtime_version}/verifications）。
+func (r *RuntimesResource) ListVerifications(ctx context.Context, runtimeVersion string, params *gen.ListRuntimeVerificationsParams, reqEditors ...gen.RequestEditorFn) (*struct {
+	Items         []gen.RuntimeVerification `json:"items"`
+	NextPageToken *string                   `json:"next_page_token,omitempty"`
+}, error) {
+	resp, err := r.c.raw.ListRuntimeVerificationsWithResponse(ctx, runtimeVersion, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // PauseRollout 调用 pauseRuntimeRollout（POST /runtime-rollouts/{rollout}:pause）。
 func (r *RuntimesResource) PauseRollout(ctx context.Context, rollout string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
 	resp, err := r.c.raw.PauseRuntimeRolloutWithResponse(ctx, rollout, nil, reqEditors...)
@@ -1980,8 +1995,8 @@ func (r *RuntimesResource) ResumeRollout(ctx context.Context, rollout string, re
 }
 
 // SetDefault 调用 setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。
-func (r *RuntimesResource) SetDefault(ctx context.Context, runtimeVersion string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
-	resp, err := r.c.raw.SetDefaultRuntimeWithResponse(ctx, runtimeVersion, nil, reqEditors...)
+func (r *RuntimesResource) SetDefault(ctx context.Context, runtimeVersion string, body gen.SetDefaultRuntimeJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVersion, error) {
+	resp, err := r.c.raw.SetDefaultRuntimeWithResponse(ctx, runtimeVersion, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -1989,6 +2004,18 @@ func (r *RuntimesResource) SetDefault(ctx context.Context, runtimeVersion string
 		return nil, err
 	}
 	return resp.JSON200, nil
+}
+
+// Verify 调用 verifyRuntime（POST /runtimes/{runtime_version}:verify）。
+func (r *RuntimesResource) Verify(ctx context.Context, runtimeVersion string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeVerification, error) {
+	resp, err := r.c.raw.VerifyRuntimeWithResponse(ctx, runtimeVersion, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON202, nil
 }
 
 // SecretsResource 是 Secrets 命名空间的接口。
@@ -2904,6 +2931,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"listProjectMembers":            {"GET", "/projects/{project}/members"},
 	"listProjects":                  {"GET", "/projects"},
 	"listRuntimeRollouts":           {"GET", "/runtime-rollouts"},
+	"listRuntimeVerifications":      {"GET", "/runtimes/{runtime_version}/verifications"},
 	"listRuntimes":                  {"GET", "/runtimes"},
 	"listSandboxDrivers":            {"GET", "/sandbox-drivers"},
 	"listSecrets":                   {"GET", "/secrets"},
@@ -2990,6 +3018,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"upgradeInstance":               {"POST", "/instances/{instance}:upgrade"},
 	"verifyAgentVersion":            {"POST", "/agents/{agent}/versions/{version}:verify"},
 	"verifyOIDCEmail":               {"POST", "/auth/oidc:verify"},
+	"verifyRuntime":                 {"POST", "/runtimes/{runtime_version}:verify"},
 	"verifyTargetK8sCredential":     {"POST", "/targets/{target}/k8s-credential:verify"},
 	"verifyTargetSandboxCredential": {"POST", "/targets/{target}/sandbox-credential:verify"},
 	"wakeInstance":                  {"POST", "/instances/{instance}:wake"},

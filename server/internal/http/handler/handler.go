@@ -132,9 +132,9 @@ type CatalogService interface {
 	ListAgentVersions(ctx context.Context, ref string) ([]service.AgentVersionView, error)
 	CreateAgentVersion(ctx context.Context, ref, version, compatibleRuntime string) (*service.AgentVersionView, error)
 	ChangeAgentVersion(ctx context.Context, ref, version string, in service.AgentVersionOp) (*service.AgentVersionView, error)
-	ListRuntimes(ctx context.Context) ([]sqlc.RuntimeVersion, error)
-	CreateRuntime(ctx context.Context, in service.CreateRuntimeInput) (sqlc.RuntimeVersion, error)
-	ChangeRuntime(ctx context.Context, ref, op, reason string) (sqlc.RuntimeVersion, error)
+	ListRuntimes(ctx context.Context) ([]service.RuntimeVersionView, error)
+	CreateRuntime(ctx context.Context, in service.CreateRuntimeInput) (service.RuntimeVersionView, error)
+	ChangeRuntime(ctx context.Context, ref, op, reason string, force ...bool) (service.RuntimeVersionView, error)
 }
 
 // NotificationService 是站内通知接口依赖的用例。
@@ -189,7 +189,8 @@ type API struct {
 	Members  MemberService
 	Catalog  CatalogService
 	// RuntimeRollouts manages platform Runtime release plans.
-	RuntimeRollouts RuntimeRolloutService
+	RuntimeRollouts      RuntimeRolloutService
+	RuntimeVerifications *service.RuntimeVerificationService
 	// Notifications 是站内通知。
 	Notifications NotificationService
 	SSO           SSOService

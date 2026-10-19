@@ -42,6 +42,7 @@ func NewPlatformService(s Store, rec *audit.Recorder, deploy DeploymentInfo) *Pl
 
 // SystemSettings 是系统设置。
 type SystemSettings struct {
+	Verification    *VerificationSettings
 	Branding        domain.Branding
 	DefaultLocale   string
 	DefaultTimezone string
@@ -68,8 +69,13 @@ func (s *PlatformService) settingsView(row sqlc.PlatformSetting) (*SystemSetting
 	if err != nil {
 		return nil, err
 	}
+	v, err := parseVerificationSettings(row.Verification)
+	if err != nil {
+		return nil, err
+	}
 	return &SystemSettings{
-		Branding: b, DefaultLocale: row.DefaultLocale, DefaultTimezone: row.DefaultTimezone,
+		Verification: v,
+		Branding:     b, DefaultLocale: row.DefaultLocale, DefaultTimezone: row.DefaultTimezone,
 		Deployment: s.deploy, UpdatedAt: row.UpdatedAt.Time.UTC(),
 	}, nil
 }
@@ -93,6 +99,7 @@ func (s *PlatformService) Settings(ctx context.Context) (*SystemSettings, error)
 
 // SystemSettingsUpdate 是系统设置中可修改的部分。
 type SystemSettingsUpdate struct {
+	Verification    *VerificationSettings
 	Branding        domain.Branding
 	DefaultLocale   string
 	DefaultTimezone string
@@ -121,13 +128,26 @@ func (s *PlatformService) UpdateSettings(ctx context.Context, in SystemSettingsU
 				return err
 			}
 		}
+		var verification []byte
+		if in.Verification != nil {
+			if err := validateVerificationSettings(ctx, q, *in.Verification); err != nil {
+				return err
+			}
+			verification, err = json.Marshal(in.Verification)
+			if err != nil {
+				return err
+			}
+		}
 		row, err := q.UpdatePlatformSettings(ctx, sqlc.UpdatePlatformSettingsParams{
-			Branding: b.JSON(), DefaultLocale: in.DefaultLocale, DefaultTimezone: in.DefaultTimezone,
+			Branding: b.JSON(), DefaultLocale: in.DefaultLocale, DefaultTimezone: in.DefaultTimezone, Verification: verification,
 		})
 		if err != nil {
 			return err
 		}
 		params := brandingParams(b)
+		if in.Verification != nil {
+			params["verification"] = in.Verification
+		}
 		params["default_locale"], params["default_timezone"] = in.DefaultLocale, in.DefaultTimezone
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "updateSystemSettings", ResourceType: "system_settings", ResourceID: "default", Params: params,

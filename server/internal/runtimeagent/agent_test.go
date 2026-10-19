@@ -122,6 +122,8 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		return &oginit.Response{OK: true, Pairing: &oginit.Pairing{ID: "p1", Credential: "cred-1", Scopes: oginit.MemberScopes}}, nil
 	case oginit.OpRevokeSessions:
 		return &oginit.Response{OK: true, Revoked: 2}, nil
+	case oginit.OpSelfCheck:
+		return &oginit.Response{OK: true, Checks: []oginit.Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}}}, nil
 	case oginit.OpStatus:
 		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: f.running}}, nil
 	case oginit.OpIssueReaderSession:
@@ -473,4 +475,8 @@ func TestManagedOnlyCapabilityResultsReachControlPlane(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (*directCapabilityAgent) SelfCheck(context.Context) ([]oginit.Check, error) {
+	return []oginit.Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}}, nil
 }

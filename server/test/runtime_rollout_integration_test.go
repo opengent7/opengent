@@ -74,8 +74,8 @@ func (f *rolloutFixture) begin(strategy string, percent int) string {
 	f.t.Helper()
 	target := useDefaultRuntime(f.t, f.lp.c, f.lp.w.super, fakeDigestImage())
 	// Restore the old default first, proving creation itself performs the default switch.
-	expect(f.t, f.lp.c.do(http.MethodPost, "/runtimes/"+f.old+":set-default", nil, bearer(f.lp.w.super)), http.StatusOK, "")
-	r := f.lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"runtime_version_id": target, "strategy": strategy, "canary_percent": percent}, bearer(f.lp.w.super))
+	expect(f.t, f.lp.c.do(http.MethodPost, "/runtimes/"+f.old+":set-default", runtimeTestOverride(), bearer(f.lp.w.super)), http.StatusOK, "")
+	r := f.lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": target, "strategy": strategy, "canary_percent": percent}, bearer(f.lp.w.super))
 	expect(f.t, r, http.StatusCreated, "")
 	f.rollout = r.str("id")
 	require.True(f.t, ids.Valid(ids.RuntimeRollout, f.rollout))
@@ -138,7 +138,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		f.action(stopped, "start")
 		f.waitApplied(stopped, target)
 		for _, token := range []string{lp.w.adminA, lp.w.memberB} {
-			expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"runtime_version_id": target, "strategy": "on_next_start"}, bearer(token)), http.StatusForbidden, "PERMISSION_DENIED")
+			expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": target, "strategy": "on_next_start"}, bearer(token)), http.StatusForbidden, "PERMISSION_DENIED")
 			expect(t, lp.c.do(http.MethodGet, "/runtime-rollouts", nil, bearer(token)), http.StatusForbidden, "PERMISSION_DENIED")
 			expect(t, lp.c.do(http.MethodGet, "/runtime-rollouts/"+f.rollout, nil, bearer(token)), http.StatusForbidden, "PERMISSION_DENIED")
 			for _, a := range []string{"pause", "resume", "cancel", "promote"} {
@@ -154,12 +154,12 @@ func TestRuntimeRollouts(t *testing.T) {
 		}
 		draft := lp.c.do(http.MethodPost, "/runtimes", map[string]any{"version": "draft-" + ids.New(ids.RuntimeVersion), "image": fakeDigestImage(), "t3_version": "test"}, bearer(lp.w.super))
 		expect(t, draft, http.StatusCreated, "")
-		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"runtime_version_id": draft.str("id"), "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
+		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": draft.str("id"), "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 
 		// Unique-open conflict rolls back the attempted default switch.
 		another := useDefaultRuntime(t, lp.c, lp.w.super, fakeDigestImage())
-		expect(t, lp.c.do(http.MethodPost, "/runtimes/"+target+":set-default", nil, bearer(lp.w.super)), http.StatusOK, "")
-		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"runtime_version_id": another, "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
+		expect(t, lp.c.do(http.MethodPost, "/runtimes/"+target+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusOK, "")
+		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": another, "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
 		require.NoError(t, db.WithTx(context.Background(), func(q *sqlc.Queries) error {
 			r, err := q.GetDefaultRuntimeVersion(context.Background())
 			require.Equal(t, target, r.ID)
@@ -167,7 +167,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		}))
 		// Pause/resume serialize scheduling, and paused releases still reserve the singleton slot.
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":pause", nil, bearer(lp.w.super)), http.StatusOK, "")
-		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"runtime_version_id": another, "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
+		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": another, "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":resume", nil, bearer(lp.w.super)), http.StatusOK, "")
 		list := lp.c.do(http.MethodGet, "/runtime-rollouts?page_size=1", nil, bearer(lp.w.super))
 		expect(t, list, http.StatusOK, "")

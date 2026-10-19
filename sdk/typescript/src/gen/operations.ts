@@ -532,6 +532,11 @@ export const operations = {
     },
     list: { method: "get", path: "/runtimes", operationId: "listRuntimes" },
     listRollouts: { method: "get", path: "/runtime-rollouts", operationId: "listRuntimeRollouts" },
+    listVerifications: {
+      method: "get",
+      path: "/runtimes/{runtime_version}/verifications",
+      operationId: "listRuntimeVerifications",
+    },
     pauseRollout: {
       method: "post",
       path: "/runtime-rollouts/{rollout}:pause",
@@ -556,6 +561,11 @@ export const operations = {
       method: "post",
       path: "/runtimes/{runtime_version}:set-default",
       operationId: "setDefaultRuntime",
+    },
+    verify: {
+      method: "post",
+      path: "/runtimes/{runtime_version}:verify",
+      operationId: "verifyRuntime",
     },
   },
   secrets: {

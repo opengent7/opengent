@@ -52,6 +52,8 @@ type RuntimeRolloutPage struct {
 
 // CreateRuntimeRolloutInput controls a release; nil percentages use their defaults.
 type CreateRuntimeRolloutInput struct {
+	Force                                  bool
+	Reason                                 string
 	RuntimeVersionID, Strategy             string
 	CanaryPercent, FailureThresholdPercent *int
 }
@@ -104,10 +106,10 @@ func (s *RuntimeRolloutService) Create(ctx context.Context, in CreateRuntimeRoll
 		if err != nil {
 			return err
 		}
-		if _, err := setDefaultRuntime(ctx, q, rv); err != nil {
+		if _, err := setDefaultRuntime(ctx, q, rv, RuntimeVerificationOverride{Force: in.Force, Reason: in.Reason}); err != nil {
 			return err
 		}
-		if err := s.audit.Record(ctx, q, audit.Entry{Action: "setDefaultRuntime", ResourceType: "runtime_version", ResourceID: rv.ID}); err != nil {
+		if err := s.audit.Record(ctx, q, audit.Entry{Action: "setDefaultRuntime", ResourceType: "runtime_version", ResourceID: rv.ID, Params: map[string]any{"force": in.Force, "reason": in.Reason}}); err != nil {
 			return err
 		}
 		if err := s.record(ctx, q, r, "createRuntimeRollout", false); err != nil {

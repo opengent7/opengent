@@ -151,6 +151,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /v1/config", a.platformOnly(a.putConfig))
 	mux.HandleFunc("PUT /v1/capabilities", a.platformOnly(a.putCapabilities))
+	mux.HandleFunc("GET /v1/selfcheck", a.platformOnly(a.selfCheck))
 	mux.HandleFunc("POST /v1/pairing", a.platformOnly(a.issuePairing))
 	mux.HandleFunc("POST /v1/sessions:revoke", a.platformOnly(a.revokeSessions))
 	mux.HandleFunc("GET /v1/status", a.status)
@@ -525,4 +526,15 @@ func selfSigned() (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}
+
+func (a *Agent) selfCheck(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
+	defer cancel()
+	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpSelfCheck})
+	if err != nil || resp == nil || !resp.OK {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "selfcheck failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp.Checks)
 }

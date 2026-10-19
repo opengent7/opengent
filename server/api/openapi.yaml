@@ -2609,7 +2609,7 @@ paths:
       operationId: createRuntimeRollout
       tags: [runtimes]
       summary: 创建 Runtime 发布计划并设为平台默认版本
-      description: 超级管理员；目标版本必须已发布；最多一个 active 或 paused 计划。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+      description: 超级管理员；目标版本必须已发布且最新验证通过（force=true 且 reason 非空可绕过验证）；最多一个 active 或 paused 计划。错误码：`INVALID_STATE`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -2959,6 +2959,72 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /runtimes/{runtime_version}:verify:
+    parameters:
+      - name: runtime_version
+        in: path
+        required: true
+        schema: {type: string, example: rt-1.0.0}
+    post:
+      operationId: verifyRuntime
+      tags: [runtimes]
+      summary: 自动验证 Runtime 及镜像中的 Agent
+      description: 超级管理员。在系统设置指定的项目创建候选版本实例并自检。错误码：`INVALID_STATE`（未配置验证项目或版本已拉黑）、`CONFLICT`（已有进行中的验证）、`NOT_FOUND`、`PERMISSION_DENIED`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: 已接受验证
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RuntimeVerification"}
+              example: {id: rvf_01j9z3k6x8q2w5e7r9t1y3u5i7, runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7, status: pending, tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7, report: {checks: []}, error: "", created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7, created_at: "2026-10-19T08:00:00Z", updated_at: "2026-10-19T08:00:00Z"}
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtimes/{runtime_version}/verifications:
+    parameters:
+      - name: runtime_version
+        in: path
+        required: true
+        schema: {type: string, example: rt-1.0.0}
+    get:
+      operationId: listRuntimeVerifications
+      tags: [runtimes]
+      summary: 查询 Runtime 验证报告
+      description: 超级管理员；最新优先，游标分页。错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`。
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+      responses:
+        "200":
+          description: 验证报告
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/RuntimeVerification"}
+                  next_page_token: {type: string}
+              example: {items: []}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /runtimes/{runtime_version}:publish:
     parameters:
       - name: runtime_version
@@ -3019,9 +3085,15 @@ paths:
       operationId: setDefaultRuntime
       tags: [runtimes]
       summary: 设为默认版本
-      description: 超级管理员。只有已发布的版本可以设为默认；新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+      description: 超级管理员。只有已发布且最新验证通过的版本可以设为默认；force=true 且 reason 非空可绕过验证并审计。新实例使用默认版本。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RuntimeVerificationOverride"}
+            example: {force: true, reason: "Emergency rollback reviewed by operator"}
       responses:
         "200":
           description: 修改后的 Runtime 版本
@@ -10436,6 +10508,8 @@ components:
       type: object
       required: [branding, default_locale, default_timezone, public_url, env_domain, updated_at]
       properties:
+        verification:
+          $ref: "#/components/schemas/RuntimeVerificationSettings"
         branding:
           $ref: "#/components/schemas/Branding"
         default_locale:
@@ -10458,6 +10532,8 @@ components:
       type: object
       required: [branding, default_locale, default_timezone]
       properties:
+        verification:
+          $ref: "#/components/schemas/RuntimeVerificationSettings"
         branding:
           $ref: "#/components/schemas/Branding"
         default_locale:
@@ -10893,6 +10969,13 @@ components:
       type: object
       required: [runtime_version_id, strategy]
       properties:
+        force:
+          type: boolean
+          default: false
+        reason:
+          type: string
+          maxLength: 500
+          description: force=true 时必填；绕过验证门禁并审计
         runtime_version_id:
           type: string
         strategy:
@@ -10977,10 +11060,65 @@ components:
             $ref: "#/components/schemas/RuntimeRollout"
         next_page_token:
           type: string
+    RuntimeVerificationOverride:
+      type: object
+      properties:
+        force: {type: boolean, default: false}
+        reason: {type: string, maxLength: 500, description: force=true 时必须非空，记入审计}
+    RuntimeVerificationSettings:
+      type: object
+      description: 平台运行验证实例的位置；省略时保留已有配置。owner 必须是可在该项目创建实例的有效成员。
+      required: [tenant_id, project_id, owner_id]
+      properties:
+        tenant_id: {type: string}
+        project_id: {type: string}
+        owner_id: {type: string}
+        instance_class: {type: string}
+    RuntimeVerificationSummary:
+      type: object
+      required: [id, status]
+      properties:
+        id: {type: string}
+        status: {type: string, enum: [pending, running, passed, failed]}
+        finished_at: {type: string, format: date-time}
+    RuntimeVerificationCheck:
+      type: object
+      required: [name, status, detail]
+      properties:
+        name: {type: string}
+        status: {type: string, enum: [pass, fail, skip]}
+        detail: {type: string, maxLength: 200}
+    RuntimeVerificationReport:
+      type: object
+      required: [checks]
+      properties:
+        checks:
+          type: array
+          items: {$ref: "#/components/schemas/RuntimeVerificationCheck"}
+        started_at: {type: string, format: date-time}
+        duration_ms: {type: integer, format: int64}
+    RuntimeVerification:
+      type: object
+      required: [id, runtime_version_id, status, tenant_id, report, error, created_by, created_at, updated_at]
+      properties:
+        id: {type: string}
+        runtime_version_id: {type: string}
+        status: {type: string, enum: [pending, running, passed, failed]}
+        instance_id: {type: string}
+        tenant_id: {type: string}
+        report: {$ref: "#/components/schemas/RuntimeVerificationReport"}
+        error: {type: string}
+        created_by: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+
     RuntimeVersion:
       type: object
       required: [id, version, image, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at]
       properties:
+        latest_verification:
+          $ref: "#/components/schemas/RuntimeVerificationSummary"
         id:
           type: string
         version:
