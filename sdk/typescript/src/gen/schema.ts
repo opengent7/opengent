@@ -4539,6 +4539,16 @@ export interface components {
       snapshot_on_reclaim?: boolean;
       /** Format: int64 */
       archive_retention_days?: number;
+      /**
+       * Format: int64
+       * @description 定时快照的间隔小时数（需求文档 §5.3.7），0 表示关闭，否则 6–720；只能由租户管理员设置
+       */
+      snapshot_interval_hours?: number;
+      /**
+       * Format: int64
+       * @description 每个实例保留的定时快照份数，超出时删除最旧的定时快照（手动等其他快照不受影响）
+       */
+      snapshot_retain?: number;
     };
     LifecycleValues: {
       /** Format: int64 */
@@ -4559,6 +4569,10 @@ export interface components {
       snapshot_on_reclaim: boolean;
       /** Format: int64 */
       archive_retention_days: number;
+      /** Format: int64 */
+      snapshot_interval_hours: number;
+      /** Format: int64 */
+      snapshot_retain: number;
     };
     LifecyclePolicy: {
       /** @description 该层没有保存策略时缺省 */

@@ -1,8 +1,8 @@
 # 生命周期策略与空闲休眠
 
 > 状态：有效
-> 最后核对：2026-10-19（M4：长期未用回收）
-> 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/reclaim.go、server/internal/domain/reclaim.go、server/internal/gateway/、server/internal/runtimeagent/activity.go
+> 最后核对：2026-10-19（M5 P1：定时快照）
+> 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/reclaim.go、server/internal/service/snapshot_schedule.go、server/internal/domain/snapshot_schedule.go、server/internal/domain/reclaim.go、server/internal/gateway/、server/internal/runtimeagent/activity.go
 
 需求见 PRD §5.3（空闲判定、休眠、唤醒、保持唤醒、钉住、删除宽限）与 §5.3.6（策略层级）；决策见 D-025、D-029、D-030。接口以 `openapi.yaml` 的 `lifecycle-policies` 为准，实例状态与操作矩阵见 `spec-instance-state-machine.md`。
 
@@ -20,6 +20,7 @@
 | `pending_approval_hold_minutes` 待处理确认阻止休眠 | 0（不阻止） | 0 – 10080 | 生效（见下文"空闲判定"） |
 | `hibernate_grace_seconds` 休眠优雅停止时间 | 60 | 10 – 600 | 保存与展示 |
 | `reclaim_after_days`、`reclaim_notice_days`、`snapshot_on_reclaim`、`archive_retention_days` | 30、[7, 1]、是、30 | 见校验 | 生效（见下文"长期未用回收"） |
+| `snapshot_interval_hours` 定时快照间隔、`snapshot_retain` 保留份数 | 0（关闭）、7 | 0 或 6 – 720、1 – 30 | 生效（见下文"定时快照"） |
 
 项目、机器、规格或实例记录物理删除时，其策略由数据库在同一事务中级联删除；项目删除时被级联删除的实例策略也随之清理。迁移会清理旧版本留下的孤儿策略，仍有效的策略保持不变。复合外键同时约束资源与策略属于同一租户，并防止并发写入重新留下孤儿。
 
@@ -62,6 +63,19 @@ PRD §5.3.1 的条件 5（浏览器标签页可见）与 7（CPU 阈值）目前
 - 提醒：到期前 `reclaim_notice_days` 中的每个时间点各发一次（站内信 `instance.reclaim.notice` + 邮件，发给所有者）；同时越过多个时间点只发最近的一次；记录在实例的 `reclaim_notice_ref / day / at`，实例再次活跃（起点变化）后作废。
 - 回收：到期且最后一次（天数最小的）提醒发出后至少经过该天数（没有配置提醒时到期即回收），开始 `reclaim` 操作（系统审计 `reclaimInstance`）。`snapshot_on_reclaim` 为真时登记回收快照（类型 `reclaim`）并写入归档截止时间 = 开始时间 + `archive_retention_days`；平台没有对象存储时不回收。
 - 管理员归档（`:archive`）与转移所有权（`:transfer`）见 `spec-instance-state-machine.md`"归档、恢复与转移"。
+
+## 定时快照（M5 P1）
+
+每 10 分钟检查一次，对开启了定时快照（`snapshot_interval_hours` > 0）的实例：
+
+- **回收：** 只保留最近 `snapshot_retain` 份可用的定时快照，多出的从最旧的开始由系统删除。手动、重建前与回收快照不计入，也不会被删除。关闭定时快照后，已有的定时快照保留。
+- **快照：** 同时满足以下条件时，开始一次 `scheduled` 类型的快照（与手动快照相同的流程，审计动作 `scheduledSnapshot`）：
+  - 实例运行中、休眠或停止，并且有运行位置；
+  - 距最近一份可用快照（任何类型）超过间隔，没有快照时从创建算起；
+  - 之后有过访问（`last_active_at` 晚于该快照），没有变化的实例不重复快照；
+  - 运行中的实例最近 30 分钟没有访问，因为快照会排空并短暂停止 T3；
+  - 存储配额足够，实例上没有进行中的操作。
+- **跳过：** 平台没有配置对象存储时不做任何事。
 
 ## 验证
 

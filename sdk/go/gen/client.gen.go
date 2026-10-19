@@ -4386,7 +4386,13 @@ type LifecycleSettings struct {
 	// ReclaimAfterDays 长期未用回收（M4 实现，当前只保存与展示）
 	ReclaimAfterDays  *int64   `json:"reclaim_after_days,omitempty"`
 	ReclaimNoticeDays *[]int64 `json:"reclaim_notice_days,omitempty"`
-	SnapshotOnReclaim *bool    `json:"snapshot_on_reclaim,omitempty"`
+
+	// SnapshotIntervalHours 定时快照的间隔小时数（需求文档 §5.3.7），0 表示关闭，否则 6–720；只能由租户管理员设置
+	SnapshotIntervalHours *int64 `json:"snapshot_interval_hours,omitempty"`
+	SnapshotOnReclaim     *bool  `json:"snapshot_on_reclaim,omitempty"`
+
+	// SnapshotRetain 每个实例保留的定时快照份数，超出时删除最旧的定时快照（手动等其他快照不受影响）
+	SnapshotRetain *int64 `json:"snapshot_retain,omitempty"`
 }
 
 // LifecycleValues defines model for LifecycleValues.
@@ -4401,7 +4407,9 @@ type LifecycleValues struct {
 	PendingApprovalHoldMinutes int64   `json:"pending_approval_hold_minutes"`
 	ReclaimAfterDays           int64   `json:"reclaim_after_days"`
 	ReclaimNoticeDays          []int64 `json:"reclaim_notice_days"`
+	SnapshotIntervalHours      int64   `json:"snapshot_interval_hours"`
 	SnapshotOnReclaim          bool    `json:"snapshot_on_reclaim"`
+	SnapshotRetain             int64   `json:"snapshot_retain"`
 }
 
 // LoginRequest defines model for LoginRequest.

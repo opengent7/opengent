@@ -143,6 +143,8 @@ type Server struct {
 	Reclaim *service.ReclaimService
 	// BreakGlass 是受控访问（M5 B1），集成测试直接驱动到期回收。
 	BreakGlass *service.BreakGlassService
+	// SnapshotSchedule 是定时快照（M5 P1），集成测试直接驱动检查。
+	SnapshotSchedule *service.SnapshotScheduleService
 }
 
 // eventPruneInterval 是清理过期事件的间隔。
@@ -422,7 +424,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	lc.Controller.SetReclaimSweeper(reclaim)
 	lc.Controller.SetBreakGlassSweeper(breakGlass)
-	return &Server{Reclaim: reclaim, BreakGlass: breakGlass, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
+	var scheduledSnapshots *service.SnapshotService
+	if snapshotStorage != nil {
+		scheduledSnapshots = snapshots
+	}
+	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
+	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
+	return &Server{Reclaim: reclaim, BreakGlass: breakGlass, SnapshotSchedule: snapshotSchedule, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer}, nil
 }
 
 // Lifecycle 是实例生命周期控制器及其任务队列。

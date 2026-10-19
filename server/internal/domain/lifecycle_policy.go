@@ -65,6 +65,9 @@ type LifecycleSettings struct {
 	ReclaimNoticeDays    []int64 `json:"reclaim_notice_days,omitempty"`
 	SnapshotOnReclaim    *bool   `json:"snapshot_on_reclaim,omitempty"`
 	ArchiveRetentionDays *int64  `json:"archive_retention_days,omitempty"`
+	// 定时快照（§5.3.7，P1；M5 P1）：间隔 0 表示关闭；只保留最近 SnapshotRetain 份定时快照。
+	SnapshotIntervalHours *int64 `json:"snapshot_interval_hours,omitempty"`
+	SnapshotRetain        *int64 `json:"snapshot_retain,omitempty"`
 }
 
 // ParseLifecycleSettings 解析存储的策略。
@@ -89,7 +92,7 @@ func (s LifecycleSettings) JSON() []byte {
 var lifecycleFields = []string{
 	"idle_timeout_minutes", "member_adjustable", "keep_awake_max_hours", "pending_approval_hold_minutes",
 	"hibernate_grace_seconds", "member_pin_allowed", "deletion_grace_hours", "reclaim_after_days",
-	"reclaim_notice_days", "snapshot_on_reclaim", "archive_retention_days",
+	"reclaim_notice_days", "snapshot_on_reclaim", "archive_retention_days", "snapshot_interval_hours", "snapshot_retain",
 }
 
 // fields 返回已设置的字段名。
@@ -111,6 +114,8 @@ func (s LifecycleSettings) fields() []string {
 	add(s.ReclaimNoticeDays != nil, "reclaim_notice_days")
 	add(s.SnapshotOnReclaim != nil, "snapshot_on_reclaim")
 	add(s.ArchiveRetentionDays != nil, "archive_retention_days")
+	add(s.SnapshotIntervalHours != nil, "snapshot_interval_hours")
+	add(s.SnapshotRetain != nil, "snapshot_retain")
 	return out
 }
 
@@ -127,7 +132,12 @@ func (s LifecycleSettings) Validate() error {
 	}
 	if !inRange(s.PendingApprovalHoldMinutes, 0, 7*24*60) || !inRange(s.HibernateGraceSeconds, 10, 600) ||
 		!inRange(s.DeletionGraceHours, 0, 30*24) || !inRange(s.ReclaimAfterDays, 1, 3650) ||
-		!inRange(s.ArchiveRetentionDays, 1, 3650) || len(s.ReclaimNoticeDays) > 5 {
+		!inRange(s.ArchiveRetentionDays, 1, 3650) || len(s.ReclaimNoticeDays) > 5 ||
+		!inRange(s.SnapshotRetain, 1, MaxSnapshotRetain) {
+		return ErrPolicyRange
+	}
+	if s.SnapshotIntervalHours != nil && *s.SnapshotIntervalHours != 0 &&
+		!inRange(s.SnapshotIntervalHours, MinSnapshotIntervalHours, MaxSnapshotIntervalHours) {
 		return ErrPolicyRange
 	}
 	for _, d := range s.ReclaimNoticeDays {
@@ -151,6 +161,9 @@ type Lifecycle struct {
 	ReclaimNoticeDays          []int64
 	SnapshotOnReclaim          bool
 	ArchiveRetentionDays       int64
+	// SnapshotIntervalHours 为 0 表示不做定时快照。
+	SnapshotIntervalHours int64
+	SnapshotRetain        int64
 	// Sources 记录每个字段的值来自哪一层。
 	Sources map[string]PolicyLevel
 }
@@ -161,7 +174,8 @@ func PlatformLifecycleDefaults() Lifecycle {
 		IdleTimeoutMinutes: DefaultIdleTimeoutMin, MemberAdjustable: true, KeepAwakeMaxHours: MaxKeepAwakeHoursCap,
 		PendingApprovalHoldMinutes: 0, HibernateGraceSeconds: 60, MemberPinAllowed: false,
 		DeletionGraceHours: int64(DeletionGrace / time.Hour), ReclaimAfterDays: 30, ReclaimNoticeDays: []int64{7, 1},
-		SnapshotOnReclaim: true, ArchiveRetentionDays: 30, Sources: map[string]PolicyLevel{},
+		SnapshotOnReclaim: true, ArchiveRetentionDays: 30, SnapshotIntervalHours: 0, SnapshotRetain: DefaultSnapshotRetain,
+		Sources: map[string]PolicyLevel{},
 	}
 	for _, f := range lifecycleFields {
 		l.Sources[f] = PolicyPlatform
@@ -260,6 +274,14 @@ func MergeLifecycle(layers []PolicyLayer) Lifecycle {
 		if s.ArchiveRetentionDays != nil {
 			l.ArchiveRetentionDays = *s.ArchiveRetentionDays
 			set("archive_retention_days", lv)
+		}
+		if s.SnapshotIntervalHours != nil {
+			l.SnapshotIntervalHours = *s.SnapshotIntervalHours
+			set("snapshot_interval_hours", lv)
+		}
+		if s.SnapshotRetain != nil {
+			l.SnapshotRetain = *s.SnapshotRetain
+			set("snapshot_retain", lv)
 		}
 	}
 	return l

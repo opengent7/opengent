@@ -79,6 +79,22 @@ func (ReclaimSweepArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+// SnapshotScheduleInterval 是定时快照检查的间隔（间隔以小时计，最短 6 小时）。
+const SnapshotScheduleInterval = 10 * time.Minute
+
+// SnapshotScheduleArgs 是定时快照检查的周期任务（M5 P1，由 River 的选主节点放入）。
+type SnapshotScheduleArgs struct{}
+
+// Kind 实现 river.JobArgs。
+func (SnapshotScheduleArgs) Kind() string { return "snapshot_schedule_sweep" }
+
+// InsertOpts 实现 river.JobArgsWithInsertOpts：不重试，下一个周期会再次检查。
+func (SnapshotScheduleArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
 // BreakGlassCheckInterval 是受控访问到期检查的间隔：Gateway 按授权的到期时间实时拒绝，这里只负责改状态、通知与吊销会话。
 const BreakGlassCheckInterval = time.Minute
 
@@ -267,6 +283,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &idleSweepWorker{c: c})
 	river.AddWorker(ws, &reclaimSweepWorker{c: c})
 	river.AddWorker(ws, &breakGlassSweepWorker{c: c})
+	river.AddWorker(ws, &snapshotScheduleWorker{c: c})
 	river.AddWorker(ws, &egressSyncWorker{c: c})
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
@@ -284,6 +301,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(ReclaimCheckInterval),
 			func() (river.JobArgs, *river.InsertOpts) { return ReclaimSweepArgs{}, nil },
+			nil,
+		), river.NewPeriodicJob(
+			river.PeriodicInterval(SnapshotScheduleInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return SnapshotScheduleArgs{}, nil },
 			nil,
 		), river.NewPeriodicJob(
 			river.PeriodicInterval(BreakGlassCheckInterval),
@@ -358,6 +379,19 @@ func (w *reclaimSweepWorker) Work(ctx context.Context, _ *river.Job[ReclaimSweep
 }
 
 func (w *reclaimSweepWorker) Timeout(*river.Job[ReclaimSweepArgs]) time.Duration {
+	return 10 * time.Minute
+}
+
+type snapshotScheduleWorker struct {
+	river.WorkerDefaults[SnapshotScheduleArgs]
+	c *Controller
+}
+
+func (w *snapshotScheduleWorker) Work(ctx context.Context, _ *river.Job[SnapshotScheduleArgs]) error {
+	return w.c.sweepSnapshots(ctx)
+}
+
+func (w *snapshotScheduleWorker) Timeout(*river.Job[SnapshotScheduleArgs]) time.Duration {
 	return 10 * time.Minute
 }
 

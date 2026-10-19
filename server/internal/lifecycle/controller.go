@@ -135,6 +135,11 @@ type ReclaimSweeper interface {
 	SweepReclaim(ctx context.Context, now time.Time) error
 }
 
+// SnapshotScheduler 按生命周期策略创建定时快照并回收多余的定时快照（M5 P1）。
+type SnapshotScheduler interface {
+	SweepSnapshots(ctx context.Context, now time.Time) error
+}
+
 // BreakGlassSweeper 结束到期的受控访问授权并吊销实例内的会话（M5 B1）。
 type BreakGlassSweeper interface {
 	Sweep(ctx context.Context, now time.Time) error
@@ -160,6 +165,7 @@ type Controller struct {
 	idle           IdleSweeper
 	reclaim        ReclaimSweeper
 	breakGlass     BreakGlassSweeper
+	snapshotSched  SnapshotScheduler
 	egress         EgressSyncer
 	usage          UsageRoller
 	caps           CapabilitySource
@@ -1402,6 +1408,16 @@ func (c *Controller) SetUsageRoller(r UsageRoller) { c.usage = r }
 
 // SetIdleSweeper 设置空闲休眠检查（应用组装时注入，避免 lifecycle 依赖 service）。
 func (c *Controller) SetIdleSweeper(s IdleSweeper) { c.idle = s }
+
+// SetSnapshotScheduler 设置定时快照（应用组装时注入）。
+func (c *Controller) SetSnapshotScheduler(s SnapshotScheduler) { c.snapshotSched = s }
+
+func (c *Controller) sweepSnapshots(ctx context.Context) error {
+	if c.snapshotSched == nil {
+		return nil
+	}
+	return c.snapshotSched.SweepSnapshots(ctx, timeNow())
+}
 
 // SetBreakGlassSweeper 设置受控访问到期回收（应用组装时注入）。
 func (c *Controller) SetBreakGlassSweeper(s BreakGlassSweeper) { c.breakGlass = s }

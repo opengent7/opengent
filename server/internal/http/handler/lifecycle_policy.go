@@ -88,6 +88,7 @@ func lifecycleSettingsFrom(b gen.LifecycleSettings) domain.LifecycleSettings {
 		PendingApprovalHoldMinutes: b.PendingApprovalHoldMinutes, HibernateGraceSeconds: b.HibernateGraceSeconds,
 		MemberPinAllowed: b.MemberPinAllowed, DeletionGraceHours: b.DeletionGraceHours, ReclaimAfterDays: b.ReclaimAfterDays,
 		SnapshotOnReclaim: b.SnapshotOnReclaim, ArchiveRetentionDays: b.ArchiveRetentionDays,
+		SnapshotIntervalHours: b.SnapshotIntervalHours, SnapshotRetain: b.SnapshotRetain,
 	}
 	if b.ReclaimNoticeDays != nil {
 		s.ReclaimNoticeDays = append([]int64{}, *b.ReclaimNoticeDays...)
@@ -101,6 +102,7 @@ func lifecycleSettingsDTO(s domain.LifecycleSettings) gen.LifecycleSettings {
 		PendingApprovalHoldMinutes: s.PendingApprovalHoldMinutes, HibernateGraceSeconds: s.HibernateGraceSeconds,
 		MemberPinAllowed: s.MemberPinAllowed, DeletionGraceHours: s.DeletionGraceHours, ReclaimAfterDays: s.ReclaimAfterDays,
 		SnapshotOnReclaim: s.SnapshotOnReclaim, ArchiveRetentionDays: s.ArchiveRetentionDays,
+		SnapshotIntervalHours: s.SnapshotIntervalHours, SnapshotRetain: s.SnapshotRetain,
 	}
 	if s.ReclaimNoticeDays != nil {
 		d := append([]int64{}, s.ReclaimNoticeDays...)
@@ -115,7 +117,7 @@ func lifecycleValuesDTO(l domain.Lifecycle) gen.LifecycleValues {
 		PendingApprovalHoldMinutes: l.PendingApprovalHoldMinutes, HibernateGraceSeconds: l.HibernateGraceSeconds,
 		MemberPinAllowed: l.MemberPinAllowed, DeletionGraceHours: l.DeletionGraceHours, ReclaimAfterDays: l.ReclaimAfterDays,
 		ReclaimNoticeDays: append([]int64{}, l.ReclaimNoticeDays...), SnapshotOnReclaim: l.SnapshotOnReclaim,
-		ArchiveRetentionDays: l.ArchiveRetentionDays,
+		ArchiveRetentionDays: l.ArchiveRetentionDays, SnapshotIntervalHours: l.SnapshotIntervalHours, SnapshotRetain: l.SnapshotRetain,
 	}
 }
 
