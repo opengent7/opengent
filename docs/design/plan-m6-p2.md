@@ -18,7 +18,7 @@
 | L | 未开始 | — | LLM 代理：产品负责人 2026-10-20 确认方案；先按当前代码核对并更新 `plan-model-gateway-plugins.md`，再按其阶段 0 开工 |
 | R | 已完成 | #163、#165、#166、#168 | 平台资源池服务端：保留系统租户 `platform-pool`、`target_pool_grants`（租户 / 套餐）、只读 RLS 策略、跨租户容量函数与咨询锁、先自有机器后资源池的调度、强制 gVisor、只允许代换、`/pool-grants` 接口、节点上报按租户处理（D-072）。真实验收（2026-10-20，办公室测试机，`E2E_POOL=1`）：资源池 Docker 机器分配给租户、实例以 runsc 运行、M1a 全流程与出站检查通过；顺带修复 gVisor 实例无法解析域名（Docker 内置 DNS 在 runsc 下不可用）。用量按 `target_scope` 区分资源池（与快照存储计量同一 PR）。Admin Web（#168）：平台区资源池页面（接入、分配、详情维护），租户区机器列表显示只读的资源池机器。三处规则保持现状（产品负责人 2026-10-20 确认）：撤销分配后已有实例不能再唤醒到该机器，需重建；先用自有机器再用资源池，租户不能选择优先资源池；资源池用量只做统计、不单独计价 |
 | M | 未开始 | — | MCP 端点：采用方案 A（D-073，第七节）：平台签发 MCP 连接断言，t3code 兑换为 mcp-client 会话 |
-| A | 未开始 | — | 更多 Agent：只上架经审核、能用 API Key 的 ACP Agent（D-074，第八节） |
+| A | 设计已细化 | — | 更多 Agent：只上架经审核、能用 API Key 的 ACP Agent（D-074，第八节）。平台按固定版本与摘要安装，以 `source: "local"` 写入 T3 设置；先 Qwen Code（复用 `openai` 供应商），再 Gemini（新增 `gemini` 供应商类型）；拆为 A1–A4 |
 | W | 已完成 | #170 | 企业微信取不到邮箱（D-075）：企业微信客户端内打开登录页（UA 含 `wxwork`）时改用 `snsapi_privateinfo` 网页授权，经 `user_ticket` 读取邮箱；扫码登录取不到邮箱时提示在企业微信内打开（`sso_error=wecom_open_in_app`）。开放平台地址可配置 `idp.wecom_open_url`。真实应用验收需要测试应用 |
 | S1 | 已完成 | #151 | 只读分享：`kind=share` 授权、所有者创建、项目成员校验、Gateway 要求被分享人仍在项目中、分享标签吊销、通知；成员客户端 t3code#36（分享管理与"分享给我"） |
 
@@ -121,10 +121,89 @@ PRD：§6.8.7、§8.6.2、§10.2.17；用量见 §6.7（单独标记）。
 
 ## 八、更多 Agent：经审核的 ACP Agent（D-074）
 
-- 上游 T3 的 ACP 注册表能安装 Gemini CLI、Qwen Code 等 ACP Agent，平台模式下目前关闭（`platformAcpRegistryCatalogOptions`）。
-- **平台目录：** Agent 目录（§9.1）增加 `kind=acp` 条目：超级管理员从 ACP 注册表中挑选并固定版本，填写认证方式。租户管理员在"Agent 版本"中启用后，实例启动时由 og-init 以 agent 身份安装；平台模式下 T3 只显示已启用的 ACP Agent。
-- **认证冲突：** 这些 Agent 多数默认个人账号登录，和"平台模式禁止个人订阅登录"（§6.5、R8）冲突。只上架能用 API Key 或模型网关的 Agent，Key 走模型供应商的代换，个人登录由包装脚本拦截。
-- **工作量估计：** 服务端目录与下发 1 个 PR，t3code 平台模式过滤与安装 1–2 个 PR，每个 Agent 再做一次真实回合验收。
+PRD：§9.1–9.2（P2：Gemini CLI、Qwen Code 等）、§6.5、R8。
+
+**现状（2026-10-20 按代码核对）**
+
+- **目录：** `agent_definitions` / `agent_versions`（迁移 00005）是平台级表，只有四个内置预设，接口只有查询、`updateAgent` 与版本操作，没有新建 Agent 的接口。`enabled_by_default` 没有被任何下发逻辑使用。租户区"Agent 版本"页只读，租户不能启用 Agent 或固定版本（§9.5 的"租户默认"尚未实现）。
+- **下发：** Claude Code 与 Codex 在 Runtime 镜像构建时按固定版本 `npm install -g`。Agent Package 分发（§9.3）没有实现，也没有 `packages/` 目录。Runtime Agent 的 `Expand` 只认 `anthropic` / `openai` 两类供应商（`model_providers.type` 的 CHECK 也只有这两种，每个租户每种一条），并且整体重写 T3 设置的 `providerInstances`。
+- **R8：** `/opt/opengent/bin/{claude,codex}` 包装脚本拒绝登录子命令；og-init `scrub-subscriptions` 删除 `.claude/.credentials.json` 与 ChatGPT 登录写入的 `.codex/auth.json`；T3 平台模式拒绝 ACP 认证、ACP 安装与 Provider 设置修改（`providerPolicy.ts`、`providerSettings.ts`）。
+- **T3 的 ACP 注册表：**
+  - 索引来自 `cdn.agentclientprotocol.com/registry/v1/latest/registry.json`，每个 Agent 只有一个"最新"版本；npx / uvx 分发要求写精确版本，但不校验包摘要；binary 分发的 `sha256` 是可选的。安装位置是 `~/.t3/tools/<id>/<version>`。
+  - 平台模式下 `allowInstall=false`，只能用已缓存的索引与已装好的包。
+  - `acpRegistry` 驱动还支持 `source: "local"`：直接按 `commandPath` + `commandArgs` 启动 ACP 进程，不访问注册表。
+  - 认证：会话遇到 `auth_required` 时按 `authMethodId` 调 `authenticate`；没有配置时自动选第一个由 Agent 管理的方法（通常是浏览器 OAuth）；`env_var` / `terminal` 类型的方法在无头会话中直接报错。
+- **结论：** 不使用 T3 自己的注册表安装（只能装最新版、没有摘要校验、需要放行 CDN）。由平台安装固定版本，再以 `source: "local"` 的 Provider 实例写入 T3 设置。
+
+**候选 Agent**（依据本地源码与上游文档，以真实验收为准）
+
+| Agent | 分发 | API Key 认证 | 自定义 Base URL（代换） | 个人登录 | 结论 |
+| --- | --- | --- | --- | --- | --- |
+| Qwen Code | npx `@qwen-code/qwen-code`，ACP 参数以注册表条目为准（`--acp`） | `openai` 方式：`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`；`~/.qwen/settings.json` 的 `security.auth.selectedType=openai` | 支持（OpenAI 兼容的 Chat Completions） | Qwen OAuth（`~/.qwen/oauth_creds.json`） | 第一个上架，复用现有 `openai` 供应商 |
+| Gemini CLI | 注册表 id `gemini`，npx `@google/gemini-cli`（T3 测试夹具为 0.56.0） | `gemini-api-key`：`GEMINI_API_KEY`，`selectedType=gemini-api-key` | `GOOGLE_GEMINI_BASE_URL`（需验收确认）；认证头是 `x-goog-api-key`，接口不是 OpenAI 兼容 | Google 账号登录（`~/.gemini/oauth_creds.json`、`google_accounts.json`） | 第二个上架，需要新增 `gemini` 供应商类型 |
+| GitHub Copilot、Devin、Auggie | — | 只能账号登录 | — | — | 不上架 |
+| Kimi CLI、Mistral Vibe、Goose 等 | — | 文档称支持 API Key，本地未核实 | 逐个确认 | — | 以后按同一流程评估 |
+| Claude Code、Codex、OpenCode 的 ACP 版 | — | — | — | — | 已有原生 Provider，不重复上架 |
+
+**设计**
+
+1. **数据模型：** 在现有目录上加 `kind`，不新建目录表。
+   - `agent_definitions` 增加 `kind text not null default 'builtin'`（CHECK `builtin` / `acp`）与 `acp jsonb`（注册表 id、ACP 启动参数、`auth_method_id`、需要的供应商类型 `model_provider_type`、包装脚本名）。ACP 条目的 `t3_provider` 固定为 `acpRegistry`。
+   - 条目由迁移预置（`qwen-code`、`gemini`），不开放任意新建：每个 ACP Agent 都需要适配器、包装脚本与订阅凭据检测，没有代码支持的条目上架了也跑不起来。超级管理员"从注册表挑选"落在版本上（第 2 条）。
+   - 新增租户表 `tenant_agents(tenant_id, agent_id, enabled, pinned_version_id)`，RLS 与其他租户表相同。没有记录时内置 Agent 视为启用，ACP Agent 视为未启用。这张表也是 §9.5"租户默认"的落脚点，本期只实现启用与固定版本；成员自选版本不做。
+2. **版本固定：** 制品记在 `agent_versions.packages`。
+   - npm 分发：`{"npm": "@qwen-code/qwen-code@0.x.y", "integrity": "sha512-…"}`，`integrity` 取 npm registry 的 `dist.integrity`。
+   - binary 分发：按 `linux-x64` / `linux-arm64` 记录下载地址、`sha256`（必填，注册表中可选）与命令路径。
+   - 添加版本时控制面可以按注册表与 npm 元数据预填，由超级管理员确认；之后沿用 verify → publish（stable / beta）→ block 的现有流程。
+3. **安装位置：** 实例启动时由 og-init 以 agent 身份安装（新子命令 `install-acp`，写配置之后、启动 T3 之前执行）。
+   - 安装到持久卷 `~/.opengent/acp/<key>/<version>/`，回执一致就跳过，只在首次与升级时下载；保留当前与上一版本，其余清理。
+   - npm：先 `npm pack <pkg>@<ver>` 并校验 `integrity`，再 `npm install --prefix <dir> --ignore-scripts --no-audit --no-fund <tarball>`。传递依赖由包自带的 shrinkwrap 或打包方式决定；验收时确认包没有未锁定的运行时依赖，否则不上架。binary：下载、校验 `sha256`、解压。
+   - 包装脚本 `/opt/opengent/bin/{qwen,gemini}` 与适配器一起随 Runtime 镜像发布（§9.2"新增 Provider 属于 Runtime 版本变更"），执行 `~/.opengent/acp/<key>/current` 下的命令。Runtime 版本的 `features` 增加 `acp:<key>`，控制面只给声明了该能力的 Runtime 下发。
+   - 安装失败（下载、校验、超过 5 分钟）不阻塞实例启动：该 Agent 不写入 T3 设置，Runtime Agent 上报警告，实例事件中可见。
+   - 不选镜像构建时预装：每个 ACP 版本都要发一次 Runtime 版本，不使用的租户镜像也变大。不选 T3 安装器：原因见现状。
+4. **安装所需的出站：**
+   - 默认来源 `registry.npmjs.org`，可在系统设置中改为 npm 镜像（§9.3）；binary 来源是制品中的下载地址。
+   - 新增动态预设 `agent_packages`：按本租户已启用 ACP Agent 的来源域名生成（与 `model_providers` 预设同一机制），不依赖租户是否开启 `package_managers`。npm 经实例的出站代理访问（`npm_config_https_proxy`）。
+   - 运行时：模型调用经代换，不需要出站；Agent 的遥测（如 Gemini 的 `play.googleapis.com`）不放行，并在 Agent 配置中关闭（`privacy.usageStatisticsEnabled=false` 等）。
+5. **凭据：** 只走模型供应商，不新增 Agent 专属密钥。条目的 `model_provider_type` 决定使用哪个供应商；租户没有该类型的可用供应商时，实例中不出现这个 Agent，Admin Web 启用时给出提示。
+   - Qwen Code：使用 `openai` 供应商。`OPENAI_BASE_URL` 指向本地模型端点 `/p/<供应商>`，`OPENAI_API_KEY` 为占位值，`OPENAI_MODEL` 为默认模型。与 Codex 共用同一个 OpenAI 兼容供应商，该供应商需要同时支持 Chat Completions。
+   - Gemini：新增供应商类型 `gemini`（迁移放宽 `model_providers.type` 的 CHECK）；Gateway 代换端点对它写入 `x-goog-api-key`，Runtime Agent 的本地端点也在这个头中校验占位值。`GOOGLE_GEMINI_BASE_URL` 指向本地端点，`GEMINI_API_KEY` 为占位值。如果验收发现 Base URL 不生效，Gemini 只能直接注入，按 D-074 不上架（资源池与禁止直接注入的租户也无法使用）。
+   - 适配器放在 `runtimeagent/adapter/{qwencode,gemini}`：生成环境变量与 Agent 自己的设置文件（`~/.qwen/settings.json`、`~/.gemini/settings.json` 中的 `security.auth.selectedType`），只合并托管键，保留成员的其他设置。
+6. **T3 只显示已启用的 ACP Agent：** Runtime Agent 为每个已启用并安装成功的 ACP Agent 在 `providerInstances` 中写一项，例如：
+
+   ```json
+   "acp_qwen-code": {
+     "driver": "acpRegistry",
+     "displayName": "Qwen Code",
+     "config": { "source": "local", "agentId": "qwen-code", "commandPath": "/opt/opengent/bin/qwen",
+                 "commandArgs": ["--acp"], "authMethodId": "openai", "customModels": ["qwen3-coder-plus"] }
+   }
+   ```
+
+   - `acpRegistry` 的 `customModels` 是字符串数组，与 Claude / Codex 的对象数组不同。
+   - 平台已经整体管理 `providerInstances`，成员经 T3 改不了；停用的条目在下次启动时移除。因此白名单就是平台写入的这份设置，不需要再下发环境变量或单独的设置文件。启用变更按 `on-next-start` 生效。
+   - t3code 在平台模式下补三处：会话遇到 `auth_required` 时只使用配置的 `authMethodId`，不自动选择其他（OAuth）方法；ACP 注册表不联网刷新、搜索返回空，避免出站被拒后等待 30 秒超时；设置界面隐藏"添加 Provider / 从 ACP 注册表添加"。
+   - ACP 实例不支持 T3 的文本生成（提交信息、PR 标题等），这些功能仍使用 Claude / Codex。
+7. **R8（禁止个人登录）：**
+   - 在 Agent 配置中限定 API Key 方式（`selectedType`）。Gemini 另外在镜像中写系统级设置 `/etc/gemini-cli/settings.json`（`security.auth.enforcedType=gemini-api-key`），root 所有，成员改不了；Qwen Code 如果支持同样的系统级设置也一并写入，验收时确认。
+   - 这两个 CLI 的登录在交互界面中（`/auth`），不是子命令，所以包装脚本只负责固定版本与参数，拦截主要依赖上面的强制认证方式。
+   - og-init `scrub-subscriptions` 增加 `.qwen/oauth_creds.json`、`.gemini/oauth_creds.json`、`.gemini/google_accounts.json`，沿用"删除、审计、通知"。
+   - T3 平台模式已经拒绝 ACP 认证入口；加上第 6 条的限制后，会话不会触发浏览器登录。
+
+**PR 拆分**（A3 可与 A1、A2 并行；A4 依赖前三个）
+
+| PR | 范围 | 主要文件 | 迁移 | 测试 | 验收 |
+| --- | --- | --- | --- | --- | --- |
+| A1 服务端目录与接口 | `kind` / `acp` 列与两个预置条目（无版本）；`tenant_agents`；租户启用与固定版本接口；版本制品校验；Admin Web 平台区填写版本制品、租户区启用开关 | `store/migrations`、`store/queries/catalog.sql`、`domain/catalog.go`、`service/catalog.go`、`http/handler/catalog.go`、`openapi.yaml`（`listTenantAgents`、`updateTenantAgent`，`createAgentVersion` 增加 `packages`）、`admin-web/src/features/agents` | 1 个：加列、新表与 RLS、预置条目 | 领域：制品校验与启用规则表驱动；集成：成功、无权限 403、跨租户 404；`make gen` 无 diff | 平台区可添加并发布 Qwen Code 版本，租户可启用 |
+| A2 下发与 Runtime Agent | 实例配置带上已启用的 ACP Agent（按 Runtime `features` 与供应商类型过滤）；og-init `install-acp`；`adapter/qwencode`；`Expand` 写入 `providerInstances`；`agent_packages` 预设；新增订阅凭据文件；镜像包装脚本与 Runtime feature | `service/`（实例配置）、`runtimeagent/{agent,config}.go`、`oginit/acpinstall.go`、`runtimeagent/adapter/qwencode`、`domain/egress.go`、`runtime/Dockerfile`、`runtime/bin/qwen` | 无 | 单元：`Expand` 输出、安装回执、校验失败、scrub；集成：未启用或 Runtime 不支持时不下发 | 本地 Docker 实例中 Qwen Code 安装成功并出现在 T3 中 |
+| A3 t3code 平台模式 | 第 6 条的三处限制 | `apps/server/src/opengent/providerPolicy.ts`、`packages/provider-acp`（`auth_required` 处理的选项）、`packages/provider-acp-registry`（禁止联网刷新）、`apps/web` 设置界面 | — | Vitest：平台模式不自动选 OAuth、不联网、界面隐藏；本地模式行为不变 | 子模块指针更新，制品发布 |
+| A4 Gemini 与真实验收 | `gemini` 供应商类型（放宽 CHECK、Gateway `x-goog-api-key`、本地端点）；`adapter/gemini`、系统级设置、包装脚本；两个 Agent 的真实回合验收 | `store/migrations`、`gateway/credential.go`、`runtimeagent/model.go`、`runtimeagent/adapter/gemini`、`runtime/` | 1 个：放宽 `model_providers.type` | 代换端点的认证头改写、占位值校验 | 每个 Agent 在代换方式下：流式回合、读写文件、执行命令与权限确认、取消、重启后恢复线程；尝试个人登录被拦截；实例内看不到真实 Key |
+
+**待确认（附建议默认）**
+
+- D-074 写的是"超级管理员从 ACP 注册表中挑选"。建议改为迁移预置有适配器的条目，挑选只落在版本上（理由见设计第 1 条）；默认按此执行并修订 D-074 的措辞。
+- 首批范围：建议先上 Qwen Code；Gemini 视 Base URL 的验收结果决定是否上架。
+- 不放行 npm 的内网租户：本期只支持配置 npm 镜像；平台托管制品（§9.3 制品化，经隧道下载）以后再做。
 
 ## 九、其余项的判断
 
