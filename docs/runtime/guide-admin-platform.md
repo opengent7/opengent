@@ -1,7 +1,7 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-10-20（M5 UI2：注册与审批、自助套餐、Runtime 验证配置与报告及强制继续）
+> 最后核对：2026-10-20（M6 R：平台资源池的接入与分配）
 > 关联代码：admin-web/src/features/platform/、admin-web/src/routes/_app/platform/、server/internal/service/runtime_verification.go、server/internal/oginit/selfcheck.go
 
 平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。部署与首次登录见 `ops-deploy-compose.md`；租户内的日常管理见 `guide-admin-tenant.md`。
@@ -79,3 +79,12 @@
   - 已设置的配额覆盖保持不变；
   - 切换不涉及计费；
   - 每次切换都记录审计 `changeTenantPlan`。
+
+## 平台资源池（M6 R）
+
+资源池是超级管理员提供、多个租户共享的机器，实例至少运行在 gVisor 中（规则见 `spec-access-control.md`）。Admin Web 的资源池页面尚未提供，目前通过 API 操作：
+
+1. **接入机器：** 以超级管理员身份调用机器接口，`X-OpenGent-Tenant` 头取 `platform-pool`，流程与租户接入机器相同（`POST /targets` → `POST /targets/{id}/registration-tokens` → 在机器上执行安装命令）。只能接入 Docker 或 K8s（Agent 模式），最低沙箱等级自动提高到 gVisor，机器上需要已安装 gVisor（Docker 的 `runsc` 运行时或 K8s 的 `gvisor` RuntimeClass）。
+2. **分配：** `POST /pool-grants`，`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。
+3. **维护：** 封锁、排空、移除节点同样在 `platform-pool` 租户中进行；排空会让各租户在该节点上的实例休眠。
+4. **撤销：** `DELETE /pool-grants/{id}`。已有实例继续运行，休眠后不能再唤醒到这台机器，需要租户把实例重建到其他机器。

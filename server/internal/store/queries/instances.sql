@@ -4,6 +4,11 @@
 -- 同一租户内创建 / 启动实例时串行化配额检查（事务级 advisory lock，事务结束自动释放）。
 SELECT pg_advisory_xact_lock(hashtextextended('opengent.instances:' || sqlc.arg('tenant_id')::text, 0));
 
+-- name: LockPoolTargets :exec
+-- 跨租户调度到平台资源池时按目标串行化容量计算（M6 R）；目标 ID 排序后加锁，避免死锁。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.pool:' || t, 0))
+FROM unnest(sqlc.arg('target_ids')::text[]) AS t ORDER BY t;
+
 -- name: InstanceUsage :one
 -- 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
 -- CPU / 内存之和与全部实例的磁盘之和。counted_states / running_states 由 domain 层给出。
@@ -131,7 +136,8 @@ FOR UPDATE;
 -- name: ListInstancesToDrain :many
 -- 排空节点时锁定仍可能占用该节点计算资源的实例；过渡中的实例先记录期望状态，当前操作完成后再休眠。
 SELECT * FROM agent_instances
-WHERE tenant_id = sqlc.arg('tenant_id') AND node_id = sqlc.arg('node_id')
+-- 资源池节点上的实例属于各使用者租户：资源池租户（平台作用域）按节点列出全部实例（M6 R）。
+WHERE (tenant_id = sqlc.arg('tenant_id') OR sqlc.arg('tenant_id')::text = app_pool_tenant()) AND node_id = sqlc.arg('node_id')
   AND desired_state = 'running'
   AND state NOT IN ('hibernated', 'stopped', 'failed', 'archived', 'purged', 'delete_pending', 'deleting')
 ORDER BY created_at, id
@@ -156,6 +162,17 @@ WHERE n.tenant_id = sqlc.arg('tenant_id') AND n.target_id = ANY(sqlc.arg('target
       SELECT 1 FROM execution_targets t
       WHERE t.tenant_id = n.tenant_id AND t.id = n.target_id AND t.access_mode = 'api'
         AND NOT EXISTS (SELECT 1 FROM target_k8s_credentials c WHERE c.tenant_id = t.tenant_id AND c.target_id = t.id AND c.healthy))
+ORDER BY n.created_at, n.id;
+
+-- name: ListSchedulablePoolNodes :many
+-- 调度候选中的平台资源池节点（M6 R）：已分配资源跨租户汇总（app_pool_node_allocated）。target_ids 已按租户的分配过滤；
+-- 资源池只接入 Agent 模式的机器，没有模式 B 的集群凭据。调用方先对这些目标加咨询锁。
+SELECT n.*, coalesce(a.cpu_millis, 0)::bigint AS allocated_cpu_millis, coalesce(a.memory_bytes, 0)::bigint AS allocated_memory_bytes
+FROM target_nodes n
+CROSS JOIN LATERAL app_pool_node_allocated(n.id, sqlc.arg('running_states')::text[]) a
+WHERE n.tenant_id = app_pool_tenant() AND sqlc.arg('tenant_id')::text <> app_pool_tenant()
+  AND n.target_id = ANY(sqlc.arg('target_ids')::text[])
+  AND n.firewall_healthy
 ORDER BY n.created_at, n.id;
 
 -- name: RecordInstanceActualState :execrows

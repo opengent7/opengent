@@ -1,8 +1,8 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-20（M6 S1：只读分享）
-> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
+> 最后核对：2026-10-20（M6 R：平台资源池）
+> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/service/platform_pool.go、server/internal/http/scope.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
 
@@ -110,6 +110,17 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 - **使用：** 被分享人用 `:connect` 进入，权限与受控访问相同（`orchestration:read`，可选 `filesystem:read`），会话标签为 `opengent-share-<授权 ID>`。Gateway 每次请求都校验分享仍生效且被分享人仍是该项目成员，离开项目后立即拒绝。
 - **结束：** 所有者、被分享人或租户管理员可以收回；到期或收回后的处理与受控访问相同。
 - **限制：** 管理员不能代所有者创建分享，进入他人实例仍只走受控访问。分享以 `kind=share` 记录在受控访问的授权中，审计动作为 `createInstanceShare`。
+
+## 平台资源池（M6 R）
+
+- **归属：** 资源池机器记在保留的系统租户 `platform-pool`（`ids.PoolTenant`，迁移中的 `app_pool_tenant()`）名下。系统租户没有成员与项目，不出现在租户列表中；只有超级管理员能进入，并且只开放机器与节点接口（`internal/http/scope.go` 的白名单），其他接口返回 404。
+- **分配：** 超级管理员用 `/pool-grants` 把资源池机器分配给租户或套餐。租户可用的资源池机器 = 直接分配给它的 + 分配给其当前套餐的；它们加入 `ListVisibleTargets`（项目可用机器与调度器共用），对租户内全部项目可用。
+- **可见性：** 使用资源池的租户只看到资源池标记（`pool=true`）、名称与状态，看不到节点、标签与其他租户的实例；不能修改或删除。
+- **RLS：** `execution_targets` 与 `target_nodes` 增加只读策略，放行"分配给当前租户、或当前租户仍有实例在上面"的资源池行（`app_pool_target_readable`）。`target_nodes` 的 `FOR UPDATE` 策略只为 `FOR SHARE` 行锁，`WITH CHECK (false)` 拒绝任何写入。写操作仍只在资源池租户或平台作用域。
+- **跨租户容量：** 调度器在使用者租户的作用域内，经 `app_pool_node_allocated` 汇总资源池节点上全部租户的已分配资源（函数内临时打开平台作用域，只返回汇总数字），并对资源池目标加事务级咨询锁，避免并发超卖（D-072）。
+- **节点上报：** 资源池节点承载多个租户的实例，状态与对账按节点上实例所属的租户逐个处理；资源池租户中排空、移除节点在平台作用域执行，能看到使用者租户的实例。防火墙失效通知发给超级管理员。
+- **隔离：** 调度到资源池时实际沙箱等级至少 gVisor（Kata 保持 Kata）；资源池目标只能是 Agent 模式的 Docker 或 K8s，最低沙箱等级不能低于 gVisor。资源池实例的模型凭据只允许代换，租户策略中的"直接注入"不生效。
+- **顺序：** 调度先用租户自有的机器，没有容量时用资源池，再不够时用沙箱平台。撤销分配后已有实例继续运行，但休眠后不能再唤醒到这台机器。
 
 ## 审计
 

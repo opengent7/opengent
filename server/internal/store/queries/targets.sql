@@ -15,11 +15,14 @@ SELECT * FROM execution_targets WHERE tenant_id = $1 ORDER BY created_at, id;
 
 -- name: ListVisibleTargets :many
 -- 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
--- 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目。
+-- 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目；再加上分配给该租户（或其套餐）的平台资源池机器（M6 R）。
 SELECT t.* FROM execution_targets t
-WHERE t.tenant_id = sqlc.arg('tenant_id')
-  AND (sqlc.narg('target_id')::text IS NULL OR t.id = sqlc.narg('target_id'))
-  AND (t.visibility = 'tenant'
+WHERE (sqlc.narg('target_id')::text IS NULL OR t.id = sqlc.narg('target_id'))
+  AND ((t.tenant_id = app_pool_tenant() AND sqlc.arg('tenant_id')::text <> app_pool_tenant() AND EXISTS (
+           SELECT 1 FROM target_pool_grants g
+           JOIN tenants tn ON tn.id = sqlc.arg('tenant_id')
+           WHERE g.target_id = t.id AND (g.tenant_id = tn.id OR g.plan_id = tn.plan_id)))
+       OR (t.tenant_id = sqlc.arg('tenant_id') AND (t.visibility = 'tenant'
        OR EXISTS (
            SELECT 1
            FROM target_project_assignments a
@@ -32,7 +35,7 @@ WHERE t.tenant_id = sqlc.arg('tenant_id')
                         AND pm.project_id = a.project_id
                         AND pm.user_id = sqlc.narg('user_id')
                   )))
-       ))
+       ))))
 ORDER BY t.created_at, t.id;
 
 -- name: UpdateTarget :one
@@ -73,8 +76,8 @@ SELECT * FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 AND id = $3 F
 
 -- name: IsNodeDraining :one
 -- 启动、唤醒、重试已放置实例前读取。FOR SHARE 与排空事务的 UPDATE 串行化，
--- 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。
-SELECT draining FROM target_nodes WHERE tenant_id = $1 AND id = $2 FOR SHARE;
+-- 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。实例可能放在平台资源池的节点上（M6 R）。
+SELECT draining FROM target_nodes WHERE (tenant_id = $1 OR tenant_id = app_pool_tenant()) AND id = $2 FOR SHARE;
 
 -- name: SetNodeScheduling :one
 UPDATE target_nodes SET cordoned = $4, draining = $5, updated_at = now()
@@ -86,7 +89,8 @@ DELETE FROM target_nodes n
 WHERE n.tenant_id = $1 AND n.target_id = $2 AND n.id = $3
   AND NOT EXISTS (
       SELECT 1 FROM agent_instances i
-      WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state <> 'purged'
+      -- 资源池节点上的实例属于使用者租户，按全局唯一的节点 ID 判断（调用方在平台作用域执行资源池的节点操作）。
+      WHERE i.node_id = n.id AND i.state <> 'purged'
   );
 
 -- name: CreateRegistrationToken :one
@@ -205,7 +209,8 @@ WHERE c.tenant_id = sqlc.arg('tenant_id') AND c.target_id = ANY(sqlc.arg('target
 ORDER BY c.target_id;
 
 -- name: GetTargetType :one
-SELECT type FROM execution_targets WHERE tenant_id = $1 AND id = $2;
+-- 实例所在目标的类型；目标可能属于平台资源池（M6 R）。
+SELECT type FROM execution_targets WHERE (tenant_id = $1 OR tenant_id = app_pool_tenant()) AND id = $2;
 
 -- name: UpsertSandboxTemplate :exec
 -- 记录目标上模板的构建状态（M2 U7）。
@@ -226,3 +231,42 @@ FROM agent_instances i
 JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
 WHERE i.state = ANY(sqlc.arg('states')::text[]) AND c.driver = ANY(sqlc.arg('drivers')::text[])
 ORDER BY i.id;
+
+-- name: GetInstanceNode :one
+-- 实例所在的节点（节点可能属于平台资源池，M6 R）。
+SELECT n.* FROM target_nodes n
+JOIN agent_instances i ON i.node_id = n.id AND i.target_id = n.target_id
+WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id');
+
+-- name: ListGrantedPoolTargets :many
+-- 分配给租户（直接或经套餐）的平台资源池目标，租户管理员在机器列表中只读查看（M6 R）。
+SELECT t.* FROM execution_targets t
+WHERE t.tenant_id = app_pool_tenant() AND sqlc.arg('tenant_id')::text <> app_pool_tenant()
+  AND EXISTS (SELECT 1 FROM target_pool_grants g JOIN tenants tn ON tn.id = sqlc.arg('tenant_id')
+              WHERE g.target_id = t.id AND (g.tenant_id = tn.id OR g.plan_id = tn.plan_id))
+ORDER BY t.created_at, t.id;
+
+-- name: CreatePoolGrant :one
+INSERT INTO target_pool_grants (id, target_id, tenant_id, plan_id, created_by)
+VALUES ($1, $2, sqlc.narg('tenant_id'), sqlc.narg('plan_id'), $3)
+RETURNING *;
+
+-- name: ListPoolGrants :many
+-- 平台作用域：资源池分配，可按目标筛选。
+SELECT g.*, t.name AS target_name, coalesce(tn.name, '')::text AS tenant_name, coalesce(p.name, '')::text AS plan_name
+FROM target_pool_grants g
+JOIN execution_targets t ON t.id = g.target_id
+LEFT JOIN tenants tn ON tn.id = g.tenant_id
+LEFT JOIN plans p ON p.id = g.plan_id
+WHERE (sqlc.narg('target_id')::text IS NULL OR g.target_id = sqlc.narg('target_id'))
+ORDER BY g.created_at, g.id;
+
+-- name: DeletePoolGrant :one
+DELETE FROM target_pool_grants WHERE id = $1 RETURNING *;
+
+-- name: InstanceOnPool :one
+-- 实例是否放置在平台资源池的机器上（M6 R）：资源池实例的模型凭据只允许代换。
+SELECT EXISTS (
+    SELECT 1 FROM agent_instances i JOIN execution_targets t ON t.id = i.target_id
+    WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id') AND t.tenant_id = app_pool_tenant()
+)::boolean;

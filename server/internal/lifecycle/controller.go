@@ -20,6 +20,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/node"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
@@ -508,11 +509,7 @@ func (c *Controller) pauseForUnhealthyFirewall(ctx context.Context, op sqlc.Oper
 
 	var healthy bool
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		node, err := q.GetTargetNode(ctx, sqlc.GetTargetNodeParams{
-			TenantID: inst.TenantID,
-			TargetID: inst.TargetID.String,
-			ID:       inst.NodeID.String,
-		})
+		node, err := q.GetInstanceNode(ctx, sqlc.GetInstanceNodeParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 		if err != nil {
 			return err
 		}
@@ -633,6 +630,23 @@ func (c *Controller) setPhase(ctx context.Context, op sqlc.Operation, phase stri
 	return proceed, nil
 }
 
+// pickOwnThenPool 先在租户自有的机器中选择，没有容量时再用平台资源池（M6 R）。
+func pickOwnThenPool(cands []domain.NodeCandidate, pool map[string]bool, cpu, memory int64) (domain.NodeCandidate, error) {
+	var own, shared []domain.NodeCandidate
+	for _, c := range cands {
+		if pool[c.NodeID] {
+			shared = append(shared, c)
+		} else {
+			own = append(own, c)
+		}
+	}
+	chosen, err := domain.PickNode(own, cpu, memory, "")
+	if errors.Is(err, domain.ErrNoCapacity) && len(shared) > 0 {
+		return domain.PickNode(shared, cpu, memory, "")
+	}
+	return chosen, err
+}
+
 // schedule 选择节点（需求文档 §6.8.7：项目可用的机器；容量按占用计算资源的实例之和计算）。
 // 同一租户的调度串行进行，避免并发创建超出节点容量。
 func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -659,12 +673,19 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			return err
 		}
 		runtimes := map[string]string{}
-		var targetIDs, sandboxIDs []string
+		var targetIDs, poolIDs, sandboxIDs []string
 		for _, t := range targets {
 			if !classDeleted && !domain.TargetTypeAllowed(class.AllowedTargetTypes, t.Type) {
 				continue
 			}
-			runtimes[t.ID] = domain.SandboxRuntimeFor(domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel))
+			level := domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel)
+			if t.TenantID == ids.PoolTenant {
+				// 平台资源池由多个租户共享，至少 gVisor（M6 R）；接入时已校验，这里再兜底一次。
+				runtimes[t.ID] = domain.SandboxRuntimeFor(domain.PoolSandboxLevel(level))
+				poolIDs = append(poolIDs, t.ID)
+				continue
+			}
+			runtimes[t.ID] = domain.SandboxRuntimeFor(level)
 			if t.Type == "sandbox" {
 				// 沙箱平台的隔离由平台提供（provider-managed）；要求 gVisor 及以上的规格暂不调度过去（§8.8.3 第 7 点）。
 				if runtimes[t.ID] == "" {
@@ -679,6 +700,23 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		})
 		if err != nil {
 			return err
+		}
+		var poolNodes []sqlc.ListSchedulablePoolNodesRow
+		if len(poolIDs) > 0 {
+			// 资源池节点的容量跨租户共享：按目标加锁后再汇总已分配资源。
+			if err := q.LockPoolTargets(ctx, poolIDs); err != nil {
+				return err
+			}
+			if poolNodes, err = q.ListSchedulablePoolNodes(ctx, sqlc.ListSchedulablePoolNodesParams{
+				RunningStates: domain.RunningStates(), TenantID: inst.TenantID, TargetIds: poolIDs,
+			}); err != nil {
+				return err
+			}
+		}
+		pool := map[string]bool{}
+		for _, n := range poolNodes {
+			pool[n.ID] = true
+			nodes = append(nodes, sqlc.ListSchedulableNodesRow(n))
 		}
 		cands := make([]domain.NodeCandidate, 0, len(nodes))
 		now := timeNow()
@@ -718,7 +756,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if chosen.NodeID == "" {
 				return domain.ErrNoCapacity
 			}
-		} else if chosen, err = domain.PickNode(cands, inst.CpuMillis, inst.MemoryBytes, ""); err != nil {
+		} else if chosen, err = pickOwnThenPool(cands, pool, inst.CpuMillis, inst.MemoryBytes); err != nil {
 			// 自有机器没有容量时使用沙箱平台（§8.8.1：自有基础设施是默认形态，沙箱平台应对弹性峰值）。
 			if !errors.Is(err, domain.ErrNoCapacity) || len(sandboxIDs) == 0 {
 				return err

@@ -80,7 +80,13 @@ const (
 	SignupRequest Kind = "sgr"
 	// ConnectAssertion 是连接断言的 jti（M5 R9）。
 	ConnectAssertion Kind = "asr"
+	// PoolGrant 是平台资源池机器的分配（M6 R）。
+	PoolGrant Kind = "pgr"
 )
+
+// PoolTenant 是平台资源池的保留系统租户（M6 R）：资源池机器记在它名下，它不能有成员与项目。
+// 与迁移中的 app_pool_tenant() 一致。
+const PoolTenant = "tnt_0000000000000000000000000p"
 
 var prefixes = map[Kind]bool{
 	TenantDomain: true, Tenant: true, Project: true, User: true, Target: true, Node: true, Instance: true,
@@ -88,7 +94,7 @@ var prefixes = map[Kind]bool{
 	Agent: true, Operation: true, Session: true, Invitation: true, AuditLog: true, Notification: true,
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
-	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true,
+	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

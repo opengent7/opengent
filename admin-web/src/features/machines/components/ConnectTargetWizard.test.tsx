@@ -57,6 +57,7 @@ it("creates an SSH target at the standard sandbox level and shows its install co
     status: "pending",
     nodes_total: 0,
     nodes_ready: 0,
+    pool: false,
     created_at: "2026-10-19T08:00:00Z",
   };
   vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({ items: [] });
@@ -124,6 +125,7 @@ it("keeps an existing SSH target wizard open until its SSH installation finishes
     status: "pending",
     nodes_total: 0,
     nodes_ready: 0,
+    pool: false,
     created_at: "2026-10-19T08:00:00Z",
   };
   const pending: SSHInstall = {

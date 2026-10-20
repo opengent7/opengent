@@ -30,6 +30,7 @@ type resources struct {
 	ModelProviders    *ModelProvidersResource
 	Plans             *PlansResource
 	Platform          *PlatformResource
+	PoolGrants        *PoolGrantsResource
 	Projects          *ProjectsResource
 	Quotas            *QuotasResource
 	Runtimes          *RuntimesResource
@@ -65,6 +66,7 @@ func newResources(c *Client) resources {
 		ModelProviders:    &ModelProvidersResource{c: c},
 		Plans:             &PlansResource{c: c},
 		Platform:          &PlatformResource{c: c},
+		PoolGrants:        &PoolGrantsResource{c: c},
 		Projects:          &ProjectsResource{c: c},
 		Quotas:            &QuotasResource{c: c},
 		Runtimes:          &RuntimesResource{c: c},
@@ -1806,6 +1808,42 @@ func (r *PlatformResource) UpdateSystemSettings(ctx context.Context, body gen.Up
 	return resp.JSON200, nil
 }
 
+// PoolGrantsResource 是 PoolGrants 命名空间的接口。
+type PoolGrantsResource struct{ c *Client }
+
+// Create 调用 createPoolGrant（POST /pool-grants）。
+func (r *PoolGrantsResource) Create(ctx context.Context, body gen.CreatePoolGrantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.PoolGrant, error) {
+	resp, err := r.c.raw.CreatePoolGrantWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// Delete 调用 deletePoolGrant（DELETE /pool-grants/{pool_grant}）。
+func (r *PoolGrantsResource) Delete(ctx context.Context, poolGrant string, reqEditors ...gen.RequestEditorFn) error {
+	resp, err := r.c.raw.DeletePoolGrantWithResponse(ctx, poolGrant, nil, reqEditors...)
+	if err != nil {
+		return err
+	}
+	return checkResponse(resp.HTTPResponse, resp.Body)
+}
+
+// List 调用 listPoolGrants（GET /pool-grants）。
+func (r *PoolGrantsResource) List(ctx context.Context, params *gen.ListPoolGrantsParams, reqEditors ...gen.RequestEditorFn) (*gen.PoolGrantList, error) {
+	resp, err := r.c.raw.ListPoolGrantsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ProjectsResource 是 Projects 命名空间的接口。
 type ProjectsResource struct{ c *Client }
 
@@ -3037,6 +3075,7 @@ var operationTable = map[string]struct {
 	"createMyAPIToken":              {"POST", "/me/api-tokens", false},
 	"createNativeAuthorization":     {"POST", "/auth/native/authorizations", false},
 	"createPlatformBrandAsset":      {"POST", "/platform/brand-assets", true},
+	"createPoolGrant":               {"POST", "/pool-grants", true},
 	"createProject":                 {"POST", "/projects", true},
 	"createRegistrationToken":       {"POST", "/targets/{target}/registration-tokens", false},
 	"createRuntime":                 {"POST", "/runtimes", true},
@@ -3059,6 +3098,7 @@ var operationTable = map[string]struct {
 	"deleteLifecyclePolicy":         {"DELETE", "/lifecycle-policies/{level}/{scope_id}", true},
 	"deleteMcpServer":               {"DELETE", "/mcp-servers/{mcp_server}", true},
 	"deleteModelProvider":           {"DELETE", "/model-providers/{provider}", true},
+	"deletePoolGrant":               {"DELETE", "/pool-grants/{pool_grant}", true},
 	"deleteProject":                 {"DELETE", "/projects/{project}", true},
 	"deleteSecret":                  {"DELETE", "/secrets/{secret}", true},
 	"deleteSkill":                   {"DELETE", "/skills/{skill}", true},
@@ -3145,6 +3185,7 @@ var operationTable = map[string]struct {
 	"listPlatformAuditLogs":         {"GET", "/platform/audit-logs", false},
 	"listPlatformProjects":          {"GET", "/platform/projects", false},
 	"listPlatformUsers":             {"GET", "/platform/users", false},
+	"listPoolGrants":                {"GET", "/pool-grants", false},
 	"listProjectMembers":            {"GET", "/projects/{project}/members", false},
 	"listProjects":                  {"GET", "/projects", false},
 	"listRuntimeRollouts":           {"GET", "/runtime-rollouts", false},

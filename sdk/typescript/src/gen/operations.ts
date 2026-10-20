@@ -494,6 +494,11 @@ export const operations = {
     },
     updateSystemSettings: { method: "put", path: "/settings", operationId: "updateSystemSettings" },
   },
+  poolGrants: {
+    create: { method: "post", path: "/pool-grants", operationId: "createPoolGrant" },
+    delete: { method: "delete", path: "/pool-grants/{pool_grant}", operationId: "deletePoolGrant" },
+    list: { method: "get", path: "/pool-grants", operationId: "listPoolGrants" },
+  },
   projects: {
     addMember: {
       method: "post",

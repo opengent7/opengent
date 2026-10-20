@@ -51,6 +51,7 @@ class Target:
             status (TargetStatus): pending 表示还没有节点；ready 表示至少一个 Ready 且未封锁的节点
             nodes_total (int):
             nodes_ready (int):
+            pool (bool): 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换）
             created_at (datetime.datetime):
             sandbox (Union[Unset, SandboxTargetConfig]):
      """
@@ -66,6 +67,7 @@ class Target:
     status: TargetStatus
     nodes_total: int
     nodes_ready: int
+    pool: bool
     created_at: datetime.datetime
     sandbox: Union[Unset, 'SandboxTargetConfig'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -101,6 +103,8 @@ class Target:
 
         nodes_ready = self.nodes_ready
 
+        pool = self.pool
+
         created_at = self.created_at.isoformat()
 
         sandbox: Union[Unset, dict[str, Any]] = UNSET
@@ -122,6 +126,7 @@ class Target:
             "status": status,
             "nodes_total": nodes_total,
             "nodes_ready": nodes_ready,
+            "pool": pool,
             "created_at": created_at,
         })
         if sandbox is not UNSET:
@@ -177,6 +182,8 @@ class Target:
 
         nodes_ready = d.pop("nodes_ready")
 
+        pool = d.pop("pool")
+
         created_at = isoparse(d.pop("created_at"))
 
 
@@ -204,6 +211,7 @@ class Target:
             status=status,
             nodes_total=nodes_total,
             nodes_ready=nodes_ready,
+            pool=pool,
             created_at=created_at,
             sandbox=sandbox,
         )

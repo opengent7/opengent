@@ -12,7 +12,7 @@ WHERE i.tenant_id = sqlc.arg('tenant_id')
   AND i.node_recovery_not_before <= sqlc.arg('as_of')
   AND EXISTS (
       SELECT 1 FROM target_nodes n
-      WHERE n.tenant_id = i.tenant_id AND n.id = i.node_id AND n.firewall_healthy
+      WHERE n.id = i.node_id AND n.firewall_healthy -- 节点可能属于平台资源池（M6 R）
   )
   AND NOT EXISTS (
       SELECT 1
@@ -34,3 +34,8 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND id = sqlc.arg('id')
   AND node_id = sqlc.arg('node_id')
   AND actual_state = 'stopped';
+
+-- name: ListNodeInstanceTenants :many
+-- 放置在节点上的实例所属的租户（平台作用域）。平台资源池的节点承载多个租户的实例（M6 R），
+-- 节点上报按这些租户逐个在租户条件下处理。
+SELECT DISTINCT tenant_id FROM agent_instances WHERE node_id = sqlc.arg('node_id') AND state <> 'purged' ORDER BY tenant_id;

@@ -1142,7 +1142,7 @@ func (q *Queries) ListInstancesPage(ctx context.Context, arg ListInstancesPagePa
 
 const listInstancesToDrain = `-- name: ListInstancesToDrain :many
 SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at FROM agent_instances
-WHERE tenant_id = $1 AND node_id = $2
+WHERE (tenant_id = $1 OR $1::text = app_pool_tenant()) AND node_id = $2
   AND desired_state = 'running'
   AND state NOT IN ('hibernated', 'stopped', 'failed', 'archived', 'purged', 'delete_pending', 'deleting')
 ORDER BY created_at, id
@@ -1155,6 +1155,7 @@ type ListInstancesToDrainParams struct {
 }
 
 // 排空节点时锁定仍可能占用该节点计算资源的实例；过渡中的实例先记录期望状态，当前操作完成后再休眠。
+// 资源池节点上的实例属于各使用者租户：资源池租户（平台作用域）按节点列出全部实例（M6 R）。
 func (q *Queries) ListInstancesToDrain(ctx context.Context, arg ListInstancesToDrainParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listInstancesToDrain, arg.TenantID, arg.NodeID)
 	if err != nil {
@@ -1482,6 +1483,106 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 	return items, nil
 }
 
+const listSchedulablePoolNodes = `-- name: ListSchedulablePoolNodes :many
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, coalesce(a.cpu_millis, 0)::bigint AS allocated_cpu_millis, coalesce(a.memory_bytes, 0)::bigint AS allocated_memory_bytes
+FROM target_nodes n
+CROSS JOIN LATERAL app_pool_node_allocated(n.id, $1::text[]) a
+WHERE n.tenant_id = app_pool_tenant() AND $2::text <> app_pool_tenant()
+  AND n.target_id = ANY($3::text[])
+  AND n.firewall_healthy
+ORDER BY n.created_at, n.id
+`
+
+type ListSchedulablePoolNodesParams struct {
+	RunningStates []string
+	TenantID      string
+	TargetIds     []string
+}
+
+type ListSchedulablePoolNodesRow struct {
+	ID                   string
+	TenantID             string
+	TargetID             string
+	Hostname             string
+	AgentVersion         string
+	Os                   string
+	Arch                 string
+	Kernel               string
+	FormFactor           string
+	Kvm                  bool
+	SandboxRuntimes      []string
+	CgroupVersion        string
+	Capacity             []byte
+	Used                 []byte
+	RunningInstances     int32
+	Cordoned             bool
+	Draining             bool
+	LastHeartbeatAt      pgtype.Timestamptz
+	ConnectedAt          pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	EgressPolicyHash     string
+	FirewallHealthy      bool
+	FirewallIncidentID   string
+	FirewallSequence     int64
+	FirewallStatus       string
+	Cluster              []byte
+	AllocatedCpuMillis   int64
+	AllocatedMemoryBytes int64
+}
+
+// 调度候选中的平台资源池节点（M6 R）：已分配资源跨租户汇总（app_pool_node_allocated）。target_ids 已按租户的分配过滤；
+// 资源池只接入 Agent 模式的机器，没有模式 B 的集群凭据。调用方先对这些目标加咨询锁。
+func (q *Queries) ListSchedulablePoolNodes(ctx context.Context, arg ListSchedulablePoolNodesParams) ([]ListSchedulablePoolNodesRow, error) {
+	rows, err := q.db.Query(ctx, listSchedulablePoolNodes, arg.RunningStates, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSchedulablePoolNodesRow{}
+	for rows.Next() {
+		var i ListSchedulablePoolNodesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.TargetID,
+			&i.Hostname,
+			&i.AgentVersion,
+			&i.Os,
+			&i.Arch,
+			&i.Kernel,
+			&i.FormFactor,
+			&i.Kvm,
+			&i.SandboxRuntimes,
+			&i.CgroupVersion,
+			&i.Capacity,
+			&i.Used,
+			&i.RunningInstances,
+			&i.Cordoned,
+			&i.Draining,
+			&i.LastHeartbeatAt,
+			&i.ConnectedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.EgressPolicyHash,
+			&i.FirewallHealthy,
+			&i.FirewallIncidentID,
+			&i.FirewallSequence,
+			&i.FirewallStatus,
+			&i.Cluster,
+			&i.AllocatedCpuMillis,
+			&i.AllocatedMemoryBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScheduledWakes = `-- name: ListScheduledWakes :many
 SELECT tenant_id, id FROM agent_instances
 WHERE state = 'hibernated' AND next_scheduled_run_at IS NOT NULL AND next_scheduled_run_at <= $1
@@ -1724,6 +1825,17 @@ func (q *Queries) LockOperation(ctx context.Context, arg LockOperationParams) (O
 		&i.RebuildTargetID,
 	)
 	return i, err
+}
+
+const lockPoolTargets = `-- name: LockPoolTargets :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.pool:' || t, 0))
+FROM unnest($1::text[]) AS t ORDER BY t
+`
+
+// 跨租户调度到平台资源池时按目标串行化容量计算（M6 R）；目标 ID 排序后加锁，避免死锁。
+func (q *Queries) LockPoolTargets(ctx context.Context, targetIds []string) error {
+	_, err := q.db.Exec(ctx, lockPoolTargets, targetIds)
+	return err
 }
 
 const lockTenantInstances = `-- name: LockTenantInstances :exec

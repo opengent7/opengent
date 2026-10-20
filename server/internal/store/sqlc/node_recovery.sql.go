@@ -44,6 +44,32 @@ func (q *Queries) AdvanceNodeRecoveryBackoff(ctx context.Context, arg AdvanceNod
 	return err
 }
 
+const listNodeInstanceTenants = `-- name: ListNodeInstanceTenants :many
+SELECT DISTINCT tenant_id FROM agent_instances WHERE node_id = $1 AND state <> 'purged' ORDER BY tenant_id
+`
+
+// 放置在节点上的实例所属的租户（平台作用域）。平台资源池的节点承载多个租户的实例（M6 R），
+// 节点上报按这些租户逐个在租户条件下处理。
+func (q *Queries) ListNodeInstanceTenants(ctx context.Context, nodeID pgtype.Text) ([]string, error) {
+	rows, err := q.db.Query(ctx, listNodeInstanceTenants, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var tenant_id string
+		if err := rows.Scan(&tenant_id); err != nil {
+			return nil, err
+		}
+		items = append(items, tenant_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNodeRecoveryInstances = `-- name: ListNodeRecoveryInstances :many
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at
 FROM agent_instances i
@@ -56,7 +82,7 @@ WHERE i.tenant_id = $1
   AND i.node_recovery_not_before <= $3
   AND EXISTS (
       SELECT 1 FROM target_nodes n
-      WHERE n.tenant_id = i.tenant_id AND n.id = i.node_id AND n.firewall_healthy
+      WHERE n.id = i.node_id AND n.firewall_healthy -- 节点可能属于平台资源池（M6 R）
   )
   AND NOT EXISTS (
       SELECT 1
