@@ -426,3 +426,20 @@ func PickSandboxTarget(cands []SandboxCandidate) (string, error) {
 	}
 	return cands[best].TargetID, nil
 }
+
+// kataHandlers 是可以承载 kata 沙箱等级的 CRI handler，按优先顺序：Docker / containerd 的 kata-runtime，
+// kata-deploy 安装的通用虚拟机后端（kata-qemu、kata-clh 等）。机密计算、GPU 与 Firecracker 变体需要专门的硬件或
+// 快照器，不自动选用。
+var kataHandlers = []string{
+	"kata-runtime", "kata", "kata-qemu", "kata-clh", "kata-qemu-runtime-rs", "kata-clh-runtime-rs", "kata-dragonball",
+}
+
+// PreferredKataHandler 返回 handlers 中优先级最高的 Kata handler；没有时返回空字符串。
+func PreferredKataHandler(handlers []string) string {
+	for _, h := range kataHandlers {
+		if slices.Contains(handlers, h) {
+			return h
+		}
+	}
+	return ""
+}

@@ -1,8 +1,8 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-10-19（基线提交 36da987；D-069：E2 验收与模式 B 自愈确认）
-> 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/internal/service/k8s_api.go、server/internal/domain/instance.go、deploy/helm/opengent-operator/
+> 最后核对：2026-10-20（Kata：kata-deploy 安装的 handler 映射与真实验证）
+> 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/internal/service/k8s_api.go、server/internal/domain/instance.go、server/internal/operator/clusterinfo.go、deploy/helm/opengent-operator/
 
 接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
 
@@ -84,3 +84,19 @@ kubectl -n og-<租户>-<项目> describe pod ins-<实例 ULID>-0
 
 - T3、Claude Code、Codex、git、Python、Node、无头 Chrome（浏览器预览）在 gVisor 中可用（2026-10-18，gVisor release-20260727，systrap）；成员 Web、断线恢复、休眠唤醒、Runtime 同步的真实端到端用例在 gVisor 实例上通过。
 - 平台模式下 T3 不启用 Agent 自带的内层沙箱（Codex 的 bubblewrap 在容器与 gVisor 中都无法创建所需的命名空间），隔离由实例边界提供，因此不受 gVisor 影响；T3 的审批模式照常生效。
+
+## Kata（沙箱等级 L3）
+
+实例规格的沙箱等级为 `kata` 时，实例 Pod 运行在 Kata Containers 的轻量虚拟机中（独立内核）。Kata 只用于 Kubernetes 目标，Docker 规格不能选 `kata`。
+
+- **节点要求：** 每个可调度节点都要有硬件虚拟化（`/dev/kvm`）与 `/dev/vhost-vsock`。
+- **安装：** 用上游的 kata-deploy Chart（K3s 示例）：
+  ```
+  helm install kata-deploy oci://ghcr.io/kata-containers/kata-deploy-charts/kata-deploy --version 4.2.0 \
+    -n kube-system --set k8sDistribution=k3s --wait
+  ```
+  安装后有 `kata-qemu`、`kata-clh` 等 RuntimeClass。
+- **调度：** 平台按以下顺序选择 handler：`kata-runtime`、`kata`、`kata-qemu`、`kata-clh`、`kata-qemu-runtime-rs`、`kata-clh-runtime-rs`、`kata-dragonball`。只要集群有其中之一，Operator 就把 `kata-runtime` 上报为节点的沙箱运行时，创建实例时映射到优先级最高的 RuntimeClass。机密计算（TDX / SNP / SE）、GPU 与 Firecracker 变体需要专门的硬件或快照器，不会自动选用。
+- **验证：**
+  - 以 `runtimeClassName: kata-qemu` 运行一个 busybox Pod，`uname -r` 显示 Kata 客户机内核，与主机内核不同。
+  - 2026-10-20 在办公测试机（Debian 13、K3s 1.36、Kata 4.2.0）上验证：实例 Pod 以 `kata-qemu` 运行，`ogctl e2e-m1a m5` 的真实 Runtime 检查（成员凭据兑换、受控访问只读与吊销）通过。

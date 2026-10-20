@@ -10,6 +10,7 @@ import (
 	storagev1 "k8s.io/api/storage/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -75,6 +76,11 @@ func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 			seen[rc.Handler] = true
 			n.SandboxRuntimes = append(n.SandboxRuntimes, rc.Handler)
 		}
+	}
+	// kata 沙箱等级统一以 kata-runtime 调度（domain.SandboxRuntimeFor）；集群只有 kata-deploy 的 kata-qemu 等 handler
+	// 时补上这个名字，创建实例时再映射到实际的 RuntimeClass（k8s.Cluster.runtimeClassFor）。
+	if !seen["kata-runtime"] && domain.PreferredKataHandler(n.SandboxRuntimes) != "" {
+		n.SandboxRuntimes = append(n.SandboxRuntimes, "kata-runtime")
 	}
 	sort.Strings(n.SandboxRuntimes[1:])
 	return n
