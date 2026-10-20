@@ -249,6 +249,8 @@ from .notification_list import NotificationList
 from .oidc_verification_info import OIDCVerificationInfo
 from .oidc_verification_response import OIDCVerificationResponse
 from .oidc_verification_token_request import OIDCVerificationTokenRequest
+from .open_instance_preview_body import OpenInstancePreviewBody
+from .open_instance_preview_response_201 import OpenInstancePreviewResponse201
 from .operation import Operation
 from .operation_status import OperationStatus
 from .operation_type import OperationType
@@ -697,6 +699,8 @@ __all__ = (
     "OIDCVerificationInfo",
     "OIDCVerificationResponse",
     "OIDCVerificationTokenRequest",
+    "OpenInstancePreviewBody",
+    "OpenInstancePreviewResponse201",
     "Operation",
     "OperationStatus",
     "OperationType",

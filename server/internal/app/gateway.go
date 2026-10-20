@@ -217,51 +217,60 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 		AllowedOrigins: cfg.HTTP.AllowedOrigins, DownloadsDir: cfg.HTTP.DownloadsDir,
 	}
 	if cfg.HTTP.EnvDomain != "" {
-		if opts.Instances, err = instanceProxy(cfg, deps, logger); err != nil {
+		if opts.Instances, opts.Previews, err = instanceProxy(cfg, deps, logger); err != nil {
 			return nil, err
 		}
+		opts.PreviewDomain = cfg.HTTP.PreviewDomain
 	}
 	return gateway.NewHandler(opts)
 }
 
 // instanceProxy 组装实例代理：平台层鉴权（只有所有者能进入实例）+ 经隧道转发到 Runtime Agent 的转发端口。
-func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (http.Handler, error) {
+func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (http.Handler, http.Handler, error) {
 	if deps.CA == nil || deps.DB == nil || deps.Hub == nil {
-		return nil, errors.New("instance proxy requires the database, the tunnel hub and the platform CA")
+		return nil, nil, errors.New("instance proxy requires the database, the tunnel hub and the platform CA")
 	}
 	seed, err := (config.Auth{SigningKey: cfg.Auth.SigningKey}).SigningKeySeed()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if seed == nil {
-		return nil, errors.New("auth.signing_key is required for the instance proxy")
+		return nil, nil, errors.New("auth.signing_key is required for the instance proxy")
 	}
 	clk := clock.Real{}
 	verifier, err := auth.NewTokenSigner(seed, time.Minute, clk)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cert, err := deps.CA.IssuePlatformClient("gateway", 90*24*time.Hour)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tr, err := i18n.New()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// 访问唤醒（L4）：在事务中放入唤醒操作，由控制面的 worker 执行。
 	queue, err := lifecycle.NewInsertOnlyQueue(deps.DB.Pool(), logger.With("component", "river"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	waker := service.NewInstanceService(deps.DB, audit.NewRecorder(clk), clk, queue, service.ConnectOptions{})
 	access := service.NewInstanceAccessService(deps.DB, verifier, clk, waker)
-	return gateway.NewInstanceProxy(gateway.InstanceOptions{
+	instances := gateway.NewInstanceProxy(gateway.InstanceOptions{
 		Logger: logger, EnvDomain: cfg.HTTP.EnvDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
 		ClientCert: cert, AllowedOrigins: cfg.HTTP.AllowedOrigins, PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
 		CookieKey: gateway.DeriveCookieKey(seed), Activity: access,
 		WebSocketReauthorizeInterval: deps.WebSocketReauthorizeInterval,
-	}), nil
+	})
+	var previews http.Handler
+	if cfg.HTTP.PreviewDomain != "" {
+		previews = gateway.NewPreviewProxy(gateway.PreviewOptions{
+			Logger: logger, PreviewDomain: cfg.HTTP.PreviewDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
+			ClientCert: cert, CookieKey: gateway.DerivePreviewCookieKey(seed), PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
+		})
+	}
+	return instances, previews, nil
 }
 
 // accessAuthorizer 把 InstanceAccessService 适配为 gateway.Authorizer。
@@ -273,7 +282,7 @@ func toRoute(r service.InstanceRoute, err error) (gateway.Route, error) {
 	if err != nil {
 		return gateway.Route{}, err
 	}
-	return gateway.Route{InstanceID: r.InstanceID, TenantID: r.TenantID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID}, nil
+	return gateway.Route{InstanceID: r.InstanceID, TenantID: r.TenantID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID, Grant: r.Grant}, nil
 }
 
 func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string) (gateway.Route, error) {

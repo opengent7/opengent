@@ -7,20 +7,16 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.connect_response import ConnectResponse
 from ...models.error_body import ErrorBody
-from ...types import UNSET, Response, Unset
+from ...types import UNSET, Response
 
 
 def _get_kwargs(
     grant: str,
     *,
-    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
-    if not isinstance(idempotency_key, Unset):
-        headers["Idempotency-Key"] = idempotency_key
-
     headers["X-OpenGent-Tenant"] = x_open_gent_tenant
 
 
@@ -102,7 +98,6 @@ def sync_detailed(
     grant: str,
     *,
     client: Union[AuthenticatedClient, Client],
-    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[ConnectResponse, ErrorBody]]:
@@ -116,7 +111,6 @@ def sync_detailed(
 
     Args:
         grant (str):  Example: bkg_01j9z3k6x8q2w5e7r9t1y3u5i7.
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -130,7 +124,6 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         grant=grant,
-idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -145,7 +138,6 @@ def sync(
     grant: str,
     *,
     client: Union[AuthenticatedClient, Client],
-    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[ConnectResponse, ErrorBody]]:
@@ -159,7 +151,6 @@ def sync(
 
     Args:
         grant (str):  Example: bkg_01j9z3k6x8q2w5e7r9t1y3u5i7.
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -174,7 +165,6 @@ def sync(
     return sync_detailed(
         grant=grant,
 client=client,
-idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     ).parsed
@@ -183,7 +173,6 @@ async def asyncio_detailed(
     grant: str,
     *,
     client: Union[AuthenticatedClient, Client],
-    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Response[Union[ConnectResponse, ErrorBody]]:
@@ -197,7 +186,6 @@ async def asyncio_detailed(
 
     Args:
         grant (str):  Example: bkg_01j9z3k6x8q2w5e7r9t1y3u5i7.
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -211,7 +199,6 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         grant=grant,
-idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )
@@ -226,7 +213,6 @@ async def asyncio(
     grant: str,
     *,
     client: Union[AuthenticatedClient, Client],
-    idempotency_key: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
 
 ) -> Optional[Union[ConnectResponse, ErrorBody]]:
@@ -240,7 +226,6 @@ async def asyncio(
 
     Args:
         grant (str):  Example: bkg_01j9z3k6x8q2w5e7r9t1y3u5i7.
-        idempotency_key (Union[Unset, str]):  Example: 6f1c2a3e-create-dev.
         x_open_gent_tenant (str):  Example: acme.
 
     Raises:
@@ -255,7 +240,6 @@ async def asyncio(
     return (await asyncio_detailed(
         grant=grant,
 client=client,
-idempotency_key=idempotency_key,
 x_open_gent_tenant=x_open_gent_tenant,
 
     )).parsed

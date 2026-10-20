@@ -5,6 +5,7 @@ package opengent
 import (
 	"context"
 	"github.com/opengent7/opengent/sdk/go/gen"
+	"time"
 )
 
 // resources 是按 OpenAPI tag 分组的资源命名空间，嵌入 Client。
@@ -1066,6 +1067,21 @@ func (r *InstancesResource) List(ctx context.Context, params *gen.ListInstancesP
 		return nil, err
 	}
 	return resp.JSON200, nil
+}
+
+// OpenPreview 调用 openInstancePreview（POST /instances/{instance}/previews）。
+func (r *InstancesResource) OpenPreview(ctx context.Context, instance gen.InstancePath, body gen.OpenInstancePreviewJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Url       string    `json:"url"`
+}, error) {
+	resp, err := r.c.raw.OpenInstancePreviewWithResponse(ctx, instance, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
 }
 
 // Pin 调用 pinInstance（POST /instances/{instance}:pin）。
@@ -3148,6 +3164,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"markNotificationRead":          {"POST", "/me/notifications/{notification}:read"},
 	"oidcAuthorize":                 {"GET", "/auth/oidc/{tenant_slug}/authorize"},
 	"oidcCallback":                  {"GET", "/auth/oidc/{tenant_slug}/callback"},
+	"openInstancePreview":           {"POST", "/instances/{instance}/previews"},
 	"pauseRuntimeRollout":           {"POST", "/runtime-rollouts/{rollout}:pause"},
 	"pinInstance":                   {"POST", "/instances/{instance}:pin"},
 	"previewInvitation":             {"POST", "/invitations:preview"},

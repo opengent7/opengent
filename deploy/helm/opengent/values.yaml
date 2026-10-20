@@ -16,6 +16,9 @@ publicURL: https://opengent.example.com
 # 实例域名：SaaS 必须是与平台不同的可注册域名（PRD §7.7），私有化部署可用 env.<平台域名>。
 envDomain: env.example.com
 envScheme: https
+# 端口预览域名（M6 P），例如 preview.example.com；为空时不提供端口预览。需要泛域名证书 *.<previewDomain>，
+# 且不能与 envDomain 互相包含。
+previewDomain: ""
 # 允许跨域访问平台 API 与实例的来源；为空时为 publicURL 与桌面端渲染进程 t3code://app。
 allowedOrigins: []
 

@@ -1,8 +1,8 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-20（M5 R9：受信签发方）
-> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go
+> 最后核对：2026-10-20（M6 P：端口预览）
+> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/gateway/preview.go、server/internal/service/instance_preview.go、server/internal/runtimeagent/preview.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
 
@@ -14,6 +14,7 @@ Gateway 按 `Host` 分流：
 | --- | --- |
 | 平台域名 | `/api/v1/*` 反向代理到控制面（`http.control_plane_url`）；`/install/*` 下载节点安装文件（`http.install_dir` 白名单：`node.sh`、`uninstall-node.sh`、`opengent-node-linux-{amd64,arm64}`）；`/healthz`；`/admin/` 为 Admin Web；其他路径为用户 Web（`http.web_root`，T3 改造版客户端的 `OPENGENT_REMOTE=1` 构建，单页应用回退到 `index.html`；未配置或目录中没有 `index.html` 时首页跳转到 `/admin/`）。平台域名响应带 HSTS、CSP、`X-Frame-Options: DENY`、`nosniff` |
 | `{实例 ID}.{env_domain}` | 实例代理（本文其余部分）；实例域名上的 `/api/v1` 不会到达控制面 |
+| `{端口}-{实例 ID}.{preview_domain}` | 端口预览（见"端口预览"一节）；`http.preview_domain` 为空时不提供 |
 
 用户 Web 的 CSP 只放宽它需要的部分：首屏内联脚本按启动时从 `index.html` 计算的 SHA-256 哈希放行（不使用 `unsafe-inline`）；允许 `wasm-unsafe-eval`（终端以 WebAssembly 运行，只允许编译 Wasm）；样式允许内联；图片、字体、Worker 允许 `data:` / `blob:`；`connect-src` 与 `frame-src` 只允许实例地址 `{public_scheme}://*.{env_domain}[:{env_port}]` 及对应的 `ws(s)`。Admin Web、平台 API 与其他响应保持 `default-src 'self'`。
 
@@ -77,6 +78,23 @@ Gateway 按 `Host` 分流：
 - WebSocket 原样透传，每个实例最多 20 条并发连接（超出 `RATE_LIMITED`）；HTTP 响应头超时 300 秒。连接建立后，Gateway 每 30 秒以原用户、平台登录会话和实例重新执行完整平台层鉴权，重验本身不唤醒实例。会话吊销、账号停用、成员移除、租户停用、实例删除或所有权转移时，Gateway 取消代理上下文并关闭连接，同时经 Runtime Agent 吊销该实例内的全部 T3 会话；吊销调用幂等，失败时最多重试 3 次并记录错误。临时数据库或网络错误以及实例停止、休眠、不可用等状态变化同样按失效关闭 WebSocket，但不会据此吊销 Runtime 会话。
 - 会触发策略停止的授权变化（停用租户或成员、归档项目、移出项目成员）在同一数据库事务中递增实例的待撤销版本，包含已经停止或休眠但仍保留工作卷的实例；实例删除也会递增该版本。生命周期控制器先向 Runtime Agent 撤销会话，再向 Node 下发 Stop；Runtime 暂不可达时最多尝试 3 次，之后保留版本并继续停止。下次启动时必须在下发 T3 配置前成功消费该版本，否则实例不能进入就绪状态。消费使用版本比较更新，撤销调用期间发生的更新不会被旧调用结果清除。
 - 客户端取消的请求（例如页面跳转）不记录为错误。
+
+## 端口预览（M6 P）
+
+- **入口：** 所有者调用 `POST /instances/{id}/previews {port}`（端口 1024–65535，实例须在运行中），得到 `https://{port}-{实例 ID}.{preview_domain}/_og/preview-session?og_ticket=…`。
+  - 60 秒内打开后，Gateway 兑换一次性票据，建立 `og_pv` Cookie，然后跳回预览首页。`og_pv` 是 host-only、HttpOnly、SameSite=Lax 的，绑定实例、端口与登录会话，15 分钟有效，剩余不足一半时续期。
+  - 签名密钥与 `og_gw` 分开派生，两种 Cookie 不能互换。
+  - 也可以直接带 `X-OpenGent-Authorization` 访问。
+- **授权：** 只有所有者可以打开；受控访问与只读分享的持有人一律 404。
+  - 预览域名与平台域名、实例域名都不同源，Cookie 跨站时不会随状态变更请求发送，因此 `og_pv` 可以用于预览中的全部方法与开发服务器的 WebSocket。
+  - 实例内服务设置的同名 Cookie 会被删除。
+- **转发：**
+  - Gateway 经隧道连接 Runtime Agent 的 7443 端口，以 ALPN `opengent-preview` 声明预览，在 SNI 中给出端口（`port-{n}.preview.opengent`）。
+  - Runtime Agent 只对平台组件证书接受预览，拒绝 T3 与自身端口，然后把连接转到 `127.0.0.1:{n}`。
+  - 旧版 Runtime Agent 不协商该 ALPN，Gateway 拒绝连接（提示升级实例），不会误连到 T3。
+  - 请求的 `Host` 改为 `localhost:{n}`，避免开发服务器的主机名检查；原始主机放在 `X-Forwarded-Host` 中。
+  - 平台请求头与 `og_pv` 不会转发。
+- **部署：** 需要泛域名 DNS 与证书 `*.{preview_domain}`。`preview_domain` 不能与 `env_domain` 互相包含（配置校验），控制面与 Gateway 都要配置。
 
 ## 模型凭据代换端点（D-057）
 

@@ -19,9 +19,13 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
-const envDomain = "env.opengent.test"
+const (
+	envDomain     = "env.opengent.test"
+	previewDomain = "preview.opengent.test"
+)
 
 // startFakeForward 模拟实例内的转发端口：mTLS（只接受平台 CA 签发的证书），回显收到的请求；
 // WebSocket 升级后逐字节回显。
@@ -66,9 +70,20 @@ func startClosableFakeForward(t *testing.T, np *nodePlatform) (string, func()) {
 			"path": r.URL.Path, "query": r.URL.RawQuery, "host": r.Host, "authorization": r.Header.Get("Authorization"),
 			"platform_auth": r.Header.Get("X-OpenGent-Authorization"), "cookies": cookies,
 			"proto": r.Header.Get("X-Forwarded-Proto"), "xff": r.Header.Get("X-Forwarded-For"),
+			"sni": r.TLS.ServerName, "alpn": r.TLS.NegotiatedProtocol, "forwarded_host": r.Header.Get("X-Forwarded-Host"),
 		})
 	}))
-	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: np.built.CA.Pool()}
+	// 与 Runtime Agent 一样协商端口预览的 ALPN（M6 P）；未声明预览的连接不协商任何协议，照常按 HTTP/1.1 处理。
+	srv.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: np.built.CA.Pool(),
+		NextProtos: []string{runtimeagent.PreviewALPN, "http/1.1"},
+	}
+	// net/http 对协商出非 HTTP 的 ALPN 默认关闭连接；Runtime Agent 解密后原样转发 TCP，这里在同一连接上继续按 HTTP/1.1 服务。
+	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+		runtimeagent.PreviewALPN: func(_ *http.Server, c *tls.Conn, h http.Handler) {
+			_ = (&http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}).Serve(&oneConnListener{conn: c})
+		},
+	}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	closeActive := func() {
@@ -90,7 +105,7 @@ func startGatewayWithReauthorizeInterval(t *testing.T, lp *lifecyclePlatform, in
 	t.Helper()
 	cfg := &config.Gateway{
 		HTTP: config.GatewayHTTP{
-			ControlPlaneURL: "http://127.0.0.1:1", EnvDomain: envDomain, PublicScheme: "https",
+			ControlPlaneURL: "http://127.0.0.1:1", EnvDomain: envDomain, PreviewDomain: previewDomain, PublicScheme: "https",
 			AllowedOrigins: []string{"https://opengent.test", "t3code://app"},
 		},
 		Auth: config.GatewayAuth{SigningKey: testConfig().Auth.SigningKey},
@@ -247,4 +262,43 @@ func TestInstanceProxy(t *testing.T) {
 	if resp, body := gwRequest(t, gw, http.MethodGet, host, "/", platform(w.memberA)); resp.StatusCode != http.StatusForbidden || errCode(body) != "PERMISSION_DENIED" {
 		t.Fatalf("removed member: %d %v", resp.StatusCode, body)
 	}
+}
+
+// oneConnListener 把一条已建立的连接包装成只返回一次的监听器。
+type oneConnListener struct {
+	conn net.Conn
+	once sync.Once
+	done chan struct{}
+	mu   sync.Mutex
+}
+
+func (l *oneConnListener) Accept() (net.Conn, error) {
+	l.mu.Lock()
+	if l.done == nil {
+		l.done = make(chan struct{})
+	}
+	done := l.done
+	l.mu.Unlock()
+	var c net.Conn
+	l.once.Do(func() { c = &closeNotifyConn{Conn: l.conn, done: done} })
+	if c != nil {
+		return c, nil
+	}
+	<-done
+	return nil, net.ErrClosed
+}
+
+func (l *oneConnListener) Close() error { return nil }
+
+func (l *oneConnListener) Addr() net.Addr { return l.conn.LocalAddr() }
+
+type closeNotifyConn struct {
+	net.Conn
+	done chan struct{}
+	once sync.Once
+}
+
+func (c *closeNotifyConn) Close() error {
+	c.once.Do(func() { close(c.done) })
+	return c.Conn.Close()
 }

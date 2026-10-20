@@ -6919,9 +6919,6 @@ type ApproveBreakGlassGrantParams struct {
 
 // ConnectBreakGlassGrantParams defines parameters for ConnectBreakGlassGrant.
 type ConnectBreakGlassGrantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
-	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
-
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -7231,6 +7228,17 @@ type SetInstanceCapabilitiesParams struct {
 
 // CreateGatewayTicketParams defines parameters for CreateGatewayTicket.
 type CreateGatewayTicketParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// OpenInstancePreviewJSONBody defines parameters for OpenInstancePreview.
+type OpenInstancePreviewJSONBody struct {
+	Port int `json:"port"`
+}
+
+// OpenInstancePreviewParams defines parameters for OpenInstancePreview.
+type OpenInstancePreviewParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -8597,6 +8605,9 @@ type CreateBreakGlassGrantJSONRequestBody = CreateBreakGlassGrantRequest
 // SetInstanceCapabilitiesJSONRequestBody defines body for SetInstanceCapabilities for application/json ContentType.
 type SetInstanceCapabilitiesJSONRequestBody = SetInstanceCapabilitiesRequest
 
+// OpenInstancePreviewJSONRequestBody defines body for OpenInstancePreview for application/json ContentType.
+type OpenInstancePreviewJSONRequestBody OpenInstancePreviewJSONBody
+
 // SetInstanceSecretBindingsJSONRequestBody defines body for SetInstanceSecretBindings for application/json ContentType.
 type SetInstanceSecretBindingsJSONRequestBody = SetSecretBindingsRequest
 
@@ -9879,6 +9890,32 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /instances/{instance}/gateway-tickets (the `CreateGatewayTicket` operationId).
 	CreateGatewayTicket(ctx context.Context, instance InstancePath, params *CreateGatewayTicketParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// OpenInstancePreviewWithBody 打开端口预览
+	//
+	// 端口预览（需求文档 §7.2，M6 P）。本接口返回仅展示一次的凭据，不缓存或重放响应。只有实例所有者可以调用，实例须在运行中。
+	// 返回 `https://{port}-{instance}.{preview_domain}/_og/preview-session?og_ticket=…`：60 秒内打开后，Gateway 建立绑定实例、
+	// 端口与当前登录会话的 `og_pv` Cookie（host-only，SameSite=Lax），然后跳转到预览首页，请求转发到实例内 `127.0.0.1:{port}`。
+	// 受控访问与只读分享不能打开预览。平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（端口不在 1024–65535）、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /instances/{instance}/previews (the `OpenInstancePreview` operationId).
+	OpenInstancePreviewWithBody(ctx context.Context, instance InstancePath, params *OpenInstancePreviewParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// OpenInstancePreview 打开端口预览
+	//
+	// 端口预览（需求文档 §7.2，M6 P）。本接口返回仅展示一次的凭据，不缓存或重放响应。只有实例所有者可以调用，实例须在运行中。
+	// 返回 `https://{port}-{instance}.{preview_domain}/_og/preview-session?og_ticket=…`：60 秒内打开后，Gateway 建立绑定实例、
+	// 端口与当前登录会话的 `og_pv` Cookie（host-only，SameSite=Lax），然后跳转到预览首页，请求转发到实例内 `127.0.0.1:{port}`。
+	// 受控访问与只读分享不能打开预览。平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（端口不在 1024–65535）、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /instances/{instance}/previews (the `OpenInstancePreview` operationId).
+	OpenInstancePreview(ctx context.Context, instance InstancePath, params *OpenInstancePreviewParams, body OpenInstancePreviewJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListInstanceSecretBindings 实例绑定的密钥
 	//
@@ -14143,6 +14180,52 @@ func (c *Client) SetInstanceCapabilities(ctx context.Context, instance string, p
 // Corresponds with POST /instances/{instance}/gateway-tickets (the `CreateGatewayTicket` operationId).
 func (c *Client) CreateGatewayTicket(ctx context.Context, instance InstancePath, params *CreateGatewayTicketParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateGatewayTicketRequest(c.Server, instance, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OpenInstancePreviewWithBody 打开端口预览
+//
+// 端口预览（需求文档 §7.2，M6 P）。本接口返回仅展示一次的凭据，不缓存或重放响应。只有实例所有者可以调用，实例须在运行中。
+// 返回 `https://{port}-{instance}.{preview_domain}/_og/preview-session?og_ticket=…`：60 秒内打开后，Gateway 建立绑定实例、
+// 端口与当前登录会话的 `og_pv` Cookie（host-only，SameSite=Lax），然后跳转到预览首页，请求转发到实例内 `127.0.0.1:{port}`。
+// 受控访问与只读分享不能打开预览。平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（端口不在 1024–65535）、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /instances/{instance}/previews (the `OpenInstancePreview` operationId).
+func (c *Client) OpenInstancePreviewWithBody(ctx context.Context, instance InstancePath, params *OpenInstancePreviewParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenInstancePreviewRequestWithBody(c.Server, instance, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OpenInstancePreview 打开端口预览
+//
+// 端口预览（需求文档 §7.2，M6 P）。本接口返回仅展示一次的凭据，不缓存或重放响应。只有实例所有者可以调用，实例须在运行中。
+// 返回 `https://{port}-{instance}.{preview_domain}/_og/preview-session?og_ticket=…`：60 秒内打开后，Gateway 建立绑定实例、
+// 端口与当前登录会话的 `og_pv` Cookie（host-only，SameSite=Lax），然后跳转到预览首页，请求转发到实例内 `127.0.0.1:{port}`。
+// 受控访问与只读分享不能打开预览。平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（端口不在 1024–65535）、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /instances/{instance}/previews (the `OpenInstancePreview` operationId).
+func (c *Client) OpenInstancePreview(ctx context.Context, instance InstancePath, params *OpenInstancePreviewParams, body OpenInstancePreviewJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenInstancePreviewRequest(c.Server, instance, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -20941,25 +21024,14 @@ func NewConnectBreakGlassGrantRequest(server string, grant string, params *Conne
 
 	if params != nil {
 
-		if params.IdempotencyKey != nil {
-			var headerParam0 string
+		var headerParam0 string
 
-			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return nil, err
-			}
-
-			req.Header.Set("Idempotency-Key", headerParam0)
-		}
-
-		var headerParam1 string
-
-		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
 
 	}
 
@@ -23161,6 +23233,66 @@ func NewCreateGatewayTicketRequest(server string, instance InstancePath, params 
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewOpenInstancePreviewRequest calls the generic OpenInstancePreview builder with application/json body
+func NewOpenInstancePreviewRequest(server string, instance InstancePath, params *OpenInstancePreviewParams, body OpenInstancePreviewJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewOpenInstancePreviewRequestWithBody(server, instance, params, "application/json", bodyReader)
+}
+
+// NewOpenInstancePreviewRequestWithBody constructs an http.Request for the OpenInstancePreview method, with any body, and a specified content type
+func NewOpenInstancePreviewRequestWithBody(server string, instance InstancePath, params *OpenInstancePreviewParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s/previews", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -34501,6 +34633,32 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /instances/{instance}/gateway-tickets (the `CreateGatewayTicket` operationId).
 	CreateGatewayTicketWithResponse(ctx context.Context, instance InstancePath, params *CreateGatewayTicketParams, reqEditors ...RequestEditorFn) (*CreateGatewayTicketResp, error)
 
+	// OpenInstancePreviewWithBodyWithResponse 打开端口预览
+	//
+	// 端口预览（需求文档 §7.2，M6 P）。本接口返回仅展示一次的凭据，不缓存或重放响应。只有实例所有者可以调用，实例须在运行中。
+	// 返回 `https://{port}-{instance}.{preview_domain}/_og/preview-session?og_ticket=…`：60 秒内打开后，Gateway 建立绑定实例、
+	// 端口与当前登录会话的 `og_pv` Cookie（host-only，SameSite=Lax），然后跳转到预览首页，请求转发到实例内 `127.0.0.1:{port}`。
+	// 受控访问与只读分享不能打开预览。平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（端口不在 1024–65535）、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}/previews (the `OpenInstancePreview` operationId).
+	OpenInstancePreviewWithBodyWithResponse(ctx context.Context, instance InstancePath, params *OpenInstancePreviewParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenInstancePreviewResp, error)
+
+	// OpenInstancePreviewWithResponse 打开端口预览
+	//
+	// 端口预览（需求文档 §7.2，M6 P）。本接口返回仅展示一次的凭据，不缓存或重放响应。只有实例所有者可以调用，实例须在运行中。
+	// 返回 `https://{port}-{instance}.{preview_domain}/_og/preview-session?og_ticket=…`：60 秒内打开后，Gateway 建立绑定实例、
+	// 端口与当前登录会话的 `og_pv` Cookie（host-only，SameSite=Lax），然后跳转到预览首页，请求转发到实例内 `127.0.0.1:{port}`。
+	// 受控访问与只读分享不能打开预览。平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（端口不在 1024–65535）、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}/previews (the `OpenInstancePreview` operationId).
+	OpenInstancePreviewWithResponse(ctx context.Context, instance InstancePath, params *OpenInstancePreviewParams, body OpenInstancePreviewJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenInstancePreviewResp, error)
+
 	// ListInstanceSecretBindingsWithResponse 实例绑定的密钥
 	//
 	// 实例所有者。`usable` 为假表示密钥对该实例已不可用（例如租户级密钥不再对该项目开放、所有者已离开项目），
@@ -41661,6 +41819,95 @@ func (r CreateGatewayTicketResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateGatewayTicketResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type OpenInstancePreviewResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *struct {
+		ExpiresAt time.Time `json:"expires_at"`
+		Url       string    `json:"url"`
+	}
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r OpenInstancePreviewResp) GetJSON201() *struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Url       string    `json:"url"`
+} {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r OpenInstancePreviewResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r OpenInstancePreviewResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r OpenInstancePreviewResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r OpenInstancePreviewResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r OpenInstancePreviewResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r OpenInstancePreviewResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r OpenInstancePreviewResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r OpenInstancePreviewResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r OpenInstancePreviewResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r OpenInstancePreviewResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -55211,6 +55458,44 @@ func (c *ClientWithResponses) CreateGatewayTicketWithResponse(ctx context.Contex
 	return ParseCreateGatewayTicketResp(rsp)
 }
 
+// OpenInstancePreviewWithBodyWithResponse 打开端口预览
+//
+// 端口预览（需求文档 §7.2，M6 P）。本接口返回仅展示一次的凭据，不缓存或重放响应。只有实例所有者可以调用，实例须在运行中。
+// 返回 `https://{port}-{instance}.{preview_domain}/_og/preview-session?og_ticket=…`：60 秒内打开后，Gateway 建立绑定实例、
+// 端口与当前登录会话的 `og_pv` Cookie（host-only，SameSite=Lax），然后跳转到预览首页，请求转发到实例内 `127.0.0.1:{port}`。
+// 受控访问与只读分享不能打开预览。平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（端口不在 1024–65535）、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}/previews (the `OpenInstancePreview` operationId).
+func (c *ClientWithResponses) OpenInstancePreviewWithBodyWithResponse(ctx context.Context, instance InstancePath, params *OpenInstancePreviewParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenInstancePreviewResp, error) {
+	rsp, err := c.OpenInstancePreviewWithBody(ctx, instance, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOpenInstancePreviewResp(rsp)
+}
+
+// OpenInstancePreviewWithResponse 打开端口预览
+//
+// 端口预览（需求文档 §7.2，M6 P）。本接口返回仅展示一次的凭据，不缓存或重放响应。只有实例所有者可以调用，实例须在运行中。
+// 返回 `https://{port}-{instance}.{preview_domain}/_og/preview-session?og_ticket=…`：60 秒内打开后，Gateway 建立绑定实例、
+// 端口与当前登录会话的 `og_pv` Cookie（host-only，SameSite=Lax），然后跳转到预览首页，请求转发到实例内 `127.0.0.1:{port}`。
+// 受控访问与只读分享不能打开预览。平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（端口不在 1024–65535）、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}/previews (the `OpenInstancePreview` operationId).
+func (c *ClientWithResponses) OpenInstancePreviewWithResponse(ctx context.Context, instance InstancePath, params *OpenInstancePreviewParams, body OpenInstancePreviewJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenInstancePreviewResp, error) {
+	rsp, err := c.OpenInstancePreview(ctx, instance, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOpenInstancePreviewResp(rsp)
+}
+
 // ListInstanceSecretBindingsWithResponse 实例绑定的密钥
 //
 // 实例所有者。`usable` 为假表示密钥对该实例已不可用（例如租户级密钥不再对该项目开放、所有者已离开项目），
@@ -62776,6 +63061,77 @@ func ParseCreateGatewayTicketResp(rsp *http.Response) (*CreateGatewayTicketResp,
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseOpenInstancePreviewResp parses an HTTP response from a OpenInstancePreviewWithResponse call
+func ParseOpenInstancePreviewResp(rsp *http.Response) (*OpenInstancePreviewResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &OpenInstancePreviewResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest struct {
+			ExpiresAt time.Time `json:"expires_at"`
+			Url       string    `json:"url"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

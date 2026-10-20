@@ -284,6 +284,11 @@ export const operations = {
       operationId: "keepInstanceAwake",
     },
     list: { method: "get", path: "/instances", operationId: "listInstances" },
+    openPreview: {
+      method: "post",
+      path: "/instances/{instance}/previews",
+      operationId: "openInstancePreview",
+    },
     pin: { method: "post", path: "/instances/{instance}:pin", operationId: "pinInstance" },
     rebuild: {
       method: "post",

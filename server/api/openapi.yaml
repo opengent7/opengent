@@ -1243,8 +1243,6 @@ paths:
         （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
         错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
         `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: 结果
@@ -6257,6 +6255,60 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}/previews:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+    post:
+      operationId: openInstancePreview
+      tags: [instances]
+      summary: 打开端口预览
+      description: |
+        端口预览（需求文档 §7.2，M6 P）。本接口返回仅展示一次的凭据，不缓存或重放响应。只有实例所有者可以调用，实例须在运行中。
+        返回 `https://{port}-{instance}.{preview_domain}/_og/preview-session?og_ticket=…`：60 秒内打开后，Gateway 建立绑定实例、
+        端口与当前登录会话的 `og_pv` Cookie（host-only，SameSite=Lax），然后跳转到预览首页，请求转发到实例内 `127.0.0.1:{port}`。
+        受控访问与只读分享不能打开预览。平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`。
+        错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（端口不在 1024–65535）、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`UNAVAILABLE`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [port]
+              properties:
+                port:
+                  type: integer
+                  minimum: 1024
+                  maximum: 65535
+            example: {port: 5173}
+      responses:
+        "201":
+          description: 预览地址
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, expires_at]
+                properties:
+                  url:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
 
   /operations/{operation}:

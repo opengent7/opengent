@@ -39,6 +39,8 @@ type Route struct {
 	UserID     string
 	// SessionID 是凭据所属的平台登录会话（写入 og_gw Cookie）。
 	SessionID string
+	// Grant 表示经受控访问或只读分享进入（不是所有者），只读，不能打开端口预览。
+	Grant bool
 }
 
 // Credentials 是请求携带的平台层凭据。

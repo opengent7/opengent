@@ -124,7 +124,9 @@ func New(cfg Config) (*Agent, error) {
 // Listen 打开两个监听端口（测试中可用 :0 后读取地址）。
 func (a *Agent) Listen() error {
 	var err error
-	if a.fwd, err = tls.Listen("tcp", a.cfg.ForwardAddr, a.tls); err != nil {
+	fwd := a.tls.Clone()
+	fwd.NextProtos = []string{PreviewALPN}
+	if a.fwd, err = tls.Listen("tcp", a.cfg.ForwardAddr, fwd); err != nil {
 		return fmt.Errorf("listen forward %s: %w", a.cfg.ForwardAddr, err)
 	}
 	if a.ctl, err = tls.Listen("tcp", a.cfg.ControlAddr, a.tls); err != nil {
@@ -205,6 +207,7 @@ func (a *Agent) forward(ctx context.Context) error {
 func (a *Agent) pipe(ctx context.Context, c net.Conn) {
 	defer func() { _ = c.Close() }()
 	// 先完成握手（校验客户端证书），未通过的连接不碰 T3。
+	target := a.cfg.RuntimeAddr
 	if tc, ok := c.(*tls.Conn); ok {
 		hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := tc.HandshakeContext(hctx)
@@ -212,10 +215,20 @@ func (a *Agent) pipe(ctx context.Context, c net.Conn) {
 		if err != nil {
 			return
 		}
+		if cs := tc.ConnectionState(); cs.NegotiatedProtocol == PreviewALPN {
+			if target, err = a.previewTarget(cs); err != nil {
+				a.cfg.Logger.Warn("preview refused", "error", err)
+				return
+			}
+		}
 	}
 	var d net.Dialer
-	up, err := d.DialContext(ctx, "tcp", a.cfg.RuntimeAddr)
+	up, err := d.DialContext(ctx, "tcp", target)
 	if err != nil {
+		if target != a.cfg.RuntimeAddr {
+			a.cfg.Logger.Debug("preview target is not listening", "error", err)
+			return
+		}
 		a.cfg.Logger.Warn("runtime is not reachable", "error", err)
 		return
 	}

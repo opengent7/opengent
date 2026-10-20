@@ -52,6 +52,8 @@ type ConnectOptions struct {
 	EnvDomain string
 	EnvScheme string
 	EnvPort   int
+	// PreviewDomain 是端口预览域名后缀（M6 P）；为空表示不提供端口预览。
+	PreviewDomain string
 }
 
 // NewInstanceService 创建 InstanceService。
