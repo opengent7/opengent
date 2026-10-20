@@ -446,6 +446,8 @@ type Querier interface {
 	ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error)
 	// 定时快照的候选（平台作用域的系统任务，跨租户）：运行中、休眠或停止，创建已超过最短间隔。是否到期由调用方按生效策略判定。
 	ListScheduledSnapshotCandidates(ctx context.Context, arg ListScheduledSnapshotCandidatesParams) ([]AgentInstance, error)
+	// 平台作用域：定时任务即将到期的休眠实例（M6 J）。
+	ListScheduledWakes(ctx context.Context, before pgtype.Timestamptz) ([]ListScheduledWakesRow, error)
 	ListSelfServicePlans(ctx context.Context) ([]Plan, error)
 	ListServiceAccounts(ctx context.Context, arg ListServiceAccountsParams) ([]ListServiceAccountsRow, error)
 	ListSignupRequests(ctx context.Context, arg ListSignupRequestsParams) ([]SignupRequest, error)
@@ -590,6 +592,8 @@ type Querier interface {
 	SetInstanceDeleteAfter(ctx context.Context, arg SetInstanceDeleteAfterParams) error
 	SetInstanceDesiredState(ctx context.Context, arg SetInstanceDesiredStateParams) error
 	SetInstanceKeepAwake(ctx context.Context, arg SetInstanceKeepAwakeParams) (AgentInstance, error)
+	// 记下（或清除）实例内 T3 定时任务的最早下次运行时间（M6 J）。
+	SetInstanceNextScheduledRun(ctx context.Context, arg SetInstanceNextScheduledRunParams) error
 	SetInstancePinned(ctx context.Context, arg SetInstancePinnedParams) (AgentInstance, error)
 	SetInstancePlacement(ctx context.Context, arg SetInstancePlacementParams) error
 	// 显式选定的恢复版本优先于此前排队的升级，避免 Ensure 把恢复镜像换回旧版本。

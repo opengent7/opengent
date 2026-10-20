@@ -83,3 +83,36 @@ func wakeFailure(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) 
 		"instance_id": inst.ID, "state": inst.State, "reason": op.ErrorCode, "message": op.ErrorMessage,
 	})
 }
+
+// WakeForSchedule 由平台在实例内 T3 定时任务到期前唤醒休眠的实例（M6 J）：系统操作，写审计；清除记下的运行时间，
+// 避免重复唤醒。实例已不在休眠时只清除记录。
+func (s *InstanceService) WakeForSchedule(ctx context.Context, tenantID, instanceID string) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})
+		if err != nil {
+			return err
+		}
+		if err := q.SetInstanceNextScheduledRun(ctx, sqlc.SetInstanceNextScheduledRunParams{TenantID: tenantID, ID: instanceID}); err != nil {
+			return err
+		}
+		if inst.State != string(domain.StateHibernated) {
+			return nil
+		}
+		op, _, err := s.beginRunning(ctx, q, tx, inst, lifecycle.OpWake, domain.StateWaking, lifecycle.Actor{System: true}, "")
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "system",
+			Action: "wakeInstance", ResourceType: "instance", ResourceID: instanceID,
+			Params: map[string]any{"reason": "scheduled_task", "operation_id": op.ID, "next_run_at": inst.NextScheduledRunAt.Time},
+		})
+	})
+	if errors.Is(err, domain.ErrOperationInProgress) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("scheduled wake %s: %w", instanceID, err)
+	}
+	return nil
+}

@@ -449,3 +449,15 @@ SELECT * FROM agent_instances WHERE tenant_id = $1 AND state <> 'purged' ORDER B
 
 -- name: ListTenantSnapshotIDs :many
 SELECT id FROM snapshots WHERE tenant_id = $1 ORDER BY id;
+
+-- name: SetInstanceNextScheduledRun :exec
+-- 记下（或清除）实例内 T3 定时任务的最早下次运行时间（M6 J）。
+UPDATE agent_instances SET next_scheduled_run_at = sqlc.narg('at')
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: ListScheduledWakes :many
+-- 平台作用域：定时任务即将到期的休眠实例（M6 J）。
+SELECT tenant_id, id FROM agent_instances
+WHERE state = 'hibernated' AND next_scheduled_run_at IS NOT NULL AND next_scheduled_run_at <= sqlc.arg('before')
+ORDER BY next_scheduled_run_at, id
+LIMIT 100;

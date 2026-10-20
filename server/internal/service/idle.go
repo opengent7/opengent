@@ -33,6 +33,7 @@ type IdleService struct {
 	activity ActivityReader
 	audit    *audit.Recorder
 	logger   *slog.Logger
+	waker    ScheduledWaker
 }
 
 // NewIdleService 创建 IdleService。
@@ -60,6 +61,20 @@ func HibernateAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
 	return &at
 }
 
+// 定时任务（M6 J）：下次运行在 scheduledRunHold 之内时不休眠；休眠的实例在运行前 scheduledWakeLead 唤醒。
+const (
+	scheduledRunHold  = 15 * time.Minute
+	scheduledWakeLead = 3 * time.Minute
+)
+
+// ScheduledWaker 在定时任务到期前唤醒休眠的实例（*InstanceService 满足）。
+type ScheduledWaker interface {
+	WakeForSchedule(ctx context.Context, tenantID, instanceID string) error
+}
+
+// SetScheduledWaker 设置定时任务唤醒（应用组装时注入）。
+func (s *IdleService) SetScheduledWaker(w ScheduledWaker) { s.waker = w }
+
 // busy 按活跃度与策略判断实例是否仍在使用：读取失败或状态未知按活跃处理（D-030）。
 func busy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.Time) (bool, string) {
 	switch {
@@ -72,6 +87,8 @@ func busy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.
 	case a.PendingApprovalSince != nil && policy.PendingApprovalHoldMinutes > 0 &&
 		now.Sub(*a.PendingApprovalSince) < time.Duration(policy.PendingApprovalHoldMinutes)*time.Minute:
 		return true, "pending_approval"
+	case a.NextScheduledRunAt != nil && a.NextScheduledRunAt.Sub(now) < scheduledRunHold:
+		return true, "scheduled_task_soon"
 	}
 	return false, ""
 }
@@ -102,7 +119,7 @@ func (s *IdleService) SweepIdle(ctx context.Context, now time.Time) error {
 			}
 		}
 		if len(candidates) < idleBatch {
-			return nil
+			return s.wakeScheduled(ctx, now)
 		}
 		last := candidates[len(candidates)-1]
 		arg.AfterStateChangedAt, arg.AfterID = last.StateChangedAt, last.ID
@@ -151,10 +168,45 @@ func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now ti
 			return err
 		}
 		s.logger.InfoContext(ctx, "hibernating idle instance", "instance_id", inst.ID, "idle_since", idleSince(cur), "operation_id", op.ID)
+		if err := q.SetInstanceNextScheduledRun(ctx, sqlc.SetInstanceNextScheduledRunParams{
+			TenantID: inst.TenantID, ID: inst.ID, At: optTimePtr(a.NextScheduledRunAt),
+		}); err != nil {
+			return err
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
 			Action: "hibernateInstance", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{"reason": "idle", "operation_id": op.ID, "idle_timeout_minutes": policy.IdleTimeoutMinutes},
 		})
 	})
+}
+
+// wakeScheduled 唤醒定时任务即将到期的休眠实例；单个实例的失败（例如配额不足）只记录日志。
+func (s *IdleService) wakeScheduled(ctx context.Context, now time.Time) error {
+	if s.waker == nil {
+		return nil
+	}
+	var due []sqlc.ListScheduledWakesRow
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		due, err = q.ListScheduledWakes(ctx, ts(now.Add(scheduledWakeLead)))
+		return err
+	}); err != nil {
+		return fmt.Errorf("list scheduled wakes: %w", err)
+	}
+	for _, d := range due {
+		if err := s.waker.WakeForSchedule(ctx, d.TenantID, d.ID); err != nil {
+			s.logger.WarnContext(ctx, "scheduled wake failed", "instance_id", d.ID, "tenant_id", d.TenantID, "error", err)
+			continue
+		}
+		s.logger.InfoContext(ctx, "woke instance for a scheduled task", "instance_id", d.ID, "tenant_id", d.TenantID)
+	}
+	return nil
+}
+
+func optTimePtr(t *time.Time) pgtype.Timestamptz {
+	if t == nil {
+		return pgtype.Timestamptz{}
+	}
+	return ts(*t)
 }
