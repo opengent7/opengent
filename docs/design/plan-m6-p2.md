@@ -14,6 +14,7 @@
 | P | 已完成 | #152 | 端口预览：独立预览域名与 `og_pv` Cookie、所有者限定、ALPN / SNI 指定端口、旧版 Runtime Agent 拒绝；顺带修复受控访问 `:connect` 声明了 `Idempotency-Key` 导致一次性凭据可能被缓存重放的问题。成员客户端 t3code#37（实例详情中的端口预览）。真实环境验证（2026-10-20，办公室测试机上的 D2 平台）：实例内 `python3 -m http.server 5173` 经预览域名访问成功，无 Cookie 401，Runtime Agent 自身端口被拒绝 |
 | C1 | 已完成 | #154 | t3code 子模块更新到 2d87371ee（分享与端口预览界面），制品发布，真实 Runtime 回归 |
 | K | 已完成 | #161 | Kata（K8s）：平台原来只认 `kata-runtime` handler，kata-deploy 安装的集群（`kata-qemu` 等）调度不上；改为按优先级映射通用 Kata handler。真实验证：办公测试机 K3s + Kata 4.2.0，实例以 `kata-qemu` 运行，M5 检查通过 |
+| B | 不需要单独实施 | — | SSH 目标 bubblewrap：D-065 之后 SSH 实例已经以 `RootDirectory=`（只读镜像 rootfs）+ 只绑定家目录与工作区运行，Agent 进程本来就看不到主机文件系统，bubblewrap 只会重复这层隔离（见第九节） |
 | L | 未开始 | — | LLM 代理：`plan-model-gateway-plugins.md` 评审通过后开工 |
 | R | 未开始 | — | 平台资源池：需要确认 SaaS 需求后先写设计；gVisor 验收需要测试机 |
 | M | 暂缓 | — | MCP 端点：T3 的浏览器授权流程经 Gateway 走不通，需要你选认证方案（见 `用户待确认下.md`） |
@@ -123,6 +124,19 @@ PRD：§6.8.7、§8.6.2、§10.2.17；用量见 §6.7（单独标记）。
 - **认证冲突：** 这些 Agent 多数默认个人账号登录，和"平台模式禁止个人订阅登录"（§6.5、R8）冲突。只上架能用 API Key 或模型网关的 Agent，Key 走模型供应商的代换，个人登录由包装脚本拦截。
 - **工作量估计：** 服务端目录与下发 1 个 PR，t3code 平台模式过滤与安装 1–2 个 PR，每个 Agent 再做一次真实回合验收。
 
-## 九、待确认事项
+## 九、其余项的判断
+
+- **SSH 目标 bubblewrap（§8.5）：** PRD 写于 D-065 之前，当时 SSH 实例与主机共用文件系统。现在每个实例都是 systemd 单元：
+  - 根目录是只读的 Runtime 镜像 rootfs，只绑定实例自己的家目录与工作区，并且有 `ProtectSystem=strict`、`PrivateDevices` 与独立网络命名空间（`ops-ssh-target.md`）；
+  - 再用 bubblewrap 包一层，得到的隔离与现在相同，反而会和 T3、Agent 自带的沙箱设置冲突（平台模式已关闭 Codex 的 bubblewrap）。
+  - 结论是不单独实施。如需更强隔离，应该用 Docker / K8s 目标的 gVisor 或 Kata。
+- **自定义镜像（§9.6）：** 需要平台侧的构建服务（BuildKit 或集群内 Job）、镜像仓库配额、构建日志与安全扫描。改动较大，按需求优先级排期，需要你确认。
+- **IDE 联动（C17）：** 两个方向，选定后再细化：
+  - code-server：在实例中运行，经端口预览访问，已具备基础；
+  - VS Code Remote Tunnels：需要微软账号，与平台身份体系冲突。
+  - 建议优先做 code-server。
+- **移动推送（C10）：** 随移动端一起评估。
+
+## 十、待确认事项
 
 见 `用户待确认下.md` 中 M6 的条目。
