@@ -23,6 +23,15 @@ export const machineKeys = {
   sandboxDrivers: (tenant: string) => [...machineKeys.targets(tenant), "sandbox-drivers"] as const,
 };
 
+/** 平台资源池机器所在的保留系统租户（slug）；超级管理员以它为租户头接入与维护资源池机器（需求文档 §6.8.7）。 */
+export const POOL_TENANT = "platform-pool";
+
+/**
+ * 显式的租户头：机器接口按调用方传入的租户发送，而不是依赖全局当前租户，
+ * 这样平台区的资源池页（全局当前租户为空）也能复用同一套查询与接入向导。
+ */
+export const tenantHeaders = (tenant: string) => ({ "X-OpenGent-Tenant": tenant });
+
 const isSSHInstallTerminal = (status: string | undefined) =>
   status === "succeeded" || status === "failed";
 
@@ -30,26 +39,27 @@ const isSSHInstallTerminal = (status: string | undefined) =>
 export const sandboxDriversQuery = (tenant: string) =>
   queryOptions({
     queryKey: machineKeys.sandboxDrivers(tenant),
-    queryFn: () => api.targets.listSandboxDrivers(),
+    queryFn: () => api.targets.listSandboxDrivers({ headers: tenantHeaders(tenant) }),
   });
 
 /** 机器列表；指定项目时只返回该项目可用的机器（租户共享 + 指定给该项目）。 */
 export const targetsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: machineKeys.targetList(tenant, project),
-    queryFn: () => api.targets.list({ query: { project_id: project } }),
+    queryFn: () =>
+      api.targets.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
   });
 
 export const targetQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: machineKeys.target(tenant, id),
-    queryFn: () => api.targets.get({ path: { target: id } }),
+    queryFn: () => api.targets.get({ path: { target: id }, headers: tenantHeaders(tenant) }),
   });
 
 export const nodesQuery = (tenant: string, target: string, poll = false) =>
   queryOptions({
     queryKey: machineKeys.nodes(tenant, target),
-    queryFn: () => api.targets.listNodes({ path: { target } }),
+    queryFn: () => api.targets.listNodes({ path: { target }, headers: tenantHeaders(tenant) }),
     refetchInterval: poll ? 3000 : 30_000,
   });
 

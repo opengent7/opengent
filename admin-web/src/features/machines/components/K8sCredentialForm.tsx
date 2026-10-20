@@ -16,7 +16,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { machineKeys } from "~/features/machines/api";
+import { machineKeys, tenantHeaders } from "~/features/machines/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Credential = components["schemas"]["K8sCredential"];
@@ -37,7 +37,8 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
   const { t } = useTranslation(["machines", "common"]);
   const rbac = useQuery({
     queryKey: [...machineKeys.target(tenant, targetId), "k8s-rbac"],
-    queryFn: () => api.targets.getK8sRbac({ path: { target: targetId } }),
+    queryFn: () =>
+      api.targets.getK8sRbac({ path: { target: targetId }, headers: tenantHeaders(tenant) }),
   });
   const [kind, setKind] = useState<(typeof KINDS)[number]>("token");
   const [kubeconfig, setKubeconfig] = useState("");
@@ -56,6 +57,7 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
     mutationFn: () =>
       api.targets.setK8sCredential({
         path: { target: targetId },
+        headers: tenantHeaders(tenant),
         body:
           kind === "kubeconfig"
             ? { kind, kubeconfig, insecure_skip_tls_verify: false }

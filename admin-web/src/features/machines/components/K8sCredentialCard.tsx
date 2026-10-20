@@ -9,7 +9,7 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
-import { machineKeys } from "~/features/machines/api";
+import { machineKeys, tenantHeaders } from "~/features/machines/api";
 import {
   K8sCheckResult,
   K8sCredentialForm,
@@ -26,12 +26,20 @@ export function K8sCredentialCard({ tenant, targetId }: K8sCredentialCardProps) 
   const key = [...machineKeys.target(tenant, targetId), "k8s-credential"] as const;
   const query = useQuery({
     queryKey: key,
-    queryFn: () => api.targets.getK8sCredential({ path: { target: targetId } }),
+    queryFn: () =>
+      api.targets.getK8sCredential({
+        path: { target: targetId },
+        headers: tenantHeaders(tenant),
+      }),
     retry: (n, err) => !isApiError(err, "NOT_FOUND") && n < 2,
   });
   const [replacing, setReplacing] = useState(false);
   const verify = useApiMutation({
-    mutationFn: () => api.targets.verifyK8sCredential({ path: { target: targetId } }),
+    mutationFn: () =>
+      api.targets.verifyK8sCredential({
+        path: { target: targetId },
+        headers: tenantHeaders(tenant),
+      }),
     invalidate: [key],
     success: t("machines:k8sApi.verified"),
   });

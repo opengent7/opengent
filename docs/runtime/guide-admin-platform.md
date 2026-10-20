@@ -1,7 +1,7 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-10-20（M6 R：平台资源池的接入与分配）
+> 最后核对：2026-10-20（M6 R：平台资源池页面）
 > 关联代码：admin-web/src/features/platform/、admin-web/src/routes/_app/platform/、server/internal/service/runtime_verification.go、server/internal/oginit/selfcheck.go
 
 平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。部署与首次登录见 `ops-deploy-compose.md`；租户内的日常管理见 `guide-admin-tenant.md`。
@@ -82,9 +82,9 @@
 
 ## 平台资源池（M6 R）
 
-资源池是超级管理员提供、多个租户共享的机器，实例至少运行在 gVisor 中（规则见 `spec-access-control.md`）。Admin Web 的资源池页面尚未提供，目前通过 API 操作：
+资源池是超级管理员提供、多个租户共享的机器，实例至少运行在 gVisor 中（规则见 `spec-access-control.md`）。在平台区 **资源池**（`/admin/platform/pool`）中操作，也可以直接调用 API：
 
-1. **接入机器：** 以超级管理员身份调用机器接口，`X-OpenGent-Tenant` 头取 `platform-pool`，流程与租户接入机器相同（`POST /targets` → `POST /targets/{id}/registration-tokens` → 在机器上执行安装命令）。只能接入 Docker 或 K8s（Agent 模式），最低沙箱等级自动提高到 gVisor，机器上需要已安装 gVisor（Docker 的 `runsc` 运行时或 K8s 的 `gvisor` RuntimeClass）。
-2. **分配：** `POST /pool-grants`，`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。
-3. **维护：** 封锁、排空、移除节点同样在 `platform-pool` 租户中进行；排空会让各租户在该节点上的实例休眠。
-4. **撤销：** `DELETE /pool-grants/{id}`。已有实例继续运行，休眠后不能再唤醒到这台机器，需要租户把实例重建到其他机器。
+1. **接入机器：** 点"接入资源池机器"（只能选 Docker 或 K8s Agent 模式），或以超级管理员身份调用机器接口，`X-OpenGent-Tenant` 头取 `platform-pool`，流程与租户接入机器相同（`POST /targets` → `POST /targets/{id}/registration-tokens` → 在机器上执行安装命令）。只能接入 Docker 或 K8s（Agent 模式），最低沙箱等级自动提高到 gVisor，机器上需要已安装 gVisor（Docker 的 `runsc` 运行时或 K8s 的 `gvisor` RuntimeClass）。
+2. **分配：** 机器行的"新增分配"，或 `POST /pool-grants`，`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。
+3. **维护：** 点机器名进入详情页（`/admin/platform/pool/{id}`）添加节点、修改标签与沙箱等级、删除机器；封锁、排空、移除节点同样在 `platform-pool` 租户中进行；排空会让各租户在该节点上的实例休眠。
+4. **撤销：** 分配列表中的"撤销"，或 `DELETE /pool-grants/{id}`。已有实例继续运行，休眠后不能再唤醒到这台机器，需要租户把实例重建到其他机器。

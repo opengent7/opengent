@@ -268,5 +268,16 @@
       "INVALID_STATE": "机器当前状态不允许经 SSH 安装。",
       "UNAVAILABLE": "SSH 安装服务暂不可用，请稍后重试。"
     }
+  },
+  "pool": {
+    "badge": "资源池",
+    "badgeHelp": "平台资源池的机器：由超级管理员分配给本租户，只读。实例至少运行在 gVisor 中，模型凭据只允许代换。",
+    "visibility": "平台分配",
+    "detailTitle": "平台资源池机器",
+    "detailDescription": "这台机器由平台托管并分配给本租户，只读：节点、标签与凭据由平台维护，不在这里显示。实例至少运行在 gVisor 中，模型凭据只允许代换。",
+    "effectiveSandbox": "实际沙箱等级",
+    "wizardTitle": "接入资源池机器",
+    "wizardHelp": "资源池只接受 Docker 与 Kubernetes / K3s 机器，实例至少运行在 gVisor 中。接入后在\"分配\"中把机器分配给租户或套餐。",
+    "sandboxHelp": "资源池机器的最低沙箱等级至少为 gVisor。"
   }
 }

@@ -25,6 +25,7 @@ import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/ind
 import { Route as AppPlatformAgentsRouteImport } from './routes/_app/platform/agents'
 import { Route as AppPlatformAuditRouteImport } from './routes/_app/platform/audit'
 import { Route as AppPlatformPlansRouteImport } from './routes/_app/platform/plans'
+import { Route as AppPlatformPoolRouteImport } from './routes/_app/platform/pool'
 import { Route as AppPlatformProjectsRouteImport } from './routes/_app/platform/projects'
 import { Route as AppPlatformRuntimesRouteImport } from './routes/_app/platform/runtimes'
 import { Route as AppPlatformSettingsRouteImport } from './routes/_app/platform/settings'
@@ -32,6 +33,8 @@ import { Route as AppPlatformSignupRequestsRouteImport } from './routes/_app/pla
 import { Route as AppPlatformTenantsRouteImport } from './routes/_app/platform/tenants'
 import { Route as AppPlatformUsersRouteImport } from './routes/_app/platform/users'
 import { Route as AppTTenantSlugRouteImport } from './routes/_app/t/$tenantSlug'
+import { Route as AppPlatformPoolIndexRouteImport } from './routes/_app/platform/pool/index'
+import { Route as AppPlatformPoolTargetIdRouteImport } from './routes/_app/platform/pool/$targetId'
 import { Route as AppTTenantSlugIndexRouteImport } from './routes/_app/t/$tenantSlug/index'
 import { Route as AppTTenantSlugAgentsRouteImport } from './routes/_app/t/$tenantSlug/agents'
 import { Route as AppTTenantSlugAuditRouteImport } from './routes/_app/t/$tenantSlug/audit'
@@ -135,6 +138,11 @@ const AppPlatformPlansRoute = AppPlatformPlansRouteImport.update({
   path: '/plans',
   getParentRoute: () => AppPlatformRoute,
 } as any)
+const AppPlatformPoolRoute = AppPlatformPoolRouteImport.update({
+  id: '/pool',
+  path: '/pool',
+  getParentRoute: () => AppPlatformRoute,
+} as any)
 const AppPlatformProjectsRoute = AppPlatformProjectsRouteImport.update({
   id: '/projects',
   path: '/projects',
@@ -170,6 +178,16 @@ const AppTTenantSlugRoute = AppTTenantSlugRouteImport.update({
   id: '/t/$tenantSlug',
   path: '/t/$tenantSlug',
   getParentRoute: () => AppRoute,
+} as any)
+const AppPlatformPoolIndexRoute = AppPlatformPoolIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppPlatformPoolRoute,
+} as any)
+const AppPlatformPoolTargetIdRoute = AppPlatformPoolTargetIdRouteImport.update({
+  id: '/$targetId',
+  path: '/$targetId',
+  getParentRoute: () => AppPlatformPoolRoute,
 } as any)
 const AppTTenantSlugIndexRoute = AppTTenantSlugIndexRouteImport.update({
   id: '/',
@@ -316,6 +334,7 @@ export interface FileRoutesByFullPath {
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/plans': typeof AppPlatformPlansRoute
+  '/platform/pool': typeof AppPlatformPoolRouteWithChildren
   '/platform/projects': typeof AppPlatformProjectsRoute
   '/platform/runtimes': typeof AppPlatformRuntimesRoute
   '/platform/settings': typeof AppPlatformSettingsRoute
@@ -324,6 +343,7 @@ export interface FileRoutesByFullPath {
   '/platform/users': typeof AppPlatformUsersRoute
   '/t/$tenantSlug': typeof AppTTenantSlugRouteWithChildren
   '/platform/': typeof AppPlatformIndexRoute
+  '/platform/pool/$targetId': typeof AppPlatformPoolTargetIdRoute
   '/t/$tenantSlug/agents': typeof AppTTenantSlugAgentsRoute
   '/t/$tenantSlug/audit': typeof AppTTenantSlugAuditRoute
   '/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
@@ -334,6 +354,7 @@ export interface FileRoutesByFullPath {
   '/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRouteWithChildren
   '/t/$tenantSlug/usage': typeof AppTTenantSlugUsageRoute
   '/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
+  '/platform/pool/': typeof AppPlatformPoolIndexRoute
   '/t/$tenantSlug/': typeof AppTTenantSlugIndexRoute
   '/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
   '/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
@@ -369,6 +390,7 @@ export interface FileRoutesByTo {
   '/platform/tenants': typeof AppPlatformTenantsRoute
   '/platform/users': typeof AppPlatformUsersRoute
   '/platform': typeof AppPlatformIndexRoute
+  '/platform/pool/$targetId': typeof AppPlatformPoolTargetIdRoute
   '/t/$tenantSlug/agents': typeof AppTTenantSlugAgentsRoute
   '/t/$tenantSlug/audit': typeof AppTTenantSlugAuditRoute
   '/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
@@ -377,6 +399,7 @@ export interface FileRoutesByTo {
   '/t/$tenantSlug/settings': typeof AppTTenantSlugSettingsRoute
   '/t/$tenantSlug/usage': typeof AppTTenantSlugUsageRoute
   '/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
+  '/platform/pool': typeof AppPlatformPoolIndexRoute
   '/t/$tenantSlug': typeof AppTTenantSlugIndexRoute
   '/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
   '/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
@@ -408,6 +431,7 @@ export interface FileRoutesById {
   '/_app/platform/agents': typeof AppPlatformAgentsRoute
   '/_app/platform/audit': typeof AppPlatformAuditRoute
   '/_app/platform/plans': typeof AppPlatformPlansRoute
+  '/_app/platform/pool': typeof AppPlatformPoolRouteWithChildren
   '/_app/platform/projects': typeof AppPlatformProjectsRoute
   '/_app/platform/runtimes': typeof AppPlatformRuntimesRoute
   '/_app/platform/settings': typeof AppPlatformSettingsRoute
@@ -416,6 +440,7 @@ export interface FileRoutesById {
   '/_app/platform/users': typeof AppPlatformUsersRoute
   '/_app/t/$tenantSlug': typeof AppTTenantSlugRouteWithChildren
   '/_app/platform/': typeof AppPlatformIndexRoute
+  '/_app/platform/pool/$targetId': typeof AppPlatformPoolTargetIdRoute
   '/_app/t/$tenantSlug/agents': typeof AppTTenantSlugAgentsRoute
   '/_app/t/$tenantSlug/audit': typeof AppTTenantSlugAuditRoute
   '/_app/t/$tenantSlug/capabilities': typeof AppTTenantSlugCapabilitiesRoute
@@ -426,6 +451,7 @@ export interface FileRoutesById {
   '/_app/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsRouteWithChildren
   '/_app/t/$tenantSlug/usage': typeof AppTTenantSlugUsageRoute
   '/_app/t/$tenantSlug/users': typeof AppTTenantSlugUsersRoute
+  '/_app/platform/pool/': typeof AppPlatformPoolIndexRoute
   '/_app/t/$tenantSlug/': typeof AppTTenantSlugIndexRoute
   '/_app/t/$tenantSlug/config/egress': typeof AppTTenantSlugConfigEgressRoute
   '/_app/t/$tenantSlug/config/instance-classes': typeof AppTTenantSlugConfigInstanceClassesRoute
@@ -457,6 +483,7 @@ export interface FileRouteTypes {
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/plans'
+    | '/platform/pool'
     | '/platform/projects'
     | '/platform/runtimes'
     | '/platform/settings'
@@ -465,6 +492,7 @@ export interface FileRouteTypes {
     | '/platform/users'
     | '/t/$tenantSlug'
     | '/platform/'
+    | '/platform/pool/$targetId'
     | '/t/$tenantSlug/agents'
     | '/t/$tenantSlug/audit'
     | '/t/$tenantSlug/capabilities'
@@ -475,6 +503,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/targets'
     | '/t/$tenantSlug/usage'
     | '/t/$tenantSlug/users'
+    | '/platform/pool/'
     | '/t/$tenantSlug/'
     | '/t/$tenantSlug/config/egress'
     | '/t/$tenantSlug/config/instance-classes'
@@ -510,6 +539,7 @@ export interface FileRouteTypes {
     | '/platform/tenants'
     | '/platform/users'
     | '/platform'
+    | '/platform/pool/$targetId'
     | '/t/$tenantSlug/agents'
     | '/t/$tenantSlug/audit'
     | '/t/$tenantSlug/capabilities'
@@ -518,6 +548,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/settings'
     | '/t/$tenantSlug/usage'
     | '/t/$tenantSlug/users'
+    | '/platform/pool'
     | '/t/$tenantSlug'
     | '/t/$tenantSlug/config/egress'
     | '/t/$tenantSlug/config/instance-classes'
@@ -548,6 +579,7 @@ export interface FileRouteTypes {
     | '/_app/platform/agents'
     | '/_app/platform/audit'
     | '/_app/platform/plans'
+    | '/_app/platform/pool'
     | '/_app/platform/projects'
     | '/_app/platform/runtimes'
     | '/_app/platform/settings'
@@ -556,6 +588,7 @@ export interface FileRouteTypes {
     | '/_app/platform/users'
     | '/_app/t/$tenantSlug'
     | '/_app/platform/'
+    | '/_app/platform/pool/$targetId'
     | '/_app/t/$tenantSlug/agents'
     | '/_app/t/$tenantSlug/audit'
     | '/_app/t/$tenantSlug/capabilities'
@@ -566,6 +599,7 @@ export interface FileRouteTypes {
     | '/_app/t/$tenantSlug/targets'
     | '/_app/t/$tenantSlug/usage'
     | '/_app/t/$tenantSlug/users'
+    | '/_app/platform/pool/'
     | '/_app/t/$tenantSlug/'
     | '/_app/t/$tenantSlug/config/egress'
     | '/_app/t/$tenantSlug/config/instance-classes'
@@ -707,6 +741,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppPlatformPlansRouteImport
       parentRoute: typeof AppPlatformRoute
     }
+    '/_app/platform/pool': {
+      id: '/_app/platform/pool'
+      path: '/pool'
+      fullPath: '/platform/pool'
+      preLoaderRoute: typeof AppPlatformPoolRouteImport
+      parentRoute: typeof AppPlatformRoute
+    }
     '/_app/platform/projects': {
       id: '/_app/platform/projects'
       path: '/projects'
@@ -755,6 +796,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/t/$tenantSlug'
       preLoaderRoute: typeof AppTTenantSlugRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/_app/platform/pool/': {
+      id: '/_app/platform/pool/'
+      path: '/'
+      fullPath: '/platform/pool/'
+      preLoaderRoute: typeof AppPlatformPoolIndexRouteImport
+      parentRoute: typeof AppPlatformPoolRoute
+    }
+    '/_app/platform/pool/$targetId': {
+      id: '/_app/platform/pool/$targetId'
+      path: '/$targetId'
+      fullPath: '/platform/pool/$targetId'
+      preLoaderRoute: typeof AppPlatformPoolTargetIdRouteImport
+      parentRoute: typeof AppPlatformPoolRoute
     }
     '/_app/t/$tenantSlug/': {
       id: '/_app/t/$tenantSlug/'
@@ -920,10 +975,25 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AppPlatformPoolRouteChildren {
+  AppPlatformPoolTargetIdRoute: typeof AppPlatformPoolTargetIdRoute
+  AppPlatformPoolIndexRoute: typeof AppPlatformPoolIndexRoute
+}
+
+const AppPlatformPoolRouteChildren: AppPlatformPoolRouteChildren = {
+  AppPlatformPoolTargetIdRoute: AppPlatformPoolTargetIdRoute,
+  AppPlatformPoolIndexRoute: AppPlatformPoolIndexRoute,
+}
+
+const AppPlatformPoolRouteWithChildren = AppPlatformPoolRoute._addFileChildren(
+  AppPlatformPoolRouteChildren,
+)
+
 interface AppPlatformRouteChildren {
   AppPlatformAgentsRoute: typeof AppPlatformAgentsRoute
   AppPlatformAuditRoute: typeof AppPlatformAuditRoute
   AppPlatformPlansRoute: typeof AppPlatformPlansRoute
+  AppPlatformPoolRoute: typeof AppPlatformPoolRouteWithChildren
   AppPlatformProjectsRoute: typeof AppPlatformProjectsRoute
   AppPlatformRuntimesRoute: typeof AppPlatformRuntimesRoute
   AppPlatformSettingsRoute: typeof AppPlatformSettingsRoute
@@ -937,6 +1007,7 @@ const AppPlatformRouteChildren: AppPlatformRouteChildren = {
   AppPlatformAgentsRoute: AppPlatformAgentsRoute,
   AppPlatformAuditRoute: AppPlatformAuditRoute,
   AppPlatformPlansRoute: AppPlatformPlansRoute,
+  AppPlatformPoolRoute: AppPlatformPoolRouteWithChildren,
   AppPlatformProjectsRoute: AppPlatformProjectsRoute,
   AppPlatformRuntimesRoute: AppPlatformRuntimesRoute,
   AppPlatformSettingsRoute: AppPlatformSettingsRoute,

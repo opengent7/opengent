@@ -19,7 +19,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { machineKeys } from "~/features/machines/api";
+import { machineKeys, tenantHeaders } from "~/features/machines/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatBytes, formatNumber, formatRelative } from "~/lib/format";
 
@@ -53,10 +53,11 @@ export function NodesTable({
   const op = useApiMutation({
     mutationFn: (v: { node: Node; action: "cordon" | "uncordon" | "drain" | "remove" }) => {
       const path = { target: v.node.target?.id ?? targetId!, node: v.node.id };
-      if (v.action === "cordon") return api.targets.cordonNode({ path });
-      if (v.action === "uncordon") return api.targets.uncordonNode({ path });
-      if (v.action === "drain") return api.targets.drainNode({ path });
-      return api.targets.deleteNode({ path });
+      const headers = tenantHeaders(tenant);
+      if (v.action === "cordon") return api.targets.cordonNode({ path, headers });
+      if (v.action === "uncordon") return api.targets.uncordonNode({ path, headers });
+      if (v.action === "drain") return api.targets.drainNode({ path, headers });
+      return api.targets.deleteNode({ path, headers });
     },
     invalidate: [machineKeys.targets(tenant)],
     success: (_, v) => t(`machines:nodeActions.${v.action}Done`, { name: v.node.hostname }),

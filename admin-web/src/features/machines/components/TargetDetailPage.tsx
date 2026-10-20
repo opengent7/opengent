@@ -24,32 +24,71 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
-import { machineKeys, nodesQuery, targetQuery } from "~/features/machines/api";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { machineKeys, nodesQuery, targetQuery, tenantHeaders } from "~/features/machines/api";
 import { ClusterCard } from "~/features/machines/components/ClusterCard";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { K8sCredentialCard } from "~/features/machines/components/K8sCredentialCard";
 import { SandboxTargetCard } from "~/features/machines/components/SandboxTargetCard";
 import { NodesTable } from "~/features/machines/components/NodesTable";
+import { PoolBadge } from "~/features/machines/components/PoolBadge";
 import { TrustedHostBadge } from "~/features/machines/components/TrustedHostBadge";
 import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
 import { formatLabels, parseLabels } from "~/features/machines/labels";
+import {
+  isPoolTenant,
+  isReadOnlyPool,
+  POOL_SANDBOX_LEVELS,
+  poolSandboxLevel,
+} from "~/features/machines/pool";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Target = components["schemas"]["Target"];
 export const TARGET_TABS = ["nodes", "access", "settings"] as const;
 export type TargetTab = (typeof TARGET_TABS)[number];
 
-type TargetDetailPageProps = { tenant: string; targetId: string; tab: TargetTab };
-type AccessCardProps = { tenant: string; target: Target };
-type SettingsCardProps = { tenant: string; target: Target; hasNodes: boolean };
+/** 资源池租户下没有可见范围（由分配取代），只有节点与设置两个标签页。 */
+const POOL_TARGET_TABS: readonly TargetTab[] = ["nodes", "settings"];
 
-/** 机器详情（需求文档 §10.2.2）：节点、可见范围、设置与删除。 */
-export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProps) {
+type TargetDetailPageProps = {
+  tenant: string;
+  targetId: string;
+  tab: TargetTab;
+  /** 切换标签页：由所在路由写入 search params（租户区与平台资源池两个路由共用本页）。 */
+  onTabChange: (tab: TargetTab) => void;
+};
+type AccessCardProps = { tenant: string; target: Target };
+type SettingsCardProps = {
+  tenant: string;
+  target: Target;
+  hasNodes: boolean;
+  /** 资源池机器（平台区管理）：可修改最低沙箱等级（至少 gVisor）。 */
+  pool: boolean;
+  onDeleted: () => void;
+};
+
+/**
+ * 机器详情（需求文档 §10.2.2）：节点、可见范围、设置与删除。tenant 为 POOL_TENANT 时是平台区的资源池机器管理
+ * （没有可见范围，删除后回到资源池页）；其他租户看到的资源池机器只读（需求文档 §6.8.7）。
+ */
+export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetDetailPageProps) {
   const { t } = useTranslation(["machines", "nav"]);
-  const navigate = useNavigate({ from: "/t/$tenantSlug/targets/$targetId" });
+  const navigate = useNavigate();
+  const managePool = isPoolTenant(tenant);
   const query = useQuery(targetQuery(tenant, targetId));
-  const nodes = useQuery(nodesQuery(tenant, targetId));
+  // 资源池机器在其他租户中只读：不读取节点（租户看不到节点地址），也不提供节点、可见范围与设置管理。
+  const readOnly = query.data ? isReadOnlyPool(query.data, tenant) : false;
+  const nodes = useQuery({
+    ...nodesQuery(tenant, targetId),
+    enabled: query.data !== undefined && !readOnly,
+  });
   const [addNode, setAddNode] = useState(false);
+  const tabs = managePool ? POOL_TARGET_TABS : TARGET_TABS;
+  const current = tabs.includes(tab) ? tab : "nodes";
+  const backToList = () =>
+    managePool
+      ? navigate({ to: "/platform/pool" })
+      : navigate({ to: "/t/$tenantSlug/targets", params: { tenantSlug: tenant } });
 
   return (
     <div className="flex flex-col gap-6">
@@ -57,10 +96,16 @@ export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProp
         <Button
           variant="link"
           className="w-fit px-0 text-muted-foreground"
-          render={<Link to="/t/$tenantSlug/targets" params={{ tenantSlug: tenant }} />}
+          render={
+            managePool ? (
+              <Link to="/platform/pool" />
+            ) : (
+              <Link to="/t/$tenantSlug/targets" params={{ tenantSlug: tenant }} />
+            )
+          }
         >
           <ChevronLeftIcon data-icon="inline-start" />
-          {t("nav:items.targets")}
+          {managePool ? t("nav:items.pool") : t("nav:items.targets")}
         </Button>
         {query.isPending ? (
           <Skeleton className="h-7 w-48" />
@@ -74,16 +119,15 @@ export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProp
               {t(`machines:types.${query.data.type}`)}
             </span>
             {query.data.type === "ssh" ? <TrustedHostBadge /> : null}
+            {readOnly ? <PoolBadge /> : null}
           </div>
         )}
       </div>
-      {query.data ? (
-        <Tabs
-          value={tab}
-          onValueChange={(v) => void navigate({ search: { tab: v as TargetTab }, replace: true })}
-        >
+      {query.data && readOnly ? <PoolTargetCard target={query.data} /> : null}
+      {query.data && !readOnly ? (
+        <Tabs value={current} onValueChange={(v) => onTabChange(v as TargetTab)}>
           <TabsList>
-            {TARGET_TABS.map((x) => (
+            {tabs.map((x) => (
               <TabsTrigger key={x} value={x}>
                 {t(`machines:tabs.${x}`)}
               </TabsTrigger>
@@ -131,27 +175,73 @@ export function TargetDetailPage({ tenant, targetId, tab }: TargetDetailPageProp
               <ClusterCard cluster={nodes.data.items[0].cluster} />
             ) : null}
           </TabsContent>
-          <TabsContent value="access" className="pt-4">
-            <AccessCard tenant={tenant} target={query.data} />
-          </TabsContent>
+          {managePool ? null : (
+            <TabsContent value="access" className="pt-4">
+              <AccessCard tenant={tenant} target={query.data} />
+            </TabsContent>
+          )}
           <TabsContent value="settings" className="pt-4">
             <SettingsCard
               tenant={tenant}
               target={query.data}
               hasNodes={(nodes.data?.items.length ?? 0) > 0}
+              pool={managePool}
+              onDeleted={() => void backToList()}
             />
           </TabsContent>
         </Tabs>
       ) : null}
-      {query.data ? (
+      {query.data && !readOnly ? (
         <ConnectTargetWizard
           tenant={tenant}
+          pool={managePool}
           open={addNode}
           onOpenChange={setAddNode}
           existing={query.data}
         />
       ) : null}
     </div>
+  );
+}
+
+type PoolTargetCardProps = { target: Target };
+
+/** 资源池机器的只读概况：只有名称、类型、状态与沙箱等级，不显示节点、标签与凭据。 */
+function PoolTargetCard({ target }: PoolTargetCardProps) {
+  const { t } = useTranslation("machines");
+  const rows = [
+    { label: t("fields.type"), value: t(`types.${target.type}`) },
+    { label: t("fields.status"), value: <StatusBadge kind="target" status={target.status} /> },
+    {
+      label: t("fields.nodes"),
+      value: (
+        <span className="tabular-nums">
+          {t("nodesReady", { ready: target.nodes_ready, total: target.nodes_total })}
+        </span>
+      ),
+    },
+    {
+      label: t("pool.effectiveSandbox"),
+      value: <span className="font-mono">{poolSandboxLevel(target.min_sandbox_level)}</span>,
+    },
+  ];
+  return (
+    <Card className="max-w-2xl">
+      <CardHeader>
+        <CardTitle>{t("pool.detailTitle")}</CardTitle>
+        <CardDescription>{t("pool.detailDescription")}</CardDescription>
+      </CardHeader>
+      <CardContent className="pt-4">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
+          {rows.map((r) => (
+            <div key={r.label} className="contents">
+              <dt className="text-muted-foreground">{r.label}</dt>
+              <dd>{r.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -162,7 +252,12 @@ function AccessCard({ tenant, target }: AccessCardProps) {
     project_ids: target.project_ids,
   });
   const save = useApiMutation({
-    mutationFn: () => api.targets.setVisibility({ path: { target: target.id }, body: value }),
+    mutationFn: () =>
+      api.targets.setVisibility({
+        path: { target: target.id },
+        headers: tenantHeaders(tenant),
+        body: value,
+      }),
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:visibility.saved"),
   });
@@ -188,10 +283,10 @@ function AccessCard({ tenant, target }: AccessCardProps) {
   );
 }
 
-function SettingsCard({ tenant, target, hasNodes }: SettingsCardProps) {
+function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCardProps) {
   const { t } = useTranslation(["machines", "common"]);
-  const navigate = useNavigate();
   const [name, setName] = useState(target.name);
+  const [level, setLevel] = useState(target.min_sandbox_level);
   const [labelsText, setLabelsText] = useState(formatLabels(target.labels));
   const [deleting, setDeleting] = useState(false);
   const labels = parseLabels(labelsText);
@@ -199,16 +294,22 @@ function SettingsCard({ tenant, target, hasNodes }: SettingsCardProps) {
     mutationFn: () =>
       api.targets.update({
         path: { target: target.id },
-        body: { name: name.trim(), labels: labels.labels },
+        headers: tenantHeaders(tenant),
+        body: {
+          name: name.trim(),
+          labels: labels.labels,
+          ...(pool ? { min_sandbox_level: level } : {}),
+        },
       }),
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:saved"),
   });
   const remove = useApiMutation({
-    mutationFn: () => api.targets.delete({ path: { target: target.id } }),
+    mutationFn: () =>
+      api.targets.delete({ path: { target: target.id }, headers: tenantHeaders(tenant) }),
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:deleted"),
-    onSuccess: () => navigate({ to: "/t/$tenantSlug/targets", params: { tenantSlug: tenant } }),
+    onSuccess: onDeleted,
   });
   return (
     <div className="flex max-w-2xl flex-col gap-6">
@@ -225,6 +326,20 @@ function SettingsCard({ tenant, target, hasNodes }: SettingsCardProps) {
               <FieldLabel htmlFor="target-edit-name">{t("machines:fields.name")}</FieldLabel>
               <Input id="target-edit-name" value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
+            {pool ? (
+              <Field>
+                <FieldLabel>{t("machines:fields.minSandbox")}</FieldLabel>
+                <OptionSelect
+                  label={t("machines:fields.minSandbox")}
+                  value={level}
+                  options={POOL_SANDBOX_LEVELS.map((x) => ({ value: x, label: x }))}
+                  onChange={(v) => {
+                    if (v === "gvisor" || v === "kata") setLevel(v);
+                  }}
+                />
+                <FieldDescription>{t("machines:pool.sandboxHelp")}</FieldDescription>
+              </Field>
+            ) : null}
             <Field data-invalid={labels.invalid.length > 0}>
               <FieldLabel htmlFor="target-edit-labels">{t("machines:fields.labels")}</FieldLabel>
               <Textarea

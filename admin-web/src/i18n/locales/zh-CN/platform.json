@@ -292,5 +292,43 @@
       "home_writable": "家目录可写",
       "runtime_running": "Runtime 运行状态"
     }
+  },
+  "pool": {
+    "connect": "接入资源池机器",
+    "machines": {
+      "title": "资源池机器",
+      "description": "在保留系统租户 platform-pool 中接入的机器，只支持 Docker 与 Kubernetes / K3s。",
+      "empty": "还没有资源池机器",
+      "emptyDescription": "接入一台 Docker 主机或 K8s 集群，再分配给租户或套餐。"
+    },
+    "grants": {
+      "title": "分配",
+      "description": "租户可用的资源池机器 = 直接分配给该租户的 + 分配给其当前套餐的。",
+      "count": "分配数",
+      "add": "新增分配",
+      "addTitle": "新增资源池分配",
+      "addDescription": "选择机器，再分配给一个租户或一个套餐。",
+      "target": "机器",
+      "assignee": "分配给",
+      "kind": "分配对象",
+      "created": "创建时间",
+      "kinds": {
+        "tenant": "租户",
+        "plan": "套餐"
+      },
+      "kindHelp": {
+        "tenant": "只有这个租户可以使用这台机器。",
+        "plan": "当前使用该套餐的全部租户都可以使用这台机器。"
+      },
+      "selectTenant": "选择租户",
+      "selectPlan": "选择套餐",
+      "saved": "已分配",
+      "revoke": "撤销",
+      "revoked": "分配已撤销",
+      "revokeTitle": "撤销资源池分配",
+      "revokeDescription": "撤销后 {assignee} 不能再在 {target} 上新建或调度实例；已有实例继续运行，休眠后不能再唤醒到这台机器。",
+      "empty": "还没有分配",
+      "emptyDescription": "分配后，租户的机器列表中会出现这台资源池机器（只读）。"
+    }
   }
 }

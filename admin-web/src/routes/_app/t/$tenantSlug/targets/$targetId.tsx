@@ -12,5 +12,13 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/targets/$targetId")({
 function TargetRoute() {
   const { tenantSlug, targetId } = Route.useParams();
   const { tab } = Route.useSearch();
-  return <TargetDetailPage tenant={tenantSlug} targetId={targetId} tab={tab} />;
+  const navigate = Route.useNavigate();
+  return (
+    <TargetDetailPage
+      tenant={tenantSlug}
+      targetId={targetId}
+      tab={tab}
+      onTabChange={(next) => void navigate({ search: { tab: next }, replace: true })}
+    />
+  );
 }

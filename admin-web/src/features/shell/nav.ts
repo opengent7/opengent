@@ -13,6 +13,7 @@ import {
   NetworkIcon,
   PackageIcon,
   ScrollTextIcon,
+  ServerCogIcon,
   ServerIcon,
   SettingsIcon,
   ShieldHalfIcon,
@@ -53,6 +54,7 @@ export type PlatformRoute =
   | "/platform/users"
   | "/platform/signup-requests"
   | "/platform/plans"
+  | "/platform/pool"
   | "/platform/agents"
   | "/platform/runtimes"
   | "/platform/audit"
@@ -168,6 +170,7 @@ export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
       { key: "allProjects", to: "/platform/projects", icon: FolderKanbanIcon },
       { key: "allUsers", to: "/platform/users", icon: UsersIcon },
       { key: "plans", to: "/platform/plans", icon: WalletCardsIcon },
+      { key: "pool", to: "/platform/pool", icon: ServerCogIcon },
       { key: "signupRequests", to: "/platform/signup-requests", icon: UsersIcon },
       { key: "agentCatalog", to: "/platform/agents", icon: BotIcon },
       { key: "runtimes", to: "/platform/runtimes", icon: PackageIcon },

@@ -268,5 +268,16 @@
       "INVALID_STATE": "SSH installation is not allowed in the current machine state.",
       "UNAVAILABLE": "The SSH installation service is temporarily unavailable. Try again later."
     }
+  },
+  "pool": {
+    "badge": "Resource pool",
+    "badgeHelp": "A platform resource pool machine granted to this tenant by a super admin. Read-only. Instances run in gVisor or stronger, and model credentials are only used via substitution.",
+    "visibility": "Granted by platform",
+    "detailTitle": "Platform resource pool machine",
+    "detailDescription": "This machine is hosted by the platform and granted to this tenant. It is read-only: nodes, labels and credentials are managed by the platform and not shown here. Instances run in gVisor or stronger, and model credentials are only used via substitution.",
+    "effectiveSandbox": "Effective sandbox",
+    "wizardTitle": "Connect resource pool machine",
+    "wizardHelp": "The resource pool only accepts Docker and Kubernetes / K3s machines; instances run in gVisor or stronger. After connecting, grant the machine to tenants or plans under Grants.",
+    "sandboxHelp": "Resource pool machines require gVisor or stronger."
   }
 }
