@@ -110,5 +110,6 @@ cat > "$OUT/manifest.json" <<JSON
 }
 JSON
 (cd "$OUT" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | while IFS= read -r f; do sha256 "$f"; done > SHA256SUMS)
-tar -C "$OUTPUT" -cf "$OUTPUT/$NAME.tar" "$NAME"
+# 不写入扩展属性：macOS 上构建时 bsdtar 会带上 com.apple.* 属性，Linux 解包时报警告。
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$OUTPUT" -cf "$OUTPUT/$NAME.tar" "$NAME"
 echo "bundle: $OUTPUT/$NAME.tar ($(du -h "$OUTPUT/$NAME.tar" | cut -f1))"
