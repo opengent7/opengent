@@ -171,7 +171,7 @@ type Querier interface {
 	FinishSSHInstall(ctx context.Context, arg FinishSSHInstallParams) error
 	// 认证时调用：Token 有效（未吊销、未过期）且用户存在。
 	GetActiveApiTokenUser(ctx context.Context, arg GetActiveApiTokenUserParams) (GetActiveApiTokenUserRow, error)
-	// Gateway 授权：申请人持有该实例生效中且未到期的授权。
+	// Gateway 授权：申请人持有该实例生效中且未到期的授权；只读分享另要求被分享人仍是该项目的成员。
 	GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error)
 	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
 	// 校验 Access Token 时调用：登录会话仍有效（未吊销、未过期）且用户存在。

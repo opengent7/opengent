@@ -1,8 +1,8 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-19（M5 T3：租户邮箱域名验证与 SSO 登录策略）
-> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
+> 最后核对：2026-10-20（M6 S1：只读分享）
+> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
 
@@ -101,6 +101,15 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 - **结束：** 所有者、申请人或租户管理员可以随时吊销。到期或吊销后 Gateway 立即拒绝，实例内的受控访问会话随后被吊销（每分钟检查一次）。
 - **通知：** 所有者在申请（或待审批）时收到通知；申请人在批准、拒绝、吊销、到期与审批超时时收到通知。
 - **限制：** 服务账号与 API Token 都不能申请、审批或使用受控访问，这些操作只能以登录会话进行。所有操作都写审计。
+
+## 只读分享（M6 S1）
+
+- **发起：** 只有实例所有者能把实例只读分享给同项目的有效成员（`POST /instances/{id}/shares`）。时长 15 分钟–7 天（默认 1 天），备注可选，立即生效，被分享人收到站内信与邮件。
+  - 不能分享给自己、服务账号或不在该项目中的成员；
+  - 同一成员对同一实例同时只能有一个生效中的授权（包括受控访问）。
+- **使用：** 被分享人用 `:connect` 进入，权限与受控访问相同（`orchestration:read`，可选 `filesystem:read`），会话标签为 `opengent-share-<授权 ID>`。Gateway 每次请求都校验分享仍生效且被分享人仍是该项目成员，离开项目后立即拒绝。
+- **结束：** 所有者、被分享人或租户管理员可以收回；到期或收回后的处理与受控访问相同。
+- **限制：** 管理员不能代所有者创建分享，进入他人实例仍只走受控访问。分享以 `kind=share` 记录在受控访问的授权中，审计动作为 `createInstanceShare`。
 
 ## 审计
 

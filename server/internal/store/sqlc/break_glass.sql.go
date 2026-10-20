@@ -14,13 +14,14 @@ import (
 const createBreakGlassGrant = `-- name: CreateBreakGlassGrant :one
 INSERT INTO break_glass_grants (
     id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem,
-    approval_mode, status, approval_deadline, activated_at, expires_at
+    approval_mode, status, approval_deadline, activated_at, expires_at, kind
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
-    $10, $11, $12, $13, $14
+    $10, $11, $12, $13, $14,
+    $15
 )
-RETURNING id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at
+RETURNING id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at, kind
 `
 
 type CreateBreakGlassGrantParams struct {
@@ -38,6 +39,7 @@ type CreateBreakGlassGrantParams struct {
 	ApprovalDeadline  pgtype.Timestamptz
 	ActivatedAt       pgtype.Timestamptz
 	ExpiresAt         pgtype.Timestamptz
+	Kind              string
 }
 
 func (q *Queries) CreateBreakGlassGrant(ctx context.Context, arg CreateBreakGlassGrantParams) (BreakGlassGrant, error) {
@@ -56,6 +58,7 @@ func (q *Queries) CreateBreakGlassGrant(ctx context.Context, arg CreateBreakGlas
 		arg.ApprovalDeadline,
 		arg.ActivatedAt,
 		arg.ExpiresAt,
+		arg.Kind,
 	)
 	var i BreakGlassGrant
 	err := row.Scan(
@@ -80,6 +83,7 @@ func (q *Queries) CreateBreakGlassGrant(ctx context.Context, arg CreateBreakGlas
 		&i.SessionsRevoked,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -89,7 +93,7 @@ UPDATE break_glass_grants
 SET status = $1, decided_at = $2, decided_by = $3,
     approval_deadline = NULL, activated_at = $4, expires_at = $5, updated_at = now()
 WHERE tenant_id = $6 AND id = $7 AND status = 'pending'
-RETURNING id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at
+RETURNING id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at, kind
 `
 
 type DecideBreakGlassGrantParams struct {
@@ -135,6 +139,7 @@ func (q *Queries) DecideBreakGlassGrant(ctx context.Context, arg DecideBreakGlas
 		&i.SessionsRevoked,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -145,7 +150,7 @@ SET status = CASE WHEN status = 'active' THEN 'expired' ELSE 'denied' END,
     decided_at = CASE WHEN status = 'pending' THEN $1 ELSE decided_at END,
     approval_deadline = NULL, updated_at = now()
 WHERE (status = 'active' AND expires_at <= $1) OR (status = 'pending' AND approval_deadline <= $1)
-RETURNING id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at
+RETURNING id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at, kind
 `
 
 // 回收（平台作用域）：生效中已到期的改为 expired；等待审批已超时的改为 denied（自动拒绝）。
@@ -180,6 +185,7 @@ func (q *Queries) ExpireBreakGlassGrants(ctx context.Context, now pgtype.Timesta
 			&i.SessionsRevoked,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -192,9 +198,12 @@ func (q *Queries) ExpireBreakGlassGrants(ctx context.Context, now pgtype.Timesta
 }
 
 const getActiveBreakGlassGrant = `-- name: GetActiveBreakGlassGrant :one
-SELECT id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at FROM break_glass_grants
-WHERE tenant_id = $1 AND instance_id = $2 AND requester_id = $3
-  AND status = 'active' AND expires_at > $4
+SELECT g.id, g.tenant_id, g.project_id, g.instance_id, g.owner_id, g.requester_id, g.reason, g.duration_minutes, g.include_filesystem, g.approval_mode, g.status, g.approval_deadline, g.activated_at, g.expires_at, g.decided_at, g.decided_by, g.revoked_at, g.revoked_by, g.sessions_revoked, g.created_at, g.updated_at, g.kind FROM break_glass_grants g
+WHERE g.tenant_id = $1 AND g.instance_id = $2 AND g.requester_id = $3
+  AND g.status = 'active' AND g.expires_at > $4
+  AND (g.kind = 'break_glass' OR EXISTS (
+      SELECT 1 FROM project_members pm
+      WHERE pm.tenant_id = g.tenant_id AND pm.project_id = g.project_id AND pm.user_id = g.requester_id))
 LIMIT 1
 `
 
@@ -205,7 +214,7 @@ type GetActiveBreakGlassGrantParams struct {
 	Now         pgtype.Timestamptz
 }
 
-// Gateway 授权：申请人持有该实例生效中且未到期的授权。
+// Gateway 授权：申请人持有该实例生效中且未到期的授权；只读分享另要求被分享人仍是该项目的成员。
 func (q *Queries) GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error) {
 	row := q.db.QueryRow(ctx, getActiveBreakGlassGrant,
 		arg.TenantID,
@@ -236,12 +245,13 @@ func (q *Queries) GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBre
 		&i.SessionsRevoked,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getBreakGlassGrant = `-- name: GetBreakGlassGrant :one
-SELECT id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at FROM break_glass_grants WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at, kind FROM break_glass_grants WHERE tenant_id = $1 AND id = $2
 `
 
 type GetBreakGlassGrantParams struct {
@@ -274,12 +284,13 @@ func (q *Queries) GetBreakGlassGrant(ctx context.Context, arg GetBreakGlassGrant
 		&i.SessionsRevoked,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getBreakGlassGrantForUpdate = `-- name: GetBreakGlassGrantForUpdate :one
-SELECT id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at FROM break_glass_grants WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at, kind FROM break_glass_grants WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetBreakGlassGrantForUpdateParams struct {
@@ -312,6 +323,7 @@ func (q *Queries) GetBreakGlassGrantForUpdate(ctx context.Context, arg GetBreakG
 		&i.SessionsRevoked,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -349,17 +361,18 @@ func (q *Queries) ListActiveTenantMemberContacts(ctx context.Context, tenantID s
 }
 
 const listBreakGlassGrants = `-- name: ListBreakGlassGrants :many
-SELECT g.id, g.tenant_id, g.project_id, g.instance_id, g.owner_id, g.requester_id, g.reason, g.duration_minutes, g.include_filesystem, g.approval_mode, g.status, g.approval_deadline, g.activated_at, g.expires_at, g.decided_at, g.decided_by, g.revoked_at, g.revoked_by, g.sessions_revoked, g.created_at, g.updated_at FROM break_glass_grants g
+SELECT g.id, g.tenant_id, g.project_id, g.instance_id, g.owner_id, g.requester_id, g.reason, g.duration_minutes, g.include_filesystem, g.approval_mode, g.status, g.approval_deadline, g.activated_at, g.expires_at, g.decided_at, g.decided_by, g.revoked_at, g.revoked_by, g.sessions_revoked, g.created_at, g.updated_at, g.kind FROM break_glass_grants g
 WHERE g.tenant_id = $1
   AND ($2::boolean
        OR g.requester_id = $3 OR g.owner_id = $3
        OR g.project_id = ANY($4::text[]))
   AND ($5::text IS NULL OR g.instance_id = $5)
   AND ($6::text IS NULL OR g.status = $6)
-  AND ($7::timestamptz IS NULL
-       OR (g.created_at, g.id) < ($7::timestamptz, $8::text))
+  AND ($7::text IS NULL OR g.kind = $7)
+  AND ($8::timestamptz IS NULL
+       OR (g.created_at, g.id) < ($8::timestamptz, $9::text))
 ORDER BY g.created_at DESC, g.id DESC
-LIMIT $9
+LIMIT $10
 `
 
 type ListBreakGlassGrantsParams struct {
@@ -369,6 +382,7 @@ type ListBreakGlassGrantsParams struct {
 	ManagedProjectIds []string
 	InstanceID        pgtype.Text
 	Status            pgtype.Text
+	Kind              pgtype.Text
 	BeforeCreatedAt   pgtype.Timestamptz
 	BeforeID          pgtype.Text
 	PageLimit         int32
@@ -383,6 +397,7 @@ func (q *Queries) ListBreakGlassGrants(ctx context.Context, arg ListBreakGlassGr
 		arg.ManagedProjectIds,
 		arg.InstanceID,
 		arg.Status,
+		arg.Kind,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -416,6 +431,7 @@ func (q *Queries) ListBreakGlassGrants(ctx context.Context, arg ListBreakGlassGr
 			&i.SessionsRevoked,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -428,7 +444,7 @@ func (q *Queries) ListBreakGlassGrants(ctx context.Context, arg ListBreakGlassGr
 }
 
 const listBreakGlassSessionsToRevoke = `-- name: ListBreakGlassSessionsToRevoke :many
-SELECT g.id, g.tenant_id, g.project_id, g.instance_id, g.owner_id, g.requester_id, g.reason, g.duration_minutes, g.include_filesystem, g.approval_mode, g.status, g.approval_deadline, g.activated_at, g.expires_at, g.decided_at, g.decided_by, g.revoked_at, g.revoked_by, g.sessions_revoked, g.created_at, g.updated_at FROM break_glass_grants g
+SELECT g.id, g.tenant_id, g.project_id, g.instance_id, g.owner_id, g.requester_id, g.reason, g.duration_minutes, g.include_filesystem, g.approval_mode, g.status, g.approval_deadline, g.activated_at, g.expires_at, g.decided_at, g.decided_by, g.revoked_at, g.revoked_by, g.sessions_revoked, g.created_at, g.updated_at, g.kind FROM break_glass_grants g
 WHERE g.status IN ('expired', 'revoked') AND g.activated_at IS NOT NULL AND NOT g.sessions_revoked
 ORDER BY g.updated_at
 LIMIT 100
@@ -466,6 +482,7 @@ func (q *Queries) ListBreakGlassSessionsToRevoke(ctx context.Context) ([]BreakGl
 			&i.SessionsRevoked,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -495,7 +512,7 @@ const revokeBreakGlassGrant = `-- name: RevokeBreakGlassGrant :one
 UPDATE break_glass_grants
 SET status = 'revoked', revoked_at = $1, revoked_by = $2, updated_at = now()
 WHERE tenant_id = $3 AND id = $4 AND status IN ('pending', 'active')
-RETURNING id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at
+RETURNING id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at, kind
 `
 
 type RevokeBreakGlassGrantParams struct {
@@ -535,6 +552,7 @@ func (q *Queries) RevokeBreakGlassGrant(ctx context.Context, arg RevokeBreakGlas
 		&i.SessionsRevoked,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }

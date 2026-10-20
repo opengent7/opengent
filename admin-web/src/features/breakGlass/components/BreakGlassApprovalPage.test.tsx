@@ -28,6 +28,7 @@ vi.mock("~/components/ui/toast", () => ({ toast: { add: mocks.toast } }));
 
 const pendingGrant: BreakGlassGrant = {
   id: "bgg_pending",
+  kind: "break_glass",
   instance_id: "ins_example",
   project_id: "prj_example",
   owner_id: "usr_owner",

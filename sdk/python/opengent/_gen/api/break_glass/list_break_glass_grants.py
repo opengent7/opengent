@@ -6,6 +6,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error_body import ErrorBody
+from ...models.list_break_glass_grants_kind import ListBreakGlassGrantsKind
 from ...models.list_break_glass_grants_response_200 import (
     ListBreakGlassGrantsResponse200,
 )
@@ -17,6 +18,7 @@ def _get_kwargs(
     *,
     instance_id: Union[Unset, str] = UNSET,
     status: Union[Unset, ListBreakGlassGrantsStatus] = UNSET,
+    kind: Union[Unset, ListBreakGlassGrantsKind] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
@@ -38,6 +40,12 @@ def _get_kwargs(
         json_status = status.value
 
     params["status"] = json_status
+
+    json_kind: Union[Unset, str] = UNSET
+    if not isinstance(kind, Unset):
+        json_kind = kind.value
+
+    params["kind"] = json_kind
 
     params["page_size"] = page_size
 
@@ -108,6 +116,7 @@ def sync_detailed(
     client: Union[AuthenticatedClient, Client],
     instance_id: Union[Unset, str] = UNSET,
     status: Union[Unset, ListBreakGlassGrantsStatus] = UNSET,
+    kind: Union[Unset, ListBreakGlassGrantsKind] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
@@ -121,6 +130,7 @@ def sync_detailed(
     Args:
         instance_id (Union[Unset, str]):
         status (Union[Unset, ListBreakGlassGrantsStatus]):
+        kind (Union[Unset, ListBreakGlassGrantsKind]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
@@ -137,6 +147,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         instance_id=instance_id,
 status=status,
+kind=kind,
 page_size=page_size,
 page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,
@@ -154,6 +165,7 @@ def sync(
     client: Union[AuthenticatedClient, Client],
     instance_id: Union[Unset, str] = UNSET,
     status: Union[Unset, ListBreakGlassGrantsStatus] = UNSET,
+    kind: Union[Unset, ListBreakGlassGrantsKind] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
@@ -167,6 +179,7 @@ def sync(
     Args:
         instance_id (Union[Unset, str]):
         status (Union[Unset, ListBreakGlassGrantsStatus]):
+        kind (Union[Unset, ListBreakGlassGrantsKind]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
@@ -184,6 +197,7 @@ def sync(
         client=client,
 instance_id=instance_id,
 status=status,
+kind=kind,
 page_size=page_size,
 page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,
@@ -195,6 +209,7 @@ async def asyncio_detailed(
     client: Union[AuthenticatedClient, Client],
     instance_id: Union[Unset, str] = UNSET,
     status: Union[Unset, ListBreakGlassGrantsStatus] = UNSET,
+    kind: Union[Unset, ListBreakGlassGrantsKind] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
@@ -208,6 +223,7 @@ async def asyncio_detailed(
     Args:
         instance_id (Union[Unset, str]):
         status (Union[Unset, ListBreakGlassGrantsStatus]):
+        kind (Union[Unset, ListBreakGlassGrantsKind]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
@@ -224,6 +240,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         instance_id=instance_id,
 status=status,
+kind=kind,
 page_size=page_size,
 page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,
@@ -241,6 +258,7 @@ async def asyncio(
     client: Union[AuthenticatedClient, Client],
     instance_id: Union[Unset, str] = UNSET,
     status: Union[Unset, ListBreakGlassGrantsStatus] = UNSET,
+    kind: Union[Unset, ListBreakGlassGrantsKind] = UNSET,
     page_size: Union[Unset, int] = 50,
     page_token: Union[Unset, str] = UNSET,
     x_open_gent_tenant: str,
@@ -254,6 +272,7 @@ async def asyncio(
     Args:
         instance_id (Union[Unset, str]):
         status (Union[Unset, ListBreakGlassGrantsStatus]):
+        kind (Union[Unset, ListBreakGlassGrantsKind]):
         page_size (Union[Unset, int]):  Default: 50.
         page_token (Union[Unset, str]):
         x_open_gent_tenant (str):  Example: acme.
@@ -271,6 +290,7 @@ async def asyncio(
         client=client,
 instance_id=instance_id,
 status=status,
+kind=kind,
 page_size=page_size,
 page_token=page_token,
 x_open_gent_tenant=x_open_gent_tenant,

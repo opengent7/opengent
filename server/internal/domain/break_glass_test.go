@@ -71,3 +71,27 @@ func TestSecurityPolicyBreakGlassApproval(t *testing.T) {
 		t.Fatalf("stored policies without the field default to notify: %+v %v", old, err)
 	}
 }
+
+func TestShareRequestNormalize(t *testing.T) {
+	cases := []struct {
+		in      ShareRequest
+		wantErr error
+		minutes int
+	}{
+		{ShareRequest{GranteeID: " usr_1 "}, nil, ShareDefaultMinutes},
+		{ShareRequest{GranteeID: "usr_1", DurationMinutes: 15}, nil, 15},
+		{ShareRequest{GranteeID: "usr_1", DurationMinutes: ShareMaxMinutes}, nil, ShareMaxMinutes},
+		{ShareRequest{GranteeID: "usr_1", DurationMinutes: 14}, ErrShareDuration, 0},
+		{ShareRequest{GranteeID: "usr_1", DurationMinutes: ShareMaxMinutes + 1}, ErrShareDuration, 0},
+		{ShareRequest{GranteeID: "usr_1", Note: strings.Repeat("字", 501)}, ErrShareNote, 0},
+	}
+	for _, c := range cases {
+		got, err := c.in.Normalize()
+		if !errors.Is(err, c.wantErr) {
+			t.Fatalf("%+v: err %v, want %v", c.in, err, c.wantErr)
+		}
+		if err == nil && (got.DurationMinutes != c.minutes || got.GranteeID != "usr_1") {
+			t.Fatalf("%+v: got %+v", c.in, got)
+		}
+	}
+}

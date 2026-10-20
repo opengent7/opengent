@@ -33,6 +33,7 @@ from .brand_asset_upload_content_type import BrandAssetUploadContentType
 from .branding import Branding
 from .break_glass_grant import BreakGlassGrant
 from .break_glass_grant_approval_mode import BreakGlassGrantApprovalMode
+from .break_glass_grant_kind import BreakGlassGrantKind
 from .break_glass_grant_status import BreakGlassGrantStatus
 from .capability_assignment import CapabilityAssignment
 from .capability_assignment_list import CapabilityAssignmentList
@@ -60,6 +61,7 @@ from .create_break_glass_grant_request import CreateBreakGlassGrantRequest
 from .create_desktop_release_request import CreateDesktopReleaseRequest
 from .create_desktop_release_request_platform import CreateDesktopReleaseRequestPlatform
 from .create_instance_request import CreateInstanceRequest
+from .create_instance_share_request import CreateInstanceShareRequest
 from .create_mcp_server_request import CreateMcpServerRequest
 from .create_mcp_server_request_kind import CreateMcpServerRequestKind
 from .create_mcp_server_request_scope import CreateMcpServerRequestScope
@@ -189,6 +191,7 @@ from .list_agent_versions_response_200 import ListAgentVersionsResponse200
 from .list_agents_response_200 import ListAgentsResponse200
 from .list_audit_logs_result import ListAuditLogsResult
 from .list_available_plans_response_200 import ListAvailablePlansResponse200
+from .list_break_glass_grants_kind import ListBreakGlassGrantsKind
 from .list_break_glass_grants_response_200 import ListBreakGlassGrantsResponse200
 from .list_break_glass_grants_status import ListBreakGlassGrantsStatus
 from .list_egress_rule_requests_status import ListEgressRuleRequestsStatus
@@ -492,6 +495,7 @@ __all__ = (
     "Branding",
     "BreakGlassGrant",
     "BreakGlassGrantApprovalMode",
+    "BreakGlassGrantKind",
     "BreakGlassGrantStatus",
     "CapabilityAssignment",
     "CapabilityAssignmentList",
@@ -520,6 +524,7 @@ __all__ = (
     "CreateDesktopReleaseRequest",
     "CreateDesktopReleaseRequestPlatform",
     "CreateInstanceRequest",
+    "CreateInstanceShareRequest",
     "CreateMcpServerRequest",
     "CreateMcpServerRequestKind",
     "CreateMcpServerRequestScope",
@@ -636,6 +641,7 @@ __all__ = (
     "ListAgentVersionsResponse200",
     "ListAuditLogsResult",
     "ListAvailablePlansResponse200",
+    "ListBreakGlassGrantsKind",
     "ListBreakGlassGrantsResponse200",
     "ListBreakGlassGrantsStatus",
     "ListEgressRuleRequestsStatus",

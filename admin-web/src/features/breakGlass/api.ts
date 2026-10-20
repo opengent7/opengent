@@ -20,7 +20,7 @@ export function useBreakGlassGrants(tenantId: string, instanceId: string, cursor
     queryFn: () =>
       api.breakGlass.listGrants({
         headers: { "X-OpenGent-Tenant": tenantId },
-        query: { instance_id: instanceId, page_size: 20, page_token: cursor },
+        query: { instance_id: instanceId, kind: "break_glass", page_size: 20, page_token: cursor },
       }),
     refetchInterval: (query) =>
       query.state.data?.items.some((grant) => ["pending", "active"].includes(grant.status))

@@ -245,6 +245,7 @@ type BreakGlassGrant struct {
 	SessionsRevoked   bool
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+	Kind              string
 }
 
 type CapabilityAssignment struct {

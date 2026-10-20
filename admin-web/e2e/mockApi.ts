@@ -1941,6 +1941,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         const duration = request.duration_minutes ?? 60;
         const grant: components["schemas"]["BreakGlassGrant"] = {
           id: `bgg_${state.breakGlassGrants.length + 1}`,
+          kind: "break_glass",
           instance_id: instance.id,
           project_id: instance.project_id,
           owner_id: instance.owner_id,
