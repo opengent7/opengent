@@ -1,7 +1,7 @@
 # T3 Code 客户端国际化改造实施计划
 
-> 状态：草稿（评审中）
-> 最后核对：2026-10-13（基线提交 e450fac；T3 基线 5d6e4192bf）
+> 状态：进行中
+> 最后核对：2026-10-20（t3code b9dde93f9，opengent7/t3code#35）
 > 关联代码：t3code/apps/web/src/AppRoot.tsx、t3code/apps/web/src/hooks/useSettings.ts、t3code/apps/web/src/timestampFormat.ts、t3code/apps/desktop/src/electron/ElectronApp.ts、t3code/packages/contracts/src/settings.ts、t3code/packages/client-runtime/src/state/sharedSettings.ts、t3code/apps/mobile/src/App.tsx
 
 本文把 `docs/design/prd-opengent.md` §10.4、§11.4.5、§11.4.6、§11.6、§11.7、§11.8 的客户端国际化要求拆成可执行任务。M0 的 T3 Code 验证结论见 `docs/design/research-t3code-poc.md`；需求规则以 PRD 和 `AGENTS.md` 为准；T3 Code 的上游同步流程见 `docs/runtime/ops-t3code-sync.md`。
@@ -10,8 +10,10 @@
 
 | 阶段 | 状态 | 提交 | 备注 |
 | --- | --- | --- | --- |
-| 方案文档 | 草稿（评审中） | — | 已完成基线盘点、范围边界和验收口径 |
-| I18N-0 至 I18N-9 | 未开始 | — | 等方案评审后实施 |
+| 方案文档 | 已完成 | — | 待确认两项按推荐值执行：`ClientSettings.locale` 默认 `system`；ICU 只引入 `intl-messageformat`（记录在 `用户待确认下.md`） |
+| I18N-0 至 I18N-6、I18N-8 | 已完成 | t3code#35 | `@opengent/i18n`（每种语言 206 个 key，key 与 ICU 参数一致性测试）；OpenGent 文案全部迁移，`opengentText` 移除；共享设置与 `/me` 同步；Web / Electron 接入；`html[lang]` |
+| I18N-7 Mobile | 未开始 | — | 随移动端（M5 C 线）一起评估 |
+| I18N-9 上游方案 | 未开始 | — | 对外提交需要产品负责人确认 |
 
 ## 一、目标与现状
 
