@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
@@ -105,9 +106,21 @@ func (k *Cluster) runtimeClassFor(ctx context.Context, handler string) (string, 
 	if err := k.c.List(ctx, list); err != nil {
 		return "", fmt.Errorf("list runtime classes: %w", err)
 	}
+	handlers := make([]string, 0, len(list.Items))
 	for _, rc := range list.Items {
 		if rc.Handler == handler {
 			return rc.Name, nil
+		}
+		handlers = append(handlers, rc.Handler)
+	}
+	// kata-runtime 是 kata 沙箱等级的统一名字；kata-deploy 安装的集群用 kata-qemu、kata-clh 等 handler。
+	if handler == domain.SandboxRuntimeFor("kata") {
+		if h := domain.PreferredKataHandler(handlers); h != "" {
+			for _, rc := range list.Items {
+				if rc.Handler == h {
+					return rc.Name, nil
+				}
+			}
 		}
 	}
 	return "", fmt.Errorf("%w %q", ErrNoRuntimeClass, handler)

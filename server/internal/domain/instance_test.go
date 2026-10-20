@@ -279,3 +279,19 @@ func TestPickSandboxTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestPreferredKataHandler(t *testing.T) {
+	for _, tc := range []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"kata-clh", "kata-qemu"}, "kata-qemu"},
+		{[]string{"kata-runtime", "kata-qemu"}, "kata-runtime"},
+		{[]string{"kata-qemu-tdx", "kata-fc"}, ""},
+		{nil, ""},
+	} {
+		if got := PreferredKataHandler(tc.in); got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
