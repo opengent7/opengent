@@ -1,7 +1,7 @@
 # 实例快照
 
 > 状态：有效
-> 最后核对：2026-10-19（基线提交 36da987；D-068：重复恢复与来源保护）
+> 最后核对：2026-10-20（出站代理暂时拒绝时重试上传与下载）
 > 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/store/migrations/20261018120000_snapshot_v2.sql、server/internal/store/migrations/20261019170000_snapshot_pack_gc.sql、server/internal/snapshot/cdc.go、server/internal/snapshot/v2.go、server/internal/lifecycle/snapshot.go、server/internal/lifecycle/recovery.go、server/internal/store/migrations/20261020020000_instance_recovery_sources.sql、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/snapshot_schedule.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、cmd/runtime-agent/main.go、cmd/og-init（snapshot-pack / snapshot-unpack）
 
 需求来源：PRD §5.3.7；数据驻留规则见 D-017、D-047。接口以 `openapi.yaml` 的 `snapshots` 标签为准，表结构以迁移为准。本文只写语义。实例侧的打包、加密与直传（S3）见下文"实例侧格式与流程"；`:snapshot`、`:rebuild` 的生命周期操作（S4）见"快照与重建操作"。
@@ -17,7 +17,7 @@
 - **一致性**：打包前 T3 必须已停止（og-init 拒绝在 T3 运行时打包或恢复）。运行中的实例由控制面先排空，Runtime Agent 再经 og-init 停止 T3（Agent CLI 与终端是 T3 的子进程，一同停止）；容器与 og-init、Runtime Agent 继续运行。已停止的实例只启动容器、不下发配置（T3 只在收到配置后启动）。恢复在目标卷上、下发配置之前进行；OpenSandbox 可复用独立保留的卷，完整恢复来源在覆盖前已持久化保护。
 - **打包**：og-init 以 agent 身份运行 `og-init snapshot-pack`，把 `/home/agent` 与 `/workspace` 打包为 tar（顶层目录 `home/`、`workspace/`；只含目录、普通文件与符号链接，符号链接不跟随，保留权限位与修改时间，不保留属主）并以 zstd 压缩；明文以分帧的流（`oginit/stream.go`，以结束帧加 JSON 响应收尾，能区分中途失败）经 init.sock 交给 Runtime Agent。
 - **加密**：Runtime Agent 以本快照的数据密钥分块（1 MiB）AES-256-GCM 加密：格式头 `OGSNAP1` + 4 字节随机 nonce 前缀，每块 nonce 为前缀 ‖ 块序号，附加数据为固定前缀 ‖ 快照 ID ‖ 结束标记；最后一块带结束标记，其后不能有数据，因此截断、重排、替换或拼接其他快照的块都会被发现。
-- **上传**：密文切成固定大小的段（默认 32 MiB），每段用控制面签发的一个短时效、单对象预签名 PUT 上传（键 `tenants/<租户>/instances/<实例>/snapshots/<快照>/<段序号>`），数据不经控制面中转；实例经出站代理（`OPENGENT_EGRESS_PROXY`）访问对象存储。预签名地址的数量按实例磁盘规格预先签发，段数超过地址数时失败。
+- **上传**：密文切成固定大小的段（默认 32 MiB），每段用控制面签发的一个短时效、单对象预签名 PUT 上传（键 `tenants/<租户>/instances/<实例>/snapshots/<快照>/<段序号>`），数据不经控制面中转；实例经出站代理（`OPENGENT_EGRESS_PROXY`）访问对象存储。出站代理拒绝 CONNECT 时（例如沙箱实例刚连上隧道、出站策略还没下发），上传与下载按退避重试，最多 30 秒。预签名地址的数量按实例磁盘规格预先签发，段数超过地址数时失败。
 - **恢复**：逆过程：按顺序以预签名 GET 下载各段、解密校验，再由 og-init 以 agent 身份运行 `og-init snapshot-unpack` 解包。解包经 `os.Root`：拒绝 `..`、绝对路径、未知顶层目录、设备与硬链接，不会经由归档中的符号链接写到目录之外，去掉 setuid / setgid 位。
 - **恢复暂存空间**：每个目标卷需要额外空间容纳该卷的完整解包快照。普通失败只清理本次创建的暂存目录；进程被强制终止可能留下暂存数据占用空间，后续成功恢复会在精确替换目标内容时清除残留。空间不足时恢复失败并保留原文件与受保护来源，不能按目录名前缀批量删除可能属于用户的文件。
 - **Runtime Agent 接口**（控制端口，只接受平台组件证书）：`POST /v1/snapshot`（快照 ID、数据密钥、段大小、预签名 PUT 地址）与 `POST /v1/restore`（快照 ID、数据密钥、预签名 GET 地址）启动异步任务，返回 202；同一快照的重复请求沿用已有任务，同时只运行一个任务；`GET /v1/snapshot`、`GET /v1/restore` 返回最近一次任务的状态、段数与密文大小。错误信息不含预签名地址与密钥。
