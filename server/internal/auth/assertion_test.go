@@ -56,6 +56,23 @@ func TestAssertionSigner(t *testing.T) {
 		t.Fatalf("claims %v header %v", claims, tok.Header)
 	}
 
+	// MCP 连接断言：typ 不同，带 access 与 label，没有 scope。
+	m, err := s.SignMCP("ins_1", "opengent:usr_1", "approval-required", "Claude Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc := jwt.MapClaims{}
+	mt, err := jwt.ParseWithClaims(m.Token, mc, func(*jwt.Token) (any, error) { return pub, nil },
+		jwt.WithValidMethods([]string{"EdDSA"}), jwt.WithTimeFunc(func() time.Time { return now }),
+		jwt.WithIssuer("https://opengent.example.com"), jwt.WithAudience("ins_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mt.Header["typ"] != MCPAssertionType || mc["access"] != "approval-required" || mc["label"] != "Claude Desktop" ||
+		mc["jti"] != m.ID || mc["scope"] != nil || !m.ExpiresAt.Equal(now.Add(ConnectAssertionTTL)) {
+		t.Fatalf("mcp claims %v header %v", mc, mt.Header)
+	}
+
 	other, err := NewAssertionSigner(seed, "", clocktest.New(now))
 	if err != nil {
 		t.Fatal(err)

@@ -259,6 +259,7 @@ func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (
 	access := service.NewInstanceAccessService(deps.DB, verifier, clk, waker)
 	instances := gateway.NewInstanceProxy(gateway.InstanceOptions{
 		Logger: logger, EnvDomain: cfg.HTTP.EnvDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
+		MCP:        mcpAuthorizer{access: access, policy: service.NewMCPEndpointService(deps.DB, nil, nil)},
 		ClientCert: cert, AllowedOrigins: cfg.HTTP.AllowedOrigins, PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
 		CookieKey: gateway.DeriveCookieKey(seed), Activity: access,
 		WebSocketReauthorizeInterval: deps.WebSocketReauthorizeInterval,
@@ -299,6 +300,20 @@ func (a accessAuthorizer) AuthorizeSession(ctx context.Context, userID, sessionI
 
 func (a accessAuthorizer) ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (gateway.Route, error) {
 	return toRoute(a.s.ReauthorizeSession(ctx, userID, sessionID, instanceID))
+}
+
+// mcpAuthorizer 把个人 API Token 授权与租户的 MCP 端点策略适配为 gateway.MCPAuthorizer（M6 M）。
+type mcpAuthorizer struct {
+	access *service.InstanceAccessService
+	policy *service.MCPEndpointService
+}
+
+func (a mcpAuthorizer) AuthorizeAPIToken(ctx context.Context, token, instanceID string) (gateway.Route, error) {
+	return toRoute(a.access.AuthorizeAPIToken(ctx, token, instanceID))
+}
+
+func (a mcpAuthorizer) TenantAllowsMCP(ctx context.Context, tenantID string) (bool, error) {
+	return a.policy.TenantAllowsMCP(ctx, tenantID)
 }
 
 // serveHTTP 在 addr 上运行 h，返回停止函数（优雅关闭，受 timeout 约束）与错误通道。

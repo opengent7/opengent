@@ -319,6 +319,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return nil, err
 	}
 	trustedEnv := service.NewTrustedIssuer(db, assertions, nil)
+	// MCP 端点（M6 M，D-073）：租户策略开启且 Runtime 支持时注入 T3CODE_MCP_ENDPOINT；所有者经 :mcp-connection 拿断言。
+	mcpEndpoints := service.NewMCPEndpointService(db, assertions, rec)
 	// 实例启动时下发的配置：模型供应商与绑定的密钥，加上启用的 Skill、MCP 与插件（S2），以及受信签发方。
 	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		cfg, err := providers.InstanceConfig(ctx, inst, opts)
@@ -329,11 +331,16 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if err != nil {
 			return cfg, err
 		}
-		if len(trusted) > 0 {
+		mcpEnv, err := mcpEndpoints.Env(ctx, inst)
+		if err != nil {
+			return cfg, err
+		}
+		if len(trusted)+len(mcpEnv) > 0 {
 			if cfg.Env == nil {
 				cfg.Env = map[string]string{}
 			}
 			maps.Copy(cfg.Env, trusted)
+			maps.Copy(cfg.Env, mcpEnv)
 		}
 		cfg.Capabilities, err = caps.InstancePayload(ctx, inst)
 		return cfg, err
@@ -378,6 +385,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Pairing: pairing, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
 		PreviewDomain: cfg.HTTP.PreviewDomain,
 	})
+	mcpEndpoints.SetInstances(instances)
 	if snapshotStorage != nil {
 		// 快照与重建（M2 S4）：实例经出站代理直接访问对象存储，平台为所有实例隐式放行它的地址。
 		lc.Controller.SetSnapshotStorage(snapshotStorage)
@@ -403,6 +411,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Members:         service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue),
 		ServiceAccounts: service.NewSAService(db, rec, clk),
 		BreakGlass:      breakGlass,
+		MCP:             mcpEndpoints,
 		Signups: service.NewSignupService(db, hasher, rec, clk, notifier,
 			ratelimit.NewMemory(cfg.Signup.RateLimit, time.Hour, clk), authSvc, cfg.Signup, logger.With("component", "signup")),
 		TenantDomains:   tenantDomains,

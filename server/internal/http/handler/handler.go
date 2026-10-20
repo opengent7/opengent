@@ -75,7 +75,7 @@ type TenantService interface {
 	SetPlan(ctx context.Context, planID string, overrides domain.Quotas) (*service.TenantView, error)
 	ListPlans(ctx context.Context) ([]sqlc.Plan, error)
 	SetBranding(ctx context.Context, b domain.Branding) (*service.TenantView, error)
-	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy) (*service.TenantView, error)
+	SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, allowMCP *bool) (*service.TenantView, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
 	SelfServicePlans(ctx context.Context) ([]sqlc.Plan, error)
 	ChangePlan(ctx context.Context, planID string) (*service.TenantView, error)
@@ -195,6 +195,11 @@ type TargetService interface {
 	K8sRBACManifest(ctx context.Context, targetID string) (string, error)
 }
 
+// MCPEndpointService 是 handler 需要的 MCP 端点能力（M6 M）。
+type MCPEndpointService interface {
+	CreateConnection(ctx context.Context, instanceID string, in service.MCPConnectionInput) (*service.MCPConnection, error)
+}
+
 // API 是平台 API 的实现。
 type API struct {
 	DB       Pinger
@@ -221,6 +226,8 @@ type API struct {
 	Signups SignupService
 	// BreakGlass 是受控访问（M5 B1）。
 	BreakGlass BreakGlassService
+	// MCP 是实例的 MCP 端点（M6 M，D-073）。
+	MCP MCPEndpointService
 	// ServiceAccounts 是服务账号与其 API Key（M5 A2）。
 	ServiceAccounts SAService
 	// InstanceClasses 是实例规格。

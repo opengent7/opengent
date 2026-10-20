@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -60,6 +61,32 @@ func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken,
 		return InstanceRoute{}, errs.Wrap(errs.CodeUnauthenticated, "invalid access token", err)
 	}
 	return s.AuthorizeSession(ctx, claims.Subject, claims.SessionID, instanceID)
+}
+
+// AuthorizeAPIToken 以个人 API Token（write 范围）授权对实例的访问。只用于 MCP 端点（M6 M，D-073）：外部 MCP 客户端
+// 只能配置静态请求头，没有登录会话；其他路径仍要求登录会话的 Access Token。服务账号的 Key 不接受（服务账号没有实例）。
+func (s *InstanceAccessService) AuthorizeAPIToken(ctx context.Context, token, instanceID string) (InstanceRoute, error) {
+	invalid := errs.New(errs.CodeUnauthenticated, "invalid API token")
+	if !strings.HasPrefix(token, APITokenPrefix) || len(token) > 256 {
+		return InstanceRoute{}, invalid
+	}
+	row, err := s.store.Queries().GetActiveApiTokenUser(ctx, sqlc.GetActiveApiTokenUserParams{TokenHash: auth.HashToken(token), Now: ts(s.clock.Now())})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InstanceRoute{}, invalid
+	}
+	if err != nil {
+		return InstanceRoute{}, fmt.Errorf("load API token: %w", err)
+	}
+	switch {
+	case row.Status != "active":
+		return InstanceRoute{}, errAccountDisabled
+	case row.MustChangePassword:
+		return InstanceRoute{}, errs.New(errs.CodePasswordChangeRequired, "the initial password must be changed first")
+	case !slices.Contains(row.Scopes, ScopeWrite):
+		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "the API token lacks the write scope").
+			WithDetails(map[string]any{"scope": ScopeWrite})
+	}
+	return s.route(ctx, row.ID, instanceID, true)
 }
 
 // AuthorizeSession 以平台登录会话授权对实例的访问（og_gw Cookie 中记录的会话）：会话被吊销、用户被停用时立即失效。

@@ -999,6 +999,18 @@ func (r *InstancesResource) CreateGatewayTicket(ctx context.Context, instance ge
 	return resp.JSON201, nil
 }
 
+// CreateMcpConnection 调用 createMcpConnection（POST /instances/{instance}:mcp-connection）。
+func (r *InstancesResource) CreateMcpConnection(ctx context.Context, instance gen.InstancePath, body gen.CreateMcpConnectionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpConnection, error) {
+	resp, err := r.c.raw.CreateMcpConnectionWithResponse(ctx, instance, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // Delete 调用 deleteInstance（DELETE /instances/{instance}）。
 func (r *InstancesResource) Delete(ctx context.Context, instance gen.InstancePath, params *gen.DeleteInstanceParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
 	resp, err := r.c.raw.DeleteInstanceWithResponse(ctx, instance, params, reqEditors...)
@@ -3070,6 +3082,7 @@ var operationTable = map[string]struct {
 	"createInstance":                {"POST", "/instances", true},
 	"createInstanceClass":           {"POST", "/instance-classes", true},
 	"createInstanceShare":           {"POST", "/instances/{instance}/shares", true},
+	"createMcpConnection":           {"POST", "/instances/{instance}:mcp-connection", false},
 	"createMcpServer":               {"POST", "/mcp-servers", true},
 	"createModelProvider":           {"POST", "/model-providers", true},
 	"createMyAPIToken":              {"POST", "/me/api-tokens", false},

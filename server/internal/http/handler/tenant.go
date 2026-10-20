@@ -163,6 +163,7 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 			AllowMemberCapabilities: v.SecurityPolicy.AllowMemberCapabilities,
 			AllowDirectModelKeys:    &v.SecurityPolicy.AllowDirectModelKeys,
 			BreakGlassApproval:      (*gen.TenantSecurityPolicyBreakGlassApproval)(&v.SecurityPolicy.BreakGlassApproval),
+			AllowMcpEndpoint:        &v.SecurityPolicy.AllowMCPEndpoint,
 		},
 		DeleteAfter: timePtr(t.DeleteAfter),
 	}

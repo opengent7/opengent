@@ -37,12 +37,16 @@ class TenantSecurityPolicy:
             break_glass_approval (Union[Unset, TenantSecurityPolicyBreakGlassApproval]): 受控访问的审批方式（需求文档
                 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
                 30 分钟内批准，超时自动拒绝。
+            allow_mcp_endpoint (Union[Unset, bool]): 是否允许实例所有者把实例作为 MCP 端点供外部 Agent 使用（M6 M，D-073），默认
+                false；省略时保持当前值。变更通知租户全体
+                成员。开启后新启动的实例才注册 `/mcp`（运行中的实例重启后生效）。
      """
 
     min_sandbox_level: TenantSecurityPolicyMinSandboxLevel
     allow_member_capabilities: bool
     allow_direct_model_keys: Union[Unset, bool] = UNSET
     break_glass_approval: Union[Unset, TenantSecurityPolicyBreakGlassApproval] = UNSET
+    allow_mcp_endpoint: Union[Unset, bool] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -61,6 +65,8 @@ class TenantSecurityPolicy:
             break_glass_approval = self.break_glass_approval.value
 
 
+        allow_mcp_endpoint = self.allow_mcp_endpoint
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -72,6 +78,8 @@ class TenantSecurityPolicy:
             field_dict["allow_direct_model_keys"] = allow_direct_model_keys
         if break_glass_approval is not UNSET:
             field_dict["break_glass_approval"] = break_glass_approval
+        if allow_mcp_endpoint is not UNSET:
+            field_dict["allow_mcp_endpoint"] = allow_mcp_endpoint
 
         return field_dict
 
@@ -99,11 +107,14 @@ class TenantSecurityPolicy:
 
 
 
+        allow_mcp_endpoint = d.pop("allow_mcp_endpoint", UNSET)
+
         tenant_security_policy = cls(
             min_sandbox_level=min_sandbox_level,
             allow_member_capabilities=allow_member_capabilities,
             allow_direct_model_keys=allow_direct_model_keys,
             break_glass_approval=break_glass_approval,
+            allow_mcp_endpoint=allow_mcp_endpoint,
         )
 
 

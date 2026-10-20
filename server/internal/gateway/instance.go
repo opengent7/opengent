@@ -92,7 +92,9 @@ type InstanceOptions struct {
 	Logger     *slog.Logger
 	EnvDomain  string
 	Authorizer Authorizer
-	Streams    StreamOpener
+	// MCP 是 MCP 端点的额外授权（M6 M，D-073）；为 nil 时 MCP 路径一律 404。
+	MCP     MCPAuthorizer
+	Streams StreamOpener
 	// ClientCert 是访问 Runtime Agent 转发端口的平台组件证书。
 	ClientCert tls.Certificate
 	// AllowedOrigins 是允许跨域访问实例的来源（用户 Web 的平台地址、桌面端自定义协议源，需求文档 §7.3）。
@@ -199,7 +201,15 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.session(w, r, id, creds)
 		return
 	}
-	route, err := p.authorize(w, r, id, creds)
+	var (
+		route Route
+		err   error
+	)
+	if kind := classifyMCPPath(r.URL.Path); kind != mcpNone {
+		route, err = p.authorizeMCP(w, r, id, creds, kind)
+	} else {
+		route, err = p.authorize(w, r, id, creds)
+	}
 	if err != nil {
 		p.writeError(w, r, err)
 		return

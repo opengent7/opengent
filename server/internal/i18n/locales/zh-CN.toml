@@ -276,6 +276,19 @@ other = """你好，
 
 实例「{{.Instance}}」的所有者没有在截止时间前批准，你的受控访问申请已自动拒绝。
 """
+[notification.mcp_endpoint_policy_changed.title]
+other = "{{if .Enabled}}已允许把实例作为 MCP 端点{{else}}已关闭实例的 MCP 端点{{end}}"
+[notification.mcp_endpoint_policy_changed.body]
+other = "{{.Tenant}} 的管理员{{if .Enabled}}允许实例所有者把自己的实例作为 MCP 端点，供外部 Agent 调用。实例重启后生效，只有你本人能生成连接配置{{else}}关闭了实例的 MCP 端点，外部 Agent 将无法再连接你的实例{{end}}。"
+[mail.mcp_endpoint_policy_changed.subject]
+other = "{{if .Enabled}}已允许把实例作为 MCP 端点{{else}}已关闭实例的 MCP 端点{{end}}"
+[mail.mcp_endpoint_policy_changed.body]
+other = """你好，
+
+{{.Tenant}} 的管理员{{if .Enabled}}允许实例所有者把自己的实例作为 MCP 端点，供外部 Agent 调用。实例重启后生效；连接配置只有实例所有者本人能生成，可随时在客户端中吊销{{else}}关闭了实例的 MCP 端点，外部 Agent 将无法再连接你的实例{{end}}。
+
+{{.URL}}
+"""
 [notification.break_glass_policy_changed.title]
 other = "受控访问的审批方式已修改"
 [notification.break_glass_policy_changed.body]

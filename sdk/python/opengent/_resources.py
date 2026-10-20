@@ -36,6 +36,7 @@ from ._gen.models.create_break_glass_grant_request import CreateBreakGlassGrantR
 from ._gen.models.create_desktop_release_request import CreateDesktopReleaseRequest
 from ._gen.models.create_instance_request import CreateInstanceRequest
 from ._gen.models.create_instance_share_request import CreateInstanceShareRequest
+from ._gen.models.create_mcp_connection_request import CreateMcpConnectionRequest
 from ._gen.models.create_mcp_server_request import CreateMcpServerRequest
 from ._gen.models.create_model_provider_request import CreateModelProviderRequest
 from ._gen.models.create_pool_grant_request import CreatePoolGrantRequest
@@ -123,6 +124,7 @@ from ._gen.models.list_target_nodes_response_200 import ListTargetNodesResponse2
 from ._gen.models.list_targets_response_200 import ListTargetsResponse200
 from ._gen.models.list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from ._gen.models.login_request import LoginRequest
+from ._gen.models.mcp_connection import McpConnection
 from ._gen.models.mcp_server import McpServer
 from ._gen.models.mcp_server_list import McpServerList
 from ._gen.models.me import Me
@@ -495,6 +497,10 @@ from ._gen.api.instances.create_gateway_ticket import (
 from ._gen.api.instances.create_instance import (
     sync_detailed as _create_instance_sync,
     asyncio_detailed as _create_instance_async,
+)
+from ._gen.api.instances.create_mcp_connection import (
+    sync_detailed as _create_mcp_connection_sync,
+    asyncio_detailed as _create_mcp_connection_async,
 )
 from ._gen.api.instances.delete_instance import (
     sync_detailed as _delete_instance_sync,
@@ -1920,6 +1926,14 @@ class InstancesResource:
         """createGatewayTicket（POST /instances/{instance}/gateway-tickets）。"""
         return _ok(
             _create_gateway_ticket_sync(instance, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    def create_mcp_connection(self, instance: str, *, body: CreateMcpConnectionRequest) -> McpConnection:
+        """createMcpConnection（POST /instances/{instance}:mcp-connection）。"""
+        return _ok(
+            _create_mcp_connection_sync(
+                instance, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
         )  # type: ignore[return-value]
 
     def delete(
@@ -4287,6 +4301,14 @@ class AsyncInstancesResource:
             )
         )  # type: ignore[return-value]
 
+    async def create_mcp_connection(self, instance: str, *, body: CreateMcpConnectionRequest) -> McpConnection:
+        """createMcpConnection（POST /instances/{instance}:mcp-connection）。"""
+        return _ok(
+            await _create_mcp_connection_async(
+                instance, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
     async def delete(
         self, instance: str, *, force: Union[Unset, bool] = False, idempotency_key: Union[Unset, str] = UNSET
     ) -> InstanceOperation:
@@ -6069,6 +6091,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "archiveInstance": ("POST", "/instances/{instance}:archive"),
     "transferInstance": ("POST", "/instances/{instance}:transfer"),
     "connectInstance": ("POST", "/instances/{instance}:connect"),
+    "createMcpConnection": ("POST", "/instances/{instance}:mcp-connection"),
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
     "openInstancePreview": ("POST", "/instances/{instance}/previews"),
     "getOperation": ("GET", "/operations/{operation}"),
