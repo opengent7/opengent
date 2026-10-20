@@ -94,10 +94,10 @@ func TestInsecureRegistry(t *testing.T) {
 
 func TestEnsureMountPoints(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "etc", "passwd"), []byte("root:x:0:0::/root:/bin/sh\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "etc", "passwd"), []byte("root:x:0:0::/root:/bin/sh\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("../run/resolv.conf", filepath.Join(root, "etc", "resolv.conf")); err != nil {
@@ -113,7 +113,7 @@ func TestEnsureMountPoints(t *testing.T) {
 			t.Errorf("dir %s: %v", d, err)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(root, "etc", "passwd")); len(b) == 0 {
+	if b, _ := os.ReadFile(filepath.Join(root, "etc", "passwd")); len(b) == 0 { //nolint:gosec // 测试临时目录
 		t.Error("existing files must be kept")
 	}
 	if fi, err := os.Lstat(filepath.Join(root, "etc", "resolv.conf")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
