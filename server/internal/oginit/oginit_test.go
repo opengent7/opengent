@@ -104,6 +104,14 @@ func (f *fakeAgent) RevokeSessions(_ context.Context, label string) (int, error)
 
 func (f *fakeAgent) NextScheduledRun(context.Context) (*time.Time, error) { return f.nextRun, nil }
 
+func (f *fakeAgent) InstallACP(_ context.Context, in []ACPInstall, _ map[string]string) []ACPInstallResult {
+	out := make([]ACPInstallResult, 0, len(in))
+	for _, a := range in {
+		out = append(out, ACPInstallResult{Key: a.Key, Version: a.Version, OK: true})
+	}
+	return out
+}
+
 func (f *fakeAgent) IssueSession(_ context.Context, scopes []string, ttl, label string) (string, error) {
 	switch {
 	case len(scopes) == 1 && scopes[0] == "orchestration:read":

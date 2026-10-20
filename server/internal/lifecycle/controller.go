@@ -1173,6 +1173,7 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		c.o.Logger.DebugContext(ctx, "runtime agent not reachable yet", "instance_id", inst.ID, "error", err)
 		return waitFor(2 * c.o.PollInterval), nil
 	}
+	c.reportACPAgents(ctx, inst, res.ACPAgents)
 	next, err := c.setPhase(ctx, op, phaseAwaitReady, 0)
 	if err == nil {
 		c.clearConfig(op.ID)

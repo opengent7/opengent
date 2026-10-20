@@ -1,0 +1,14 @@
+{
+  "security": {
+    "auth": {
+      "selectedType": "openai",
+      "enforcedType": "openai"
+    }
+  },
+  "privacy": {
+    "usageStatisticsEnabled": false
+  },
+  "telemetry": {
+    "enabled": false
+  }
+}

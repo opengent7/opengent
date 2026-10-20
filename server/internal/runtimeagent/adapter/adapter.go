@@ -47,3 +47,60 @@ func CustomModels(models []Model) []map[string]string {
 	}
 	return out
 }
+
+// ACPAgent 是租户启用、下发到实例的经审核 ACP Agent（M6 A2，D-074）。控制面只下发与 Agent 无关的条目：启动约定、
+// 固定的制品与所需的供应商类型；凭据来自同类型的 ModelProvider，不单独下发。
+type ACPAgent struct {
+	// Key 是目录中的 key（qwen-code），决定使用哪个适配器与安装目录。
+	Key         string `json:"key"`
+	DisplayName string `json:"display_name"`
+	// Version 是固定的版本号；Package 是该版本的制品。
+	Version string     `json:"version"`
+	Package ACPPackage `json:"package"`
+	// Args 是 ACP 启动参数（例如 --acp）；AuthMethodID 是会话唯一允许使用的认证方式（R8）。
+	Args         []string `json:"args"`
+	AuthMethodID string   `json:"auth_method_id"`
+	// ModelProviderType 是所需的模型供应商类型（与 ModelProvider.Type 对应）。
+	ModelProviderType string `json:"model_provider_type"`
+	// Wrapper 是 Runtime 镜像中 /opt/opengent/bin 下的包装脚本名。
+	Wrapper string `json:"wrapper"`
+}
+
+// ACPPackage 是 ACP Agent 版本固定的制品：npm（精确规格 + dist.integrity）与 binary（按平台的下载地址 + sha256）二选一。
+type ACPPackage struct {
+	NPM       string `json:"npm,omitempty"`
+	Integrity string `json:"integrity,omitempty"`
+	// Registry 是 npm 源（平台配置，默认 https://registry.npmjs.org/）。
+	Registry string                       `json:"registry,omitempty"`
+	Binary   map[string]ACPBinaryArtifact `json:"binary,omitempty"`
+}
+
+// ACPBinaryArtifact 是某个平台（linux-x64 / linux-arm64）的二进制制品。
+type ACPBinaryArtifact struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+	// Command 是解压后可执行文件的相对路径。
+	Command string `json:"command"`
+}
+
+// ACPOutput 是一个 ACP Agent 的配置结果。
+type ACPOutput struct {
+	// Env 进入 T3 进程环境（包装脚本据此设置 Agent 的认证变量），可含占位凭据。
+	Env map[string]string
+	// Files 写入 agent 家目录（相对路径），不得含密钥。
+	Files []oginit.File
+	// InstanceID 是 T3 settings.json 中 providerInstances 的键；Instance 是该项的内容。
+	InstanceID string
+	Instance   map[string]any
+}
+
+// ModelSlugs 返回模型 slug 列表（acpRegistry 驱动的 customModels 是字符串数组）。
+func ModelSlugs(models []Model) []string {
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		if m.Slug != "" {
+			out = append(out, m.Slug)
+		}
+	}
+	return out
+}

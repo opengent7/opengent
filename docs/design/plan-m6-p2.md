@@ -1,7 +1,7 @@
 # M6 执行计划：P2 功能
 
 > 状态：进行中
-> 最后核对：2026-10-20（产品负责人确认 R / M / L / 更多 Agent / 企业微信；A1 实施）
+> 最后核对：2026-10-21（产品负责人确认 R / M / L / 更多 Agent / 企业微信；A1、A2 实施）
 > 关联代码：server/、admin-web/、t3code/
 
 本文把需求文档 §17.1 中 M6（P2 功能，依赖"按需"）拆成可执行的任务。M5 只剩需要测试机的验收（G、D2、Rocky 9）和等待产品负责人决定的事项（T3 原有界面全量翻译、移动端），因此按"先做不依赖测试机、改动集中的功能"开始 M6。这个开工决定与排序记录在 `用户待确认下.md`，可以随时调整。需求与验收口径以 PRD 为准，工程约定以 `AGENTS.md` 为准。
@@ -18,7 +18,7 @@
 | L | 未开始 | — | LLM 代理：产品负责人 2026-10-20 确认方案；先按当前代码核对并更新 `plan-model-gateway-plugins.md`，再按其阶段 0 开工 |
 | R | 已完成 | #163、#165、#166、#168 | 平台资源池服务端：保留系统租户 `platform-pool`、`target_pool_grants`（租户 / 套餐）、只读 RLS 策略、跨租户容量函数与咨询锁、先自有机器后资源池的调度、强制 gVisor、只允许代换、`/pool-grants` 接口、节点上报按租户处理（D-072）。真实验收（2026-10-20，办公室测试机，`E2E_POOL=1`）：资源池 Docker 机器分配给租户、实例以 runsc 运行、M1a 全流程与出站检查通过；顺带修复 gVisor 实例无法解析域名（Docker 内置 DNS 在 runsc 下不可用）。用量按 `target_scope` 区分资源池（与快照存储计量同一 PR）。Admin Web（#168）：平台区资源池页面（接入、分配、详情维护），租户区机器列表显示只读的资源池机器。三处规则保持现状（产品负责人 2026-10-20 确认）：撤销分配后已有实例不能再唤醒到该机器，需重建；先用自有机器再用资源池，租户不能选择优先资源池；资源池用量只做统计、不单独计价 |
 | M | 已完成 | #172、#174 | MCP 端点，方案 A（D-073，第七节）。服务端（#172）：`allow_mcp_endpoint` 策略（省略保持、变更通知全员）、Runtime 能力 `mcp_assertion`、`:mcp-connection` 签发 `opengent-mcp+jwt` 断言、启动配置注入 `T3CODE_MCP_ENDPOINT`、Gateway 只在策略开启时放行 `/mcp` 与兑换端点（只限所有者，`/mcp` 接受个人 API Token，`/oauth/mcp/*` 一律 404）、Admin Web 策略开关。t3code#38（断言兑换端点）、#40（实例详情中的"MCP 连接"）；子模块更新到 1e3c93638（#174）。真实 Runtime 验证（2026-10-21，`TestRealRuntimeMCPEndpoint`）：断言兑换为 mcp-client 会话，MCP 客户端 `initialize` 与 `tools/list`（返回 83 个工具）成功，重放与连接断言被拒绝。登记 Runtime 版本时声明 `trusted_issuer` 与 `mcp_assertion` |
-| A | 进行中 | #173 | 更多 Agent：只上架经审核、能用 API Key 的 ACP Agent（D-074，第八节）。平台按固定版本与摘要安装，以 `source: "local"` 写入 T3 设置；先 Qwen Code（复用 `openai` 供应商），再 Gemini（新增 `gemini` 供应商类型）；拆为 A1–A4。A1（服务端目录与接口、Admin Web）已实现：迁移 `20261020130000_acp_agents`（`kind` / `acp` 列、预置 `qwen-code` 与 `gemini`、`tenant_agents` 与 RLS）、版本制品 `packages` 校验（npm 精确规格 + `dist.integrity`，或 binary https + sha256）、`listTenantAgents` / `updateTenantAgent`、平台区登记制品、租户区启用与固定版本。剩余 A2–A4 |
+| A | 进行中 | #173、#175 | 更多 Agent：只上架经审核、能用 API Key 的 ACP Agent（D-074，第八节）。平台按固定版本与摘要安装，以 `source: "local"` 写入 T3 设置；先 Qwen Code（复用 `openai` 供应商），再 Gemini（新增 `gemini` 供应商类型）；拆为 A1–A4。A1（服务端目录与接口、Admin Web）已实现：迁移 `20261020130000_acp_agents`（`kind` / `acp` 列、预置 `qwen-code` 与 `gemini`、`tenant_agents` 与 RLS）、版本制品 `packages` 校验（npm 精确规格 + `dist.integrity`，或 binary https + sha256）、`listTenantAgents` / `updateTenantAgent`、平台区登记制品、租户区启用与固定版本。A2（下发与 Runtime Agent，Qwen Code）已实现：迁移 `20261021090000_runtime_feature_acp`（Runtime 能力 `acp:qwen-code`、实例事件 `instance.warning`）、`service.ACPDelivery` 按启用 / Runtime 能力 / 生效版本 / 供应商类型下发、og-init `install-acp`（npm integrity 校验后 `--ignore-scripts` 安装，binary sha256；回执幂等，保留两个版本）、`adapter/qwencode` 写入 `providerInstances["qwen-code"]`、包装脚本 `runtime/bin/qwen` 与系统级设置 `/etc/qwen-code/settings.json`、`agent_packages` 预设（npm 源取 `agents.npm_registry`）、清理 `.qwen/oauth_creds.json`。与本节的出入：凭据变量加 `OPENGENT_QWEN_` 前缀由包装脚本映射；不写 `~/.qwen/settings.json`，改由系统级设置强制认证方式；npm 镜像暂为部署配置而非系统设置界面。剩余 A3、A4 |
 | W | 已完成 | #170 | 企业微信取不到邮箱（D-075）：企业微信客户端内打开登录页（UA 含 `wxwork`）时改用 `snsapi_privateinfo` 网页授权，经 `user_ticket` 读取邮箱；扫码登录取不到邮箱时提示在企业微信内打开（`sso_error=wecom_open_in_app`）。开放平台地址可配置 `idp.wecom_open_url`。真实应用验收需要测试应用 |
 | S1 | 已完成 | #151 | 只读分享：`kind=share` 授权、所有者创建、项目成员校验、Gateway 要求被分享人仍在项目中、分享标签吊销、通知；成员客户端 t3code#36（分享管理与"分享给我"） |
 

@@ -53,6 +53,15 @@ type Server struct {
 	Signup Signup `koanf:"signup"`
 	// IDP 是国内身份提供方的开放平台地址（M5 T5）。
 	IDP IDP `koanf:"idp"`
+	// Agents 是 Agent 制品的来源（M6 A2）。
+	Agents Agents `koanf:"agents"`
+}
+
+// Agents 是经审核的 ACP Agent 的制品来源（D-074）。
+type Agents struct {
+	// NPMRegistry 是实例安装 npm 制品时使用的 npm 源（默认 https://registry.npmjs.org/），可改为内网或国内镜像；
+	// 出站预设 agent_packages 按它的主机放行。制品按 dist.integrity 校验，镜像不能替换内容。
+	NPMRegistry string `koanf:"npm_registry"`
 }
 
 // IDP 是飞书、钉钉、企业微信开放平台的地址。为空时使用各平台的公有云地址；使用 Lark 国际版
@@ -288,6 +297,7 @@ var serverDefaults = map[string]any{
 	"auth.login_rate_window":          "1m",
 	"auth.service_account_rate_limit": 600,
 	"signup.mode":                     "disabled",
+	"agents.npm_registry":             "https://registry.npmjs.org/",
 	"signup.rate_limit":               10,
 	"auth.native_redirect_uris":       []string{"opengent://auth/callback"},
 	"http.public_url":                 "http://localhost:8080",
@@ -515,6 +525,9 @@ func (c *Server) Validate() error {
 	}
 	if c.Signup.RateLimit <= 0 {
 		errs = append(errs, errors.New("signup.rate_limit must be positive"))
+	}
+	if u, err := url.Parse(c.Agents.NPMRegistry); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		errs = append(errs, errors.New("agents.npm_registry must be an https URL without credentials"))
 	}
 	for name, v := range map[string]string{
 		"idp.feishu_accounts_url": c.IDP.FeishuAccountsURL, "idp.feishu_open_url": c.IDP.FeishuOpenURL,

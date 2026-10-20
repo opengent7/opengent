@@ -1,0 +1,37 @@
+#!/bin/sh
+# OpenGent 平台模式的 Qwen Code 包装（M6 A2，D-074，R8）：执行 og-init install-acp 安装到持久卷的固定版本，
+# 只允许平台下发的 OpenAI 兼容供应商（API Key 方式，Key 默认为凭据代换的占位值，D-057），拒绝个人登录。
+# T3 以 acpRegistry 驱动、source=local 启动本脚本（commandArgs ["--acp"]）。
+key=qwen-code
+entry="${HOME}/.opengent/acp/${key}/current/opengent-entry"
+for arg in "$@"; do
+  case "$arg" in -*) continue ;; esac
+  case "$arg" in
+    auth | login)
+      echo "OpenGent: personal sign-in (Qwen OAuth) is disabled in this workspace; models are provided by the platform." >&2
+      echo "OpenGent：此工作区不允许个人登录（Qwen OAuth），模型由平台提供。" >&2
+      exit 1
+      ;;
+  esac
+  break
+done
+if [ ! -x "$entry" ]; then
+  echo "OpenGent: Qwen Code is not installed in this workspace (it is installed when the instance starts, if the tenant enabled it)." >&2
+  echo "OpenGent：此工作区未安装 Qwen Code（租户启用后在实例启动时安装）。" >&2
+  exit 127
+fi
+# 平台下发的供应商（Runtime Agent 写入 OPENGENT_QWEN_*）覆盖 Qwen Code 读取的 OPENAI_*；没有下发时保留成员自己的变量
+# （例如以 env 密钥绑定的 Key）。认证方式固定为 openai，系统级设置中 enforcedType 同样为 openai，成员改不了。
+if [ -n "${OPENGENT_QWEN_API_KEY:-}" ]; then
+  OPENAI_API_KEY=$OPENGENT_QWEN_API_KEY
+  OPENAI_BASE_URL=$OPENGENT_QWEN_BASE_URL
+  export OPENAI_API_KEY OPENAI_BASE_URL
+  if [ -n "${OPENGENT_QWEN_MODEL:-}" ]; then
+    OPENAI_MODEL=$OPENGENT_QWEN_MODEL
+    export OPENAI_MODEL
+  fi
+fi
+QWEN_DEFAULT_AUTH_TYPE=openai
+QWEN_CODE_SYSTEM_SETTINGS_PATH=/etc/qwen-code/settings.json
+export QWEN_DEFAULT_AUTH_TYPE QWEN_CODE_SYSTEM_SETTINGS_PATH
+exec "$entry" "$@"

@@ -7,7 +7,7 @@
 #
 # 进程：tini → og-init（root，只保留 CAP_SETUID / CAP_SETGID）→ runtime-agent（og-runtime，10002）与 T3 Runtime（agent，10001）。
 # T3 只监听 127.0.0.1:3773；入站一律经 Runtime Agent 的 mTLS 转发端口 7443（D-011）。
-# M1a 中 Codex 与 Claude Code 预装在镜像里（计划第二节），Agent Package 分发在 M1b / M2。
+# M1a 中 Codex 与 Claude Code 预装在镜像里（计划第二节）；经审核的 ACP Agent（M6 A2）在实例启动时安装。
 #
 # 基础镜像按多架构 index digest 固定，保证同一份 Dockerfile 重建出相同的基础层。升级时标签与 digest 一起改：
 #   docker buildx imagetools inspect node:24-trixie-slim   # 取顶部 Digest（index，不是单架构 manifest）
@@ -51,7 +51,11 @@ RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-a
       && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
     fi; rm -rf /tmp/t3-archive; t3 --version
 # Agent 包装脚本（R8）：拒绝订阅登录子命令；og-init 让 agent 的 PATH 以 /opt/opengent/bin 开头。
+# qwen（M6 A2，D-074）执行 og-init install-acp 安装到持久卷 ~/.opengent/acp/qwen-code 的固定版本；镜像不预装 Qwen Code。
+# 登记 Runtime 版本时声明 features 含 acp:qwen-code，控制面才下发租户启用的 Qwen Code。
 COPY --chmod=0755 bin/ /opt/opengent/bin/
+# Qwen Code 的系统级设置（root 所有，成员改不了）：认证方式强制为 openai（API Key，经凭据代换），关闭使用统计与遥测。
+COPY --chmod=0644 etc/qwen-code/settings.json /etc/qwen-code/settings.json
 COPY .build/og-init .build/runtime-agent /opt/opengent/runtime/
 COPY --from=cube-envd /usr/bin/envd /usr/bin/envd
 ENV OPENGENT_T3_BIN=/usr/local/bin/t3

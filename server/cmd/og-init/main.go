@@ -9,6 +9,7 @@
 // `og-init write-files` 是内部子命令：由 og-init 以 agent 身份执行，把配置文件写入 agent 家目录；
 // `og-init write-secrets` 同样以 agent 身份执行，把密钥文件写入 tmpfs（oginit.SecretsDir）；
 // `og-init write-capabilities` 以 agent 身份把 Skill、MCP 与插件写入各 Agent 的目录与配置；
+// `og-init install-acp` 以 agent 身份把 ACP Agent 的固定制品安装到 ~/.opengent/acp（M6 A2）；
 // `og-init snapshot-pack` / `snapshot-unpack` 以 agent 身份把家目录与工作区打包到标准输出或从标准输入恢复（快照，M2 S3）。
 package main
 
@@ -115,6 +116,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "scrub-subscriptions" {
 		// 以 agent 身份运行（由 og-init 启动），删除订阅凭据文件（R8）。
 		if err := oginit.ScrubSubscriptionsCommand(agentHome); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "install-acp" {
+		// 以 agent 身份运行（由 og-init 启动），把 ACP Agent 的固定制品安装到持久卷（M6 A2）。
+		if err := oginit.InstallACPFromStdin(context.Background(), agentHome); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
 		}

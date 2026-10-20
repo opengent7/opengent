@@ -1,7 +1,7 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-10-20（M6 R：平台资源池页面；M6 A1：ACP Agent 目录与版本制品）
+> 最后核对：2026-10-21（M6 R：平台资源池页面；M6 A1 / A2：ACP Agent 目录、版本制品与 Runtime 能力）
 > 关联代码：admin-web/src/features/platform/、admin-web/src/features/agents/、server/internal/service/catalog.go、admin-web/src/routes/_app/platform/、server/internal/service/runtime_verification.go、server/internal/oginit/selfcheck.go
 
 平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。部署与首次登录见 `ops-deploy-compose.md`；租户内的日常管理见 `guide-admin-tenant.md`。
@@ -41,6 +41,8 @@
 - 每个内置 Agent 可设置"新租户默认启用"。
 - **经审核的 ACP Agent（M6 A1，D-074）：** 目录中标记为"ACP"的条目（Qwen Code、Gemini CLI）由平台预置，不能新建；卡片显示 ACP 注册表 id、所需的模型供应商类型与认证方式。ACP 条目不能"默认启用"，由租户管理员按租户启用。
   - 添加 ACP 版本时必须固定制品：**npm 包**填写 `<包名>@<版本>`（默认取条目的包名加版本号，不接受范围或标签）与 npm registry 的 `dist.integrity`（`sha512-…`）；**二进制**按 `linux-x64` / `linux-arm64` 填写 https 下载地址、必填的 sha256 与压缩包内的命令相对路径。内置 Agent 不接受制品。
+  - 实例启动时由 og-init 按固定的制品安装（npm 先校验 `dist.integrity` 再 `--ignore-scripts` 安装；binary 校验 sha256），不在镜像中预装。只有登记时 `features` 含 `acp:qwen-code` 的 Runtime 版本会收到 Qwen Code（镜像带有包装脚本与系统级设置）；Gemini CLI 在 M6 A4 提供。
+  - npm 源默认 `https://registry.npmjs.org/`，可用部署配置 `OPENGENT_AGENTS__NPM_REGISTRY`（`agents.npm_registry`，必须是 https）改为内网或国内镜像；租户的出站预设"Agent 制品"按它放行。
   - Gemini CLI 需要 `gemini` 模型供应商类型（M6 A4），在此之前租户启用后也不会出现在实例中；建议验收通过前不发布它的版本。
   - 实例内的安装与下发在 M6 A2 实施，本期只登记目录、版本与租户设置。
 - 版本流程：**添加版本**（待验证）→ **标记为已验证** → **发布到稳定 / Beta 渠道**；不再推荐时**弃用**；有安全问题时**拉黑**并填写原因（原因对租户管理员可见）。

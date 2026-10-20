@@ -94,7 +94,8 @@ func TestEgressRules(t *testing.T) {
 	}
 	r = c.do(http.MethodGet, "/egress-presets", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusOK, "")
-	if n := len(r.body["items"].([]any)); n != 5 {
+	// 6 个预设：模型供应商、Agent 制品（M6 A2，本租户没有启用 ACP Agent 时为空）与 4 个固定预设。
+	if n := len(r.body["items"].([]any)); n != 6 {
 		t.Fatalf("presets: %v", r.body)
 	}
 	var providerDomains []string

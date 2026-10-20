@@ -1,8 +1,8 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-10-19（M5 V2：Runtime 发布计划）
-> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/service/instance_offboarding.go、server/internal/service/instance_upgrade.go、server/internal/service/runtime_rollout.go、server/internal/service/runtime_rollout_notify.go、server/internal/domain/runtime_rollout.go、server/internal/service/reclaim.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql
+> 最后核对：2026-10-21（M6 A2：实例事件 instance.warning）
+> 关联代码：server/internal/domain/instance.go、server/internal/lifecycle/、server/internal/service/instance.go、server/internal/service/instance_offboarding.go、server/internal/service/instance_upgrade.go、server/internal/service/runtime_rollout.go、server/internal/service/runtime_rollout_notify.go、server/internal/domain/runtime_rollout.go、server/internal/service/reclaim.go、server/internal/store/migrations/00011_instances.sql、00020_instance_keep_awake.sql、00021_instance_events.sql、00022_access_change_events.sql、00023_lifecycle_policies.sql、20261015111400_instance_drain_desired_state.sql、server/internal/domain/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/event.go、server/internal/lifecycle/warning.go、server/internal/domain/quota.go、server/internal/service/quota.go、server/internal/store/queries/snapshots.sql
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
 
@@ -77,6 +77,7 @@
 ## 事件流（D-026）
 
 - `GET /events/stream`（SSE）推送当前租户中调用者可见实例的变化：`scope=mine`（默认）只有自己的实例，`scope=tenant` 与实例列表的可见范围一致。事件类型 `instance.updated`（状态、期望状态、节点、失败原因、钉住、保持唤醒、删除期限、名称变化时）与 `operation.updated`（操作创建、阶段或状态变化时），`data` 为摘要 JSON。
+- `instance.warning`（M6 A2）：实例照常启动但有需要注意的情况，由控制面在配置阶段经 `og_emit_event` 写入（`lifecycle.EmitInstanceWarning`）。`data` 为 `{code, agent, reason?, version?, message?}`：`acp_agent_unavailable`（租户启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing` / `not_configured`）、`acp_install_failed`（实例内安装失败，`message` 为简短原因）。不含密钥与会话内容。
 - 事件由数据库触发器在实例与操作变化时写入 `instance_events` 并在提交时 `pg_notify('og_events')`，控制面经 LISTEN 分发；只有提交的变化才会推送，任何代码路径都不会漏发。
 - 事件 `id` 单调递增；断线后用 `Last-Event-ID`（或 `last_event_id`）续传。保留 24 小时；续传位置已被清理或积压超过 1000 条时先发送 `resync`，客户端应重新拉取列表。空闲时每 15 秒发送心跳注释。
 - 订阅者处理过慢或与数据库的监听连接中断时，服务端结束该连接，客户端重连续传。

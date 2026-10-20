@@ -159,9 +159,14 @@ type EgressPreset struct {
 // PresetModelProviders 是根据租户已配置的模型供应商动态生成的预设。
 const PresetModelProviders = "model_providers"
 
-// EgressPresets 是内置预设（模型供应商的域名在运行时根据供应商的 Base URL 生成）。
+// PresetAgentPackages 是根据租户已启用的 ACP Agent 动态生成的预设（D-074）：实例启动时安装固定版本的制品所需的
+// npm 源或二进制下载地址，不依赖租户是否开启 package_managers。
+const PresetAgentPackages = "agent_packages"
+
+// EgressPresets 是内置预设（模型供应商与 Agent 制品的域名在运行时生成）。
 var EgressPresets = []EgressPreset{
 	{Key: PresetModelProviders},
+	{Key: PresetAgentPackages},
 	// Agent 服务端点暂时只放行 opengent.com（2026-10-12 确认）；Agent 自身的遥测与登录端点不在默认白名单中，
 	// 模型调用经"模型供应商"预设放行。
 	{Key: "agent_endpoints", Domains: []string{"opengent.com", "*.opengent.com"}},

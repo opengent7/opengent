@@ -44,6 +44,8 @@ type Agent interface {
 	UnpackVolumes(ctx context.Context, r io.Reader, format int) error
 	// NextScheduledRun 返回 T3 定时任务的最早下次运行时间；没有时为 nil（M6 J）。
 	NextScheduledRun(ctx context.Context) (*time.Time, error)
+	// InstallACP 安装 ACP Agent 的固定制品（M6 A2）；单个 Agent 的失败只体现在结果中。
+	InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult
 }
 
 // PeerUID 返回 Unix 套接字对端进程的 uid（Linux 上为 SO_PEERCRED）。
@@ -302,6 +304,22 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.Logger.Info("drain session issued")
 		return Response{OK: true, Token: token}
+	case OpInstallACP:
+		if err := ValidateACPInstalls(req.ACP); err != nil {
+			return fail(err)
+		}
+		if err := ValidateEnv(req.Env); err != nil {
+			return fail(err)
+		}
+		res := s.Agent.InstallACP(ctx, req.ACP, req.Env)
+		for _, r := range res {
+			if r.OK {
+				s.Logger.Info("acp agent installed", "agent", r.Key, "version", r.Version, "cached", r.Cached)
+			} else {
+				s.Logger.Warn("acp agent install failed", "agent", r.Key, "version", r.Version, "error", r.Error)
+			}
+		}
+		return Response{OK: true, ACP: res}
 	case OpStatus:
 		st := s.Runtime.Status()
 		st.RestoreProtocol = RestoreProtocolStagedV1

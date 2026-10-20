@@ -88,6 +88,9 @@ type Agent struct {
 
 	// identity 是实例证书（M2 V1）；兑换完成前为 nil。
 	identity atomic.Pointer[Identity]
+
+	// acp 是最近一次下发的 ACP Agent 状态（M6 A2），GET /v1/status 报告。
+	acp atomic.Pointer[[]ACPAgentStatus]
 }
 
 // SetIdentity 记录兑换到的实例证书（访问模型凭据代换端点时使用，D-057）。
@@ -273,6 +276,9 @@ type ConfigRequest struct {
 	Secrets []Secret `json:"secrets,omitempty"`
 	// Capabilities 是实例启用的 Skill、MCP 与 Agent 插件（S2）；nil 表示没有（托管条目全部移除）。
 	Capabilities *Capabilities `json:"capabilities,omitempty"`
+	// ACPAgents 是租户启用、下发到实例的经审核 ACP Agent（M6 A2，D-074）：Runtime Agent 先经 og-init 安装固定的制品，
+	// 安装成功的才写入 T3 设置；失败不阻止实例启动，结果见 SyncResult.ACPAgents 与 GET /v1/status。
+	ACPAgents []adapter.ACPAgent `json:"acp_agents,omitempty"`
 }
 
 // MaxConfigBytes 是下发配置的上限（含 Skill 与插件包）。
@@ -284,6 +290,8 @@ type SyncResult struct {
 	RestartRequired bool     `json:"restart_required"`
 	Warnings        []string `json:"warnings,omitempty"`
 	Removed         []string `json:"removed,omitempty"`
+	// ACPAgents 是启动时下发的 ACP Agent 的安装与配置结果（M6 A2；只在 PUT /v1/config 中出现）。
+	ACPAgents []ACPAgentStatus `json:"acp_agents,omitempty"`
 }
 
 // writeSyncError 保留已完成清理的结果，避免部分失败后的重试丢失审计信息。
@@ -313,11 +321,18 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.ModelProviders = providers
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+	// ACP Agent（M6 A2）先安装，只有安装成功的写入 T3 设置；失败不阻止启动。
+	var acpStatuses []ACPAgentStatus
+	req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), req.ACPAgents, req.Env)
 	ex, err := Expand(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
+	a.acp.Store(&acpStatuses)
 	if a.cfg.AgentProxy != "" {
 		agentProxyEnv(ex.Env, a.cfg.AgentProxy)
 	}
@@ -333,10 +348,8 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
 		return
 	}
-	a.applyMu.Lock()
-	defer a.applyMu.Unlock()
 	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStartRuntime, Env: ex.Env, Files: ex.Files, Secrets: secrets, Capabilities: plan})
-	res := SyncResult{Warnings: ex.Warnings}
+	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses}
 	if resp != nil {
 		res.Warnings = append(res.Warnings, resp.Warnings...)
 		res.Removed = resp.Removed
@@ -354,8 +367,9 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	a.runEnv, a.provider = ex.Env, ex.Plan.CodexProvider
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
-		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins))
-	if len(res.Removed) > 0 {
+		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins),
+		"acp_agents", len(ex.ACPAgents))
+	if len(res.Removed) > 0 || len(res.ACPAgents) > 0 {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
@@ -480,12 +494,17 @@ type StatusResponse struct {
 	SnapshotFormats []int `json:"snapshot_formats,omitempty"`
 	// RestoreProtocol is advertised only when the connected og-init supports safe staged restores.
 	RestoreProtocol string `json:"restore_protocol,omitempty"`
+	// ACPAgents 是最近一次下发的 ACP Agent 的安装与配置结果（M6 A2）。
+	ACPAgents []ACPAgentStatus `json:"acp_agents,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	out := StatusResponse{
 		Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState(),
 		SnapshotFormats: []int{snapshot.FormatV1, snapshot.FormatV2},
+	}
+	if acp := a.acp.Load(); acp != nil {
+		out.ACPAgents = *acp
 	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
 		out.RuntimeRunning, out.Restarts = resp.Status.RuntimeRunning, resp.Status.Restarts

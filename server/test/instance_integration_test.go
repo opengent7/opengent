@@ -228,6 +228,8 @@ type fakeRuntime struct {
 	legacyRestoreCompletion atomic.Bool
 	// credentialProxy 是 GET /v1/status 报告的模型凭据代换状态（ready / pending；空表示旧版 Runtime，D-057）。
 	credentialProxy atomic.Value
+	// acpInstallFails 让 PUT /v1/config 报告下发的 ACP Agent 安装失败（M6 A2）。
+	acpInstallFails atomic.Bool
 	jobs            map[string]string
 	lastSnapshot    runtimeagent.SnapshotRequest
 }
@@ -281,9 +283,16 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			result.Removed = rt.unmanagedCapabilities
 			rt.unmanagedCapabilities = nil
 		}
+		if rt.acpInstallFails.Load() {
+			for _, a := range req.ACPAgents {
+				result.ACPAgents = append(result.ACPAgents, runtimeagent.ACPAgentStatus{
+					Key: a.Key, Version: a.Version, State: runtimeagent.ACPInstallFailed, Error: "integrity mismatch",
+				})
+			}
+		}
 		rt.mu.Unlock()
 		configs.Add(1)
-		if len(result.Removed) > 0 {
+		if len(result.Removed) > 0 || len(result.ACPAgents) > 0 {
 			_ = json.NewEncoder(w).Encode(result)
 			return
 		}

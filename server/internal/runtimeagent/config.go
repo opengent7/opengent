@@ -9,6 +9,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/claudecode"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/codex"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/qwencode"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
@@ -22,11 +23,48 @@ type Expanded struct {
 	Files    []oginit.File
 	Plan     capsync.Plan
 	Warnings []string
+	// ACPAgents 是写入 T3 设置的 ACP Agent（key）。
+	ACPAgents []string
+}
+
+// expandACPAgents 为每个已安装的 ACP Agent 在 providerInstances 中写一项（M6 A2，D-074）：凭据来自同类型的模型供应商
+// （已经过代换处理）。没有对应供应商或没有适配器时跳过并给出警告，不影响其他 Agent。停用的条目不在 req 中，
+// 因为 providerInstances 每次整体替换，下次启动时自然移除。
+func expandACPAgents(req ConfigRequest, instances map[string]any, out *Expanded) {
+	byType := map[string]adapter.ModelProvider{}
+	for _, p := range req.ModelProviders {
+		byType[p.Type] = p
+	}
+	for _, a := range req.ACPAgents {
+		p, ok := byType[a.ModelProviderType]
+		if !ok {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("acp agent %s skipped: no %s model provider", a.Key, a.ModelProviderType))
+			continue
+		}
+		var o adapter.ACPOutput
+		switch a.Key {
+		case qwencode.Key:
+			o = qwencode.Configure(a, p)
+		default:
+			out.Warnings = append(out.Warnings, fmt.Sprintf("acp agent %s skipped: this runtime has no adapter for it", a.Key))
+			continue
+		}
+		if _, dup := instances[o.InstanceID]; dup {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("acp agent %s skipped: duplicate provider instance %s", a.Key, o.InstanceID))
+			continue
+		}
+		maps.Copy(out.Env, o.Env)
+		out.Files = append(out.Files, o.Files...)
+		instances[o.InstanceID] = o.Instance
+		out.ACPAgents = append(out.ACPAgents, a.Key)
+	}
 }
 
 // Expand 把下发的配置展开为 T3 进程的环境变量、要写入家目录的文件与同步计划：每个模型供应商经对应 Agent 的适配器
 // 生成环境变量（Codex 的 config.toml 改由同步计划合并托管键，保留成员的设置），并把供应商提供的模型写入 T3 设置
 // （providerInstances.<driver>.config.customModels），使模型选择器列出这些模型（需求文档 §6.5、R7）。
+//
+// 已安装的 ACP Agent（M6 A2）以 acpRegistry 驱动、source=local 写入 providerInstances，见 expandACPAgents。
 //
 // 平台只管理 providerInstances 顶层字段，每次启动合并更新该字段；成员在 T3 中对 Provider 的修改不保留
 // （平台模式下这些设置项在客户端只读，见需求文档 C7）。
@@ -60,6 +98,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			"config": map[string]any{"customModels": o.CustomModels},
 		}
 	}
+	expandACPAgents(req, instances, &out)
 	settings, err := json.MarshalIndent(map[string]any{"providerInstances": instances}, "", "  ")
 	if err != nil {
 		return Expanded{}, err

@@ -77,10 +77,15 @@ func (a *AgentExec) run(ctx context.Context, stdin []byte, path string, args ...
 }
 
 func (a *AgentExec) runFor(ctx context.Context, timeout time.Duration, stdin []byte, path string, args ...string) ([]byte, error) {
+	return a.runEnv(ctx, timeout, nil, stdin, path, args...)
+}
+
+// runEnv 与 runFor 相同，另在基础环境之后追加 extraEnv（例如安装 ACP Agent 时的代理设置）。
+func (a *AgentExec) runEnv(ctx context.Context, timeout time.Duration, extraEnv []string, stdin []byte, path string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // 固定命令与参数，不来自外部输入
-	cmd.Env = a.baseEnv()
+	cmd.Env = append(a.baseEnv(), extraEnv...)
 	cmd.Dir = a.Home
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: a.UID, Gid: a.GID, Groups: []uint32{}}}
 	cmd.Stdin = bytes.NewReader(stdin)

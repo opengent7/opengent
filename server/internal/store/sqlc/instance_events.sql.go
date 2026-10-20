@@ -11,6 +11,33 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const emitInstanceEvent = `-- name: EmitInstanceEvent :exec
+SELECT og_emit_event($1::text, $2::text, $3::text,
+                     $4::text, $5::text, $6::jsonb)
+`
+
+type EmitInstanceEventParams struct {
+	TenantID   string
+	ProjectID  string
+	InstanceID string
+	OwnerID    string
+	Type       string
+	Data       []byte
+}
+
+// 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
+func (q *Queries) EmitInstanceEvent(ctx context.Context, arg EmitInstanceEventParams) error {
+	_, err := q.db.Exec(ctx, emitInstanceEvent,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.InstanceID,
+		arg.OwnerID,
+		arg.Type,
+		arg.Data,
+	)
+	return err
+}
+
 const instanceEventExists = `-- name: InstanceEventExists :one
 SELECT EXISTS (SELECT 1 FROM instance_events WHERE tenant_id = $1 AND seq = $2)
 `

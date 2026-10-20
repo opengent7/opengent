@@ -190,3 +190,77 @@ func TenantAgentEnabled(kind string, configured, enabled bool) bool {
 	}
 	return configured && enabled
 }
+
+// RuntimeFeatureACPPrefix 是 ACP Agent 的 Runtime 能力前缀：镜像带有 acp:<key> 时才包含该 Agent 的包装脚本与适配器
+// （D-074，plan-m6-p2.md 第八节第 3 条），控制面只给声明了该能力的 Runtime 下发。
+const RuntimeFeatureACPPrefix = "acp:"
+
+// ACPRuntimeFeatures 是已有适配器的 ACP Agent 的 Runtime 能力。Gemini CLI 需要 gemini 供应商类型，在 M6 A4 加入。
+var ACPRuntimeFeatures = []string{RuntimeFeatureACPPrefix + "qwen-code"}
+
+// ACPRuntimeFeature 返回 ACP Agent 对应的 Runtime 能力。
+func ACPRuntimeFeature(key string) string { return RuntimeFeatureACPPrefix + key }
+
+// ACP Agent 不下发到实例的原因（实例事件 instance.warning 的 reason）。未启用的 Agent 不报告原因。
+const (
+	// ACPSkipRuntimeUnsupported：实例的 Runtime 版本没有声明 acp:<key>（旧镜像没有包装脚本与适配器）。
+	ACPSkipRuntimeUnsupported = "runtime_unsupported"
+	// ACPSkipNoVersion：没有可用的发布版本（未发布、固定的版本被拉黑），或版本没有登记制品。
+	ACPSkipNoVersion = "no_version"
+	// ACPSkipModelProviderMissing：本项目没有可下发的所需类型的模型供应商（未配置、限定了项目或不能下发）。
+	ACPSkipModelProviderMissing = "model_provider_missing"
+)
+
+// ACPDeliveryInput 是判断一个 ACP Agent 是否下发到实例所需的事实。
+type ACPDeliveryInput struct {
+	Key     string
+	Enabled bool
+	// RuntimeFeatures 是实例 Runtime 版本声明的能力。
+	RuntimeFeatures []string
+	// Version 是租户的生效版本（EffectiveAgentVersion），空表示没有。
+	Version  string
+	Packages AgentPackages
+	// RequiredProviderType 是条目所需的模型供应商类型；ProviderTypes 是本次实际下发到实例的供应商类型。
+	RequiredProviderType string
+	ProviderTypes        []string
+}
+
+// ACPDelivery 判断 ACP Agent 是否下发到实例；不下发时返回原因（未启用时原因为空，不需要提示）。
+// 判断顺序：启用 → Runtime 能力 → 生效版本与制品 → 模型供应商。
+func ACPDelivery(in ACPDeliveryInput) (bool, string) {
+	switch {
+	case !in.Enabled:
+		return false, ""
+	case !slices.Contains(in.RuntimeFeatures, ACPRuntimeFeature(in.Key)):
+		return false, ACPSkipRuntimeUnsupported
+	case in.Version == "" || in.Packages.Empty():
+		return false, ACPSkipNoVersion
+	case in.RequiredProviderType == "" || !slices.Contains(in.ProviderTypes, in.RequiredProviderType):
+		return false, ACPSkipModelProviderMissing
+	}
+	return true, ""
+}
+
+// AgentPackageDomains 返回安装制品需要访问的域名（出站预设 agent_packages）：npm 制品经 registry（平台配置的 npm 源），
+// binary 制品经各平台下载地址的主机。
+func AgentPackageDomains(p AgentPackages, npmRegistry string) []string {
+	var out []string
+	add := func(raw string) {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return
+		}
+		if h := strings.ToLower(u.Hostname()); !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	if p.NPM != "" {
+		add(npmRegistry)
+	}
+	for _, platform := range BinaryPlatforms {
+		if b, ok := p.Binary[platform]; ok {
+			add(b.URL)
+		}
+	}
+	return out
+}

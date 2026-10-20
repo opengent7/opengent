@@ -84,6 +84,10 @@ func (*directCapabilityAgent) RevokeSessions(context.Context, string) (int, erro
 
 func (*directCapabilityAgent) NextScheduledRun(context.Context) (*time.Time, error) { return nil, nil }
 
+func (*directCapabilityAgent) InstallACP(context.Context, []oginit.ACPInstall, map[string]string) []oginit.ACPInstallResult {
+	return nil
+}
+
 func (*directCapabilityAgent) IssueSession(context.Context, []string, string, string) (string, error) {
 	return "", nil
 }
