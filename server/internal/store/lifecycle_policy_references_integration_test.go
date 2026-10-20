@@ -28,7 +28,7 @@ func seedLifecyclePolicyReferences(t *testing.T, s *Store) (a, b lifecyclePolicy
 	if err := s.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
 		_, err := q.CreateRuntimeVersion(ctx, sqlc.CreateRuntimeVersionParams{
 			ID: runtimeID, Version: runtimeID, ImageRef: "registry.test/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			T3Version: "test", AgentConstraints: []byte(`{}`),
+			T3Version: "test", AgentConstraints: []byte(`{}`), Features: []string{},
 		})
 		return err
 	}); err != nil {
