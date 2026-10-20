@@ -39,6 +39,7 @@ type AuthService interface {
 // BreakGlassService 是受控访问接口依赖的用例（*service.BreakGlassService 满足该接口）。
 type BreakGlassService interface {
 	Create(ctx context.Context, instanceID string, req domain.BreakGlassRequest) (sqlc.BreakGlassGrant, error)
+	CreateShare(ctx context.Context, instanceID string, req domain.ShareRequest) (sqlc.BreakGlassGrant, error)
 	List(ctx context.Context, f service.BreakGlassFilter, pageSize int, pageToken string) (*service.BreakGlassPage, error)
 	Get(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error)
 	Approve(ctx context.Context, grantID string) (sqlc.BreakGlassGrant, error)

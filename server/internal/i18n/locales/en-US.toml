@@ -377,3 +377,41 @@ Reason: {{.Reason}}
 other = "New tenant signup awaiting approval: {{.Tenant}}"
 [notification.signup_pending.body]
 other = "{{.Email}} wants to sign up the tenant \"{{.Tenant}}\" ({{.Slug}}). Approve or reject it under Platform → Signup requests."
+
+[notification.share_granted.title]
+other = "{{.Owner}} shared the instance {{.Instance}} with you (read-only)"
+[notification.share_granted.body]
+other = "You can view the sessions of {{.Instance}} read-only until {{.ExpiresAt}}."
+[mail.share_granted.subject]
+other = "{{.Owner}} shared the instance {{.Instance}} with you (read-only)"
+[mail.share_granted.body]
+other = """Hello,
+
+{{.Owner}} shared the instance "{{.Instance}}" with you read-only until {{.ExpiresAt}}.
+{{.Reason}}
+
+Open it:
+{{.URL}}
+"""
+[notification.share_revoked.title]
+other = "The read-only share of {{.Instance}} has ended"
+[notification.share_revoked.body]
+other = "The read-only share of {{.Instance}} with {{.Requester}} has ended."
+[mail.share_revoked.subject]
+other = "The read-only share of {{.Instance}} has ended"
+[mail.share_revoked.body]
+other = """Hello,
+
+The read-only share of "{{.Instance}}" with {{.Requester}} has ended.
+"""
+[notification.share_expired.title]
+other = "The read-only share of {{.Instance}} has expired"
+[notification.share_expired.body]
+other = "The read-only share of {{.Instance}} has expired. Ask the owner to share it again if needed."
+[mail.share_expired.subject]
+other = "The read-only share of {{.Instance}} has expired"
+[mail.share_expired.body]
+other = """Hello,
+
+The read-only share of "{{.Instance}}" has expired. Ask the owner to share it again if needed.
+"""

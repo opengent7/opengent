@@ -1,11 +1,12 @@
 -- name: CreateBreakGlassGrant :one
 INSERT INTO break_glass_grants (
     id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem,
-    approval_mode, status, approval_deadline, activated_at, expires_at
+    approval_mode, status, approval_deadline, activated_at, expires_at, kind
 ) VALUES (
     sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('instance_id'), sqlc.arg('owner_id'),
     sqlc.arg('requester_id'), sqlc.arg('reason'), sqlc.arg('duration_minutes'), sqlc.arg('include_filesystem'),
-    sqlc.arg('approval_mode'), sqlc.arg('status'), sqlc.narg('approval_deadline'), sqlc.narg('activated_at'), sqlc.narg('expires_at')
+    sqlc.arg('approval_mode'), sqlc.arg('status'), sqlc.narg('approval_deadline'), sqlc.narg('activated_at'), sqlc.narg('expires_at'),
+    sqlc.arg('kind')
 )
 RETURNING *;
 
@@ -24,6 +25,7 @@ WHERE g.tenant_id = sqlc.arg('tenant_id')
        OR g.project_id = ANY(sqlc.arg('managed_project_ids')::text[]))
   AND (sqlc.narg('instance_id')::text IS NULL OR g.instance_id = sqlc.narg('instance_id'))
   AND (sqlc.narg('status')::text IS NULL OR g.status = sqlc.narg('status'))
+  AND (sqlc.narg('kind')::text IS NULL OR g.kind = sqlc.narg('kind'))
   AND (sqlc.narg('before_created_at')::timestamptz IS NULL
        OR (g.created_at, g.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
 ORDER BY g.created_at DESC, g.id DESC
@@ -43,10 +45,13 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('
 RETURNING *;
 
 -- name: GetActiveBreakGlassGrant :one
--- Gateway 授权：申请人持有该实例生效中且未到期的授权。
-SELECT * FROM break_glass_grants
-WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id') AND requester_id = sqlc.arg('requester_id')
-  AND status = 'active' AND expires_at > sqlc.arg('now')
+-- Gateway 授权：申请人持有该实例生效中且未到期的授权；只读分享另要求被分享人仍是该项目的成员。
+SELECT g.* FROM break_glass_grants g
+WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.instance_id = sqlc.arg('instance_id') AND g.requester_id = sqlc.arg('requester_id')
+  AND g.status = 'active' AND g.expires_at > sqlc.arg('now')
+  AND (g.kind = 'break_glass' OR EXISTS (
+      SELECT 1 FROM project_members pm
+      WHERE pm.tenant_id = g.tenant_id AND pm.project_id = g.project_id AND pm.user_id = g.requester_id))
 LIMIT 1;
 
 -- name: ExpireBreakGlassGrants :many

@@ -35,6 +35,7 @@ from ._gen.models.create_api_token_request import CreateApiTokenRequest
 from ._gen.models.create_break_glass_grant_request import CreateBreakGlassGrantRequest
 from ._gen.models.create_desktop_release_request import CreateDesktopReleaseRequest
 from ._gen.models.create_instance_request import CreateInstanceRequest
+from ._gen.models.create_instance_share_request import CreateInstanceShareRequest
 from ._gen.models.create_mcp_server_request import CreateMcpServerRequest
 from ._gen.models.create_model_provider_request import CreateModelProviderRequest
 from ._gen.models.create_project_request import CreateProjectRequest
@@ -98,6 +99,7 @@ from ._gen.models.list_agent_versions_response_200 import ListAgentVersionsRespo
 from ._gen.models.list_agents_response_200 import ListAgentsResponse200
 from ._gen.models.list_audit_logs_result import ListAuditLogsResult
 from ._gen.models.list_available_plans_response_200 import ListAvailablePlansResponse200
+from ._gen.models.list_break_glass_grants_kind import ListBreakGlassGrantsKind
 from ._gen.models.list_break_glass_grants_response_200 import ListBreakGlassGrantsResponse200
 from ._gen.models.list_break_glass_grants_status import ListBreakGlassGrantsStatus
 from ._gen.models.list_egress_rule_requests_status import ListEgressRuleRequestsStatus
@@ -344,6 +346,10 @@ from ._gen.api.break_glass.connect_break_glass_grant import (
 from ._gen.api.break_glass.create_break_glass_grant import (
     sync_detailed as _create_break_glass_grant_sync,
     asyncio_detailed as _create_break_glass_grant_async,
+)
+from ._gen.api.break_glass.create_instance_share import (
+    sync_detailed as _create_instance_share_sync,
+    asyncio_detailed as _create_instance_share_async,
 )
 from ._gen.api.break_glass.deny_break_glass_grant import (
     sync_detailed as _deny_break_glass_grant_sync,
@@ -1471,6 +1477,20 @@ class BreakGlassResource:
             )
         )  # type: ignore[return-value]
 
+    def create_instance_share(
+        self, instance: str, *, body: CreateInstanceShareRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> BreakGlassGrant:
+        """createInstanceShare（POST /instances/{instance}/shares）。"""
+        return _ok(
+            _create_instance_share_sync(
+                instance,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     def deny_grant(self, grant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> BreakGlassGrant:
         """denyBreakGlassGrant（POST /break-glass-grants/{grant}:deny）。"""
         return _ok(
@@ -1488,6 +1508,7 @@ class BreakGlassResource:
         *,
         instance_id: Union[Unset, str] = UNSET,
         status: Union[Unset, ListBreakGlassGrantsStatus] = UNSET,
+        kind: Union[Unset, ListBreakGlassGrantsKind] = UNSET,
         page_size: Union[Unset, int] = 50,
         page_token: Union[Unset, str] = UNSET,
     ) -> ListBreakGlassGrantsResponse200:
@@ -1497,6 +1518,7 @@ class BreakGlassResource:
                 client=self._c._raw,
                 instance_id=instance_id,
                 status=status,
+                kind=kind,
                 page_size=page_size,
                 page_token=page_token,
                 x_open_gent_tenant=self._c._tenant_value(),
@@ -3782,6 +3804,20 @@ class AsyncBreakGlassResource:
             )
         )  # type: ignore[return-value]
 
+    async def create_instance_share(
+        self, instance: str, *, body: CreateInstanceShareRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> BreakGlassGrant:
+        """createInstanceShare（POST /instances/{instance}/shares）。"""
+        return _ok(
+            await _create_instance_share_async(
+                instance,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
     async def deny_grant(self, grant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> BreakGlassGrant:
         """denyBreakGlassGrant（POST /break-glass-grants/{grant}:deny）。"""
         return _ok(
@@ -3801,6 +3837,7 @@ class AsyncBreakGlassResource:
         *,
         instance_id: Union[Unset, str] = UNSET,
         status: Union[Unset, ListBreakGlassGrantsStatus] = UNSET,
+        kind: Union[Unset, ListBreakGlassGrantsKind] = UNSET,
         page_size: Union[Unset, int] = 50,
         page_token: Union[Unset, str] = UNSET,
     ) -> ListBreakGlassGrantsResponse200:
@@ -3810,6 +3847,7 @@ class AsyncBreakGlassResource:
                 client=self._c._raw,
                 instance_id=instance_id,
                 status=status,
+                kind=kind,
                 page_size=page_size,
                 page_token=page_token,
                 x_open_gent_tenant=self._c._tenant_value(),
@@ -5821,6 +5859,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "createServiceAccountKey": ("POST", "/service-accounts/{service_account}/keys"),
     "revokeServiceAccountKey": ("DELETE", "/service-accounts/{service_account}/keys/{key}"),
     "createBreakGlassGrant": ("POST", "/instances/{instance}/break-glass-grants"),
+    "createInstanceShare": ("POST", "/instances/{instance}/shares"),
     "listBreakGlassGrants": ("GET", "/break-glass-grants"),
     "getBreakGlassGrant": ("GET", "/break-glass-grants/{grant}"),
     "approveBreakGlassGrant": ("POST", "/break-glass-grants/{grant}:approve"),

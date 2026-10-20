@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,8 +55,29 @@ func NewBreakGlassService(s Store, rec *audit.Recorder, c clock.Clock, n *notify
 // BreakGlassLabel 是受控访问会话在实例内的标签，到期或吊销时按标签单独吊销。
 func BreakGlassLabel(grantID string) string { return "opengent-break-glass-" + grantID }
 
+// ShareLabel 是只读分享会话的标签（M6 S1）。
+func ShareLabel(grantID string) string { return "opengent-share-" + grantID }
+
+// grantLabel 按授权类型返回会话标签。
+func grantLabel(g sqlc.BreakGlassGrant) string {
+	if g.Kind == domain.GrantKindShare {
+		return ShareLabel(g.ID)
+	}
+	return BreakGlassLabel(g.ID)
+}
+
+// noticeKey 把受控访问的通知键换成只读分享的对应键（break_glass_revoked → share_revoked）。
+func noticeKey(g sqlc.BreakGlassGrant, key string) string {
+	if g.Kind == domain.GrantKindShare {
+		return "share_" + strings.TrimPrefix(key, "break_glass_")
+	}
+	return key
+}
+
 // BreakGlassFilter 是列表的筛选条件。
 type BreakGlassFilter struct {
+	// Kind 为空时不按类型筛选。
+	Kind               string
 	InstanceID, Status string
 }
 
@@ -129,6 +151,7 @@ func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req d
 			OwnerID: inst.OwnerID, RequesterID: p.UserID, Reason: req.Reason, DurationMinutes: int32(req.DurationMinutes), //nolint:gosec // 15–240
 			IncludeFilesystem: req.IncludeFilesystem, ApprovalMode: policy.BreakGlassApproval, Status: status,
 			ApprovalDeadline: timePtrTS(deadline), ActivatedAt: timePtrTS(activated), ExpiresAt: timePtrTS(expires),
+			Kind: domain.GrantKindBreakGlass,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "you already have a pending or active break-glass grant on this instance")
@@ -195,6 +218,11 @@ func (v visibility) sees(g sqlc.BreakGlassGrant, userID string) bool {
 
 // List 返回调用者能看到的授权，按创建时间倒序。
 func (s *BreakGlassService) List(ctx context.Context, f BreakGlassFilter, pageSize int, pageToken string) (*BreakGlassPage, error) {
+	switch f.Kind {
+	case "", domain.GrantKindBreakGlass, domain.GrantKindShare:
+	default:
+		return nil, invalidArgument("kind", errors.New("unknown kind"))
+	}
 	switch f.Status {
 	case "", domain.BreakGlassPending, domain.BreakGlassActive, domain.BreakGlassDenied, domain.BreakGlassExpired, domain.BreakGlassRevoked:
 	default:
@@ -221,7 +249,7 @@ func (s *BreakGlassService) List(ctx context.Context, f BreakGlassFilter, pageSi
 		}
 		rows, err = q.ListBreakGlassGrants(ctx, sqlc.ListBreakGlassGrantsParams{
 			TenantID: sc.TenantID, All: v.all, UserID: p.UserID, ManagedProjectIds: v.managed,
-			InstanceID: optText(f.InstanceID), Status: optText(f.Status), BeforeCreatedAt: at, BeforeID: id,
+			InstanceID: optText(f.InstanceID), Status: optText(f.Status), Kind: optText(f.Kind), BeforeCreatedAt: at, BeforeID: id,
 			PageLimit: int32(size + 1), //nolint:gosec // size <= pagination.MaxPageSize
 		})
 		return err
@@ -375,11 +403,11 @@ func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (sqlc.Br
 		if p.UserID == g.OwnerID {
 			to = g.RequesterID
 		}
-		if notice, err = s.notifyUser(ctx, q, out, inst, to, "break_glass_revoked", now); err != nil {
+		if notice, err = s.notifyUser(ctx, q, out, inst, to, noticeKey(out, "break_glass_revoked"), now); err != nil {
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "revokeBreakGlassGrant", ResourceType: "instance", ResourceID: g.InstanceID, Params: map[string]any{"grant_id": g.ID},
+			Action: "revokeBreakGlassGrant", ResourceType: "instance", ResourceID: g.InstanceID, Params: map[string]any{"grant_id": g.ID, "kind": g.Kind},
 		})
 	})
 	if err != nil {
@@ -433,7 +461,7 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string) (*Conne
 	if s.runtime == nil {
 		return nil, errs.New(errs.CodeUnavailable, "instance access is not configured")
 	}
-	pairing, err := s.runtime.IssueBreakGlassPairing(ctx, inst, domain.BreakGlassScopes(g.IncludeFilesystem), BreakGlassLabel(g.ID))
+	pairing, err := s.runtime.IssueBreakGlassPairing(ctx, inst, domain.BreakGlassScopes(g.IncludeFilesystem), grantLabel(g))
 	if err != nil {
 		return nil, errs.Wrap(errs.CodeInstanceUnavailable, "the instance could not issue a read-only pairing credential", err).
 			WithDetails(map[string]any{"instance_id": inst.ID, "state": inst.State})
@@ -445,7 +473,7 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string) (*Conne
 	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "connectBreakGlassGrant", ResourceType: "instance", ResourceID: inst.ID,
-			Params: map[string]any{"grant_id": g.ID, "pairing_id": pairing.ID, "scopes": pairing.Scopes},
+			Params: map[string]any{"grant_id": g.ID, "kind": g.Kind, "pairing_id": pairing.ID, "scopes": pairing.Scopes},
 		})
 	}); err != nil {
 		return nil, fmt.Errorf("audit break-glass connect %s: %w", grantID, err)
@@ -474,7 +502,7 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 			if g.Status == domain.BreakGlassDenied {
 				key, action = "break_glass_approval_timeout", "timeoutBreakGlassGrant"
 			}
-			n, err := s.notifyUser(ctx, q, g, inst, g.RequesterID, key, now)
+			n, err := s.notifyUser(ctx, q, g, inst, g.RequesterID, noticeKey(g, key), now)
 			if err != nil {
 				return err
 			}
@@ -520,7 +548,7 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 // 成功或不需要时记下，失败时由下一次回收重试。
 func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance) {
 	if s.runtime != nil && inst.State == string(domain.StateRunning) {
-		if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, BreakGlassLabel(g.ID)); err != nil {
+		if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, grantLabel(g)); err != nil {
 			s.logger.WarnContext(ctx, "revoke break-glass sessions", "grant_id", g.ID, "instance_id", inst.ID, "error", err)
 			return
 		}
@@ -551,6 +579,15 @@ func (s *BreakGlassService) notifyUser(ctx context.Context, q *sqlc.Queries, g s
 	data := map[string]any{
 		"Instance": inst.Name, "Requester": requester.Name, "RequesterEmail": requester.Email, "Reason": g.Reason,
 		"Minutes": g.DurationMinutes, "URL": s.notifier.Link("/admin/break-glass/" + g.ID + "?tenant=" + url.QueryEscape(g.TenantID)),
+	}
+	if g.Kind == domain.GrantKindShare {
+		// 被分享人在成员客户端中只读打开（与受控访问共用只读进入流程）。
+		data["URL"] = s.notifier.Link("/break-glass/" + g.ID + "?tenant=" + url.QueryEscape(g.TenantID))
+		owner, err := q.GetUser(ctx, g.OwnerID)
+		if err != nil {
+			return nil, err
+		}
+		data["Owner"] = owner.Name
 	}
 	if g.ExpiresAt.Valid {
 		data["ExpiresAt"] = g.ExpiresAt.Time.UTC().Format("2006-01-02 15:04 UTC")

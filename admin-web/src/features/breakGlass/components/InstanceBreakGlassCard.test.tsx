@@ -25,6 +25,7 @@ vi.mock("~/features/shell/context", () => ({
 
 const grant: BreakGlassGrant = {
   id: "bgg_readonly",
+  kind: "break_glass",
   instance_id: "ins_example",
   project_id: "prj_example",
   owner_id: "usr_owner",

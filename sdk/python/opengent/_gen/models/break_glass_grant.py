@@ -17,6 +17,7 @@ from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
 from ..models.break_glass_grant_approval_mode import BreakGlassGrantApprovalMode
+from ..models.break_glass_grant_kind import BreakGlassGrantKind
 from ..models.break_glass_grant_status import BreakGlassGrantStatus
 from ..types import UNSET, Unset
 
@@ -29,6 +30,7 @@ class BreakGlassGrant:
     """ 
         Attributes:
             id (str):
+            kind (BreakGlassGrantKind): `share` 时 `requester_id` 是被分享人，`reason` 是所有者的备注（可为空）
             instance_id (str):
             project_id (str):
             owner_id (str): 申请时的实例所有者
@@ -49,6 +51,7 @@ class BreakGlassGrant:
      """
 
     id: str
+    kind: BreakGlassGrantKind
     instance_id: str
     project_id: str
     owner_id: str
@@ -74,6 +77,8 @@ class BreakGlassGrant:
 
     def to_dict(self) -> dict[str, Any]:
         id = self.id
+
+        kind = self.kind.value
 
         instance_id = self.instance_id
 
@@ -124,6 +129,7 @@ class BreakGlassGrant:
         field_dict.update(self.additional_properties)
         field_dict.update({
             "id": id,
+            "kind": kind,
             "instance_id": instance_id,
             "project_id": project_id,
             "owner_id": owner_id,
@@ -158,6 +164,11 @@ class BreakGlassGrant:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
         id = d.pop("id")
+
+        kind = BreakGlassGrantKind(d.pop("kind"))
+
+
+
 
         instance_id = d.pop("instance_id")
 
@@ -244,6 +255,7 @@ class BreakGlassGrant:
 
         break_glass_grant = cls(
             id=id,
+            kind=kind,
             instance_id=instance_id,
             project_id=project_id,
             owner_id=owner_id,

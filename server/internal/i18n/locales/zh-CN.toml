@@ -377,3 +377,41 @@ other = """你好，
 other = "新的租户注册待审批：{{.Tenant}}"
 [notification.signup_pending.body]
 other = "{{.Email}} 申请注册租户「{{.Tenant}}」（{{.Slug}}），请在平台管理的注册申请中批准或拒绝。"
+
+[notification.share_granted.title]
+other = "{{.Owner}} 把实例「{{.Instance}}」只读分享给了你"
+[notification.share_granted.body]
+other = "你可以只读查看实例「{{.Instance}}」的会话，到期时间 {{.ExpiresAt}}。"
+[mail.share_granted.subject]
+other = "{{.Owner}} 把实例「{{.Instance}}」只读分享给了你"
+[mail.share_granted.body]
+other = """你好，
+
+{{.Owner}} 把实例「{{.Instance}}」只读分享给了你，到期时间 {{.ExpiresAt}}。
+{{.Reason}}
+
+打开查看：
+{{.URL}}
+"""
+[notification.share_revoked.title]
+other = "实例「{{.Instance}}」的只读分享已收回"
+[notification.share_revoked.body]
+other = "实例「{{.Instance}}」对 {{.Requester}} 的只读分享已结束。"
+[mail.share_revoked.subject]
+other = "实例「{{.Instance}}」的只读分享已收回"
+[mail.share_revoked.body]
+other = """你好，
+
+实例「{{.Instance}}」对 {{.Requester}} 的只读分享已结束。
+"""
+[notification.share_expired.title]
+other = "实例「{{.Instance}}」的只读分享已到期"
+[notification.share_expired.body]
+other = "实例「{{.Instance}}」的只读分享已到期，需要时请让所有者重新分享。"
+[mail.share_expired.subject]
+other = "实例「{{.Instance}}」的只读分享已到期"
+[mail.share_expired.body]
+other = """你好，
+
+实例「{{.Instance}}」的只读分享已到期，需要时请让所有者重新分享。
+"""

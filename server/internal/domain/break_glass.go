@@ -77,3 +77,45 @@ func BreakGlassStart(mode string, minutes int, now time.Time) (status string, de
 	e := now.Add(time.Duration(minutes) * time.Minute)
 	return BreakGlassActive, nil, &now, &e
 }
+
+// 授权的类型：受控访问（管理员）与只读分享（所有者，M6 S1）。
+const (
+	GrantKindBreakGlass = "break_glass"
+	GrantKindShare      = "share"
+)
+
+// 只读分享的取值范围。
+const (
+	ShareMaxMinutes     = 7 * 24 * 60
+	ShareDefaultMinutes = 24 * 60
+)
+
+// 只读分享的校验错误。
+var (
+	ErrShareNote     = errors.New("note must be at most 500 characters")
+	ErrShareDuration = errors.New("duration_minutes must be between 15 and 10080")
+)
+
+// ShareRequest 是所有者发起的只读分享。
+type ShareRequest struct {
+	GranteeID         string
+	Note              string
+	DurationMinutes   int
+	IncludeFilesystem bool
+}
+
+// Normalize 校验并补全分享：备注可选且不超过 500 字；时长为 0 时取 1 天，最长 7 天。
+func (r ShareRequest) Normalize() (ShareRequest, error) {
+	r.Note = strings.TrimSpace(r.Note)
+	r.GranteeID = strings.TrimSpace(r.GranteeID)
+	if utf8.RuneCountInString(r.Note) > 500 {
+		return r, ErrShareNote
+	}
+	if r.DurationMinutes == 0 {
+		r.DurationMinutes = ShareDefaultMinutes
+	}
+	if r.DurationMinutes < BreakGlassMinMinutes || r.DurationMinutes > ShareMaxMinutes {
+		return r, ErrShareDuration
+	}
+	return r, nil
+}

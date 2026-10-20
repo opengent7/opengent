@@ -549,6 +549,18 @@ func (r *BreakGlassResource) CreateGrant(ctx context.Context, instance gen.Insta
 	return resp.JSON201, nil
 }
 
+// CreateInstanceShare 调用 createInstanceShare（POST /instances/{instance}/shares）。
+func (r *BreakGlassResource) CreateInstanceShare(ctx context.Context, instance gen.InstancePath, body gen.CreateInstanceShareJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
+	resp, err := r.c.raw.CreateInstanceShareWithResponse(ctx, instance, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
 // DenyGrant 调用 denyBreakGlassGrant（POST /break-glass-grants/{grant}:deny）。
 func (r *BreakGlassResource) DenyGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.BreakGlassGrant, error) {
 	resp, err := r.c.raw.DenyBreakGlassGrantWithResponse(ctx, grant, nil, reqEditors...)
@@ -2999,6 +3011,7 @@ var operationTable = map[string]struct{ Method, Path string }{
 	"createGatewayTicket":           {"POST", "/instances/{instance}/gateway-tickets"},
 	"createInstance":                {"POST", "/instances"},
 	"createInstanceClass":           {"POST", "/instance-classes"},
+	"createInstanceShare":           {"POST", "/instances/{instance}/shares"},
 	"createMcpServer":               {"POST", "/mcp-servers"},
 	"createModelProvider":           {"POST", "/model-providers"},
 	"createMyAPIToken":              {"POST", "/me/api-tokens"},

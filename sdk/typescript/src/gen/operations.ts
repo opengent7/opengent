@@ -134,6 +134,11 @@ export const operations = {
       path: "/instances/{instance}/break-glass-grants",
       operationId: "createBreakGlassGrant",
     },
+    createInstanceShare: {
+      method: "post",
+      path: "/instances/{instance}/shares",
+      operationId: "createInstanceShare",
+    },
     denyGrant: {
       method: "post",
       path: "/break-glass-grants/{grant}:deny",

@@ -264,6 +264,24 @@ func (e BreakGlassGrantApprovalMode) Valid() bool {
 	}
 }
 
+// Defines values for BreakGlassGrantKind.
+const (
+	BreakGlassGrantKindBreakGlass BreakGlassGrantKind = "break_glass"
+	BreakGlassGrantKindShare      BreakGlassGrantKind = "share"
+)
+
+// Valid indicates whether the value is a known member of the BreakGlassGrantKind enum.
+func (e BreakGlassGrantKind) Valid() bool {
+	switch e {
+	case BreakGlassGrantKindBreakGlass:
+		return true
+	case BreakGlassGrantKindShare:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BreakGlassGrantStatus.
 const (
 	BreakGlassGrantStatusActive  BreakGlassGrantStatus = "active"
@@ -3264,6 +3282,24 @@ func (e ListBreakGlassGrantsParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListBreakGlassGrantsParamsKind.
+const (
+	ListBreakGlassGrantsParamsKindBreakGlass ListBreakGlassGrantsParamsKind = "break_glass"
+	ListBreakGlassGrantsParamsKindShare      ListBreakGlassGrantsParamsKind = "share"
+)
+
+// Valid indicates whether the value is a known member of the ListBreakGlassGrantsParamsKind enum.
+func (e ListBreakGlassGrantsParamsKind) Valid() bool {
+	switch e {
+	case ListBreakGlassGrantsParamsKindBreakGlass:
+		return true
+	case ListBreakGlassGrantsParamsKindShare:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SetEgressPresetParamsPreset.
 const (
 	AgentEndpoints  SetEgressPresetParamsPreset = "agent_endpoints"
@@ -3791,6 +3827,9 @@ type BreakGlassGrant struct {
 	IncludeFilesystem bool       `json:"include_filesystem"`
 	InstanceId        string     `json:"instance_id"`
 
+	// Kind `share` 时 `requester_id` 是被分享人，`reason` 是所有者的备注（可为空）
+	Kind BreakGlassGrantKind `json:"kind"`
+
 	// OwnerId 申请时的实例所有者
 	OwnerId     string                `json:"owner_id"`
 	ProjectId   string                `json:"project_id"`
@@ -3803,6 +3842,9 @@ type BreakGlassGrant struct {
 
 // BreakGlassGrantApprovalMode 申请时租户的审批方式
 type BreakGlassGrantApprovalMode string
+
+// BreakGlassGrantKind `share` 时 `requester_id` 是被分享人，`reason` 是所有者的备注（可为空）
+type BreakGlassGrantKind string
 
 // BreakGlassGrantStatus defines model for BreakGlassGrant.Status.
 type BreakGlassGrantStatus string
@@ -3990,6 +4032,17 @@ type CreateInstanceRequest struct {
 
 	// TargetId 指定机器（必须是项目可用的机器）；省略时由调度器选择
 	TargetId *string `json:"target_id,omitempty"`
+}
+
+// CreateInstanceShareRequest defines model for CreateInstanceShareRequest.
+type CreateInstanceShareRequest struct {
+	// DurationMinutes 默认 1440（1 天）
+	DurationMinutes *int   `json:"duration_minutes,omitempty"`
+	GranteeId       string `json:"grantee_id"`
+
+	// IncludeFilesystem 是否允许只读查看文件（`filesystem:read`），默认 false
+	IncludeFilesystem *bool   `json:"include_filesystem,omitempty"`
+	Note              *string `json:"note,omitempty"`
 }
 
 // CreateMcpServerRequest defines model for CreateMcpServerRequest.
@@ -6831,7 +6884,10 @@ type GetSSORouteParams struct {
 type ListBreakGlassGrantsParams struct {
 	InstanceId *string                           `form:"instance_id,omitempty" json:"instance_id,omitempty"`
 	Status     *ListBreakGlassGrantsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
-	PageSize   *PageSize                         `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// Kind `break_glass`（受控访问）或 `share`（只读分享，M6 S1）；不填返回两者
+	Kind     *ListBreakGlassGrantsParamsKind `form:"kind,omitempty" json:"kind,omitempty"`
+	PageSize *PageSize                       `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
@@ -6842,6 +6898,9 @@ type ListBreakGlassGrantsParams struct {
 
 // ListBreakGlassGrantsParamsStatus defines parameters for ListBreakGlassGrants.
 type ListBreakGlassGrantsParamsStatus string
+
+// ListBreakGlassGrantsParamsKind defines parameters for ListBreakGlassGrants.
+type ListBreakGlassGrantsParamsKind string
 
 // GetBreakGlassGrantParams defines parameters for GetBreakGlassGrant.
 type GetBreakGlassGrantParams struct {
@@ -7184,6 +7243,15 @@ type ListInstanceSecretBindingsParams struct {
 
 // SetInstanceSecretBindingsParams defines parameters for SetInstanceSecretBindings.
 type SetInstanceSecretBindingsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateInstanceShareParams defines parameters for CreateInstanceShare.
+type CreateInstanceShareParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -8532,6 +8600,9 @@ type SetInstanceCapabilitiesJSONRequestBody = SetInstanceCapabilitiesRequest
 // SetInstanceSecretBindingsJSONRequestBody defines body for SetInstanceSecretBindings for application/json ContentType.
 type SetInstanceSecretBindingsJSONRequestBody = SetSecretBindingsRequest
 
+// CreateInstanceShareJSONRequestBody defines body for CreateInstanceShare for application/json ContentType.
+type CreateInstanceShareJSONRequestBody = CreateInstanceShareRequest
+
 // ArchiveInstanceJSONRequestBody defines body for ArchiveInstance for application/json ContentType.
 type ArchiveInstanceJSONRequestBody = ArchiveInstanceRequest
 
@@ -9838,6 +9909,30 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /instances/{instance}/secret-bindings (the `SetInstanceSecretBindings` operationId).
 	SetInstanceSecretBindings(ctx context.Context, instance string, params *SetInstanceSecretBindingsParams, body SetInstanceSecretBindingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateInstanceShareWithBody 只读分享实例
+	//
+	// 只读分享（M6 S1）。实例所有者把实例限时（15 分钟–7 天，默认 1 天）只读分享给同项目的有效成员，立即生效并通知被分享人。
+	// 结果是 `kind` 为 `share` 的授权：`requester_id` 是被分享人，被分享人用 `POST /break-glass-grants/{id}:connect` 进入，
+	// 所有者用 `:revoke` 随时收回；被分享人离开项目后 Gateway 立即拒绝。管理员不能代所有者分享。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_ARGUMENT`（被分享人不是项目成员）、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /instances/{instance}/shares (the `CreateInstanceShare` operationId).
+	CreateInstanceShareWithBody(ctx context.Context, instance InstancePath, params *CreateInstanceShareParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateInstanceShare 只读分享实例
+	//
+	// 只读分享（M6 S1）。实例所有者把实例限时（15 分钟–7 天，默认 1 天）只读分享给同项目的有效成员，立即生效并通知被分享人。
+	// 结果是 `kind` 为 `share` 的授权：`requester_id` 是被分享人，被分享人用 `POST /break-glass-grants/{id}:connect` 进入，
+	// 所有者用 `:revoke` 随时收回；被分享人离开项目后 Gateway 立即拒绝。管理员不能代所有者分享。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_ARGUMENT`（被分享人不是项目成员）、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /instances/{instance}/shares (the `CreateInstanceShare` operationId).
+	CreateInstanceShare(ctx context.Context, instance InstancePath, params *CreateInstanceShareParams, body CreateInstanceShareJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListInstanceSnapshots 实例的快照
 	//
@@ -14108,6 +14203,50 @@ func (c *Client) SetInstanceSecretBindingsWithBody(ctx context.Context, instance
 // Corresponds with PUT /instances/{instance}/secret-bindings (the `SetInstanceSecretBindings` operationId).
 func (c *Client) SetInstanceSecretBindings(ctx context.Context, instance string, params *SetInstanceSecretBindingsParams, body SetInstanceSecretBindingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetInstanceSecretBindingsRequest(c.Server, instance, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateInstanceShareWithBody 只读分享实例
+//
+// 只读分享（M6 S1）。实例所有者把实例限时（15 分钟–7 天，默认 1 天）只读分享给同项目的有效成员，立即生效并通知被分享人。
+// 结果是 `kind` 为 `share` 的授权：`requester_id` 是被分享人，被分享人用 `POST /break-glass-grants/{id}:connect` 进入，
+// 所有者用 `:revoke` 随时收回；被分享人离开项目后 Gateway 立即拒绝。管理员不能代所有者分享。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_ARGUMENT`（被分享人不是项目成员）、`CONFLICT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /instances/{instance}/shares (the `CreateInstanceShare` operationId).
+func (c *Client) CreateInstanceShareWithBody(ctx context.Context, instance InstancePath, params *CreateInstanceShareParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateInstanceShareRequestWithBody(c.Server, instance, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateInstanceShare 只读分享实例
+//
+// 只读分享（M6 S1）。实例所有者把实例限时（15 分钟–7 天，默认 1 天）只读分享给同项目的有效成员，立即生效并通知被分享人。
+// 结果是 `kind` 为 `share` 的授权：`requester_id` 是被分享人，被分享人用 `POST /break-glass-grants/{id}:connect` 进入，
+// 所有者用 `:revoke` 随时收回；被分享人离开项目后 Gateway 立即拒绝。管理员不能代所有者分享。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_ARGUMENT`（被分享人不是项目成员）、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /instances/{instance}/shares (the `CreateInstanceShare` operationId).
+func (c *Client) CreateInstanceShare(ctx context.Context, instance InstancePath, params *CreateInstanceShareParams, body CreateInstanceShareJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateInstanceShareRequest(c.Server, instance, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -20601,6 +20740,18 @@ func NewListBreakGlassGrantsRequest(server string, params *ListBreakGlassGrantsP
 
 		}
 
+		if params.Kind != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "kind", *params.Kind, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.PageSize != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
@@ -23112,6 +23263,77 @@ func NewSetInstanceSecretBindingsRequestWithBody(server string, instance string,
 	}
 
 	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateInstanceShareRequest calls the generic CreateInstanceShare builder with application/json body
+func NewCreateInstanceShareRequest(server string, instance InstancePath, params *CreateInstanceShareParams, body CreateInstanceShareJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateInstanceShareRequestWithBody(server, instance, params, "application/json", bodyReader)
+}
+
+// NewCreateInstanceShareRequestWithBody constructs an http.Request for the CreateInstanceShare method, with any body, and a specified content type
+func NewCreateInstanceShareRequestWithBody(server string, instance InstancePath, params *CreateInstanceShareParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s/shares", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -34311,6 +34533,30 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /instances/{instance}/secret-bindings (the `SetInstanceSecretBindings` operationId).
 	SetInstanceSecretBindingsWithResponse(ctx context.Context, instance string, params *SetInstanceSecretBindingsParams, body SetInstanceSecretBindingsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetInstanceSecretBindingsResp, error)
 
+	// CreateInstanceShareWithBodyWithResponse 只读分享实例
+	//
+	// 只读分享（M6 S1）。实例所有者把实例限时（15 分钟–7 天，默认 1 天）只读分享给同项目的有效成员，立即生效并通知被分享人。
+	// 结果是 `kind` 为 `share` 的授权：`requester_id` 是被分享人，被分享人用 `POST /break-glass-grants/{id}:connect` 进入，
+	// 所有者用 `:revoke` 随时收回；被分享人离开项目后 Gateway 立即拒绝。管理员不能代所有者分享。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_ARGUMENT`（被分享人不是项目成员）、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}/shares (the `CreateInstanceShare` operationId).
+	CreateInstanceShareWithBodyWithResponse(ctx context.Context, instance InstancePath, params *CreateInstanceShareParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateInstanceShareResp, error)
+
+	// CreateInstanceShareWithResponse 只读分享实例
+	//
+	// 只读分享（M6 S1）。实例所有者把实例限时（15 分钟–7 天，默认 1 天）只读分享给同项目的有效成员，立即生效并通知被分享人。
+	// 结果是 `kind` 为 `share` 的授权：`requester_id` 是被分享人，被分享人用 `POST /break-glass-grants/{id}:connect` 进入，
+	// 所有者用 `:revoke` 随时收回；被分享人离开项目后 Gateway 立即拒绝。管理员不能代所有者分享。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_ARGUMENT`（被分享人不是项目成员）、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}/shares (the `CreateInstanceShare` operationId).
+	CreateInstanceShareWithResponse(ctx context.Context, instance InstancePath, params *CreateInstanceShareParams, body CreateInstanceShareJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateInstanceShareResp, error)
+
 	// ListInstanceSnapshotsWithResponse 实例的快照
 	//
 	// 实例所有者、所在项目的项目管理员或租户管理员（PRD §5.3.7）。最新的在前。`size_bytes` 是对象存储中的密文大小，
@@ -41553,6 +41799,82 @@ func (r SetInstanceSecretBindingsResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetInstanceSecretBindingsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateInstanceShareResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *BreakGlassGrant
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateInstanceShareResp) GetJSON201() *BreakGlassGrant {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateInstanceShareResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateInstanceShareResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateInstanceShareResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateInstanceShareResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateInstanceShareResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateInstanceShareResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateInstanceShareResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateInstanceShareResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateInstanceShareResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -54939,6 +55261,42 @@ func (c *ClientWithResponses) SetInstanceSecretBindingsWithResponse(ctx context.
 	return ParseSetInstanceSecretBindingsResp(rsp)
 }
 
+// CreateInstanceShareWithBodyWithResponse 只读分享实例
+//
+// 只读分享（M6 S1）。实例所有者把实例限时（15 分钟–7 天，默认 1 天）只读分享给同项目的有效成员，立即生效并通知被分享人。
+// 结果是 `kind` 为 `share` 的授权：`requester_id` 是被分享人，被分享人用 `POST /break-glass-grants/{id}:connect` 进入，
+// 所有者用 `:revoke` 随时收回；被分享人离开项目后 Gateway 立即拒绝。管理员不能代所有者分享。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_ARGUMENT`（被分享人不是项目成员）、`CONFLICT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}/shares (the `CreateInstanceShare` operationId).
+func (c *ClientWithResponses) CreateInstanceShareWithBodyWithResponse(ctx context.Context, instance InstancePath, params *CreateInstanceShareParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateInstanceShareResp, error) {
+	rsp, err := c.CreateInstanceShareWithBody(ctx, instance, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateInstanceShareResp(rsp)
+}
+
+// CreateInstanceShareWithResponse 只读分享实例
+//
+// 只读分享（M6 S1）。实例所有者把实例限时（15 分钟–7 天，默认 1 天）只读分享给同项目的有效成员，立即生效并通知被分享人。
+// 结果是 `kind` 为 `share` 的授权：`requester_id` 是被分享人，被分享人用 `POST /break-glass-grants/{id}:connect` 进入，
+// 所有者用 `:revoke` 随时收回；被分享人离开项目后 Gateway 立即拒绝。管理员不能代所有者分享。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_ARGUMENT`（被分享人不是项目成员）、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}/shares (the `CreateInstanceShare` operationId).
+func (c *ClientWithResponses) CreateInstanceShareWithResponse(ctx context.Context, instance InstancePath, params *CreateInstanceShareParams, body CreateInstanceShareJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateInstanceShareResp, error) {
+	rsp, err := c.CreateInstanceShare(ctx, instance, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateInstanceShareResp(rsp)
+}
+
 // ListInstanceSnapshotsWithResponse 实例的快照
 //
 // 实例所有者、所在项目的项目管理员或租户管理员（PRD §5.3.7）。最新的在前。`size_bytes` 是对象存储中的密文大小，
@@ -62491,6 +62849,67 @@ func ParseSetInstanceSecretBindingsResp(rsp *http.Response) (*SetInstanceSecretB
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateInstanceShareResp parses an HTTP response from a CreateInstanceShareWithResponse call
+func ParseCreateInstanceShareResp(rsp *http.Response) (*CreateInstanceShareResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateInstanceShareResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest BreakGlassGrant
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
 		var dest Error

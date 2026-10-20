@@ -59,6 +59,7 @@ test.describe("break-glass controlled access", () => {
     const state = await mockApi(page, { persona: "member" });
     state.breakGlassGrants.push({
       id: "bgg_pending",
+      kind: "break_glass",
       instance_id: "ins_bob-dev",
       project_id: "prj_web",
       owner_id: "usr_1",

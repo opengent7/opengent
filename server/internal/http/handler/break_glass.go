@@ -29,7 +29,7 @@ func textPtr(t pgtype.Text) *string {
 
 func breakGlassDTO(g sqlc.BreakGlassGrant) gen.BreakGlassGrant {
 	return gen.BreakGlassGrant{
-		Id: g.ID, InstanceId: g.InstanceID, ProjectId: g.ProjectID, OwnerId: g.OwnerID, RequesterId: g.RequesterID,
+		Id: g.ID, Kind: gen.BreakGlassGrantKind(g.Kind), InstanceId: g.InstanceID, ProjectId: g.ProjectID, OwnerId: g.OwnerID, RequesterId: g.RequesterID,
 		Reason: g.Reason, DurationMinutes: int(g.DurationMinutes), IncludeFilesystem: g.IncludeFilesystem,
 		ApprovalMode: gen.BreakGlassGrantApprovalMode(g.ApprovalMode), Status: gen.BreakGlassGrantStatus(g.Status),
 		ApprovalDeadline: timePtr(g.ApprovalDeadline), ActivatedAt: timePtr(g.ActivatedAt), ExpiresAt: timePtr(g.ExpiresAt),
@@ -55,7 +55,7 @@ func (a *API) CreateBreakGlassGrant(ctx context.Context, req gen.CreateBreakGlas
 // ListBreakGlassGrants 返回调用者能看到的受控访问授权。
 func (a *API) ListBreakGlassGrants(ctx context.Context, req gen.ListBreakGlassGrantsRequestObject) (gen.ListBreakGlassGrantsResponseObject, error) {
 	page, err := a.BreakGlass.List(ctx, service.BreakGlassFilter{
-		InstanceID: deref(req.Params.InstanceId), Status: string(deref(req.Params.Status)),
+		InstanceID: deref(req.Params.InstanceId), Status: string(deref(req.Params.Status)), Kind: string(deref(req.Params.Kind)),
 	}, deref(req.Params.PageSize), deref(req.Params.PageToken))
 	if err != nil {
 		return nil, err
@@ -116,4 +116,19 @@ func (a *API) ConnectBreakGlassGrant(ctx context.Context, req gen.ConnectBreakGl
 	return gen.ConnectBreakGlassGrant200JSONResponse{
 		EnvironmentUrl: out.EnvironmentURL, PairingUrl: out.PairingURL, PairingCredential: out.Credential, ExpiresAt: out.ExpiresAt,
 	}, nil
+}
+
+// CreateInstanceShare 由实例所有者只读分享实例（M6 S1）。
+func (a *API) CreateInstanceShare(ctx context.Context, req gen.CreateInstanceShareRequestObject) (gen.CreateInstanceShareResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	g, err := a.BreakGlass.CreateShare(ctx, req.Instance, domain.ShareRequest{
+		GranteeID: b.GranteeId, Note: deref(b.Note), DurationMinutes: deref(b.DurationMinutes), IncludeFilesystem: deref(b.IncludeFilesystem),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateInstanceShare201JSONResponse(breakGlassDTO(g)), nil
 }

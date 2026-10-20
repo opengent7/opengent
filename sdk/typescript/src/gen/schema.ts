@@ -522,6 +522,34 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/instances/{instance}/shares": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 只读分享实例
+     * @description 只读分享（M6 S1）。实例所有者把实例限时（15 分钟–7 天，默认 1 天）只读分享给同项目的有效成员，立即生效并通知被分享人。
+     *     结果是 `kind` 为 `share` 的授权：`requester_id` 是被分享人，被分享人用 `POST /break-glass-grants/{id}:connect` 进入，
+     *     所有者用 `:revoke` 随时收回；被分享人离开项目后 Gateway 立即拒绝。管理员不能代所有者分享。
+     *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是所有者）、`INVALID_ARGUMENT`（被分享人不是项目成员）、`CONFLICT`。
+     */
+    post: operations["createInstanceShare"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/break-glass-grants": {
     parameters: {
       query?: never;
@@ -6578,6 +6606,11 @@ export interface components {
     };
     BreakGlassGrant: {
       id: string;
+      /**
+       * @description `share` 时 `requester_id` 是被分享人，`reason` 是所有者的备注（可为空）
+       * @enum {string}
+       */
+      kind: "break_glass" | "share";
       instance_id: string;
       project_id: string;
       /** @description 申请时的实例所有者 */
@@ -6611,6 +6644,14 @@ export interface components {
       revoked_by?: string;
       /** Format: date-time */
       created_at: string;
+    };
+    CreateInstanceShareRequest: {
+      grantee_id: string;
+      note?: string;
+      /** @description 默认 1440（1 天） */
+      duration_minutes?: number;
+      /** @description 是否允许只读查看文件（`filesystem:read`），默认 false */
+      include_filesystem?: boolean;
     };
     CreateBreakGlassGrantRequest: {
       reason: string;
@@ -8385,11 +8426,56 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  createInstanceShare: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "grantee_id": "usr_01j9z3k4m5n6p7q8r9s0t1v2w3",
+         *       "note": "帮我看看这个回合",
+         *       "duration_minutes": 1440
+         *     }
+         */
+        "application/json": components["schemas"]["CreateInstanceShareRequest"];
+      };
+    };
+    responses: {
+      /** @description 已分享 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BreakGlassGrant"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
   listBreakGlassGrants: {
     parameters: {
       query?: {
         instance_id?: string;
         status?: "pending" | "active" | "denied" | "expired" | "revoked";
+        /** @description `break_glass`（受控访问）或 `share`（只读分享，M6 S1）；不填返回两者 */
+        kind?: "break_glass" | "share";
         page_size?: components["parameters"]["PageSize"];
         /** @description 上一页响应中的 `next_page_token` */
         page_token?: components["parameters"]["PageToken"];
