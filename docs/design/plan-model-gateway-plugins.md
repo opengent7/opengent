@@ -1,6 +1,6 @@
 # OpenGent 自有模型网关与外部插件设计及实施计划
 
-> 状态：草稿（评审中）
+> 状态：进行中（产品负责人 2026-10-20 确认方案；实施前按当前代码核对）
 > 最后核对：2026-10-17（补充与 D-057 凭据代换最小版的关系）
 > 关联代码：server/internal/service/model_provider.go、server/internal/runtimeagent/、server/internal/authz/、server/api/openapi.yaml、t3code/packages/provider-core/
 
