@@ -1,7 +1,7 @@
 # 离线部署包
 
-> 状态：进行中
-> 最后核对：2026-10-19（M5 D1：构建与安装脚本；无外网环境的安装验收待测试机）
+> 状态：有效
+> 最后核对：2026-10-20（M5 D2：无外网主机上的安装验收通过）
 > 关联代码：scripts/build-offline-bundle.sh、deploy/offline/install.sh、deploy/compose/、deploy/helm/、deploy/docker/Dockerfile
 
 用于没有外网的内网环境（PRD §12.4）。在能联网的机器上构建部署包，拷贝到内网主机后执行包内的 `install.sh`，安装过程不访问外网。
@@ -26,6 +26,11 @@ make offline-bundle VERSION=v0.2.0 RUNTIME_IMAGE=registry.example.com/opengent/r
 
 平台镜像默认从已发布的仓库（`registry.cn-hangzhou.aliyuncs.com/opengent`）按版本标签拉取，Runtime 镜像必须以 digest 指定。
 
+构建机注意事项：
+
+- **目标架构：** 在 Apple Silicon 的 OrbStack / Docker Desktop 上为 amd64 构建时，本机已有的同名多架构镜像可能使拉取报 `cannot overwrite digest`。可以让 Docker 命令在一台目标架构的主机上执行：`DOCKER_HOST=ssh://root@<amd64 主机> make offline-bundle …`。镜像在该主机上构建、拉取并导出，其余步骤（git、SDK 打包）仍在本机。这台主机之后不能直接用于"无外网验收"，因为镜像已经在它本地，验收前要先删除包内的这些镜像。
+- **Python SDK：** 访问 PyPI 受限时设置 `UV_INDEX_URL`（例如 `https://mirrors.aliyun.com/pypi/simple/`）。
+
 ## 安装
 
 解开包后在包目录中执行：
@@ -43,4 +48,8 @@ make offline-bundle VERSION=v0.2.0 RUNTIME_IMAGE=registry.example.com/opengent/r
 - **Node Agent：** 在其他主机上安装时，Gateway 镜像已内置安装脚本与二进制，平台给出的安装命令从平台自身下载。出站代理镜像用 `--egress-image` 指向内网可拉取的地址。
 - **Runtime 镜像：** 节点必须能拉取。单机部署时，平台自带的镜像仓库只在回环上发布，需要把它发布给节点，或推送到节点能访问的仓库。
 - **Agent 认证与模型：** 实例访问模型服务需要内网可达的模型网关，按出站规则放行。
-- **当前限制：** 尚未在无外网的主机上完整验收（计划见 `plan-m5-enhancements.md` D 线）。
+- **验收记录（2026-10-20）：** 测试主机（Debian 13、Docker CE 29.7.2）用 nftables 拒绝全部外网与代理访问，只放行回环与内网。在这种状态下依次完成：
+  1. `install.sh verify` 与 `install.sh compose`；
+  2. 以 `ogctl e2e-m1a prepare` 创建租户、成员与项目，用平台自带仓库中的 digest 登记 Runtime；
+  3. 用包内二进制以 `scripts/install-node.sh --binary … --egress-image 127.0.0.1:5000/opengent/egress:<版本>` 离线接入本机 Docker 节点；
+  4. 用 `ogctl e2e-m1a m5` 创建实例、在真实 T3 上兑换成员与受控访问凭据、吊销后断开。
