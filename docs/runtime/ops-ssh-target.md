@@ -1,7 +1,7 @@
 # SSH 主机目标运维
 
 > 状态：有效
-> 最后核对：2026-10-19（共享 rootfs 只读隔离、原子发布与删除失败保护）
+> 最后核对：2026-10-20（SELinux 主机：Runtime 目录标为 bin_t；Rocky 9 验收）
 > 关联代码：server/internal/provider/systemd/、server/internal/service/target_ssh_install.go、server/internal/pkg/netns/、server/internal/app/node.go、server/cmd/node/、server/cmd/og-init/main.go、deploy/scripts/install-node.sh
 
 SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机（包括装不了 Docker 的 VPS）。实例与 Docker 目标运行同一个 Runtime 镜像、og-init 与 Runtime Agent，快照、重建、凭据代换与 Skill / MCP 同步的行为相同。实现决策见 D-065。
@@ -22,8 +22,12 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 - 数据目录（默认 `/var/lib/opengent`）至少有 20 GiB 空闲空间。每个 Runtime 版本展平后约占 1–2 GB。
 - 能访问平台的注册服务与 Tunnel Hub，以及 Runtime 镜像所在的仓库：回环与私有地址上的仓库使用明文 HTTP，其他仓库用 `--insecure-registries` 声明。
 - 不需要 Docker 和 nftables。主机上已装 Docker 时，安装脚本会提示改用 Docker 模式以获得更强的隔离。
+- 启用 SELinux 的主机（Rocky / RHEL / Alma）需要 `semanage`（`policycoreutils-python-utils`）。
+  - 安装脚本会添加持久的文件上下文规则，把 `<数据目录>/runtimes` 标为 `bin_t` 并执行 `restorecon`。否则 `/var/lib` 下默认的 `var_lib_t` 不允许 systemd 执行，实例单元会以 `203/EXEC` 失败。
+  - 新展平的镜像继承这个标签；由它启动的实例单元与普通系统服务一样不受 SELinux 限制。
+  - `uninstall-node.sh --purge` 会删除这条规则。
 
-已验收的发行版：Ubuntu 22.04、Ubuntu 24.04、Debian 12。
+已验收的发行版：Ubuntu 22.04、Ubuntu 24.04、Debian 12、Debian 13、Rocky Linux 9（9.8，SELinux enforcing）。
 
 ## 接入
 
@@ -79,6 +83,7 @@ Node Agent 在每个实例的网络命名空间里创建出站入口，与实例
 ## 排障
 
 - 实例日志：`journalctl -u opengent-instance-<实例 ID>`；Node Agent 日志：`journalctl -u opengent-node`。
+- 实例单元反复以 `status=203/EXEC` 重启：多半是 SELinux 拒绝执行（`ausearch -m AVC` 中有 `init_t` 对 `var_lib_t` 的 `execute` 拒绝）。检查 `ls -Z <数据目录>/runtimes` 是否为 `bin_t`，不是时重新运行安装脚本，或手动执行 `semanage fcontext -a -t bin_t '<数据目录>/runtimes(/.*)?' && restorecon -R <数据目录>/runtimes`。
 - 在实例中执行命令（以实例用户身份）：
   ```
   sudo nsenter -t $(systemctl show -p MainPID --value <单元>) -m -n -r -w -S <UID> -G <UID> sh
