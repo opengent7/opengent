@@ -21,6 +21,8 @@ import (
 
 // e2eState 在 prepare 与 verify 两个阶段之间传递（文件权限 0600，含测试账号的密码）。
 type e2eState struct {
+	// Pool 表示机器接入在平台资源池中（M6 R）：节点列表只有超级管理员在资源池租户中可见。
+	Pool          bool   `json:"pool,omitempty"`
 	SuperEmail    string `json:"super_email"`
 	SuperPassword string `json:"super_password"`
 	Tenant        string `json:"tenant"`
@@ -74,6 +76,7 @@ func e2e(c *client, args []string) error {
 	features := fs.String("runtime-features", "", "comma-separated Runtime features to declare, e.g. trusted_issuer (prepare)")
 	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
 	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
+	pool := fs.Bool("pool", false, "connect the machine in the platform resource pool (super admin, tenant platform-pool) and grant it to the e2e tenant; docker or kubernetes only, instances run in gVisor (prepare; M6 R)")
 	sandboxLevel := fs.String("sandbox-level", "standard", "sandbox level of the instance classes, e.g. gvisor (prepare; Docker needs runsc on the host)")
 	targetType := fs.String("target-type", "docker", "machine type to connect: docker (prints opengent-node register arguments), kubernetes (prints helm --set-string arguments for the Operator chart; M2 K3) or sandbox (connects OPENGENT_E2E_SANDBOX_ENDPOINT as an OpenSandbox target; prints nothing) (prepare)")
 	checkEgress := fs.Bool("check-egress", false, "verify the egress proxy inside the instance with docker exec (verify)")
@@ -108,7 +111,7 @@ func e2e(c *client, args []string) error {
 		if err != nil {
 			return err
 		}
-		return prepare(c, *stateFile, *image, splitList(*features), *mailpit, *superEmail, *targetType, *sandboxLevel, initial)
+		return prepare(c, *stateFile, *image, splitList(*features), *mailpit, *superEmail, *targetType, *sandboxLevel, *pool, initial)
 	case "verify", "bench", "accept", "m2", "m5", "k8s-api-target", "k8s-api-credential", "target-ready", "k8s-api-revoke", "k8s-tunnel-outage", "ssh-target":
 		var s e2eState
 		b, err := os.ReadFile(*stateFile)
@@ -193,7 +196,7 @@ func createTenant(c *client, super, slug string) (adminEmail, adminPassword stri
 	return adminEmail, adminPassword, err
 }
 
-func prepare(c *client, stateFile, image string, features []string, mailpit, superEmail, targetType, sandboxLevel, initial string) error {
+func prepare(c *client, stateFile, image string, features []string, mailpit, superEmail, targetType, sandboxLevel string, pool bool, initial string) error {
 	s := e2eState{SuperEmail: superEmail}
 	suffix := randHex(3)
 
@@ -281,13 +284,38 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 	if targetType == "sandbox" {
 		return prepareSandbox(c, admin, &s, stateFile)
 	}
-	step("tenant admin connects a " + targetType + " machine")
-	r = c.call(http.MethodPost, "/targets", map[string]any{"name": "local-" + targetType, "type": targetType}, as(admin, s.Tenant))
+	owner := as(admin, s.Tenant)
+	if pool {
+		// 平台资源池（M6 R）：超级管理员在系统租户中接入机器，再分配给 e2e 租户；实例至少运行在 gVisor 中。
+		if targetType != "docker" && targetType != "kubernetes" {
+			return errors.New("--pool needs a docker or kubernetes target")
+		}
+		owner = as(super, poolTenant)
+		step("super admin connects a " + targetType + " machine in the platform pool")
+	} else {
+		step("tenant admin connects a " + targetType + " machine")
+	}
+	r = c.call(http.MethodPost, "/targets", map[string]any{"name": "local-" + targetType, "type": targetType}, owner)
 	if err := expect("create target", r, http.StatusCreated, ""); err != nil {
 		return err
 	}
 	s.Target = r.str("id")
-	r = c.call(http.MethodPost, "/targets/"+s.Target+"/registration-tokens", nil, as(admin, s.Tenant))
+	if pool {
+		s.Pool = true
+		if r.str("min_sandbox_level") != "gvisor" {
+			return fmt.Errorf("pool target must require gvisor, got %q", r.str("min_sandbox_level"))
+		}
+		step("super admin grants the pool machine to the tenant")
+		tenantID := c.call(http.MethodGet, "/tenants/"+s.Tenant, nil, as(admin, "")).str("id")
+		if err := expect("grant pool machine", c.call(http.MethodPost, "/pool-grants",
+			map[string]any{"target_id": s.Target, "tenant_id": tenantID}, as(super, "")), http.StatusCreated, ""); err != nil {
+			return err
+		}
+		if err := expectPoolVisibility(c, as(admin, s.Tenant), as(super, s.OtherTenant), s.Target); err != nil {
+			return err
+		}
+	}
+	r = c.call(http.MethodPost, "/targets/"+s.Target+"/registration-tokens", nil, owner)
 	if err := expect("registration token", r, http.StatusCreated, ""); err != nil {
 		return err
 	}
@@ -311,6 +339,25 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 	// 标准输出只有 opengent-node register（或 helm）的参数，供脚本执行注册。
 	fmt.Println(args)
 	return nil
+}
+
+// poolTenant 是平台资源池的系统租户（M6 R）。
+const poolTenant = "platform-pool"
+
+// expectPoolVisibility 校验分配后的资源池机器：本租户只读可见（带资源池标记、不显示节点），其他租户看不到。
+func expectPoolVisibility(c *client, tenant, other opt, target string) error {
+	r := c.call(http.MethodGet, "/targets/"+target, nil, tenant)
+	if err := expect("tenant reads the pool machine", r, http.StatusOK, ""); err != nil {
+		return err
+	}
+	if r.body["pool"] != true {
+		return fmt.Errorf("pool machine must carry the pool marker: %v", r.body)
+	}
+	if err := expect("tenant cannot modify the pool machine", c.call(http.MethodPatch, "/targets/"+target,
+		map[string]any{"name": "mine"}, tenant), http.StatusNotFound, "NOT_FOUND"); err != nil {
+		return err
+	}
+	return expect("other tenant cannot see the pool machine", c.call(http.MethodGet, "/targets/"+target, nil, other), http.StatusNotFound, "NOT_FOUND")
 }
 
 func writeNodeToken(path, token string) error {
@@ -568,6 +615,11 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 
 	step("node becomes ready")
 	if err := wait("node", 3*time.Minute, func() (bool, string) {
+		if s.Pool {
+			// 使用资源池的租户只看到机器的状态，看不到节点。
+			st := c.call(http.MethodGet, "/targets/"+s.Target, nil, as(admin, s.Tenant)).str("status")
+			return st == "ready", st
+		}
 		r := c.call(http.MethodGet, "/targets/"+s.Target+"/nodes", nil, as(admin, s.Tenant))
 		items, _ := r.body["items"].([]any)
 		if len(items) == 0 {
@@ -595,6 +647,16 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 		return st == "running", st
 	}); err != nil {
 		return err
+	}
+	if s.Pool {
+		step("the pool instance runs in gVisor")
+		out, err := osexec.Command("docker", "inspect", "--format", "{{.HostConfig.Runtime}}", "og-"+id).Output() //nolint:gosec // 测试工具，固定命令与实例 ID
+		if err != nil {
+			return fmt.Errorf("inspect pool instance: %w", err)
+		}
+		if rt := strings.TrimSpace(string(out)); rt != "runsc" {
+			return fmt.Errorf("pool instance must run with runsc, got %q", rt)
+		}
 	}
 
 	step("member connects: pairing credential and instance address")

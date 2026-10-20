@@ -42,6 +42,7 @@
 #                                 （<state>.node-args / .node-token），由外部节点注册（例如虚拟机中的 ssh 模式）
 #   E2E_OBJECTSTORE=1             启用本地对象存储（E2E_M2 自动启用）：快照与重建，例如 Docker 目标上的重建用例
 #   E2E_K8S_API_SERVER=URL        与 E2E_M2 一起使用：控制面（Compose 容器中）访问集群 API Server 的 https 地址，默认取 kubeconfig
+#   E2E_POOL=1                    机器接入平台资源池（超级管理员）并分配给 e2e 租户；实例强制 gVisor，Docker 需要主机上的 runsc（M6 R）
 #   E2E_SANDBOX_LEVEL=gvisor      实例规格的沙箱等级：K8s 需要 handler 为 runsc 的 RuntimeClass（M2 N2）；Docker 需要主机上的 runsc（M5 G）
 #   E2E_NO_BUILD=1                不构建平台镜像，使用已存在的 opengent/{server,gateway}:<E2E_IMAGE_TAG> 与
 #                                 opengent-e2e/{operator,egress}:<E2E_IMAGE_TAG>（例如在别处构建后 docker load 到测试机）
@@ -323,7 +324,7 @@ echo "==> prepare: tenants, project, member invitation, Runtime version, model p
 ARGS=$(docker cp "$(compose ps -q server)":/var/lib/opengent/initial-admin-password - 2>/dev/null | tar -xO | \
   "$WORK/ogctl" e2e-m1a prepare --state "$STATE" --runtime-image "$IMAGE" ${E2E_RUNTIME_FEATURES:+--runtime-features "$E2E_RUNTIME_FEATURES"} --mailpit "http://localhost:${E2E_MAILPIT_PORT:-8025}" \
     --target-type "$(case "$TARGET" in (k8s) echo kubernetes ;; (opensandbox) echo sandbox ;; (ssh) echo ssh ;; (*) echo docker ;; esac)" \
-    --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}")
+    --sandbox-level "${E2E_SANDBOX_LEVEL:-standard}" ${E2E_POOL:+--pool})
 
 # 三种 SDK 的契约测试（M5 K4）：同一份用例、同一个环境。
 sdk_contracts() {
