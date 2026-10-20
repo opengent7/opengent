@@ -74,7 +74,7 @@ func e2e(c *client, args []string) error {
 	features := fs.String("runtime-features", "", "comma-separated Runtime features to declare, e.g. trusted_issuer (prepare)")
 	mailpit := fs.String("mailpit", "http://localhost:8025", "Mailpit API base URL (prepare)")
 	superEmail := fs.String("super-email", "admin@opengent.local", "super admin email (prepare)")
-	sandboxLevel := fs.String("sandbox-level", "standard", "sandbox level of the instance classes when --target-type=kubernetes, e.g. gvisor (prepare)")
+	sandboxLevel := fs.String("sandbox-level", "standard", "sandbox level of the instance classes, e.g. gvisor (prepare; Docker needs runsc on the host)")
 	targetType := fs.String("target-type", "docker", "machine type to connect: docker (prints opengent-node register arguments), kubernetes (prints helm --set-string arguments for the Operator chart; M2 K3) or sandbox (connects OPENGENT_E2E_SANDBOX_ENDPOINT as an OpenSandbox target; prints nothing) (prepare)")
 	checkEgress := fs.Bool("check-egress", false, "verify the egress proxy inside the instance with docker exec (verify)")
 	m1b := fs.Bool("m1b", false, "also run the M1b checks: admin web, scopes, egress rules and requests, forged names, hibernate and wake (verify; implies --check-egress)")
@@ -271,7 +271,8 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 		return err
 	}
 
-	if targetType == "kubernetes" || targetType == "sandbox" || targetType == "ssh" {
+	// Docker 目标的默认规格已允许 Docker，只有要求更高的沙箱等级（gVisor，M5 G）时才需要改。
+	if targetType == "kubernetes" || targetType == "sandbox" || targetType == "ssh" || sandboxLevel != "standard" {
 		step("tenant admin allows only " + targetType + " in every instance class (sandbox " + sandboxLevel + ")")
 		if err := allowTargetType(c, as(admin, s.Tenant), targetType, sandboxLevel); err != nil {
 			return err

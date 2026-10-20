@@ -26,7 +26,7 @@
 | T2 | 已完成 | #138 | 租户数据导出 ZIP（成员、项目、实例元数据、审计日志 + 清单），审计；Admin Web 入口随租户设置一起做 |
 | T1 | 已完成 | #137 | 租户删除宽限期与清除；顺带修复 V1 后 controller_reliability_test 的列数 |
 | V1 | 已完成 | #136 | 实例 `:upgrade`：运行中重启生效，休眠 / 停止下次启动生效（`pending_runtime_version_id`）；操作类型复用 restart |
-| G | 进行中 | #135 | 允许 Docker 规格使用 gvisor（Kata 仍只在 K8s），Admin Web 提示节点需装 runsc；调度、运行时上报与 `--runtime runsc` 原已具备。真实主机验收待测试机可用（今晚两台测试机都连不上） |
+| G | 已完成 | #135 | 允许 Docker 规格使用 gvisor（Kata 仍只在 K8s），Admin Web 提示节点需装 runsc。真实主机验收（2026-10-20，办公室测试机：Docker CE 29.7.2 + gVisor release-20261012）：e2e 平台以 Docker 机器接入、规格设为 gvisor，实例以 `runsc` 运行，`ogctl e2e-m1a m5` 在 gVisor 中的真实 T3 上通过（成员凭据兑换、受控访问只读、按标签吊销）。e2e 准备阶段修复了 Docker 目标不应用 `E2E_SANDBOX_LEVEL` 的问题 |
 | P3 | 已完成 | #132 | 服务端 `GET /usage/report`（按项目 / 成员 / 实例 / 机器 / 规格，时区与项目管理员范围）与 CSV 导出；Admin Web 用量页面（由 Codex 实现、我审核） |
 | P1 | 已完成 | #129 | 定时快照：策略字段、周期任务、保留份数回收；运行中实例空闲 30 分钟才快照，无访问不重复 |
 | B1 | 已完成 | #128 | 受控访问控制面：授权、审批、吊销、到期回收、审批方式与全员通知、Gateway 放行；B2 的 og-init / Runtime Agent 只读配对与按标签吊销一并完成（真实 Runtime 验证随 B4） |
