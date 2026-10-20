@@ -267,6 +267,9 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 }
 
 // dialViaProxy 经 HTTP CONNECT 代理建立到 addr 的 TCP 连接（出站代理按域名与端口放行）。
+// errEgressRefused 表示出站代理拒绝了 CONNECT（例如实例刚连上隧道、出站策略还没下发）。
+var errEgressRefused = errors.New("egress proxy refused CONNECT")
+
 func dialViaProxy(ctx context.Context, proxy, addr string) (net.Conn, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", proxy)
@@ -290,7 +293,7 @@ func dialViaProxy(ctx context.Context, proxy, addr string) (net.Conn, error) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_ = conn.Close()
-		return nil, fmt.Errorf("egress proxy refused CONNECT %s: %s", addr, resp.Status)
+		return nil, fmt.Errorf("%w %s: %s", errEgressRefused, addr, resp.Status)
 	}
 	_ = conn.SetDeadline(time.Time{})
 	if br.Buffered() > 0 {

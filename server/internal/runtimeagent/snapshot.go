@@ -308,8 +308,34 @@ func connectDialer(proxy string) func(ctx context.Context, network, addr string)
 	}
 }
 
-// putSegment 上传一段（单对象预签名 PUT，长度已知）。错误中不含 URL（含签名）。
+// egressRetryWindow 是出站代理拒绝时重试对象存储请求的总时长。经实例主动隧道出站的实例（沙箱目标，D-061）在隧道连上后
+// 才收到出站策略；这之前发起的快照上传会被拒绝，重试几秒即可（策略随后由队列下发）。
+var egressRetryWindow = 30 * time.Second
+
+// retryEgress 在出站代理拒绝时按退避重试 fn，总时长不超过 egressRetryWindow；其他错误立即返回。
+func retryEgress(ctx context.Context, fn func() error) error {
+	deadline := time.Now().Add(egressRetryWindow)
+	delay := 500 * time.Millisecond
+	for {
+		err := fn()
+		if err == nil || !errors.Is(err, errEgressRefused) || time.Now().Add(delay).After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, 4*time.Second)
+	}
+}
+
+// putSegment 上传一段（单对象预签名 PUT，长度已知），出站代理暂时拒绝时重试。错误中不含 URL（含签名）。
 func (a *Agent) putSegment(ctx context.Context, rawURL string, data []byte) error {
+	return retryEgress(ctx, func() error { return a.putSegmentOnce(ctx, rawURL, data) })
+}
+
+func (a *Agent) putSegmentOnce(ctx context.Context, rawURL string, data []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, rawURL, bytes.NewReader(data))
 	if err != nil {
 		return errors.New("invalid upload url")
@@ -328,7 +354,18 @@ func (a *Agent) putSegment(ctx context.Context, rawURL string, data []byte) erro
 	return nil
 }
 
+// getSegment 下载一段，出站代理暂时拒绝时重试。
 func (a *Agent) getSegment(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	var rc io.ReadCloser
+	err := retryEgress(ctx, func() error {
+		var err error
+		rc, err = a.getSegmentOnce(ctx, rawURL)
+		return err
+	})
+	return rc, err
+}
+
+func (a *Agent) getSegmentOnce(ctx context.Context, rawURL string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, errors.New("invalid download url")

@@ -3,6 +3,7 @@ package runtimeagent
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // connectOnlyProxy 与出站代理一样只接受 HTTP CONNECT：其他请求回 405 并关闭连接。
@@ -17,6 +19,8 @@ type connectOnlyProxy struct {
 	mu       sync.Mutex
 	connects []string
 	others   int
+	// refuse 是先拒绝的 CONNECT 次数（403，模拟出站策略尚未下发）；小于 0 表示一直拒绝。
+	refuse int
 }
 
 func (p *connectOnlyProxy) serve(t *testing.T) string {
@@ -54,7 +58,15 @@ func (p *connectOnlyProxy) handle(c net.Conn) {
 	}
 	p.mu.Lock()
 	p.connects = append(p.connects, req.Host)
+	refused := p.refuse != 0
+	if p.refuse > 0 {
+		p.refuse--
+	}
 	p.mu.Unlock()
+	if refused {
+		_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+		return
+	}
 	up, err := net.Dial("tcp", req.Host)
 	if err != nil {
 		_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
@@ -93,5 +105,32 @@ func TestPutSegmentTunnelsHTTPObjectStoreThroughConnect(t *testing.T) {
 	defer proxy.mu.Unlock()
 	if proxy.others != 0 || len(proxy.connects) != 1 || proxy.connects[0] != strings.TrimPrefix(store.URL, "http://") {
 		t.Fatalf("proxy saw connects %v and %d other requests", proxy.connects, proxy.others)
+	}
+}
+
+// TestPutSegmentRetriesWhileEgressPolicyIsPending：实例刚连上隧道时出站策略还没下发，代理先拒绝 CONNECT；
+// 上传按退避重试直到放行。一直被拒绝时在重试窗口结束后失败。
+func TestPutSegmentRetriesWhileEgressPolicyIsPending(t *testing.T) {
+	store := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }))
+	defer store.Close()
+	proxy := &connectOnlyProxy{refuse: 2}
+	a := &Agent{cfg: Config{EgressProxy: "http://" + proxy.serve(t)}}
+	if err := a.putSegment(context.Background(), store.URL+"/bucket/key", []byte("data")); err != nil {
+		t.Fatalf("putSegment must succeed once the policy arrives: %v", err)
+	}
+	proxy.mu.Lock()
+	if len(proxy.connects) != 3 {
+		t.Fatalf("expected 2 refused and 1 accepted CONNECT, got %d", len(proxy.connects))
+	}
+	proxy.mu.Unlock()
+
+	old := egressRetryWindow
+	egressRetryWindow = 1200 * time.Millisecond
+	t.Cleanup(func() { egressRetryWindow = old })
+	denied := &connectOnlyProxy{refuse: -1}
+	a = &Agent{cfg: Config{EgressProxy: "http://" + denied.serve(t)}}
+	err := a.putSegment(context.Background(), store.URL+"/bucket/key", []byte("data"))
+	if !errors.Is(err, errEgressRefused) {
+		t.Fatalf("a permanently refused upload must fail with errEgressRefused, got %v", err)
 	}
 }
