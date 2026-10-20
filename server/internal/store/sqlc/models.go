@@ -567,6 +567,7 @@ type OidcLoginState struct {
 	ReturnTo     string
 	ExpiresAt    pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
+	InApp        bool
 }
 
 type Operation struct {

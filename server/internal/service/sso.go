@@ -331,7 +331,8 @@ func (s *SSOService) oauthConfig(ctx context.Context, slug string, prov sqlc.Ten
 }
 
 // Authorize 开始 SSO 登录，返回跳转到身份提供方的地址。state、nonce 与 PKCE verifier 一次性保存 10 分钟。
-func (s *SSOService) Authorize(ctx context.Context, slug, returnTo string) (string, error) {
+// userAgent 是浏览器的 User-Agent：在身份提供方的客户端内打开时（企业微信），改用客户端内的网页授权（D-075）。
+func (s *SSOService) Authorize(ctx context.Context, slug, returnTo, userAgent string) (string, error) {
 	if ok, _ := s.limiter.Allow("sso:ip:" + clientinfo.From(ctx).IP); !ok {
 		return "", ssoErr("rate_limited", nil)
 	}
@@ -352,6 +353,13 @@ func (s *SSOService) Authorize(ctx context.Context, slug, returnTo string) (stri
 		return "", err
 	}
 	state, nonce, verifier := randomToken(), randomToken(), oauth2.GenerateVerifier()
+	var target string
+	inApp := false
+	if domestic != nil {
+		target, inApp = domesticAuthURL(domestic, userAgent, state, oauth2.S256ChallengeFromVerifier(verifier))
+	} else {
+		target = cfg.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
+	}
 	now := s.clock.Now()
 	err = s.store.WithScope(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries) error {
 		if err := q.DeleteExpiredOIDCLoginStates(ctx, sqlc.DeleteExpiredOIDCLoginStatesParams{TenantID: t.ID, Now: ts(now)}); err != nil {
@@ -359,16 +367,13 @@ func (s *SSOService) Authorize(ctx context.Context, slug, returnTo string) (stri
 		}
 		return q.CreateOIDCLoginState(ctx, sqlc.CreateOIDCLoginStateParams{
 			StateHash: auth.HashToken(state), TenantID: t.ID, CodeVerifier: verifier, Nonce: nonce,
-			ReturnTo: domain.SafeReturnTo(returnTo), ExpiresAt: ts(now.Add(loginStateTTL)),
+			ReturnTo: domain.SafeReturnTo(returnTo), ExpiresAt: ts(now.Add(loginStateTTL)), InApp: inApp,
 		})
 	})
 	if err != nil {
 		return "", fmt.Errorf("save login state: %w", err)
 	}
-	if domestic != nil {
-		return domestic.AuthURL(state, oauth2.S256ChallengeFromVerifier(verifier)), nil
-	}
-	return cfg.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), nil
+	return target, nil
 }
 
 // CallbackResult 是 SSO 登录成功的结果。

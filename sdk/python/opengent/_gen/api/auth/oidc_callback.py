@@ -78,8 +78,8 @@ def sync_detailed(
     """ SSO 回调
 
      公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-    失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismat
-    ch、no_role、membership_disabled 等）。
+    失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open
+    _in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
 
     Args:
         tenant_slug (str):  Example: acme.
@@ -126,8 +126,8 @@ async def asyncio_detailed(
     """ SSO 回调
 
      公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-    失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismat
-    ch、no_role、membership_disabled 等）。
+    失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open
+    _in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
 
     Args:
         tenant_slug (str):  Example: acme.

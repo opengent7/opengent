@@ -64,6 +64,8 @@ type IDP struct {
 	DingTalkAPIURL    string `koanf:"dingtalk_api_url"`
 	WeComLoginURL     string `koanf:"wecom_login_url"`
 	WeComAPIURL       string `koanf:"wecom_api_url"`
+	// WeComOpenURL 是企业微信客户端内网页授权（snsapi_privateinfo）的地址，默认 https://open.weixin.qq.com。
+	WeComOpenURL string `koanf:"wecom_open_url"`
 }
 
 // 自助注册的方式。
@@ -518,6 +520,7 @@ func (c *Server) Validate() error {
 		"idp.feishu_accounts_url": c.IDP.FeishuAccountsURL, "idp.feishu_open_url": c.IDP.FeishuOpenURL,
 		"idp.dingtalk_login_url": c.IDP.DingTalkLoginURL, "idp.dingtalk_api_url": c.IDP.DingTalkAPIURL,
 		"idp.wecom_login_url": c.IDP.WeComLoginURL, "idp.wecom_api_url": c.IDP.WeComAPIURL,
+		"idp.wecom_open_url": c.IDP.WeComOpenURL,
 	} {
 		if v == "" {
 			continue

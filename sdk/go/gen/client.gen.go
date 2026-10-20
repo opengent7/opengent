@@ -9302,6 +9302,7 @@ type ClientInterface interface {
 	// OidcAuthorize 发起 SSO 登录
 	//
 	// 公开接口，供浏览器直接访问。跳转到租户身份提供方（授权码 + PKCE S256）。
+	// 企业微信：User-Agent 含 `wxwork`（在企业微信客户端内打开）时改用网页授权（`scope=snsapi_privateinfo`），否则为扫码登录。
 	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（not_configured、idp_unavailable、rate_limited 等）。
 	//
 	// Corresponds with GET /auth/oidc/{tenant_slug}/authorize (the `OidcAuthorize` operationId).
@@ -9310,7 +9311,7 @@ type ClientInterface interface {
 	// OidcCallback SSO 回调
 	//
 	// 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
+	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
 	//
 	// Corresponds with GET /auth/oidc/{tenant_slug}/callback (the `OidcCallback` operationId).
 	OidcCallback(ctx context.Context, tenantSlug string, params *OidcCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12963,6 +12964,7 @@ func (c *Client) ExchangeNativeAuthorization(ctx context.Context, body ExchangeN
 // OidcAuthorize 发起 SSO 登录
 //
 // 公开接口，供浏览器直接访问。跳转到租户身份提供方（授权码 + PKCE S256）。
+// 企业微信：User-Agent 含 `wxwork`（在企业微信客户端内打开）时改用网页授权（`scope=snsapi_privateinfo`），否则为扫码登录。
 // 失败时跳转到 `{public_url}/login?sso_error=<原因>`（not_configured、idp_unavailable、rate_limited 等）。
 //
 // Corresponds with GET /auth/oidc/{tenant_slug}/authorize (the `OidcAuthorize` operationId).
@@ -12981,7 +12983,7 @@ func (c *Client) OidcAuthorize(ctx context.Context, tenantSlug string, params *O
 // OidcCallback SSO 回调
 //
 // 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
+// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
 //
 // Corresponds with GET /auth/oidc/{tenant_slug}/callback (the `OidcCallback` operationId).
 func (c *Client) OidcCallback(ctx context.Context, tenantSlug string, params *OidcCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -34248,6 +34250,7 @@ type ClientWithResponsesInterface interface {
 	// OidcAuthorizeWithResponse 发起 SSO 登录
 	//
 	// 公开接口，供浏览器直接访问。跳转到租户身份提供方（授权码 + PKCE S256）。
+	// 企业微信：User-Agent 含 `wxwork`（在企业微信客户端内打开）时改用网页授权（`scope=snsapi_privateinfo`），否则为扫码登录。
 	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（not_configured、idp_unavailable、rate_limited 等）。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -34258,7 +34261,7 @@ type ClientWithResponsesInterface interface {
 	// OidcCallbackWithResponse SSO 回调
 	//
 	// 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
+	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -54893,6 +54896,7 @@ func (c *ClientWithResponses) ExchangeNativeAuthorizationWithResponse(ctx contex
 // OidcAuthorizeWithResponse 发起 SSO 登录
 //
 // 公开接口，供浏览器直接访问。跳转到租户身份提供方（授权码 + PKCE S256）。
+// 企业微信：User-Agent 含 `wxwork`（在企业微信客户端内打开）时改用网页授权（`scope=snsapi_privateinfo`），否则为扫码登录。
 // 失败时跳转到 `{public_url}/login?sso_error=<原因>`（not_configured、idp_unavailable、rate_limited 等）。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -54909,7 +54913,7 @@ func (c *ClientWithResponses) OidcAuthorizeWithResponse(ctx context.Context, ten
 // OidcCallbackWithResponse SSO 回调
 //
 // 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
-// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、org_mismatch、no_role、membership_disabled 等）。
+// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
 //
 // Returns a wrapper object for the known response body format(s).
 //
