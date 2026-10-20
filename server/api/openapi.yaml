@@ -8506,7 +8506,8 @@ paths:
           required: true
           schema:
             type: string
-            enum: [project, member, instance, target, instance_class]
+            enum: [project, member, instance, target, instance_class, target_scope]
+            description: "`target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform` 为平台资源池"
         - name: from
           in: query
           required: false
@@ -8564,7 +8565,8 @@ paths:
           required: true
           schema:
             type: string
-            enum: [project, member, instance, target, instance_class]
+            enum: [project, member, instance, target, instance_class, target_scope]
+            description: "`target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform` 为平台资源池"
         - name: from
           in: query
           required: false
@@ -13323,7 +13325,7 @@ components:
           description: 是否允许只读查看文件（`filesystem:read`），默认 false
     UsageMetrics:
       type: object
-      required: [instance_running_seconds, vcpu_seconds, memory_gib_seconds, storage_gib_hours, wake_count]
+      required: [instance_running_seconds, vcpu_seconds, memory_gib_seconds, storage_gib_hours, wake_count, snapshot_storage_gib_hours]
       properties:
         instance_running_seconds:
           type: number
@@ -13340,6 +13342,10 @@ components:
         wake_count:
           type: number
           format: double
+        snapshot_storage_gib_hours:
+          type: number
+          format: double
+          description: 对象存储中快照的占用（GiB × 小时，按实例去重后的实际字节）
     UsageReportRow:
       type: object
       required: [key, label, metrics]

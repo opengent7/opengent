@@ -298,6 +298,9 @@ type Querier interface {
 	HasNodeFirewallAuditEvent(ctx context.Context, arg HasNodeFirewallAuditEventParams) (bool, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
+	// 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
+	// pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
+	InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error)
 	// 用量计量（M1b G7，需求文档 §6.9）。
 	// 卷用量采样：实例必须在上报的节点上（节点不能伪造其他节点或租户的用量）。
 	InsertStorageSample(ctx context.Context, arg InsertStorageSampleParams) (int64, error)
@@ -431,6 +434,8 @@ type Querier interface {
 	ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error)
 	// 平台作用域：资源池分配，可按目标筛选。
 	ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]ListPoolGrantsRow, error)
+	// 平台资源池的机器（平台作用域）：汇总时把它们上的用量记为 target_scope = platform（M6 R）。
+	ListPoolTargetIDs(ctx context.Context) ([]string, error)
 	ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error)
 	// 用户所在的项目与角色：自己的实例要求仍是该项目成员（移出项目后不再可见）。
 	ListProjectRolesOfUser(ctx context.Context, arg ListProjectRolesOfUserParams) ([]ListProjectRolesOfUserRow, error)
@@ -718,6 +723,7 @@ type Querier interface {
 	// 某个时间段（一小时）内每个实例的各项用量（平台作用域的系统汇总，跨租户）。运行区间按与时间段的重叠部分计算，
 	// 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
 	// 卷用量：时间段内采样的平均字节数 × 时长（小时）。
+	// 快照存储：同样按采样平均（控制面在每次汇总时采样）。
 	UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error)
 	UsageInstanceLabels(ctx context.Context, arg UsageInstanceLabelsParams) ([]UsageInstanceLabelsRow, error)
 	// 成员的显示名（只限本租户的成员）。

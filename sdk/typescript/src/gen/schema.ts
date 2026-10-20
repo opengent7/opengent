@@ -6769,6 +6769,11 @@ export interface components {
       storage_gib_hours: number;
       /** Format: double */
       wake_count: number;
+      /**
+       * Format: double
+       * @description 对象存储中快照的占用（GiB × 小时，按实例去重后的实际字节）
+       */
+      snapshot_storage_gib_hours: number;
     };
     UsageReportRow: {
       /** @description 分组的 ID（实例规格时为规格的 key）；没有执行目标的记录为空字符串 */
@@ -17042,7 +17047,7 @@ export interface operations {
   getUsageReport: {
     parameters: {
       query: {
-        group_by: "project" | "member" | "instance" | "target" | "instance_class";
+        group_by: "project" | "member" | "instance" | "target" | "instance_class" | "target_scope";
         /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
         from?: string;
         /** @description 结束日期（含），默认今天；范围最长 366 天 */
@@ -17078,7 +17083,7 @@ export interface operations {
   exportUsageReport: {
     parameters: {
       query: {
-        group_by: "project" | "member" | "instance" | "target" | "instance_class";
+        group_by: "project" | "member" | "instance" | "target" | "instance_class" | "target_scope";
         /** @description 起始日期（含，按 `tz` 划分），默认结束日期前 29 天 */
         from?: string;
         /** @description 结束日期（含），默认今天；范围最长 366 天 */

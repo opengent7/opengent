@@ -16,7 +16,7 @@
 | K | 已完成 | #161 | Kata（K8s）：平台原来只认 `kata-runtime` handler，kata-deploy 安装的集群（`kata-qemu` 等）调度不上；改为按优先级映射通用 Kata handler。真实验证：办公测试机 K3s + Kata 4.2.0，实例以 `kata-qemu` 运行，M5 检查通过 |
 | B | 不需要单独实施 | — | SSH 目标 bubblewrap：D-065 之后 SSH 实例已经以 `RootDirectory=`（只读镜像 rootfs）+ 只绑定家目录与工作区运行，Agent 进程本来就看不到主机文件系统，bubblewrap 只会重复这层隔离（见第九节） |
 | L | 未开始 | — | LLM 代理：`plan-model-gateway-plugins.md` 评审通过后开工 |
-| R | 进行中 | #163、#165 | 平台资源池服务端：保留系统租户 `platform-pool`、`target_pool_grants`（租户 / 套餐）、只读 RLS 策略、跨租户容量函数与咨询锁、先自有机器后资源池的调度、强制 gVisor、只允许代换、`/pool-grants` 接口、节点上报按租户处理（D-072）。真实验收（2026-10-20，办公室测试机，`E2E_POOL=1`）：资源池 Docker 机器分配给租户、实例以 runsc 运行、M1a 全流程与出站检查通过；顺带修复 gVisor 实例无法解析域名（Docker 内置 DNS 在 runsc 下不可用）。剩余：Admin Web 页面、用量"资源池"维度 |
+| R | 进行中 | #163、#165 | 平台资源池服务端：保留系统租户 `platform-pool`、`target_pool_grants`（租户 / 套餐）、只读 RLS 策略、跨租户容量函数与咨询锁、先自有机器后资源池的调度、强制 gVisor、只允许代换、`/pool-grants` 接口、节点上报按租户处理（D-072）。真实验收（2026-10-20，办公室测试机，`E2E_POOL=1`）：资源池 Docker 机器分配给租户、实例以 runsc 运行、M1a 全流程与出站检查通过；顺带修复 gVisor 实例无法解析域名（Docker 内置 DNS 在 runsc 下不可用）。用量按 `target_scope` 区分资源池（与快照存储计量同一 PR）。剩余：Admin Web 页面 |
 | M | 暂缓 | — | MCP 端点：T3 的浏览器授权流程经 Gateway 走不通，需要你选认证方案（见 `用户待确认下.md`） |
 | S1 | 已完成 | #151 | 只读分享：`kind=share` 授权、所有者创建、项目成员校验、Gateway 要求被分享人仍在项目中、分享标签吊销、通知；成员客户端 t3code#36（分享管理与"分享给我"） |
 

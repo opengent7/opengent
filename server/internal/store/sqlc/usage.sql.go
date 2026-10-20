@@ -131,6 +131,35 @@ func (q *Queries) GetUsageRollupState(ctx context.Context) (pgtype.Timestamptz, 
 	return last_period, err
 }
 
+const insertSnapshotStorageSamples = `-- name: InsertSnapshotStorageSamples :execrows
+INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, instance_class, sandbox_level,
+                          kind, started_at, value)
+SELECT i.tenant_id, i.project_id, i.owner_id, i.id, coalesce(i.target_id, ''), i.instance_class, i.sandbox_level,
+       'snapshot_storage', $1, b.bytes
+FROM (
+    SELECT tenant_id, instance_id, sum(bytes)::float8 AS bytes
+    FROM (
+        SELECT tenant_id, instance_id, CASE WHEN format_version = 1 THEN size_bytes ELSE index_bytes END AS bytes
+        FROM snapshots WHERE status IN ('uploading', 'available', 'failed')
+        UNION ALL
+        SELECT tenant_id, instance_id, size_bytes FROM snapshot_packs WHERE NOT deleting
+    ) s
+    GROUP BY tenant_id, instance_id
+) b
+JOIN agent_instances i ON i.tenant_id = b.tenant_id AND i.id = b.instance_id
+WHERE b.bytes > 0
+`
+
+// 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
+// pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
+func (q *Queries) InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, insertSnapshotStorageSamples, at)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertStorageSample = `-- name: InsertStorageSample :execrows
 
 INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, instance_class, sandbox_level,
@@ -208,6 +237,31 @@ func (q *Queries) ListInstanceUsage(ctx context.Context, arg ListInstanceUsagePa
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPoolTargetIDs = `-- name: ListPoolTargetIDs :many
+SELECT id FROM execution_targets WHERE tenant_id = app_pool_tenant()
+`
+
+// 平台资源池的机器（平台作用域）：汇总时把它们上的用量记为 target_scope = platform（M6 R）。
+func (q *Queries) ListPoolTargetIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listPoolTargetIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -344,6 +398,19 @@ SELECT tenant_id, instance_id,
 FROM usage_events
 WHERE kind = 'storage' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
 GROUP BY tenant_id, instance_id
+UNION ALL
+SELECT tenant_id, instance_id,
+       (array_agg(project_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(user_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(target_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(instance_class ORDER BY started_at DESC))[1]::text,
+       (array_agg(sandbox_level ORDER BY started_at DESC))[1]::text,
+       'snapshot_storage_gib_hours'::text,
+       (avg(value) / 1073741824.0
+        * extract(epoch FROM $1::timestamptz - $2::timestamptz) / 3600.0)::float8
+FROM usage_events
+WHERE kind = 'snapshot_storage' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
+GROUP BY tenant_id, instance_id
 `
 
 type UsageForPeriodParams struct {
@@ -366,6 +433,7 @@ type UsageForPeriodRow struct {
 // 某个时间段（一小时）内每个实例的各项用量（平台作用域的系统汇总，跨租户）。运行区间按与时间段的重叠部分计算，
 // 仍在运行的区间计到时间段结束；维度取时间段内最近一条事件的值（规格可能在时间段内变化）。
 // 卷用量：时间段内采样的平均字节数 × 时长（小时）。
+// 快照存储：同样按采样平均（控制面在每次汇总时采样）。
 func (q *Queries) UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error) {
 	rows, err := q.db.Query(ctx, usageForPeriod, arg.PeriodEnd, arg.PeriodStart)
 	if err != nil {
@@ -507,6 +575,7 @@ SELECT (CASE $1::text
             WHEN 'member' THEN user_id
             WHEN 'instance' THEN instance_id
             WHEN 'target' THEN target_id
+            WHEN 'target_scope' THEN target_scope
             ELSE instance_class END)::text AS key,
        metric, sum(value)::float8 AS total
 FROM usage_records

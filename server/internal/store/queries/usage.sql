@@ -57,7 +57,45 @@ SELECT tenant_id, instance_id,
         * extract(epoch FROM sqlc.arg('period_end')::timestamptz - sqlc.arg('period_start')::timestamptz) / 3600.0)::float8
 FROM usage_events
 WHERE kind = 'storage' AND started_at >= sqlc.arg('period_start')::timestamptz AND started_at < sqlc.arg('period_end')::timestamptz
+GROUP BY tenant_id, instance_id
+UNION ALL
+-- 快照存储：同样按采样平均（控制面在每次汇总时采样）。
+SELECT tenant_id, instance_id,
+       (array_agg(project_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(user_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(target_id ORDER BY started_at DESC))[1]::text,
+       (array_agg(instance_class ORDER BY started_at DESC))[1]::text,
+       (array_agg(sandbox_level ORDER BY started_at DESC))[1]::text,
+       'snapshot_storage_gib_hours'::text,
+       (avg(value) / 1073741824.0
+        * extract(epoch FROM sqlc.arg('period_end')::timestamptz - sqlc.arg('period_start')::timestamptz) / 3600.0)::float8
+FROM usage_events
+WHERE kind = 'snapshot_storage' AND started_at >= sqlc.arg('period_start')::timestamptz AND started_at < sqlc.arg('period_end')::timestamptz
 GROUP BY tenant_id, instance_id;
+
+-- name: InsertSnapshotStorageSamples :execrows
+-- 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
+-- pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
+INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, instance_class, sandbox_level,
+                          kind, started_at, value)
+SELECT i.tenant_id, i.project_id, i.owner_id, i.id, coalesce(i.target_id, ''), i.instance_class, i.sandbox_level,
+       'snapshot_storage', sqlc.arg('at'), b.bytes
+FROM (
+    SELECT tenant_id, instance_id, sum(bytes)::float8 AS bytes
+    FROM (
+        SELECT tenant_id, instance_id, CASE WHEN format_version = 1 THEN size_bytes ELSE index_bytes END AS bytes
+        FROM snapshots WHERE status IN ('uploading', 'available', 'failed')
+        UNION ALL
+        SELECT tenant_id, instance_id, size_bytes FROM snapshot_packs WHERE NOT deleting
+    ) s
+    GROUP BY tenant_id, instance_id
+) b
+JOIN agent_instances i ON i.tenant_id = b.tenant_id AND i.id = b.instance_id
+WHERE b.bytes > 0;
+
+-- name: ListPoolTargetIDs :many
+-- 平台资源池的机器（平台作用域）：汇总时把它们上的用量记为 target_scope = platform（M6 R）。
+SELECT id FROM execution_targets WHERE tenant_id = app_pool_tenant();
 
 -- name: UpsertUsageRecord :exec
 -- 同一实例、指标、小时重新汇总时覆盖（汇总可以重复执行）。
@@ -122,6 +160,7 @@ SELECT (CASE sqlc.arg('group_by')::text
             WHEN 'member' THEN user_id
             WHEN 'instance' THEN instance_id
             WHEN 'target' THEN target_id
+            WHEN 'target_scope' THEN target_scope
             ELSE instance_class END)::text AS key,
        metric, sum(value)::float8 AS total
 FROM usage_records

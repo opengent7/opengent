@@ -35,7 +35,7 @@ type UsagePageProps = {
 };
 
 const ALL = "__all__";
-const METRICS = ["running", "vcpu", "memory", "storage", "wakes"] as const;
+const METRICS = ["running", "vcpu", "memory", "storage", "snapshots", "wakes"] as const;
 
 /** 用量报表的筛选、合计与 CSV 导出共享同一份 URL 参数。 */
 export function UsagePage({ access, search, onSearch }: UsagePageProps) {
@@ -74,7 +74,11 @@ export function UsagePage({ access, search, onSearch }: UsagePageProps) {
       header: t(`groups.${filters.group_by}`),
       cell: ({ row: { original: row } }) => (
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium">{row.label || row.key || t("unassigned")}</span>
+          <span className="font-medium">
+            {filters.group_by === "target_scope"
+              ? t(`scopes.${row.key === "platform" ? "platform" : "tenant"}`)
+              : row.label || row.key || t("unassigned")}
+          </span>
           {row.key ? (
             <span className="font-mono text-xs text-muted-foreground">{row.key}</span>
           ) : null}
@@ -160,7 +164,7 @@ export function UsagePage({ access, search, onSearch }: UsagePageProps) {
       {valid ? (
         <>
           {totals && !report.isError ? (
-            <section aria-label={t("totals")} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <section aria-label={t("totals")} className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
               {METRICS.map((metric) => (
                 <Card key={metric} size="sm">
                   <CardHeader>

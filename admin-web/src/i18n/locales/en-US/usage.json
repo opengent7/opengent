@@ -1,6 +1,6 @@
 {
   "title": "Usage",
-  "description": "View resource usage by project, member, instance, machine, or instance class.",
+  "description": "View resource usage by project, member, instance, machine, instance class, or machine ownership.",
   "filters": {
     "groupBy": "Group by",
     "from": "From date",
@@ -12,13 +12,15 @@
     "member": "Member",
     "instance": "Instance",
     "target": "Machine",
-    "instance_class": "Instance class"
+    "instance_class": "Instance class",
+    "target_scope": "Machine ownership"
   },
   "metrics": {
     "running": "Running hours",
     "vcpu": "vCPU hours",
     "memory": "Memory GiB-hours",
     "storage": "Storage GiB-hours",
+    "snapshots": "Snapshot storage GiB-hours",
     "wakes": "Wake count"
   },
   "totals": "Usage totals",
@@ -33,5 +35,9 @@
   "empty": {
     "title": "No usage records",
     "description": "No usage matches this date range and project filter. Try changing the filters."
+  },
+  "scopes": {
+    "tenant": "Tenant machines",
+    "platform": "Platform pool"
   }
 }

@@ -134,7 +134,8 @@ def sync_detailed(
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
     Args:
-        group_by (GetUsageReportGroupBy):
+        group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
+            为平台资源池
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
@@ -184,7 +185,8 @@ def sync(
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
     Args:
-        group_by (GetUsageReportGroupBy):
+        group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
+            为平台资源池
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
@@ -229,7 +231,8 @@ async def asyncio_detailed(
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
     Args:
-        group_by (GetUsageReportGroupBy):
+        group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
+            为平台资源池
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
@@ -279,7 +282,8 @@ async def asyncio(
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
 
     Args:
-        group_by (GetUsageReportGroupBy):
+        group_by (GetUsageReportGroupBy): `target_scope`：按机器归属分组，`tenant` 为租户自有机器，`platform`
+            为平台资源池
         from_ (Union[Unset, datetime.date]):
         to (Union[Unset, datetime.date]):
         tz (Union[Unset, str]):  Example: Asia/Shanghai.
