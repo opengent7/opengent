@@ -1615,6 +1615,52 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/pool-grants": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 列出平台资源池分配
+     * @description 超级管理员。资源池机器在保留的系统租户 `platform-pool` 中接入与维护（机器接口的 `X-OpenGent-Tenant` 头取 `platform-pool`），这里管理它们分配给哪些租户或套餐。错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["listPoolGrants"];
+    put?: never;
+    /**
+     * 把资源池机器分配给租户或套餐
+     * @description 超级管理员；`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。同一机器对同一租户 / 套餐只能分配一次。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+     */
+    post: operations["createPoolGrant"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/pool-grants/{pool_grant}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        pool_grant: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * 撤销资源池分配
+     * @description 超级管理员。撤销后该租户不能再在这台机器上新建或调度实例；已有实例继续运行，休眠后不能再唤醒到这台机器。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    delete: operations["deletePoolGrant"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/runtime-rollouts": {
     parameters: {
       query?: never;
@@ -5980,8 +6026,31 @@ export interface components {
       nodes_total: number;
       nodes_ready: number;
       sandbox?: components["schemas"]["SandboxTargetConfig"];
+      /** @description 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换） */
+      pool: boolean;
       /** Format: date-time */
       created_at: string;
+    };
+    PoolGrant: {
+      id: string;
+      target_id: string;
+      target_name: string;
+      /** @description 分配给的租户（与 plan_id 二选一） */
+      tenant_id?: string;
+      tenant_name?: string;
+      /** @description 分配给的套餐（与 tenant_id 二选一） */
+      plan_id?: string;
+      plan_name?: string;
+      /** Format: date-time */
+      created_at: string;
+    };
+    PoolGrantList: {
+      items: components["schemas"]["PoolGrant"][];
+    };
+    CreatePoolGrantRequest: {
+      target_id: string;
+      tenant_id?: string;
+      plan_id?: string;
     };
     CreateTargetRequest: {
       name: string;
@@ -10741,6 +10810,119 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  listPoolGrants: {
+    parameters: {
+      query?: {
+        /** @description 只列出这台资源池机器的分配 */
+        target_id?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 资源池分配，按创建时间升序 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "pgr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "target_name": "pool-gvisor-1",
+           *           "tenant_id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "tenant_name": "Acme",
+           *           "created_at": "2026-10-20T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["PoolGrantList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  createPoolGrant: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+         *       "tenant_id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7"
+         *     }
+         */
+        "application/json": components["schemas"]["CreatePoolGrantRequest"];
+      };
+    };
+    responses: {
+      /** @description 资源池分配 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "pgr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "target_name": "pool-gvisor-1",
+           *       "plan_id": "pln_default",
+           *       "plan_name": "Default",
+           *       "created_at": "2026-10-20T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["PoolGrant"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  deletePoolGrant: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        pool_grant: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已撤销 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   listRuntimeRollouts: {

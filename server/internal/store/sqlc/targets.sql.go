@@ -61,6 +61,41 @@ func (q *Queries) CountTargetNodes(ctx context.Context, arg CountTargetNodesPara
 	return count, err
 }
 
+const createPoolGrant = `-- name: CreatePoolGrant :one
+INSERT INTO target_pool_grants (id, target_id, tenant_id, plan_id, created_by)
+VALUES ($1, $2, $4, $5, $3)
+RETURNING id, target_id, tenant_id, plan_id, created_by, created_at, updated_at
+`
+
+type CreatePoolGrantParams struct {
+	ID        string
+	TargetID  string
+	CreatedBy pgtype.Text
+	TenantID  pgtype.Text
+	PlanID    pgtype.Text
+}
+
+func (q *Queries) CreatePoolGrant(ctx context.Context, arg CreatePoolGrantParams) (TargetPoolGrant, error) {
+	row := q.db.QueryRow(ctx, createPoolGrant,
+		arg.ID,
+		arg.TargetID,
+		arg.CreatedBy,
+		arg.TenantID,
+		arg.PlanID,
+	)
+	var i TargetPoolGrant
+	err := row.Scan(
+		&i.ID,
+		&i.TargetID,
+		&i.TenantID,
+		&i.PlanID,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createRegistrationToken = `-- name: CreateRegistrationToken :one
 INSERT INTO registration_tokens (id, tenant_id, target_id, token_hash, expires_at, created_by)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -171,6 +206,25 @@ func (q *Queries) CreateTargetNode(ctx context.Context, arg CreateTargetNodePara
 	return err
 }
 
+const deletePoolGrant = `-- name: DeletePoolGrant :one
+DELETE FROM target_pool_grants WHERE id = $1 RETURNING id, target_id, tenant_id, plan_id, created_by, created_at, updated_at
+`
+
+func (q *Queries) DeletePoolGrant(ctx context.Context, id string) (TargetPoolGrant, error) {
+	row := q.db.QueryRow(ctx, deletePoolGrant, id)
+	var i TargetPoolGrant
+	err := row.Scan(
+		&i.ID,
+		&i.TargetID,
+		&i.TenantID,
+		&i.PlanID,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const deleteTarget = `-- name: DeleteTarget :execrows
 DELETE FROM execution_targets WHERE tenant_id = $1 AND id = $2
 `
@@ -207,7 +261,8 @@ DELETE FROM target_nodes n
 WHERE n.tenant_id = $1 AND n.target_id = $2 AND n.id = $3
   AND NOT EXISTS (
       SELECT 1 FROM agent_instances i
-      WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state <> 'purged'
+      -- 资源池节点上的实例属于使用者租户，按全局唯一的节点 ID 判断（调用方在平台作用域执行资源池的节点操作）。
+      WHERE i.node_id = n.id AND i.state <> 'purged'
   )
 `
 
@@ -223,6 +278,53 @@ func (q *Queries) DeleteTargetNode(ctx context.Context, arg DeleteTargetNodePara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getInstanceNode = `-- name: GetInstanceNode :one
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster FROM target_nodes n
+JOIN agent_instances i ON i.node_id = n.id AND i.target_id = n.target_id
+WHERE i.tenant_id = $1 AND i.id = $2
+`
+
+type GetInstanceNodeParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+// 实例所在的节点（节点可能属于平台资源池，M6 R）。
+func (q *Queries) GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error) {
+	row := q.db.QueryRow(ctx, getInstanceNode, arg.TenantID, arg.InstanceID)
+	var i TargetNode
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.TargetID,
+		&i.Hostname,
+		&i.AgentVersion,
+		&i.Os,
+		&i.Arch,
+		&i.Kernel,
+		&i.FormFactor,
+		&i.Kvm,
+		&i.SandboxRuntimes,
+		&i.CgroupVersion,
+		&i.Capacity,
+		&i.Used,
+		&i.RunningInstances,
+		&i.Cordoned,
+		&i.Draining,
+		&i.LastHeartbeatAt,
+		&i.ConnectedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.EgressPolicyHash,
+		&i.FirewallHealthy,
+		&i.FirewallIncidentID,
+		&i.FirewallSequence,
+		&i.FirewallStatus,
+		&i.Cluster,
+	)
+	return i, err
 }
 
 const getNodeByID = `-- name: GetNodeByID :one
@@ -494,7 +596,7 @@ func (q *Queries) GetTargetSandboxConfigForUpdate(ctx context.Context, arg GetTa
 }
 
 const getTargetType = `-- name: GetTargetType :one
-SELECT type FROM execution_targets WHERE tenant_id = $1 AND id = $2
+SELECT type FROM execution_targets WHERE (tenant_id = $1 OR tenant_id = app_pool_tenant()) AND id = $2
 `
 
 type GetTargetTypeParams struct {
@@ -502,6 +604,7 @@ type GetTargetTypeParams struct {
 	ID       string
 }
 
+// 实例所在目标的类型；目标可能属于平台资源池（M6 R）。
 func (q *Queries) GetTargetType(ctx context.Context, arg GetTargetTypeParams) (string, error) {
 	row := q.db.QueryRow(ctx, getTargetType, arg.TenantID, arg.ID)
 	var type_ string
@@ -568,8 +671,28 @@ func (q *Queries) InsertTargetSandboxConfig(ctx context.Context, arg InsertTarge
 	return i, err
 }
 
+const instanceOnPool = `-- name: InstanceOnPool :one
+SELECT EXISTS (
+    SELECT 1 FROM agent_instances i JOIN execution_targets t ON t.id = i.target_id
+    WHERE i.tenant_id = $1 AND i.id = $2 AND t.tenant_id = app_pool_tenant()
+)::boolean
+`
+
+type InstanceOnPoolParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+// 实例是否放置在平台资源池的机器上（M6 R）：资源池实例的模型凭据只允许代换。
+func (q *Queries) InstanceOnPool(ctx context.Context, arg InstanceOnPoolParams) (bool, error) {
+	row := q.db.QueryRow(ctx, instanceOnPool, arg.TenantID, arg.InstanceID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const isNodeDraining = `-- name: IsNodeDraining :one
-SELECT draining FROM target_nodes WHERE tenant_id = $1 AND id = $2 FOR SHARE
+SELECT draining FROM target_nodes WHERE (tenant_id = $1 OR tenant_id = app_pool_tenant()) AND id = $2 FOR SHARE
 `
 
 type IsNodeDrainingParams struct {
@@ -578,12 +701,54 @@ type IsNodeDrainingParams struct {
 }
 
 // 启动、唤醒、重试已放置实例前读取。FOR SHARE 与排空事务的 UPDATE 串行化，
-// 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。
+// 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。实例可能放在平台资源池的节点上（M6 R）。
 func (q *Queries) IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) (bool, error) {
 	row := q.db.QueryRow(ctx, isNodeDraining, arg.TenantID, arg.ID)
 	var draining bool
 	err := row.Scan(&draining)
 	return draining, err
+}
+
+const listGrantedPoolTargets = `-- name: ListGrantedPoolTargets :many
+SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at, t.access_mode FROM execution_targets t
+WHERE t.tenant_id = app_pool_tenant() AND $1::text <> app_pool_tenant()
+  AND EXISTS (SELECT 1 FROM target_pool_grants g JOIN tenants tn ON tn.id = $1
+              WHERE g.target_id = t.id AND (g.tenant_id = tn.id OR g.plan_id = tn.plan_id))
+ORDER BY t.created_at, t.id
+`
+
+// 分配给租户（直接或经套餐）的平台资源池目标，租户管理员在机器列表中只读查看（M6 R）。
+func (q *Queries) ListGrantedPoolTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error) {
+	rows, err := q.db.Query(ctx, listGrantedPoolTargets, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExecutionTarget{}
+	for rows.Next() {
+		var i ExecutionTarget
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.Type,
+			&i.Visibility,
+			&i.MinSandboxLevel,
+			&i.Labels,
+			&i.Config,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AccessMode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listK8sAPITargets = `-- name: ListK8sAPITargets :many
@@ -679,6 +844,61 @@ func (q *Queries) ListNodesForTargets(ctx context.Context, arg ListNodesForTarge
 			&i.FirewallSequence,
 			&i.FirewallStatus,
 			&i.Cluster,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPoolGrants = `-- name: ListPoolGrants :many
+SELECT g.id, g.target_id, g.tenant_id, g.plan_id, g.created_by, g.created_at, g.updated_at, t.name AS target_name, coalesce(tn.name, '')::text AS tenant_name, coalesce(p.name, '')::text AS plan_name
+FROM target_pool_grants g
+JOIN execution_targets t ON t.id = g.target_id
+LEFT JOIN tenants tn ON tn.id = g.tenant_id
+LEFT JOIN plans p ON p.id = g.plan_id
+WHERE ($1::text IS NULL OR g.target_id = $1)
+ORDER BY g.created_at, g.id
+`
+
+type ListPoolGrantsRow struct {
+	ID         string
+	TargetID   string
+	TenantID   pgtype.Text
+	PlanID     pgtype.Text
+	CreatedBy  pgtype.Text
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+	TargetName string
+	TenantName string
+	PlanName   string
+}
+
+// 平台作用域：资源池分配，可按目标筛选。
+func (q *Queries) ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]ListPoolGrantsRow, error) {
+	rows, err := q.db.Query(ctx, listPoolGrants, targetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPoolGrantsRow{}
+	for rows.Next() {
+		var i ListPoolGrantsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TargetID,
+			&i.TenantID,
+			&i.PlanID,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TargetName,
+			&i.TenantName,
+			&i.PlanName,
 		); err != nil {
 			return nil, err
 		}
@@ -943,9 +1163,12 @@ func (q *Queries) ListTargets(ctx context.Context, tenantID string) ([]Execution
 
 const listVisibleTargets = `-- name: ListVisibleTargets :many
 SELECT t.id, t.tenant_id, t.name, t.type, t.visibility, t.min_sandbox_level, t.labels, t.config, t.created_by, t.created_at, t.updated_at, t.access_mode FROM execution_targets t
-WHERE t.tenant_id = $1
-  AND ($2::text IS NULL OR t.id = $2)
-  AND (t.visibility = 'tenant'
+WHERE ($1::text IS NULL OR t.id = $1)
+  AND ((t.tenant_id = app_pool_tenant() AND $2::text <> app_pool_tenant() AND EXISTS (
+           SELECT 1 FROM target_pool_grants g
+           JOIN tenants tn ON tn.id = $2
+           WHERE g.target_id = t.id AND (g.tenant_id = tn.id OR g.plan_id = tn.plan_id)))
+       OR (t.tenant_id = $2 AND (t.visibility = 'tenant'
        OR EXISTS (
            SELECT 1
            FROM target_project_assignments a
@@ -958,23 +1181,23 @@ WHERE t.tenant_id = $1
                         AND pm.project_id = a.project_id
                         AND pm.user_id = $4
                   )))
-       ))
+       ))))
 ORDER BY t.created_at, t.id
 `
 
 type ListVisibleTargetsParams struct {
-	TenantID   string
 	TargetID   pgtype.Text
+	TenantID   string
 	ProjectIds []string
 	UserID     pgtype.Text
 }
 
 // 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
-// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目。
+// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目；再加上分配给该租户（或其套餐）的平台资源池机器（M6 R）。
 func (q *Queries) ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error) {
 	rows, err := q.db.Query(ctx, listVisibleTargets,
-		arg.TenantID,
 		arg.TargetID,
+		arg.TenantID,
 		arg.ProjectIds,
 		arg.UserID,
 	)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -24,6 +25,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 // NodeTokenPrefix 是节点注册令牌的前缀。
@@ -87,15 +89,24 @@ type TargetView struct {
 	Status     string
 	// Sandbox 是沙箱平台目标的配置摘要（其他类型为 nil）。
 	Sandbox *SandboxTargetView
+	// Pool 表示平台资源池的机器（M6 R）。
+	Pool bool
 }
 
 func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget) (*TargetView, error) {
-	v := &TargetView{ExecutionTarget: t, ProjectIDs: []string{}}
+	v := &TargetView{ExecutionTarget: t, ProjectIDs: []string{}, Pool: t.TenantID == ids.PoolTenant}
 	nodes, err := q.ListTargetNodes(ctx, sqlc.ListTargetNodesParams{TenantID: t.TenantID, TargetID: t.ID})
 	if err != nil {
 		return nil, err
 	}
 	s.fillNodes(v, nodes)
+	if sc, ok := tenant.FromContext(ctx); v.Pool && (!ok || sc.TenantID != ids.PoolTenant) {
+		// 使用资源池的租户只看到资源池标记、名称与状态，看不到节点（主机名、地址与容量）与标签（§6.8.7）。
+		v.Nodes = []NodeInfo{}
+		v.Labels = []byte("{}")
+		v.CreatedBy = pgtype.Text{}
+		return v, nil
+	}
 	if t.AccessMode == AccessModeAPI {
 		c, err := q.GetTargetK8sCredential(ctx, sqlc.GetTargetK8sCredentialParams{TenantID: t.TenantID, TargetID: t.ID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -150,7 +161,12 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 				TenantID: sc.TenantID, ProjectIds: []string{projectID},
 			})
 		case authz.CanTenant(p, authz.TargetListAll) == nil:
-			targets, err = q.ListTargets(ctx, sc.TenantID)
+			if targets, err = q.ListTargets(ctx, sc.TenantID); err != nil {
+				return err
+			}
+			var pool []sqlc.ExecutionTarget
+			pool, err = q.ListGrantedPoolTargets(ctx, sc.TenantID)
+			targets = append(targets, pool...)
 		default:
 			targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
 				TenantID: sc.TenantID, UserID: text(p.UserID),
@@ -203,6 +219,18 @@ func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, 
 		var t sqlc.ExecutionTarget
 		if authz.CanTenant(p, authz.TargetListAll) == nil {
 			t, err = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.TenantID, ID: targetID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				// 分配给本租户的资源池机器（只读）。
+				var pool []sqlc.ExecutionTarget
+				if pool, err = q.ListGrantedPoolTargets(ctx, sc.TenantID); err == nil {
+					err = pgx.ErrNoRows
+					for _, pt := range pool {
+						if pt.ID == targetID {
+							t, err = pt, nil
+						}
+					}
+				}
+			}
 		} else {
 			var targets []sqlc.ExecutionTarget
 			targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
@@ -261,6 +289,13 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 	}
 	if in.AccessMode != AccessModeAgent && (in.AccessMode != AccessModeAPI || in.Type != "kubernetes") {
 		return nil, invalidArgument("access_mode", errors.New("access_mode must be agent, or api for kubernetes targets"))
+	}
+	if sc, ok := tenant.FromContext(ctx); ok && sc.TenantID == ids.PoolTenant {
+		// 平台资源池（M6 R）：只接入 Agent 模式的 Docker 与 K8s，最低沙箱等级至少 gVisor。
+		if err := domain.ValidatePoolTarget(in.Type, in.AccessMode); err != nil {
+			return nil, invalidArgument("type", err)
+		}
+		in.MinSandboxLevel = domain.PoolSandboxLevel(in.MinSandboxLevel)
 	}
 	switch {
 	case in.Type == "sandbox":
@@ -330,6 +365,9 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 	if in.MinSandboxLevel != nil {
 		if err := domain.ValidateSandboxLevel(*in.MinSandboxLevel); err != nil {
 			return nil, invalidArgument("min_sandbox_level", err)
+		}
+		if sc, ok := tenant.FromContext(ctx); ok && sc.TenantID == ids.PoolTenant && domain.PoolSandboxLevel(*in.MinSandboxLevel) != *in.MinSandboxLevel {
+			return nil, invalidArgument("min_sandbox_level", errors.New("platform pool targets require gvisor or kata"))
 		}
 		arg.MinSandboxLevel, changed["min_sandbox_level"] = text(*in.MinSandboxLevel), *in.MinSandboxLevel
 	}
@@ -629,7 +667,12 @@ func (s *TargetService) manageTx(ctx context.Context, fn func(q *sqlc.Queries, t
 	if err := authz.CanTenant(p, authz.TargetManage); err != nil {
 		return err
 	}
-	if err := s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
+	if sc.TenantID == ids.PoolTenant {
+		// 平台资源池的节点上是各使用者租户的实例：排空、移除节点要看到全部实例（只有超级管理员能进入资源池租户）。
+		scope.Platform = true
+	}
+	if err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		return fn(q, tx, tenantScope{tenantID: sc.TenantID, userID: p.UserID})
 	}); err != nil {
 		return fmt.Errorf("target: %w", err)

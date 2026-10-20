@@ -134,7 +134,8 @@ GROUP BY 1, 2;
 SELECT id, name FROM agent_instances WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: UsageTargetLabels :many
-SELECT id, name FROM execution_targets WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);
+-- 包括本租户实例使用过的平台资源池机器（M6 R）。
+SELECT id, name FROM execution_targets WHERE (tenant_id = $1 OR tenant_id = app_pool_tenant()) AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: UsageProjectLabels :many
 SELECT id, name FROM projects WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);

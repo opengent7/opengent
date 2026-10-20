@@ -93,6 +93,7 @@ type Querier interface {
 	// 同一实例已有进行中的操作时不插入、不返回行（调用方得到 ErrNoRows）：用 ON CONFLICT 而不是让唯一约束报错，
 	// 否则 PostgreSQL 会中止整个事务，调用方即使跳过这个实例，事务也无法提交。
 	CreateOperation(ctx context.Context, arg CreateOperationParams) (Operation, error)
+	CreatePoolGrant(ctx context.Context, arg CreatePoolGrantParams) (TargetPoolGrant, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateRegistrationToken(ctx context.Context, arg CreateRegistrationTokenParams) (RegistrationToken, error)
 	CreateRuntimeRollout(ctx context.Context, arg CreateRuntimeRolloutParams) (RuntimeRollout, error)
@@ -141,6 +142,7 @@ type Querier interface {
 	DeleteMcpServer(ctx context.Context, arg DeleteMcpServerParams) (int64, error)
 	DeleteModelProvider(ctx context.Context, arg DeleteModelProviderParams) (int64, error)
 	DeleteOIDCVerificationsForSubject(ctx context.Context, arg DeleteOIDCVerificationsForSubjectParams) error
+	DeletePoolGrant(ctx context.Context, id string) (TargetPoolGrant, error)
 	DeleteProject(ctx context.Context, arg DeleteProjectParams) (int64, error)
 	DeleteSecret(ctx context.Context, arg DeleteSecretParams) (int64, error)
 	DeleteSkill(ctx context.Context, arg DeleteSkillParams) (int64, error)
@@ -202,6 +204,8 @@ type Querier interface {
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
 	// 凭据代换端点（D-057）：实例所在租户与项目、状态与当前证书序列号。
 	GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error)
+	// 实例所在的节点（节点可能属于平台资源池，M6 R）。
+	GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error)
 	GetInstanceRecovery(ctx context.Context, arg GetInstanceRecoveryParams) (InstanceRecovery, error)
 	// Gateway 按实例域名查找路由与访问条件（平台作用域，按全局唯一的实例 ID 查询）：所有者在租户中的成员状态、
 	// 是否仍是项目成员、租户与项目状态。
@@ -276,6 +280,7 @@ type Querier interface {
 	GetTargetSandboxConfig(ctx context.Context, arg GetTargetSandboxConfigParams) (TargetSandboxConfig, error)
 	// 更换 API Key 时锁定当前配置，先校验新 Key 再决定是否替换。
 	GetTargetSandboxConfigForUpdate(ctx context.Context, arg GetTargetSandboxConfigForUpdateParams) (TargetSandboxConfig, error)
+	// 实例所在目标的类型；目标可能属于平台资源池（M6 R）。
 	GetTargetType(ctx context.Context, arg GetTargetTypeParams) (string, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
 	// 设置租户品牌时校验 Logo 属于本租户。
@@ -301,11 +306,13 @@ type Querier interface {
 	InstanceEventExists(ctx context.Context, arg InstanceEventExistsParams) (bool, error)
 	// 已完成调度的创建/重试会离开 schedule 阶段；用于节点记录缺失时阻止本地卷被误迁移。
 	InstanceHasPlacementHistory(ctx context.Context, arg InstanceHasPlacementHistoryParams) (bool, error)
+	// 实例是否放置在平台资源池的机器上（M6 R）：资源池实例的模型凭据只允许代换。
+	InstanceOnPool(ctx context.Context, arg InstanceOnPoolParams) (bool, error)
 	// 配额检查用的用量（需求文档 §6.6）：租户、项目、成员三级各自的实例数、占用计算资源的实例数、运行中实例的
 	// CPU / 内存之和与全部实例的磁盘之和。counted_states / running_states 由 domain 层给出。
 	InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error)
 	// 启动、唤醒、重试已放置实例前读取。FOR SHARE 与排空事务的 UPDATE 串行化，
-	// 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。
+	// 避免排空提交前读到旧值、而排空又已跳过这个仍在休眠的实例。实例可能放在平台资源池的节点上（M6 R）。
 	IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) (bool, error)
 	LatestAvailableSnapshot(ctx context.Context, arg LatestAvailableSnapshotParams) (Snapshot, error)
 	// 同一实例最近一份可用的 v2 快照（增量快照以它的索引为基准）。
@@ -355,6 +362,8 @@ type Querier interface {
 	ListExcessScheduledSnapshots(ctx context.Context, arg ListExcessScheduledSnapshotsParams) ([]Snapshot, error)
 	// 归档保留期已过的实例，以及已清除但回收快照尚未删除干净的实例（平台作用域的系统任务）。
 	ListExpiredArchives(ctx context.Context, now pgtype.Timestamptz) ([]AgentInstance, error)
+	// 分配给租户（直接或经套餐）的平台资源池目标，租户管理员在机器列表中只读查看（M6 R）。
+	ListGrantedPoolTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
 	// 空闲休眠的候选（平台作用域的系统任务，跨租户）：运行中、且最近活跃时间（访问、转为运行、保持唤醒截止中最晚者）
 	// 早于 cutoff 的实例。是否真正空闲由调用方按生效策略与实例内活跃度判定。
 	ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error)
@@ -375,6 +384,7 @@ type Querier interface {
 	// 只返回该用户自己的实例与其担任项目管理员的项目中的实例（项目管理员视图）。
 	ListInstancesPage(ctx context.Context, arg ListInstancesPageParams) ([]AgentInstance, error)
 	// 排空节点时锁定仍可能占用该节点计算资源的实例；过渡中的实例先记录期望状态，当前操作完成后再休眠。
+	// 资源池节点上的实例属于各使用者租户：资源池租户（平台作用域）按节点列出全部实例（M6 R）。
 	ListInstancesToDrain(ctx context.Context, arg ListInstancesToDrainParams) ([]AgentInstance, error)
 	// 停用租户、归档项目、移出成员、停用账号时需要停止的实例（需求文档 §5.3.5、§6.8.2）：仍可能占用计算资源的实例。
 	// project_id / owner_id 为空表示不按该条件过滤。
@@ -401,6 +411,9 @@ type Querier interface {
 	ListMyProjectRoles(ctx context.Context, arg ListMyProjectRolesParams) ([]ListMyProjectRolesRow, error)
 	// 节点上需要出站策略的实例（占用或即将占用计算资源的状态），生成该节点的策略文件（平台作用域的系统任务）。
 	ListNodeEgressInstances(ctx context.Context, arg ListNodeEgressInstancesParams) ([]ListNodeEgressInstancesRow, error)
+	// 放置在节点上的实例所属的租户（平台作用域）。平台资源池的节点承载多个租户的实例（M6 R），
+	// 节点上报按这些租户逐个在租户条件下处理。
+	ListNodeInstanceTenants(ctx context.Context, nodeID pgtype.Text) ([]string, error)
 	// 节点宿主重启后，恢复控制面仍期望运行、但节点报告已停止且没有进行中操作的实例。
 	// 调用方先用 GetNodeByID 解析租户，再在租户作用域事务中执行本查询。
 	ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRecoveryInstancesParams) ([]AgentInstance, error)
@@ -416,6 +429,8 @@ type Querier interface {
 	ListPlatformProjects(ctx context.Context, arg ListPlatformProjectsParams) ([]ListPlatformProjectsRow, error)
 	// 跨租户用户列表（平台作用域），附带所属租户；q 已转义 LIKE 通配符。
 	ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error)
+	// 平台作用域：资源池分配，可按目标筛选。
+	ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]ListPoolGrantsRow, error)
 	ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error)
 	// 用户所在的项目与角色：自己的实例要求仍是该项目成员（移出项目后不再可见）。
 	ListProjectRolesOfUser(ctx context.Context, arg ListProjectRolesOfUserParams) ([]ListProjectRolesOfUserRow, error)
@@ -442,6 +457,9 @@ type Querier interface {
 	ListSandboxTemplates(ctx context.Context, arg ListSandboxTemplatesParams) ([]SandboxTemplate, error)
 	// 调度候选：指定目标下的节点及其已分配资源（占用计算资源的实例之和）。
 	ListSchedulableNodes(ctx context.Context, arg ListSchedulableNodesParams) ([]ListSchedulableNodesRow, error)
+	// 调度候选中的平台资源池节点（M6 R）：已分配资源跨租户汇总（app_pool_node_allocated）。target_ids 已按租户的分配过滤；
+	// 资源池只接入 Agent 模式的机器，没有模式 B 的集群凭据。调用方先对这些目标加咨询锁。
+	ListSchedulablePoolNodes(ctx context.Context, arg ListSchedulablePoolNodesParams) ([]ListSchedulablePoolNodesRow, error)
 	// 调度候选中的沙箱目标：并发限额与当前占用（占用计算资源的实例数），凭据健康的才可调度（M2 U5）。
 	ListSchedulableSandboxTargets(ctx context.Context, arg ListSchedulableSandboxTargetsParams) ([]ListSchedulableSandboxTargetsRow, error)
 	// 定时快照的候选（平台作用域的系统任务，跨租户）：运行中、休眠或停止，创建已超过最短间隔。是否到期由调用方按生效策略判定。
@@ -464,6 +482,7 @@ type Querier interface {
 	// 租户内全部租户级与项目级密钥，以及调用者本人的成员级密钥（租户管理员视图；可见性过滤在 service 层）。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
 	ListTenantSnapshotIDs(ctx context.Context, tenantID string) ([]string, error)
+	// 不含平台资源池的系统租户（M6 R）。
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
 	// 删除宽限期已到的租户（平台作用域的系统任务）。
 	ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz) ([]Tenant, error)
@@ -477,7 +496,7 @@ type Querier interface {
 	ListUserApiTokens(ctx context.Context, arg ListUserApiTokensParams) ([]ApiToken, error)
 	ListUserProjectIDs(ctx context.Context, arg ListUserProjectIDsParams) ([]string, error)
 	// 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
-	// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目。
+	// 可见 = 租户共享，或分配给指定项目，或分配给调用者所属项目；再加上分配给该租户（或其套餐）的平台资源池机器（M6 R）。
 	ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error)
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
@@ -487,6 +506,8 @@ type Querier interface {
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
+	// 跨租户调度到平台资源池时按目标串行化容量计算（M6 R）；目标 ID 排序后加锁，避免死锁。
+	LockPoolTargets(ctx context.Context, targetIds []string) error
 	LockRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error)
 	LockRuntimeVerification(ctx context.Context, id string) (RuntimeVerification, error)
 	// 修改权限和创建 Key 使用同一行锁，等待锁之后才读取当前 scopes。
@@ -704,6 +725,7 @@ type Querier interface {
 	UsageProjectLabels(ctx context.Context, arg UsageProjectLabelsParams) ([]UsageProjectLabelsRow, error)
 	// 用量报表：按分组维度与指标汇总 [since, until) 内的小时记录；project_ids 非空时只统计这些项目（项目管理员）。
 	UsageReport(ctx context.Context, arg UsageReportParams) ([]UsageReportRow, error)
+	// 包括本租户实例使用过的平台资源池机器（M6 R）。
 	UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error)
 	VerifyTenantDomain(ctx context.Context, arg VerifyTenantDomainParams) (TenantDomain, error)
 }

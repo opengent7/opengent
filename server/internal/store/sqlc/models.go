@@ -954,6 +954,16 @@ type TargetNode struct {
 	Cluster            []byte
 }
 
+type TargetPoolGrant struct {
+	ID        string
+	TargetID  string
+	TenantID  pgtype.Text
+	PlanID    pgtype.Text
+	CreatedBy pgtype.Text
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
 type TargetProjectAssignment struct {
 	TargetID  string
 	ProjectID string
@@ -1020,6 +1030,7 @@ type Tenant struct {
 	MemberQuotaDefaults []byte
 	StatusBeforeDelete  pgtype.Text
 	MaintenanceWindow   []byte
+	System              bool
 }
 
 type TenantDomain struct {

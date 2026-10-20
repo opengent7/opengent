@@ -557,7 +557,12 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		if err != nil {
 			return err
 		}
-		directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation
+		onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if err != nil {
+			return err
+		}
+		// 平台资源池的机器由多个租户共享：真实 Key 不进入实例，租户策略中的"直接注入"不生效（M6 R）。
+		directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation && !onPool
 		used := make([]string, 0, len(rows))
 		for _, r := range rows {
 			if !domain.ProjectAllowed(r.AllowedProjectIds, inst.ProjectID) ||

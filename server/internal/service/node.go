@@ -146,7 +146,16 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 			if err != nil {
 				return err
 			}
-			return recordActual(ctx, q, node.TenantID, nodeID, m.Status, s.clock.Now())
+			tenants, err := nodeInstanceTenants(ctx, q, node)
+			if err != nil {
+				return err
+			}
+			for _, tenantID := range tenants {
+				if err := recordActual(ctx, q, tenantID, nodeID, m.Status, s.clock.Now()); err != nil {
+					return err
+				}
+			}
+			return nil
 		})
 	case *tunnelv1.AgentMessage_Reconcile:
 		return s.reconcile(ctx, nodeID, m.Reconcile)
@@ -316,7 +325,12 @@ func recordActual(ctx context.Context, q *sqlc.Queries, tenantID, nodeID string,
 // reconcile 处理全量对账：更新报告中实例的实际状态，节点上没有的实例标记为 missing。
 func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.ReconcileReport) error {
 	reported := make([]string, 0, len(r.GetInstances()))
-	var tenantID string
+	for _, st := range r.GetInstances() {
+		if ids.Valid(ids.Instance, st.GetInstanceId()) {
+			reported = append(reported, st.GetInstanceId())
+		}
+	}
+	var tenants []string
 	observedAt := s.clock.Now()
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		node, err := q.GetNodeByID(ctx, nodeID)
@@ -326,26 +340,44 @@ func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.
 		if err != nil {
 			return err
 		}
-		tenantID = node.TenantID
-		for _, st := range r.GetInstances() {
-			if err := recordActual(ctx, q, tenantID, nodeID, st, observedAt); err != nil {
+		if tenants, err = nodeInstanceTenants(ctx, q, node); err != nil {
+			return err
+		}
+		for _, tenantID := range tenants {
+			for _, st := range r.GetInstances() {
+				if err := recordActual(ctx, q, tenantID, nodeID, st, observedAt); err != nil {
+					return err
+				}
+			}
+			if err := q.MarkUnreportedInstancesMissing(ctx, sqlc.MarkUnreportedInstancesMissingParams{
+				TenantID: tenantID, NodeID: text(nodeID), ReportedIds: reported, ObservedAt: ts(observedAt),
+			}); err != nil {
 				return err
 			}
-			if ids.Valid(ids.Instance, st.GetInstanceId()) {
-				reported = append(reported, st.GetInstanceId())
-			}
 		}
-		return q.MarkUnreportedInstancesMissing(ctx, sqlc.MarkUnreportedInstancesMissingParams{
-			TenantID: tenantID, NodeID: text(nodeID), ReportedIds: reported, ObservedAt: ts(observedAt),
-		})
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("reconcile %s: %w", nodeID, err)
 	}
-	if err := s.recoverStoppedInstances(ctx, tenantID, nodeID); err != nil {
-		return fmt.Errorf("recover instances on %s: %w", nodeID, err)
+	for _, tenantID := range tenants {
+		if err := s.recoverStoppedInstances(ctx, tenantID, nodeID); err != nil {
+			return fmt.Errorf("recover instances on %s: %w", nodeID, err)
+		}
 	}
 	return nil
+}
+
+// nodeInstanceTenants 返回节点上的实例所属的租户：自有节点就是节点的租户；平台资源池的节点承载多个租户的实例（M6 R）。
+func nodeInstanceTenants(ctx context.Context, q *sqlc.Queries, node sqlc.TargetNode) ([]string, error) {
+	if node.TenantID != ids.PoolTenant {
+		return []string{node.TenantID}, nil
+	}
+	tenants, err := q.ListNodeInstanceTenants(ctx, text(node.ID))
+	if err != nil {
+		return nil, fmt.Errorf("list tenants on pool node %s: %w", node.ID, err)
+	}
+	return tenants, nil
 }
 
 func (s *NodeService) recoverStoppedInstances(ctx context.Context, tenantID, nodeID string) error {

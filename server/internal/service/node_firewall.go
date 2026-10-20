@@ -112,6 +112,16 @@ func (s *NodeService) recordNodeFirewallEvent(
 		if err != nil {
 			return err
 		}
+		if node.TenantID == ids.PoolTenant {
+			// 平台资源池的节点由超级管理员维护（M6 R）。
+			supers, err := q.ListSuperAdmins(ctx)
+			if err != nil {
+				return err
+			}
+			for _, u := range supers {
+				admins = append(admins, sqlc.ListActiveTenantAdminsRow{ID: u.ID, Email: u.Email, Locale: u.Locale.String})
+			}
+		}
 		data := map[string]any{"Node": node.Hostname}
 		ref, err := json.Marshal(map[string]string{"node_id": node.ID, "target_id": node.TargetID, "incident_id": incident})
 		if err != nil {

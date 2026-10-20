@@ -249,7 +249,7 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 	out := gen.Target{
 		Id: v.ID, Name: v.Name, Type: gen.TargetType(v.Type), AccessMode: gen.TargetAccessMode(v.AccessMode), Visibility: gen.TargetVisibility(v.Visibility),
 		ProjectIds: v.ProjectIDs, MinSandboxLevel: gen.TargetMinSandboxLevel(v.MinSandboxLevel), Labels: labels,
-		Status: gen.TargetStatus(v.Status), NodesTotal: len(v.Nodes), NodesReady: ready, CreatedAt: v.CreatedAt.Time,
+		Status: gen.TargetStatus(v.Status), NodesTotal: len(v.Nodes), NodesReady: ready, Pool: v.Pool, CreatedAt: v.CreatedAt.Time,
 	}
 	if sb := v.Sandbox; sb != nil {
 		cfg := &gen.SandboxTargetConfig{

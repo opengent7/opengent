@@ -4090,6 +4090,13 @@ type CreateModelProviderRequestCredentialMode string
 // CreateModelProviderRequestType defines model for CreateModelProviderRequest.Type.
 type CreateModelProviderRequestType string
 
+// CreatePoolGrantRequest defines model for CreatePoolGrantRequest.
+type CreatePoolGrantRequest struct {
+	PlanId   *string `json:"plan_id,omitempty"`
+	TargetId string  `json:"target_id"`
+	TenantId *string `json:"tenant_id,omitempty"`
+}
+
 // CreateProjectRequest defines model for CreateProjectRequest.
 type CreateProjectRequest struct {
 	Description *string `json:"description,omitempty"`
@@ -5336,6 +5343,27 @@ type PluginSecretRef struct {
 	SecretId string `json:"secret_id"`
 }
 
+// PoolGrant defines model for PoolGrant.
+type PoolGrant struct {
+	CreatedAt time.Time `json:"created_at"`
+	Id        string    `json:"id"`
+
+	// PlanId 分配给的套餐（与 tenant_id 二选一）
+	PlanId     *string `json:"plan_id,omitempty"`
+	PlanName   *string `json:"plan_name,omitempty"`
+	TargetId   string  `json:"target_id"`
+	TargetName string  `json:"target_name"`
+
+	// TenantId 分配给的租户（与 plan_id 二选一）
+	TenantId   *string `json:"tenant_id,omitempty"`
+	TenantName *string `json:"tenant_name,omitempty"`
+}
+
+// PoolGrantList defines model for PoolGrantList.
+type PoolGrantList struct {
+	Items []PoolGrant `json:"items"`
+}
+
 // Project defines model for Project.
 type Project struct {
 	CreatedAt   time.Time `json:"created_at"`
@@ -6219,6 +6247,9 @@ type Target struct {
 	Name            string                `json:"name"`
 	NodesReady      int                   `json:"nodes_ready"`
 	NodesTotal      int                   `json:"nodes_total"`
+
+	// Pool 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换）
+	Pool bool `json:"pool"`
 
 	// ProjectIds `visibility` 为 `projects` 时可用的项目
 	ProjectIds []string             `json:"project_ids"`
@@ -7695,6 +7726,24 @@ type ListPlatformUsersParams struct {
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 }
 
+// ListPoolGrantsParams defines parameters for ListPoolGrants.
+type ListPoolGrantsParams struct {
+	// TargetId 只列出这台资源池机器的分配
+	TargetId *string `form:"target_id,omitempty" json:"target_id,omitempty"`
+}
+
+// CreatePoolGrantParams defines parameters for CreatePoolGrant.
+type CreatePoolGrantParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeletePoolGrantParams defines parameters for DeletePoolGrant.
+type DeletePoolGrantParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListProjectsParams defines parameters for ListProjects.
 type ListProjectsParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -8670,6 +8719,9 @@ type UpdatePlanJSONRequestBody = PlanUpdate
 
 // CreatePlatformBrandAssetJSONRequestBody defines body for CreatePlatformBrandAsset for application/json ContentType.
 type CreatePlatformBrandAssetJSONRequestBody = BrandAssetUpload
+
+// CreatePoolGrantJSONRequestBody defines body for CreatePoolGrant for application/json ContentType.
+type CreatePoolGrantJSONRequestBody = CreatePoolGrantRequest
 
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
@@ -10712,6 +10764,38 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /platform/users (the `ListPlatformUsers` operationId).
 	ListPlatformUsers(ctx context.Context, params *ListPlatformUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListPoolGrants 列出平台资源池分配
+	//
+	// 超级管理员。资源池机器在保留的系统租户 `platform-pool` 中接入与维护（机器接口的 `X-OpenGent-Tenant` 头取 `platform-pool`），这里管理它们分配给哪些租户或套餐。错误码：`PERMISSION_DENIED`。.
+	//
+	// Corresponds with GET /pool-grants (the `ListPoolGrants` operationId).
+	ListPoolGrants(ctx context.Context, params *ListPoolGrantsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreatePoolGrantWithBody 把资源池机器分配给租户或套餐
+	//
+	// 超级管理员；`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。同一机器对同一租户 / 套餐只能分配一次。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /pool-grants (the `CreatePoolGrant` operationId).
+	CreatePoolGrantWithBody(ctx context.Context, params *CreatePoolGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreatePoolGrant 把资源池机器分配给租户或套餐
+	//
+	// 超级管理员；`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。同一机器对同一租户 / 套餐只能分配一次。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /pool-grants (the `CreatePoolGrant` operationId).
+	CreatePoolGrant(ctx context.Context, params *CreatePoolGrantParams, body CreatePoolGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeletePoolGrant 撤销资源池分配
+	//
+	// 超级管理员。撤销后该租户不能再在这台机器上新建或调度实例；已有实例继续运行，休眠后不能再唤醒到这台机器。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with DELETE /pool-grants/{pool_grant} (the `DeletePoolGrant` operationId).
+	DeletePoolGrant(ctx context.Context, poolGrant string, params *DeletePoolGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListProjects 项目列表
 	//
@@ -15832,6 +15916,78 @@ func (c *Client) ListPlatformProjects(ctx context.Context, params *ListPlatformP
 // Corresponds with GET /platform/users (the `ListPlatformUsers` operationId).
 func (c *Client) ListPlatformUsers(ctx context.Context, params *ListPlatformUsersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListPlatformUsersRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListPoolGrants 列出平台资源池分配
+//
+// 超级管理员。资源池机器在保留的系统租户 `platform-pool` 中接入与维护（机器接口的 `X-OpenGent-Tenant` 头取 `platform-pool`），这里管理它们分配给哪些租户或套餐。错误码：`PERMISSION_DENIED`。.
+//
+// Corresponds with GET /pool-grants (the `ListPoolGrants` operationId).
+func (c *Client) ListPoolGrants(ctx context.Context, params *ListPoolGrantsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPoolGrantsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreatePoolGrantWithBody 把资源池机器分配给租户或套餐
+//
+// 超级管理员；`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。同一机器对同一租户 / 套餐只能分配一次。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /pool-grants (the `CreatePoolGrant` operationId).
+func (c *Client) CreatePoolGrantWithBody(ctx context.Context, params *CreatePoolGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreatePoolGrantRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreatePoolGrant 把资源池机器分配给租户或套餐
+//
+// 超级管理员；`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。同一机器对同一租户 / 套餐只能分配一次。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /pool-grants (the `CreatePoolGrant` operationId).
+func (c *Client) CreatePoolGrant(ctx context.Context, params *CreatePoolGrantParams, body CreatePoolGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreatePoolGrantRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeletePoolGrant 撤销资源池分配
+//
+// 超级管理员。撤销后该租户不能再在这台机器上新建或调度实例；已有实例继续运行，休眠后不能再唤醒到这台机器。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with DELETE /pool-grants/{pool_grant} (the `DeletePoolGrant` operationId).
+func (c *Client) DeletePoolGrant(ctx context.Context, poolGrant string, params *DeletePoolGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeletePoolGrantRequest(c.Server, poolGrant, params)
 	if err != nil {
 		return nil, err
 	}
@@ -26928,6 +27084,164 @@ func NewListPlatformUsersRequest(server string, params *ListPlatformUsersParams)
 	return req, nil
 }
 
+// NewListPoolGrantsRequest constructs an http.Request for the ListPoolGrants method
+func NewListPoolGrantsRequest(server string, params *ListPoolGrantsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/pool-grants")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.TargetId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "target_id", *params.TargetId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreatePoolGrantRequest calls the generic CreatePoolGrant builder with application/json body
+func NewCreatePoolGrantRequest(server string, params *CreatePoolGrantParams, body CreatePoolGrantJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreatePoolGrantRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreatePoolGrantRequestWithBody constructs an http.Request for the CreatePoolGrant method, with any body, and a specified content type
+func NewCreatePoolGrantRequestWithBody(server string, params *CreatePoolGrantParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/pool-grants")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDeletePoolGrantRequest constructs an http.Request for the DeletePoolGrant method
+func NewDeletePoolGrantRequest(server string, poolGrant string, params *DeletePoolGrantParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "pool_grant", poolGrant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/pool-grants/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListProjectsRequest constructs an http.Request for the ListProjects method
 func NewListProjectsRequest(server string, params *ListProjectsParams) (*http.Request, error) {
 	var err error
@@ -35532,6 +35846,42 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /platform/users (the `ListPlatformUsers` operationId).
 	ListPlatformUsersWithResponse(ctx context.Context, params *ListPlatformUsersParams, reqEditors ...RequestEditorFn) (*ListPlatformUsersResp, error)
+
+	// ListPoolGrantsWithResponse 列出平台资源池分配
+	//
+	// 超级管理员。资源池机器在保留的系统租户 `platform-pool` 中接入与维护（机器接口的 `X-OpenGent-Tenant` 头取 `platform-pool`），这里管理它们分配给哪些租户或套餐。错误码：`PERMISSION_DENIED`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /pool-grants (the `ListPoolGrants` operationId).
+	ListPoolGrantsWithResponse(ctx context.Context, params *ListPoolGrantsParams, reqEditors ...RequestEditorFn) (*ListPoolGrantsResp, error)
+
+	// CreatePoolGrantWithBodyWithResponse 把资源池机器分配给租户或套餐
+	//
+	// 超级管理员；`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。同一机器对同一租户 / 套餐只能分配一次。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /pool-grants (the `CreatePoolGrant` operationId).
+	CreatePoolGrantWithBodyWithResponse(ctx context.Context, params *CreatePoolGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePoolGrantResp, error)
+
+	// CreatePoolGrantWithResponse 把资源池机器分配给租户或套餐
+	//
+	// 超级管理员；`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。同一机器对同一租户 / 套餐只能分配一次。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /pool-grants (the `CreatePoolGrant` operationId).
+	CreatePoolGrantWithResponse(ctx context.Context, params *CreatePoolGrantParams, body CreatePoolGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePoolGrantResp, error)
+
+	// DeletePoolGrantWithResponse 撤销资源池分配
+	//
+	// 超级管理员。撤销后该租户不能再在这台机器上新建或调度实例；已有实例继续运行，休眠后不能再唤醒到这台机器。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /pool-grants/{pool_grant} (the `DeletePoolGrant` operationId).
+	DeletePoolGrantWithResponse(ctx context.Context, poolGrant string, params *DeletePoolGrantParams, reqEditors ...RequestEditorFn) (*DeletePoolGrantResp, error)
 
 	// ListProjectsWithResponse 项目列表
 	//
@@ -45941,6 +46291,192 @@ func (r ListPlatformUsersResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListPlatformUsersResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListPoolGrantsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PoolGrantList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListPoolGrantsResp) GetJSON200() *PoolGrantList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListPoolGrantsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListPoolGrantsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListPoolGrantsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListPoolGrantsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListPoolGrantsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListPoolGrantsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreatePoolGrantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *PoolGrant
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreatePoolGrantResp) GetJSON201() *PoolGrant {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreatePoolGrantResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreatePoolGrantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreatePoolGrantResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreatePoolGrantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreatePoolGrantResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreatePoolGrantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreatePoolGrantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreatePoolGrantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreatePoolGrantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeletePoolGrantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeletePoolGrantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeletePoolGrantResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeletePoolGrantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r DeletePoolGrantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeletePoolGrantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeletePoolGrantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeletePoolGrantResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -56856,6 +57392,66 @@ func (c *ClientWithResponses) ListPlatformUsersWithResponse(ctx context.Context,
 	return ParseListPlatformUsersResp(rsp)
 }
 
+// ListPoolGrantsWithResponse 列出平台资源池分配
+//
+// 超级管理员。资源池机器在保留的系统租户 `platform-pool` 中接入与维护（机器接口的 `X-OpenGent-Tenant` 头取 `platform-pool`），这里管理它们分配给哪些租户或套餐。错误码：`PERMISSION_DENIED`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /pool-grants (the `ListPoolGrants` operationId).
+func (c *ClientWithResponses) ListPoolGrantsWithResponse(ctx context.Context, params *ListPoolGrantsParams, reqEditors ...RequestEditorFn) (*ListPoolGrantsResp, error) {
+	rsp, err := c.ListPoolGrants(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListPoolGrantsResp(rsp)
+}
+
+// CreatePoolGrantWithBodyWithResponse 把资源池机器分配给租户或套餐
+//
+// 超级管理员；`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。同一机器对同一租户 / 套餐只能分配一次。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /pool-grants (the `CreatePoolGrant` operationId).
+func (c *ClientWithResponses) CreatePoolGrantWithBodyWithResponse(ctx context.Context, params *CreatePoolGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePoolGrantResp, error) {
+	rsp, err := c.CreatePoolGrantWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreatePoolGrantResp(rsp)
+}
+
+// CreatePoolGrantWithResponse 把资源池机器分配给租户或套餐
+//
+// 超级管理员；`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。同一机器对同一租户 / 套餐只能分配一次。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /pool-grants (the `CreatePoolGrant` operationId).
+func (c *ClientWithResponses) CreatePoolGrantWithResponse(ctx context.Context, params *CreatePoolGrantParams, body CreatePoolGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePoolGrantResp, error) {
+	rsp, err := c.CreatePoolGrant(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreatePoolGrantResp(rsp)
+}
+
+// DeletePoolGrantWithResponse 撤销资源池分配
+//
+// 超级管理员。撤销后该租户不能再在这台机器上新建或调度实例；已有实例继续运行，休眠后不能再唤醒到这台机器。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /pool-grants/{pool_grant} (the `DeletePoolGrant` operationId).
+func (c *ClientWithResponses) DeletePoolGrantWithResponse(ctx context.Context, poolGrant string, params *DeletePoolGrantParams, reqEditors ...RequestEditorFn) (*DeletePoolGrantResp, error) {
+	rsp, err := c.DeletePoolGrant(ctx, poolGrant, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeletePoolGrantResp(rsp)
+}
+
 // ListProjectsWithResponse 项目列表
 //
 // 租户管理员看到全部项目，其他成员只看到自己所属的项目。错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。.
@@ -66286,6 +66882,150 @@ func ParseListPlatformUsersResp(rsp *http.Response) (*ListPlatformUsersResp, err
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListPoolGrantsResp parses an HTTP response from a ListPoolGrantsWithResponse call
+func ParseListPoolGrantsResp(rsp *http.Response) (*ListPoolGrantsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListPoolGrantsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PoolGrantList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreatePoolGrantResp parses an HTTP response from a CreatePoolGrantWithResponse call
+func ParseCreatePoolGrantResp(rsp *http.Response) (*CreatePoolGrantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreatePoolGrantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest PoolGrant
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeletePoolGrantResp parses an HTTP response from a DeletePoolGrantWithResponse call
+func ParseDeletePoolGrantResp(rsp *http.Response) (*DeletePoolGrantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeletePoolGrantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

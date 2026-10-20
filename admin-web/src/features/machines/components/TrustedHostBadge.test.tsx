@@ -36,6 +36,7 @@ const SSH_TARGET: Target = {
   status: "ready",
   nodes_total: 1,
   nodes_ready: 1,
+  pool: false,
   created_at: "2026-10-19T08:00:00Z",
 };
 

@@ -13,8 +13,10 @@ SELECT * FROM tenants WHERE slug = $1;
 UPDATE tenants SET status = $2, updated_at = now() WHERE id = $1 RETURNING *;
 
 -- name: ListTenants :many
+-- 不含平台资源池的系统租户（M6 R）。
 SELECT * FROM tenants
-WHERE (sqlc.narg('after_created_at')::timestamptz IS NULL
+WHERE NOT system
+  AND (sqlc.narg('after_created_at')::timestamptz IS NULL
        OR (created_at, id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
 ORDER BY created_at, id
 LIMIT sqlc.arg('page_limit');

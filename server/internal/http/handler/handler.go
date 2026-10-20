@@ -95,6 +95,9 @@ type PlatformService interface {
 	CreateDesktopRelease(ctx context.Context, in domain.DesktopRelease) (sqlc.DesktopRelease, error)
 	DesktopReleasePolicy(ctx context.Context) ([]service.DesktopPolicyView, error)
 	UpdateDesktopReleasePolicy(ctx context.Context, channel string, in domain.DesktopChannelPolicy) (service.DesktopPolicyView, error)
+	ListPoolGrants(ctx context.Context, targetID string) ([]service.PoolGrant, error)
+	CreatePoolGrant(ctx context.Context, in service.CreatePoolGrantInput) (*service.PoolGrant, error)
+	DeletePoolGrant(ctx context.Context, grantID string) error
 }
 
 // BrandAssetService 是公开读取品牌素材的用例。

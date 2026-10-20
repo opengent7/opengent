@@ -76,6 +76,8 @@ tags:
     description: 服务账号与 API Key
   - name: break-glass
     description: 受控访问（Break-glass）
+  - name: pool-grants
+    description: 平台资源池分配（超级管理员）
 paths:
   /healthz:
     get:
@@ -3102,6 +3104,101 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+
+  /pool-grants:
+    get:
+      operationId: listPoolGrants
+      tags: [pool-grants]
+      summary: 列出平台资源池分配
+      description: "超级管理员。资源池机器在保留的系统租户 `platform-pool` 中接入与维护（机器接口的 `X-OpenGent-Tenant` 头取 `platform-pool`），这里管理它们分配给哪些租户或套餐。错误码：`PERMISSION_DENIED`。"
+      parameters:
+        - name: target_id
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 只列出这台资源池机器的分配
+      responses:
+        "200":
+          description: 资源池分配，按创建时间升序
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PoolGrantList"
+              example:
+                items:
+                  - id: pgr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    target_name: pool-gvisor-1
+                    tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    tenant_name: Acme
+                    created_at: "2026-10-20T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createPoolGrant
+      tags: [pool-grants]
+      summary: 把资源池机器分配给租户或套餐
+      description: 超级管理员；`tenant_id` 与 `plan_id` 二选一。分配给套餐时，该套餐下的全部租户可用。同一机器对同一租户 / 套餐只能分配一次。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePoolGrantRequest"
+            example: {target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7, tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7}
+      responses:
+        "201":
+          description: 资源池分配
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PoolGrant"
+              example:
+                id: pgr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                target_name: pool-gvisor-1
+                plan_id: pln_default
+                plan_name: Default
+                created_at: "2026-10-20T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /pool-grants/{pool_grant}:
+    parameters:
+      - name: pool_grant
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      operationId: deletePoolGrant
+      tags: [pool-grants]
+      summary: 撤销资源池分配
+      description: 超级管理员。撤销后该租户不能再在这台机器上新建或调度实例；已有实例继续运行，休眠后不能再唤醒到这台机器。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已撤销
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
 
   /runtime-rollouts:
@@ -11984,7 +12081,7 @@ components:
 
     Target:
       type: object
-      required: [id, name, type, access_mode, visibility, project_ids, min_sandbox_level, labels, status, nodes_total, nodes_ready, created_at]
+      required: [id, name, type, access_mode, visibility, project_ids, min_sandbox_level, labels, status, nodes_total, nodes_ready, pool, created_at]
       properties:
         id:
           type: string
@@ -12022,9 +12119,56 @@ components:
           type: integer
         sandbox:
           $ref: "#/components/schemas/SandboxTargetConfig"
+        pool:
+          type: boolean
+          description: 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换）
         created_at:
           type: string
           format: date-time
+
+    PoolGrant:
+      type: object
+      required: [id, target_id, target_name, created_at]
+      properties:
+        id:
+          type: string
+        target_id:
+          type: string
+        target_name:
+          type: string
+        tenant_id:
+          type: string
+          description: 分配给的租户（与 plan_id 二选一）
+        tenant_name:
+          type: string
+        plan_id:
+          type: string
+          description: 分配给的套餐（与 tenant_id 二选一）
+        plan_name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    PoolGrantList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PoolGrant"
+
+    CreatePoolGrantRequest:
+      type: object
+      required: [target_id]
+      properties:
+        target_id:
+          type: string
+        tenant_id:
+          type: string
+        plan_id:
+          type: string
 
     CreateTargetRequest:
       type: object

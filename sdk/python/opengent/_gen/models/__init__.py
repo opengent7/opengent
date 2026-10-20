@@ -70,6 +70,7 @@ from .create_model_provider_request_credential_mode import (
     CreateModelProviderRequestCredentialMode,
 )
 from .create_model_provider_request_type import CreateModelProviderRequestType
+from .create_pool_grant_request import CreatePoolGrantRequest
 from .create_project_request import CreateProjectRequest
 from .create_runtime_request import CreateRuntimeRequest
 from .create_runtime_request_agent_constraints import (
@@ -270,6 +271,8 @@ from .plugin_hook import PluginHook
 from .plugin_manifest import PluginManifest
 from .plugin_mcp_server import PluginMcpServer
 from .plugin_secret_ref import PluginSecretRef
+from .pool_grant import PoolGrant
+from .pool_grant_list import PoolGrantList
 from .project import Project
 from .project_list import ProjectList
 from .project_member import ProjectMember
@@ -533,6 +536,7 @@ __all__ = (
     "CreateModelProviderRequest",
     "CreateModelProviderRequestCredentialMode",
     "CreateModelProviderRequestType",
+    "CreatePoolGrantRequest",
     "CreateProjectRequest",
     "CreateRuntimeRequest",
     "CreateRuntimeRequestAgentConstraints",
@@ -720,6 +724,8 @@ __all__ = (
     "PluginManifest",
     "PluginMcpServer",
     "PluginSecretRef",
+    "PoolGrant",
+    "PoolGrantList",
     "Project",
     "ProjectList",
     "ProjectMember",

@@ -130,6 +130,8 @@ type fakeNode struct {
 	ensures    map[string]int
 	deletes    map[string]int
 	lastEnsure *tunnelv1.EnsureInstance
+	// sandboxRuntimes 非空时覆盖节点上报的沙箱运行时（默认只有 runc）。
+	sandboxRuntimes []string
 }
 
 func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessage) {
@@ -437,6 +439,9 @@ func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
 	info := &tunnelv1.NodeInfo{
 		Hostname: "fake-node", AgentVersion: "0.1.0-test", Os: "linux", Arch: "amd64", SandboxRuntimes: []string{"runc"},
 		CgroupVersion: "2", Capacity: &tunnelv1.Resources{CpuMillis: 8000, MemoryBytes: 16 << 30, DiskBytes: 200 << 30},
+	}
+	if f.sandboxRuntimes != nil {
+		info.SandboxRuntimes = f.sandboxRuntimes
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

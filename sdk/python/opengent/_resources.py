@@ -38,6 +38,7 @@ from ._gen.models.create_instance_request import CreateInstanceRequest
 from ._gen.models.create_instance_share_request import CreateInstanceShareRequest
 from ._gen.models.create_mcp_server_request import CreateMcpServerRequest
 from ._gen.models.create_model_provider_request import CreateModelProviderRequest
+from ._gen.models.create_pool_grant_request import CreatePoolGrantRequest
 from ._gen.models.create_project_request import CreateProjectRequest
 from ._gen.models.create_runtime_request import CreateRuntimeRequest
 from ._gen.models.create_runtime_rollout_request import CreateRuntimeRolloutRequest
@@ -143,6 +144,8 @@ from ._gen.models.plan import Plan
 from ._gen.models.plan_update import PlanUpdate
 from ._gen.models.platform_project_list import PlatformProjectList
 from ._gen.models.platform_user_list import PlatformUserList
+from ._gen.models.pool_grant import PoolGrant
+from ._gen.models.pool_grant_list import PoolGrantList
 from ._gen.models.project import Project
 from ._gen.models.project_list import ProjectList
 from ._gen.models.project_member import ProjectMember
@@ -752,6 +755,18 @@ from ._gen.api.platform.update_system_settings import (
     sync_detailed as _update_system_settings_sync,
     asyncio_detailed as _update_system_settings_async,
 )
+from ._gen.api.pool_grants.create_pool_grant import (
+    sync_detailed as _create_pool_grant_sync,
+    asyncio_detailed as _create_pool_grant_async,
+)
+from ._gen.api.pool_grants.delete_pool_grant import (
+    sync_detailed as _delete_pool_grant_sync,
+    asyncio_detailed as _delete_pool_grant_async,
+)
+from ._gen.api.pool_grants.list_pool_grants import (
+    sync_detailed as _list_pool_grants_sync,
+    asyncio_detailed as _list_pool_grants_async,
+)
 from ._gen.api.projects.add_project_member import (
     sync_detailed as _add_project_member_sync,
     asyncio_detailed as _add_project_member_async,
@@ -1121,6 +1136,7 @@ class _Resources:
         self.model_providers = ModelProvidersResource(self)  # type: ignore[arg-type]
         self.plans = PlansResource(self)  # type: ignore[arg-type]
         self.platform = PlatformResource(self)  # type: ignore[arg-type]
+        self.pool_grants = PoolGrantsResource(self)  # type: ignore[arg-type]
         self.projects = ProjectsResource(self)  # type: ignore[arg-type]
         self.quotas = QuotasResource(self)  # type: ignore[arg-type]
         self.runtimes = RuntimesResource(self)  # type: ignore[arg-type]
@@ -2554,6 +2570,25 @@ class PlatformResource:
         return _ok(_update_system_settings_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
 
+class PoolGrantsResource:
+    """poolGrants 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def create(self, *, body: CreatePoolGrantRequest, idempotency_key: Union[Unset, str] = UNSET) -> PoolGrant:
+        """createPoolGrant（POST /pool-grants）。"""
+        return _ok(_create_pool_grant_sync(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def delete(self, pool_grant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deletePoolGrant（DELETE /pool-grants/{pool_grant}）。"""
+        return _ok(_delete_pool_grant_sync(pool_grant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def list(self, *, target_id: Union[Unset, str] = UNSET) -> PoolGrantList:
+        """listPoolGrants（GET /pool-grants）。"""
+        return _ok(_list_pool_grants_sync(client=self._c._raw, target_id=target_id))  # type: ignore[return-value]
+
+
 class ProjectsResource:
     """projects 命名空间。"""
 
@@ -3428,6 +3463,7 @@ class _AsyncResources:
         self.model_providers = AsyncModelProvidersResource(self)  # type: ignore[arg-type]
         self.plans = AsyncPlansResource(self)  # type: ignore[arg-type]
         self.platform = AsyncPlatformResource(self)  # type: ignore[arg-type]
+        self.pool_grants = AsyncPoolGrantsResource(self)  # type: ignore[arg-type]
         self.projects = AsyncProjectsResource(self)  # type: ignore[arg-type]
         self.quotas = AsyncQuotasResource(self)  # type: ignore[arg-type]
         self.runtimes = AsyncRuntimesResource(self)  # type: ignore[arg-type]
@@ -4943,6 +4979,25 @@ class AsyncPlatformResource:
         return _ok(await _update_system_settings_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
 
 
+class AsyncPoolGrantsResource:
+    """poolGrants 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def create(self, *, body: CreatePoolGrantRequest, idempotency_key: Union[Unset, str] = UNSET) -> PoolGrant:
+        """createPoolGrant（POST /pool-grants）。"""
+        return _ok(await _create_pool_grant_async(client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def delete(self, pool_grant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deletePoolGrant（DELETE /pool-grants/{pool_grant}）。"""
+        return _ok(await _delete_pool_grant_async(pool_grant, client=self._c._raw, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def list(self, *, target_id: Union[Unset, str] = UNSET) -> PoolGrantList:
+        """listPoolGrants（GET /pool-grants）。"""
+        return _ok(await _list_pool_grants_async(client=self._c._raw, target_id=target_id))  # type: ignore[return-value]
+
+
 class AsyncProjectsResource:
     """projects 命名空间。"""
 
@@ -5934,6 +5989,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "publishAgentVersion": ("POST", "/agents/{agent}/versions/{version}:publish"),
     "deprecateAgentVersion": ("POST", "/agents/{agent}/versions/{version}:deprecate"),
     "blockAgentVersion": ("POST", "/agents/{agent}/versions/{version}:block"),
+    "listPoolGrants": ("GET", "/pool-grants"),
+    "createPoolGrant": ("POST", "/pool-grants"),
+    "deletePoolGrant": ("DELETE", "/pool-grants/{pool_grant}"),
     "listRuntimeRollouts": ("GET", "/runtime-rollouts"),
     "createRuntimeRollout": ("POST", "/runtime-rollouts"),
     "getRuntimeRollout": ("GET", "/runtime-rollouts/{rollout}"),

@@ -560,7 +560,7 @@ func (q *Queries) UsageReport(ctx context.Context, arg UsageReportParams) ([]Usa
 }
 
 const usageTargetLabels = `-- name: UsageTargetLabels :many
-SELECT id, name FROM execution_targets WHERE tenant_id = $1 AND id = ANY($2::text[])
+SELECT id, name FROM execution_targets WHERE (tenant_id = $1 OR tenant_id = app_pool_tenant()) AND id = ANY($2::text[])
 `
 
 type UsageTargetLabelsParams struct {
@@ -573,6 +573,7 @@ type UsageTargetLabelsRow struct {
 	Name string
 }
 
+// 包括本租户实例使用过的平台资源池机器（M6 R）。
 func (q *Queries) UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error) {
 	rows, err := q.db.Query(ctx, usageTargetLabels, arg.TenantID, arg.Ids)
 	if err != nil {
