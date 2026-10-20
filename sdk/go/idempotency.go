@@ -5,10 +5,8 @@ import (
 	"strings"
 )
 
-// supportsIdempotency mirrors the server's public-operation and credential-response
-// exclusions. Unknown paths fail closed: a supplied key cannot add a guarantee
-// that the server does not provide. Both generic and instance-managed writes are
-// covered; operationTable supplies the generated API methods and route templates.
+// supportsIdempotency 只对契约声明了 Idempotency-Key 的操作附加幂等键（生成的 operationTable.Idempotent）：
+// 公开写操作与返回一次性凭据的操作不声明，服务端不缓存也不重放它们。未知路径不附加，避免给出服务端并不提供的保证。
 func (c *Client) supportsIdempotency(req *http.Request) bool {
 	if req.Method == http.MethodGet || req.Method == http.MethodHead {
 		return false
@@ -18,21 +16,9 @@ func (c *Client) supportsIdempotency(req *http.Request) bool {
 	if !ok {
 		return false
 	}
-	for id, op := range operationTable {
-		if op.Method != req.Method || !matchesOperationPath("/"+path, op.Path) {
-			continue
-		}
-		switch id {
-		// Public writes bypass authenticated idempotency middleware.
-		case "login", "logout", "refreshToken", "getOIDCVerificationInfo", "verifyOIDCEmail",
-			"previewInvitation", "acceptInvitation", "exchangeNativeAuthorization":
-			return false
-		// Credential responses must never be cached or replayed by the server.
-		case "createTenant", "connectInstance", "createGatewayTicket", "createRegistrationToken",
-			"createNativeAuthorization", "createMyAPIToken", "createServiceAccountKey":
-			return false
-		default:
-			return true
+	for _, op := range operationTable {
+		if op.Method == req.Method && matchesOperationPath("/"+path, op.Path) {
+			return op.Idempotent
 		}
 	}
 	return false
