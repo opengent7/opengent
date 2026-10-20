@@ -1,8 +1,8 @@
 # OpenGent 自有模型网关与外部插件设计及实施计划
 
-> 状态：进行中（产品负责人 2026-10-20 确认方案；实施前按当前代码核对）
-> 最后核对：2026-10-17（补充与 D-057 凭据代换最小版的关系）
-> 关联代码：server/internal/service/model_provider.go、server/internal/runtimeagent/、server/internal/authz/、server/api/openapi.yaml、t3code/packages/provider-core/
+> 状态：进行中
+> 最后核对：2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
+> 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts
 
 ## 1. 目标与结论
 
@@ -20,17 +20,17 @@
 3. 自有 Provider 与三个外部 connector 统一按插件管理；管理员还可启用经过审核的 Provider/路由扩展。
 4. 控制面提供租户总看板和按租户成员拆分的模型请求量、Token、成本与失败数据。
 
-登录 T3Code 平台模式后，平台为成员和实例签发受范围约束的虚拟模型 Key。T3 Runtime 只使用 OpenGent Model Gateway 地址和虚拟 Key；自有 Provider 的上游凭据由 OpenGent Secret 管理，外部服务的连接凭据只供 connector 使用，外部上游账户仍由对应服务管理。成员不再需要在 T3Code 中配置上游 Key，也不使用平台模式的个人订阅登录。T3 的 Agent Provider SPI 继续负责 Agent 会话与工具编排。
+登录 T3Code 平台模式后，实例内的 Agent 只拿到本地模型端点与占位凭据（D-057，已实现），Runtime Agent 以实例证书经 mTLS 把请求交给 OpenGent Model Gateway；实例之外的调用方（P1，见 §5.3）才使用平台签发、受范围约束的虚拟模型 Key。T3 Runtime 不接触上游凭据；自有 Provider 的上游凭据由 OpenGent Secret 管理，外部服务的连接凭据只供 connector 使用，外部上游账户仍由对应服务管理。成员不再需要在 T3Code 中配置上游 Key，也不使用平台模式的个人订阅登录。T3 的 Agent Provider SPI 继续负责 Agent 会话与工具编排。
 
 本方案只写设计和实施顺序，不代表网关插件已实现或通过真实服务验收。
 
-优先级说明：现有 PRD 将平台 LLM 代理和 Token 能力放在后续阶段；本需求把“Gateway 代理 + 成员维度用量/成本”明确提升为本项目的首批交付目标。评审通过后应同步更新 PRD、OpenAPI 和发布门；实例资源用量的既有 P0 不受影响。
+优先级说明：PRD 功能清单仍把"LLM 代理"列为 P2（§6.5 功能表、§6.9 `llm_tokens` 指标），推进计划放在 M6（§17.1）；产品负责人 2026-10-20 确认本方案作为 M6 L 线实施（`plan-m6-p2.md` 第〇节）。阶段 0 的文档 PR（§9）同步 PRD 的优先级与 §6.5 描述；实例资源用量的既有 P0 不受影响。
 
 ### 1.1 推荐的最小实现
 
-> 2026-10-17 补充（D-057）：M2 先交付"模型凭据代换"最小版（`archive/plan-m2-k8s-reliability.md` V 线）：Runtime Agent 在实例回环地址提供模型端点、Key 为占位值，Gateway 凭据代换端点只改写认证头后转发到供应商。本方案在其上演进：实例内端点、占位凭据与适配器保持不变，平台侧由 Model Gateway 接管（占位凭据换成虚拟 Key，增加路由、账户池与用量）。下文"只下发 Gateway URL 和虚拟 Key"的要求，在最小版中由本地端点 + 占位凭据满足。
+> 2026-10-20 核对：D-057 的凭据代换最小版已实现并上线（M2 V2–V4，见 `docs/runtime/arch-gateway-auth.md`"模型凭据代换端点"）：Runtime Agent 在实例回环地址（默认 `127.0.0.1:7447`）提供 `/p/{供应商 ID}/…`，Agent 只有占位凭据 `og-ph-…`；Runtime Agent 以实例证书经 mTLS 转给 Gateway 的代换端点（`tunnel.credential_listen_addr`，Helm / Compose 端口 8446），`CredentialService.ResolveCredential` 每次请求查库、解密 Key、不缓存（D-059），`CredentialProxy` 只改写认证头后流式转发。本方案在其上演进：**实例内端点、占位凭据、实例证书身份与适配器保持不变**，平台侧把"按供应商 ID 代换"扩展为"按模型 slug 解析路由 → 自有 Provider 或外部 connector"，并增加账户池、路由组与用量。实例内不再需要虚拟 Key（实例证书已经给出租户 / 项目 / 实例 / 所有者身份，且每次请求校验当前证书序列号）；虚拟 Key 只留给实例之外的调用方（§5.3、§11）。
 
-- 新增 OpenGent Model Gateway，统一虚拟 Key 校验、租户/项目/成员授权、路由和 LLM 用量事件；fork Magpie 的协议、供应商适配、账户调度等核心作为自有 Provider 的实现基础。
+- 在现有代换端点之上建立 OpenGent Model Gateway：统一调用方身份（实例证书；P1 起另有虚拟 Key）、租户/项目/成员授权、路由和 LLM 用量事件；fork Magpie 的协议、供应商适配、账户调度等核心作为自有 Provider 的实现基础。
 - 定义 **OpenGent Model Gateway Plugin Contract**，区分 `native` 与 `external_connector`；首批稳定 `plugin_key` 为 `opengent`、`cliproxyapi`、`new-api`、`sub2api`，数据库资源 ID 另用 `mgp_` 前缀。该契约与 T3 的 `ProviderDriver` / `ProviderAdapterV2` 分开。自有插件编译进受控 Gateway，三个 connector 通过受限通道调用外部服务。
 - 首批支持 OpenAI Chat Completions、Responses 和 Anthropic Messages；每种能力只发布经过验证的协议/模型组合。自有 Provider 的路由/账户调度复用并改造 Magpie 实现，外部服务保留自身内部调度；先交付 `order` + 有界失败切换。
 - 插件只能来自平台审核并签名的目录。租户可以启用和配置插件，P0 不允许租户上传任意 npm、Git 或本地代码。
@@ -41,7 +41,7 @@
 
 ### 1.2 Magpie fork 与代码归属
 
-实施在 OpenGent 组织建立 Magpie 源码 fork，从固定上游提交开始，保留许可证、版权、上游 SHA、fork SHA 与本地修改记录。按 AGENTS.md 的 Go 单模块约定，推荐把所需无头核心经改造同步到 `server/internal/modelgateway/`，入口放在 `server/cmd/model-gateway/`，复用 `server/go.mod`；fork 表示维护源码派生关系，不在主仓库嵌入另一套 Go module。派生核心的源修改在 fork 维护，经可复现的同步步骤进入主仓库；OpenGent 组装代码在主仓库维护，避免同一派生文件两处独立修改。
+实施在 OpenGent 组织建立 Magpie 源码 fork，从固定上游提交开始，保留许可证、版权、上游 SHA、fork SHA 与本地修改记录。按 AGENTS.md 的 Go 单模块约定，推荐把所需无头核心经改造同步到 `server/internal/modelgateway/`，复用 `server/go.mod`。入口先挂在现有 `server/cmd/gateway` 的代换监听器上（`app.ServeCredentials`，同一 mTLS 与 `secrets.master_key`，D-059），是否拆出独立的 `server/cmd/model-gateway` 进程见 §11；fork 表示维护源码派生关系，不在主仓库嵌入另一套 Go module。派生核心的源修改在 fork 维护，经可复现的同步步骤进入主仓库；OpenGent 组装代码在主仓库维护，避免同一派生文件两处独立修改。
 
 自有代码通过 OpenGent 的 service/store/Secret 接口管理数据；从上游迁入的核心只消费经过授权的配置快照和按调用授权的凭据，不能跨模块直接 import 上游 `internal/*`。不搬入桌面 GUI、个人本机管理入口和本地 JSONL 账本，不保留第二套租户、账户或路由配置权威。具体改造清单见 §6.3。
 
@@ -95,24 +95,36 @@
 
 ## 3. OpenGent 当前基线与缺口
 
+2026-10-20 按 `origin/main`（70dd767）核对。"已有"指代码中存在并有测试，不代表已覆盖本方案的全部语义。
+
 ### 3.1 已有可复用链路
 
-- `server/internal/service/model_provider.go` 已有租户级 Provider CRUD、Secret Box 信封加密、API Key 只写不读、末 4 位返回、审计和 Runtime Agent 配置生成。当前 G4 已支持 `secret_id` 引用和 `allowed_project_ids`，应复用其授权语义。
-- `server/internal/store/migrations/00012_model_providers.sql`、`00028_secrets.sql` 和 `server/internal/store/queries/model_providers.sql` 已有租户条件、`FORCE RLS`、Secret 关联和项目范围。
-- `server/internal/authz/authz.go:66-104` 的 `ModelProviderManage` 目前只授予租户管理员（超级管理员按平台规则等价），可作为 Provider 管理的权限起点。
-- `server/internal/runtimeagent/config.go` 与 `adapter/claudecode`、`adapter/codex` 已把 agent-neutral Provider 配置转换成各 Agent 的环境和设置文件，且测试覆盖明文 Key 不进入配置文件。
-- PRD §6.5、§11.3 已定义平台模式禁止个人订阅登录、平台写入 T3 Provider 配置和 `customModels` 的方向；这是本计划的安全边界。
+| 能力 | 现状（代码位置） | 对本方案的意义 |
+| --- | --- | --- |
+| 租户模型供应商 | `model_providers`（`00012_model_providers.sql`；`00028_secrets.sql` 增加 `secret_id`、`allowed_project_ids`；`20261018090000_model_provider_credential_mode.sql` 增加 `credential_mode substitute/direct`，默认 `substitute`）。`ModelProviderService`（`service/model_provider.go`）：CRUD、Key 存为租户级 `api_key` 密钥（Secret Box 信封加密、只返回末 4 位）、审计、旧密文兼容迁移。ID 前缀 `mdp_`。OpenAPI `listModelProviders` / `createModelProvider` / `getModelProvider` / `updateModelProvider` / `deleteModelProvider`（`/model-providers`，tag `model-providers`） | 作为"兼容直连 / 代换 Provider"保留；Gateway 路径的新表复用其 Secret 引用与项目范围语义 |
+| 凭据代换端点（D-057、D-059） | `gateway/credential.go` 的 `CredentialProxy`（`/p/{provider}/…` 与 `POST /v1/certificate`）；`service/credential.go` 的 `CredentialService.ResolveCredential`：平台作用域按实例 ID 读 `GetInstanceCredentialIdentity`（`queries/instance_tunnels.sql`），校验证书序列号与运行状态，再进入租户作用域读 `GetModelProviderWithKey` 并校验供应商与密钥的项目范围；每次请求解密、不缓存；按实例限流 600 次/分钟（`app/gateway.go`）；日志只有实例、租户、供应商、方法、状态码、耗时、字节数 | 本方案的数据面起点：调用方身份、"先定位后租户作用域"两段查询、Key 只在内存、流式转发都已具备 |
+| 下发规则 | `domain.ModelProviderDelivery`（`domain/egress.go`）；`InstanceConfig` 只在 `credential_mode=direct`、租户策略 `allow_direct_model_keys`、目标可做用户隔离且**实例不在平台资源池**（`InstanceOnPool`，D-072）时直接注入；否则代换或不下发 | `direct` 已经是受限的兼容选项；资源池实例只能走代换/网关 |
+| 实例侧 | `runtimeagent/model.go`：回环模型端点、占位凭据 `og-ph-…`、`/v1/status` 的 `credential_proxy` 就绪状态；`runtimeagent/config.go` 的 `Expand` 经 `adapter/claudecode`（`ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`）与 `adapter/codex`（`config.toml` 托管键 + `OPENAI_API_KEY`）生成配置，并写 T3 `providerInstances.<driver>.config.customModels` | 网关模式只需改变"端点背后是什么"与模型列表来源，适配器不重写 |
+| 授权 | `authz.ModelProviderManage`（`authz/authz.go`，仅 `tenant_admin`，超级管理员按平台规则等价）；`UsageRead` 仅 `tenant_admin`；角色常量含 `auditor` | 新动作沿用同一张规则表 |
+| 资源用量 | `usage_events → usage_records`（`00027_usage.sql`），`target_scope tenant/platform`（M6 R）与快照存储计量（`20261020080000_snapshot_storage_usage.sql`）；`service/usage.go`、`usage_report.go`；OpenAPI `getUsageReport`、`exportUsageReport`、`getDailyUsage`；Admin Web `features/usage/UsagePage.tsx` | 只计实例资源，不含模型请求；LLM 账本另建表，但汇总任务、保留期（30 天 / 13 个月）与报表模式可以照搬 |
+| 不透明令牌 | `auth.NewOpaqueToken` / `auth.HashToken`（SHA-256，256 位随机）；`api_tokens`（个人 API Token，`ogsa_` 服务账号 Key，D-066）按哈希唯一查找 | 将来虚拟 Key 复用同一生成与哈希函数 |
+| Admin Web | `admin-web/` 已存在。`routes/_app/t/$tenantSlug/config/model-providers.tsx` + `features/config/components/ProvidersPage.tsx` / `ProviderDialog.tsx`（含 `credential_mode` 选择）；租户用量页 `usage.tsx` | 新页面按同一壳层、`features/<domain>/api.ts` 模式增加 |
+| t3code 平台模式 | 构建期开关 `OPENGENT_REMOTE=1`（`apps/server/vite.config.ts`、`apps/web/vite.config.ts`）；运行期 `T3CODE_OPENGENT_PLATFORM=1`（`apps/server/src/opengent/mode.ts`）；descriptor 字段 `opengentPlatform: boolean`（`packages/contracts/src/environment.ts`）；`apps/server/src/opengent/providerPolicy.ts`：Provider 安装 / 登录 / 更新 / ACP 注册表安装一律拒绝、模型选择限定为 `customModels`、Codex `setupMode=managed` 强制改为 `existing` 并指向 `/opt/opengent/bin`；`providerSettings.ts` 锁定 `providerInstances`；`providerConfigReload.ts` 的文件信号（D-045）；新增包 `packages/opengent-auth`、`opengent-i18n`、`opengent-instances`、`opengent-sdk` | §7 的大部分"禁止成员改上游"的要求已实现；剩余是模型目录投影与 managed 凭据清理 |
+| 安全边界 | PRD §6.5、§11.3（R8）平台模式禁止个人订阅登录；D-074 ACP Agent 只上架能用 API Key / 网关的条目 | 不变 |
 
 ### 3.2 必须补齐的缺口
 
-- 当前 Provider 只有 `anthropic` / `openai` 两类，且每个租户每类一条；没有账户池、订阅 OAuth、虚拟 Key 或模型网关。
-- Magpie 源码 fork、核心迁入、配置/Secret 适配、自有镜像和上游同步流程均为待实施范围；原版 Magpie 可运行不代表 OpenGent 自有能力已经完成。
-- `InstanceConfig` 会把实际 API Key 解密后注入实例 Runtime。自有 Provider 和三个外部插件的 Gateway 路径都必须只下发 OpenGent Gateway URL 和虚拟 Key；直连 Provider 作为兼容迁移路径单独标注。
-- 当前成员/项目环境密钥在 Provider 配置之后合并，可覆盖同名变量。网关模式必须在绑定校验与 Runtime 最终合并两处保护模型地址/认证变量，并在迁移时处理既有冲突绑定；UI 隐藏不足以阻止覆盖。直连模式保留现有 BYOK 语义。
-- `00027_usage.sql` 已实现实例资源的 `usage_events → usage_records`，不包含本方案的 LLM 请求、Token 和费用。新增 `llm_usage_events → llm_usage_hourly` 作为模型看板唯一账本，不改写资源计量表。
-- 当前仓库没有 `admin-web/`，当前 T3Code 检出也没有 `packages/opengent-*`、`OPENGENT_REMOTE` 或 `opengent` capability；Admin Web 和 T3 平台接入都属于待新增范围。
+- **一类一条**：`model_providers` 仍有 `UNIQUE (tenant_id, type)`，`type` 只有 `anthropic` / `openai`；`runtimeagent.Expand` 遇到同类型第二个供应商直接报错（`duplicate model provider type`）。同一租户多个同协议连接需要同时改 Runtime 配置展开（按 T3 Provider 实例而不是按类型）。没有账户池、订阅 OAuth、路由组或模型目录。
+- **调用方身份缺所有者**：`GetInstanceCredentialIdentity` 只返回 `id/tenant_id/project_id/state/tunnel_cert_serial`，`gateway.Upstream` 只带 `TenantID`；成员维度计量需要 `owner_id`（实例不能归属服务账号，D-066）。
+- **正文红线与网关需求冲突**：AGENTS.md §3.6 与 D-057 第 5 条规定代换端点"请求与响应正文只流式转发，不记录、不保存、**不解析**"。按 slug 路由需要读请求的 `model`（及 `stream`）字段，Token 计量需要读响应中的 `usage`（SSE 末尾事件）。必须先追加决策并修改 AGENTS.md §3.6，明确"只在内存中提取固定白名单的协议元数据字段、不保存其余内容"，才能实施 §5.4（见 §9 阶段 0 PR 1、§11）。不做这一步时只能交付不含 Token 的请求级账本。
+- **路由入口**：当前路径是 `/p/{供应商 ID}/…`，Agent 的模型名原样透传给唯一的供应商；没有 slug → 路由组 → 候选的解析。§4.3 原写"独立推理域名上的 `/v1/*`"不符合现状：实例流量走代换端点的 mTLS 端口，网关入口应是同一端口上的新前缀（建议 `/m/{protocol}/…`，§4.3）。
+- **Magpie fork 尚未建立**：fork 仓库、核心迁入、配置/Secret 适配、上游同步流程均未开始；主仓库没有 `server/internal/modelgateway/`。
+- **成员密钥可覆盖模型变量**：`Expand` 在模型供应商之后注入绑定的 env 密钥，注释明确"成员或项目可以用自己的 env 密钥覆盖同名变量"；`domain/secret.go` 的保留名只有 `PATH`、`HOME` 等与 `OPENGENT_` / `T3CODE_` / `OG_` 前缀，不含 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`OPENAI_API_KEY`、`OPENAI_BASE_URL`。网关模式（以及资源池上的代换）必须在密钥绑定校验与 `Expand` 合并两处保护这些变量，并处理已有冲突绑定；`direct` 模式保留现有 BYOK 语义。
+- **LLM 账本不存在**：没有 `llm_usage_*` 表，代换端点不产生任何持久事件（只有 `model request` 日志）。PRD §6.9 的 `llm_tokens` 指标仍标 P2。新增 `llm_usage_events → llm_usage_hourly` 作为模型看板唯一账本，不改写 `usage_records`。
+- **适配器覆盖面**：只有 `claudecode` 与 `codex` 两个适配器；OpenCode、经审核的 ACP Agent（D-074）需要各自适配；Cursor CLI 不能替换地址（D-057 第 1 条），不进入网关。
+- **t3code 剩余项**：descriptor 只有布尔值 `opengentPlatform`，没有 Gateway 能力 / 模型目录字段；`customModels` 由 Runtime Agent 启动时写入设置文件，变更需要 D-045 的重载；Codex managed → existing 的 T3-owned ChatGPT 凭据清理（§7.1）在 `apps/server/src/opengent/` 中未找到实现，按缺口处理并在阶段 4 验证。
 - T3 的本地 Usage SPI 扫描本地 Provider home，`UsageRecord` 没有 OpenGent 租户/成员/实例身份，不能直接作为平台账本。
-- Skill/MCP 的 capability 设计是另一条线。模型网关插件不能复用 Skill/MCP 表，也不能借 `allow_member_capabilities` 绕过 Provider 管理权限。
+- Skill/MCP/Agent 插件的 capability 线（`capabilities` 表、`service/capability_*.go`）是另一条线。模型网关插件不能复用这些表，也不能借 `allow_member_capabilities` 绕过 Provider 管理权限。
 
 ## 4. 目标架构
 
@@ -120,7 +132,9 @@
 flowchart LR
   U[成员登录 OpenGent] --> T3[T3Code 平台模式]
   T3 -->|原有 RPC| RT[T3 Runtime / 现有 Agent driver 与 CLI]
-  RT -->|模型协议 + OpenGent 虚拟 Key| GW[OpenGent Model Gateway]
+  RT -->|本地端点 + 占位凭据| RA[Runtime Agent 回环模型端点]
+  RA -->|mTLS 实例证书| GW[OpenGent Model Gateway / 现有代换端点扩展]
+  X[实例外调用方 P1] -->|虚拟 Key| GW
   GW --> V[统一授权 / 限流 / 路由 / 计量 Host]
   V --> M[OpenGent 自有 Provider 插件 / Magpie fork 核心]
   V --> C[CLIProxyAPI connector]
@@ -140,21 +154,22 @@ flowchart LR
 
 ### 4.1 请求流程
 
-1. 成员登录后，控制面根据租户、项目、成员和实例权限签发短期、可撤销的随机虚拟 Key；数据库只存哈希，原文经安全通道交给 Runtime 并仅在内存/tmpfs 使用。
-2. T3 平台模式从环境 descriptor 得到能力和 Gateway endpoint；descriptor 不包含密钥原文。Runtime Agent 经既有 Agent adapter 配置 `customModels`、Gateway Base URL 和虚拟 Key 引用。
-3. 成员选择模型或路由组。Gateway 按 §5.3 先用 Key 的非秘密定位 ID 做受限平台查询取得租户，结束平台作用域后，再进入租户 RLS 作用域验证完整 Key 和服务端授权绑定，解析 project/user/instance 与可用模型；客户端不能通过请求头或正文指定这些身份。
-4. Resolver 选择自有 Provider 或外部连接与模型。自有插件使用受授权的上游 Secret，通过改造后的协议/账户适配器调用供应商；外部 connector 则将成员虚拟 Key 换成外部推理凭据，由外部服务处理内部账户池与订阅刷新。成员虚拟 Key 不向供应商或外部服务透传。
+1. 实例启动时，控制面经既有 `InstanceConfig` 下发"网关方式"的模型条目（只有路由组 slug 与协议，不带 Key）；Runtime Agent 把 Agent 的 Base URL 指向回环模型端点、Key 写为占位值（与现有代换相同，`runtimeagent/model.go`），并经适配器写 `customModels`。成员登录 T3 不触发任何 Key 签发。
+2. Agent 发出的请求由 Runtime Agent 校验占位值后，以实例证书经 mTLS 交给 Gateway。Gateway 沿用 `CredentialService` 的两段查询：平台作用域只按证书中的实例 ID 定位 `tenant_id/project_id/owner_id/state/tunnel_cert_serial`，校验当前证书序列号与运行状态后，进入该租户的 RLS 作用域解析可用模型与路由；客户端不能通过请求头或正文指定这些身份。实例之外的调用方（P1）用 §5.3 的虚拟 Key，鉴权两段相同。
+3. 成员选择模型或路由组。Gateway 只在内存中读取请求体的 `model`（与 `stream`）字段以解析 slug（前提是 §11 的正文元数据决策获批），不保存正文。
+4. Resolver 选择自有 Provider 或外部连接与模型。自有插件使用受授权的上游 Secret，通过改造后的协议/账户适配器调用供应商；外部 connector 则换成外部推理凭据，由外部服务处理内部账户池与订阅刷新。调用方凭据（占位值、虚拟 Key）与实例证书都不向供应商或外部服务透传；沿用 `CredentialProxy` 剥离 `Authorization`、`X-Api-Key`、`Api-Key`、`Proxy-Authorization` 与 `X-Forwarded-*` 的做法。
 5. 发起外部调用前，Gateway 持久化 request/attempt 标识、授权归属与 `dispatching` 状态；请求结束后追加用量和终态。崩溃恢复时将无法确认结果的尝试置为 `unknown`，依可关联证据对账，不自动重放。这里只记录元数据、Token、价格和状态，不记录 prompt、completion、工具参数、文件或会话正文。
-6. 租户管理员在 Admin Web 管理 Provider、订阅账户、路由组、插件和用量；项目管理员只能使用被发布到项目的路由组，成员只能使用其虚拟 Key 允许的模型。
+6. 租户管理员在 Admin Web 管理 Provider、订阅账户、路由组、插件和用量；项目管理员只能使用被发布到项目的路由组，成员只能使用其实例所在项目已绑定的路由组模型（实例外调用方以虚拟 Key 的范围为准）。
 
 ### 4.2 两种 Provider 交付模式
 
 | 模式 | 上游凭据位置 | T3 看到的配置 | 用途 |
 | --- | --- | --- | --- |
-| `gateway` | 自有 Provider 的上游凭据保存在 OpenGent Secret；外部服务的连接凭据保存在 Secret，其上游凭据留在外部服务 | OpenGent Gateway URL + 虚拟 Key | 自有及外部插件统一使用，满足成员免上游 Key |
-| `direct` | 现有控制面 Secret，在实例启动配置时注入 | Provider URL + 实际 Key | 兼容现有 M1b；迁移完成前保留，Admin 明示风险 |
+| `gateway`（新增） | 自有 Provider 的上游凭据保存在 OpenGent Secret；外部服务的连接凭据保存在 Secret，其上游凭据留在外部服务 | 回环模型端点 + 占位凭据（实例内）；虚拟 Key（实例外，P1） | 自有及外部插件统一使用，满足成员免上游 Key，增加路由与 Token 计量 |
+| `substitute`（已有，D-057） | `model_providers` 引用的租户 Secret，只在 Gateway 内存中解密 | 回环模型端点 + 占位凭据 | 现有默认方式；单供应商、无路由与 Token 计量；网关上线后保留为"单连接直通"，不强制迁移 |
+| `direct`（已有，兼容） | `model_providers` 引用的租户 Secret，在实例启动配置时注入 | Provider URL + 实际 Key | 只在租户策略 `allow_direct_model_keys`、目标可做用户隔离且实例不在资源池时生效（`domain.ModelProviderDelivery`、`InstanceConfig`）；Admin Web 已明示风险 |
 
-新建的订阅和第三方 Provider 只能使用 `gateway`。`direct` 不得加入跨成员共享的路由组，也不得把真实 Key 复制给成员可读的客户端设置。
+新建的订阅和第三方 Provider 只能使用 `gateway`。`direct` 不得加入跨成员共享的路由组，也不得把真实 Key 复制给成员可读的客户端设置。`substitute` 与 `gateway` 共用同一个实例侧端点与代换监听器，区别只在路径前缀与平台侧解析。
 
 ### 4.3 配置权威与网络边界
 
@@ -162,7 +177,7 @@ flowchart LR
 - 三个外部服务仍拥有各自上游账户、订阅刷新和内部调度状态。其 user/group/channel/token ID 是显式映射的外部引用，不能推导 OpenGent 权限。OpenGent 可通过受授权管理 API 调和外部托管项，但不直接写其数据库。
 - 同一租户可建立多个自有 Provider 配置及多个同类外部连接。自有 Provider 选择供应商/上游 Secret；外部连接分别配置推理地址/凭据和可选管理地址/凭据。管理 Key 不用于推理，任何上游或外部 Key 都不下发给成员。
 - 自有内核需要验证配置、账户池、缓存和刷新任务的租户隔离，不能沿用单机全局状态；在共享执行隔离完成前使用租户专用 worker。外部服务缺少可验证的账户/分组硬隔离时使用租户专用实例。P0 共享外部服务只允许推理接入，须先验证专用用户/Token 的模型、分组和额度范围；账户/路由管理仅在租户专用外部实例开放。尤其 New API/Sub2API 的全局管理和全用户日志权限，不因推理隔离通过就开启。
-- OpenGent 控制 API 保持 `/api/v1`；模型协议使用独立推理域名上的 `/v1/*`。现有实例 Gateway/Tunnel 路由不承担后端管理 API，T3 的 Runtime `/v1/config` 等入口不与模型入口混用。
+- OpenGent 控制 API 保持 `/api/v1`。实例的模型流量走现有代换监听器（mTLS，端口 8446）：`/p/{供应商 ID}/…` 保持为 `substitute` 路径，网关路径新增前缀（建议 `/m/{protocol}/…`，`protocol` 为 `openai_chat`、`openai_responses`、`anthropic_messages`），由 Runtime Agent 的回环端点按同样前缀转发。实例外调用方（P1）的推理入口另行开放（独立主机名或端口，Bearer 虚拟 Key），不与实例 Gateway / Tunnel 路由及 T3 的 Runtime `/v1/config` 等入口混用。
 - 自有内核到供应商、connector 到外部服务、外部服务到供应商各有出站和区域策略。现有实例 `opengent-egress` 不自动覆盖这些边界；地址校验、DNS/重定向复核、云元数据拒绝和审批后的私网目标分别执行。
 - 自有 Gateway 随 OpenGent 构建、部署与升级，持久状态复用平台 PostgreSQL/Secret，不能依赖原版 Magpie 本机目录。三个外部服务所需数据库、Redis、备份与升级由服务运维方维护；仅选择对应插件时成为部署依赖，不改变 OpenGent 核心仅 PostgreSQL 必需的约定。
 
@@ -178,11 +193,11 @@ Responses 的 continuation ID、缓存会话等可能绑定后端甚至账户；
 
 表名为建议名，最终以迁移 SQL 和 OpenAPI 为准。所有租户表带 `tenant_id`、时间列、索引和 FORCE RLS；所有写操作和凭据使用写入审计。
 
-表中出现的 `mgp_`、`mgw_`、`mga_`、`mrg_`、`mrr_`、`mvk_` 等新 ID 前缀必须先登记到 `server/internal/pkg/ids`，再同步 OpenAPI schema、SDK 生成代码和迁移；不得只在文档中发明前缀。
+表中出现的 `mgp_`、`mgw_`、`mga_`、`mrg_`、`mrr_`、`mvk_` 等新 ID 前缀必须先登记到 `server/internal/pkg/ids`（2026-10-20 核对：均未登记，且与已有前缀不冲突；现有模型供应商为 `mdp_`、MCP Server 为 `mcp_`），再同步 OpenAPI schema、SDK 生成代码和迁移；不得只在文档中发明前缀。迁移文件按 goose 时间戳命名（`YYYYMMDDHHMMSS_描述.sql`），与 RLS 策略同一迁移创建。
 
 ### 5.1 Provider、账户和模型目录
 
-现有 `model_providers` 保持为兼容直连 Provider。Gateway 路径的 `model_gateway_providers` 统一表示租户的自有供应商配置或外部服务连接，不表示 T3 Agent driver。`provider_kind` 从已选插件确定，创建后不可原地切换，按类型校验必填和禁止字段：
+现有 `model_providers`（`substitute` / `direct`，一类一条）保持为兼容 Provider，不改表结构、不并入新表。Gateway 路径的 `model_gateway_providers` 统一表示租户的自有供应商配置或外部服务连接，不表示 T3 Agent driver。`provider_kind` 从已选插件确定，创建后不可原地切换，按类型校验必填和禁止字段：
 
 | 实体 | 关键字段 | 规则 |
 | --- | --- | --- |
@@ -194,7 +209,7 @@ Responses 的 continuation ID、缓存会话等可能绑定后端甚至账户；
 
 账户的 `auth_kind` 可为 `api_key`、`oauth_subscription`、`device_code`、`service_token`，与外部连接使用的推理/管理凭据分开。Secret 复用现有加密能力，区分 `upstream_credential`、`backend_inference`、`backend_management` 用途，这些 Secret 均不能被实例配置或成员密钥绑定接口选中。外部标识只在 `tenant_id + provider_id` 下解释，不能用邮箱或 token 跨租户关联。
 
-禁用租户插件后，Resolver 必须停止为新请求选择其 Provider，依赖该插件的模型/路由候选不再可用或可发布；有其他健康候选的路由仍可按授权策略选择。配置、账户和历史用量保留，重新启用后重新验证能力与凭据再恢复。已在途请求按取消能力受控处理；启停状态缓存失效遵循与虚拟 Key 撤销相同的最大延迟和 fail-closed 约束。native 与外部插件使用相同语义。
+禁用租户插件后，Resolver 必须停止为新请求选择其 Provider，依赖该插件的模型/路由候选不再可用或可发布；有其他健康候选的路由仍可按授权策略选择。配置、账户和历史用量保留，重新启用后重新验证能力与凭据再恢复。已在途请求按取消能力受控处理；启停状态与凭据一样每次请求查库校验（D-059）；如为性能引入目录缓存，须有明确的最大延迟并在状态过旧时 fail closed。native 与外部插件使用相同语义。
 
 ### 5.2 路由组
 
@@ -211,16 +226,21 @@ P0 策略：`order` 按 priority，按 §4.4 执行受限 failover。P1 再增�
 
 每次继续请求仍校验当前 Key、成员/项目关系、实例归属、路由绑定、插件/Provider/账户状态；撤销或停用优先于旧快照，失败时不切换到新版重放。旧 revision 至少保留到所有关联在途请求结束且 continuation/会话绑定失效；绑定 TTL 与后端有效期共同限定，失效后显式要求新建请求，不能自动回退最新版本。原始用量事件的保留窗口内继续保留其引用的 revision，避免无法解释历史路由；快照不包含凭据和会话正文。
 
-### 5.3 虚拟 Key 与会话绑定
+### 5.3 调用方身份：实例证书与虚拟 Key
+
+> 2026-10-20 核对后调整（待 §11 确认）：实例内的调用方身份直接使用现有实例证书。`CredentialService.ResolveCredential` 已按证书中的实例 ID 定位（平台作用域、固定等值查询）、校验当前证书序列号 `agent_instances.tunnel_cert_serial` 与运行状态，再进入租户作用域，结构与下文的"定位 → 租户校验"两段相同；证书在实例停止、取代或删除后立即失效，比实例内持有的虚拟 Key 更难外泄（私钥不离开 Runtime Agent 的证书目录，Agent 进程只看到回环占位值）。网关阶段只需把 `owner_id` 加入定位结果，并在租户作用域内重新校验项目成员关系与路由绑定。
+>
+> 因此下表的 `model_virtual_keys` 推迟到 P1，只服务实例之外的调用方（桌面端本地模式接入平台模型、服务账号脚本等）；`instance_id` 对这些 Key 可空。下文的令牌格式与鉴权两段规则在实现 P1 时适用。
+
 
 | 实体 | 关键字段 | 规则 |
 | --- | --- | --- |
 | `model_virtual_keys` | `id (mvk_)`、`tenant_id`、`user_id`、`project_id`、`instance_id`、`route_group_ids`、`model_patterns`、`secret_hash`、`expires_at`、`revoked_at`、`last_used_at` | ID 是非秘密定位值，凭据只存完整令牌的哈希；默认短期、实例绑定、可轮换；成员停用、移项、实例删除时撤销 |
 | `model_virtual_key_events` | `tenant_id`、`virtual_key_id`、`action`、`actor_id`、`reason`、`created_at` | 签发、轮换、撤销、拒绝和越权尝试全部审计 |
 
-Gateway 只接受带虚拟 Key 的模型请求。Key claims 不由客户端自定义，租户/项目/成员从服务端会话和数据库解析。不能用单个租户共享 Key 代替成员 Key，否则无法做成员用量、撤销和越权审计。
+实例外推理入口只接受带虚拟 Key 的模型请求。Key claims 不由客户端自定义，租户/项目/成员从服务端会话和数据库解析。不能用单个租户共享 Key 代替成员 Key，否则无法做成员用量、撤销和越权审计。
 
-虚拟 Key 使用 `ogvk.<key_id>.<random_secret>` 形式：`key_id` 是带 `mvk_` 前缀的完整 `model_virtual_keys.id`，只用于定位；`random_secret` 由密码学安全随机源生成，至少 256 bit，以无填充 base64url 编码。数据库复用 `auth.HashToken` 保存完整令牌的哈希，令牌原文只经 Runtime 安全通道交付。可解析 ID 不代表已经认证，也不携带可由客户端声明的 tenant/user 等身份。
+虚拟 Key 使用 `ogvk.<key_id>.<random_secret>` 形式：`key_id` 是带 `mvk_` 前缀的完整 `model_virtual_keys.id`，只用于定位；`random_secret` 由密码学安全随机源生成，至少 256 bit，以无填充 base64url 编码。数据库复用 `auth.HashToken` 保存完整令牌的哈希，令牌原文只在签发时显示一次。可解析 ID 不代表已经认证，也不携带可由客户端声明的 tenant/user 等身份。
 
 首次鉴权固定为以下两段，`model_virtual_keys` 始终保留 FORCE RLS：
 
@@ -235,6 +255,8 @@ Gateway 只接受带虚拟 Key 的模型请求。Key claims 不由客户端自�
 | --- | --- | --- |
 | `llm_usage_events` | `event_id`、`event_kind`、`request_id`、`attempt_id`、`tenant_id`、`project_id`、`user_id`、`instance_id`、`virtual_key_id`、`route_id`、`route_group_id`、`revision_id`、`provider_id`、`backend_request_id`、`account_id`（可空）、`requested_model`、`served_model`（可空）、输入/输出/缓存 Token、`usage_status`、`status`、`error_class`、`latency_ms`、`price_snapshot`、`cost_amount`、`cost_currency`、`cost_basis`、`cost_status`、`cost_source`、`occurred_at` | append-only；终态/尝试用量/更正按下述唯一键去重；原始事件 30 天 |
 | `llm_usage_hourly` | 按租户/成员/项目/实例/Provider/模型/路由组/币种、`cost_basis/cost_source/cost_status` 与 `period_start` 汇总费用；请求、尝试和 Token 单独计数，不随多种费用口径重复 | 不按 request/attempt ID 分组；小时汇总 13 个月；索引按看板查询维度建立 |
+
+与现有资源计量对齐（2026-10-20 核对）：`user_id` 取实例 `owner_id`（实例不能归属服务账号，D-066），`virtual_key_id` 对实例流量为空；增加 `caller_kind`（`instance` / `virtual_key`）与 `target_scope`（`tenant` / `platform`，与 `usage_records.target_scope` 同义，资源池实例为 `platform`）；汇总任务、保留期清理与报表接口按 `service/usage.go`、`usage_report.go` 的模式实现（River 定时任务、`(tenant_id, …, period_start)` 唯一键幂等覆盖）。`substitute` 路径同样写入请求级事件（`provider_id` 指向 `model_providers.id`，无路由组），使现有代换流量从阶段 0 起就有成员维度的请求数、失败数与延迟。
 
 `cost_status` 为 `priced`、`unpriced`、`quota`、`estimated`。订阅窗口仅有配额时不填美元成本；后端明确提供货币计价或管理员设置内部价格时，分别标明“后端计价”或“内部估算”，均不冒充供应商账单。价格记录供应商、模型、输入/输出/缓存费率、来源和版本；看板使用事件中的快照，不追溯修改历史价格。
 
@@ -259,8 +281,10 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 - `tenant_admin`：管理本租户所有 Provider、订阅账户、路由组、启用的插件和全租户 LLM 看板。
 - `super_admin`：管理平台插件目录、跨租户聚合和租户视图；跨租户读写必须使用显式 platform scope 并审计。
 - `project_admin`：为本项目选择已发布路由组、查看项目范围用量；不能添加 Provider 账户或读取租户账本外数据。
-- `project_member`：只能使用已绑定路由组和自己的虚拟 Key；只能查看自己的用量（是否展示由产品页确认）。
+- `project_member`：只能经自己的实例使用项目已绑定的路由组（P1 起另有自己的虚拟 Key）；只能查看自己的用量（是否展示由产品页确认）。
 - `auditor`：按已有审计权限读租户用量，不得管理凭据。
+
+现状（`authz/authz.go`）：`ModelProviderManage` 与 `UsageRead` 都只授予 `tenant_admin`；没有项目级用量动作，`auditor` 只有读租户、成员列表、审计等少数动作。新增 `ModelGatewayManage`、`RouteGroupManage`、`ModelUsageRead`（租户级）与项目级 `ModelUsageRead` 时写进同一张规则表并补表驱动测试；项目管理员、成员与审计员能看到多少，以 §11 的确认为准，未确认前只开放 `tenant_admin`。
 
 所有跨租户、未加入项目或未绑定路由组的资源均返回 `404`；同租户角色不足返回 `403`。Provider 账户状态、OAuth callback、Key 轮换、路由发布和用量导出都写审计。
 
@@ -299,6 +323,9 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 
 ### 6.2 Host 边界
 
+> 2026-10-20 核对：Host 的落点是现有 Gateway 进程中的代换监听器（`app.ServeCredentials`）。Gateway 已以应用角色连接数据库并持有 `secrets.master_key`（D-059），`gateway.CredentialResolver` 由 service 层实现；网关模式把该接口扩展为"解析调用方 → 路由 → 候选上游"，Magpie 派生核心只接收已解析的上游与本次授权的凭据。D-059 的"每次请求查库、不缓存 Key"保持为默认；下文出现的缓存只用于路由目录与健康状态，且不得缓存解密后的凭据。
+
+
 - Host 统一执行鉴权、配置解析、请求状态记录、路由预算和事件落账；`native` 通过编译期受控接口调用派生核心，三个 connector 在受控 worker 中通过版本化 RPC（Unix socket 或 mTLS）接入，再以受保护的 HTTP(S) 访问外部服务。无需给自有内核再套一层外部 Magpie HTTP 服务。
 - 自有推理执行只获本次授权的供应商凭据，外部推理 worker 只获对应后端推理 Secret；OAuth 刷新/管理操作另行授权。跨进程经受认证通道交付，禁止将凭据放入 argv、普通 stdin 或日志。
 - Gateway 与 connector 使用只读镜像、非 root、最小出站白名单和临时目录；可信 Host 经接口访问平台数据，派生执行核心与 connector 不直接访问数据库。三个外部平台的数据库由各自维护。崩溃不自动重放结果未知的模型请求。
@@ -315,7 +342,7 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 | 路由与调度 | 模型匹配、候选排序、账户选择及健康状态 | 模型目录/路由配置以 OpenGent 发布版本为准；缓存与池按租户隔离；统一内外尝试预算，不维护第二套 `group/*` 配置权威 |
 | 用量与成本 | 从响应中提取 Token/模型/状态的逻辑 | 用 usage hook 输出带 OpenGent 身份的事件；移除本地 JSONL 账本依赖，价格快照/更正遵循 §5.4 |
 | 管理与存储 | 复用可拆分的领域逻辑 | 原版 GUI、本机管理 API、浏览器个人登录和磁盘配置不是平台入口；统一由 OpenGent OpenAPI、service、sqlc/Secret 管理 |
-| 入口鉴权与观测 | 保留协议处理所需元数据 | 替换本机/LAN 放行规则，任何来源都经过虚拟 Key 授权；删除正文 capture/archive/tracing 路径，日志接入 slog 与脱敏错误 |
+| 入口鉴权与观测 | 保留协议处理所需元数据 | 替换本机/LAN 放行规则，任何来源都经过实例证书或虚拟 Key 授权；删除正文 capture/archive/tracing 路径，日志接入 slog 与脱敏错误 |
 | 扩展加载 | Magpie 供应商/路由扩展机制 | P0 将审核过的实现适配后随自有制品编译/打包，manifest 列出扩展 key、版本、能力与凭据用途；按租户启用，遵守最小权限。原版 npm/Bun 动态加载与社区包热安装不直接继承，需独立 worker 契约与隔离验收后再开放 |
 
 源码迁移同时携带相关上游测试，并把文件系统、时钟、凭据和配置等依赖改为消费方小接口；先打通选定 API Key Provider，再验证首批企业订阅。未改造的上游功能不默认公开。所有自有 Provider 管理写操作走 OpenGent 的 authz、事务、审计和幂等规则。
@@ -357,29 +384,41 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 
 当前 T3Code 的 `ProviderDriver`、`ProviderAuthController`、`ProviderInstanceRegistry` 和 `UsageService` 可作为用户端 SPI 参考，但它们默认是本地 Provider home、CLI 认证和本地聚合，不能直接提供租户账本。OpenGent 只在各 Agent adapter 的既有配置入口中注入 Gateway endpoint、虚拟凭据和模型目录投影。
 
-需要在 OpenGent 私有 T3Code 中新增 `packages/opengent-*`：
+私有 T3Code 中的现状与剩余工作（2026-10-20 按子模块指针 `2d87371` 核对，只读）：
 
-1. **OpenGent capability**：在 environment descriptor 增加 `opengent` 字段，包含 gateway endpoint、协议、凭据就绪/刷新状态、允许的模型 slug 和平台模式标记；不携带 Key 原文或后端管理字段；同步 contracts、server 生成器、client decoder 和测试。
-2. **Gateway-backed Provider binding**：保留 T3 现有的 Claude/Codex/OpenCode 等 Agent driver，由各 adapter 把模型请求指向 Gateway；`customModels` 投影已发布路由组和模型目录。当前 SPI 的自定义模型是追加语义，平台模式还须按 driver/protocol 与授权目录过滤 Provider snapshot/模型选择器，Gateway 再做请求授权和 slug 解析。禁止成员在平台模式新增上游 Provider、改 Base URL、粘贴上游 Key 或使用个人订阅登录；Runtime 配置合并也必须拒绝成员密钥覆盖网关地址/认证。不新增一个替代 T3 会话编排的通用虚拟 `ProviderDriver`。
-3. **登录与刷新**：OpenGent 登录成功后由控制面按实例签发虚拟 Key；Runtime Agent 经认证控制通道刷新。Gateway 每次请求检查有效性；缓存失效有明确最大延迟，状态过旧或失联时 fail closed，不依赖现有实例状态 SSE 实现撤销。计划轮换保留有界双 Key 重叠窗口并在无活跃回合/后台任务时应用；紧急撤销立即拒绝新请求并取消可控在途请求。P0 可沿用受控重启生效，不把 T3 配置热更新等同于已实现安全排空。
-4. **本地模式隔离**：本地模式维持上游 T3 行为和个人订阅；平台模式的数据目录、Provider settings 和凭据状态分区存储，平台代码只能在 `OPENGENT_REMOTE=1` 打包。
-5. **UI**：模型选择器只显示 Gateway 返回的模型/路由组；Provider 设置页显示“由企业管理员管理”，成员看不到上游账户名称、密钥或 OAuth refresh token。
+| 项 | 现状 | 剩余工作 |
+| --- | --- | --- |
+| 平台模式开关 | 已有：构建期 `OPENGENT_REMOTE=1`，运行期 `T3CODE_OPENGENT_PLATFORM=1`（`apps/server/src/opengent/mode.ts`）；descriptor 布尔字段 `opengentPlatform`（`packages/contracts/src/environment.ts`） | 如需在客户端展示"模型由企业管理"或网关就绪状态，再给 descriptor 增加 `opengent` 能力对象（不含 Key 与后端管理字段），同步 contracts、server 生成器、client decoder 与测试；P0 不是必需 |
+| 设置锁与禁止个人登录 | 已有：`providerSettings.ts` 锁定 `providerInstances`；`providerPolicy.ts` 拒绝 Provider 安装 / 登录 / 更新、ACP 注册表安装与认证 | 无新增；网关上线后补回归测试 |
+| 模型目录投影 | 已有：Runtime Agent 写 `customModels`，`platformModelSelectionRestriction` 只允许选择 `customModels` 中的 slug | 网关模式下 `customModels` 改为已发布路由组 slug（服务端改动，t3code 不变）；目录变更经 D-045 的重载信号或受控重启生效 |
+| Agent driver | 不新增通用虚拟 `ProviderDriver`，保留 Claude / Codex / OpenCode 等 driver | 不变 |
+| 凭据 | 实例内只有占位凭据（D-057），T3 不接触 Key | 实例内不需要虚拟 Key 的签发、刷新与轮换（§5.3）；撤销即实例证书失效或路由绑定变更，Gateway 每次请求校验 |
+| 本地模式隔离 | 本地模式维持上游行为，平台代码只在 `OPENGENT_REMOTE=1` 时编入 | 不变 |
+| UI | 平台模式下 Provider 设置只读 | 文案"由企业管理员管理"；成员看不到上游账户名、密钥或 OAuth refresh token |
+
+成员密钥覆盖网关地址/认证变量的保护在 OpenGent 服务端（§3.2），不在 t3code。
 
 客户端 ↔ Runtime 现有 RPC、T3 Agent driver、Gateway 实例代理和本地模式不重写。T3 继续负责实例内的线程、工具和会话状态；Agent CLI 的模型请求经过 Gateway 与选定后端。会话原件和 Workspace 留在实例，发送给模型的内容会经过数据面暂态转发，不能表述为“正文永不离开实例”。控制面和计量只保留元数据，协议处理所需的数据驻留边界须与 PRD/AGENTS 安全约定先行对齐。
 
 ### 7.1 Codex 平台绑定与 managed 状态迁移
 
-平台模式的 Codex Provider 配置必须显式写入 `setupMode=existing`，继续通过原有 `CodexDriver` 的非 managed 分支启动，使用平台下发的 CLI、受管 `model_providers.opengent` 配置和虚拟 Key。这里的 `existing` 表示使用既有 CLI/配置，并不允许成员配置上游。不能只注入环境变量后保留 `setupMode=managed`：当前 [`CodexDriver`](../../t3code/apps/server/src/provider/Drivers/CodexDriver.ts) 会选择另一个启动分支，[`CodexManagedRuntime`](../../t3code/apps/server/src/provider/CodexManagedRuntime.ts) 随后强制官方地址、Token Sharing 参数，并移除 `OPENAI_API_KEY/OPENAI_BASE_URL`。
+> 2026-10-20 核对：`providerPolicy.ts` 的 `withPlatformPath` 已在平台模式把 Codex 的 `setupMode=managed` 改为 `existing` 并指向 `/opt/opengent/bin/codex`；下文的"清除 T3-owned ChatGPT credential"与"不继承旧 managed 启动参数"未找到对应实现，仍是阶段 4 的验收项。
+
+平台模式的 Codex Provider 配置必须显式写入 `setupMode=existing`，继续通过原有 `CodexDriver` 的非 managed 分支启动，使用平台下发的 CLI、受管 `model_providers` 托管键（`capsync.CodexProvider`，base_url 指向回环模型端点）和占位凭据。这里的 `existing` 表示使用既有 CLI/配置，并不允许成员配置上游。不能只注入环境变量后保留 `setupMode=managed`：当前 [`CodexDriver`](../../t3code/apps/server/src/provider/Drivers/CodexDriver.ts) 会选择另一个启动分支，[`CodexManagedRuntime`](../../t3code/apps/server/src/provider/CodexManagedRuntime.ts) 随后强制官方地址、Token Sharing 参数，并移除 `OPENAI_API_KEY/OPENAI_BASE_URL`。
 
 迁移只处理平台模式中对应的 Provider 实例：先按 §7 排空并停止旧 managed 会话，在移除原认证控制器前，通过既有 auth logout/凭据存储接口清除该实例的 T3-owned ChatGPT credential，再落地 `existing` 配置并重建运行会话。清除失败时保持平台 Provider 未就绪，不能以旧 managed 状态继续启动；不触碰本地模式的 Provider 配置和凭据。
 
 重建后的环境/启动参数不能继承旧 `ACCESS_TOKEN`、官方 Token Sharing URL 或 managed launch args；应从受管配置生成并验证实际 Gateway endpoint。清理不得删除整个 `CODEX_HOME`、managed/shadow home 或安装目录，因为其中可能有共享的 sessions、SQLite、worktrees、Skill 和插件状态；`config.toml` 只修改平台受管键，保留无关配置。不新增替代 T3 SPI 的驱动。
 
-验收覆盖 `managed → platform existing`、已是 `existing` 的重复应用、重启与唤醒：实际启动参数/环境指向 Gateway，完成一次虚拟 Key 调用，旧订阅凭据不可用于平台调用；既有线程/会话/工作区数据保留，CLI 支持的恢复路径仍可用，本地模式回归不受影响。
+验收覆盖 `managed → platform existing`、已是 `existing` 的重复应用、重启与唤醒：实际启动参数/环境指向 Gateway，经回环端点完成一次网关调用，旧订阅凭据不可用于平台调用；既有线程/会话/工作区数据保留，CLI 支持的恢复路径仍可用，本地模式回归不受影响。
 
 ## 8. Admin Web 与 API 设计
 
-先改 `server/api/openapi.yaml`，再运行 `make gen` 更新服务端和 SDK；不在 handler 中手写未登记路由。建议资源命名如下，最终以 API 评审为准：
+先改 `server/api/openapi.yaml`，再运行 `make gen` 更新服务端和 SDK；不在 handler 中手写未登记路由。
+
+已有接口（2026-10-20）：`/model-providers` 与 `/model-providers/{provider}`（`listModelProviders`、`createModelProvider`、`getModelProvider`、`updateModelProvider`、`deleteModelProvider`，含 `credential_mode`、`secret_id`、`allowed_project_ids`），资源用量 `/usage/report`、`/usage/report/export`、`/usage/daily`。这些保持不变；新接口用新 tag（`model-gateway`、`model-route-groups`、`llm-usage`），已发布的 `operationId` 不改名。LLM 用量接口沿用资源用量的形态（同样的筛选参数、`group_by`、CSV 导出），建议 `getLlmUsageReport`（`/usage/llm/report`）、`exportLlmUsageReport`、`getDailyLlmUsage`，与下表的 `/usage/llm` 指同一组接口。
+
+建议资源命名如下，最终以 API 评审为准：
 
 | API | 用途 | 角色 |
 | --- | --- | --- |
@@ -390,8 +429,7 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 | `POST /model-gateway/providers/{id}:test` | 连通性、模型发现和权限测试；不返回明文凭据 | tenant_admin |
 | `GET/POST /model-route-groups` | 草稿、成员、策略和项目绑定 | tenant_admin；项目管理员只读已发布项 |
 | `POST /model-route-groups/{id}:publish` | 校验 Provider/账户/项目范围与预期版本后，原子生成不可变 revision 并切换发布指针；并发冲突返回 409 | tenant_admin |
-| `POST /me/model-access:issue` | 显式指定实例并验证 owner/project，签发后直接下发 Runtime；成员响应只含 Key 元数据/就绪状态或 Operation | 已登录成员 |
-| `POST /me/model-access:rotate` | 同样校验实例归属，经 Runtime 认证通道轮换，不向用户端返回 Key 原文 | 已登录成员 |
+| `POST /me/model-keys`、`POST /me/model-keys/{id}:revoke`（P1） | 实例外调用方的虚拟 Key 签发与吊销（§5.3）；实例流量不需要。是否开放给成员见 §11 | 已登录成员 / 服务账号 |
 | `GET /usage/llm` | 总览、按时间/项目/Provider/路由组筛选 | tenant_admin/project_admin/member（各自范围） |
 | `GET /usage/llm/members` | 按成员聚合请求、Token、成本、失败 | tenant_admin/auditor |
 | `GET /platform/model-gateway/plugins` | 平台插件目录、摘要、签名、兼容性 | super_admin |
@@ -401,7 +439,7 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 
 上表均为控制面 `/api/v1` 下的建议资源，租户按已有 `X-OpenGent-Tenant` 规则解析。账户/后端分组/Token 管理按 §6 的能力扩展契约，敏感写操作做审计和幂等；耗时同步/授权初始化返回 Operation，不把后端管理 API 原样暴露。
 
-Admin Web 提供两条接入流程，最终都发布到统一模型目录和路由组：
+Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`ProviderDialog.tsx`）与租户用量页（`features/usage/UsagePage.tsx`）。新页面放在同一侧边栏分组下（`features/model-gateway/`、`features/llm-usage/`），现有供应商页保留并标注"单连接（代换 / 直接注入）"。Admin Web 提供两条接入流程，最终都发布到统一模型目录和路由组：
 
 - **自有能力**：启用内置 OpenGent Provider → 选择供应商 → 填写上游 API Key 或完成企业 OAuth/设备码授权 → 验证账户/协议 → 发布模型与项目范围。管理界面不要求部署 Magpie 或输入 Magpie 管理地址。
 - **外部插件**：启用 CLIProxyAPI/New API/Sub2API → 填写外部推理连接与可选管理连接 → 验证隔离/版本/能力 → 发现并发布模型 → 配置路由组与项目范围。不支持的外部管理项说明原因，引导管理员在外部平台配置后同步。
@@ -410,22 +448,62 @@ Admin Web 提供两条接入流程，最终都发布到统一模型目录和路�
 
 ## 9. 实施计划
 
-### 阶段 0：契约与 POC（先决）
+### 阶段 0：决策、请求级账本与 Magpie 依赖 POC（先决）
 
-1. 从 §2 固定 Magpie SHA 建立源码 fork/派生基线，确认可迁入的包、关联测试、许可证和依赖；按 §1.2 落实 server 单模块归属、上游同步记录及自有制品版本。三个外部 connector 分别锁定远端版本/镜像摘要，不 fork 它们作为本期前置。
-2. 定义 `og-model-gateway-plugin-v1`、native 接口与外部 worker RPC、错误分类、价格快照和 usage schema；固定虚拟 Key 的 locator/租户校验两段契约、不可变路由 revision 与 continuation 绑定及保留规则。fixture 区分自有派生版本与远端版本，覆盖重试、流式、重复事件、权限边界和撤销。
-3. 自有 Gateway 纳入平台部署：单租户小规模可与控制面同机但独立进程，多副本使用 Gateway worker 池；Secret、路由和账户状态按租户分区。未验证共享隔离时先用租户专用 worker。外部服务安装升级仍由服务运维方负责。
-4. 同步 PRD 的企业管理员订阅授权与成员禁个人订阅边界、LLM 看板交付优先级、数据面暂态协议处理规则；在 `decisions.md` 记录 Magpie fork、自有内核与外部 connector 的配置权威。实现时同步旧 direct Key 下发相关 runtime 文档，不把设计写成现状。
+阶段 0 拆成三个小 PR，按顺序合并。PR 1 与 PR 2 不需要外网，可以并行开发；PR 2 不读取正文，不依赖 PR 1 的决策。只有 PR 3 需要访问 GitHub 获取 Magpie 与三个外部项目的源码 / 镜像，**不把 Magpie 源码提交进本仓库**。
 
-**出口门**：源码归属、依赖、插件契约、数据驻留与订阅边界评审通过；明确必须修改的上游代码与首批供应商，fixture 无真实凭据。
+**PR 1 `docs/m6-l-decisions`：决策与需求同步（只改文档，无需外网）**
+
+- 范围：把本方案中需要先拍板的规则落成决策与需求文本，供 §11 的评审逐条确认后合并。
+- 修改文件：
+  - `docs/design/decisions.md` 顶部追加两条：D-076"模型网关只在内存中读取固定白名单的协议元数据"（请求：`model`、`stream`；响应：`id`、`model`、`usage` 各 Token 字段、`stop_reason` / `finish_reason`；不保存、不记录其余内容，不做内容分析；部分取代 D-057 第 5 条的"不解析"）；D-077"自有模型网关以 Magpie fork 为内核，挂在 Gateway 代换监听器上，实例内身份沿用实例证书，虚拟 Key 推迟到实例外调用方（P1）"。
+  - `AGENTS.md` §3.6 第二条：在"不记录、不保存、不解析"后补充 D-076 允许的元数据白名单与适用范围（只限模型网关路径，`/p/` 代换路径不变）。
+  - `docs/design/prd-opengent.md`：§6.5 功能表"LLM 代理"行（P2 → M6 L，描述改为"凭据代换之上的路由组、账户池、外部 connector 与 Token 用量"）、§6.9 `llm_tokens` 指标、§17.1 M6 行、§18.2 增加已决问题（引用 D-076 / D-077）。
+  - `docs/design/plan-m6-p2.md` 第〇节 L 行改为"进行中"，链接本 PR。
+- 迁移 / 测试：无。
+- 验收：产品负责人确认 §11 第 1–3 项；`docs/README.md` 的抬头规则检查通过（三行抬头、关联代码路径真实存在）。
+
+**PR 2 `feat/m6-l-llm-request-ledger`：代换端点写请求级账本（服务端，无需外网）**
+
+- 范围：现有代换路径（`/p/{供应商 ID}/…`）每个请求在响应结束后追加一条元数据事件，按小时汇总；归属租户 / 项目 / 成员（实例所有者）/ 实例 / 供应商 / `target_scope`。不读正文，Token 与费用列先为空（`usage_status=unknown`），由阶段 1 / 3 填充。成员维度的请求数、失败数与延迟从此可查。
+- 修改文件：
+  - 迁移 `server/internal/store/migrations/<时间戳>_llm_usage.sql`：`llm_usage_events`（§5.4 的列，Token / 费用 / 路由列可空；`(tenant_id, request_id)` 终态唯一、`(tenant_id, occurred_at)` 索引）与 `llm_usage_hourly`（`(tenant_id, user_id, project_id, instance_id, provider_id, model, period_start)` 唯一）；两表 `ENABLE` + `FORCE ROW LEVEL SECURITY`，策略与 `usage_events` 相同；写 down。
+  - `server/internal/pkg/ids/ids.go`：登记 `lrq`（模型请求）与 `luh`（LLM 小时汇总）。
+  - `server/internal/store/queries/llm_usage.sql`（新）：插入事件、小时汇总 upsert、按保留期清理，`WHERE` 一律带 `tenant_id`；`queries/instance_tunnels.sql` 的 `GetInstanceCredentialIdentity` 增加 `owner_id`、`target_id`。`make gen` 更新 `store/sqlc/`。
+  - `server/internal/gateway/credential.go`：`Upstream` 增加 `ProjectID`、`UserID`、`TargetScope`；新增使用方接口 `UsageSink`（`RecordModelRequest(ctx, ModelRequestEvent)`）；`ServeHTTP` 在 `rp.ServeHTTP` 返回后以脱离请求取消、带超时的 ctx 记录事件（请求 ID、供应商、方法、协议路径类别、状态码、耗时、字节数、是否客户端中止），写入失败只记 `Warn`，不影响响应。
+  - `server/internal/service/credential.go`：填充新字段（资源池判断复用 `InstanceOnPool`）。
+  - `server/internal/domain/llm_usage.go`（新）：事件种类、状态与错误分类常量及校验。
+  - `server/internal/service/llm_usage.go`（新）：`RecordModelRequest`（租户作用域写入）、小时汇总与清理（模式同 `service/usage.go` 的 `RollupUsage` / `PruneUsage`，由 River 选主节点周期执行）。
+  - `server/internal/app/gateway.go`：注入 `UsageSink`；`server/internal/app/server.go` 在现有 `SetUsageRoller` 与 `PruneUsage` 旁接入 LLM 汇总与清理。
+  - 文档（同 PR）：`docs/runtime/arch-gateway-auth.md`"模型凭据代换端点"一节（日志之外增加请求事件，列出字段）；`docs/runtime/spec-usage-metering.md` 增加"模型请求"一节（字段、保留期、与资源用量分开）。
+- 不包含：OpenAPI 读取接口与 Admin Web 页面（阶段 3）；正文元数据提取（依赖 PR 1 的 D-076）。
+- 测试：`gateway/credential_test.go` 表驱动覆盖成功、上游 5xx、上游不可达、客户端中止、`403` 拒绝（拒绝也记一条 `status=denied`，无 provider 解析时 `provider_id` 为空）；断言事件中没有请求 / 响应正文与任何请求头值；`UsageSink` 返回错误时响应不变。`service` 集成测试（`//go:build integration`）：跨租户读写 `llm_usage_events` / `llm_usage_hourly` 被 RLS 拒绝、汇总幂等（同一小时重跑不放大）、清理边界（30 天 / 13 个月，注入 `pkg/clock`）。
+- 验收：`make gen` 无 diff、`make lint`、`make test`、`make test-int` 通过；在测试机（按 CLAUDE.md 的时段选择主机）跑一次 Claude Code 与一次 Codex 回合，`llm_usage_events` 出现带正确 `user_id`、`project_id`、`target_scope` 的行，`psql` 检查表中无正文字段。
+
+**PR 3 `docs/m6-l-magpie-poc`：Magpie 依赖拆分 POC 与外部版本锁定（需要外网）**
+
+- 范围：确认 §6.3 的改造边界可行，并把结论写回本方案；不向主仓库提交 Magpie 代码。
+- 步骤（需要访问 `github.com`；按 local-e2e 的代理设置）：
+  1. 在仓库之外的临时目录克隆 `yetone/magpie`，检出 §2.1 的 `48e59c5b8908`，同时记录上游当前 HEAD 与两者差异（是否有需要纳入的安全修复）。
+  2. 列出可迁入的包（协议解析、供应商适配、路由 / 账户选择、usage 提取）与必须剥离的路径（`internal/gateway/capture.go`、`archive.go`、`lan.go`、`internal/usage/ledger.go`、本机配置、GUI）；用 `go list -deps`、`go mod graph` 与 `server/go.mod` 比对新增依赖、Go 版本与许可证（每个新依赖按 AGENTS.md §3.7 给出理由）。
+  3. 在临时目录做一次最小试迁：以一个 API Key 供应商（Anthropic Messages）跑通"注入配置 + 凭据 → 流式调用 → usage 提取"，确认不需要本机文件与全局状态。
+  4. 核对 CLIProxyAPI / New API / Sub2API 的固定提交是否仍可获取，并记录对应官方镜像的 digest。
+  5. 由产品负责人在 GitHub 组织建立 fork 仓库（例如 `opengent7/magpie`，需要组织管理员权限），以固定提交为起点。
+- 修改文件：只改本方案（§2.1 增加镜像 digest 与上游 HEAD；§6.3 改为具体的"上游文件 → `server/internal/modelgateway/<包>`"对照表与剥离清单；§11 更新风险）；如需新增依赖，在 `decisions.md` 追加一条。
+- 测试：无入库代码；POC 的命令与结果写在 PR 描述中。
+- 验收：对照表与依赖清单经评审；明确阶段 1 首个代码 PR 的范围（见下）。
+
+阶段 1 的第一个代码 PR 预定为"`server/internal/modelgateway` 契约包 + 网关路径骨架"：`og-model-gateway-plugin-v1` 的 Go 接口（native 与 connector 共用的 `Call` / `Health` / `ValidateConnection` 与错误分类）、Runtime Agent 回环端点与代换监听器的 `/m/{protocol}/…` 前缀、无真实凭据的 fixture；在 PR 3 的对照表评审之后开始。
+
+**出口门**：PR 1 的决策获批；PR 2 上线后成员维度请求账本可用；PR 3 的源码归属、依赖、剥离清单与首批供应商明确；fixture 无真实凭据。
 
 ### 阶段 1：基于 Magpie fork 的自有 Gateway
 
-1. 迁入并改造 §6.3 的 Magpie 核心与关联测试，创建 `server/cmd/model-gateway`；从依赖图剥离桌面 GUI、本机管理/配置和 JSONL 账本路径。
-2. 建立 native 一方插件注册及平台目录、签名/摘要验证；新增自有供应商/账户与外部连接/model catalog/route group/revision/virtual key 的迁移、sqlc 查询、RLS 和领域校验；实现受限 Key locator 与退出平台 scope 后的租户鉴权，沿用 Secret Box 并补凭据用途限制。
+1. 迁入并改造 §6.3 的 Magpie 核心与关联测试，放在 `server/internal/modelgateway/`，由 `server/cmd/gateway` 的代换监听器挂载（独立进程见 §11）；从依赖图剥离桌面 GUI、本机管理/配置和 JSONL 账本路径。
+2. 建立 native 一方插件注册及平台目录、签名/摘要验证；新增自有供应商/账户与外部连接/model catalog/route group/revision 的迁移、sqlc 查询、RLS 和领域校验；调用方身份沿用实例证书（`CredentialService` 的两段查询），虚拟 Key 的 locator 留到 P1；沿用 Secret Box 并补凭据用途限制。放开 `model_providers` 之外的多连接：网关表本身允许同类型多条，`runtimeagent.Expand` 改为按 T3 Provider 实例展开而非按类型去重；同时在 `domain/secret.go` 的绑定校验与 `Expand` 合并两处保护模型地址 / 认证变量（§3.2）。
 3. 增加 `ModelGatewayManage`、`RouteGroupManage`、`ModelUsageRead` 等 authz 动作，并覆盖成员 403、跨租户 404、项目越权 404。
 4. 将自有 Provider 的配置、API Key、OAuth/device-code、refresh/额度查询接入控制面和 Secret；替换全局账户池/缓存，验证租户隔离。外部账户管理留在阶段 2，不能用外部接口代替自有管理实现。
-5. 复用并改造协议入口、流式与路由，实现虚拟 Key 校验、限流、`order` + 有界 failover 和调用前持久 attempt；至少打通自有 API Key Provider 与选定企业订阅。建立自有镜像与平台部署配置。
+5. 复用并改造协议入口、流式与路由，实现实例证书身份校验（复用现有按实例限流）、`order` + 有界 failover 和调用前持久 attempt；至少打通自有 API Key Provider 与选定企业订阅。建立自有镜像与平台部署配置。
 
 **出口门**：无需部署原版 Magpie 或任一外部平台即可经自有 Provider 完成真实调用；上游 Key 不进入 Runtime/客户端；租户隔离、Key 定位后作用域收敛、订阅刷新、流式中止、失败切换、崩溃未知状态及 Secret 用途限制有证据；所有写操作有审计。
 
@@ -441,8 +519,8 @@ Admin Web 提供两条接入流程，最终都发布到统一模型目录和路�
 
 ### 阶段 3：LLM 用量、成本与看板
 
-1. Gateway 写入 append-only `llm_usage_events`；消费端按 event id 幂等聚合 `llm_usage_hourly`。
-2. 记录租户、项目、成员、实例、虚拟 Key、路由组及 `revision_id`、后端连接/版本、request/attempt、模型、Token、延迟、状态和成本来源；账户/实际模型不可观测时留空。
+1. 在阶段 0 PR 2 的请求级账本上，增加尝试事件、Token（按 D-076 的元数据白名单提取）与费用列的填充；`llm_usage_hourly` 增加路由组、费用口径维度，消费端按 event id 幂等聚合。
+2. 记录租户、项目、成员、实例、调用方类型（P1 起含虚拟 Key）、路由组及 `revision_id`、后端连接/版本、request/attempt、模型、Token、延迟、状态和成本来源；账户/实际模型不可观测时留空。
 3. 自有内核 usage hook 与三个外部插件分别归一用量；保存原始单位、费用口径、价格快照和来源，缺失为未知/未计价，后台日志只做关联对账。
 4. 实现租户总览、按成员、项目、Provider、模型和路由组的查询；导出按权限分页，默认不导出敏感账户标识。
 5. 做请求量、Token 和成本对账；验证调用前/调用后崩溃、重复上报、失败重试、跨小时更正、估算冲销与实际费用入账，以及原始事件清理后的更正边界。
@@ -451,16 +529,16 @@ Admin Web 提供两条接入流程，最终都发布到统一模型目录和路�
 
 ### 阶段 4：T3Code 平台模式
 
-1. 在私有 T3Code 新增 `opengent` descriptor、Gateway-backed Provider binding 和 platform-mode settings lock。
-2. Runtime Agent 经既有 Agent adapter 配置 Gateway URL、虚拟 Key 引用和模型目录；按 §7.1 显式设置 Codex `setupMode=existing` 并安全迁移残留 managed 状态；阻止成员环境密钥覆盖受管模型配置，处理迁移前冲突绑定，实现重启/排空生效与 Gateway 撤销校验。
+1. 设置锁、禁止个人登录与模型选择限制已存在（§7）；本阶段只在需要时增加 descriptor 的 `opengent` 能力对象，并补网关模式的回归测试。
+2. Runtime Agent 经既有 Agent adapter 把模型目录改为已发布路由组 slug（端点与占位凭据不变）；按 §7.1 显式设置 Codex `setupMode=existing` 并安全迁移残留 managed 状态；阻止成员环境密钥覆盖受管模型配置，处理迁移前冲突绑定，实现重启/排空生效与 Gateway 撤销校验。
 3. 锁定平台模式下的 Add Provider、API Key、Base URL、CLI install/update、个人订阅登录和自定义模型入口；按授权目录实际过滤内置及自定义模型；保留本地模式原行为。
-4. 增加断线、唤醒、Key 过期、成员停用、项目移除和实例删除的负向流程。
+4. 增加断线、唤醒、证书取代、成员停用、项目移除、路由解绑和实例删除的负向流程。
 
-**出口门**：成员登录后可以在不配置上游 Key 的情况下完成一次真实模型调用；停止/撤销后旧虚拟 Key 失败；Codex 的 managed 迁移、重复应用、重启/唤醒均走 existing 分支，无旧 Token Sharing 启动参数且原有会话/工作区数据保留；本地模式回归不依赖 OpenGent。
+**出口门**：成员登录后可以在不配置上游 Key 的情况下经路由组完成一次真实模型调用；实例停止 / 证书取代 / 路由解绑后请求立即被拒绝；Codex 的 managed 迁移、重复应用、重启/唤醒均走 existing 分支，无旧 Token Sharing 启动参数且原有会话/工作区数据保留；本地模式回归不依赖 OpenGent。
 
 ### 阶段 5：Admin Web 与发布
 
-1. 建立当前缺失的 `admin-web/` 基础架构并通过 `@opengent/sdk` 调用 API。
+1. 在现有 `admin-web/`（已有壳层、`@opengent/sdk`、`config/model-providers` 与 `usage` 页面）中增加 `features/model-gateway/` 与 `features/llm-usage/`。
 2. 先做 Provider/账户和路由组，再做插件目录和用量看板；每个列表实现加载/空/错误三态。
 3. Playwright 分别覆盖自有供应商/API Key/企业订阅管理、三个外部插件连接配置、混合路由发布、成员免上游 Key 调用、撤销与成员用量；管理 OAuth 按支持能力逐项验收。
 4. 自有 Gateway 镜像、配置迁移、升级/回滚和上游补丁同步进入平台发布检查；三个外部 connector 的兼容版本与不支持项明确展示。
@@ -477,10 +555,11 @@ Admin Web 提供两条接入流程，最终都发布到统一模型目录和路�
 | 订阅 Provider | 管理员 OAuth/device-code 完成、refresh、quota/reset、条款确认 | 供应商不可用是该 cell `BLOCKED`，不改路由绕过 |
 | 路由组 | 跨插件切换、重试上限、流式中止、无候选；A→B 发布后旧 continuation 仍到 A、新请求到 B，并发发布 409、快照保留/清理 | 每个策略单独标 PASS/FAIL；撤销 A 的权限后旧 continuation 必须拒绝，不能回退 B |
 | 插件安全 | 一方制品与外部插件签名/摘要、扩展与 connector 沙箱、出站白名单、超时、崩溃恢复、无跨租户 Secret | native 与外部插件都不能绕过 Host 授权；任一越权为发布阻塞 |
-| 虚拟 Key | 受限 locator→tenant RLS；未知 ID、正确 ID+错误 secret、跨租户 ID/secret 拼接、伪造租户头、定位后撤销竞态、数据库连接作用域复用、轮换与旧 Key 失效 | locator 不认证；后续租户查询不带 platform scope；失败不泄露租户/Key 是否存在 |
+| 实例身份 | 证书取代后旧证书立即被拒、实例停止后拒绝、跨租户实例 ID 与供应商 / 路由组拼接、资源池实例只走代换 / 网关 | 每次请求校验，不缓存凭据（D-059） |
+| 虚拟 Key（P1） | 受限 locator→tenant RLS；未知 ID、正确 ID+错误 secret、跨租户 ID/secret 拼接、伪造租户头、定位后撤销竞态、数据库连接作用域复用、轮换与旧 Key 失效 | locator 不认证；后续租户查询不带 platform scope；失败不泄露租户/Key 是否存在 |
 | 多租户 | API/RLS/缓存/usage、自有账户池/refresh 与外部 Token/group/account 跨租户负向测试 | 跨租户资源必须 404；未验证共享隔离的执行单元使用租户专用边界 |
 | 用量与成本 | 自有与三个外部路径逐一对账、调用崩溃、成员归属、费用口径、跨小时更正、未知/未计价、30 天/13 个月保留 | 日志不重复入账；费用口径不混加；缺失数据不显示 0 |
-| T3 平台模式 | 登录、自动 Key、调用、刷新、唤醒、停用、设置锁；Codex managed→existing 后 Gateway 生效，旧 ACCESS_TOKEN/官方 Token Sharing 参数不进入进程，会话/工作区保留 | 真实 Web/Electron 平台流程分别记录；继续使用原有 ProviderDriver |
+| T3 平台模式 | 登录、调用、唤醒、停用、设置锁、路由组 slug 目录与重载；Codex managed→existing 后 Gateway 生效，旧 ACCESS_TOKEN/官方 Token Sharing 参数不进入进程，会话/工作区保留 | 真实 Web/Electron 平台流程分别记录；继续使用原有 ProviderDriver |
 | 本地模式 | 上游 T3 Provider 和个人订阅回归 | 平台代码不得改变本地模式 |
 
 发布报告必须把本地单测、CI、真实 Provider、浏览器流程、部署拓扑和供应商条款接受分开列为 `PASS`、`FAIL`、`BLOCKED` 或 `NOT RUN`。
@@ -492,14 +571,20 @@ Admin Web 提供两条接入流程，最终都发布到统一模型目录和路�
 3. **派生维护与外部兼容性**：Magpie 核心与本机配置/后台任务耦合较深，fork 改造、依赖拆分和持续同步是实际工程工作，不能按薄 connector 估算。自有版本锁 upstream/fork SHA 和平台镜像；三个外部 connector 各锁远端版本，升级先跑 fixture 和灰度，未知版本不自动开放管理写操作。
 4. **实时刷新**：订阅额度、路由熔断和价格目录是外部状态；缓存必须带 `observed_at`，过期状态不能装作实时。
 5. **数据区域**：Provider 请求和 OAuth 回调可能跨区；租户策略需要限制允许的 Gateway worker 区域和出站域名。
-6. **实例现有直连 Key**：迁移期间同一实例不能同时把真实 Key 和虚拟 Key 写入同一 Agent 配置；需要按实例选择 `gateway` 或 `direct`，切换时清理旧环境并审计。
-7. **当前 T3 版本**：descriptor、platform-mode lock 和 Gateway binding 尚未实现；各 Agent adapter 分别验证，Codex 按 §7.1 固定 existing 分支并验收 managed 迁移；不新增替代 T3 SPI 的通用驱动。
+6. **实例现有直连 Key**：迁移期间同一实例不能同时把真实 Key 和网关配置写入同一 Agent 配置；按 T3 Provider 实例选择 `gateway`、`substitute` 或 `direct`，切换时清理旧环境并审计。`direct` 已受租户策略、用户隔离与资源池三重限制（§3.1）。
+7. **当前 T3 版本**：设置锁、禁止个人登录、模型选择限制与 Codex `existing` 强制已实现（§7）；Codex managed 凭据清理未实现；各 Agent adapter 分别验证，不新增替代 T3 SPI 的通用驱动。
 8. **外部管理范围**：不少外部管理接口是全局权限；只有推理 Key 时仍可接入调用，但不能声称已具备账户创建、OAuth、分组写入或费用对账能力。自有 Provider 的管理责任由 OpenGent 承担，不以外部服务能力不足作为替代交付。
 
 ### 需要产品/架构评审确认
 
-- 订阅 Provider 的首批名单、授权地区和企业条款责任人。
-- 成员是否能查看自己的模型成本，以及租户管理员是否能看到订阅账户显示名。
-- 虚拟 Key 默认 TTL；P0 默认只下发 Runtime、不返回前端。如需成员手动复制或项目机器人 Key，另定显式签发流程与授权范围。
-- `gateway` 迁移是否在首个版本强制，还是允许 `direct` 兼容模式到某个里程碑后下线。
-- 费用看板的货币、税费/折扣处理和“估算成本”是否仅供内部运营。
+以下每项给出推荐默认值；评审未改动时按默认值实施。第 1–3 项阻塞阶段 0 PR 1 的合并。
+
+1. **正文元数据红线（阻塞）**：AGENTS.md §3.6 与 D-057 第 5 条要求代换端点"不解析"正文，而按模型 slug 路由与 Token 计量必须在内存中读取请求的 `model` / `stream` 与响应的 `usage`。推荐默认：追加 D-076，只在模型网关路径（不含 `/p/` 代换路径）的内存中提取固定白名单字段，不保存、不记录其余内容，不做内容分析；白名单变更需要新决策。若不批准，网关只能按路径中的连接 ID 转发、不能按 slug 路由，Token 只能依赖外部服务的 usage API 对账。
+2. **实例内是否还需要虚拟 Key（阻塞）**：原方案（以及 D-057 第 7 条）设想"占位凭据换成虚拟 Key"。核对后发现实例证书已提供更强的实例级身份，占位凭据只在回环有效。推荐默认：实例流量继续用实例证书 + 占位凭据，不签发虚拟 Key；`model_virtual_keys` 与 `/me/model-keys` 推迟到 P1，只服务实例之外的调用方。
+3. **网关进程形态（阻塞）**：推荐默认：阶段 1 把 `server/internal/modelgateway` 挂在现有 `server/cmd/gateway` 的代换监听器上（复用 mTLS、`secrets.master_key` 与按实例限流），不新增 `server/cmd/model-gateway`；当共享执行隔离或资源用量需要时再拆独立进程（届时追加决策）。三个外部 connector 的 worker 进程仍按 §6.2 独立运行。
+4. **订阅 Provider 的首批名单**：推荐默认：首批只做 API Key 供应商（Anthropic、OpenAI 兼容），企业订阅（OAuth / 设备码）在阶段 1 后半按供应商条款逐个开放；授权地区与条款责任人由产品负责人指定。
+5. **成员能看到什么**：推荐默认：成员只看自己的请求数、Token 与失败数，不看费用；租户管理员能看到订阅账户的显示名，看不到外部账户标识；项目管理员看本项目聚合；审计员只读租户聚合。
+6. **`substitute` / `direct` 的去留**：推荐默认：两者都保留为"单连接"方式，不在首个网关版本强制迁移；新建订阅与第三方 Provider 只能用 `gateway`；`direct` 维持现有三重限制，是否下线到 P3 再评估。
+7. **费用看板口径**：推荐默认：币种按租户设置（默认 USD），不处理税费与折扣；"估算成本"在 Admin Web 标注"内部估算，不用于结算"，只对租户管理员与超级管理员可见。
+8. **请求级账本是否先于网关上线**：推荐默认：是（阶段 0 PR 2），现有代换流量立即产生成员维度的请求数与失败数；不含 Token，直到 D-076 获批并在阶段 1 / 3 实现。
+9. **虚拟 Key 默认 TTL（P1）**：推荐默认：30 天，必须设置过期时间（与个人 API Token 一致），只显示一次、只存哈希；项目机器人 Key 经服务账号签发（D-066）。
