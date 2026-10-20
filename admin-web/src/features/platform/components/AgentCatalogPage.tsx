@@ -33,6 +33,15 @@ import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
+import {
+  BINARY_PLATFORMS,
+  type BinaryPlatform,
+  type BinaryRow,
+  buildPackages,
+  describePackages,
+  type PackagesForm,
+} from "~/features/agents/packages";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { agentsQuery, agentVersionsQuery, catalogKeys } from "~/features/platform/api";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -49,7 +58,10 @@ const CAN = {
   deprecate: ["published"],
 } as const;
 
-/** Agent 目录与版本（需求文档 §10.2.4，超级管理员）：登记版本、标记验证、发布到通道、弃用、拉黑。 */
+/**
+ * Agent 目录与版本（需求文档 §10.2.4，超级管理员）：登记版本、标记验证、发布到通道、弃用、拉黑。
+ * ACP 条目（M6 A1，D-074）由平台预置，登记版本时必须固定制品（npm 规格与 integrity，或 binary 下载地址与 sha256）。
+ */
 export function AgentCatalogPage() {
   const { t } = useTranslation(["platform", "nav"]);
   const agents = useQuery(agentsQuery());
@@ -102,12 +114,26 @@ function AgentCard({ agent }: AgentCardProps) {
     invalidate: [catalogKeys.agents()],
     success: t("platform:agents.updated"),
   });
+  const acp = agent.kind === "acp";
   const columns: ColumnDef<Version>[] = [
     {
       id: "version",
       header: t("agents:fields.version"),
       cell: ({ row }) => <span className="font-mono font-medium">{row.original.version}</span>,
     },
+    ...(acp
+      ? [
+          {
+            id: "packages",
+            header: t("agents:fields.packages"),
+            cell: ({ row }) => (
+              <span className="font-mono text-muted-foreground">
+                {describePackages(row.original.packages) ?? "—"}
+              </span>
+            ),
+          } satisfies ColumnDef<Version>,
+        ]
+      : []),
     {
       id: "status",
       header: t("agents:fields.status"),
@@ -218,21 +244,34 @@ function AgentCard({ agent }: AgentCardProps) {
           <CardTitle className="flex items-center gap-2">
             {agent.display_name}
             <span className="font-mono text-xs font-normal text-muted-foreground">{agent.key}</span>
+            {acp ? <Badge variant="outline">{t("agents:kinds.acp")}</Badge> : null}
           </CardTitle>
           <CardDescription>
-            {t("platform:agents.executable", { executable: agent.executable })}
+            {agent.acp
+              ? t("platform:agents.acpInfo", {
+                  registry: agent.acp.registry_id,
+                  provider: agent.acp.model_provider_type,
+                  auth: agent.acp.auth_method_id,
+                })
+              : t("platform:agents.executable", { executable: agent.executable })}
           </CardDescription>
         </div>
-        <Field orientation="horizontal" className="w-auto">
-          <Switch
-            id={`agent-default-${agent.key}`}
-            checked={agent.enabled_by_default}
-            onCheckedChange={(c) => toggleDefault.mutate(c)}
-          />
-          <FieldLabel htmlFor={`agent-default-${agent.key}`}>
-            {t("platform:agents.enabledByDefault")}
-          </FieldLabel>
-        </Field>
+        {acp ? (
+          <span className="text-xs text-muted-foreground">
+            {t("platform:agents.acpTenantEnable")}
+          </span>
+        ) : (
+          <Field orientation="horizontal" className="w-auto">
+            <Switch
+              id={`agent-default-${agent.key}`}
+              checked={agent.enabled_by_default}
+              onCheckedChange={(c) => toggleDefault.mutate(c)}
+            />
+            <FieldLabel htmlFor={`agent-default-${agent.key}`}>
+              {t("platform:agents.enabledByDefault")}
+            </FieldLabel>
+          </Field>
+        )}
       </CardHeader>
       <CardContent>
         <DataTable
@@ -266,16 +305,43 @@ function AgentCard({ agent }: AgentCardProps) {
   );
 }
 
+const EMPTY_ROW: BinaryRow = { url: "", sha256: "", command: "" };
+
 function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
   const { t } = useTranslation(["platform", "agents", "common"]);
+  const acp = agent.kind === "acp";
+  const npmPackage = agent.acp?.npm_package;
   const [version, setVersion] = useState("");
   const [runtime, setRuntime] = useState("");
-  const valid = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(version);
+  const [dist, setDist] = useState<PackagesForm["kind"]>(npmPackage ? "npm" : "binary");
+  const [npm, setNpm] = useState("");
+  const [integrity, setIntegrity] = useState("");
+  const [binary, setBinary] = useState<Record<BinaryPlatform, BinaryRow>>({
+    "linux-x64": EMPTY_ROW,
+    "linux-arm64": EMPTY_ROW,
+  });
+  const validVersion = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(version);
+  // npm 规格默认取条目的包名加上版本号，管理员只需确认并填写 integrity。
+  const npmSpec = npm || (npmPackage && version ? `${npmPackage}@${version}` : "");
+  const packages = acp
+    ? buildPackages(
+        dist === "npm" ? { kind: "npm", npm: npmSpec, integrity } : { kind: "binary", binary },
+        version,
+        npmPackage,
+      )
+    : undefined;
+  const valid = validVersion && (packages === undefined || packages.ok);
+  const setRow = (platform: BinaryPlatform, field: keyof BinaryRow, value: string) =>
+    setBinary((b) => ({ ...b, [platform]: { ...b[platform], [field]: value.trim() } }));
   const add = useApiMutation({
     mutationFn: () =>
       api.agents.createVersion({
         path: { agent: agent.key },
-        body: { version, compatible_runtime: runtime || undefined },
+        body: {
+          version,
+          compatible_runtime: runtime || undefined,
+          packages: packages?.ok ? packages.value : undefined,
+        },
       }),
     invalidate: [catalogKeys.versions(agent.key)],
     success: t("platform:agents.added", { version }),
@@ -283,15 +349,19 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
   });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className={acp ? "sm:max-w-xl" : "sm:max-w-md"}>
         <DialogHeader>
           <DialogTitle>
             {t("platform:agents.addVersionTitle", { name: agent.display_name })}
           </DialogTitle>
-          <DialogDescription>{t("platform:agents.addVersionDescription")}</DialogDescription>
+          <DialogDescription>
+            {acp
+              ? t("platform:agents.addAcpVersionDescription")
+              : t("platform:agents.addVersionDescription")}
+          </DialogDescription>
         </DialogHeader>
         <FieldGroup>
-          <Field data-invalid={version !== "" && !valid}>
+          <Field data-invalid={version !== "" && !validVersion}>
             <FieldLabel htmlFor="agent-version">{t("agents:fields.version")}</FieldLabel>
             <Input
               id="agent-version"
@@ -312,6 +382,86 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
             />
             <FieldDescription>{t("platform:agents.runtimeHelp")}</FieldDescription>
           </Field>
+          {acp ? (
+            <>
+              <Field>
+                <FieldLabel>{t("platform:agents.packages.distribution")}</FieldLabel>
+                <OptionSelect
+                  label={t("platform:agents.packages.distribution")}
+                  value={dist}
+                  options={[
+                    { value: "npm", label: t("platform:agents.packages.npm") },
+                    { value: "binary", label: t("platform:agents.packages.binary") },
+                  ]}
+                  onChange={(v) => setDist(v === "npm" ? "npm" : "binary")}
+                />
+              </Field>
+              {dist === "npm" ? (
+                <>
+                  <Field>
+                    <FieldLabel htmlFor="agent-npm">
+                      {t("platform:agents.packages.npmSpec")}
+                    </FieldLabel>
+                    <Input
+                      id="agent-npm"
+                      className="font-mono"
+                      placeholder={`${npmPackage ?? "package"}@${version || "x.y.z"}`}
+                      value={npmSpec}
+                      onChange={(e) => setNpm(e.target.value.trim())}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="agent-integrity">
+                      {t("platform:agents.packages.integrity")}
+                    </FieldLabel>
+                    <Input
+                      id="agent-integrity"
+                      className="font-mono"
+                      placeholder="sha512-…"
+                      value={integrity}
+                      onChange={(e) => setIntegrity(e.target.value.trim())}
+                    />
+                    <FieldDescription>
+                      {t("platform:agents.packages.integrityHelp")}
+                    </FieldDescription>
+                  </Field>
+                </>
+              ) : (
+                BINARY_PLATFORMS.map((platform) => (
+                  <Field key={platform}>
+                    <FieldLabel htmlFor={`agent-bin-${platform}`}>{platform}</FieldLabel>
+                    <Input
+                      id={`agent-bin-${platform}`}
+                      className="font-mono"
+                      placeholder="https://…"
+                      aria-label={t("platform:agents.packages.url", { platform })}
+                      value={binary[platform].url}
+                      onChange={(e) => setRow(platform, "url", e.target.value)}
+                    />
+                    <Input
+                      className="font-mono"
+                      placeholder="sha256"
+                      aria-label={t("platform:agents.packages.sha256", { platform })}
+                      value={binary[platform].sha256}
+                      onChange={(e) => setRow(platform, "sha256", e.target.value)}
+                    />
+                    <Input
+                      className="font-mono"
+                      placeholder="bin/agent"
+                      aria-label={t("platform:agents.packages.command", { platform })}
+                      value={binary[platform].command}
+                      onChange={(e) => setRow(platform, "command", e.target.value)}
+                    />
+                  </Field>
+                ))
+              )}
+              {packages && !packages.ok && validVersion ? (
+                <p className="text-xs text-muted-foreground">
+                  {t(`platform:agents.packages.errors.${packages.error}`)}
+                </p>
+              ) : null}
+            </>
+          ) : null}
         </FieldGroup>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>

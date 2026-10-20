@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -84,6 +85,9 @@ func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUp
 		if err != nil {
 			return err
 		}
+		if a.Kind == domain.AgentKindACP && in.EnabledByDefault != nil && *in.EnabledByDefault {
+			return invalidArgument("enabled_by_default", domain.ErrACPEnabledByDefault)
+		}
 		arg.ID = a.ID
 		if out, err = q.UpdateAgentDefinition(ctx, arg); err != nil {
 			return err
@@ -116,12 +120,21 @@ func (s *CatalogService) ListAgentVersions(ctx context.Context, ref string) ([]A
 	return out, nil
 }
 
-// CreateAgentVersion 登记 Agent 版本（超级管理员），初始状态 discovered。
-func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref, version, compatibleRuntime string) (*AgentVersionView, error) {
+// CreateAgentVersionInput 是登记 Agent 版本的参数。
+type CreateAgentVersionInput struct {
+	Version           string
+	CompatibleRuntime string
+	// Packages 是 ACP 版本固定的制品（内置 Agent 必须为空）。
+	Packages domain.AgentPackages
+}
+
+// CreateAgentVersion 登记 Agent 版本（超级管理员），初始状态 discovered。ACP 版本必须固定制品（M6 A1）。
+func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref string, in CreateAgentVersionInput) (*AgentVersionView, error) {
+	version := in.Version
 	if err := domain.ValidateVersion(version); err != nil {
 		return nil, invalidArgument("version", err)
 	}
-	if len(compatibleRuntime) > 128 {
+	if len(in.CompatibleRuntime) > 128 {
 		return nil, invalidArgument("compatible_runtime", errors.New("compatible_runtime is too long"))
 	}
 	var out *AgentVersionView
@@ -130,9 +143,23 @@ func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref, version, c
 		if err != nil {
 			return err
 		}
+		spec, err := ACPSpecOf(a)
+		if err != nil {
+			return err
+		}
+		pkgs, err := domain.NormalizeAgentPackages(a.Kind, spec, version, in.Packages)
+		if err != nil {
+			return invalidArgument("packages", err)
+		}
+		raw := []byte("[]")
+		if !pkgs.Empty() {
+			if raw, err = json.Marshal(pkgs); err != nil {
+				return err
+			}
+		}
 		v, err := q.CreateAgentVersion(ctx, sqlc.CreateAgentVersionParams{
 			ID: ids.New(ids.AgentVersion), AgentID: a.ID, Version: version,
-			CompatibleRuntime: strings.TrimSpace(compatibleRuntime), Packages: []byte("[]"),
+			CompatibleRuntime: strings.TrimSpace(in.CompatibleRuntime), Packages: raw,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "version already exists")
@@ -141,12 +168,47 @@ func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref, version, c
 			return err
 		}
 		out = &AgentVersionView{AgentVersion: v, AgentKey: a.Key}
+		params := map[string]any{"agent": a.Key, "version": version}
+		if pkgs.NPM != "" {
+			params["npm"] = pkgs.NPM
+		}
+		if len(pkgs.Binary) > 0 {
+			platforms := make([]string, 0, len(pkgs.Binary))
+			for p := range pkgs.Binary {
+				platforms = append(platforms, p)
+			}
+			slices.Sort(platforms)
+			params["binary_platforms"] = platforms
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "createAgentVersion", ResourceType: "agent_version", ResourceID: v.ID,
-			Params: map[string]any{"agent": a.Key, "version": version},
+			Action: "createAgentVersion", ResourceType: "agent_version", ResourceID: v.ID, Params: params,
 		})
 	})
 	return out, err
+}
+
+// ACPSpecOf 解析 ACP 条目的 acp 列；内置 Agent 返回 nil。
+func ACPSpecOf(a sqlc.AgentDefinition) (*domain.ACPSpec, error) {
+	if a.Kind != domain.AgentKindACP || len(a.Acp) == 0 {
+		return nil, nil
+	}
+	var spec domain.ACPSpec
+	if err := json.Unmarshal(a.Acp, &spec); err != nil {
+		return nil, fmt.Errorf("decode acp spec of %s: %w", a.Key, err)
+	}
+	return &spec, nil
+}
+
+// PackagesOf 解析版本的制品；内置 Agent 的旧记录为 "[]"，返回空值。
+func PackagesOf(v sqlc.AgentVersion) (domain.AgentPackages, error) {
+	var out domain.AgentPackages
+	if len(v.Packages) == 0 || v.Packages[0] != '{' {
+		return out, nil
+	}
+	if err := json.Unmarshal(v.Packages, &out); err != nil {
+		return out, fmt.Errorf("decode packages of %s: %w", v.ID, err)
+	}
+	return out, nil
 }
 
 // AgentVersionOp 是版本操作的参数：Channel 用于 publish，Reason 用于 block。

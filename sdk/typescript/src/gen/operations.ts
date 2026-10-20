@@ -51,6 +51,7 @@ export const operations = {
     },
     get: { method: "get", path: "/agents/{agent}", operationId: "getAgent" },
     list: { method: "get", path: "/agents", operationId: "listAgents" },
+    listTenant: { method: "get", path: "/tenant-agents", operationId: "listTenantAgents" },
     listVersions: {
       method: "get",
       path: "/agents/{agent}/versions",
@@ -62,6 +63,11 @@ export const operations = {
       operationId: "publishAgentVersion",
     },
     update: { method: "patch", path: "/agents/{agent}", operationId: "updateAgent" },
+    updateTenant: {
+      method: "patch",
+      path: "/tenant-agents/{agent}",
+      operationId: "updateTenantAgent",
+    },
     verifyVersion: {
       method: "post",
       path: "/agents/{agent}/versions/{version}:verify",

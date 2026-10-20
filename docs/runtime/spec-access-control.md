@@ -1,8 +1,8 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-10-20（M6 R：平台资源池）
-> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/service/platform_pool.go、server/internal/http/scope.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
+> 最后核对：2026-10-20（M6 R：平台资源池；M6 A1：租户 Agent 设置）
+> 关联代码：server/internal/authz/authz.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/service/platform_pool.go、server/internal/service/catalog_tenant.go、server/internal/http/scope.go、server/internal/store/migrations/、server/test/、server/cmd/ogctl/e2e.go
 
 需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
 
@@ -28,7 +28,7 @@
 | 动作 | 租户管理员 | 成员 / 审计员 |
 | --- | --- | --- |
 | 读取租户、成员目录 | ✓ | ✓ |
-| 修改租户、管理成员与邀请、管理 SSO、管理机器与节点、管理模型供应商、维护租户级密钥、维护租户公用 Skill / MCP 与 Agent 插件（含确认发布、拉黑） | ✓ | 403 |
+| 修改租户、管理成员与邀请、管理 SSO、管理机器与节点、管理模型供应商、维护租户级密钥、维护租户公用 Skill / MCP 与 Agent 插件（含确认发布、拉黑）、查看与修改租户的 Agent 启用与固定版本（`/tenant-agents`，表 `tenant_agents` 带 RLS） | ✓ | 403 |
 | 维护自己的成员级密钥（只有本人可见，租户管理员也是 404） | ✓ | ✓ |
 | 看到全部项目 / 全部机器 / 全部实例 | ✓ | 只看到所属项目与可用的机器、自己的实例（项目管理员还能看到所管理项目的实例） |
 | 新建项目 | ✓ | 403 |

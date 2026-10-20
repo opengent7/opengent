@@ -83,6 +83,8 @@ const (
 	UsageRead TenantAction = "usage.read"
 	// ServiceAccountManage 管理服务账号与其 API Key（需求文档 §10.2.16）。
 	ServiceAccountManage TenantAction = "service_account.manage"
+	// AgentManage 查看与修改租户的 Agent 启用与固定版本（需求文档 §9.5"租户默认"，M6 A1）。
+	AgentManage TenantAction = "agent.manage"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -113,6 +115,7 @@ var tenantRules = map[TenantAction]map[string]bool{
 	CapabilityManage:      {TenantAdmin: true},
 	UsageRead:             {TenantAdmin: true},
 	ServiceAccountManage:  {TenantAdmin: true},
+	AgentManage:           {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。

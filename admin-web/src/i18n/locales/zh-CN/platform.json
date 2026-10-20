@@ -119,6 +119,28 @@
       "beta": "已发布到 Beta 渠道",
       "deprecate": "已弃用",
       "block": "版本 {version} 已拉黑"
+    },
+    "acpInfo": "ACP 注册表 {registry} · 模型供应商 {provider} · 认证方式 {auth}",
+    "acpTenantEnable": "由租户管理员按租户启用",
+    "addAcpVersionDescription": "ACP Agent 的版本必须固定制品，实例按制品与摘要安装。新版本处于待验证状态，验证通过后才能发布到渠道",
+    "packages": {
+      "distribution": "分发方式",
+      "npm": "npm 包",
+      "binary": "二进制",
+      "npmSpec": "npm 规格",
+      "integrity": "integrity",
+      "integrityHelp": "npm registry 中该版本的 dist.integrity（sha512-…）",
+      "url": "{platform} 下载地址",
+      "sha256": "{platform} sha256",
+      "command": "{platform} 命令路径",
+      "errors": {
+        "npmSpec": "npm 规格必须是条目的包名加上本版本号，例如 @qwen-code/qwen-code@0.5.0",
+        "integrity": "integrity 必须是 sha512-… 格式的 dist.integrity",
+        "binaryEmpty": "至少填写一个平台的二进制制品",
+        "binaryURL": "下载地址必须是 https 绝对地址",
+        "sha256": "sha256 必须是 64 位小写十六进制",
+        "command": "命令路径必须是压缩包内的相对路径"
+      }
     }
   },
   "runtimes": {

@@ -119,6 +119,28 @@
       "beta": "Published to beta",
       "deprecate": "Deprecated",
       "block": "Version {version} blocked"
+    },
+    "acpInfo": "ACP registry {registry} · model provider {provider} · auth method {auth}",
+    "acpTenantEnable": "Enabled per tenant by tenant admins",
+    "addAcpVersionDescription": "ACP agent versions must pin their packages; instances install them by package and digest. New versions start unverified and can be published to a channel once verified",
+    "packages": {
+      "distribution": "Distribution",
+      "npm": "npm package",
+      "binary": "Binary",
+      "npmSpec": "npm spec",
+      "integrity": "Integrity",
+      "integrityHelp": "The version's dist.integrity from the npm registry (sha512-…)",
+      "url": "{platform} download URL",
+      "sha256": "{platform} sha256",
+      "command": "{platform} command path",
+      "errors": {
+        "npmSpec": "The npm spec must be the agent's package plus this version, e.g. @qwen-code/qwen-code@0.5.0",
+        "integrity": "Integrity must be a sha512-… dist.integrity value",
+        "binaryEmpty": "Fill in the binary package for at least one platform",
+        "binaryURL": "The download URL must be an absolute https URL",
+        "sha256": "sha256 must be 64 lowercase hex characters",
+        "command": "The command path must be relative to the archive"
+      }
     }
   },
   "runtimes": {

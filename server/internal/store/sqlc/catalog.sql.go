@@ -108,7 +108,7 @@ func (q *Queries) CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVer
 }
 
 const getAgentDefinition = `-- name: GetAgentDefinition :one
-SELECT id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at FROM agent_definitions WHERE id = $1 OR key = $1
+SELECT id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at, kind, acp FROM agent_definitions WHERE id = $1 OR key = $1
 `
 
 func (q *Queries) GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error) {
@@ -127,6 +127,8 @@ func (q *Queries) GetAgentDefinition(ctx context.Context, id string) (AgentDefin
 		&i.EnabledByDefault,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.Acp,
 	)
 	return i, err
 }
@@ -222,8 +224,32 @@ func (q *Queries) GetRuntimeVersionFeatures(ctx context.Context, id string) ([]s
 	return features, err
 }
 
+const getTenantAgent = `-- name: GetTenantAgent :one
+SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at FROM tenant_agents WHERE tenant_id = $1 AND agent_id = $2 FOR UPDATE
+`
+
+type GetTenantAgentParams struct {
+	TenantID string
+	AgentID  string
+}
+
+func (q *Queries) GetTenantAgent(ctx context.Context, arg GetTenantAgentParams) (TenantAgent, error) {
+	row := q.db.QueryRow(ctx, getTenantAgent, arg.TenantID, arg.AgentID)
+	var i TenantAgent
+	err := row.Scan(
+		&i.TenantID,
+		&i.AgentID,
+		&i.Enabled,
+		&i.PinnedVersionID,
+		&i.UpdatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listAgentDefinitions = `-- name: ListAgentDefinitions :many
-SELECT id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at FROM agent_definitions ORDER BY key
+SELECT id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at, kind, acp FROM agent_definitions ORDER BY key
 `
 
 func (q *Queries) ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, error) {
@@ -248,6 +274,8 @@ func (q *Queries) ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, 
 			&i.EnabledByDefault,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Kind,
+			&i.Acp,
 		); err != nil {
 			return nil, err
 		}
@@ -265,6 +293,43 @@ SELECT id, agent_id, version, status, channel, packages, compatible_runtime, ver
 
 func (q *Queries) ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error) {
 	rows, err := q.db.Query(ctx, listAgentVersions, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentVersion{}
+	for rows.Next() {
+		var i AgentVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.Version,
+			&i.Status,
+			&i.Channel,
+			&i.Packages,
+			&i.CompatibleRuntime,
+			&i.Verification,
+			&i.ReleasedAt,
+			&i.BlockedReason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllAgentVersions = `-- name: ListAllAgentVersions :many
+SELECT id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at FROM agent_versions ORDER BY created_at DESC, id DESC
+`
+
+func (q *Queries) ListAllAgentVersions(ctx context.Context) ([]AgentVersion, error) {
+	rows, err := q.db.Query(ctx, listAllAgentVersions)
 	if err != nil {
 		return nil, err
 	}
@@ -334,6 +399,64 @@ func (q *Queries) ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, er
 	return items, nil
 }
 
+const listTenantAgents = `-- name: ListTenantAgents :many
+SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at FROM tenant_agents WHERE tenant_id = $1 ORDER BY agent_id
+`
+
+// 租户对 Agent 的启用与固定版本（M6 A1）；没有记录的 Agent 按种类取默认值。
+func (q *Queries) ListTenantAgents(ctx context.Context, tenantID string) ([]TenantAgent, error) {
+	rows, err := q.db.Query(ctx, listTenantAgents, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TenantAgent{}
+	for rows.Next() {
+		var i TenantAgent
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.AgentID,
+			&i.Enabled,
+			&i.PinnedVersionID,
+			&i.UpdatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTenantModelProviderTypes = `-- name: ListTenantModelProviderTypes :many
+SELECT DISTINCT type FROM model_providers WHERE tenant_id = $1 ORDER BY type
+`
+
+// 租户已配置的模型供应商类型（启用 ACP Agent 时提示缺少所需供应商）。
+func (q *Queries) ListTenantModelProviderTypes(ctx context.Context, tenantID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listTenantModelProviderTypes, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var type_ string
+		if err := rows.Scan(&type_); err != nil {
+			return nil, err
+		}
+		items = append(items, type_)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setDefaultRuntimeVersion = `-- name: SetDefaultRuntimeVersion :one
 UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features
 `
@@ -365,7 +488,7 @@ SET display_name = coalesce($1, display_name),
     enabled_by_default = coalesce($2, enabled_by_default),
     updated_at = now()
 WHERE id = $3
-RETURNING id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at
+RETURNING id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at, kind, acp
 `
 
 type UpdateAgentDefinitionParams struct {
@@ -390,6 +513,8 @@ func (q *Queries) UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefi
 		&i.EnabledByDefault,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.Acp,
 	)
 	return i, err
 }
@@ -463,6 +588,44 @@ func (q *Queries) UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRunt
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Features,
+	)
+	return i, err
+}
+
+const upsertTenantAgent = `-- name: UpsertTenantAgent :one
+INSERT INTO tenant_agents (tenant_id, agent_id, enabled, pinned_version_id, updated_by)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (tenant_id, agent_id) DO UPDATE
+SET enabled = EXCLUDED.enabled, pinned_version_id = EXCLUDED.pinned_version_id,
+    updated_by = EXCLUDED.updated_by, updated_at = now()
+RETURNING tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at
+`
+
+type UpsertTenantAgentParams struct {
+	TenantID        string
+	AgentID         string
+	Enabled         bool
+	PinnedVersionID pgtype.Text
+	UpdatedBy       pgtype.Text
+}
+
+func (q *Queries) UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentParams) (TenantAgent, error) {
+	row := q.db.QueryRow(ctx, upsertTenantAgent,
+		arg.TenantID,
+		arg.AgentID,
+		arg.Enabled,
+		arg.PinnedVersionID,
+		arg.UpdatedBy,
+	)
+	var i TenantAgent
+	err := row.Scan(
+		&i.TenantID,
+		&i.AgentID,
+		&i.Enabled,
+		&i.PinnedVersionID,
+		&i.UpdatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

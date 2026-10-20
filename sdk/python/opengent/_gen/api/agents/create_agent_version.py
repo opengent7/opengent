@@ -111,8 +111,10 @@ def sync_detailed(
 ) -> Response[Union[AgentVersion, ErrorBody]]:
     """ 手动添加版本
 
-     超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-    制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+    ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+    之后沿用 verify → publish → block
+    流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 
     Args:
         agent (str):  Example: claude-code.
@@ -151,8 +153,10 @@ def sync(
 ) -> Optional[Union[AgentVersion, ErrorBody]]:
     """ 手动添加版本
 
-     超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-    制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+    ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+    之后沿用 verify → publish → block
+    流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 
     Args:
         agent (str):  Example: claude-code.
@@ -186,8 +190,10 @@ async def asyncio_detailed(
 ) -> Response[Union[AgentVersion, ErrorBody]]:
     """ 手动添加版本
 
-     超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-    制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+    ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+    之后沿用 verify → publish → block
+    流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 
     Args:
         agent (str):  Example: claude-code.
@@ -226,8 +232,10 @@ async def asyncio(
 ) -> Optional[Union[AgentVersion, ErrorBody]]:
     """ 手动添加版本
 
-     超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-    制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+    ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+    之后沿用 verify → publish → block
+    流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 
     Args:
         agent (str):  Example: claude-code.

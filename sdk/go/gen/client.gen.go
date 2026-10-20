@@ -36,6 +36,24 @@ func (e AddProjectMemberRequestRole) Valid() bool {
 	}
 }
 
+// Defines values for AgentDefinitionKind.
+const (
+	AgentDefinitionKindAcp     AgentDefinitionKind = "acp"
+	AgentDefinitionKindBuiltin AgentDefinitionKind = "builtin"
+)
+
+// Valid indicates whether the value is a known member of the AgentDefinitionKind enum.
+func (e AgentDefinitionKind) Valid() bool {
+	switch e {
+	case AgentDefinitionKindAcp:
+		return true
+	case AgentDefinitionKindBuiltin:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentKind.
 const (
 	AgentKindClaudeCode AgentKind = "claude-code"
@@ -2724,6 +2742,24 @@ func (e TenantStatus) Valid() bool {
 	}
 }
 
+// Defines values for TenantAgentKind.
+const (
+	TenantAgentKindAcp     TenantAgentKind = "acp"
+	TenantAgentKindBuiltin TenantAgentKind = "builtin"
+)
+
+// Valid indicates whether the value is a known member of the TenantAgentKind enum.
+func (e TenantAgentKind) Valid() bool {
+	switch e {
+	case TenantAgentKindAcp:
+		return true
+	case TenantAgentKindBuiltin:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantDomainStatus.
 const (
 	TenantDomainStatusPending  TenantDomainStatus = "pending"
@@ -3633,8 +3669,44 @@ type AddProjectMemberRequest struct {
 // AddProjectMemberRequestRole defines model for AddProjectMemberRequest.Role.
 type AddProjectMemberRequestRole string
 
+// AgentACPSpec ACP 条目的启动与认证约定（只读，由平台预置）。只在 `kind=acp` 时出现。
+type AgentACPSpec struct {
+	// Args ACP 启动参数
+	Args []string `json:"args"`
+
+	// AuthMethodId 唯一允许的 ACP 认证方式（API Key 方式，禁止个人登录）
+	AuthMethodId string `json:"auth_method_id"`
+
+	// ModelProviderType 所需的模型供应商类型；租户没有该类型的供应商时实例中不出现这个 Agent
+	ModelProviderType string `json:"model_provider_type"`
+
+	// NpmPackage npm 分发的包名；版本制品的 npm 规格必须是这个包
+	NpmPackage *string `json:"npm_package,omitempty"`
+
+	// RegistryId ACP 注册表中的 id
+	RegistryId string `json:"registry_id"`
+
+	// Wrapper Runtime 镜像中的包装脚本名（/opt/opengent/bin 下）
+	Wrapper string `json:"wrapper"`
+}
+
+// AgentBinaryPackage defines model for AgentBinaryPackage.
+type AgentBinaryPackage struct {
+	// Command 解压后可执行文件的相对路径
+	Command string `json:"command"`
+
+	// Sha256 64 位小写十六进制
+	Sha256 string `json:"sha256"`
+
+	// Url https 下载地址
+	Url string `json:"url"`
+}
+
 // AgentDefinition defines model for AgentDefinition.
 type AgentDefinition struct {
+	// Acp ACP 条目的启动与认证约定（只读，由平台预置）。只在 `kind=acp` 时出现。
+	Acp *AgentACPSpec `json:"acp,omitempty"`
+
 	// AuthMethods 平台模式只使用 api_key（需求文档 §9.2）
 	AuthMethods      []string `json:"auth_methods"`
 	DisplayName      string   `json:"display_name"`
@@ -3646,12 +3718,30 @@ type AgentDefinition struct {
 	Id              string   `json:"id"`
 	Key             string   `json:"key"`
 
-	// T3Provider 对应的 T3 Provider（claude、codex、cursor、opencode 等）
+	// Kind `builtin` 是 T3 原生 Provider（预装在 Runtime 镜像中）；`acp` 是经审核的 ACP Agent（M6，D-074），
+	// 条目由平台预置，版本必须固定制品，租户启用后才会下发。
+	Kind AgentDefinitionKind `json:"kind"`
+
+	// T3Provider 对应的 T3 Provider（claude、codex、cursor、opencode 等；ACP 条目为 acpRegistry）
 	T3Provider string `json:"t3_provider"`
 }
 
+// AgentDefinitionKind `builtin` 是 T3 原生 Provider（预装在 Runtime 镜像中）；`acp` 是经审核的 ACP Agent（M6，D-074），
+// 条目由平台预置，版本必须固定制品，租户启用后才会下发。
+type AgentDefinitionKind string
+
 // AgentKind defines model for AgentKind.
 type AgentKind string
+
+// AgentPackages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
+// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
+// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+type AgentPackages struct {
+	// Binary 键为 `linux-x64` 或 `linux-arm64`
+	Binary    *map[string]AgentBinaryPackage `json:"binary,omitempty"`
+	Integrity *string                        `json:"integrity,omitempty"`
+	Npm       *string                        `json:"npm,omitempty"`
+}
 
 // AgentPlugin defines model for AgentPlugin.
 type AgentPlugin struct {
@@ -3717,12 +3807,17 @@ type AgentVersion struct {
 	Channel       *AgentVersionChannel `json:"channel,omitempty"`
 
 	// CompatibleRuntime 兼容的 Runtime 版本范围，例如 ">=rt-1.0.0"
-	CompatibleRuntime string             `json:"compatible_runtime"`
-	CreatedAt         time.Time          `json:"created_at"`
-	Id                string             `json:"id"`
-	ReleasedAt        *time.Time         `json:"released_at,omitempty"`
-	Status            AgentVersionStatus `json:"status"`
-	Version           string             `json:"version"`
+	CompatibleRuntime string    `json:"compatible_runtime"`
+	CreatedAt         time.Time `json:"created_at"`
+	Id                string    `json:"id"`
+
+	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	Packages   *AgentPackages     `json:"packages,omitempty"`
+	ReleasedAt *time.Time         `json:"released_at,omitempty"`
+	Status     AgentVersionStatus `json:"status"`
+	Version    string             `json:"version"`
 }
 
 // AgentVersionChannel defines model for AgentVersion.Channel.
@@ -4011,7 +4106,12 @@ type CreateAgentPluginRequestAgent string
 // CreateAgentVersionRequest defines model for CreateAgentVersionRequest.
 type CreateAgentVersionRequest struct {
 	CompatibleRuntime *string `json:"compatible_runtime,omitempty"`
-	Version           string  `json:"version"`
+
+	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	Packages *AgentPackages `json:"packages,omitempty"`
+	Version  string         `json:"version"`
 }
 
 // CreateApiTokenRequest defines model for CreateApiTokenRequest.
@@ -6373,6 +6473,30 @@ type TenantDefaultLocale string
 // TenantStatus defines model for Tenant.Status.
 type TenantStatus string
 
+// TenantAgent 租户对 Agent 的启用与固定版本。内置 Agent 恒为启用、不能固定版本；ACP Agent 默认未启用。
+type TenantAgent struct {
+	AgentKey    string `json:"agent_key"`
+	DisplayName string `json:"display_name"`
+
+	// EffectiveVersion ACP Agent 实际使用的版本；省略表示当前没有可用版本（没有已发布的 stable 版本，或固定的版本已被拉黑）。内置 Agent 的版本由 Runtime 镜像决定，不返回
+	EffectiveVersion *string         `json:"effective_version,omitempty"`
+	Enabled          bool            `json:"enabled"`
+	Kind             TenantAgentKind `json:"kind"`
+
+	// PinnedVersion 固定的版本号；省略表示跟随 stable 通道的最新发布版本
+	PinnedVersion *string `json:"pinned_version,omitempty"`
+
+	// ProviderAvailable 租户是否已配置所需类型的模型供应商（内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现
+	ProviderAvailable bool `json:"provider_available"`
+
+	// RequiredProviderType ACP Agent 所需的模型供应商类型
+	RequiredProviderType *string    `json:"required_provider_type,omitempty"`
+	UpdatedAt            *time.Time `json:"updated_at,omitempty"`
+}
+
+// TenantAgentKind defines model for TenantAgent.Kind.
+type TenantAgentKind string
+
 // TenantDomain defines model for TenantDomain.
 type TenantDomain struct {
 	AutoJoin       bool               `json:"auto_join"`
@@ -6652,6 +6776,14 @@ type UpdateTargetRequest struct {
 
 // UpdateTargetRequestMinSandboxLevel defines model for UpdateTargetRequest.MinSandboxLevel.
 type UpdateTargetRequestMinSandboxLevel string
+
+// UpdateTenantAgentRequest 省略的字段不修改。
+type UpdateTenantAgentRequest struct {
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// PinnedVersion 固定到已发布的版本；空字符串表示取消固定（跟随 stable 通道）
+	PinnedVersion *string `json:"pinned_version,omitempty"`
+}
 
 // UpgradeInstanceRequest defines model for UpgradeInstanceRequest.
 type UpgradeInstanceRequest struct {
@@ -8387,6 +8519,21 @@ type SetTargetVisibilityParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListTenantAgentsParams defines parameters for ListTenantAgents.
+type ListTenantAgentsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateTenantAgentParams defines parameters for UpdateTenantAgent.
+type UpdateTenantAgentParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListTenantDomainsParams defines parameters for ListTenantDomains.
 type ListTenantDomainsParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -8883,6 +9030,9 @@ type CreateSSHInstallJSONRequestBody = SSHInstallRequest
 // SetTargetVisibilityJSONRequestBody defines body for SetTargetVisibility for application/json ContentType.
 type SetTargetVisibilityJSONRequestBody = SetTargetVisibilityRequest
 
+// UpdateTenantAgentJSONRequestBody defines body for UpdateTenantAgent for application/json ContentType.
+type UpdateTenantAgentJSONRequestBody = UpdateTenantAgentRequest
+
 // CreateTenantDomainJSONRequestBody defines body for CreateTenantDomain for application/json ContentType.
 type CreateTenantDomainJSONRequestBody CreateTenantDomainJSONBody
 
@@ -9204,8 +9354,9 @@ type ClientInterface interface {
 
 	// CreateAgentVersionWithBody 手动添加版本
 	//
-	// 超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-	// 制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// 超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+	// ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+	// 之后沿用 verify → publish → block 流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -9214,8 +9365,9 @@ type ClientInterface interface {
 
 	// CreateAgentVersion 手动添加版本
 	//
-	// 超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-	// 制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// 超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+	// ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+	// 之后沿用 verify → publish → block 流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -11848,6 +12000,36 @@ type ClientInterface interface {
 	// Corresponds with PUT /targets/{target}/visibility (the `SetTargetVisibility` operationId).
 	SetTargetVisibility(ctx context.Context, target string, params *SetTargetVisibilityParams, body SetTargetVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListTenantAgents 租户的 Agent 启用与固定版本
+	//
+	// 租户管理员（M6 A1，D-074）。返回目录中全部 Agent 在本租户的启用状态、固定版本与实际使用的版本。
+	// 内置 Agent 恒为启用；ACP Agent 默认未启用，启用后在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Corresponds with GET /tenant-agents (the `ListTenantAgents` operationId).
+	ListTenantAgents(ctx context.Context, params *ListTenantAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateTenantAgentWithBody 启用 / 停用 ACP Agent 或固定版本
+	//
+	// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
+	// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /tenant-agents/{agent} (the `UpdateTenantAgent` operationId).
+	UpdateTenantAgentWithBody(ctx context.Context, agent string, params *UpdateTenantAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本
+	//
+	// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
+	// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /tenant-agents/{agent} (the `UpdateTenantAgent` operationId).
+	UpdateTenantAgent(ctx context.Context, agent string, params *UpdateTenantAgentParams, body UpdateTenantAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListTenantDomains 列出租户邮箱域名
 	//
 	// 租户管理员（SSOManage）。错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`PERMISSION_DENIED`、`NOT_FOUND`。.
@@ -12728,8 +12910,9 @@ func (c *Client) ListAgentVersions(ctx context.Context, agent string, reqEditors
 
 // CreateAgentVersionWithBody 手动添加版本
 //
-// 超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-// 制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// 超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+// ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+// 之后沿用 verify → publish → block 流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -12748,8 +12931,9 @@ func (c *Client) CreateAgentVersionWithBody(ctx context.Context, agent string, p
 
 // CreateAgentVersion 手动添加版本
 //
-// 超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-// 制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// 超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+// ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+// 之后沿用 verify → publish → block 流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -18122,6 +18306,66 @@ func (c *Client) SetTargetVisibilityWithBody(ctx context.Context, target string,
 // Corresponds with PUT /targets/{target}/visibility (the `SetTargetVisibility` operationId).
 func (c *Client) SetTargetVisibility(ctx context.Context, target string, params *SetTargetVisibilityParams, body SetTargetVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetTargetVisibilityRequest(c.Server, target, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListTenantAgents 租户的 Agent 启用与固定版本
+//
+// 租户管理员（M6 A1，D-074）。返回目录中全部 Agent 在本租户的启用状态、固定版本与实际使用的版本。
+// 内置 Agent 恒为启用；ACP Agent 默认未启用，启用后在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Corresponds with GET /tenant-agents (the `ListTenantAgents` operationId).
+func (c *Client) ListTenantAgents(ctx context.Context, params *ListTenantAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListTenantAgentsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateTenantAgentWithBody 启用 / 停用 ACP Agent 或固定版本
+//
+// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
+// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /tenant-agents/{agent} (the `UpdateTenantAgent` operationId).
+func (c *Client) UpdateTenantAgentWithBody(ctx context.Context, agent string, params *UpdateTenantAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateTenantAgentRequestWithBody(c.Server, agent, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本
+//
+// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
+// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /tenant-agents/{agent} (the `UpdateTenantAgent` operationId).
+func (c *Client) UpdateTenantAgent(ctx context.Context, agent string, params *UpdateTenantAgentParams, body UpdateTenantAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateTenantAgentRequest(c.Server, agent, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -31880,6 +32124,117 @@ func NewSetTargetVisibilityRequestWithBody(server string, target string, params 
 	return req, nil
 }
 
+// NewListTenantAgentsRequest constructs an http.Request for the ListTenantAgents method
+func NewListTenantAgentsRequest(server string, params *ListTenantAgentsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenant-agents")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateTenantAgentRequest calls the generic UpdateTenantAgent builder with application/json body
+func NewUpdateTenantAgentRequest(server string, agent string, params *UpdateTenantAgentParams, body UpdateTenantAgentJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateTenantAgentRequestWithBody(server, agent, params, "application/json", bodyReader)
+}
+
+// NewUpdateTenantAgentRequestWithBody constructs an http.Request for the UpdateTenantAgent method, with any body, and a specified content type
+func NewUpdateTenantAgentRequestWithBody(server string, agent string, params *UpdateTenantAgentParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tenant-agents/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewListTenantDomainsRequest constructs an http.Request for the ListTenantDomains method
 func NewListTenantDomainsRequest(server string, params *ListTenantDomainsParams) (*http.Request, error) {
 	var err error
@@ -34290,8 +34645,9 @@ type ClientWithResponsesInterface interface {
 
 	// CreateAgentVersionWithBodyWithResponse 手动添加版本
 	//
-	// 超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-	// 制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// 超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+	// ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+	// 之后沿用 verify → publish → block 流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -34300,8 +34656,9 @@ type ClientWithResponsesInterface interface {
 
 	// CreateAgentVersionWithResponse 手动添加版本
 	//
-	// 超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-	// 制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	// 超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+	// ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+	// 之后沿用 verify → publish → block 流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -37177,6 +37534,38 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /targets/{target}/visibility (the `SetTargetVisibility` operationId).
 	SetTargetVisibilityWithResponse(ctx context.Context, target string, params *SetTargetVisibilityParams, body SetTargetVisibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTargetVisibilityResp, error)
+
+	// ListTenantAgentsWithResponse 租户的 Agent 启用与固定版本
+	//
+	// 租户管理员（M6 A1，D-074）。返回目录中全部 Agent 在本租户的启用状态、固定版本与实际使用的版本。
+	// 内置 Agent 恒为启用；ACP Agent 默认未启用，启用后在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tenant-agents (the `ListTenantAgents` operationId).
+	ListTenantAgentsWithResponse(ctx context.Context, params *ListTenantAgentsParams, reqEditors ...RequestEditorFn) (*ListTenantAgentsResp, error)
+
+	// UpdateTenantAgentWithBodyWithResponse 启用 / 停用 ACP Agent 或固定版本
+	//
+	// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
+	// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /tenant-agents/{agent} (the `UpdateTenantAgent` operationId).
+	UpdateTenantAgentWithBodyWithResponse(ctx context.Context, agent string, params *UpdateTenantAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantAgentResp, error)
+
+	// UpdateTenantAgentWithResponse 启用 / 停用 ACP Agent 或固定版本
+	//
+	// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
+	// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /tenant-agents/{agent} (the `UpdateTenantAgent` operationId).
+	UpdateTenantAgentWithResponse(ctx context.Context, agent string, params *UpdateTenantAgentParams, body UpdateTenantAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantAgentResp, error)
 
 	// ListTenantDomainsWithResponse 列出租户邮箱域名
 	//
@@ -52157,6 +52546,148 @@ func (r SetTargetVisibilityResp) ContentType() string {
 	return ""
 }
 
+type ListTenantAgentsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Items []TenantAgent `json:"items"`
+	}
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListTenantAgentsResp) GetJSON200() *struct {
+	Items []TenantAgent `json:"items"`
+} {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListTenantAgentsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListTenantAgentsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListTenantAgentsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListTenantAgentsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListTenantAgentsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListTenantAgentsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListTenantAgentsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateTenantAgentResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TenantAgent
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateTenantAgentResp) GetJSON200() *TenantAgent {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateTenantAgentResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateTenantAgentResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateTenantAgentResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateTenantAgentResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateTenantAgentResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateTenantAgentResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateTenantAgentResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateTenantAgentResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateTenantAgentResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListTenantDomainsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -54949,8 +55480,9 @@ func (c *ClientWithResponses) ListAgentVersionsWithResponse(ctx context.Context,
 
 // CreateAgentVersionWithBodyWithResponse 手动添加版本
 //
-// 超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-// 制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// 超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+// ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+// 之后沿用 verify → publish → block 流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -54965,8 +55497,9 @@ func (c *ClientWithResponses) CreateAgentVersionWithBodyWithResponse(ctx context
 
 // CreateAgentVersionWithResponse 手动添加版本
 //
-// 超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-// 制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+// 超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+// ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+// 之后沿用 verify → publish → block 流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -59491,6 +60024,56 @@ func (c *ClientWithResponses) SetTargetVisibilityWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseSetTargetVisibilityResp(rsp)
+}
+
+// ListTenantAgentsWithResponse 租户的 Agent 启用与固定版本
+//
+// 租户管理员（M6 A1，D-074）。返回目录中全部 Agent 在本租户的启用状态、固定版本与实际使用的版本。
+// 内置 Agent 恒为启用；ACP Agent 默认未启用，启用后在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tenant-agents (the `ListTenantAgents` operationId).
+func (c *ClientWithResponses) ListTenantAgentsWithResponse(ctx context.Context, params *ListTenantAgentsParams, reqEditors ...RequestEditorFn) (*ListTenantAgentsResp, error) {
+	rsp, err := c.ListTenantAgents(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListTenantAgentsResp(rsp)
+}
+
+// UpdateTenantAgentWithBodyWithResponse 启用 / 停用 ACP Agent 或固定版本
+//
+// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
+// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /tenant-agents/{agent} (the `UpdateTenantAgent` operationId).
+func (c *ClientWithResponses) UpdateTenantAgentWithBodyWithResponse(ctx context.Context, agent string, params *UpdateTenantAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantAgentResp, error) {
+	rsp, err := c.UpdateTenantAgentWithBody(ctx, agent, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateTenantAgentResp(rsp)
+}
+
+// UpdateTenantAgentWithResponse 启用 / 停用 ACP Agent 或固定版本
+//
+// 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
+// 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /tenant-agents/{agent} (the `UpdateTenantAgent` operationId).
+func (c *ClientWithResponses) UpdateTenantAgentWithResponse(ctx context.Context, agent string, params *UpdateTenantAgentParams, body UpdateTenantAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantAgentResp, error) {
+	rsp, err := c.UpdateTenantAgent(ctx, agent, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateTenantAgentResp(rsp)
 }
 
 // ListTenantDomainsWithResponse 列出租户邮箱域名
@@ -71638,6 +72221,116 @@ func ParseSetTargetVisibilityResp(rsp *http.Response) (*SetTargetVisibilityResp,
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Target
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListTenantAgentsResp parses an HTTP response from a ListTenantAgentsWithResponse call
+func ParseListTenantAgentsResp(rsp *http.Response) (*ListTenantAgentsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListTenantAgentsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Items []TenantAgent `json:"items"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateTenantAgentResp parses an HTTP response from a UpdateTenantAgentWithResponse call
+func ParseUpdateTenantAgentResp(rsp *http.Response) (*UpdateTenantAgentResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateTenantAgentResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TenantAgent
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
