@@ -46,6 +46,8 @@ type Endpoints struct {
 	FeishuAccounts, FeishuOpen string
 	DingTalkLogin, DingTalkAPI string
 	WeComLogin, WeComAPI       string
+	// WeComOpen 是企业微信客户端内网页授权（snsapi_privateinfo）的地址。
+	WeComOpen string
 }
 
 // DefaultEndpoints 返回各平台的正式地址。
@@ -54,6 +56,7 @@ func DefaultEndpoints() Endpoints {
 		FeishuAccounts: "https://accounts.feishu.cn", FeishuOpen: "https://open.feishu.cn",
 		DingTalkLogin: "https://login.dingtalk.com", DingTalkAPI: "https://api.dingtalk.com",
 		WeComLogin: "https://login.work.weixin.qq.com", WeComAPI: "https://qyapi.weixin.qq.com",
+		WeComOpen: "https://open.weixin.qq.com",
 	}
 }
 
@@ -67,6 +70,15 @@ type Provider interface {
 	CheckCredentials(ctx context.Context) error
 	// AuthEndpoint 是授权页的地址（不含参数），用于连接测试的展示。
 	AuthEndpoint() string
+}
+
+// InAppAuthenticator 是可选接口，由支持"在平台客户端内打开登录页"的身份提供方实现（目前只有企业微信，D-075）。
+// 客户端内的网页授权能取得扫码登录拿不到的信息（企业微信 snsapi_privateinfo 的邮箱），回调与扫码登录共用 Exchange。
+type InAppAuthenticator interface {
+	// InAppClient 按浏览器的 User-Agent 判断登录页是否在平台客户端内打开。
+	InAppClient(userAgent string) bool
+	// InAppAuthURL 返回客户端内网页授权的跳转地址。
+	InAppAuthURL(state string) string
 }
 
 // Protocols 返回支持的协议。

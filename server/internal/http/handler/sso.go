@@ -7,6 +7,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -61,9 +62,9 @@ func (a *API) TestTenantSSO(ctx context.Context, _ gen.TestTenantSSORequestObjec
 	return resp, nil
 }
 
-// OidcAuthorize 发起 SSO 登录：跳转到身份提供方，失败时跳转回登录页。
+// OidcAuthorize 发起 SSO 登录：跳转到身份提供方，失败时跳转回登录页。User-Agent 原样交给 service 选择登录入口。
 func (a *API) OidcAuthorize(ctx context.Context, req gen.OidcAuthorizeRequestObject) (gen.OidcAuthorizeResponseObject, error) {
-	target, err := a.SSO.Authorize(ctx, req.TenantSlug, deref(req.Params.ReturnTo))
+	target, err := a.SSO.Authorize(ctx, req.TenantSlug, deref(req.Params.ReturnTo), clientinfo.From(ctx).UserAgent)
 	if err != nil {
 		target = a.ssoErrorURL(err)
 	}

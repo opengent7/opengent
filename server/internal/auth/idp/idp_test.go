@@ -121,6 +121,7 @@ func setup(t *testing.T, fp *fakePlatform, protocol string) Provider {
 	t.Cleanup(srv.Close)
 	ep := Endpoints{
 		FeishuAccounts: srv.URL, FeishuOpen: srv.URL, DingTalkLogin: srv.URL, DingTalkAPI: srv.URL, WeComLogin: srv.URL, WeComAPI: srv.URL,
+		WeComOpen: srv.URL,
 	}
 	clientID := "cli_1"
 	if protocol == WeCom {
@@ -212,6 +213,8 @@ func TestExchange(t *testing.T) {
 			nil,
 		},
 		{"wecom no email", WeCom, fakePlatform{}, Identity{}, ErrNoEmail},
+		// snsapi_privateinfo 回调带 user_ticket，但成员未授权邮箱或未设置邮箱：仍然失败。
+		{"wecom privateinfo without email", WeCom, fakePlatform{userTicket: "tkt"}, Identity{}, ErrNoEmail},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,6 +228,60 @@ func TestExchange(t *testing.T) {
 				t.Fatalf("identity = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestWeComInAppAuthURL(t *testing.T) {
+	p := setup(t, &fakePlatform{}, WeCom)
+	ia, ok := p.(InAppAuthenticator)
+	if !ok {
+		t.Fatal("wecom must support in-app authorization")
+	}
+	raw := ia.InAppAuthURL("st")
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Path != "/connect/oauth2/authorize" || u.Fragment != "wechat_redirect" || !strings.HasSuffix(raw, "#wechat_redirect") {
+		t.Fatalf("in-app url %q", raw)
+	}
+	want := map[string]string{
+		"appid": "ww_corp", "redirect_uri": "https://og.test/cb", "response_type": "code",
+		"scope": "snsapi_privateinfo", "state": "st", "agentid": "1000002",
+	}
+	for k, v := range want {
+		if got := u.Query().Get(k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+	// 参数按文档顺序排列。
+	var keys []string
+	for _, kv := range strings.Split(u.RawQuery, "&") {
+		keys = append(keys, strings.SplitN(kv, "=", 2)[0])
+	}
+	if got := strings.Join(keys, ","); got != "appid,redirect_uri,response_type,scope,state,agentid" {
+		t.Fatalf("parameter order %s", got)
+	}
+}
+
+func TestInAppClient(t *testing.T) {
+	ia := setup(t, &fakePlatform{}, WeCom).(InAppAuthenticator)
+	cases := map[string]bool{
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 wxwork/4.1.20 MicroMessenger/7.0.1 Language/zh": true,
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/81.0 Safari/537.36 wxwork/4.1.22 (MicroMessenger/6.2) WindowsWechat":  true,
+		"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36 MicroMessenger/8.0.47":                                                   false, // 个人微信
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15":                                                               false,
+		"": false,
+	}
+	for ua, want := range cases {
+		if got := ia.InAppClient(ua); got != want {
+			t.Errorf("InAppClient(%q) = %v, want %v", ua, got, want)
+		}
+	}
+	for _, protocol := range []string{Feishu, DingTalk} {
+		if _, ok := setup(t, &fakePlatform{}, protocol).(InAppAuthenticator); ok {
+			t.Errorf("%s must not claim in-app authorization", protocol)
+		}
 	}
 }
 

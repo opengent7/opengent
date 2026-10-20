@@ -14,8 +14,8 @@ SET issuer = EXCLUDED.issuer, client_id = EXCLUDED.client_id, client_secret_enc 
 RETURNING *;
 
 -- name: CreateOIDCLoginState :exec
-INSERT INTO oidc_login_states (state_hash, tenant_id, code_verifier, nonce, return_to, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6);
+INSERT INTO oidc_login_states (state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, in_app)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: ConsumeOIDCLoginState :one
 -- 一次性：取出即删除。

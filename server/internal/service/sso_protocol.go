@@ -80,6 +80,24 @@ func (s *SSOService) domesticProvider(prov sqlc.TenantSsoProvider, slug string) 
 	}, s.client, s.idpEndpoints)
 }
 
+// domesticAuthURL 选择国内身份提供方的登录入口：登录页在其客户端内打开（按 User-Agent 判断）且平台支持客户端内
+// 网页授权时用网页授权，否则用扫码登录。inApp 随登录状态保存，回调据此区分失败提示。
+func domesticAuthURL(p idp.Provider, userAgent, state, challenge string) (target string, inApp bool) {
+	if ia, ok := p.(idp.InAppAuthenticator); ok && ia.InAppClient(userAgent) {
+		return ia.InAppAuthURL(state), true
+	}
+	return p.AuthURL(state, challenge), false
+}
+
+// noEmailReason 是取不到邮箱时的失败原因。支持客户端内网页授权的平台（企业微信）在扫码登录取不到邮箱时，
+// 提示成员改在客户端内打开登录页完成授权（wecom_open_in_app）；客户端内授权仍取不到时为 email_missing（联系管理员）。
+func noEmailReason(p idp.Provider, inApp bool) string {
+	if _, ok := p.(idp.InAppAuthenticator); ok && !inApp {
+		return "wecom_open_in_app"
+	}
+	return "email_missing"
+}
+
 // oidcIdentity 用 PKCE verifier 兑换授权码，校验 ID Token 与 nonce。
 func (s *SSOService) oidcIdentity(ctx context.Context, slug string, prov sqlc.TenantSsoProvider, st sqlc.OidcLoginState, code string) (ssoIdentity, error) {
 	provider, cfg, err := s.oauthConfig(ctx, slug, prov)
@@ -122,7 +140,7 @@ func (s *SSOService) domesticIdentity(ctx context.Context, slug string, prov sql
 	id, err := p.Exchange(ctx, code, st.CodeVerifier)
 	who := ssoIdentity{subject: id.Subject, email: domain.NormalizeEmail(id.Email), name: id.Name}
 	if errors.Is(err, idp.ErrNoEmail) {
-		return who, ssoErr("email_missing", err)
+		return who, ssoErr(noEmailReason(p, st.InApp), err)
 	}
 	if err != nil {
 		return who, ssoErr("exchange_failed", err)

@@ -12,7 +12,7 @@ import (
 )
 
 const consumeOIDCLoginState = `-- name: ConsumeOIDCLoginState :one
-DELETE FROM oidc_login_states WHERE tenant_id = $1 AND state_hash = $2 RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at
+DELETE FROM oidc_login_states WHERE tenant_id = $1 AND state_hash = $2 RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app
 `
 
 type ConsumeOIDCLoginStateParams struct {
@@ -32,6 +32,7 @@ func (q *Queries) ConsumeOIDCLoginState(ctx context.Context, arg ConsumeOIDCLogi
 		&i.ReturnTo,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.InApp,
 	)
 	return i, err
 }
@@ -86,8 +87,8 @@ func (q *Queries) CreateOIDCIdentity(ctx context.Context, arg CreateOIDCIdentity
 }
 
 const createOIDCLoginState = `-- name: CreateOIDCLoginState :exec
-INSERT INTO oidc_login_states (state_hash, tenant_id, code_verifier, nonce, return_to, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO oidc_login_states (state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, in_app)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type CreateOIDCLoginStateParams struct {
@@ -97,6 +98,7 @@ type CreateOIDCLoginStateParams struct {
 	Nonce        string
 	ReturnTo     string
 	ExpiresAt    pgtype.Timestamptz
+	InApp        bool
 }
 
 func (q *Queries) CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginStateParams) error {
@@ -107,6 +109,7 @@ func (q *Queries) CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginS
 		arg.Nonce,
 		arg.ReturnTo,
 		arg.ExpiresAt,
+		arg.InApp,
 	)
 	return err
 }

@@ -709,6 +709,7 @@ func idpEndpoints(c config.IDP) idp.Endpoints {
 		{&ep.DingTalkAPI, c.DingTalkAPIURL},
 		{&ep.WeComLogin, c.WeComLoginURL},
 		{&ep.WeComAPI, c.WeComAPIURL},
+		{&ep.WeComOpen, c.WeComOpenURL},
 	} {
 		if v := strings.TrimRight(strings.TrimSpace(o.v), "/"); v != "" {
 			*o.dst = v

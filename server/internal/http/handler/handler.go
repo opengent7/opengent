@@ -167,7 +167,7 @@ type SSOService interface {
 	Get(ctx context.Context) (*service.SSOConfig, error)
 	Put(ctx context.Context, in service.SSOConfigInput) (*service.SSOConfig, error)
 	Test(ctx context.Context) (*service.SSOTestResult, error)
-	Authorize(ctx context.Context, slug, returnTo string) (string, error)
+	Authorize(ctx context.Context, slug, returnTo, userAgent string) (string, error)
 	Callback(ctx context.Context, slug, code, state, idpError string) (*service.CallbackResult, error)
 }
 

@@ -66,6 +66,7 @@ def sync_detailed(
     """ 发起 SSO 登录
 
      公开接口，供浏览器直接访问。跳转到租户身份提供方（授权码 + PKCE S256）。
+    企业微信：User-Agent 含 `wxwork`（在企业微信客户端内打开）时改用网页授权（`scope=snsapi_privateinfo`），否则为扫码登录。
     失败时跳转到 `{public_url}/login?sso_error=<原因>`（not_configured、idp_unavailable、rate_limited 等）。
 
     Args:
@@ -104,6 +105,7 @@ async def asyncio_detailed(
     """ 发起 SSO 登录
 
      公开接口，供浏览器直接访问。跳转到租户身份提供方（授权码 + PKCE S256）。
+    企业微信：User-Agent 含 `wxwork`（在企业微信客户端内打开）时改用网页授权（`scope=snsapi_privateinfo`），否则为扫码登录。
     失败时跳转到 `{public_url}/login?sso_error=<原因>`（not_configured、idp_unavailable、rate_limited 等）。
 
     Args:

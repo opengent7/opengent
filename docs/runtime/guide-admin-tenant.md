@@ -1,7 +1,7 @@
 # 租户管理员使用指南（Admin Web）
 
 > 状态：有效
-> 最后核对：2026-10-20（M6 R：资源池机器与用量的资源池维度）
+> 最后核对：2026-10-20（M6 R：资源池机器与用量的资源池维度；D-075：企业微信客户端内授权读取邮箱）
 > 关联代码：admin-web/、server/internal/gateway/（`/admin/`）
 
 Admin Web 位于平台域名的 `/admin/`；`/` 是成员使用的用户 Web（`guide-member-client.md`），未部署用户 Web 时跳转到 `/admin/`。本文按任务说明租户管理员的常用操作；界面中每个页面的标题下有一句说明，这里不逐个介绍按钮。规则细节见相关的 `spec-*` 与 `arch-*` 文档。
@@ -126,13 +126,13 @@ Admin Web 位于平台域名的 `/admin/`；`/` 是成员使用的用户 Web（`
 | --- | --- | --- | --- |
 | 飞书 | App ID / App Secret；可选"限定组织"（tenant_key） | open_id | 企业邮箱优先，其次个人邮箱。应用需开通"获取用户邮箱信息"权限 |
 | 钉钉 | Client ID（AppKey）/ Client Secret；可选"限定组织"（corpId） | unionId | 通讯录邮箱。应用需开通通讯录个人信息与邮箱权限 |
-| 企业微信 | 企业 ID、应用 Secret、AgentId（自建应用） | userid | 企业邮箱优先。2022 年 6 月之后新建的自建应用可能读取不到邮箱 |
+| 企业微信 | 企业 ID、应用 Secret、AgentId（自建应用） | userid | 企业邮箱优先。2022 年 6 月之后新建的自建应用扫码登录读取不到邮箱：需在应用中配置"可信域名"（平台回调地址的域名）并开启成员敏感信息（邮箱）授权；在企业微信客户端内打开登录页时自动改走网页授权（`snsapi_privateinfo`），成员同意后读取邮箱 |
 
 - **角色：** 这些平台不提供组信息，所有成员都以默认角色加入，因此默认角色必填，角色映射不生效。
 - **账号绑定：** 与 OIDC 相同：首次登录要在邮箱中确认；邮箱域名已验证并开启自动加入时，新账号直接加入。
-- **登录失败原因：** 取不到邮箱时为 `email_missing`；用户不属于限定的组织时为 `org_mismatch`。
+- **登录失败原因：** 取不到邮箱时为 `email_missing`（企业微信扫码登录取不到邮箱时为 `wecom_open_in_app`，登录页提示在企业微信中打开登录页完成授权；客户端内授权仍取不到时为 `email_missing`，请联系管理员）；用户不属于限定的组织时为 `org_mismatch`。
 - **连接测试：** 用应用凭据换取一次应用级令牌，以此检查 ID 与 Secret 是否正确。
-- **Lark 国际版与私有部署：** 部署时通过 `OPENGENT_IDP__FEISHU_ACCOUNTS_URL`、`OPENGENT_IDP__FEISHU_OPEN_URL` 等配置项修改开放平台地址（例如 `https://accounts.larksuite.com`、`https://open.larksuite.com`）。
+- **Lark 国际版与私有部署：** 部署时通过 `OPENGENT_IDP__FEISHU_ACCOUNTS_URL`、`OPENGENT_IDP__FEISHU_OPEN_URL` 等配置项修改开放平台地址（例如 `https://accounts.larksuite.com`、`https://open.larksuite.com`）；企业微信客户端内网页授权的地址为 `OPENGENT_IDP__WECOM_OPEN_URL`（默认 `https://open.weixin.qq.com`）。
 
 
 时间显示与出站规则、出站申请的到期时间输入，按有效的用户时区、当前租户默认时区、浏览器时区依次选择；非法时区跳过并回退，不中断页面显示。表单标明当前时区；夏令时跳过的不存在时间不能提交，回拨产生的重复时间取较早的时刻。

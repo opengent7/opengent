@@ -17,21 +17,11 @@ import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { signIn, ssoLoginURL } from "~/features/auth/session";
+import { ssoErrorMessageKey } from "~/features/auth/ssoError";
 import { signupOptionsQuery } from "~/features/auth/api";
 
 type LoginPageProps = { redirectTo: string; ssoError?: string };
 
-/** sso_error 来自地址栏，只识别服务端定义的原因，其余显示通用文案。 */
-function ssoErrorMessageKey(reason: string) {
-  switch (reason) {
-    case "verification_required":
-      return "login.sso_verification_required";
-    case "verification_unavailable":
-      return "login.sso_verification_unavailable";
-    default:
-      return "login.sso_failed";
-  }
-}
 type LoginFormProps = { redirectTo: string };
 
 export function LoginPage({ redirectTo, ssoError }: LoginPageProps) {
