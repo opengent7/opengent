@@ -13,6 +13,7 @@ export const platformKeys = {
   tenantPage: (cursor?: string) => [...platformKeys.tenants(), "page", cursor ?? ""] as const,
   allTenants: () => [...platformKeys.tenants(), "all"] as const,
   plans: () => [...platformKeys.all, "plans"] as const,
+  poolGrants: () => [...platformKeys.all, "pool-grants"] as const,
   projects: (f: object) => [...platformKeys.all, "projects", f] as const,
   users: (f: object) => [...platformKeys.all, "users", f] as const,
   rollouts: () => [...platformKeys.all, "runtime-rollouts"] as const,
@@ -46,6 +47,10 @@ export const allTenantsQuery = () =>
 
 export const plansQuery = () =>
   queryOptions({ queryKey: platformKeys.plans(), queryFn: () => api.plans.list() });
+
+/** 平台资源池的分配（机器 → 租户或套餐，需求文档 §6.8.7）。 */
+export const poolGrantsQuery = () =>
+  queryOptions({ queryKey: platformKeys.poolGrants(), queryFn: () => api.poolGrants.list() });
 
 export const runtimesQuery = () =>
   queryOptions({

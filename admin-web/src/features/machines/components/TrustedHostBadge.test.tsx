@@ -84,7 +84,7 @@ describe("SSH trusted-host badge", () => {
   it("shows the trusted-host badge in an SSH target detail header", async () => {
     vi.spyOn(api.targets, "get").mockResolvedValue(SSH_TARGET);
     vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
-    setup(<TargetDetailPage tenant="acme" targetId="tgt_ssh" tab="nodes" />);
+    setup(<TargetDetailPage tenant="acme" targetId="tgt_ssh" tab="nodes" onTabChange={vi.fn()} />);
 
     expect(await screen.findByRole("heading", { name: "trusted-ssh" })).toBeVisible();
     expect(
@@ -95,7 +95,9 @@ describe("SSH trusted-host badge", () => {
   it("does not show the trusted-host badge in a Docker target detail header", async () => {
     vi.spyOn(api.targets, "get").mockResolvedValue(DOCKER_TARGET);
     vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
-    setup(<TargetDetailPage tenant="acme" targetId="tgt_docker" tab="nodes" />);
+    setup(
+      <TargetDetailPage tenant="acme" targetId="tgt_docker" tab="nodes" onTabChange={vi.fn()} />,
+    );
 
     expect(await screen.findByRole("heading", { name: "docker-host" })).toBeVisible();
     expect(screen.queryByRole("button", { name: i18n.t("machines:trustedHost.label") })).toBeNull();

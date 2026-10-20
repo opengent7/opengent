@@ -1,0 +1,202 @@
+import type { components } from "@opengent/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import { TooltipProvider } from "~/components/ui/tooltip";
+import { grantAssignee, PoolPage } from "~/features/platform/components/PoolPage";
+import { i18n } from "~/i18n";
+
+const mocks = vi.hoisted(() => ({ wizard: vi.fn() }));
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
+  useNavigate: () => vi.fn(),
+}));
+
+vi.mock("~/features/machines/components/ConnectTargetWizard", () => ({
+  ConnectTargetWizard: (props: { tenant: string; pool?: boolean; open: boolean }) => {
+    mocks.wizard(props);
+    return null;
+  },
+}));
+
+type Target = components["schemas"]["Target"];
+type PoolGrant = components["schemas"]["PoolGrant"];
+
+const POOL_TARGET: Target = {
+  id: "tgt_pool",
+  name: "pool-gvisor-1",
+  type: "docker",
+  access_mode: "agent",
+  visibility: "tenant",
+  project_ids: [],
+  min_sandbox_level: "gvisor",
+  labels: {},
+  status: "ready",
+  nodes_total: 2,
+  nodes_ready: 1,
+  pool: false,
+  created_at: "2026-10-20T08:00:00Z",
+};
+
+const TENANT_GRANT: PoolGrant = {
+  id: "pgr_tenant",
+  target_id: "tgt_pool",
+  target_name: "pool-gvisor-1",
+  tenant_id: "tnt_acme",
+  tenant_name: "Acme",
+  created_at: "2026-10-20T08:00:00Z",
+};
+
+const PLAN_GRANT: PoolGrant = {
+  id: "pgr_plan",
+  target_id: "tgt_pool",
+  target_name: "pool-gvisor-1",
+  plan_id: "pln_default",
+  plan_name: "Default",
+  created_at: "2026-10-20T08:00:00Z",
+};
+
+function setup() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <PoolPage />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  mocks.wizard.mockClear();
+});
+
+describe("PoolPage", () => {
+  it("lists pool machines through the platform-pool tenant header and their grants", async () => {
+    const list = vi.spyOn(api.targets, "list").mockResolvedValue({ items: [POOL_TARGET] });
+    vi.spyOn(api.poolGrants, "list").mockResolvedValue({ items: [TENANT_GRANT, PLAN_GRANT] });
+    setup();
+
+    const machines = await screen.findByRole("region", {
+      name: i18n.t("platform:pool.machines.title"),
+    });
+    const row = await within(machines).findByRole("row", { name: /pool-gvisor-1/ });
+    expect(within(row).getByText("1 / 2 就绪")).toBeVisible();
+    expect(within(row).getByText("gvisor")).toBeVisible();
+    expect(list).toHaveBeenCalledWith({
+      query: { project_id: undefined },
+      headers: { "X-OpenGent-Tenant": "platform-pool" },
+    });
+
+    const grants = screen.getByRole("region", { name: i18n.t("platform:pool.grants.title") });
+    expect(await within(grants).findByRole("row", { name: /Acme/ })).toHaveTextContent(
+      i18n.t("platform:pool.grants.kinds.tenant"),
+    );
+    expect(within(grants).getByRole("row", { name: /Default/ })).toHaveTextContent(
+      i18n.t("platform:pool.grants.kinds.plan"),
+    );
+    expect(mocks.wizard).toHaveBeenCalledWith(
+      expect.objectContaining({ tenant: "platform-pool", pool: true }),
+    );
+  });
+
+  it("shows empty states when there are no pool machines or grants", async () => {
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.poolGrants, "list").mockResolvedValue({ items: [] });
+    setup();
+
+    expect(await screen.findByText(i18n.t("platform:pool.machines.empty"))).toBeVisible();
+    expect(await screen.findByText(i18n.t("platform:pool.grants.empty"))).toBeVisible();
+    expect(screen.getByRole("button", { name: i18n.t("platform:pool.grants.add") })).toBeDisabled();
+  });
+
+  it("creates a tenant grant for the selected machine", async () => {
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [POOL_TARGET] });
+    const grantsList = vi.spyOn(api.poolGrants, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.tenants, "list").mockResolvedValue({
+      items: [
+        {
+          id: "tnt_acme",
+          slug: "acme",
+          name: "Acme",
+          status: "active",
+          plan_id: "pln_default",
+          default_locale: "zh-CN",
+          default_timezone: "Asia/Shanghai",
+          quota_overrides: {},
+          quotas: {},
+          branding: {},
+          security_policy: {},
+          created_at: "2026-10-20T08:00:00Z",
+        } as components["schemas"]["Tenant"],
+      ],
+    });
+    vi.spyOn(api.plans, "list").mockResolvedValue({ items: [] });
+    const create = vi.spyOn(api.poolGrants, "create").mockResolvedValue(TENANT_GRANT);
+    const user = userEvent.setup();
+    setup();
+
+    const machines = await screen.findByRole("region", {
+      name: i18n.t("platform:pool.machines.title"),
+    });
+    const row = await within(machines).findByRole("row", { name: /pool-gvisor-1/ });
+    await user.click(within(row).getByRole("button", { name: i18n.t("platform:pool.grants.add") }));
+
+    const dialog = await screen.findByRole("dialog");
+    const submit = within(dialog).getByRole("button", { name: i18n.t("platform:pool.grants.add") });
+    expect(submit).toBeDisabled();
+    await user.click(
+      within(dialog).getByRole("combobox", { name: i18n.t("platform:pool.grants.kinds.tenant") }),
+    );
+    await user.click(await screen.findByRole("option", { name: "Acme (acme)" }));
+    await user.click(submit);
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith({
+        body: { target_id: "tgt_pool", tenant_id: "tnt_acme" },
+      }),
+    );
+    await waitFor(() => expect(grantsList).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("revokes a grant only after confirmation", async () => {
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [POOL_TARGET] });
+    vi.spyOn(api.poolGrants, "list").mockResolvedValue({ items: [TENANT_GRANT] });
+    const remove = vi.spyOn(api.poolGrants, "delete").mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    setup();
+
+    const grants = await screen.findByRole("region", {
+      name: i18n.t("platform:pool.grants.title"),
+    });
+    const row = await within(grants).findByRole("row", { name: /Acme/ });
+    await user.click(
+      within(row).getByRole("button", { name: i18n.t("platform:pool.grants.revoke") }),
+    );
+    expect(remove).not.toHaveBeenCalled();
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Acme");
+    await user.click(
+      within(dialog).getByRole("button", { name: i18n.t("platform:pool.grants.revoke") }),
+    );
+    await waitFor(() =>
+      expect(remove).toHaveBeenCalledWith({ path: { pool_grant: "pgr_tenant" } }),
+    );
+  });
+
+  it("names the assignee by tenant or plan", () => {
+    expect(grantAssignee(TENANT_GRANT)).toBe("Acme");
+    expect(grantAssignee(PLAN_GRANT)).toBe("Default");
+    expect(grantAssignee({ ...PLAN_GRANT, plan_name: undefined })).toBe("pln_default");
+  });
+});

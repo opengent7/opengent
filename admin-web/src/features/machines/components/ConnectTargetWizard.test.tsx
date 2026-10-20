@@ -23,13 +23,20 @@ const INSTALL_COMMAND =
 function setup({
   existing,
   onOpenChange = vi.fn(),
-}: { existing?: Target; onOpenChange?: (open: boolean) => void } = {}) {
+  pool,
+}: { existing?: Target; onOpenChange?: (open: boolean) => void; pool?: boolean } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <ConnectTargetWizard tenant="acme" open existing={existing} onOpenChange={onOpenChange} />
+      <ConnectTargetWizard
+        tenant={pool ? "platform-pool" : "acme"}
+        pool={pool}
+        open
+        existing={existing}
+        onOpenChange={onOpenChange}
+      />
     </QueryClientProvider>,
   );
 }
@@ -85,6 +92,7 @@ it("creates an SSH target at the standard sandbox level and shows its install co
 
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: {
         name: "trusted-ssh",
         type: "ssh",
@@ -94,7 +102,10 @@ it("creates an SSH target at the standard sandbox level and shows its install co
       },
     }),
   );
-  expect(createRegistrationToken).toHaveBeenCalledWith({ path: { target: "tgt_ssh" } });
+  expect(createRegistrationToken).toHaveBeenCalledWith({
+    path: { target: "tgt_ssh" },
+    headers: { "X-OpenGent-Tenant": "acme" },
+  });
   expect(await screen.findByLabelText("安装命令")).toHaveValue(INSTALL_COMMAND);
 
   expect(screen.getByRole("button", { name: i18n.t("machines:sshInstall.manual") })).toBeVisible();
@@ -195,4 +206,74 @@ it("keeps an existing SSH target wizard open until its SSH installation finishes
   await user.click(later);
   expect(onOpenChange).toHaveBeenCalledWith(false);
   expect(createRegistrationToken).not.toHaveBeenCalled();
+});
+
+it("connects a resource pool machine in the platform-pool tenant without SSH or visibility", async () => {
+  const target: Target = {
+    id: "tgt_pool",
+    name: "pool-gvisor-1",
+    type: "docker",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "pending",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: true,
+    created_at: "2026-10-20T08:00:00Z",
+  };
+  const drivers = vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({ items: [] });
+  const projects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  const create = vi.spyOn(api.targets, "create").mockResolvedValue(target);
+  const setVisibility = vi.spyOn(api.targets, "setVisibility");
+  const createRegistrationToken = vi
+    .spyOn(api.targets, "createRegistrationToken")
+    .mockResolvedValue({
+      token: "ogn_pool",
+      expires_at: "2026-10-20T09:00:00Z",
+      install_command: "curl -fsSL https://opengent.example.com/install/node.sh | sudo bash",
+    });
+  const listNodes = vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
+  const user = userEvent.setup();
+  setup({ pool: true });
+
+  expect(screen.getByText(i18n.t("machines:pool.wizardTitle"))).toBeVisible();
+  expect(screen.getByRole("button", { name: /Docker 主机/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /Kubernetes/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /SSH 主机/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /沙箱平台/ })).toBeNull();
+  expect(screen.queryByText(i18n.t("machines:wizard.steps.visibility.title"))).toBeNull();
+  // 资源池只接入 Agent 模式的 K8s：不提供 API 直连选项。
+  await user.click(screen.getByRole("button", { name: /Kubernetes/ }));
+  expect(screen.queryByText(i18n.t("machines:k8sApi.accessMode"))).toBeNull();
+  await user.click(screen.getByRole("button", { name: /Docker 主机/ }));
+
+  await user.click(screen.getByRole("button", { name: "下一步" }));
+  await user.type(screen.getByLabelText("名称"), "pool-gvisor-1");
+  await user.click(screen.getByRole("button", { name: "创建并生成安装命令" }));
+
+  const headers = { "X-OpenGent-Tenant": "platform-pool" };
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith({
+      headers,
+      body: {
+        name: "pool-gvisor-1",
+        type: "docker",
+        min_sandbox_level: "gvisor",
+        labels: {},
+        access_mode: "agent",
+      },
+    }),
+  );
+  expect(createRegistrationToken).toHaveBeenCalledWith({ path: { target: "tgt_pool" }, headers });
+  expect(await screen.findByLabelText("安装命令")).toBeVisible();
+  await waitFor(() =>
+    expect(listNodes).toHaveBeenCalledWith({ path: { target: "tgt_pool" }, headers }),
+  );
+  expect(setVisibility).not.toHaveBeenCalled();
+  expect(drivers).not.toHaveBeenCalled();
+  expect(projects).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: i18n.t("machines:wizard.finish") })).toBeNull();
 });

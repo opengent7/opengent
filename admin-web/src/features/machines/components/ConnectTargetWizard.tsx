@@ -22,7 +22,12 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { machineKeys, nodesQuery, sandboxDriversQuery } from "~/features/machines/api";
+import {
+  machineKeys,
+  nodesQuery,
+  sandboxDriversQuery,
+  tenantHeaders,
+} from "~/features/machines/api";
 import { K8sCredentialForm } from "~/features/machines/components/K8sCredentialForm";
 import { SandboxCredentialForm } from "~/features/machines/components/SandboxCredentialForm";
 import { SSHInstallForm } from "~/features/machines/components/SSHInstallForm";
@@ -46,6 +51,9 @@ const STEPS: Step[] = ["type", "basics", "visibility", "install"];
 /** 沙箱平台需要可用驱动；SSH 主机以 systemd 服务运行实例（需求文档 §8.5.3）。 */
 const TYPES = ["docker", "kubernetes", "sandbox", "ssh"] as const;
 type TargetType = (typeof TYPES)[number];
+/** 资源池只接受 Docker 与 K8s（需求文档 §6.8.7）；资源池机器不分项目，没有可见范围这一步。 */
+const POOL_TYPES: readonly TargetType[] = ["docker", "kubernetes"];
+const POOL_STEPS: Step[] = ["type", "basics", "install"];
 
 type ConnectTargetWizardProps = {
   tenant: string;
@@ -53,6 +61,8 @@ type ConnectTargetWizardProps = {
   onOpenChange: (open: boolean) => void;
   /** 为已有机器添加节点：跳过前三步，直接生成安装命令。 */
   existing?: Target;
+  /** 接入平台资源池机器（tenant 为 POOL_TENANT）：只能选 Docker / K8s，没有可见范围，完成后留在资源池页。 */
+  pool?: boolean;
 };
 
 /**
@@ -63,6 +73,7 @@ export function ConnectTargetWizard({
   open,
   onOpenChange,
   existing,
+  pool = false,
 }: ConnectTargetWizardProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["machines", "common"]);
@@ -75,7 +86,13 @@ export function ConnectTargetWizard({
   const [installMethod, setInstallMethod] = useState<"manual" | "ssh">("manual");
   const [sshInstalling, setSSHInstalling] = useState(false);
   const [sandbox, setSandbox] = useState<SandboxInput>(emptySandboxInput);
-  const drivers = useQuery({ ...sandboxDriversQuery(tenant), enabled: open && !existing });
+  const drivers = useQuery({
+    ...sandboxDriversQuery(tenant),
+    enabled: open && !existing && !pool,
+  });
+  const steps = pool ? POOL_STEPS : STEPS;
+  const types = pool ? POOL_TYPES : TYPES;
+  const setupDone: Step = pool ? "basics" : "visibility";
   const driverList = drivers.data?.items ?? [];
   const available = (x: TargetType) => x !== "sandbox" || driverList.length > 0;
   const kind: TargetType = existing?.type ?? type;
@@ -101,22 +118,31 @@ export function ConnectTargetWizard({
       const created =
         target ??
         (await api.targets.create({
+          headers: tenantHeaders(tenant),
           body: {
             name: name.trim(),
             type,
-            min_sandbox_level: "standard",
+            // 资源池机器至少 gVisor（服务端同样会提升）。
+            min_sandbox_level: pool ? "gvisor" : "standard",
             labels: labels.labels,
             access_mode: type === "kubernetes" ? accessMode : "agent",
             ...(type === "sandbox" ? { sandbox: sandboxBody(sandbox) } : {}),
           },
         }));
       setTarget(created);
-      if (visibility.mode === "projects") {
-        await api.targets.setVisibility({ path: { target: created.id }, body: visibility });
+      if (!pool && visibility.mode === "projects") {
+        await api.targets.setVisibility({
+          path: { target: created.id },
+          headers: tenantHeaders(tenant),
+          body: visibility,
+        });
       }
       // API 直连与沙箱平台不注册节点：下一步填写凭据。
       if (created.access_mode === "api" || created.type === "sandbox") return null;
-      return api.targets.createRegistrationToken({ path: { target: created.id } });
+      return api.targets.createRegistrationToken({
+        path: { target: created.id },
+        headers: tenantHeaders(tenant),
+      });
     },
     invalidate: [machineKeys.targets(tenant)],
     onSuccess: (tok) => {
@@ -125,7 +151,11 @@ export function ConnectTargetWizard({
     },
   });
   const issueToken = useApiMutation({
-    mutationFn: () => api.targets.createRegistrationToken({ path: { target: target!.id } }),
+    mutationFn: () =>
+      api.targets.createRegistrationToken({
+        path: { target: target!.id },
+        headers: tenantHeaders(tenant),
+      }),
     onSuccess: (tok) => setToken(tok),
   });
 
@@ -150,7 +180,7 @@ export function ConnectTargetWizard({
     onOpenChange(next);
   }
 
-  const index = STEPS.indexOf(step);
+  const index = steps.indexOf(step);
   const nameInvalid = name.trim() === "" ? t("machines:validation.name") : null;
   const visibilityInvalid = visibility.mode === "projects" && visibility.project_ids.length === 0;
 
@@ -164,7 +194,9 @@ export function ConnectTargetWizard({
           <DialogTitle>
             {existing
               ? t("machines:wizard.addNode", { name: existing.name })
-              : t("machines:wizard.title")}
+              : pool
+                ? t("machines:pool.wizardTitle")
+                : t("machines:wizard.title")}
           </DialogTitle>
           <DialogDescription>
             {step === "install" && kind === "ssh"
@@ -177,7 +209,7 @@ export function ConnectTargetWizard({
             className="flex items-center gap-2 text-xs"
             aria-label={t("machines:wizard.progress")}
           >
-            {STEPS.map((s, i) => (
+            {steps.map((s, i) => (
               <li
                 key={s}
                 aria-current={s === step ? "step" : undefined}
@@ -193,7 +225,7 @@ export function ConnectTargetWizard({
                   {i < index ? <CheckIcon className="size-3" /> : i + 1}
                 </span>
                 {t(`machines:wizard.steps.${s}.title`)}
-                {i < STEPS.length - 1 ? (
+                {i < steps.length - 1 ? (
                   <span className="mx-1 h-px w-4 bg-border" aria-hidden />
                 ) : null}
               </li>
@@ -221,7 +253,7 @@ export function ConnectTargetWizard({
                 setType(next);
             }}
           >
-            {TYPES.map((x) => (
+            {types.map((x) => (
               <ToggleGroupItem
                 key={x}
                 value={x}
@@ -243,10 +275,14 @@ export function ConnectTargetWizard({
             ))}
           </ToggleGroup>
         ) : null}
+        {step === "type" && pool ? (
+          <p className="text-xs text-muted-foreground">{t("machines:pool.wizardHelp")}</p>
+        ) : null}
         {step === "type" && type === "ssh" ? (
           <p className="text-xs text-muted-foreground">{t("machines:trustedHost.description")}</p>
         ) : null}
-        {step === "type" && type === "kubernetes" ? (
+        {/* 资源池只接入 Agent 模式（Operator），没有 API 直连。 */}
+        {step === "type" && type === "kubernetes" && !pool ? (
           <Field>
             <FieldLabel>{t("machines:k8sApi.accessMode")}</FieldLabel>
             <ToggleGroup
@@ -419,7 +455,7 @@ export function ConnectTargetWizard({
 
         <DialogFooter>
           {step !== "install" && index > 0 ? (
-            <Button variant="ghost" onClick={() => setStep(STEPS[index - 1]!)}>
+            <Button variant="ghost" onClick={() => setStep(steps[index - 1]!)}>
               {t("common:actions.back")}
             </Button>
           ) : null}
@@ -431,7 +467,7 @@ export function ConnectTargetWizard({
               {t("common:actions.next")}
             </Button>
           ) : null}
-          {step === "basics" ? (
+          {step === "basics" && step !== setupDone ? (
             <Button
               disabled={Boolean(nameInvalid) || labels.invalid.length > 0}
               onClick={() => setStep("visibility")}
@@ -439,9 +475,12 @@ export function ConnectTargetWizard({
               {t("common:actions.next")}
             </Button>
           ) : null}
-          {step === "visibility" ? (
+          {step === setupDone ? (
             <Button
-              disabled={visibilityInvalid || create.isPending}
+              disabled={
+                create.isPending ||
+                (pool ? Boolean(nameInvalid) || labels.invalid.length > 0 : visibilityInvalid)
+              }
               onClick={() => {
                 setError(null);
                 create.mutate(undefined, { onError: setError });
@@ -459,10 +498,12 @@ export function ConnectTargetWizard({
                 disabled={sshInstalling}
                 onClick={() => {
                   close(false);
-                  void navigate({
-                    to: "/t/$tenantSlug/targets/$targetId",
-                    params: { tenantSlug: tenant, targetId: target.id },
-                  });
+                  void (pool
+                    ? navigate({ to: "/platform/pool/$targetId", params: { targetId: target.id } })
+                    : navigate({
+                        to: "/t/$tenantSlug/targets/$targetId",
+                        params: { tenantSlug: tenant, targetId: target.id },
+                      }));
                 }}
               >
                 {t("machines:wizard.finish")}

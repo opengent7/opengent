@@ -292,5 +292,43 @@
       "home_writable": "Writable home directory",
       "runtime_running": "Runtime process"
     }
+  },
+  "pool": {
+    "connect": "Connect pool machine",
+    "machines": {
+      "title": "Pool machines",
+      "description": "Machines connected in the reserved system tenant platform-pool. Only Docker and Kubernetes / K3s are supported.",
+      "empty": "No resource pool machines yet",
+      "emptyDescription": "Connect a Docker host or K8s cluster, then grant it to tenants or plans."
+    },
+    "grants": {
+      "title": "Grants",
+      "description": "Pool machines available to a tenant = those granted to the tenant directly + those granted to its current plan.",
+      "count": "Grants",
+      "add": "Add grant",
+      "addTitle": "Add resource pool grant",
+      "addDescription": "Choose a machine, then grant it to one tenant or one plan.",
+      "target": "Machine",
+      "assignee": "Granted to",
+      "kind": "Grant to",
+      "created": "Created",
+      "kinds": {
+        "tenant": "Tenant",
+        "plan": "Plan"
+      },
+      "kindHelp": {
+        "tenant": "Only this tenant can use the machine.",
+        "plan": "Every tenant currently on this plan can use the machine."
+      },
+      "selectTenant": "Select tenant",
+      "selectPlan": "Select plan",
+      "saved": "Grant added",
+      "revoke": "Revoke",
+      "revoked": "Grant revoked",
+      "revokeTitle": "Revoke resource pool grant",
+      "revokeDescription": "After revoking, {assignee} can no longer create or schedule instances on {target}. Existing instances keep running, but cannot wake up on this machine after hibernating.",
+      "empty": "No grants yet",
+      "emptyDescription": "Once granted, the pool machine appears (read-only) in the tenant's machine list."
+    }
   }
 }

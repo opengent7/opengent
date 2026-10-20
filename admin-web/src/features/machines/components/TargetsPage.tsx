@@ -13,7 +13,9 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { targetsQuery } from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
+import { PoolBadge } from "~/features/machines/components/PoolBadge";
 import { TrustedHostBadge } from "~/features/machines/components/TrustedHostBadge";
+import { isReadOnlyPool } from "~/features/machines/pool";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -68,13 +70,16 @@ export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
       id: "name",
       header: t("fields.name"),
       cell: ({ row }) => (
-        <Link
-          to="/t/$tenantSlug/targets/$targetId"
-          params={{ tenantSlug: tenant, targetId: row.original.id }}
-          className="font-medium hover:underline"
-        >
-          {row.original.name}
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/t/$tenantSlug/targets/$targetId"
+            params={{ tenantSlug: tenant, targetId: row.original.id }}
+            className="font-medium hover:underline"
+          >
+            {row.original.name}
+          </Link>
+          {isReadOnlyPool(row.original, tenant) ? <PoolBadge /> : null}
+        </div>
       ),
     },
     {
@@ -107,7 +112,9 @@ export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
       header: t("fields.visibility"),
       meta: { label: t("fields.visibility") },
       cell: ({ row }) =>
-        row.original.visibility === "tenant" ? (
+        isReadOnlyPool(row.original, tenant) ? (
+          <span className="text-muted-foreground">{t("pool.visibility")}</span>
+        ) : row.original.visibility === "tenant" ? (
           <span className="text-muted-foreground">{t("visibility.tenant")}</span>
         ) : (
           <div className="flex flex-wrap gap-1">

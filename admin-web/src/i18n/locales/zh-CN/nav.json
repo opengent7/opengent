@@ -32,7 +32,8 @@
     "platformAudit": "跨租户审计",
     "systemSettings": "系统设置",
     "serviceAccounts": "服务账号",
-    "signupRequests": "注册申请"
+    "signupRequests": "注册申请",
+    "pool": "资源池"
   },
   "descriptions": {
     "usage": "资源用量报表与 CSV 导出。",
@@ -61,6 +62,7 @@
     "platformAudit": "全平台的操作记录。",
     "systemSettings": "域名、认证、邮件与平台品牌。",
     "serviceAccounts": "自动化身份、权限与 API 密钥。",
-    "signupRequests": "审批已验证邮箱的新租户注册申请。"
+    "signupRequests": "审批已验证邮箱的新租户注册申请。",
+    "pool": "平台托管的 Docker / K8s 机器，分配给租户或套餐使用。"
   }
 }
