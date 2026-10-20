@@ -53,6 +53,7 @@ var credentialResponseOperations = map[string]bool{
 	"CreateMyAPIToken":          true, // returns a personal token only at creation
 	"CreateServiceAccountKey":   true, // returns a service account key only at creation
 	"ConnectBreakGlassGrant":    true, // returns a one-time read-only pairing credential or assertion
+	"CreateMcpConnection":       true, // returns a one-time MCP connection assertion
 	"OpenInstancePreview":       true, // returns a preview URL carrying a one-time gateway ticket
 }
 

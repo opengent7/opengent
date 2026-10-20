@@ -6,6 +6,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -40,6 +41,25 @@ func (a *API) ConnectInstance(ctx context.Context, req gen.ConnectInstanceReques
 	}
 	return gen.ConnectInstance200JSONResponse{
 		EnvironmentUrl: out.EnvironmentURL, PairingUrl: out.PairingURL, PairingCredential: out.Credential, ExpiresAt: out.ExpiresAt,
+	}, nil
+}
+
+// CreateMcpConnection 为实例所有者签发 MCP 连接断言（M6 M，D-073）。
+func (a *API) CreateMcpConnection(ctx context.Context, req gen.CreateMcpConnectionRequestObject) (gen.CreateMcpConnectionResponseObject, error) {
+	if a.MCP == nil {
+		return nil, errs.New(errs.CodeUnavailable, "the MCP endpoint is not configured")
+	}
+	var in service.MCPConnectionInput
+	if req.Body != nil {
+		in.Access, in.Label = string(deref(req.Body.Access)), deref(req.Body.Label)
+	}
+	out, err := a.MCP.CreateConnection(ctx, req.Instance, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateMcpConnection200JSONResponse{
+		McpUrl: out.MCPURL, ExchangeUrl: out.ExchangeURL, Assertion: out.Assertion, ExpiresAt: out.ExpiresAt,
+		Access: out.Access, Label: out.Label,
 	}, nil
 }
 

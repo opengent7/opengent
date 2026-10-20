@@ -101,6 +101,8 @@ type SecurityPolicy struct {
 	AllowDirectModelKeys bool `json:"allow_direct_model_keys"`
 	// BreakGlassApproval 是受控访问的审批方式（需求文档 §7.3）：notify（默认，立即生效并通知所有者）或 owner_approval。
 	BreakGlassApproval string `json:"break_glass_approval"`
+	// AllowMCPEndpoint 允许实例所有者把实例作为 MCP 端点供外部 Agent 使用（M6 M，D-073）；默认关闭。
+	AllowMCPEndpoint bool `json:"allow_mcp_endpoint"`
 }
 
 // DefaultSecurityPolicy 是未设置时的策略：最低沙箱等级 standard，允许成员自行添加 Skill / MCP（§9.8 默认允许）。

@@ -270,6 +270,11 @@ export const operations = {
       path: "/instances/{instance}/gateway-tickets",
       operationId: "createGatewayTicket",
     },
+    createMcpConnection: {
+      method: "post",
+      path: "/instances/{instance}:mcp-connection",
+      operationId: "createMcpConnection",
+    },
     delete: { method: "delete", path: "/instances/{instance}", operationId: "deleteInstance" },
     get: { method: "get", path: "/instances/{instance}", operationId: "getInstance" },
     getOperation: { method: "get", path: "/operations/{operation}", operationId: "getOperation" },

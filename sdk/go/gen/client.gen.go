@@ -468,6 +468,33 @@ func (e CreateDesktopReleaseRequestPlatform) Valid() bool {
 	}
 }
 
+// Defines values for CreateMcpConnectionRequestAccess.
+const (
+	ApprovalRequired CreateMcpConnectionRequestAccess = "approval-required"
+	Auto             CreateMcpConnectionRequestAccess = "auto"
+	AutoAcceptEdits  CreateMcpConnectionRequestAccess = "auto-accept-edits"
+	FullAccess       CreateMcpConnectionRequestAccess = "full-access"
+	ReadOnly         CreateMcpConnectionRequestAccess = "read-only"
+)
+
+// Valid indicates whether the value is a known member of the CreateMcpConnectionRequestAccess enum.
+func (e CreateMcpConnectionRequestAccess) Valid() bool {
+	switch e {
+	case ApprovalRequired:
+		return true
+	case Auto:
+		return true
+	case AutoAcceptEdits:
+		return true
+	case FullAccess:
+		return true
+	case ReadOnly:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateMcpServerRequestKind.
 const (
 	CreateMcpServerRequestKindRemote CreateMcpServerRequestKind = "remote"
@@ -1775,12 +1802,15 @@ func (e RoleMappingRole) Valid() bool {
 
 // Defines values for RuntimeFeature.
 const (
+	McpAssertion  RuntimeFeature = "mcp_assertion"
 	TrustedIssuer RuntimeFeature = "trusted_issuer"
 )
 
 // Valid indicates whether the value is a known member of the RuntimeFeature enum.
 func (e RuntimeFeature) Valid() bool {
 	switch e {
+	case McpAssertion:
+		return true
 	case TrustedIssuer:
 		return true
 	default:
@@ -4051,6 +4081,18 @@ type CreateInstanceShareRequest struct {
 	Note              *string `json:"note,omitempty"`
 }
 
+// CreateMcpConnectionRequest defines model for CreateMcpConnectionRequest.
+type CreateMcpConnectionRequest struct {
+	// Access MCP 客户端会话的权限（与 T3 的 MCP 授权页相同），默认 `approval-required`
+	Access *CreateMcpConnectionRequestAccess `json:"access,omitempty"`
+
+	// Label 会话显示名（在客户端的会话列表中显示），默认 `OpenGent MCP`
+	Label *string `json:"label,omitempty"`
+}
+
+// CreateMcpConnectionRequestAccess MCP 客户端会话的权限（与 T3 的 MCP 授权页相同），默认 `approval-required`
+type CreateMcpConnectionRequestAccess string
+
 // CreateMcpServerRequest defines model for CreateMcpServerRequest.
 type CreateMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind               `json:"applicable_agents,omitempty"`
@@ -4934,6 +4976,20 @@ type MaintenanceWindow struct {
 	Start           string `json:"start"`
 }
 
+// McpConnection defines model for McpConnection.
+type McpConnection struct {
+	Access string `json:"access"`
+
+	// Assertion 一次性 MCP 连接断言（JWT，`typ=opengent-mcp+jwt`），只在此响应中出现
+	Assertion string `json:"assertion"`
+
+	// ExchangeUrl T3 平台模式的断言兑换端点，经 Gateway 访问，需要平台凭据
+	ExchangeUrl string    `json:"exchange_url"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	Label       string    `json:"label"`
+	McpUrl      string    `json:"mcp_url"`
+}
+
 // McpRemote defines model for McpRemote.
 type McpRemote struct {
 	Headers   *[]SecretValueRef  `json:"headers,omitempty"`
@@ -5540,7 +5596,8 @@ type RoleMapping struct {
 type RoleMappingRole string
 
 // RuntimeFeature Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
-// `:connect` 不再经实例内 og-init 签发配对凭据。
+// `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
+// `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。
 type RuntimeFeature string
 
 // RuntimeRollout defines model for RuntimeRollout.
@@ -6401,6 +6458,10 @@ type TenantSecurityPolicy struct {
 	// AllowDirectModelKeys 是否允许模型供应商以"直接注入"方式使用 Key（需求文档 §6.5，D-057）；省略时为 true。关闭时本租户不能存在直接注入的
 	// 供应商（否则 `INVALID_STATE`，`details.model_provider_ids` 列出它们），实例只经凭据代换使用模型。
 	AllowDirectModelKeys *bool `json:"allow_direct_model_keys,omitempty"`
+
+	// AllowMcpEndpoint 是否允许实例所有者把实例作为 MCP 端点供外部 Agent 使用（M6 M，D-073），默认 false；省略时保持当前值。变更通知租户全体
+	// 成员。开启后新启动的实例才注册 `/mcp`（运行中的实例重启后生效）。
+	AllowMcpEndpoint *bool `json:"allow_mcp_endpoint,omitempty"`
 
 	// AllowMemberCapabilities 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
 	AllowMemberCapabilities bool `json:"allow_member_capabilities"`
@@ -7364,6 +7425,12 @@ type KeepInstanceAwakeParams struct {
 
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// CreateMcpConnectionParams defines parameters for CreateMcpConnection.
+type CreateMcpConnectionParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // PinInstanceParams defines parameters for PinInstance.
@@ -8677,6 +8744,9 @@ type ArchiveInstanceJSONRequestBody = ArchiveInstanceRequest
 
 // KeepInstanceAwakeJSONRequestBody defines body for KeepInstanceAwake for application/json ContentType.
 type KeepInstanceAwakeJSONRequestBody = KeepAwakeRequest
+
+// CreateMcpConnectionJSONRequestBody defines body for CreateMcpConnection for application/json ContentType.
+type CreateMcpConnectionJSONRequestBody = CreateMcpConnectionRequest
 
 // RebuildInstanceJSONRequestBody defines body for RebuildInstance for application/json ContentType.
 type RebuildInstanceJSONRequestBody = RebuildInstanceRequest
@@ -10125,6 +10195,38 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /instances/{instance}:keep-awake (the `KeepInstanceAwake` operationId).
 	KeepInstanceAwake(ctx context.Context, instance InstancePath, params *KeepInstanceAwakeParams, body KeepInstanceAwakeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateMcpConnectionWithBody 生成 MCP 连接
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应。
+	// M6 M（D-073）：把实例作为 MCP 端点供外部 Agent 使用。只有实例所有者可以调用，服务账号与个人 API Token 不能调用
+	// （`PERMISSION_DENIED`）；租户安全策略 `allow_mcp_endpoint` 关闭时返回 `PERMISSION_DENIED`（`details.reason=mcp_endpoint_disabled`）；
+	// 实例的 Runtime 未声明 `mcp_assertion` 时返回 `INVALID_STATE`（`details.reason=runtime_unsupported`）。
+	// 返回一次性的 MCP 连接断言（2 分钟）。客户端带平台凭据向 `exchange_url` 提交 `{"assertion": …}`，T3 返回 `mcp-client`
+	// 会话令牌（默认 30 天，可在客户端吊销）。外部 MCP 客户端访问 `mcp_url` 时带两个请求头：`X-OpenGent-Authorization: Bearer
+	// <个人 API Token>`（`write` 范围）与 `Authorization: Bearer <mcp-client 令牌>`。断言只出现在响应中，不写日志与审计。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
+	CreateMcpConnectionWithBody(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateMcpConnection 生成 MCP 连接
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应。
+	// M6 M（D-073）：把实例作为 MCP 端点供外部 Agent 使用。只有实例所有者可以调用，服务账号与个人 API Token 不能调用
+	// （`PERMISSION_DENIED`）；租户安全策略 `allow_mcp_endpoint` 关闭时返回 `PERMISSION_DENIED`（`details.reason=mcp_endpoint_disabled`）；
+	// 实例的 Runtime 未声明 `mcp_assertion` 时返回 `INVALID_STATE`（`details.reason=runtime_unsupported`）。
+	// 返回一次性的 MCP 连接断言（2 分钟）。客户端带平台凭据向 `exchange_url` 提交 `{"assertion": …}`，T3 返回 `mcp-client`
+	// 会话令牌（默认 30 天，可在客户端吊销）。外部 MCP 客户端访问 `mcp_url` 时带两个请求头：`X-OpenGent-Authorization: Bearer
+	// <个人 API Token>`（`write` 范围）与 `Authorization: Bearer <mcp-client 令牌>`。断言只出现在响应中，不写日志与审计。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
+	CreateMcpConnection(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, body CreateMcpConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PinInstance 钉住实例
 	//
@@ -14608,6 +14710,58 @@ func (c *Client) KeepInstanceAwakeWithBody(ctx context.Context, instance Instanc
 // Corresponds with POST /instances/{instance}:keep-awake (the `KeepInstanceAwake` operationId).
 func (c *Client) KeepInstanceAwake(ctx context.Context, instance InstancePath, params *KeepInstanceAwakeParams, body KeepInstanceAwakeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewKeepInstanceAwakeRequest(c.Server, instance, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateMcpConnectionWithBody 生成 MCP 连接
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应。
+// M6 M（D-073）：把实例作为 MCP 端点供外部 Agent 使用。只有实例所有者可以调用，服务账号与个人 API Token 不能调用
+// （`PERMISSION_DENIED`）；租户安全策略 `allow_mcp_endpoint` 关闭时返回 `PERMISSION_DENIED`（`details.reason=mcp_endpoint_disabled`）；
+// 实例的 Runtime 未声明 `mcp_assertion` 时返回 `INVALID_STATE`（`details.reason=runtime_unsupported`）。
+// 返回一次性的 MCP 连接断言（2 分钟）。客户端带平台凭据向 `exchange_url` 提交 `{"assertion": …}`，T3 返回 `mcp-client`
+// 会话令牌（默认 30 天，可在客户端吊销）。外部 MCP 客户端访问 `mcp_url` 时带两个请求头：`X-OpenGent-Authorization: Bearer
+// <个人 API Token>`（`write` 范围）与 `Authorization: Bearer <mcp-client 令牌>`。断言只出现在响应中，不写日志与审计。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
+func (c *Client) CreateMcpConnectionWithBody(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateMcpConnectionRequestWithBody(c.Server, instance, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateMcpConnection 生成 MCP 连接
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应。
+// M6 M（D-073）：把实例作为 MCP 端点供外部 Agent 使用。只有实例所有者可以调用，服务账号与个人 API Token 不能调用
+// （`PERMISSION_DENIED`）；租户安全策略 `allow_mcp_endpoint` 关闭时返回 `PERMISSION_DENIED`（`details.reason=mcp_endpoint_disabled`）；
+// 实例的 Runtime 未声明 `mcp_assertion` 时返回 `INVALID_STATE`（`details.reason=runtime_unsupported`）。
+// 返回一次性的 MCP 连接断言（2 分钟）。客户端带平台凭据向 `exchange_url` 提交 `{"assertion": …}`，T3 返回 `mcp-client`
+// 会话令牌（默认 30 天，可在客户端吊销）。外部 MCP 客户端访问 `mcp_url` 时带两个请求头：`X-OpenGent-Authorization: Bearer
+// <个人 API Token>`（`write` 范围）与 `Authorization: Bearer <mcp-client 令牌>`。断言只出现在响应中，不写日志与审计。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
+func (c *Client) CreateMcpConnection(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, body CreateMcpConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateMcpConnectionRequest(c.Server, instance, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -24112,6 +24266,66 @@ func NewKeepInstanceAwakeRequestWithBody(server string, instance InstancePath, p
 
 			req.Header.Set("Idempotency-Key", headerParam1)
 		}
+
+	}
+
+	return req, nil
+}
+
+// NewCreateMcpConnectionRequest calls the generic CreateMcpConnection builder with application/json body
+func NewCreateMcpConnectionRequest(server string, instance InstancePath, params *CreateMcpConnectionParams, body CreateMcpConnectionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateMcpConnectionRequestWithBody(server, instance, params, "application/json", bodyReader)
+}
+
+// NewCreateMcpConnectionRequestWithBody constructs an http.Request for the CreateMcpConnection method, with any body, and a specified content type
+func NewCreateMcpConnectionRequestWithBody(server string, instance InstancePath, params *CreateMcpConnectionParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s:mcp-connection", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
 
 	}
 
@@ -35144,6 +35358,38 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /instances/{instance}:keep-awake (the `KeepInstanceAwake` operationId).
 	KeepInstanceAwakeWithResponse(ctx context.Context, instance InstancePath, params *KeepInstanceAwakeParams, body KeepInstanceAwakeJSONRequestBody, reqEditors ...RequestEditorFn) (*KeepInstanceAwakeResp, error)
 
+	// CreateMcpConnectionWithBodyWithResponse 生成 MCP 连接
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应。
+	// M6 M（D-073）：把实例作为 MCP 端点供外部 Agent 使用。只有实例所有者可以调用，服务账号与个人 API Token 不能调用
+	// （`PERMISSION_DENIED`）；租户安全策略 `allow_mcp_endpoint` 关闭时返回 `PERMISSION_DENIED`（`details.reason=mcp_endpoint_disabled`）；
+	// 实例的 Runtime 未声明 `mcp_assertion` 时返回 `INVALID_STATE`（`details.reason=runtime_unsupported`）。
+	// 返回一次性的 MCP 连接断言（2 分钟）。客户端带平台凭据向 `exchange_url` 提交 `{"assertion": …}`，T3 返回 `mcp-client`
+	// 会话令牌（默认 30 天，可在客户端吊销）。外部 MCP 客户端访问 `mcp_url` 时带两个请求头：`X-OpenGent-Authorization: Bearer
+	// <个人 API Token>`（`write` 范围）与 `Authorization: Bearer <mcp-client 令牌>`。断言只出现在响应中，不写日志与审计。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
+	CreateMcpConnectionWithBodyWithResponse(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateMcpConnectionResp, error)
+
+	// CreateMcpConnectionWithResponse 生成 MCP 连接
+	//
+	// 本接口返回仅展示一次的凭据，不缓存或重放响应。
+	// M6 M（D-073）：把实例作为 MCP 端点供外部 Agent 使用。只有实例所有者可以调用，服务账号与个人 API Token 不能调用
+	// （`PERMISSION_DENIED`）；租户安全策略 `allow_mcp_endpoint` 关闭时返回 `PERMISSION_DENIED`（`details.reason=mcp_endpoint_disabled`）；
+	// 实例的 Runtime 未声明 `mcp_assertion` 时返回 `INVALID_STATE`（`details.reason=runtime_unsupported`）。
+	// 返回一次性的 MCP 连接断言（2 分钟）。客户端带平台凭据向 `exchange_url` 提交 `{"assertion": …}`，T3 返回 `mcp-client`
+	// 会话令牌（默认 30 天，可在客户端吊销）。外部 MCP 客户端访问 `mcp_url` 时带两个请求头：`X-OpenGent-Authorization: Bearer
+	// <个人 API Token>`（`write` 范围）与 `Authorization: Bearer <mcp-client 令牌>`。断言只出现在响应中，不写日志与审计。
+	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
+	CreateMcpConnectionWithResponse(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, body CreateMcpConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateMcpConnectionResp, error)
+
 	// PinInstanceWithResponse 钉住实例
 	//
 	// 钉住的实例豁免长期未用回收（需求文档 §5.3.4）。项目管理员、租户管理员可操作（成员自行钉住随生命周期策略提供）；
@@ -42988,6 +43234,89 @@ func (r KeepInstanceAwakeResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r KeepInstanceAwakeResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateMcpConnectionResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *McpConnection
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CreateMcpConnectionResp) GetJSON200() *McpConnection {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateMcpConnectionResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateMcpConnectionResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateMcpConnectionResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateMcpConnectionResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateMcpConnectionResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CreateMcpConnectionResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateMcpConnectionResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateMcpConnectionResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateMcpConnectionResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateMcpConnectionResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -56288,6 +56617,50 @@ func (c *ClientWithResponses) KeepInstanceAwakeWithResponse(ctx context.Context,
 	return ParseKeepInstanceAwakeResp(rsp)
 }
 
+// CreateMcpConnectionWithBodyWithResponse 生成 MCP 连接
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应。
+// M6 M（D-073）：把实例作为 MCP 端点供外部 Agent 使用。只有实例所有者可以调用，服务账号与个人 API Token 不能调用
+// （`PERMISSION_DENIED`）；租户安全策略 `allow_mcp_endpoint` 关闭时返回 `PERMISSION_DENIED`（`details.reason=mcp_endpoint_disabled`）；
+// 实例的 Runtime 未声明 `mcp_assertion` 时返回 `INVALID_STATE`（`details.reason=runtime_unsupported`）。
+// 返回一次性的 MCP 连接断言（2 分钟）。客户端带平台凭据向 `exchange_url` 提交 `{"assertion": …}`，T3 返回 `mcp-client`
+// 会话令牌（默认 30 天，可在客户端吊销）。外部 MCP 客户端访问 `mcp_url` 时带两个请求头：`X-OpenGent-Authorization: Bearer
+// <个人 API Token>`（`write` 范围）与 `Authorization: Bearer <mcp-client 令牌>`。断言只出现在响应中，不写日志与审计。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
+func (c *ClientWithResponses) CreateMcpConnectionWithBodyWithResponse(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateMcpConnectionResp, error) {
+	rsp, err := c.CreateMcpConnectionWithBody(ctx, instance, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateMcpConnectionResp(rsp)
+}
+
+// CreateMcpConnectionWithResponse 生成 MCP 连接
+//
+// 本接口返回仅展示一次的凭据，不缓存或重放响应。
+// M6 M（D-073）：把实例作为 MCP 端点供外部 Agent 使用。只有实例所有者可以调用，服务账号与个人 API Token 不能调用
+// （`PERMISSION_DENIED`）；租户安全策略 `allow_mcp_endpoint` 关闭时返回 `PERMISSION_DENIED`（`details.reason=mcp_endpoint_disabled`）；
+// 实例的 Runtime 未声明 `mcp_assertion` 时返回 `INVALID_STATE`（`details.reason=runtime_unsupported`）。
+// 返回一次性的 MCP 连接断言（2 分钟）。客户端带平台凭据向 `exchange_url` 提交 `{"assertion": …}`，T3 返回 `mcp-client`
+// 会话令牌（默认 30 天，可在客户端吊销）。外部 MCP 客户端访问 `mcp_url` 时带两个请求头：`X-OpenGent-Authorization: Bearer
+// <个人 API Token>`（`write` 范围）与 `Authorization: Bearer <mcp-client 令牌>`。断言只出现在响应中，不写日志与审计。
+// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}:mcp-connection (the `CreateMcpConnection` operationId).
+func (c *ClientWithResponses) CreateMcpConnectionWithResponse(ctx context.Context, instance InstancePath, params *CreateMcpConnectionParams, body CreateMcpConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateMcpConnectionResp, error) {
+	rsp, err := c.CreateMcpConnection(ctx, instance, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateMcpConnectionResp(rsp)
+}
+
 // PinInstanceWithResponse 钉住实例
 //
 // 钉住的实例豁免长期未用回收（需求文档 §5.3.4）。项目管理员、租户管理员可操作（成员自行钉住随生命周期策略提供）；
@@ -64312,6 +64685,74 @@ func ParseKeepInstanceAwakeResp(rsp *http.Response) (*KeepInstanceAwakeResp, err
 			return nil, err
 		}
 		response.JSON422 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateMcpConnectionResp parses an HTTP response from a CreateMcpConnectionWithResponse call
+func ParseCreateMcpConnectionResp(rsp *http.Response) (*CreateMcpConnectionResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateMcpConnectionResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest McpConnection
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

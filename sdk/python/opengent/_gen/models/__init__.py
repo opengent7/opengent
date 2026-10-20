@@ -62,6 +62,8 @@ from .create_desktop_release_request import CreateDesktopReleaseRequest
 from .create_desktop_release_request_platform import CreateDesktopReleaseRequestPlatform
 from .create_instance_request import CreateInstanceRequest
 from .create_instance_share_request import CreateInstanceShareRequest
+from .create_mcp_connection_request import CreateMcpConnectionRequest
+from .create_mcp_connection_request_access import CreateMcpConnectionRequestAccess
 from .create_mcp_server_request import CreateMcpServerRequest
 from .create_mcp_server_request_kind import CreateMcpServerRequestKind
 from .create_mcp_server_request_scope import CreateMcpServerRequestScope
@@ -217,6 +219,7 @@ from .list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from .login_request import LoginRequest
 from .login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
 from .maintenance_window import MaintenanceWindow
+from .mcp_connection import McpConnection
 from .mcp_remote import McpRemote
 from .mcp_remote_transport import McpRemoteTransport
 from .mcp_server import McpServer
@@ -530,6 +533,8 @@ __all__ = (
     "CreateDesktopReleaseRequestPlatform",
     "CreateInstanceRequest",
     "CreateInstanceShareRequest",
+    "CreateMcpConnectionRequest",
+    "CreateMcpConnectionRequestAccess",
     "CreateMcpServerRequest",
     "CreateMcpServerRequestKind",
     "CreateMcpServerRequestScope",
@@ -672,6 +677,7 @@ __all__ = (
     "LoginRequest",
     "LoginRequestRefreshTokenDelivery",
     "MaintenanceWindow",
+    "McpConnection",
     "McpRemote",
     "McpRemoteTransport",
     "McpServer",

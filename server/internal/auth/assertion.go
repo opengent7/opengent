@@ -19,6 +19,9 @@ import (
 // ConnectAssertionType 是连接断言的 JWT typ，T3 Runtime 按它区分断言与其他令牌（需求文档 §7.3 受信签发方，R9）。
 const ConnectAssertionType = "opengent-connect+jwt"
 
+// MCPAssertionType 是 MCP 连接断言的 JWT typ（M6 M，D-073）。T3 只在 MCP 兑换端点接受它，配对兑换不接受，反之亦然。
+const MCPAssertionType = "opengent-mcp+jwt" //nolint:gosec // JWT typ，不是凭据
+
 // DefaultAssertionIssuer 是未配置 http.public_url 时断言的 iss。
 const DefaultAssertionIssuer = "urn:opengent:control-plane"
 
@@ -82,6 +85,24 @@ func (s *AssertionSigner) SignConnect(audience, subject string, scopes []string,
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
 	tok.Header["typ"] = ConnectAssertionType
+	signed, err := tok.SignedString(s.key)
+	if err != nil {
+		return ConnectAssertion{}, err
+	}
+	return ConnectAssertion{Token: signed, ID: jti, ExpiresAt: exp}, nil
+}
+
+// SignMCP 为实例 audience 签发 MCP 连接断言：sub 是实例所有者，access 是 MCP 客户端会话的权限，label 是会话显示名。
+// 有效期与连接断言相同；T3 兑换时消费 jti，只能使用一次。
+func (s *AssertionSigner) SignMCP(audience, subject, access, label string) (ConnectAssertion, error) {
+	now := s.clock.Now().UTC().Truncate(time.Second)
+	exp := now.Add(ConnectAssertionTTL)
+	jti := ids.New(ids.ConnectAssertion)
+	tok := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+		"iss": s.issuer, "aud": audience, "sub": subject, "jti": jti,
+		"iat": now.Unix(), "exp": exp.Unix(), "access": access, "label": label,
+	})
+	tok.Header["typ"] = MCPAssertionType
 	signed, err := tok.SignedString(s.key)
 	if err != nil {
 		return ConnectAssertion{}, err

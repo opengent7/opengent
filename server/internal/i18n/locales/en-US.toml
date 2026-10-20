@@ -276,6 +276,19 @@ other = """Hello,
 
 The owner of instance {{.Instance}} did not approve before the deadline, so your break-glass request was denied automatically.
 """
+[notification.mcp_endpoint_policy_changed.title]
+other = "{{if .Enabled}}Instances can now be used as MCP endpoints{{else}}MCP endpoints on instances were turned off{{end}}"
+[notification.mcp_endpoint_policy_changed.body]
+other = "An admin of {{.Tenant}} {{if .Enabled}}allowed instance owners to use their instances as MCP endpoints for external agents. It takes effect after the instance restarts, and only you can create a connection for your instance{{else}}turned off MCP endpoints on instances, so external agents can no longer connect to your instance{{end}}."
+[mail.mcp_endpoint_policy_changed.subject]
+other = "{{if .Enabled}}Instances can now be used as MCP endpoints{{else}}MCP endpoints on instances were turned off{{end}}"
+[mail.mcp_endpoint_policy_changed.body]
+other = """Hello,
+
+An admin of {{.Tenant}} {{if .Enabled}}allowed instance owners to use their instances as MCP endpoints for external agents. It takes effect after the instance restarts. Only the instance owner can create a connection, and it can be revoked at any time in the client{{else}}turned off MCP endpoints on instances, so external agents can no longer connect to your instance{{end}}.
+
+{{.URL}}
+"""
 [notification.break_glass_policy_changed.title]
 other = "Break-glass approval setting changed"
 [notification.break_glass_policy_changed.body]

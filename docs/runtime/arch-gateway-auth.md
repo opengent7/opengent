@@ -1,8 +1,8 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-20（M6 P：端口预览）
-> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/gateway/preview.go、server/internal/service/instance_preview.go、server/internal/runtimeagent/preview.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go
+> 最后核对：2026-10-20（M6 M：MCP 端点）
+> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/gateway/preview.go、server/internal/service/instance_preview.go、server/internal/runtimeagent/preview.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go、server/internal/gateway/mcp.go、server/internal/service/mcp_endpoint.go
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
 
@@ -78,6 +78,20 @@ Gateway 按 `Host` 分流：
 - WebSocket 原样透传，每个实例最多 20 条并发连接（超出 `RATE_LIMITED`）；HTTP 响应头超时 300 秒。连接建立后，Gateway 每 30 秒以原用户、平台登录会话和实例重新执行完整平台层鉴权，重验本身不唤醒实例。会话吊销、账号停用、成员移除、租户停用、实例删除或所有权转移时，Gateway 取消代理上下文并关闭连接，同时经 Runtime Agent 吊销该实例内的全部 T3 会话；吊销调用幂等，失败时最多重试 3 次并记录错误。临时数据库或网络错误以及实例停止、休眠、不可用等状态变化同样按失效关闭 WebSocket，但不会据此吊销 Runtime 会话。
 - 会触发策略停止的授权变化（停用租户或成员、归档项目、移出项目成员）在同一数据库事务中递增实例的待撤销版本，包含已经停止或休眠但仍保留工作卷的实例；实例删除也会递增该版本。生命周期控制器先向 Runtime Agent 撤销会话，再向 Node 下发 Stop；Runtime 暂不可达时最多尝试 3 次，之后保留版本并继续停止。下次启动时必须在下发 T3 配置前成功消费该版本，否则实例不能进入就绪状态。消费使用版本比较更新，撤销调用期间发生的更新不会被旧调用结果清除。
 - 客户端取消的请求（例如页面跳转）不记录为错误。
+
+## MCP 端点（M6 M，D-073）
+
+把实例作为 MCP 端点供外部 Agent 使用。租户安全策略 `allow_mcp_endpoint` 默认关闭；修改时通知租户全体成员，并写审计 `setTenantSecurityPolicy`。
+
+- **启动配置：** 策略开启、且实例的 Runtime 版本同时声明 `trusted_issuer` 与 `mcp_assertion` 时，实例启动配置带 `T3CODE_MCP_ENDPOINT=1`，T3 注册 `/mcp` 与断言兑换端点 `/api/opengent/mcp-client-session`。运行中的实例重启后生效。
+- **连接：** 所有者调用 `POST /instances/{id}:mcp-connection`（只接受登录会话，不接受服务账号与个人 API Token），得到 `mcp_url`、`exchange_url` 与一次性 MCP 连接断言。
+  - 断言用 R9 的签名密钥签发，`typ=opengent-mcp+jwt`，`aud` 为实例，带 `access`（MCP 客户端会话的权限，默认 `approval-required`）与 `label`，2 分钟有效。
+  - 审计 `createMcpConnection` 只记录断言 ID、权限与显示名。
+  - 客户端带平台凭据向 `exchange_url` 提交断言，T3 消费 `jti` 后签发 `mcp-client` 会话（30 天，可在客户端吊销）。连接断言与 MCP 断言互不接受。
+- **Gateway：** 路径先清理（`path.Clean`、转小写）再判断，`//mcp`、`/./mcp` 之类的写法按 `/mcp` 处理。
+  - `/oauth/mcp/*` 与 `/.well-known/oauth-protected-resource/mcp`（T3 的浏览器授权与发现）一律 `404`。浏览器授权依赖平台 Cookie 之外的会话，放行会绕过 D-038。
+  - `/mcp` 与兑换端点只在租户策略开启时放行，只允许所有者本人：受控访问与分享的持有人、WebSocket 升级、策略关闭都返回 `404`，与 T3 未注册该端点时一致。关闭策略后，运行中的实例虽仍注册了 `/mcp`，Gateway 立即拒绝。
+  - `/mcp` 额外接受个人 API Token（`X-OpenGent-Authorization: Bearer ogt_…`，需要 `write` 范围，只读 Token 返回 `403`），因为外部 MCP 客户端只能配置静态请求头。其他路径（包括兑换端点）仍只接受登录会话的 Access Token。T3 的 `Authorization`（`mcp-client` 令牌）原样转发。
 
 ## 端口预览（M6 P）
 

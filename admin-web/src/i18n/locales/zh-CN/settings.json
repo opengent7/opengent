@@ -110,7 +110,9 @@
     "breakGlassApproval": "受控访问审批方式",
     "breakGlassNotify": "立即生效并通知所有者",
     "breakGlassOwnerApproval": "需所有者审批（30 分钟内，超时自动拒绝）",
-    "breakGlassApprovalWarning": "更改审批方式会通过站内信和邮件通知租户全体成员。"
+    "breakGlassApprovalWarning": "更改审批方式会通过站内信和邮件通知租户全体成员。",
+    "mcpEndpoint": "允许把实例作为 MCP 端点",
+    "mcpEndpointHelp": "开启后，成员可以在客户端为自己的实例生成 MCP 连接，供外部 Agent 调用（只有实例所有者本人，需要个人 API Token）。实例重启后生效；关闭后立即拒绝外部连接。更改会通过站内信和邮件通知租户全体成员。"
   },
   "plan": {
     "title": "套餐与用量",

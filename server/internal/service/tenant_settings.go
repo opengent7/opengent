@@ -42,8 +42,9 @@ func (s *TenantService) SetBranding(ctx context.Context, b domain.Branding) (*Te
 }
 
 // SetSecurityPolicy 替换当前租户的安全策略（租户管理员）。提高最低沙箱等级时，本租户不能存在低于该等级的实例规格。
-// BreakGlassApproval 为空时保持当前值；它变化时通知租户全体成员（站内信与邮件，需求文档 §7.3）。
-func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy) (*TenantView, error) {
+// BreakGlassApproval 为空时保持当前值；它变化时通知租户全体成员（站内信与邮件，需求文档 §7.3）。allowMCP 为 nil 时保持
+// 当前值（旧客户端不知道这一项）；它变化时同样通知全体成员（M6 M，D-073）。
+func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, allowMCP *bool) (*TenantView, error) {
 	if p.BreakGlassApproval != "" {
 		if err := p.Validate(); err != nil {
 			field := "min_sandbox_level"
@@ -59,6 +60,10 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		"min_sandbox_level": p.MinSandboxLevel, "allow_member_capabilities": p.AllowMemberCapabilities,
 		"allow_direct_model_keys": p.AllowDirectModelKeys, "break_glass_approval": p.BreakGlassApproval,
 	}
+	if allowMCP != nil {
+		p.AllowMCPEndpoint = *allowMCP
+	}
+	params["allow_mcp_endpoint"] = p.AllowMCPEndpoint
 	var mails []pendingNotice
 	v, err := s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error {
 		raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
@@ -73,10 +78,23 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			p.BreakGlassApproval = cur.BreakGlassApproval
 			params["break_glass_approval"] = p.BreakGlassApproval
 		}
+		if allowMCP == nil {
+			p.AllowMCPEndpoint = cur.AllowMCPEndpoint
+			params["allow_mcp_endpoint"] = p.AllowMCPEndpoint
+		}
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
-			if mails, err = s.notifyBreakGlassPolicy(ctx, q, tenantID, p.BreakGlassApproval); err != nil {
+			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",
+				map[string]any{"OwnerApproval": p.BreakGlassApproval == domain.BreakGlassOwnerApproval}); err != nil {
 				return err
 			}
+		}
+		if p.AllowMCPEndpoint != cur.AllowMCPEndpoint {
+			more, err := s.notifyPolicy(ctx, q, tenantID, "mcp_endpoint_policy_changed", "mcp_endpoint.policy_changed",
+				map[string]any{"Enabled": p.AllowMCPEndpoint})
+			if err != nil {
+				return err
+			}
+			mails = append(mails, more...)
 		}
 		if !p.AllowDirectModelKeys {
 			direct, err := q.ListDirectModelProviderIDs(ctx, tenantID)
@@ -125,8 +143,9 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 	return v, nil
 }
 
-// notifyBreakGlassPolicy 给租户全体有效成员写站内信，返回提交后要发送的邮件。
-func (s *TenantService) notifyBreakGlassPolicy(ctx context.Context, q *sqlc.Queries, tenantID, mode string) ([]pendingNotice, error) {
+// notifyPolicy 在安全策略的某项变化时给租户全体有效成员写站内信（模板 key，通知类型 typ），返回提交后要发送的邮件。
+// data 之外模板还能用 Tenant 与 URL。
+func (s *TenantService) notifyPolicy(ctx context.Context, q *sqlc.Queries, tenantID, key, typ string, extra map[string]any) ([]pendingNotice, error) {
 	if s.notifier == nil {
 		return nil, nil
 	}
@@ -139,21 +158,24 @@ func (s *TenantService) notifyBreakGlassPolicy(ctx context.Context, q *sqlc.Quer
 		return nil, err
 	}
 	now := time.Now().UTC()
-	data := map[string]any{"Tenant": t.Name, "OwnerApproval": mode == domain.BreakGlassOwnerApproval, "URL": s.notifier.Link("/")}
+	data := map[string]any{"Tenant": t.Name, "URL": s.notifier.Link("/")}
+	for k, v := range extra {
+		data[k] = v
+	}
 	out := make([]pendingNotice, 0, len(members))
 	for _, m := range members {
 		locale := i18n.Resolve(m.Locale.String)
-		title, body, err := s.notifier.Render("break_glass_policy_changed", locale, data)
+		title, body, err := s.notifier.Render(key, locale, data)
 		if err != nil {
 			return nil, err
 		}
 		if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
-			ID: ids.New(ids.Notification), UserID: m.ID, TenantID: text(tenantID), Type: "break_glass.policy_changed",
+			ID: ids.New(ids.Notification), UserID: m.ID, TenantID: text(tenantID), Type: typ,
 			Title: title, Body: body, Data: []byte(`{}`), CreatedAt: ts(now),
 		}); err != nil {
 			return nil, err
 		}
-		out = append(out, pendingNotice{to: m.Email, locale: locale, key: "break_glass_policy_changed", data: data})
+		out = append(out, pendingNotice{to: m.Email, locale: locale, key: key, data: data})
 	}
 	return out, nil
 }

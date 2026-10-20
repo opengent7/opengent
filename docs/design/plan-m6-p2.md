@@ -17,7 +17,7 @@
 | B | 不需要单独实施 | — | SSH 目标 bubblewrap：D-065 之后 SSH 实例已经以 `RootDirectory=`（只读镜像 rootfs）+ 只绑定家目录与工作区运行，Agent 进程本来就看不到主机文件系统，bubblewrap 只会重复这层隔离（见第九节） |
 | L | 未开始 | — | LLM 代理：产品负责人 2026-10-20 确认方案；先按当前代码核对并更新 `plan-model-gateway-plugins.md`，再按其阶段 0 开工 |
 | R | 已完成 | #163、#165、#166、#168 | 平台资源池服务端：保留系统租户 `platform-pool`、`target_pool_grants`（租户 / 套餐）、只读 RLS 策略、跨租户容量函数与咨询锁、先自有机器后资源池的调度、强制 gVisor、只允许代换、`/pool-grants` 接口、节点上报按租户处理（D-072）。真实验收（2026-10-20，办公室测试机，`E2E_POOL=1`）：资源池 Docker 机器分配给租户、实例以 runsc 运行、M1a 全流程与出站检查通过；顺带修复 gVisor 实例无法解析域名（Docker 内置 DNS 在 runsc 下不可用）。用量按 `target_scope` 区分资源池（与快照存储计量同一 PR）。Admin Web（#168）：平台区资源池页面（接入、分配、详情维护），租户区机器列表显示只读的资源池机器。三处规则保持现状（产品负责人 2026-10-20 确认）：撤销分配后已有实例不能再唤醒到该机器，需重建；先用自有机器再用资源池，租户不能选择优先资源池；资源池用量只做统计、不单独计价 |
-| M | 未开始 | — | MCP 端点：采用方案 A（D-073，第七节）：平台签发 MCP 连接断言，t3code 兑换为 mcp-client 会话 |
+| M | 进行中 | #172 | MCP 端点，方案 A（D-073，第七节）。服务端（#172）：`allow_mcp_endpoint` 策略（省略保持、变更通知全员）、Runtime 能力 `mcp_assertion`、`:mcp-connection` 签发 `opengent-mcp+jwt` 断言、启动配置注入 `T3CODE_MCP_ENDPOINT`、Gateway 只在策略开启时放行 `/mcp` 与兑换端点（只限所有者，`/mcp` 接受个人 API Token，`/oauth/mcp/*` 一律 404）、Admin Web 策略开关。剩余：t3code 兑换端点、客户端"生成 MCP 连接"界面、真实 Runtime 上用 MCP 客户端完成一次 `tools/list` |
 | A | 设计已细化 | — | 更多 Agent：只上架经审核、能用 API Key 的 ACP Agent（D-074，第八节）。平台按固定版本与摘要安装，以 `source: "local"` 写入 T3 设置；先 Qwen Code（复用 `openai` 供应商），再 Gemini（新增 `gemini` 供应商类型）；拆为 A1–A4 |
 | W | 已完成 | #170 | 企业微信取不到邮箱（D-075）：企业微信客户端内打开登录页（UA 含 `wxwork`）时改用 `snsapi_privateinfo` 网页授权，经 `user_ticket` 读取邮箱；扫码登录取不到邮箱时提示在企业微信内打开（`sso_error=wecom_open_in_app`）。开放平台地址可配置 `idp.wecom_open_url`。真实应用验收需要测试应用 |
 | S1 | 已完成 | #151 | 只读分享：`kind=share` 授权、所有者创建、项目成员校验、Gateway 要求被分享人仍在项目中、分享标签吊销、通知；成员客户端 t3code#36（分享管理与"分享给我"） |

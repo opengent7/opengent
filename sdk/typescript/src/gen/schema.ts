@@ -3352,6 +3352,38 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/instances/{instance}:mcp-connection": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 生成 MCP 连接
+     * @description 本接口返回仅展示一次的凭据，不缓存或重放响应。
+     *     M6 M（D-073）：把实例作为 MCP 端点供外部 Agent 使用。只有实例所有者可以调用，服务账号与个人 API Token 不能调用
+     *     （`PERMISSION_DENIED`）；租户安全策略 `allow_mcp_endpoint` 关闭时返回 `PERMISSION_DENIED`（`details.reason=mcp_endpoint_disabled`）；
+     *     实例的 Runtime 未声明 `mcp_assertion` 时返回 `INVALID_STATE`（`details.reason=runtime_unsupported`）。
+     *     返回一次性的 MCP 连接断言（2 分钟）。客户端带平台凭据向 `exchange_url` 提交 `{"assertion": …}`，T3 返回 `mcp-client`
+     *     会话令牌（默认 30 天，可在客户端吊销）。外部 MCP 客户端访问 `mcp_url` 时带两个请求头：`X-OpenGent-Authorization: Bearer
+     *     <个人 API Token>`（`write` 范围）与 `Authorization: Bearer <mcp-client 令牌>`。断言只出现在响应中，不写日志与审计。
+     *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`INVALID_STATE`。
+     */
+    post: operations["createMcpConnection"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/instances/{instance}/gateway-tickets": {
     parameters: {
       query?: never;
@@ -5341,6 +5373,30 @@ export interface components {
       /** @description 深色背景使用的 Logo */
       logo_dark_asset_id?: string;
     };
+    CreateMcpConnectionRequest: {
+      /**
+       * @description MCP 客户端会话的权限（与 T3 的 MCP 授权页相同），默认 `approval-required`
+       * @enum {string}
+       */
+      access?: "read-only" | "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+      /** @description 会话显示名（在客户端的会话列表中显示），默认 `OpenGent MCP` */
+      label?: string;
+    };
+    McpConnection: {
+      /** Format: uri */
+      mcp_url: string;
+      /**
+       * Format: uri
+       * @description T3 平台模式的断言兑换端点，经 Gateway 访问，需要平台凭据
+       */
+      exchange_url: string;
+      /** @description 一次性 MCP 连接断言（JWT，`typ=opengent-mcp+jwt`），只在此响应中出现 */
+      assertion: string;
+      /** Format: date-time */
+      expires_at: string;
+      access: string;
+      label: string;
+    };
     TenantSecurityPolicy: {
       /** @enum {string} */
       min_sandbox_level: "standard" | "gvisor" | "kata";
@@ -5357,6 +5413,11 @@ export interface components {
        * @enum {string}
        */
       break_glass_approval?: "notify" | "owner_approval";
+      /**
+       * @description 是否允许实例所有者把实例作为 MCP 端点供外部 Agent 使用（M6 M，D-073），默认 false；省略时保持当前值。变更通知租户全体
+       *     成员。开启后新启动的实例才注册 `/mcp`（运行中的实例重启后生效）。
+       */
+      allow_mcp_endpoint?: boolean;
     };
     BrandAssetUpload: {
       /** @enum {string} */
@@ -5879,10 +5940,11 @@ export interface components {
     };
     /**
      * @description Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
-     *     `:connect` 不再经实例内 og-init 签发配对凭据。
+     *     `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
+     *     `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。
      * @enum {string}
      */
-    RuntimeFeature: "trusted_issuer";
+    RuntimeFeature: "trusted_issuer" | "mcp_assertion";
     Notification: {
       id: string;
       /** @description 通知类型，例如 member.joined */
@@ -14308,6 +14370,57 @@ export interface operations {
           "application/json": components["schemas"]["ConnectResponse"];
         };
       };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  createMcpConnection: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "access": "approval-required",
+         *       "label": "Claude Desktop"
+         *     }
+         */
+        "application/json": components["schemas"]["CreateMcpConnectionRequest"];
+      };
+    };
+    responses: {
+      /** @description MCP 连接信息 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "mcp_url": "https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com/mcp",
+           *       "exchange_url": "https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com/api/opengent/mcp-client-session",
+           *       "assertion": "eyJhbGciOiJFZERTQSIsInR5cCI6Im9wZW5nZW50LW1jcCtqd3QifQ.e30.c2ln",
+           *       "expires_at": "2026-10-20T08:02:00Z",
+           *       "access": "approval-required",
+           *       "label": "Claude Desktop"
+           *     }
+           */
+          "application/json": components["schemas"]["McpConnection"];
+        };
+      };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];

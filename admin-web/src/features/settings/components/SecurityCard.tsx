@@ -34,20 +34,25 @@ type Policy = components["schemas"]["TenantSecurityPolicy"];
 type SecurityCardProps = { tenant: Tenant };
 const LEVELS = ["standard", "gvisor", "kata"] as const;
 
-/** 安全策略（需求文档 §6.8.5）：最低沙箱等级、是否允许成员自行添加 Skill / MCP、是否允许直接注入模型 Key（D-057）。 */
+/**
+ * 安全策略（需求文档 §6.8.5）：最低沙箱等级、是否允许成员自行添加 Skill / MCP、是否允许直接注入模型 Key（D-057）、
+ * 受控访问审批方式、是否允许把实例作为 MCP 端点（M6 M，D-073）。
+ */
 export function SecurityCard({ tenant }: SecurityCardProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [p, setP] = useState<Policy>({
     ...tenant.security_policy,
     allow_direct_model_keys: tenant.security_policy.allow_direct_model_keys ?? true,
     break_glass_approval: tenant.security_policy.break_glass_approval ?? "notify",
+    allow_mcp_endpoint: tenant.security_policy.allow_mcp_endpoint ?? false,
   });
   const [error, setError] = useState<unknown>(null);
   const dirty =
     p.min_sandbox_level !== tenant.security_policy.min_sandbox_level ||
     p.allow_member_capabilities !== tenant.security_policy.allow_member_capabilities ||
     p.allow_direct_model_keys !== (tenant.security_policy.allow_direct_model_keys ?? true) ||
-    p.break_glass_approval !== (tenant.security_policy.break_glass_approval ?? "notify");
+    p.break_glass_approval !== (tenant.security_policy.break_glass_approval ?? "notify") ||
+    p.allow_mcp_endpoint !== (tenant.security_policy.allow_mcp_endpoint ?? false);
   const save = useApiMutation({
     mutationFn: () => api.tenants.setSecurityPolicy({ path: { tenant: tenant.slug }, body: p }),
     invalidate: [tenantKeys.detail(tenant.slug)],
@@ -147,6 +152,19 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
               }}
             />
             <FieldDescription>{t("settings:security.breakGlassApprovalWarning")}</FieldDescription>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="allow-mcp-endpoint"
+              checked={p.allow_mcp_endpoint ?? false}
+              onCheckedChange={(c) => setP({ ...p, allow_mcp_endpoint: c })}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="allow-mcp-endpoint">
+                {t("settings:security.mcpEndpoint")}
+              </FieldLabel>
+              <FieldDescription>{t("settings:security.mcpEndpointHelp")}</FieldDescription>
+            </FieldContent>
           </Field>
         </FieldGroup>
       </CardContent>
