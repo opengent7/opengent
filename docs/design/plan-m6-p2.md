@@ -13,7 +13,7 @@
 | J | 已完成 | #153 | 定时任务：改为使用 T3 自带的定时任务，平台只负责到期前唤醒（og-init 只读查询下次运行时间 → 活跃度 → 休眠时记下 → 运行前 3 分钟系统唤醒；15 分钟内有任务不休眠）。与 PRD"由平台实现"的写法不同，见 `用户待确认下.md` |
 | P | 已完成 | #152 | 端口预览：独立预览域名与 `og_pv` Cookie、所有者限定、ALPN / SNI 指定端口、旧版 Runtime Agent 拒绝；顺带修复受控访问 `:connect` 声明了 `Idempotency-Key` 导致一次性凭据可能被缓存重放的问题。成员客户端 t3code#37（实例详情中的端口预览）。真实环境验证（2026-10-20，办公室测试机上的 D2 平台）：实例内 `python3 -m http.server 5173` 经预览域名访问成功，无 Cookie 401，Runtime Agent 自身端口被拒绝 |
 | C1 | 已完成 | #154 | t3code 子模块更新到 2d87371ee（分享与端口预览界面），制品发布，真实 Runtime 回归 |
-| K | 已完成 | 待定 | Kata（K8s）：平台原来只认 `kata-runtime` handler，kata-deploy 安装的集群（`kata-qemu` 等）调度不上；改为按优先级映射通用 Kata handler。真实验证：办公测试机 K3s + Kata 4.2.0，实例以 `kata-qemu` 运行，M5 检查通过 |
+| K | 已完成 | #161 | Kata（K8s）：平台原来只认 `kata-runtime` handler，kata-deploy 安装的集群（`kata-qemu` 等）调度不上；改为按优先级映射通用 Kata handler。真实验证：办公测试机 K3s + Kata 4.2.0，实例以 `kata-qemu` 运行，M5 检查通过 |
 | L | 未开始 | — | LLM 代理：`plan-model-gateway-plugins.md` 评审通过后开工 |
 | R | 未开始 | — | 平台资源池：需要确认 SaaS 需求后先写设计；gVisor 验收需要测试机 |
 | M | 暂缓 | — | MCP 端点：T3 的浏览器授权流程经 Gateway 走不通，需要你选认证方案（见 `用户待确认下.md`） |
