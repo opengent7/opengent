@@ -56,6 +56,17 @@ if [ "$MODE" = "ssh" ]; then
   free_gb="$(df -Pk "$DATA_DIR" | awk 'NR==2 {print int($4/1024/1024)}')"
   [ "${free_gb:-0}" -ge "$MIN_FREE_GB" ] || fail "at least ${MIN_FREE_GB} GiB free space is required under ${DATA_DIR} (found ${free_gb} GiB)"
   log "host checks passed: systemd ${systemd_version}, cgroup v2, ${free_gb} GiB free, virt=$(systemd-detect-virt 2>/dev/null || echo unknown)"
+  # SELinux（Rocky / RHEL / Alma 等）：systemd 只执行可执行类型的文件，/var/lib 下默认的 var_lib_t 会让实例单元
+  # 以 203/EXEC 失败。把 Runtime 镜像的展平目录标为 bin_t（持久的 fcontext 规则，之后新展平的镜像继承该标签）；
+  # 由 bin_t 启动的实例单元与普通系统服务一样不受限制，家目录与工作区保持原有标签。
+  if command -v selinuxenabled >/dev/null && selinuxenabled; then
+    command -v semanage >/dev/null || fail "SELinux is enabled: install semanage first (dnf install policycoreutils-python-utils)"
+    mkdir -p "${DATA_DIR}/runtimes"
+    rule="${DATA_DIR%/}/runtimes(/.*)?"
+    semanage fcontext -a -t bin_t "$rule" 2>/dev/null || semanage fcontext -m -t bin_t "$rule"
+    restorecon -R "${DATA_DIR}/runtimes"
+    log "SELinux is enforcing: labeled ${DATA_DIR}/runtimes as bin_t"
+  fi
 fi
 if [ "$MODE" = "docker" ]; then
 # 路由实例的主隔离边界（nftables 表 inet opengent）需要 nft；缺少时尝试用系统包管理器安装。

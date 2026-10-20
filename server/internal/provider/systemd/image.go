@@ -71,7 +71,8 @@ func pullRootfs(ctx context.Context, dir, image string, insecure []string) (stri
 	final := filepath.Join(dir, rootfsName(digest.String()))
 	rootfs := filepath.Join(final, "rootfs")
 	if _, err := os.Stat(filepath.Join(final, completeMarker)); err == nil {
-		return rootfs, nil
+		// 之前展平的 rootfs 可能缺少挂载点（旧版本），补齐是幂等的。
+		return rootfs, ensureMountPoints(rootfs)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // 只读 rootfs 的父目录
 		return "", err
@@ -88,6 +89,9 @@ func pullRootfs(ctx context.Context, dir, image string, insecure []string) (stri
 	defer func() { _ = rc.Close() }()
 	if err := extract(ctx, rc, filepath.Join(tmp, "rootfs")); err != nil {
 		return "", fmt.Errorf("unpack %s: %w", image, err)
+	}
+	if err := ensureMountPoints(filepath.Join(tmp, "rootfs")); err != nil {
+		return "", fmt.Errorf("prepare mount points in %s: %w", image, err)
 	}
 	if err := os.WriteFile(filepath.Join(tmp, completeMarker), []byte(digest.String()+"\n"), 0o644); err != nil { //nolint:gosec // 非机密标记
 		return "", err
@@ -184,4 +188,30 @@ func extract(ctx context.Context, r io.Reader, dst string) error {
 			_ = root.Chmod(p, mode|map[bool]fs.FileMode{true: fs.ModeDir}[h.Typeflag == tar.TypeDir])
 		}
 	}
+}
+
+// ensureMountPoints 在 rootfs 中创建单元需要的挂载点（已存在的路径，包括符号链接，保持不变）。
+func ensureMountPoints(rootfs string) error {
+	for _, d := range mountPointDirs {
+		p := filepath.Join(rootfs, d)
+		if _, err := os.Lstat(p); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(p, 0o755); err != nil { //nolint:gosec // 挂载点目录，挂载后由 tmpfs / 绑定挂载覆盖
+			return err
+		}
+	}
+	for _, f := range mountPointFiles {
+		p := filepath.Join(rootfs, f)
+		if _, err := os.Lstat(p); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // 挂载点的父目录
+			return err
+		}
+		if err := os.WriteFile(p, nil, 0o644); err != nil { //nolint:gosec // 空的挂载点文件
+			return err
+		}
+	}
+	return nil
 }

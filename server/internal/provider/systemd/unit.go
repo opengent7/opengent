@@ -46,6 +46,13 @@ type UnitSpec struct {
 	Identity     Identity
 }
 
+// 单元在 rootfs 中挂载的目标（BindPaths / BindReadOnlyPaths / TemporaryFileSystem）。展平镜像时预先创建：
+// SELinux 主机上 rootfs 标为 bin_t，systemd 不能在其中创建挂载点（单元以 226/NAMESPACE 失败）。
+var (
+	mountPointFiles = []string{"etc/passwd", "etc/group", "etc/resolv.conf", "etc/hosts"}
+	mountPointDirs  = []string{"home/agent", "workspace", "run/opengent", "var/lib/opengent-runtime", "tmp", "var/tmp"}
+)
+
 // UnitName 返回实例的单元名（实例 ID 只含字母数字与下划线，单元名中用连字符）。
 func UnitName(instanceID string) string {
 	return "opengent-instance-" + strings.ToLower(strings.ReplaceAll(instanceID, "_", "-")) + ".service"

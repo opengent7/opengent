@@ -91,3 +91,35 @@ func TestInsecureRegistry(t *testing.T) {
 		t.Fatal("configured insecure registry")
 	}
 }
+
+func TestEnsureMountPoints(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc", "passwd"), []byte("root:x:0:0::/root:/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../run/resolv.conf", filepath.Join(root, "etc", "resolv.conf")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // 幂等
+		if err := ensureMountPoints(root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range mountPointDirs {
+		if st, err := os.Stat(filepath.Join(root, d)); err != nil || !st.IsDir() {
+			t.Errorf("dir %s: %v", d, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "etc", "passwd")); len(b) == 0 { //nolint:gosec // 测试临时目录
+		t.Error("existing files must be kept")
+	}
+	if fi, err := os.Lstat(filepath.Join(root, "etc", "resolv.conf")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("existing symlinks must be kept")
+	}
+	if fi, err := os.Stat(filepath.Join(root, "etc", "hosts")); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("hosts mount point: %v", err)
+	}
+}
