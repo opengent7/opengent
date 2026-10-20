@@ -64,8 +64,32 @@ func (s spec) op(path, method string) (specOp, bool) {
 
 type specOp struct {
 	OperationID string                  `yaml:"operationId"`
+	Parameters  []specParam             `yaml:"parameters"`
 	Tags        []string                `yaml:"tags"`
 	Responses   map[string]specResponse `yaml:"responses"`
+}
+
+type specParam struct {
+	Ref string `yaml:"$ref"`
+}
+
+const idempotencyKeyRef = "#/components/parameters/IdempotencyKey"
+
+// idempotent 报告操作是否声明了 Idempotency-Key（操作级或路径级参数）：服务端只对这些请求提供幂等重放。
+func (s spec) idempotent(path string, op specOp) bool {
+	params := op.Parameters
+	if n, ok := s.Paths[path]["parameters"]; ok {
+		var shared []specParam
+		if err := n.Decode(&shared); err == nil {
+			params = append(params, shared...)
+		}
+	}
+	for _, p := range params {
+		if p.Ref == idempotencyKeyRef {
+			return true
+		}
+	}
+	return false
 }
 
 type specResponse struct {
@@ -75,6 +99,7 @@ type specResponse struct {
 
 type operation struct {
 	ns, name, method, path, operationID string
+	idempotent                          bool
 }
 
 var methods = []string{"get", "post", "put", "patch", "delete"}
@@ -331,19 +356,19 @@ func run(specPath, dir string) error {
 		}
 	}
 
-	body.WriteString("// operationTable 是 operationId 到 HTTP 方法与路径模板的映射（契约测试与 Client.Do 使用）。\nvar operationTable = map[string]struct{ Method, Path string }{\n")
+	body.WriteString("// operationTable 是 operationId 到 HTTP 方法与路径模板的映射（契约测试与 Client.Do 使用）。\nvar operationTable = map[string]struct {\n\tMethod, Path string\n\t// Idempotent 表示契约为该操作声明了 Idempotency-Key。\n\tIdempotent bool\n}{\n")
 	var all []operation
 	for path, item := range s.Paths {
 		for _, m := range methods {
 			if _, ok := item[m]; ok {
 				op, _ := s.op(path, m)
-				all = append(all, operation{method: strings.ToUpper(m), path: path, operationID: op.OperationID})
+				all = append(all, operation{method: strings.ToUpper(m), path: path, operationID: op.OperationID, idempotent: s.idempotent(path, op)})
 			}
 		}
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].operationID < all[j].operationID })
 	for _, o := range all {
-		fmt.Fprintf(&body, "\t%q: {%q, %q},\n", o.operationID, o.method, o.path)
+		fmt.Fprintf(&body, "\t%q: {%q, %q, %t},\n", o.operationID, o.method, o.path, o.idempotent)
 	}
 	body.WriteString("}\n")
 
