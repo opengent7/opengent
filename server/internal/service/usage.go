@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,6 +44,13 @@ func NewUsageService(s Store, logger *slog.Logger) *UsageService {
 // 由 River 的选主节点周期执行。
 func (s *UsageService) RollupUsage(ctx context.Context, now time.Time) error {
 	current := now.UTC().Truncate(time.Hour)
+	// 快照存储没有节点上报，由汇总任务按当前对象存储占用采样（每次汇总一次，小时内取平均）。
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		_, err := q.InsertSnapshotStorageSamples(ctx, ts(now.UTC()))
+		return err
+	}); err != nil {
+		return fmt.Errorf("sample snapshot storage: %w", err)
+	}
 	var next time.Time
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		last, err := q.GetUsageRollupState(ctx)
@@ -90,10 +98,18 @@ func (s *UsageService) RollupPeriod(ctx context.Context, start time.Time) (int, 
 		if err != nil {
 			return err
 		}
+		poolTargets, err := q.ListPoolTargetIDs(ctx)
+		if err != nil {
+			return err
+		}
 		for _, r := range rows {
+			scope := "tenant"
+			if slices.Contains(poolTargets, r.TargetID) {
+				scope = "platform" // 平台资源池（M6 R），将来计费的依据
+			}
 			if err := q.UpsertUsageRecord(ctx, sqlc.UpsertUsageRecordParams{
 				ID: ids.New(ids.UsageRecord), TenantID: r.TenantID, ProjectID: r.ProjectID, UserID: r.UserID,
-				InstanceID: r.InstanceID, TargetID: r.TargetID, TargetScope: "tenant", InstanceClass: r.InstanceClass,
+				InstanceID: r.InstanceID, TargetID: r.TargetID, TargetScope: scope, InstanceClass: r.InstanceClass,
 				SandboxLevel: r.SandboxLevel, Metric: r.Metric, Value: r.Value, PeriodStart: ts(start), PeriodEnd: ts(end),
 			}); err != nil {
 				return err

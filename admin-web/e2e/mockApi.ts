@@ -309,6 +309,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             vcpu_seconds: 10800,
             memory_gib_seconds: 21600,
             storage_gib_hours: 12.5,
+            snapshot_storage_gib_hours: 2,
             wake_count: 3,
           },
         },
@@ -320,6 +321,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             vcpu_seconds: 16200,
             memory_gib_seconds: 32400,
             storage_gib_hours: 7.5,
+            snapshot_storage_gib_hours: 1,
             wake_count: 2,
           },
         },
@@ -333,6 +335,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             vcpu_seconds: 27000,
             memory_gib_seconds: 54000,
             storage_gib_hours: 20,
+            snapshot_storage_gib_hours: 3,
             wake_count: 5,
           },
         },
@@ -1182,6 +1185,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           memory_gib_seconds: sum.memory_gib_seconds + row.metrics.memory_gib_seconds,
           storage_gib_hours: sum.storage_gib_hours + row.metrics.storage_gib_hours,
           wake_count: sum.wake_count + row.metrics.wake_count,
+          snapshot_storage_gib_hours:
+            sum.snapshot_storage_gib_hours + row.metrics.snapshot_storage_gib_hours,
         }),
         {
           instance_running_seconds: 0,
@@ -1189,6 +1194,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           memory_gib_seconds: 0,
           storage_gib_hours: 0,
           wake_count: 0,
+          snapshot_storage_gib_hours: 0,
         },
       );
       if (path.endsWith("/export")) {
@@ -1197,7 +1203,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           contentType: "text/csv; charset=utf-8",
           headers: { "Content-Disposition": "attachment; filename=usage-report.csv" },
           body: [
-            "key,label,instance_running_seconds,vcpu_seconds,memory_gib_seconds,storage_gib_hours,wake_count",
+            "key,label,instance_running_seconds,vcpu_seconds,memory_gib_seconds,storage_gib_hours,wake_count,snapshot_storage_gib_hours",
             ...items.map((row) =>
               [
                 row.key,
@@ -1207,6 +1213,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
                 row.metrics.memory_gib_seconds,
                 row.metrics.storage_gib_hours,
                 row.metrics.wake_count,
+                row.metrics.snapshot_storage_gib_hours,
               ].join(","),
             ),
           ].join("\r\n"),

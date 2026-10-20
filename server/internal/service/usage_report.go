@@ -24,11 +24,14 @@ const (
 )
 
 // 用量报表的分组维度。
-var usageGroups = map[string]bool{"project": true, "member": true, "instance": true, "target": true, "instance_class": true}
+// target_scope 区分租户自有机器（tenant）与平台资源池（platform，M6 R）。
+var usageGroups = map[string]bool{"project": true, "member": true, "instance": true, "target": true, "instance_class": true, "target_scope": true}
 
 // UsageMetrics 是一组用量指标的合计（单位与 usage_records 的指标一致）。
 type UsageMetrics struct {
 	InstanceRunningSeconds, VCPUSeconds, MemoryGiBSeconds, StorageGiBHours, WakeCount float64
+	// SnapshotStorageGiBHours 是对象存储中快照的占用（GiB × 小时）。
+	SnapshotStorageGiBHours float64
 }
 
 func (m *UsageMetrics) add(metric string, v float64) {
@@ -43,6 +46,8 @@ func (m *UsageMetrics) add(metric string, v float64) {
 		m.StorageGiBHours += v
 	case "wake_count":
 		m.WakeCount += v
+	case "snapshot_storage_gib_hours":
+		m.SnapshotStorageGiBHours += v
 	}
 }
 
@@ -75,7 +80,7 @@ func (s *UsageService) SetAudit(a *audit.Recorder) { s.audit = a }
 // Report 返回用量报表：租户管理员看全部，项目管理员只看所管理的项目。
 func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time.Time) (*UsageReport, error) {
 	if !usageGroups[in.GroupBy] {
-		return nil, invalidArgument("group_by", errors.New("group_by must be project, member, instance, target or instance_class"))
+		return nil, invalidArgument("group_by", errors.New("group_by must be project, member, instance, target, instance_class or target_scope"))
 	}
 	if in.TZ == "" {
 		in.TZ = "UTC"
@@ -180,12 +185,13 @@ func (s *UsageService) ExportCSV(ctx context.Context, in UsageReportInput, now t
 	num := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 	_ = w.Write([]string{
 		r.GroupBy, "label", "instance_running_seconds", "vcpu_seconds", "memory_gib_seconds", "storage_gib_hours", "wake_count",
+		"snapshot_storage_gib_hours",
 	})
 	for _, row := range r.Items {
 		m := row.Metrics
 		_ = w.Write([]string{
 			row.Key, csvSafe(row.Label), num(m.InstanceRunningSeconds), num(m.VCPUSeconds), num(m.MemoryGiBSeconds),
-			num(m.StorageGiBHours), num(m.WakeCount),
+			num(m.StorageGiBHours), num(m.WakeCount), num(m.SnapshotStorageGiBHours),
 		})
 	}
 	w.Flush()

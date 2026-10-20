@@ -5,7 +5,7 @@ export function secondsToHours(seconds: number): number {
   return seconds / 3600;
 }
 
-/** 存储已经是 GiB-hours，只有前三个秒制指标需要换算。 */
+/** 存储与快照存储已经是 GiB-hours，只有前三个秒制指标需要换算。 */
 export function usageDisplayMetrics(metrics: components["schemas"]["UsageMetrics"]) {
   return {
     running: secondsToHours(metrics.instance_running_seconds),
@@ -13,5 +13,6 @@ export function usageDisplayMetrics(metrics: components["schemas"]["UsageMetrics
     memory: secondsToHours(metrics.memory_gib_seconds),
     storage: metrics.storage_gib_hours,
     wakes: metrics.wake_count,
+    snapshots: metrics.snapshot_storage_gib_hours,
   };
 }

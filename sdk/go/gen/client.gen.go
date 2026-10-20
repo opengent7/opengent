@@ -3526,6 +3526,7 @@ const (
 	GetUsageReportParamsGroupByMember        GetUsageReportParamsGroupBy = "member"
 	GetUsageReportParamsGroupByProject       GetUsageReportParamsGroupBy = "project"
 	GetUsageReportParamsGroupByTarget        GetUsageReportParamsGroupBy = "target"
+	GetUsageReportParamsGroupByTargetScope   GetUsageReportParamsGroupBy = "target_scope"
 )
 
 // Valid indicates whether the value is a known member of the GetUsageReportParamsGroupBy enum.
@@ -3541,6 +3542,8 @@ func (e GetUsageReportParamsGroupBy) Valid() bool {
 		return true
 	case GetUsageReportParamsGroupByTarget:
 		return true
+	case GetUsageReportParamsGroupByTargetScope:
+		return true
 	default:
 		return false
 	}
@@ -3553,6 +3556,7 @@ const (
 	ExportUsageReportParamsGroupByMember        ExportUsageReportParamsGroupBy = "member"
 	ExportUsageReportParamsGroupByProject       ExportUsageReportParamsGroupBy = "project"
 	ExportUsageReportParamsGroupByTarget        ExportUsageReportParamsGroupBy = "target"
+	ExportUsageReportParamsGroupByTargetScope   ExportUsageReportParamsGroupBy = "target_scope"
 )
 
 // Valid indicates whether the value is a known member of the ExportUsageReportParamsGroupBy enum.
@@ -3567,6 +3571,8 @@ func (e ExportUsageReportParamsGroupBy) Valid() bool {
 	case ExportUsageReportParamsGroupByProject:
 		return true
 	case ExportUsageReportParamsGroupByTarget:
+		return true
+	case ExportUsageReportParamsGroupByTargetScope:
 		return true
 	default:
 		return false
@@ -6602,9 +6608,12 @@ type UpgradeInstanceResponse struct {
 type UsageMetrics struct {
 	InstanceRunningSeconds float64 `json:"instance_running_seconds"`
 	MemoryGibSeconds       float64 `json:"memory_gib_seconds"`
-	StorageGibHours        float64 `json:"storage_gib_hours"`
-	VcpuSeconds            float64 `json:"vcpu_seconds"`
-	WakeCount              float64 `json:"wake_count"`
+
+	// SnapshotStorageGibHours 对象存储中快照的占用（GiB × 小时，按实例去重后的实际字节）
+	SnapshotStorageGibHours float64 `json:"snapshot_storage_gib_hours"`
+	StorageGibHours         float64 `json:"storage_gib_hours"`
+	VcpuSeconds             float64 `json:"vcpu_seconds"`
+	WakeCount               float64 `json:"wake_count"`
 }
 
 // UsageReport defines model for UsageReport.

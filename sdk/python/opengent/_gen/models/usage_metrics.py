@@ -19,6 +19,7 @@ class UsageMetrics:
             memory_gib_seconds (float):
             storage_gib_hours (float):
             wake_count (float):
+            snapshot_storage_gib_hours (float): 对象存储中快照的占用（GiB × 小时，按实例去重后的实际字节）
      """
 
     instance_running_seconds: float
@@ -26,6 +27,7 @@ class UsageMetrics:
     memory_gib_seconds: float
     storage_gib_hours: float
     wake_count: float
+    snapshot_storage_gib_hours: float
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -43,6 +45,8 @@ class UsageMetrics:
 
         wake_count = self.wake_count
 
+        snapshot_storage_gib_hours = self.snapshot_storage_gib_hours
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -52,6 +56,7 @@ class UsageMetrics:
             "memory_gib_seconds": memory_gib_seconds,
             "storage_gib_hours": storage_gib_hours,
             "wake_count": wake_count,
+            "snapshot_storage_gib_hours": snapshot_storage_gib_hours,
         })
 
         return field_dict
@@ -71,12 +76,15 @@ class UsageMetrics:
 
         wake_count = d.pop("wake_count")
 
+        snapshot_storage_gib_hours = d.pop("snapshot_storage_gib_hours")
+
         usage_metrics = cls(
             instance_running_seconds=instance_running_seconds,
             vcpu_seconds=vcpu_seconds,
             memory_gib_seconds=memory_gib_seconds,
             storage_gib_hours=storage_gib_hours,
             wake_count=wake_count,
+            snapshot_storage_gib_hours=snapshot_storage_gib_hours,
         )
 
 

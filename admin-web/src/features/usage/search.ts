@@ -2,7 +2,14 @@ import { z } from "zod";
 
 import { isValidTimeZone } from "~/lib/timezones";
 
-export const GROUP_BY = ["project", "member", "instance", "target", "instance_class"] as const;
+export const GROUP_BY = [
+  "project",
+  "member",
+  "instance",
+  "target",
+  "instance_class",
+  "target_scope",
+] as const;
 
 export const usageSearch = z.object({
   group_by: z.enum(GROUP_BY).catch("project").default("project"),

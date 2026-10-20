@@ -7,6 +7,7 @@ class GetUsageReportGroupBy(str, Enum):
     MEMBER = "member"
     PROJECT = "project"
     TARGET = "target"
+    TARGET_SCOPE = "target_scope"
 
     def __str__(self) -> str:
         return str(self.value)
