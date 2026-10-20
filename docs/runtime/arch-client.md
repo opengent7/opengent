@@ -1,7 +1,7 @@
 # 成员客户端原理（双模式、OpenGent 线路、登录与更新）
 
 > 状态：有效
-> 最后核对：2026-10-16（t3code 93fa5b1b0b：R6 排空）
+> 最后核对：2026-10-21（M6 A2：Qwen Code 包装脚本；t3code 93fa5b1b0b：R6 排空）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/apps/desktop/src/opengent/、t3code/apps/server/src/opengent/、t3code/packages/opengent-auth/、t3code/packages/opengent-sdk/、server/internal/gateway/
 
 需求来源为 PRD §11；实施计划见 `design/plan-m3-client.md`；Gateway 侧的鉴权见 `arch-gateway-auth.md`。客户端是 T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建的版本；关闭该开关时行为等同上游。OpenGent 代码集中在各包的 `opengent/` 目录，上游文件只有薄接入点。
@@ -43,7 +43,7 @@ Runtime 在平台模式（`T3CODE_OPENGENT_PLATFORM=1`）下通过环境描述�
 | --- | --- | --- |
 | 目录浏览只允许 `/workspace` 与家目录（R4） | 浏览 RPC 解析符号链接后校验根目录，返回 `roots` | 浏览从 `/workspace` 开始 |
 | 不安装 / 升级 CLI、不自更新（R7） | 相关 RPC 拒绝 | 隐藏入口 |
-| 不允许个人订阅登录（R8） | 认证 RPC 拒绝；镜像中的包装脚本拒绝 `login`（`runtime/bin/`），og-init 定期清理凭据文件 | 隐藏入口 |
+| 不允许个人订阅登录（R8） | 认证 RPC 拒绝；镜像中的包装脚本拒绝 `login`（`runtime/bin/`；Qwen Code 另拒绝 `auth`，并由系统级设置强制 API Key 方式），og-init 定期清理凭据文件 | 隐藏入口 |
 | MCP 端点默认关闭（R11） | `T3CODE_MCP_ENDPOINT=1` 才开启 | — |
 | 休眠 / 停止前排空（R6） | 只在平台模式注册 `/api/opengent/drain`（`environment:maintain`）：排空期间在派发入口拒绝发送消息与委派任务（已有回执的重放除外），带首条消息的新建线程在创建线程前即被拒绝；排队的回合不在排空期间启动（outbox 中的 `provider-turn.start` 保持待执行，恢复后按原顺序启动）；等 outbox 中执行中与已到期的副作用完成后返回；15 分钟租约，重启清除 | 发送失败时显示服务端消息（"This instance is stopping. Send the message again after it resumes."） |
 | 智能体设置只读（C7） | 拒绝修改 `providerInstances`（Runtime Agent 直接写 `settings.json`，不受影响） | 只读展示智能体、版本与模型 |

@@ -293,6 +293,7 @@
     },
     "presets": {
       "model_providers": "模型供应商",
+      "agent_packages": "Agent 制品",
       "agent_endpoints": "Agent 服务端点",
       "git_hosting": "Git 托管",
       "package_managers": "包管理器",
@@ -300,6 +301,7 @@
     },
     "presetHelp": {
       "model_providers": "按已配置的模型供应商生成。",
+      "agent_packages": "已启用的 ACP Agent 的制品来源（npm 源或下载地址）。",
       "agent_endpoints": "Claude Code、Codex 等 Agent 的服务地址。",
       "git_hosting": "GitHub、GitLab 等代码托管。",
       "package_managers": "npm、PyPI、Go 模块等包仓库。",

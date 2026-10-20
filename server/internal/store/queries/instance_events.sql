@@ -13,3 +13,8 @@ DELETE FROM instance_events WHERE created_at < $1;
 -- name: ListProjectRolesOfUser :many
 -- 用户所在的项目与角色：自己的实例要求仍是该项目成员（移出项目后不再可见）。
 SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = $2;
+
+-- name: EmitInstanceEvent :exec
+-- 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
+SELECT og_emit_event(sqlc.arg('tenant_id')::text, sqlc.arg('project_id')::text, sqlc.arg('instance_id')::text,
+                     sqlc.arg('owner_id')::text, sqlc.arg('type')::text, sqlc.arg('data')::jsonb);

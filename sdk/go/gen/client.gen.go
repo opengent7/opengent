@@ -1820,6 +1820,7 @@ func (e RoleMappingRole) Valid() bool {
 
 // Defines values for RuntimeFeature.
 const (
+	AcpQwenCode   RuntimeFeature = "acp:qwen-code"
 	McpAssertion  RuntimeFeature = "mcp_assertion"
 	TrustedIssuer RuntimeFeature = "trusted_issuer"
 )
@@ -1827,6 +1828,8 @@ const (
 // Valid indicates whether the value is a known member of the RuntimeFeature enum.
 func (e RuntimeFeature) Valid() bool {
 	switch e {
+	case AcpQwenCode:
+		return true
 	case McpAssertion:
 		return true
 	case TrustedIssuer:
@@ -3368,17 +3371,20 @@ func (e ListBreakGlassGrantsParamsKind) Valid() bool {
 
 // Defines values for SetEgressPresetParamsPreset.
 const (
-	AgentEndpoints  SetEgressPresetParamsPreset = "agent_endpoints"
-	GitHosting      SetEgressPresetParamsPreset = "git_hosting"
-	ModelProviders  SetEgressPresetParamsPreset = "model_providers"
-	PackageManagers SetEgressPresetParamsPreset = "package_managers"
-	SystemSources   SetEgressPresetParamsPreset = "system_sources"
+	AgentEndpoints      SetEgressPresetParamsPreset = "agent_endpoints"
+	AgentPackagesPreset SetEgressPresetParamsPreset = "agent_packages"
+	GitHosting          SetEgressPresetParamsPreset = "git_hosting"
+	ModelProviders      SetEgressPresetParamsPreset = "model_providers"
+	PackageManagers     SetEgressPresetParamsPreset = "package_managers"
+	SystemSources       SetEgressPresetParamsPreset = "system_sources"
 )
 
 // Valid indicates whether the value is a known member of the SetEgressPresetParamsPreset enum.
 func (e SetEgressPresetParamsPreset) Valid() bool {
 	switch e {
 	case AgentEndpoints:
+		return true
+	case AgentPackagesPreset:
 		return true
 	case GitHosting:
 		return true
@@ -5697,7 +5703,8 @@ type RoleMappingRole string
 
 // RuntimeFeature Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
 // `:connect` 不再经实例内 og-init 签发配对凭据。`mcp_assertion`：T3 Runtime 能把平台签发的 MCP 连接断言兑换为
-// `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。
+// `mcp-client` 会话（M6 M，D-073），实例才能作为 MCP 端点使用。`acp:<key>`：镜像带有该 ACP Agent 的包装脚本与适配器
+// （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。
 type RuntimeFeature string
 
 // RuntimeRollout defines model for RuntimeRollout.
@@ -9827,8 +9834,8 @@ type ClientInterface interface {
 
 	// ListEgressPresets 内置出站预设
 	//
-	// 内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 服务端点、Git 托管、包管理器、
-	// 系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
+	// 内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 制品（按租户已启用的 ACP Agent
+	// 生成：npm 制品为平台配置的 npm 源，二进制制品为下载地址的主机）、Agent 服务端点、Git 托管、包管理器、系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
 	//
 	// Corresponds with GET /egress-presets (the `ListEgressPresets` operationId).
 	ListEgressPresets(ctx context.Context, params *ListEgressPresetsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -9965,6 +9972,9 @@ type ClientInterface interface {
 	// `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
 	//
 	// 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
+	// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
+	// `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
+	// `acp_install_failed`（实例内安装失败，`message` 为简短原因））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -13873,8 +13883,8 @@ func (c *Client) ListEgressBlocks(ctx context.Context, params *ListEgressBlocksP
 
 // ListEgressPresets 内置出站预设
 //
-// 内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 服务端点、Git 托管、包管理器、
-// 系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
+// 内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 制品（按租户已启用的 ACP Agent
+// 生成：npm 制品为平台配置的 npm 源，二进制制品为下载地址的主机）、Agent 服务端点、Git 托管、包管理器、系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
 //
 // Corresponds with GET /egress-presets (the `ListEgressPresets` operationId).
 func (c *Client) ListEgressPresets(ctx context.Context, params *ListEgressPresetsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -14151,6 +14161,9 @@ func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *Dele
 // `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
 //
 // 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
+// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
+// `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
+// `acp_install_failed`（实例内安装失败，`message` 为简短原因））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -35156,8 +35169,8 @@ type ClientWithResponsesInterface interface {
 
 	// ListEgressPresetsWithResponse 内置出站预设
 	//
-	// 内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 服务端点、Git 托管、包管理器、
-	// 系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
+	// 内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 制品（按租户已启用的 ACP Agent
+	// 生成：npm 制品为平台配置的 npm 源，二进制制品为下载地址的主机）、Agent 服务端点、Git 托管、包管理器、系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -35302,6 +35315,9 @@ type ClientWithResponsesInterface interface {
 	// `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
 	//
 	// 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
+	// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
+	// `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
+	// `acp_install_failed`（实例内安装失败，`message` 为简短原因））、
 	// `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 	// （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 	// 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
@@ -56285,8 +56301,8 @@ func (c *ClientWithResponses) ListEgressBlocksWithResponse(ctx context.Context, 
 
 // ListEgressPresetsWithResponse 内置出站预设
 //
-// 内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 服务端点、Git 托管、包管理器、
-// 系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
+// 内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 制品（按租户已启用的 ACP Agent
+// 生成：npm 制品为平台配置的 npm 源，二进制制品为下载地址的主机）、Agent 服务端点、Git 托管、包管理器、系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -56515,6 +56531,9 @@ func (c *ClientWithResponses) DeleteEgressRuleWithResponse(ctx context.Context, 
 // `scope=tenant` 与 `GET /instances?scope=tenant` 的可见范围一致（租户管理员为全部，项目管理员为所管理项目与自己的实例）。
 //
 // 事件类型：`instance.updated`（`data` 为实例的状态摘要）、`operation.updated`（`data` 为操作的状态与阶段）、
+// `instance.warning`（实例照常启动但有需要注意的情况，`data` 为 `{code, agent, reason?, version?, message?}`；`code` 取
+// `acp_agent_unavailable`（已启用的 ACP Agent 没有下发，`reason` 为 `no_version` / `model_provider_missing`）或
+// `acp_install_failed`（实例内安装失败，`message` 为简短原因））、
 // `resync`（续传位置已超出保留期，客户端应重新拉取列表）。每个事件的 `id` 单调递增；断线后用 `Last-Event-ID` 请求头
 // （或 `last_event_id` 查询参数）续传，保留期为 24 小时。连接空闲时每 15 秒发送一行注释作为心跳。
 // 错误码：`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。

@@ -9,6 +9,7 @@
 //   - revoke_sessions：吊销全部 T3 会话；带 Label 时只吊销该受控访问授权的会话；
 //   - issue_reader_session：以 agent 身份签发只有 orchestration:read 的 T3 会话，供 Runtime Agent 读取编排状态判定活跃度；
 //   - issue_drain_session：以 agent 身份签发只有 environment:maintain 的短期 T3 会话，供 Runtime Agent 在停止前排空 T3；
+//   - install_acp：以 agent 身份把 ACP Agent 的固定制品安装到持久卷（校验 integrity / sha256，M6 A2）；
 //   - status：查询 T3 Runtime 是否在运行；
 //   - stop_runtime / pack_volumes / unpack_volumes：快照（M2 S3）——停止 T3 后以 agent 身份打包或恢复持久卷，明文只在
 //     init.sock 上以分帧的流交给 Runtime Agent 加密上传（见 stream.go）。
@@ -48,6 +49,9 @@ const (
 	OpPackVolumes = "pack_volumes"
 	// OpUnpackVolumes 以 agent 身份把请求行之后的分帧流解包到 /home/agent 与 /workspace（T3 必须未运行）。
 	OpUnpackVolumes = "unpack_volumes"
+	// OpInstallACP 以 agent 身份安装 ACP Agent 的固定制品（install-acp 子命令，M6 A2，D-074），返回每个 Agent 的结果。
+	// Runtime Agent 在 start_runtime 之前调用，只把安装成功的 Agent 写入 T3 设置；Env 中只有代理变量会被使用。
+	OpInstallACP = "install_acp"
 	// MaxRequestBytes 是 init.sock 上一个请求的上限（同步计划中带有 Skill 与插件包）。
 	MaxRequestBytes = 256 << 20
 )
@@ -114,6 +118,8 @@ type Request struct {
 	// Scopes 与 Label 用于受控访问：issue_pairing 签发只读凭据，revoke_sessions 只吊销该标签的会话。
 	Scopes []string `json:"scopes,omitempty"`
 	Label  string   `json:"label,omitempty"`
+	// ACP 是 install_acp 的安装请求。
+	ACP []ACPInstall `json:"acp,omitempty"`
 }
 
 // snapshotFormatRaw 是未压缩 tar 流的快照格式（snapshot.FormatV2）。
@@ -171,6 +177,8 @@ type Response struct {
 	Token string `json:"token,omitempty"`
 	// NextScheduledRun 是 next_scheduled_run 的结果；没有定时任务时为空。
 	NextScheduledRun *time.Time `json:"next_scheduled_run,omitempty"`
+	// ACP 是 install_acp 的结果。
+	ACP []ACPInstallResult `json:"acp,omitempty"`
 }
 
 // CapabilityReport 是适配器同步的警告与移除条目名称，不包含配置值或密钥。

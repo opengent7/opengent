@@ -293,6 +293,7 @@
     },
     "presets": {
       "model_providers": "Model providers",
+      "agent_packages": "Agent packages",
       "agent_endpoints": "Agent endpoints",
       "git_hosting": "Git hosting",
       "package_managers": "Package managers",
@@ -300,6 +301,7 @@
     },
     "presetHelp": {
       "model_providers": "Generated from the configured model providers.",
+      "agent_packages": "Package sources of the enabled ACP agents (npm registry or download hosts).",
       "agent_endpoints": "Service endpoints of Claude Code, Codex and other agents.",
       "git_hosting": "GitHub, GitLab and other code hosting.",
       "package_managers": "npm, PyPI, Go modules and other registries.",

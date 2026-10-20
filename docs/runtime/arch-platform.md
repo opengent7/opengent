@@ -1,8 +1,8 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-10-19（M5 G：Docker 目标上的 gVisor；M5 T3：域名与 SSO）
-> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
+> 最后核对：2026-10-21（M6 A2：经审核的 ACP Agent 下发、og-init install-acp、Qwen Code 适配器与包装脚本）
+> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/service/tenant_settings.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/internal/service/acp_delivery.go、runtime/bin/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
 
 本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
@@ -67,7 +67,7 @@ Runtime Agent 监听两个 mTLS 端口，只接受平台 CA 签发的客户端�
 | 7443 | 转发到回环 `127.0.0.1:3773` 上的 T3 Runtime（Gateway 经此访问 T3） |
 | 7444 | 控制 API：`PUT /v1/config`（下发配置并启动 T3）、`POST /v1/pairing`（签发配对凭据）、`POST /v1/sessions:revoke`、`GET /v1/status`（就绪：T3 已能响应 HTTP 请求）、`GET /v1/activity`（活跃度，D-030）、`POST /v1/drain`（停止前排空 T3，D-044）、`POST` / `GET /v1/snapshot` 与 `/v1/restore`（快照与恢复的异步任务，M2 S3，`spec-snapshots.md`）。除 `/v1/status` 外只允许平台组件证书 |
 
-og-init 只向 Runtime Agent 开放固定操作：启动 / 停止 T3（写配置与环境变量）、以 agent 身份打包 / 恢复持久卷（快照，明文以分帧的流经 init.sock 交给 Runtime Agent 加密）、签发成员配对凭据、吊销 T3 会话、查询状态，热同步能力（`sync_capabilities`，成功后写入 Provider 重载信号，见下文"下发到实例"），以及签发只读（`issue_reader_session`，`orchestration:read`）会话供读取编排状态、签发排空（`issue_drain_session`，`environment:maintain`，10 分钟）会话供调用 T3 的 `/api/opengent/drain`。
+og-init 只向 Runtime Agent 开放固定操作：启动 / 停止 T3（写配置与环境变量）、以 agent 身份安装 ACP Agent 的固定制品（`install_acp`，见下文"经审核的 ACP Agent"）、以 agent 身份打包 / 恢复持久卷（快照，明文以分帧的流经 init.sock 交给 Runtime Agent 加密）、签发成员配对凭据、吊销 T3 会话、查询状态，热同步能力（`sync_capabilities`，成功后写入 Provider 重载信号，见下文"下发到实例"），以及签发只读（`issue_reader_session`，`orchestration:read`）会话供读取编排状态、签发排空（`issue_drain_session`，`environment:maintain`，10 分钟）会话供调用 T3 的 `/api/opengent/drain`。
 
 Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全边界是客户端证书校验与租户网络隔离。
 
@@ -112,6 +112,25 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 控制面启动时和此后每 15 分钟还会向运行中的实例安排补偿同步。周期扫描仅对尚未结束的任务去重，已完成任务不阻止下一轮；普通变更任务独立入队，每个实例的同步失败由 River 重试。
 
 启动时，能力计划已解析但适配器应用失败（例如插件命令不存在、安装失败或超时）会记录告警；只要 T3 成功启动且响应就绪探测，实例即可进入运行状态。适配器同步总预算为 5 分钟，短于配置请求的 8 分钟，为报告失败和启动 T3 留出时间。启动所需的基础配置或密钥文件写入失败、同步子进程执行或报告解码失败、T3 启动失败仍阻止就绪。后续能力热同步保留失败响应，由事件任务重试及周期补偿恢复，不反复重启 T3。
+
+## 经审核的 ACP Agent（D-074）
+
+目录中 `kind=acp` 的条目（迁移预置，目前只有 Qwen Code 能下发；Gemini CLI 待 M6 A4）经 T3 的 `acpRegistry` 驱动以 `source: "local"` 启动，不使用 T3 自己的注册表安装。
+
+- 下发条件（`service.ACPDelivery`，判断在 `domain.ACPDelivery`）：租户启用（`tenant_agents`）→ 实例的 Runtime 版本声明 `acp:<key>` → 有生效的发布版本（固定版本或 stable 最新）且版本登记了制品 → 本次下发到实例的模型供应商中有条目所需的类型（Qwen Code 为 `openai`，按项目范围与下发方式过滤后）。下发的是与 Agent 无关的条目（`ConfigRequest.acp_agents`：key、版本、npm 规格 + `dist.integrity` + npm 源，或按平台的 binary 地址 + sha256，启动参数、`auth_method_id`、包装脚本名）；凭据不单独下发。已启用但缺少版本或供应商时跳过，记日志并发出 `instance.warning`（`code=acp_agent_unavailable`，`reason=no_version` / `model_provider_missing`）；Runtime 不支持时只记日志。启用变更在实例下次启动时生效。
+- 安装：Runtime Agent 在 `start_runtime` 之前经 init.sock 调用 `install_acp`，og-init 以 agent 身份执行 `og-init install-acp`（整体上限 5 分钟），安装到持久卷 `~/.opengent/acp/<key>/<version>/`，`current` 指向当前版本、`previous` 指向上一版本，其余版本清理。npm：`npm pack` 后自行计算 tarball 的 sha512 与 `dist.integrity` 比对，一致才 `npm install --prefix … --ignore-scripts`；binary：https 下载、校验 sha256、解压（拒绝越出目录的路径与链接）。版本目录中的 `receipt.json`（版本、来源、摘要）一致时跳过下载。子命令只拿到代理变量（`HTTPS_PROXY` 等，节点型目标经 DNS 指向出站代理，不需要）。npm 源由控制面配置 `agents.npm_registry`（`OPENGENT_AGENTS__NPM_REGISTRY`，默认 `https://registry.npmjs.org/`）决定，出站由预设 `agent_packages` 放行（见 arch-egress.md）。
+- 失败不阻止启动：安装失败（下载、校验、超时）的 Agent 不写入 T3 设置；Runtime Agent 在 `PUT /v1/config` 的结果与 `GET /v1/status` 中报告 `acp_agents`（`state` 为 `ready` / `install_failed` / `skipped`），控制面据此记日志并发出 `instance.warning`（`code=acp_install_failed`，带简短原因）。
+- T3 设置：Runtime Agent 为每个安装成功、且有对应供应商的 Agent 在 `providerInstances` 中写一项（与 `claudeAgent` / `codex` 一起整体替换，停用的条目下次启动时移除）。Qwen Code 的键为 `qwen-code`：
+
+  ```json
+  { "driver": "acpRegistry", "enabled": true, "displayName": "Qwen Code",
+    "config": { "source": "local", "commandPath": "/opt/opengent/bin/qwen", "commandArgs": ["--acp"],
+                "authMethodId": "openai", "customModels": ["<供应商的模型 slug>"] } }
+  ```
+
+  T3 进程环境另有 `OPENGENT_QWEN_BASE_URL`、`OPENGENT_QWEN_API_KEY`（代换方式下为本地模型端点 `/p/<供应商>` 与占位值，D-057）、`OPENGENT_QWEN_MODEL`（第一个模型）。
+- R8：包装脚本 `/opt/opengent/bin/qwen`（`runtime/bin/qwen`）执行 `current/opengent-entry`，把 `OPENGENT_QWEN_*` 映射为 Qwen Code 读取的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL`，设置 `QWEN_DEFAULT_AUTH_TYPE=openai` 与 `QWEN_CODE_SYSTEM_SETTINGS_PATH=/etc/qwen-code/settings.json`，并拒绝 `auth` / `login`。镜像中的系统级设置 `/etc/qwen-code/settings.json`（root 所有）强制 `security.auth.enforcedType=openai`，关闭使用统计与遥测；og-init 的订阅凭据清理包括 `~/.qwen/oauth_creds.json`。
+- 登记 Runtime 版本时声明 `features` 含 `acp:qwen-code`（镜像带有 `runtime/bin/qwen` 与系统级设置）；旧镜像不声明，控制面不下发。
 
 ## 租户、用户与平台设置（D-024）
 

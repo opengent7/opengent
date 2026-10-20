@@ -46,7 +46,12 @@ type EgressService struct {
 	platform []domain.EgressRule
 	// substitution 表示平台配置了模型凭据代换端点（D-057）：代换方式的供应商不进入"模型供应商"预设。
 	substitution bool
+	// npmRegistry 是 ACP Agent npm 制品的来源（"Agent 制品"预设，M6 A2）；为空时为 DefaultNPMRegistry。
+	npmRegistry string
 }
+
+// SetAgentPackageRegistry 设置 ACP Agent npm 制品的来源（应用组装时注入，与 ACPDelivery 一致）。
+func (s *EgressService) SetAgentPackageRegistry(registry string) { s.npmRegistry = registry }
 
 // SetCredentialSubstitution 记录平台是否配置了模型凭据代换端点（应用组装时注入）。
 func (s *EgressService) SetCredentialSubstitution(enabled bool) { s.substitution = enabled }
@@ -295,9 +300,37 @@ func (s *EgressService) presetDomains(ctx context.Context, q *sqlc.Queries, tena
 				}
 			}
 		}
+		if preset.Key == domain.PresetAgentPackages {
+			if err := s.agentPackageDomains(ctx, q, tenantID, &v); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// agentPackageDomains 把本租户已启用、有生效版本的 ACP Agent 的制品来源加入预设（npm 源或二进制下载地址的主机）。
+func (s *EgressService) agentPackageDomains(ctx context.Context, q *sqlc.Queries, tenantID string, v *EgressPresetView) error {
+	agents, err := tenantACPAgents(ctx, q, tenantID)
+	if err != nil {
+		return err
+	}
+	registry := s.npmRegistry
+	if registry == "" {
+		registry = DefaultNPMRegistry
+	}
+	for _, a := range agents {
+		if !a.enabled || a.version == "" {
+			continue
+		}
+		for _, d := range domain.AgentPackageDomains(a.packages, registry) {
+			if !slices.Contains(v.Domains, d) {
+				v.Domains = append(v.Domains, d)
+			}
+		}
+	}
+	return nil
 }
 
 // ListPresets 返回内置预设及其状态（租户成员可以查看）。

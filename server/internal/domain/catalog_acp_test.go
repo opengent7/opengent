@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -134,5 +135,75 @@ func TestTenantAgentEnabled(t *testing.T) {
 		if got := TenantAgentEnabled(tc.kind, tc.configured, tc.enabled); got != tc.want {
 			t.Errorf("%+v: got %v", tc, got)
 		}
+	}
+}
+
+func TestNormalizeRuntimeFeaturesACP(t *testing.T) {
+	got, err := NormalizeRuntimeFeatures([]string{"acp:qwen-code", "trusted_issuer", "acp:qwen-code"})
+	if err != nil || len(got) != 2 || got[0] != "acp:qwen-code" {
+		t.Fatalf("got %v err %v", got, err)
+	}
+	// Gemini 的适配器在 A4 才加入；未知的 ACP 能力拒绝。
+	for _, f := range []string{"acp:gemini", "acp:", "acp:anything"} {
+		if _, err := NormalizeRuntimeFeatures([]string{f}); !errors.Is(err, ErrUnknownRuntimeFeature) {
+			t.Errorf("%q: err = %v", f, err)
+		}
+	}
+}
+
+func TestACPDelivery(t *testing.T) {
+	npm := AgentPackages{NPM: "@qwen-code/qwen-code@0.25.3", Integrity: "sha512-x"}
+	base := ACPDeliveryInput{
+		Key: "qwen-code", Enabled: true, RuntimeFeatures: []string{"trusted_issuer", "acp:qwen-code"}, Version: "0.25.3",
+		Packages: npm, RequiredProviderType: "openai", ProviderTypes: []string{"anthropic", "openai"},
+	}
+	cases := []struct {
+		name   string
+		mutate func(*ACPDeliveryInput)
+		ok     bool
+		reason string
+	}{
+		{name: "delivered", mutate: func(*ACPDeliveryInput) {}, ok: true},
+		{name: "disabled is silent", mutate: func(in *ACPDeliveryInput) { in.Enabled = false; in.ProviderTypes = nil }},
+		{name: "runtime without the feature", mutate: func(in *ACPDeliveryInput) { in.RuntimeFeatures = []string{"trusted_issuer"} }, reason: ACPSkipRuntimeUnsupported},
+		{name: "old runtime without features", mutate: func(in *ACPDeliveryInput) { in.RuntimeFeatures = nil }, reason: ACPSkipRuntimeUnsupported},
+		{name: "no published version", mutate: func(in *ACPDeliveryInput) { in.Version = "" }, reason: ACPSkipNoVersion},
+		{name: "version without packages", mutate: func(in *ACPDeliveryInput) { in.Packages = AgentPackages{} }, reason: ACPSkipNoVersion},
+		{name: "provider missing", mutate: func(in *ACPDeliveryInput) { in.ProviderTypes = []string{"anthropic"} }, reason: ACPSkipModelProviderMissing},
+		{name: "no provider type in spec", mutate: func(in *ACPDeliveryInput) { in.RequiredProviderType = "" }, reason: ACPSkipModelProviderMissing},
+		{name: "feature of another agent", mutate: func(in *ACPDeliveryInput) { in.Key = "gemini" }, reason: ACPSkipRuntimeUnsupported},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := base
+			tc.mutate(&in)
+			ok, reason := ACPDelivery(in)
+			if ok != tc.ok || reason != tc.reason {
+				t.Fatalf("got (%v, %q), want (%v, %q)", ok, reason, tc.ok, tc.reason)
+			}
+		})
+	}
+}
+
+func TestAgentPackageDomains(t *testing.T) {
+	cases := []struct {
+		name     string
+		pkgs     AgentPackages
+		registry string
+		want     []string
+	}{
+		{name: "npm default", pkgs: AgentPackages{NPM: "a@1"}, registry: "https://registry.npmjs.org/", want: []string{"registry.npmjs.org"}},
+		{name: "npm mirror", pkgs: AgentPackages{NPM: "a@1"}, registry: "https://Registry.NPMMirror.com/", want: []string{"registry.npmmirror.com"}},
+		{name: "binary hosts deduplicated", pkgs: AgentPackages{Binary: map[string]BinaryPackage{
+			"linux-x64": {URL: "https://dl.example.com/x64.tgz"}, "linux-arm64": {URL: "https://dl.example.com:8443/arm.tgz"},
+		}}, want: []string{"dl.example.com"}},
+		{name: "nothing", pkgs: AgentPackages{}, registry: "https://registry.npmjs.org/"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AgentPackageDomains(tc.pkgs, tc.registry); !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

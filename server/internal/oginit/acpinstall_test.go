@@ -1,0 +1,316 @@
+package oginit
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const testPkg = "@qwen-code/qwen-code"
+
+// fakeNPM 模拟 npm pack / npm install：pack 写出 tarball（内容 served），install 在 --prefix 下生成包与 .bin 链接。
+type fakeNPM struct {
+	served []byte
+	calls  []string
+	bins   string
+}
+
+func argAfter(args []string, flag string) string {
+	for i, a := range args {
+		if a == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func (f *fakeNPM) run(_ context.Context, _ string, name string, args ...string) error {
+	if name != "npm" {
+		return errors.New("unexpected command " + name)
+	}
+	f.calls = append(f.calls, args[0])
+	if !slices.Contains(args, "--ignore-scripts") {
+		return errors.New("npm must run with --ignore-scripts")
+	}
+	switch args[0] {
+	case "pack":
+		return os.WriteFile(filepath.Join(argAfter(args, "--pack-destination"), "qwen-code-qwen-code-1.0.0.tgz"), f.served, 0o600)
+	case "install":
+		prefix := argAfter(args, "--prefix")
+		pkgDir := filepath.Join(prefix, "node_modules", "@qwen-code", "qwen-code")
+		if err := os.MkdirAll(pkgDir, 0o700); err != nil {
+			return err
+		}
+		bins := f.bins
+		if bins == "" {
+			bins = `{"qwen":"cli-entry.js"}`
+		}
+		if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(`{"name":"`+testPkg+`","bin":`+bins+`}`), 0o600); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(pkgDir, "cli-entry.js"), []byte("#!/usr/bin/env node\n"), 0o700); err != nil { //nolint:gosec // 可执行
+			return err
+		}
+		if err := os.MkdirAll(filepath.Join(prefix, "node_modules", ".bin"), 0o700); err != nil {
+			return err
+		}
+		return os.Symlink("../@qwen-code/qwen-code/cli-entry.js", filepath.Join(prefix, "node_modules", ".bin", "qwen"))
+	}
+	return errors.New("unexpected npm " + args[0])
+}
+
+func integrityOf(b []byte) string {
+	sum := sha512.Sum512(b)
+	return "sha512-" + base64.StdEncoding.EncodeToString(sum[:])
+}
+
+func npmInstall(version string, tarball []byte) ACPInstall {
+	return ACPInstall{
+		Key: "qwen-code", Version: version, Bin: "qwen", NPM: testPkg + "@" + version, Integrity: integrityOf(tarball),
+		Registry: "https://registry.npmjs.org/",
+	}
+}
+
+func TestInstallNPM(t *testing.T) {
+	tarball := []byte("pretend tarball")
+	cases := []struct {
+		name    string
+		served  []byte
+		bins    string
+		wantErr string
+	}{
+		{name: "verified", served: tarball},
+		{name: "integrity mismatch", served: []byte("tampered tarball"), wantErr: "integrity mismatch"},
+		{name: "several commands", served: tarball, bins: `{"qwen":"cli-entry.js","other":"x.js"}`},
+		{name: "unknown commands", served: tarball, bins: `{"a":"cli-entry.js","b":"x.js"}`, wantErr: "several commands"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			npm := &fakeNPM{served: tc.served, bins: tc.bins}
+			i := &ACPInstaller{Root: root, Run: npm.run}
+			cached, err := i.Install(context.Background(), npmInstall("1.0.0", tarball))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				// 校验失败时不安装、不切换 current，也不留下临时目录。
+				if slices.Contains(npm.calls, "install") && tc.wantErr == "integrity mismatch" {
+					t.Fatal("npm install must not run after an integrity mismatch")
+				}
+				entries, _ := os.ReadDir(filepath.Join(root, "qwen-code"))
+				if len(entries) != 0 {
+					t.Fatalf("failed install left %v", entries)
+				}
+				return
+			}
+			if err != nil || cached {
+				t.Fatalf("install: cached=%v err=%v", cached, err)
+			}
+			entry := filepath.Join(root, "qwen-code", "current", acpEntry)
+			if st, err := os.Stat(entry); err != nil || !st.Mode().IsRegular() {
+				t.Fatalf("entry %s: %v", entry, err)
+			}
+			if target, _ := os.Readlink(entry); target != "node_modules/.bin/qwen" {
+				t.Fatalf("entry target %q", target)
+			}
+		})
+	}
+}
+
+func TestInstallIsIdempotentAndKeepsTwoVersions(t *testing.T) {
+	root := t.TempDir()
+	tarball := []byte("v")
+	npm := &fakeNPM{served: tarball}
+	i := &ACPInstaller{Root: root, Run: npm.run}
+	ctx := context.Background()
+	for _, v := range []string{"1.0.0", "1.1.0", "1.2.0"} {
+		if _, err := i.Install(ctx, npmInstall(v, tarball)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := len(npm.calls)
+	cached, err := i.Install(ctx, npmInstall("1.2.0", tarball))
+	if err != nil || !cached || len(npm.calls) != calls {
+		t.Fatalf("same receipt must skip the download: cached=%v err=%v calls=%v", cached, err, npm.calls[calls:])
+	}
+	// 回执不一致（integrity 变了）时重新安装。
+	other := npmInstall("1.2.0", []byte("w"))
+	npm.served = []byte("w")
+	if cached, err := i.Install(ctx, other); err != nil || cached {
+		t.Fatalf("changed integrity must reinstall: cached=%v err=%v", cached, err)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "qwen-code"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{"1.1.0", "1.2.0", "current", "previous"}; !slices.Equal(names, want) {
+		t.Fatalf("install dir = %v, want %v", names, want)
+	}
+	if cur, _ := os.Readlink(filepath.Join(root, "qwen-code", "current")); cur != "1.2.0" {
+		t.Fatalf("current -> %q", cur)
+	}
+	// 回到上一版本不需要下载。
+	npm.served = tarball
+	if cached, err := i.Install(ctx, npmInstall("1.1.0", tarball)); err != nil || !cached {
+		t.Fatalf("previous version must be reused: cached=%v err=%v", cached, err)
+	}
+}
+
+func tarGz(t *testing.T, entries map[string]string, links map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, content := range entries {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, target := range links {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Linkname: target, Typeflag: tar.TypeSymlink}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestInstallBinary(t *testing.T) {
+	good := tarGz(t, map[string]string{"dist/agent": "#!/bin/sh\n"}, nil)
+	traversal := tarGz(t, map[string]string{"../escape": "x"}, nil)
+	badLink := tarGz(t, map[string]string{"dist/agent": "x"}, map[string]string{"dist/link": "../../etc/passwd"})
+	files := map[string][]byte{"/good.tar.gz": good, "/traversal.tgz": traversal, "/link.tar.gz": badLink, "/agent": []byte("ELF")}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, ok := files[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(b)
+	}))
+	defer srv.Close()
+	cases := []struct {
+		name    string
+		path    string
+		sum     string
+		command string
+		wantErr string
+	}{
+		{name: "archive", path: "/good.tar.gz", sum: sha256Hex(good), command: "dist/agent"},
+		{name: "single file", path: "/agent", sum: sha256Hex([]byte("ELF")), command: "bin/agent"},
+		{name: "sha256 mismatch", path: "/good.tar.gz", sum: strings.Repeat("0", 64), command: "dist/agent", wantErr: "sha256 mismatch"},
+		{name: "path traversal", path: "/traversal.tgz", sum: sha256Hex(traversal), command: "dist/agent", wantErr: "escapes"},
+		{name: "escaping link", path: "/link.tar.gz", sum: sha256Hex(badLink), command: "dist/agent", wantErr: "escapes"},
+		{name: "missing command", path: "/good.tar.gz", sum: sha256Hex(good), command: "dist/other", wantErr: "not a file"},
+		{name: "not found", path: "/missing", sum: strings.Repeat("0", 64), command: "x", wantErr: "HTTP 404"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			i := &ACPInstaller{Root: root, HTTP: srv.Client()}
+			in := ACPInstall{Key: "agent-x", Version: "2.0.0", Binary: &ACPBinary{URL: srv.URL + tc.path, SHA256: tc.sum, Command: tc.command}}
+			_, err := i.Install(context.Background(), in)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				if _, err := os.Lstat(filepath.Join(root, "agent-x", "current")); err == nil {
+					t.Fatal("a failed install must not switch current")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := os.Stat(filepath.Join(root, "agent-x", "current", acpEntry))
+			if err != nil || st.Mode()&0o100 == 0 {
+				t.Fatalf("entry must be executable: %v %v", st, err)
+			}
+		})
+	}
+}
+
+func TestValidateACPInstalls(t *testing.T) {
+	ok := npmInstall("1.0.0", []byte("x"))
+	bin := ACPInstall{Key: "agent-x", Version: "1.0.0", Binary: &ACPBinary{URL: "https://dl.example.com/a.tgz", SHA256: strings.Repeat("a", 64), Command: "bin/a"}}
+	mutate := func(base ACPInstall, f func(*ACPInstall)) ACPInstall {
+		c := base
+		if base.Binary != nil {
+			b := *base.Binary
+			c.Binary = &b
+		}
+		f(&c)
+		return c
+	}
+	cases := []struct {
+		name string
+		in   []ACPInstall
+		ok   bool
+	}{
+		{name: "npm", in: []ACPInstall{ok}, ok: true},
+		{name: "binary", in: []ACPInstall{bin}, ok: true},
+		{name: "duplicate key", in: []ACPInstall{ok, ok}},
+		{name: "key with path", in: []ACPInstall{mutate(ok, func(a *ACPInstall) { a.Key = "../x" })}},
+		{name: "version with path", in: []ACPInstall{mutate(ok, func(a *ACPInstall) { a.Version = "../1"; a.NPM = testPkg + "@../1" })}},
+		{name: "npm range", in: []ACPInstall{mutate(ok, func(a *ACPInstall) { a.NPM = testPkg + "@^1.0.0" })}},
+		{name: "npm other version", in: []ACPInstall{mutate(ok, func(a *ACPInstall) { a.NPM = testPkg + "@2.0.0" })}},
+		{name: "missing integrity", in: []ACPInstall{mutate(ok, func(a *ACPInstall) { a.Integrity = "" })}},
+		{name: "http registry", in: []ACPInstall{mutate(ok, func(a *ACPInstall) { a.Registry = "http://registry.example.com/" })}},
+		{name: "both", in: []ACPInstall{mutate(ok, func(a *ACPInstall) { a.Binary = bin.Binary })}},
+		{name: "http binary", in: []ACPInstall{mutate(bin, func(a *ACPInstall) { a.Binary.URL = "http://dl.example.com/a" })}},
+		{name: "absolute command", in: []ACPInstall{mutate(bin, func(a *ACPInstall) { a.Binary.Command = "/bin/sh" })}},
+		{name: "bad sha", in: []ACPInstall{mutate(bin, func(a *ACPInstall) { a.Binary.SHA256 = "abc" })}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ValidateACPInstalls(tc.in); (err == nil) != tc.ok {
+				t.Fatalf("err = %v, ok = %v", err, tc.ok)
+			}
+		})
+	}
+}
+
+func TestInstallACPOperation(t *testing.T) {
+	ag := &fakeAgent{}
+	s := &Server{Agent: ag, Runtime: &fakeRuntime{}, Logger: quiet}
+	resp := s.Handle(context.Background(), Request{Op: OpInstallACP, ACP: []ACPInstall{npmInstall("1.0.0", []byte("x"))}})
+	if !resp.OK || len(resp.ACP) != 1 || !resp.ACP[0].OK {
+		t.Fatalf("install_acp: %+v", resp)
+	}
+	bad := npmInstall("1.0.0", []byte("x"))
+	bad.Registry = "http://evil.example.com/"
+	if resp := s.Handle(context.Background(), Request{Op: OpInstallACP, ACP: []ACPInstall{bad}}); resp.OK {
+		t.Fatal("invalid install requests must be rejected before reaching the agent")
+	}
+}

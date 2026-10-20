@@ -80,8 +80,8 @@ def sync_detailed(
 ) -> Response[Union[EgressPresetList, ErrorBody]]:
     """ 内置出站预设
 
-     内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 服务端点、Git 托管、包管理器、
-    系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
+     内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 制品（按租户已启用的 ACP Agent
+    生成：npm 制品为平台配置的 npm 源，二进制制品为下载地址的主机）、Agent 服务端点、Git 托管、包管理器、系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -114,8 +114,8 @@ def sync(
 ) -> Optional[Union[EgressPresetList, ErrorBody]]:
     """ 内置出站预设
 
-     内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 服务端点、Git 托管、包管理器、
-    系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
+     内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 制品（按租户已启用的 ACP Agent
+    生成：npm 制品为平台配置的 npm 源，二进制制品为下载地址的主机）、Agent 服务端点、Git 托管、包管理器、系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -143,8 +143,8 @@ async def asyncio_detailed(
 ) -> Response[Union[EgressPresetList, ErrorBody]]:
     """ 内置出站预设
 
-     内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 服务端点、Git 托管、包管理器、
-    系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
+     内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 制品（按租户已启用的 ACP Agent
+    生成：npm 制品为平台配置的 npm 源，二进制制品为下载地址的主机）、Agent 服务端点、Git 托管、包管理器、系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.
@@ -177,8 +177,8 @@ async def asyncio(
 ) -> Optional[Union[EgressPresetList, ErrorBody]]:
     """ 内置出站预设
 
-     内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 服务端点、Git 托管、包管理器、
-    系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
+     内置预设及其状态（默认全部启用）：模型供应商（按租户已配置的供应商生成）、Agent 制品（按租户已启用的 ACP Agent
+    生成：npm 制品为平台配置的 npm 源，二进制制品为下载地址的主机）、Agent 服务端点、Git 托管、包管理器、系统软件源。租户成员可以查看。错误码：`NOT_FOUND`（租户）。
 
     Args:
         x_open_gent_tenant (str):  Example: acme.

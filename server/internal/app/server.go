@@ -321,7 +321,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	trustedEnv := service.NewTrustedIssuer(db, assertions, nil)
 	// MCP 端点（M6 M，D-073）：租户策略开启且 Runtime 支持时注入 T3CODE_MCP_ENDPOINT；所有者经 :mcp-connection 拿断言。
 	mcpEndpoints := service.NewMCPEndpointService(db, assertions, rec)
-	// 实例启动时下发的配置：模型供应商与绑定的密钥，加上启用的 Skill、MCP 与插件（S2），以及受信签发方。
+	// 经审核的 ACP Agent（M6 A2，D-074）：租户启用且 Runtime 声明 acp:<key> 时随配置下发，实例内安装固定的制品。
+	acpAgents := service.NewACPDelivery(db, cfg.Agents.NPMRegistry, logger.With("component", "acp-agents"))
+	// 实例启动时下发的配置：模型供应商与绑定的密钥，加上启用的 ACP Agent（A2）、Skill、MCP 与插件（S2），以及受信签发方。
 	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		cfg, err := providers.InstanceConfig(ctx, inst, opts)
 		if err != nil {
@@ -341,6 +343,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			}
 			maps.Copy(cfg.Env, trusted)
 			maps.Copy(cfg.Env, mcpEnv)
+		}
+		cfg.ACPAgents, err = acpAgents.InstanceAgents(ctx, inst, service.TypesOf(cfg.ModelProviders))
+		if err != nil {
+			return cfg, err
 		}
 		cfg.Capabilities, err = caps.InstancePayload(ctx, inst)
 		return cfg, err
@@ -457,6 +463,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	egressSvc.SetPlatformRules(platformRules)
 	egressSvc.SetCredentialSubstitution(cfg.Tunnel.CredentialPublicAddr != "")
+	egressSvc.SetAgentPackageRegistry(acpAgents.Registry())
 	lc.Controller.SetEgressSyncer(egressSvc)
 	lc.Controller.SetCapabilitySource(caps.InstancePayload)
 	caps.SetSyncer(lc.Queue)

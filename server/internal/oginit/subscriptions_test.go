@@ -36,6 +36,12 @@ func TestScrubSubscriptions(t *testing.T) {
 			wantRemoved: []string{".claude/.credentials.json", ".codex/auth.json"},
 		},
 		{
+			name:        "qwen oauth credentials",
+			files:       map[string]string{".qwen/oauth_creds.json": `{"access_token":"x"}`, ".qwen/settings.json": "{}"}, //nolint:gosec // 测试用的假凭据
+			wantRemoved: []string{".qwen/oauth_creds.json"},
+			wantKept:    []string{".qwen/settings.json"},
+		},
+		{
 			name:        "codex tokens without auth_mode",
 			files:       map[string]string{".codex/auth.json": `{"OPENAI_API_KEY":null,"tokens":{"access_token":"x"}}`},
 			wantRemoved: []string{".codex/auth.json"},

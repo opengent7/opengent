@@ -23,6 +23,8 @@ var subscriptionFiles = []struct {
 	{path: ".claude/.credentials.json"},
 	// Codex 的 auth.json：ChatGPT 登录写入 tokens；只含 API Key 的文件保留。
 	{path: ".codex/auth.json", isSubscription: codexChatGPTAuth},
+	// Qwen Code 的 Qwen OAuth 凭据（M6 A2；平台只允许 openai 方式的 API Key，D-074）。
+	{path: ".qwen/oauth_creds.json"},
 }
 
 func codexChatGPTAuth(content []byte) bool {

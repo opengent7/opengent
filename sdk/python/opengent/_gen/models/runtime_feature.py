@@ -2,6 +2,7 @@ from enum import Enum
 
 
 class RuntimeFeature(str, Enum):
+    ACPQWEN_CODE = "acp:qwen-code"
     MCP_ASSERTION = "mcp_assertion"
     TRUSTED_ISSUER = "trusted_issuer"
 

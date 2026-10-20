@@ -160,6 +160,8 @@ type Querier interface {
 	DeleteTenantDomain(ctx context.Context, arg DeleteTenantDomainParams) (TenantDomain, error)
 	// 第一次汇总从最早的原始事件开始。
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
+	// 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
+	EmitInstanceEvent(ctx context.Context, arg EmitInstanceEventParams) error
 	// 轮换：旧 Key 在给定时间失效（已更早过期的保持不变）。
 	ExpireApiTokenAt(ctx context.Context, arg ExpireApiTokenAtParams) (int64, error)
 	// 回收（平台作用域）：生效中已到期的改为 expired；等待审批已超时的改为 denied（自动拒绝）。
