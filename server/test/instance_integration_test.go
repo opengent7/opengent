@@ -54,6 +54,7 @@ func startLifecyclePlatform(t *testing.T, mutate ...func(*config.Server)) *lifec
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Tunnel.ControlAddr = controlLis.Addr().String()
 		cfg.HTTP.EnvDomain, cfg.HTTP.EnvScheme = "env.opengent.test", "https"
+		cfg.HTTP.PreviewDomain = previewDomain
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		cfg.Lifecycle.StopGrace = 2 * time.Second
 		cfg.Lifecycle.ReadyTimeout = 30 * time.Second

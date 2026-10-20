@@ -18,7 +18,9 @@ type sessionClaims struct {
 	InstanceID string `json:"i"`
 	UserID     string `json:"u"`
 	SessionID  string `json:"s"`
-	Expires    int64  `json:"e"`
+	// Port 只用于 og_pv（端口预览）：Cookie 绑定的实例内端口。
+	Port    int   `json:"p,omitempty"`
+	Expires int64 `json:"e"`
 }
 
 // cookieCodec 以 HMAC-SHA256 签名 og_gw Cookie。只有 Gateway 签发与校验，多副本共用同一密钥。

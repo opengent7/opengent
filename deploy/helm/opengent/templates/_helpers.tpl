@@ -71,6 +71,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ .Values.envDomain | quote }}
 - name: OPENGENT_HTTP__ENV_SCHEME
   value: {{ .Values.envScheme | quote }}
+- name: OPENGENT_HTTP__PREVIEW_DOMAIN
+  value: {{ .Values.previewDomain | default "" | quote }}
 {{- end -}}
 
 {{/* 等待数据库：server 等到可以连接，gateway 等到迁移创建应用角色（避免启动顺序导致的重启与退避）。 */}}

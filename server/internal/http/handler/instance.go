@@ -26,6 +26,7 @@ type InstanceService interface {
 	Transfer(ctx context.Context, instanceID, ownerID string) (sqlc.AgentInstance, error)
 	Connect(ctx context.Context, instanceID string) (*service.ConnectResult, error)
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
+	OpenPreview(ctx context.Context, instanceID string, port int) (*service.InstancePreview, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (sqlc.AgentInstance, error)
 	Rename(ctx context.Context, instanceID, name string) (sqlc.AgentInstance, error)
@@ -49,6 +50,18 @@ func (a *API) CreateGatewayTicket(ctx context.Context, req gen.CreateGatewayTick
 		return nil, err
 	}
 	return gen.CreateGatewayTicket201JSONResponse{Ticket: out.Ticket, ExpiresAt: out.ExpiresAt.UTC()}, nil
+}
+
+// OpenInstancePreview 为实例所有者生成端口预览地址（M6 P）。
+func (a *API) OpenInstancePreview(ctx context.Context, req gen.OpenInstancePreviewRequestObject) (gen.OpenInstancePreviewResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	out, err := a.Instances.OpenPreview(ctx, req.Instance, req.Body.Port)
+	if err != nil {
+		return nil, err
+	}
+	return gen.OpenInstancePreview201JSONResponse{Url: out.URL, ExpiresAt: out.ExpiresAt.UTC()}, nil
 }
 
 // ListInstances 返回实例列表。

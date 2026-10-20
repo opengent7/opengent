@@ -10,6 +10,8 @@
 
 | 编号 | 状态 | PR | 说明 |
 | --- | --- | --- | --- |
+| P | 已完成（服务端） | #152 | 端口预览：独立预览域名与 `og_pv` Cookie、所有者限定、ALPN / SNI 指定端口、旧版 Runtime Agent 拒绝；顺带修复受控访问 `:connect` 声明了 `Idempotency-Key` 导致一次性凭据可能被缓存重放的问题。成员客户端入口随后补 |
+| M | 暂缓 | — | MCP 端点：T3 的浏览器授权流程经 Gateway 走不通，需要你选认证方案（见 `用户待确认下.md`） |
 | S1 | 已完成（服务端） | #151 | 只读分享：`kind=share` 授权、所有者创建、项目成员校验、Gateway 要求被分享人仍在项目中、分享标签吊销、通知；成员客户端与 Admin Web 界面随后补 |
 
 ## 一、范围与顺序
@@ -70,8 +72,8 @@
 ## 四、P：端口预览
 
 - 地址：`https://{port}-{instanceId}.preview.{domain}/`，端口范围 1024–65535，排除 T3 与平台内部端口。
-- 鉴权：预览域名使用独立的 host-only Cookie `og_pv`（绑定实例与端口，15 分钟有效、自动续期），由 `{instance}.env.{domain}/_og/preview?port=` 以一次性票据跳转建立。只有实例所有者（以及生效中的分享 / 受控访问持有人，只读不适用于预览，默认不放行）可以访问。
-- 转发：Gateway → Runtime Agent 的 7443 转发端口，增加按端口转发到实例内 `127.0.0.1:{port}` 的通道。
+- 鉴权：预览域名使用独立的 host-only Cookie `og_pv`（绑定实例、端口与登录会话，15 分钟有效、自动续期），由 `POST /instances/{id}/previews` 返回的带一次性票据的地址建立。只有实例所有者可以访问，受控访问与只读分享不放行。
+- 转发：Gateway → Runtime Agent 的 7443 转发端口，以 ALPN `opengent-preview` 与 SNI 指定端口，Runtime Agent 转到 `127.0.0.1:{port}`。
 - 配置：`http.preview_domain` 为空时关闭预览。正式环境需要泛域名证书 `*.preview.{domain}`（运维文档说明）。
 
 ## 五、J：定时任务

@@ -49,6 +49,8 @@ type InstanceRoute struct {
 	UserID     string
 	// SessionID 是凭据所属的平台登录会话，用于 og_gw Cookie 绑定会话。
 	SessionID string
+	// Grant 表示经受控访问或只读分享进入（调用者不是所有者）。
+	Grant bool
 }
 
 // AuthorizeToken 以平台 Access Token 授权对实例的访问。
@@ -186,7 +188,7 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 	}
 	// 没有节点的运行中实例（沙箱平台等 API 型目标）经实例主动隧道到达，Gateway 以实例 ID 作为隧道键（§8.8.3）；
 	// 节点型目标上运行中的实例总有节点。隧道未连接时打开数据流失败，按实例不可用处理。
-	return InstanceRoute{InstanceID: r.ID, TenantID: r.TenantID, NodeID: r.NodeID.String, UserID: userID}, nil
+	return InstanceRoute{InstanceID: r.ID, TenantID: r.TenantID, NodeID: r.NodeID.String, UserID: userID, Grant: breakGlass}, nil
 }
 
 // activeBreakGlass 报告 userID 是否持有实例生效中、未到期的受控访问授权，且仍是该租户的有效成员。

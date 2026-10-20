@@ -42,6 +42,9 @@ type Options struct {
 	EnvDomain string
 	// Instances 处理实例域名上的请求（C2）；为 nil 时实例域名返回 404。
 	Instances http.Handler
+	// PreviewDomain 是端口预览域名后缀（M6 P）；Previews 处理其上的请求。
+	PreviewDomain string
+	Previews      http.Handler
 	// EnvScheme 与 EnvPort 组成实例地址（用于用户 Web 的 CSP）；EnvPort 为 0 表示协议默认端口。
 	EnvScheme string
 	EnvPort   int
@@ -68,6 +71,9 @@ func NewHandler(o Options) (http.Handler, error) {
 	}
 	if o.EnvDomain != "" && !strings.HasPrefix(o.EnvDomain, ".") {
 		o.EnvDomain = "." + o.EnvDomain
+	}
+	if o.PreviewDomain != "" && !strings.HasPrefix(o.PreviewDomain, ".") {
+		o.PreviewDomain = "." + o.PreviewDomain
 	}
 	platform := http.NewServeMux()
 	platform.Handle("/api/v1/", apiCORS(o.AllowedOrigins, apiProxy(o.ControlPlane, o.Logger)))
@@ -100,6 +106,14 @@ func NewHandler(o Options) (http.Handler, error) {
 	platform.Handle("/", readOnly(static))
 
 	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o.PreviewDomain != "" && isEnvHost(r.Host, o.PreviewDomain) {
+			if o.Previews == nil {
+				http.NotFound(w, r)
+				return
+			}
+			o.Previews.ServeHTTP(w, r)
+			return
+		}
 		if o.EnvDomain != "" && isEnvHost(r.Host, o.EnvDomain) {
 			if o.Instances == nil {
 				http.NotFound(w, r)

@@ -3333,6 +3333,35 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/instances/{instance}/previews": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 打开端口预览
+     * @description 端口预览（需求文档 §7.2，M6 P）。本接口返回仅展示一次的凭据，不缓存或重放响应。只有实例所有者可以调用，实例须在运行中。
+     *     返回 `https://{port}-{instance}.{preview_domain}/_og/preview-session?og_ticket=…`：60 秒内打开后，Gateway 建立绑定实例、
+     *     端口与当前登录会话的 `og_pv` Cookie（host-only，SameSite=Lax），然后跳转到预览首页，请求转发到实例内 `127.0.0.1:{port}`。
+     *     受控访问与只读分享不能打开预览。平台未配置 `http.preview_domain` 时返回 `UNAVAILABLE`。
+     *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_ARGUMENT`（端口不在 1024–65535）、`INSTANCE_WAKING`、`INSTANCE_STOPPED`、`UNAVAILABLE`。
+     */
+    post: operations["openInstancePreview"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/operations/{operation}": {
     parameters: {
       query?: never;
@@ -8632,8 +8661,6 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
-        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
         grant: string;
@@ -14133,6 +14160,52 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  openInstancePreview: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "port": 5173
+         *     }
+         */
+        "application/json": {
+          port: number;
+        };
+      };
+    };
+    responses: {
+      /** @description 预览地址 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            url: string;
+            /** Format: date-time */
+            expires_at: string;
+          };
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   getOperation: {

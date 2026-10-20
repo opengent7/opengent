@@ -136,6 +136,8 @@ from ._gen.models.notification_list import NotificationList
 from ._gen.models.oidc_verification_info import OIDCVerificationInfo
 from ._gen.models.oidc_verification_response import OIDCVerificationResponse
 from ._gen.models.oidc_verification_token_request import OIDCVerificationTokenRequest
+from ._gen.models.open_instance_preview_body import OpenInstancePreviewBody
+from ._gen.models.open_instance_preview_response_201 import OpenInstancePreviewResponse201
 from ._gen.models.operation import Operation
 from ._gen.models.plan import Plan
 from ._gen.models.plan_update import PlanUpdate
@@ -514,6 +516,10 @@ from ._gen.api.instances.keep_instance_awake import (
 from ._gen.api.instances.list_instances import (
     sync_detailed as _list_instances_sync,
     asyncio_detailed as _list_instances_async,
+)
+from ._gen.api.instances.open_instance_preview import (
+    sync_detailed as _open_instance_preview_sync,
+    asyncio_detailed as _open_instance_preview_async,
 )
 from ._gen.api.instances.pin_instance import (
     sync_detailed as _pin_instance_sync,
@@ -1455,12 +1461,10 @@ class BreakGlassResource:
             )
         )  # type: ignore[return-value]
 
-    def connect_grant(self, grant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ConnectResponse:
+    def connect_grant(self, grant: str) -> ConnectResponse:
         """connectBreakGlassGrant（POST /break-glass-grants/{grant}:connect）。"""
         return _ok(
-            _connect_break_glass_grant_sync(
-                grant, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
-            )
+            _connect_break_glass_grant_sync(grant, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
         )  # type: ignore[return-value]
 
     def create_grant(
@@ -1974,6 +1978,14 @@ class InstancesResource:
                 target_id=target_id,
                 q=q,
                 x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def open_preview(self, instance: str, *, body: OpenInstancePreviewBody) -> OpenInstancePreviewResponse201:
+        """openInstancePreview（POST /instances/{instance}/previews）。"""
+        return _ok(
+            _open_instance_preview_sync(
+                instance, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -3782,11 +3794,11 @@ class AsyncBreakGlassResource:
             )
         )  # type: ignore[return-value]
 
-    async def connect_grant(self, grant: str, *, idempotency_key: Union[Unset, str] = UNSET) -> ConnectResponse:
+    async def connect_grant(self, grant: str) -> ConnectResponse:
         """connectBreakGlassGrant（POST /break-glass-grants/{grant}:connect）。"""
         return _ok(
             await _connect_break_glass_grant_async(
-                grant, client=self._c._raw, idempotency_key=idempotency_key, x_open_gent_tenant=self._c._tenant_value()
+                grant, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -4313,6 +4325,14 @@ class AsyncInstancesResource:
                 target_id=target_id,
                 q=q,
                 x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def open_preview(self, instance: str, *, body: OpenInstancePreviewBody) -> OpenInstancePreviewResponse201:
+        """openInstancePreview（POST /instances/{instance}/previews）。"""
+        return _ok(
+            await _open_instance_preview_async(
+                instance, client=self._c._raw, body=body, x_open_gent_tenant=self._c._tenant_value()
             )
         )  # type: ignore[return-value]
 
@@ -5992,6 +6012,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "transferInstance": ("POST", "/instances/{instance}:transfer"),
     "connectInstance": ("POST", "/instances/{instance}:connect"),
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
+    "openInstancePreview": ("POST", "/instances/{instance}/previews"),
     "getOperation": ("GET", "/operations/{operation}"),
     "listModelProviders": ("GET", "/model-providers"),
     "createModelProvider": ("POST", "/model-providers"),

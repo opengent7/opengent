@@ -52,6 +52,8 @@ var credentialResponseOperations = map[string]bool{
 	"CreateNativeAuthorization": true, // returns a one-time desktop authorization code
 	"CreateMyAPIToken":          true, // returns a personal token only at creation
 	"CreateServiceAccountKey":   true, // returns a service account key only at creation
+	"ConnectBreakGlassGrant":    true, // returns a one-time read-only pairing credential or assertion
+	"OpenInstancePreview":       true, // returns a preview URL carrying a one-time gateway ticket
 }
 
 func idempotencyWrites(store IdempotencyStore, logger *slog.Logger, ops map[string]operation,

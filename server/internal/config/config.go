@@ -195,7 +195,9 @@ type HTTP struct {
 	// EnvDomain 与 EnvScheme 组成实例地址 {scheme}://{instanceId}.{env_domain}，由 :connect 返回给客户端
 	// （与 Gateway 的 http.env_domain 一致，需求文档 §7.7）。
 	EnvDomain string `koanf:"env_domain"`
-	EnvScheme string `koanf:"env_scheme"`
+	// PreviewDomain 与 EnvScheme 组成端口预览地址 {scheme}://{port}-{instanceId}.{preview_domain}（M6 P）；为空表示不提供。
+	PreviewDomain string `koanf:"preview_domain"`
+	EnvScheme     string `koanf:"env_scheme"`
 	// EnvPort 是实例地址中的端口；0 表示协议默认端口（本地部署 Gateway 监听 8080 时设置）。
 	EnvPort int `koanf:"env_port"`
 	// MaxBodyBytes 是 API 请求体大小上限（字节）。
@@ -388,6 +390,9 @@ type GatewayHTTP struct {
 	ControlPlaneURL string `koanf:"control_plane_url"`
 	// EnvDomain 是实例域名后缀（需求文档 §7.7 env_domain）；为空表示不提供实例代理。
 	EnvDomain string `koanf:"env_domain"`
+	// PreviewDomain 是端口预览域名后缀（需求文档 §7.2，M6 P），例如 preview.example.com；为空表示不提供端口预览。
+	// 需要泛域名证书 *.{preview_domain}，且不能与平台域名、实例域名重叠。
+	PreviewDomain string `koanf:"preview_domain"`
 	// InstallDir 存放节点安装脚本与二进制，经 /install/ 下载；为空表示不提供。
 	InstallDir string `koanf:"install_dir"`
 	// DownloadsDir 存放桌面端版本产物；为空表示禁用下载。
@@ -476,6 +481,9 @@ func (c *Gateway) Validate() error {
 	if err := validateEnvironment(c.HTTP.EnvDomain, c.HTTP.PublicScheme, "http.public_scheme"); err != nil {
 		errs = append(errs, err)
 	}
+	if err := validatePreviewDomain(c.HTTP.PreviewDomain, c.HTTP.EnvDomain); err != nil {
+		errs = append(errs, err)
+	}
 	if c.HTTP.Addr != "" && c.HTTP.EnvDomain != "" {
 		if c.Auth.SigningKey == "" {
 			errs = append(errs, errors.New("auth.signing_key is required when http.env_domain is set (same key as the control plane)"))
@@ -537,6 +545,9 @@ func (c *Server) Validate() error {
 		errs = append(errs, errors.New("http.env_port must be between 0 and 65535"))
 	}
 	if err := validateEnvironment(c.HTTP.EnvDomain, c.HTTP.EnvScheme, "http.env_scheme"); err != nil {
+		errs = append(errs, err)
+	}
+	if err := validatePreviewDomain(c.HTTP.PreviewDomain, c.HTTP.EnvDomain); err != nil {
 		errs = append(errs, err)
 	}
 	if c.Database.MaxConns <= 0 {
@@ -667,4 +678,19 @@ func (o ObjectStore) validate() error {
 		errs = append(errs, errors.New("objectstore.presign_ttl must be between 1m and 12h"))
 	}
 	return errors.Join(errs...)
+}
+
+// validatePreviewDomain 校验端口预览域名（M6 P）：合法的 DNS 名，且与实例域名互不包含（Cookie 与路由都按后缀区分）。
+func validatePreviewDomain(preview, env string) error {
+	if preview == "" {
+		return nil
+	}
+	if err := validateEnvironment(preview, "https", "http.preview_domain"); err != nil {
+		return errors.New("http.preview_domain must be a DNS name such as preview.example.com (without scheme, port or leading dot)")
+	}
+	p, e := "."+strings.ToLower(preview), "."+strings.ToLower(env)
+	if env != "" && (strings.HasSuffix(p, e) || strings.HasSuffix(e, p)) {
+		return errors.New("http.preview_domain must not overlap http.env_domain")
+	}
+	return nil
 }

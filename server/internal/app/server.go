@@ -376,6 +376,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	pairing := service.NewTrustedIssuer(db, assertions, lc.Controller)
 	instances := service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
 		Pairing: pairing, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
+		PreviewDomain: cfg.HTTP.PreviewDomain,
 	})
 	if snapshotStorage != nil {
 		// 快照与重建（M2 S4）：实例经出站代理直接访问对象存储，平台为所有实例隐式放行它的地址。
