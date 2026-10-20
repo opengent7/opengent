@@ -1,7 +1,7 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-10-19（M2 E1：沙箱实例的 Agent 进程经 CONNECT 入口出站）
+> 最后核对：2026-10-20（gVisor 实例的 resolv.conf 直接指向代理）
 > 关联代码：server/internal/egress/、server/internal/service/egress.go、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/internal/app/egress_k8s.go、server/internal/operator/egress.go、server/internal/operator/egressblocks.go、server/internal/provider/k8s/render.go、server/internal/egress/tunnel.go、server/internal/runtimeagent/egress.go、server/internal/tunnel/hub.go（`Egress`）、server/cmd/egress/、deploy/docker/Dockerfile（target `egress`）、deploy/helm/opengent-operator/templates/egress.yaml
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）、D-041 / D-042（路由隔离与故障保护）。
@@ -10,7 +10,7 @@
 
 默认路由模式要求 Docker Engine 28+（协商 API ≥ 1.48）。代理的 `opengent-egress-out` endpoint 设置 `GwPriority=1`，实例网络 endpoint 为 0，防止连接多个路由网络后默认网关变为实例网桥。低版本在 Node Agent 安装宿主机防火墙之前即被拒绝（不留下 nftables 表）；显式 `--host-firewall=off` 的 internal 模式不依赖此能力，但不能生成宿主机直接 IP 拦截记录，已有路由网络也不能直接切换为该模式。off 模式启动时若没有路由实例网络，会删除之前 nftables 模式或应急保护留下的 `inet opengent` 表：表中对整个地址池的默认拒绝会挡住 internal 网络中实例与出站代理的通信（DNS 与 CONNECT 均超时）；没有 `nft` 时只记录警告。
 
-- 每个实例一个隔离网络 `og-{实例}-net`（IPv4 /28，网关 `.1`），网络里只有实例与出站代理（固定为 `.14`），实例之间互不可达；删除实例时删除其网络。默认的 `nftables` 模式使用带宿主机默认路由的 bridge，使绕过代理的公网直连真实到达宿主机默认拒绝规则并留下目标 IP / 端口记录；新路由网络显式关闭地址伪装（`enable_ip_masquerade=false`），网络创建参数与实例 sysctl 都显式禁用 IPv6，防止绕过 IPv4 防火墙；宿主机内核未加载 IPv6（`/proc/sys/net/ipv6` 不存在，如 `ipv6.disable=1`）时不存在 IPv6 路径，也无法设置这些 sysctl，Node Agent 启动时检测到后不再设置。关闭宿主机防火墙时改用没有外网路由的 Docker internal 网络；兼容 Docker 自动为旧 internal 网络附加的 IPv6 ULA，但代理仍只使用其中唯一的 IPv4 /28。实例的 DNS 指向代理（经 Docker 内置 DNS 转发，来源地址仍是实例），并有环境变量 `OPENGENT_EGRESS_PROXY=http://<代理>:3128`。
+- 每个实例一个隔离网络 `og-{实例}-net`（IPv4 /28，网关 `.1`），网络里只有实例与出站代理（固定为 `.14`），实例之间互不可达；删除实例时删除其网络。默认的 `nftables` 模式使用带宿主机默认路由的 bridge，使绕过代理的公网直连真实到达宿主机默认拒绝规则并留下目标 IP / 端口记录；新路由网络显式关闭地址伪装（`enable_ip_masquerade=false`），网络创建参数与实例 sysctl 都显式禁用 IPv6，防止绕过 IPv4 防火墙；宿主机内核未加载 IPv6（`/proc/sys/net/ipv6` 不存在，如 `ipv6.disable=1`）时不存在 IPv6 路径，也无法设置这些 sysctl，Node Agent 启动时检测到后不再设置。关闭宿主机防火墙时改用没有外网路由的 Docker internal 网络；兼容 Docker 自动为旧 internal 网络附加的 IPv6 ULA，但代理仍只使用其中唯一的 IPv4 /28。实例的 DNS 指向代理（经 Docker 内置 DNS 转发，来源地址仍是实例；gVisor 实例看不到 Docker 为内置 DNS `127.0.0.11` 设置的转发规则，改为只读挂载一份直接指向代理的 resolv.conf，文件在策略目录的 `resolv/` 下），并有环境变量 `OPENGENT_EGRESS_PROXY=http://<代理>:3128`。
 - 每个节点一个代理容器 `opengent-egress`（Node Agent 按需创建，镜像 `--egress-image`），同时接入外网网络 `opengent-egress-out` 与各实例网络；以 `--proxy-ip auto` 运行。
 - 平台隧道与 Node Agent 访问实例都不经过代理（宿主机可以直接访问实例隔离网络中的容器）。
 - 路由模式的主隔离边界（`--host-firewall=nftables`，默认）：Node Agent 先只读枚举已有托管路由网络，再原子安装 nftables 表 `inet opengent` 的默认拒绝，之后才允许创建或启动网络与实例。规则同时覆盖当前 `--subnet-pool` 和所有旧路由子网；修改地址池配置不会在策略重发前暴露旧实例，旧范围会保留到相应 Docker 网络删除。实例只能与自己网络中的代理通信（集合 `instance_proxy`，随策略文件更新），其余进出实例地址池的转发流量丢弃；实例不能主动连接宿主机上的任何端口，宿主机发起的连接（Node Agent 访问实例）不受影响。每个实例的动态集合记录被丢弃的目标 IPv4、端口与计数，Node Agent 将增量写入 `egress_blocks`。Collector 每 10 秒检查所需集合、链和规则；检测到系统 nftables reload / flush 清除规则后，会重放最近一次成功策略。Node Agent 需要 `nft` 与 `CAP_NET_ADMIN`（Compose 中为 `cap_add: NET_ADMIN`），枚举网络失败时记录错误并拒绝启动，不猜测操作其他资源。安装或恢复规则失败时记录 Error、阻止启动并尝试停止严格识别的托管路由实例；保留网络与持久卷，停止失败持续重试。失败的 nft 事务不会替换原有成功规则。排查用 `nft list table inet opengent`。

@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -89,6 +90,43 @@ func withEgress(spec Spec, proxy netip.Addr) Spec {
 	spec.Env = env
 	spec.DNS = []netip.Addr{proxy}
 	return spec
+}
+
+// gVisor（runsc）看不到 Docker 在容器网络命名空间中为内嵌 DNS（127.0.0.11）设置的转发规则，实例里的域名解析会全部失败。
+// 这类实例改为只读挂载一份直接指向出站代理的 resolv.conf；文件写在策略目录的 resolv/ 下，随实例删除。
+func resolvPath(policyDir, instanceID string) string {
+	return filepath.Join(policyDir, "resolv", instanceID+".conf")
+}
+
+func needsOwnResolvConf(spec Spec) bool { return spec.SandboxRuntime == "runsc" }
+
+func (p *Provider) writeResolvConf(spec Spec, proxy netip.Addr) error {
+	if !needsOwnResolvConf(spec) || p.opts.Egress == nil || p.opts.Egress.PolicyDir == "" {
+		return nil
+	}
+	path := resolvPath(p.opts.Egress.PolicyDir, spec.InstanceID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // 代理与实例需要读取
+		return fmt.Errorf("create resolv.conf dir: %w", err)
+	}
+	content := "nameserver " + proxy.String() + "\noptions ndots:0\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil { //nolint:gosec // 实例内的非 root 用户需要读取
+		return fmt.Errorf("write resolv.conf of %s: %w", spec.InstanceID, err)
+	}
+	return nil
+}
+
+// resolvMounts 返回 gVisor 实例的 resolv.conf 挂载：Node Agent 运行在容器中时从共享卷按子路径挂载，否则绑定宿主机文件。
+func (p *Provider) resolvMounts(spec Spec) []mount.Mount {
+	if !needsOwnResolvConf(spec) || p.opts.Egress == nil || p.opts.Egress.PolicyDir == "" || len(spec.DNS) == 0 {
+		return nil
+	}
+	if v := p.opts.Egress.PolicyVolume; v != "" {
+		return []mount.Mount{{
+			Type: mount.TypeVolume, Source: v, Target: "/etc/resolv.conf", ReadOnly: true,
+			VolumeOptions: &mount.VolumeOptions{Subpath: "resolv/" + spec.InstanceID + ".conf", NoCopy: true},
+		}}
+	}
+	return []mount.Mount{{Type: mount.TypeBind, Source: resolvPath(p.opts.Egress.PolicyDir, spec.InstanceID), Target: "/etc/resolv.conf", ReadOnly: true}}
 }
 
 // Status 是实例的实际状态。
@@ -260,6 +298,9 @@ func (p *Provider) Ensure(ctx context.Context, spec Spec) error {
 	}
 	if egressIP.IsValid() {
 		spec = withEgress(spec, egressIP)
+		if err := p.writeResolvConf(spec, egressIP); err != nil {
+			return err
+		}
 	}
 	hash := specHash(spec)
 	name := containerName(spec.InstanceID)
@@ -323,10 +364,10 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) error {
 			// 实例绑定的密钥（G4，D-032）：只在内存中，归 agent（Runtime 镜像约定的 uid 10001）所有。
 			"/run/opengent/secrets": "rw,nosuid,nodev,noexec,size=4m,uid=10001,gid=10001,mode=0700",
 		},
-		Mounts: []mount.Mount{
+		Mounts: append([]mount.Mount{
 			{Type: mount.TypeVolume, Source: homeVolume(spec.InstanceID), Target: "/home/agent"},
 			{Type: mount.TypeVolume, Source: workVolume(spec.InstanceID), Target: "/workspace"},
-		},
+		}, p.resolvMounts(spec)...),
 		Resources: container.Resources{
 			NanoCPUs: spec.CPUMillis * 1_000_000, Memory: spec.MemoryBytes, PidsLimit: &pids,
 		},
@@ -1027,6 +1068,11 @@ func (p *Provider) StopRoutedInstances(ctx context.Context) (int, error) {
 func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume bool) error {
 	if _, err := p.cli.ContainerRemove(ctx, containerName(instanceID), client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("remove %s: %w", instanceID, err)
+	}
+	if p.opts.Egress != nil && p.opts.Egress.PolicyDir != "" {
+		if err := os.Remove(resolvPath(p.opts.Egress.PolicyDir, instanceID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove resolv.conf of %s: %w", instanceID, err)
+		}
 	}
 	if err := p.removeInstanceNetwork(ctx, instanceID); err != nil {
 		return err

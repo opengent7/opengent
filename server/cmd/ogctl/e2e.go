@@ -21,6 +21,8 @@ import (
 
 // e2eState 在 prepare 与 verify 两个阶段之间传递（文件权限 0600，含测试账号的密码）。
 type e2eState struct {
+	// Pool 表示机器接入在平台资源池中（M6 R）：节点列表只有超级管理员在资源池租户中可见。
+	Pool          bool   `json:"pool,omitempty"`
 	SuperEmail    string `json:"super_email"`
 	SuperPassword string `json:"super_password"`
 	Tenant        string `json:"tenant"`
@@ -299,6 +301,7 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 	}
 	s.Target = r.str("id")
 	if pool {
+		s.Pool = true
 		if r.str("min_sandbox_level") != "gvisor" {
 			return fmt.Errorf("pool target must require gvisor, got %q", r.str("min_sandbox_level"))
 		}
@@ -612,6 +615,11 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 
 	step("node becomes ready")
 	if err := wait("node", 3*time.Minute, func() (bool, string) {
+		if s.Pool {
+			// 使用资源池的租户只看到机器的状态，看不到节点。
+			st := c.call(http.MethodGet, "/targets/"+s.Target, nil, as(admin, s.Tenant)).str("status")
+			return st == "ready", st
+		}
 		r := c.call(http.MethodGet, "/targets/"+s.Target+"/nodes", nil, as(admin, s.Tenant))
 		items, _ := r.body["items"].([]any)
 		if len(items) == 0 {
@@ -639,6 +647,16 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 		return st == "running", st
 	}); err != nil {
 		return err
+	}
+	if s.Pool {
+		step("the pool instance runs in gVisor")
+		out, err := osexec.Command("docker", "inspect", "--format", "{{.HostConfig.Runtime}}", "og-"+id).Output() //nolint:gosec // 测试工具，固定命令与实例 ID
+		if err != nil {
+			return fmt.Errorf("inspect pool instance: %w", err)
+		}
+		if rt := strings.TrimSpace(string(out)); rt != "runsc" {
+			return fmt.Errorf("pool instance must run with runsc, got %q", rt)
+		}
 	}
 
 	step("member connects: pairing credential and instance address")
