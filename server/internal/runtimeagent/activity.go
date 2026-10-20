@@ -28,6 +28,8 @@ type Activity struct {
 	PendingApprovalSince *time.Time `json:"pending_approval_since,omitempty"`
 	// TerminalProcesses 是终端中运行的前台进程数（不含交互式 shell 本身）。
 	TerminalProcesses int `json:"terminal_processes"`
+	// NextScheduledRunAt 是 T3 定时任务的最早下次运行时间（M6 J）；没有或读取失败时为空，不影响 Known。
+	NextScheduledRunAt *time.Time `json:"next_scheduled_run_at,omitempty"`
 }
 
 // orchestrationProtocolHeader 与版本来自 T3 的 contracts（ORCHESTRATION_PROTOCOL_HEADER / _VERSION_TEXT）。
@@ -73,6 +75,10 @@ func (r *activityReader) read(ctx context.Context) Activity {
 	out.TerminalProcesses = terminalProcesses
 	if procErr != nil {
 		out.Known = false
+	}
+	// 定时任务由 T3 自己执行；平台只需要知道下一次时间，以便到期前唤醒休眠的实例。旧版 og-init 不认识该操作时忽略。
+	if resp, err := r.init.Do(ctx, oginit.Request{Op: oginit.OpNextScheduledRun}); err == nil && resp.OK {
+		out.NextScheduledRunAt = resp.NextScheduledRun
 	}
 	return out
 }

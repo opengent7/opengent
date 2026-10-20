@@ -1,8 +1,8 @@
 # 生命周期策略与空闲休眠
 
 > 状态：有效
-> 最后核对：2026-10-19（M5 P1：定时快照）
-> 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/reclaim.go、server/internal/service/snapshot_schedule.go、server/internal/domain/snapshot_schedule.go、server/internal/domain/reclaim.go、server/internal/gateway/、server/internal/runtimeagent/activity.go
+> 最后核对：2026-10-20（M6 J：定时任务唤醒）
+> 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/reclaim.go、server/internal/service/snapshot_schedule.go、server/internal/domain/snapshot_schedule.go、server/internal/domain/reclaim.go、server/internal/gateway/、server/internal/runtimeagent/activity.go、server/internal/oginit/scheduled.go、server/internal/service/instance_wake.go
 
 需求见 PRD §5.3（空闲判定、休眠、唤醒、保持唤醒、钉住、删除宽限）与 §5.3.6（策略层级）；决策见 D-025、D-029、D-030。接口以 `openapi.yaml` 的 `lifecycle-policies` 为准，实例状态与操作矩阵见 `spec-instance-state-machine.md`。
 
@@ -44,7 +44,15 @@ River 周期任务（选主节点，`lifecycle.idle_check_interval`，默认 1 �
    - 有进行中的 Agent 回合（T3 编排状态中 `activeRunId` 非空的线程）；
    - 终端中有前台进程（agent 用户在伪终端上、前台进程组中、不是交互式 shell）；
    - 有待处理的权限确认，且 `pending_approval_hold_minutes` > 0、等待时间未超过该值；
+   - 实例内 T3 的定时任务将在 15 分钟内运行（M6 J）；
    - 活跃度读取失败或状态未知（宁可不休眠，D-030）。
+
+**定时任务唤醒（M6 J）：** 定时任务由实例内的 T3 自己保存和执行，平台不另做调度，只负责在它运行前唤醒休眠的实例。
+- Runtime Agent 的活跃度中带有 T3 定时任务最早的下次运行时间：og-init 以 agent 身份只读查询 T3 状态库，旧版 og-init 不支持时为空。
+- 休眠时把这个时间记在实例上（`next_scheduled_run_at`）。空闲检查每分钟一次，会唤醒距下次运行不到 3 分钟的休眠实例。
+- 这次唤醒是系统操作，审计动作为 `wakeInstance`，`reason` 为 `scheduled_task`。唤醒后清除记录，随后按普通空闲规则判定。
+- 配额不足等原因导致唤醒失败时只记录日志，任务由 T3 在下次运行时补跑或跳过（按 T3 自己的规则）。
+- 已停止的实例不会被唤醒。
 4. 否则在行锁内再次确认状态与空闲起点未变，以系统身份发起 `hibernate` 操作，写审计 `hibernateInstance`（`reason=idle`）。
 
 PRD §5.3.1 的条件 5（浏览器标签页可见）与 7（CPU 阈值）目前不参与判定，计划在 M2 细化。

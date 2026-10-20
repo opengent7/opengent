@@ -36,6 +36,7 @@ func (f *fakeRuntime) Stop() { f.running = false }
 
 type fakeAgent struct {
 	files        []File
+	nextRun      *time.Time
 	secrets      []SecretFile
 	plan         json.RawMessage
 	plans        []json.RawMessage
@@ -100,6 +101,8 @@ func (f *fakeAgent) RevokeSessions(_ context.Context, label string) (int, error)
 	f.revokedLabel = label
 	return 3, nil
 }
+
+func (f *fakeAgent) NextScheduledRun(context.Context) (*time.Time, error) { return f.nextRun, nil }
 
 func (f *fakeAgent) IssueSession(_ context.Context, scopes []string, ttl, label string) (string, error) {
 	switch {
@@ -570,4 +573,30 @@ func TestManagedOnlyCleanupReloadsUnchangedPlan(t *testing.T) {
 
 func (*fakeAgent) SelfCheck(context.Context) ([]Check, error) {
 	return []Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}}, nil
+}
+
+func TestNextScheduledRun(t *testing.T) {
+	at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+	ag := &fakeAgent{nextRun: &at}
+	s := &Server{Agent: ag, Runtime: &fakeRuntime{}, Logger: quiet}
+	if r := s.Handle(context.Background(), Request{Op: OpNextScheduledRun}); !r.OK || r.NextScheduledRun == nil || !r.NextScheduledRun.Equal(at) {
+		t.Fatalf("next scheduled run: %+v", r)
+	}
+	ag.nextRun = nil
+	if r := s.Handle(context.Background(), Request{Op: OpNextScheduledRun}); !r.OK || r.NextScheduledRun != nil {
+		t.Fatalf("no scheduled tasks: %+v", r)
+	}
+	for in, want := range map[string]string{
+		"2026-10-21T09:00:00.000Z\n": "2026-10-21T09:00:00Z",
+		"2026-10-21T17:00:00+08:00":  "2026-10-21T09:00:00Z",
+		"":                           "",
+	} {
+		got, err := parseNextRun(in)
+		if err != nil || (got == nil) != (want == "") || (got != nil && got.Format(time.RFC3339) != want) {
+			t.Errorf("%q: %v %v", in, got, err)
+		}
+	}
+	if _, err := parseNextRun("soon"); err == nil {
+		t.Error("garbage must fail")
+	}
 }

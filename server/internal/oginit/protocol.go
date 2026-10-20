@@ -24,6 +24,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // 操作名。
@@ -35,6 +36,8 @@ const (
 	OpSelfCheck      = "selfcheck"
 	// OpIssueReaderSession 签发只读的 T3 会话（ReaderScopes），供 Runtime Agent 读取编排状态（需求文档 §5.3.1 条件 2）。
 	OpIssueReaderSession = "issue_reader_session"
+	// OpNextScheduledRun 查询 T3 定时任务的最早下次运行时间（M6 J），供平台在到期前唤醒休眠的实例。
+	OpNextScheduledRun = "next_scheduled_run"
 	// OpSyncCapabilities 同步 Skill、MCP 与 Agent 插件，不重启 T3 Runtime（M1b S2）。
 	OpSyncCapabilities = "sync_capabilities"
 	// OpIssueDrainSession 签发只有 DrainScopes 的短期 T3 会话，供 Runtime Agent 在休眠 / 停止前排空 T3（M3 R6）。
@@ -166,6 +169,8 @@ type Response struct {
 	Checks  []Check  `json:"checks,omitempty"`
 	// Token 是 issue_reader_session / issue_drain_session 签发的 Bearer 令牌（只出现在响应中）。
 	Token string `json:"token,omitempty"`
+	// NextScheduledRun 是 next_scheduled_run 的结果；没有定时任务时为空。
+	NextScheduledRun *time.Time `json:"next_scheduled_run,omitempty"`
 }
 
 // CapabilityReport 是适配器同步的警告与移除条目名称，不包含配置值或密钥。

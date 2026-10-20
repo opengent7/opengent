@@ -42,6 +42,8 @@ type Agent interface {
 	// PackVolumes / UnpackVolumes 以 agent 身份打包或恢复 /home/agent 与 /workspace（tar + zstd，M2 S3）。
 	PackVolumes(ctx context.Context, w io.Writer, format int) error
 	UnpackVolumes(ctx context.Context, r io.Reader, format int) error
+	// NextScheduledRun 返回 T3 定时任务的最早下次运行时间；没有时为 nil（M6 J）。
+	NextScheduledRun(ctx context.Context) (*time.Time, error)
 }
 
 // PeerUID 返回 Unix 套接字对端进程的 uid（Linux 上为 SO_PEERCRED）。
@@ -287,6 +289,12 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.Logger.Info("reader session issued")
 		return Response{OK: true, Token: token}
+	case OpNextScheduledRun:
+		next, err := s.Agent.NextScheduledRun(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		return Response{OK: true, NextScheduledRun: next}
 	case OpIssueDrainSession:
 		token, err := s.Agent.IssueSession(ctx, DrainScopes, "10m", "opengent-drain")
 		if err != nil {

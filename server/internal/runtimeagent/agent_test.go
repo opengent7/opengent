@@ -82,6 +82,8 @@ func (*directCapabilityAgent) IssuePairing(context.Context, []string, string) (*
 
 func (*directCapabilityAgent) RevokeSessions(context.Context, string) (int, error) { return 0, nil }
 
+func (*directCapabilityAgent) NextScheduledRun(context.Context) (*time.Time, error) { return nil, nil }
+
 func (*directCapabilityAgent) IssueSession(context.Context, []string, string, string) (string, error) {
 	return "", nil
 }

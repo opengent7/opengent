@@ -458,7 +458,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetUsageRoller(usage)
 	api.Usage = usage
 	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)
-	lc.Controller.SetIdleSweeper(service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle")))
+	idle := service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle"))
+	idle.SetScheduledWaker(instances) // M6 J：T3 定时任务到期前唤醒休眠的实例
+	lc.Controller.SetIdleSweeper(idle)
 	reclaim := service.NewReclaimService(db, lc.Queue, notifier, rec, logger.With("component", "reclaim"))
 	if snapshotStorage != nil {
 		reclaim.EnableSnapshots(snapshots)
