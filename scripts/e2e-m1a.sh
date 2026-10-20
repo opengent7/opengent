@@ -42,7 +42,7 @@
 #                                 （<state>.node-args / .node-token），由外部节点注册（例如虚拟机中的 ssh 模式）
 #   E2E_OBJECTSTORE=1             启用本地对象存储（E2E_M2 自动启用）：快照与重建，例如 Docker 目标上的重建用例
 #   E2E_K8S_API_SERVER=URL        与 E2E_M2 一起使用：控制面（Compose 容器中）访问集群 API Server 的 https 地址，默认取 kubeconfig
-#   E2E_SANDBOX_LEVEL=gvisor      与 E2E_TARGET=k8s 一起使用：实例规格的沙箱等级（M2 N2；集群需有 handler 为 runsc 的 RuntimeClass）
+#   E2E_SANDBOX_LEVEL=gvisor      实例规格的沙箱等级：K8s 需要 handler 为 runsc 的 RuntimeClass（M2 N2）；Docker 需要主机上的 runsc（M5 G）
 #   E2E_NO_BUILD=1                不构建平台镜像，使用已存在的 opengent/{server,gateway}:<E2E_IMAGE_TAG> 与
 #                                 opengent-e2e/{operator,egress}:<E2E_IMAGE_TAG>（例如在别处构建后 docker load 到测试机）
 #   E2E_ENROLL_PORT / E2E_HUB_PORT / E2E_CREDENTIAL_PORT / E2E_MAILPIT_PORT / E2E_SUBNET_PREFIX / E2E_IMAGE_TAG
