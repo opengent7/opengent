@@ -56,3 +56,25 @@ UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 
 -- name: GetRuntimeVersionFeatures :one
 -- 连接时判断实例的 Runtime 是否接受连接断言（M5 R9）；不加锁。
 SELECT features FROM runtime_versions WHERE id = $1;
+
+-- name: ListAllAgentVersions :many
+SELECT * FROM agent_versions ORDER BY created_at DESC, id DESC;
+
+-- name: ListTenantAgents :many
+-- 租户对 Agent 的启用与固定版本（M6 A1）；没有记录的 Agent 按种类取默认值。
+SELECT * FROM tenant_agents WHERE tenant_id = $1 ORDER BY agent_id;
+
+-- name: GetTenantAgent :one
+SELECT * FROM tenant_agents WHERE tenant_id = $1 AND agent_id = $2 FOR UPDATE;
+
+-- name: UpsertTenantAgent :one
+INSERT INTO tenant_agents (tenant_id, agent_id, enabled, pinned_version_id, updated_by)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (tenant_id, agent_id) DO UPDATE
+SET enabled = EXCLUDED.enabled, pinned_version_id = EXCLUDED.pinned_version_id,
+    updated_by = EXCLUDED.updated_by, updated_at = now()
+RETURNING *;
+
+-- name: ListTenantModelProviderTypes :many
+-- 租户已配置的模型供应商类型（启用 ACP Agent 时提示缺少所需供应商）。
+SELECT DISTINCT type FROM model_providers WHERE tenant_id = $1 ORDER BY type;

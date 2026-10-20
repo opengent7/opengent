@@ -283,6 +283,7 @@ type Querier interface {
 	// 实例所在目标的类型；目标可能属于平台资源池（M6 R）。
 	GetTargetType(ctx context.Context, arg GetTargetTypeParams) (string, error)
 	GetTenant(ctx context.Context, id string) (Tenant, error)
+	GetTenantAgent(ctx context.Context, arg GetTenantAgentParams) (TenantAgent, error)
 	// 设置租户品牌时校验 Logo 属于本租户。
 	GetTenantBrandAssetMeta(ctx context.Context, arg GetTenantBrandAssetMetaParams) (string, error)
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
@@ -332,6 +333,7 @@ type Querier interface {
 	ListAgentPluginVersions(ctx context.Context, arg ListAgentPluginVersionsParams) ([]ListAgentPluginVersionsRow, error)
 	ListAgentPlugins(ctx context.Context, tenantID string) ([]AgentPlugin, error)
 	ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error)
+	ListAllAgentVersions(ctx context.Context) ([]AgentVersion, error)
 	// 租户内审计日志，按 (created_at, id) 倒序游标分页；筛选参数为空表示不过滤。
 	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
 	// Platform sweeper discovery; subsequent locks and writes are tenant-scoped.
@@ -483,7 +485,11 @@ type Querier interface {
 	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
 	ListTenantAdminContacts(ctx context.Context, tenantID string) ([]ListTenantAdminContactsRow, error)
+	// 租户对 Agent 的启用与固定版本（M6 A1）；没有记录的 Agent 按种类取默认值。
+	ListTenantAgents(ctx context.Context, tenantID string) ([]TenantAgent, error)
 	ListTenantDomains(ctx context.Context, arg ListTenantDomainsParams) ([]TenantDomain, error)
+	// 租户已配置的模型供应商类型（启用 ACP Agent 时提示缺少所需供应商）。
+	ListTenantModelProviderTypes(ctx context.Context, tenantID string) ([]string, error)
 	// 租户内全部租户级与项目级密钥，以及调用者本人的成员级密钥（租户管理员视图；可见性过滤在 service 层）。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
 	ListTenantSnapshotIDs(ctx context.Context, tenantID string) ([]string, error)
@@ -717,6 +723,7 @@ type Querier interface {
 	UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 	UpsertTargetK8sCredential(ctx context.Context, arg UpsertTargetK8sCredentialParams) (TargetK8sCredential, error)
+	UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentParams) (TenantAgent, error)
 	UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantSSOProviderParams) (TenantSsoProvider, error)
 	// 同一实例、指标、小时重新汇总时覆盖（汇总可以重复执行）。
 	UpsertUsageRecord(ctx context.Context, arg UpsertUsageRecordParams) error

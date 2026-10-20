@@ -1,5 +1,5 @@
 {
-  "description": "平台目录中的 Agent 版本、状态与通道（只读）。租户内的默认通道与灰度随后续版本提供。",
+  "description": "平台目录中的 Agent 版本、状态与通道。经审核的 ACP Agent 默认未启用，可在这里启用并固定版本，变更在实例下次启动时生效。",
   "empty": "平台目录中还没有 Agent。",
   "noVersions": "还没有版本",
   "recommended": "stable：{stable} · beta：{beta}",
@@ -8,7 +8,8 @@
     "status": "状态",
     "channel": "通道",
     "runtime": "兼容 Runtime",
-    "released": "发布时间"
+    "released": "发布时间",
+    "packages": "制品"
   },
   "statuses": {
     "discovered": "已发现",
@@ -21,5 +22,20 @@
   "channels": {
     "stable": "stable",
     "beta": "beta"
+  },
+  "kinds": {
+    "acp": "ACP"
+  },
+  "tenant": {
+    "enabled": "启用",
+    "version": "使用的版本",
+    "followStable": "跟随 stable 通道",
+    "effective": "当前使用版本：{version}",
+    "saved": "已保存，实例下次启动时生效",
+    "hints": {
+      "noProvider": "租户还没有 {provider} 类型的模型供应商，启用后实例中也不会出现这个 Agent。请先在“模型供应商与密钥”中添加。",
+      "noVersion": "还没有发布到 stable 通道的版本，实例中暂时不会出现这个 Agent。",
+      "pinnedBlocked": "固定的版本 {version} 已被平台拉黑，请选择其他版本。"
+    }
   }
 }

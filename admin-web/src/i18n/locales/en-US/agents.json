@@ -1,5 +1,5 @@
 {
-  "description": "Agent versions, states and channels from the platform catalog (read-only). Tenant default channels and rollouts come later.",
+  "description": "Agent versions, states and channels from the platform catalog. Vetted ACP agents are disabled by default; enable them and pin a version here. Changes apply when instances next start.",
   "empty": "The platform catalog has no agents yet.",
   "noVersions": "No versions yet",
   "recommended": "stable: {stable} · beta: {beta}",
@@ -8,7 +8,8 @@
     "status": "Status",
     "channel": "Channel",
     "runtime": "Compatible runtime",
-    "released": "Released"
+    "released": "Released",
+    "packages": "Packages"
   },
   "statuses": {
     "discovered": "Discovered",
@@ -21,5 +22,20 @@
   "channels": {
     "stable": "stable",
     "beta": "beta"
+  },
+  "kinds": {
+    "acp": "ACP"
+  },
+  "tenant": {
+    "enabled": "Enabled",
+    "version": "Version in use",
+    "followStable": "Follow the stable channel",
+    "effective": "Version in use: {version}",
+    "saved": "Saved. Takes effect when instances next start",
+    "hints": {
+      "noProvider": "This tenant has no {provider} model provider, so the agent won't appear in instances even when enabled. Add one under Model providers & secrets first.",
+      "noVersion": "No version has been published to the stable channel yet, so the agent won't appear in instances for now.",
+      "pinnedBlocked": "The pinned version {version} was blocked by the platform. Pick another version."
+    }
   }
 }

@@ -72,6 +72,8 @@ type AgentDefinition struct {
 	EnabledByDefault bool
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	Kind             string
+	Acp              []byte
 }
 
 type AgentInstance struct {
@@ -1032,6 +1034,16 @@ type Tenant struct {
 	StatusBeforeDelete  pgtype.Text
 	MaintenanceWindow   []byte
 	System              bool
+}
+
+type TenantAgent struct {
+	TenantID        string
+	AgentID         string
+	Enabled         bool
+	PinnedVersionID pgtype.Text
+	UpdatedBy       pgtype.Text
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
 }
 
 type TenantDomain struct {

@@ -1509,8 +1509,9 @@ export interface paths {
     put?: never;
     /**
      * 手动添加版本
-     * @description 超级管理员，新版本状态为 `discovered`。M1a 中 Agent CLI 预装在 Runtime 镜像里，这里只登记版本；
-     *     制品上传与拉取（`:fetch`）在 M1b 接入对象存储后提供。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     * @description 超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
+     *     ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
+     *     之后沿用 verify → publish → block 流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
      */
     post: operations["createAgentVersion"];
     delete?: never;
@@ -1613,6 +1614,58 @@ export interface paths {
     options?: never;
     head?: never;
     patch?: never;
+    trace?: never;
+  };
+  "/tenant-agents": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 租户的 Agent 启用与固定版本
+     * @description 租户管理员（M6 A1，D-074）。返回目录中全部 Agent 在本租户的启用状态、固定版本与实际使用的版本。
+     *     内置 Agent 恒为启用；ACP Agent 默认未启用，启用后在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+     */
+    get: operations["listTenantAgents"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenant-agents/{agent}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description Agent 的 key（如 qwen-code）或 ID */
+        agent: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 启用 / 停用 ACP Agent 或固定版本
+     * @description 租户管理员（M6 A1）。只有 ACP Agent 可以修改；固定的版本必须已发布（`published`）。
+     *     已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择。变更在实例下次启动时生效。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（内置 Agent、版本未发布）。
+     */
+    patch: operations["updateTenantAgent"];
     trace?: never;
   };
   "/pool-grants": {
@@ -5754,8 +5807,15 @@ export interface components {
     AgentDefinition: {
       id: string;
       key: string;
+      /**
+       * @description `builtin` 是 T3 原生 Provider（预装在 Runtime 镜像中）；`acp` 是经审核的 ACP Agent（M6，D-074），
+       *     条目由平台预置，版本必须固定制品，租户启用后才会下发。
+       * @enum {string}
+       */
+      kind: "builtin" | "acp";
+      acp?: components["schemas"]["AgentACPSpec"];
       display_name: string;
-      /** @description 对应的 T3 Provider（claude、codex、cursor、opencode 等） */
+      /** @description 对应的 T3 Provider（claude、codex、cursor、opencode 等；ACP 条目为 acpRegistry） */
       t3_provider: string;
       executable: string;
       /** @description 所需环境变量，例如 ANTHROPIC_API_KEY */
@@ -5768,10 +5828,93 @@ export interface components {
       display_name?: string;
       enabled_by_default?: boolean;
     };
+    /** @description ACP 条目的启动与认证约定（只读，由平台预置）。只在 `kind=acp` 时出现。 */
+    AgentACPSpec: {
+      /**
+       * @description ACP 注册表中的 id
+       * @example qwen-code
+       */
+      registry_id: string;
+      /**
+       * @description npm 分发的包名；版本制品的 npm 规格必须是这个包
+       * @example @qwen-code/qwen-code
+       */
+      npm_package?: string;
+      /**
+       * @description ACP 启动参数
+       * @example [
+       *       "--acp"
+       *     ]
+       */
+      args: string[];
+      /**
+       * @description 唯一允许的 ACP 认证方式（API Key 方式，禁止个人登录）
+       * @example openai
+       */
+      auth_method_id: string;
+      /**
+       * @description 所需的模型供应商类型；租户没有该类型的供应商时实例中不出现这个 Agent
+       * @example openai
+       */
+      model_provider_type: string;
+      /**
+       * @description Runtime 镜像中的包装脚本名（/opt/opengent/bin 下）
+       * @example qwen
+       */
+      wrapper: string;
+    };
+    /**
+     * @description ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
+     *     npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
+     *     binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+     */
+    AgentPackages: {
+      /** @example @qwen-code/qwen-code@0.5.0 */
+      npm?: string;
+      /** @example sha512-AAAA…== */
+      integrity?: string;
+      /** @description 键为 `linux-x64` 或 `linux-arm64` */
+      binary?: {
+        [key: string]: components["schemas"]["AgentBinaryPackage"];
+      };
+    };
+    AgentBinaryPackage: {
+      /** @description https 下载地址 */
+      url: string;
+      /** @description 64 位小写十六进制 */
+      sha256: string;
+      /** @description 解压后可执行文件的相对路径 */
+      command: string;
+    };
+    /** @description 租户对 Agent 的启用与固定版本。内置 Agent 恒为启用、不能固定版本；ACP Agent 默认未启用。 */
+    TenantAgent: {
+      agent_key: string;
+      /** @enum {string} */
+      kind: "builtin" | "acp";
+      display_name: string;
+      enabled: boolean;
+      /** @description 固定的版本号；省略表示跟随 stable 通道的最新发布版本 */
+      pinned_version?: string;
+      /** @description ACP Agent 实际使用的版本；省略表示当前没有可用版本（没有已发布的 stable 版本，或固定的版本已被拉黑）。内置 Agent 的版本由 Runtime 镜像决定，不返回 */
+      effective_version?: string;
+      /** @description ACP Agent 所需的模型供应商类型 */
+      required_provider_type?: string;
+      /** @description 租户是否已配置所需类型的模型供应商（内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现 */
+      provider_available: boolean;
+      /** Format: date-time */
+      updated_at?: string;
+    };
+    /** @description 省略的字段不修改。 */
+    UpdateTenantAgentRequest: {
+      enabled?: boolean;
+      /** @description 固定到已发布的版本；空字符串表示取消固定（跟随 stable 通道） */
+      pinned_version?: string;
+    };
     AgentVersion: {
       id: string;
       agent_key: string;
       version: string;
+      packages?: components["schemas"]["AgentPackages"];
       /** @enum {string} */
       status: "discovered" | "testing" | "verified" | "published" | "deprecated" | "blocked";
       /** @enum {string} */
@@ -5787,6 +5930,7 @@ export interface components {
     CreateAgentVersionRequest: {
       version: string;
       compatible_runtime?: string;
+      packages?: components["schemas"]["AgentPackages"];
     };
     PublishAgentVersionRequest: {
       /** @enum {string} */
@@ -10475,6 +10619,7 @@ export interface operations {
            *         {
            *           "id": "agt_claude_code",
            *           "key": "claude-code",
+           *           "kind": "builtin",
            *           "display_name": "Claude Code",
            *           "t3_provider": "claude",
            *           "executable": "claude",
@@ -10485,6 +10630,33 @@ export interface operations {
            *             "api_key"
            *           ],
            *           "enabled_by_default": true
+           *         },
+           *         {
+           *           "id": "agt_qwen_code",
+           *           "key": "qwen-code",
+           *           "kind": "acp",
+           *           "acp": {
+           *             "registry_id": "qwen-code",
+           *             "npm_package": "@qwen-code/qwen-code",
+           *             "args": [
+           *               "--acp"
+           *             ],
+           *             "auth_method_id": "openai",
+           *             "model_provider_type": "openai",
+           *             "wrapper": "qwen"
+           *           },
+           *           "display_name": "Qwen Code",
+           *           "t3_provider": "acpRegistry",
+           *           "executable": "qwen",
+           *           "env_requirements": [
+           *             "OPENAI_API_KEY",
+           *             "OPENAI_BASE_URL",
+           *             "OPENAI_MODEL"
+           *           ],
+           *           "auth_methods": [
+           *             "api_key"
+           *           ],
+           *           "enabled_by_default": false
            *         }
            *       ]
            *     }
@@ -10519,6 +10691,7 @@ export interface operations {
            * @example {
            *       "id": "agt_claude_code",
            *       "key": "claude-code",
+           *       "kind": "builtin",
            *       "display_name": "Claude Code",
            *       "t3_provider": "claude",
            *       "executable": "claude",
@@ -10572,6 +10745,7 @@ export interface operations {
            * @example {
            *       "id": "agt_claude_code",
            *       "key": "claude-code",
+           *       "kind": "builtin",
            *       "display_name": "Claude Code",
            *       "t3_provider": "claude",
            *       "executable": "claude",
@@ -10871,6 +11045,114 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["AgentVersion"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listTenantAgents: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 租户的 Agent 设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "agent_key": "claude-code",
+           *           "kind": "builtin",
+           *           "display_name": "Claude Code",
+           *           "enabled": true,
+           *           "provider_available": true
+           *         },
+           *         {
+           *           "agent_key": "qwen-code",
+           *           "kind": "acp",
+           *           "display_name": "Qwen Code",
+           *           "enabled": true,
+           *           "pinned_version": "0.5.0",
+           *           "effective_version": "0.5.0",
+           *           "required_provider_type": "openai",
+           *           "provider_available": true,
+           *           "updated_at": "2026-10-20T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": {
+            items: components["schemas"]["TenantAgent"][];
+          };
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateTenantAgent: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description Agent 的 key（如 qwen-code）或 ID */
+        agent: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "enabled": true,
+         *       "pinned_version": "0.5.0"
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateTenantAgentRequest"];
+      };
+    };
+    responses: {
+      /** @description 修改后的设置 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "agent_key": "qwen-code",
+           *       "kind": "acp",
+           *       "display_name": "Qwen Code",
+           *       "enabled": true,
+           *       "pinned_version": "0.5.0",
+           *       "effective_version": "0.5.0",
+           *       "required_provider_type": "openai",
+           *       "provider_available": true,
+           *       "updated_at": "2026-10-20T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["TenantAgent"];
         };
       };
       400: components["responses"]["Error"];

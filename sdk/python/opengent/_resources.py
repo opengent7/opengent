@@ -122,6 +122,7 @@ from ._gen.models.list_signup_requests_response_200 import ListSignupRequestsRes
 from ._gen.models.list_signup_requests_status import ListSignupRequestsStatus
 from ._gen.models.list_target_nodes_response_200 import ListTargetNodesResponse200
 from ._gen.models.list_targets_response_200 import ListTargetsResponse200
+from ._gen.models.list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from ._gen.models.list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from ._gen.models.login_request import LoginRequest
 from ._gen.models.mcp_connection import McpConnection
@@ -199,6 +200,7 @@ from ._gen.models.system_settings import SystemSettings
 from ._gen.models.system_settings_update import SystemSettingsUpdate
 from ._gen.models.target import Target
 from ._gen.models.tenant import Tenant
+from ._gen.models.tenant_agent import TenantAgent
 from ._gen.models.tenant_domain import TenantDomain
 from ._gen.models.tenant_list import TenantList
 from ._gen.models.tenant_member import TenantMember
@@ -221,6 +223,7 @@ from ._gen.models.update_secret_request import UpdateSecretRequest
 from ._gen.models.update_service_account_request import UpdateServiceAccountRequest
 from ._gen.models.update_skill_request import UpdateSkillRequest
 from ._gen.models.update_target_request import UpdateTargetRequest
+from ._gen.models.update_tenant_agent_request import UpdateTenantAgentRequest
 from ._gen.models.update_tenant_domain_body import UpdateTenantDomainBody
 from ._gen.models.upgrade_instance_request import UpgradeInstanceRequest
 from ._gen.models.upgrade_instance_response import UpgradeInstanceResponse
@@ -287,11 +290,19 @@ from ._gen.api.agents.list_agent_versions import (
     asyncio_detailed as _list_agent_versions_async,
 )
 from ._gen.api.agents.list_agents import sync_detailed as _list_agents_sync, asyncio_detailed as _list_agents_async
+from ._gen.api.agents.list_tenant_agents import (
+    sync_detailed as _list_tenant_agents_sync,
+    asyncio_detailed as _list_tenant_agents_async,
+)
 from ._gen.api.agents.publish_agent_version import (
     sync_detailed as _publish_agent_version_sync,
     asyncio_detailed as _publish_agent_version_async,
 )
 from ._gen.api.agents.update_agent import sync_detailed as _update_agent_sync, asyncio_detailed as _update_agent_async
+from ._gen.api.agents.update_tenant_agent import (
+    sync_detailed as _update_tenant_agent_sync,
+    asyncio_detailed as _update_tenant_agent_async,
+)
 from ._gen.api.agents.verify_agent_version import (
     sync_detailed as _verify_agent_version_sync,
     asyncio_detailed as _verify_agent_version_async,
@@ -1304,6 +1315,10 @@ class AgentsResource:
         """listAgents（GET /agents）。"""
         return _ok(_list_agents_sync(client=self._c._raw))  # type: ignore[return-value]
 
+    def list_tenant(self) -> ListTenantAgentsResponse200:
+        """listTenantAgents（GET /tenant-agents）。"""
+        return _ok(_list_tenant_agents_sync(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
     def list_versions(self, agent: str) -> ListAgentVersionsResponse200:
         """listAgentVersions（GET /agents/{agent}/versions）。"""
         return _ok(_list_agent_versions_sync(agent, client=self._c._raw))  # type: ignore[return-value]
@@ -1321,6 +1336,20 @@ class AgentsResource:
     ) -> AgentDefinition:
         """updateAgent（PATCH /agents/{agent}）。"""
         return _ok(_update_agent_sync(agent, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    def update_tenant(
+        self, agent: str, *, body: UpdateTenantAgentRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantAgent:
+        """updateTenantAgent（PATCH /tenant-agents/{agent}）。"""
+        return _ok(
+            _update_tenant_agent_sync(
+                agent,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
 
     def verify_version(self, agent: str, version: str, *, idempotency_key: Union[Unset, str] = UNSET) -> AgentVersion:
         """verifyAgentVersion（POST /agents/{agent}/versions/{version}:verify）。"""
@@ -3651,6 +3680,10 @@ class AsyncAgentsResource:
         """listAgents（GET /agents）。"""
         return _ok(await _list_agents_async(client=self._c._raw))  # type: ignore[return-value]
 
+    async def list_tenant(self) -> ListTenantAgentsResponse200:
+        """listTenantAgents（GET /tenant-agents）。"""
+        return _ok(await _list_tenant_agents_async(client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()))  # type: ignore[return-value]
+
     async def list_versions(self, agent: str) -> ListAgentVersionsResponse200:
         """listAgentVersions（GET /agents/{agent}/versions）。"""
         return _ok(await _list_agent_versions_async(agent, client=self._c._raw))  # type: ignore[return-value]
@@ -3670,6 +3703,20 @@ class AsyncAgentsResource:
     ) -> AgentDefinition:
         """updateAgent（PATCH /agents/{agent}）。"""
         return _ok(await _update_agent_async(agent, client=self._c._raw, body=body, idempotency_key=idempotency_key))  # type: ignore[return-value]
+
+    async def update_tenant(
+        self, agent: str, *, body: UpdateTenantAgentRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> TenantAgent:
+        """updateTenantAgent（PATCH /tenant-agents/{agent}）。"""
+        return _ok(
+            await _update_tenant_agent_async(
+                agent,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
 
     async def verify_version(
         self, agent: str, version: str, *, idempotency_key: Union[Unset, str] = UNSET
@@ -6011,6 +6058,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "publishAgentVersion": ("POST", "/agents/{agent}/versions/{version}:publish"),
     "deprecateAgentVersion": ("POST", "/agents/{agent}/versions/{version}:deprecate"),
     "blockAgentVersion": ("POST", "/agents/{agent}/versions/{version}:block"),
+    "listTenantAgents": ("GET", "/tenant-agents"),
+    "updateTenantAgent": ("PATCH", "/tenant-agents/{agent}"),
     "listPoolGrants": ("GET", "/pool-grants"),
     "createPoolGrant": ("POST", "/pool-grants"),
     "deletePoolGrant": ("DELETE", "/pool-grants/{pool_grant}"),

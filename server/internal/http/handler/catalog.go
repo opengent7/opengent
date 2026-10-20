@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -53,7 +54,11 @@ func (a *API) ListAgentVersions(ctx context.Context, req gen.ListAgentVersionsRe
 	}
 	resp := gen.ListAgentVersions200JSONResponse{Items: make([]gen.AgentVersion, 0, len(vs))}
 	for _, v := range vs {
-		resp.Items = append(resp.Items, agentVersionDTO(v))
+		dto, err := agentVersionDTO(v)
+		if err != nil {
+			return nil, err
+		}
+		resp.Items = append(resp.Items, dto)
 	}
 	return resp, nil
 }
@@ -63,11 +68,42 @@ func (a *API) CreateAgentVersion(ctx context.Context, req gen.CreateAgentVersion
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	v, err := a.Catalog.CreateAgentVersion(ctx, req.Agent, req.Body.Version, deref(req.Body.CompatibleRuntime))
+	v, err := a.Catalog.CreateAgentVersion(ctx, req.Agent, service.CreateAgentVersionInput{
+		Version: req.Body.Version, CompatibleRuntime: deref(req.Body.CompatibleRuntime), Packages: packagesFromDTO(req.Body.Packages),
+	})
 	if err != nil {
 		return nil, err
 	}
-	return gen.CreateAgentVersion201JSONResponse(agentVersionDTO(*v)), nil
+	dto, err := agentVersionDTO(*v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateAgentVersion201JSONResponse(dto), nil
+}
+
+// ListTenantAgents 返回租户的 Agent 启用与固定版本。
+func (a *API) ListTenantAgents(ctx context.Context, _ gen.ListTenantAgentsRequestObject) (gen.ListTenantAgentsResponseObject, error) {
+	vs, err := a.Catalog.ListTenantAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp := gen.ListTenantAgents200JSONResponse{Items: make([]gen.TenantAgent, 0, len(vs))}
+	for _, v := range vs {
+		resp.Items = append(resp.Items, tenantAgentDTO(v))
+	}
+	return resp, nil
+}
+
+// UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本。
+func (a *API) UpdateTenantAgent(ctx context.Context, req gen.UpdateTenantAgentRequestObject) (gen.UpdateTenantAgentResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	v, err := a.Catalog.UpdateTenantAgent(ctx, req.Agent, service.TenantAgentUpdate{Enabled: req.Body.Enabled, PinnedVersion: req.Body.PinnedVersion})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateTenantAgent200JSONResponse(tenantAgentDTO(v)), nil
 }
 
 // VerifyAgentVersion 标记为已验证。
@@ -76,7 +112,11 @@ func (a *API) VerifyAgentVersion(ctx context.Context, req gen.VerifyAgentVersion
 	if err != nil {
 		return nil, err
 	}
-	return gen.VerifyAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
+	dto, err := agentVersionDTO(*v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.VerifyAgentVersion200JSONResponse(dto), nil
 }
 
 // PublishAgentVersion 发布到通道。
@@ -88,7 +128,11 @@ func (a *API) PublishAgentVersion(ctx context.Context, req gen.PublishAgentVersi
 	if err != nil {
 		return nil, err
 	}
-	return gen.PublishAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
+	dto, err := agentVersionDTO(*v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.PublishAgentVersion200JSONResponse(dto), nil
 }
 
 // DeprecateAgentVersion 弃用版本。
@@ -97,7 +141,11 @@ func (a *API) DeprecateAgentVersion(ctx context.Context, req gen.DeprecateAgentV
 	if err != nil {
 		return nil, err
 	}
-	return gen.DeprecateAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
+	dto, err := agentVersionDTO(*v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.DeprecateAgentVersion200JSONResponse(dto), nil
 }
 
 // BlockAgentVersion 拉黑版本。
@@ -109,7 +157,11 @@ func (a *API) BlockAgentVersion(ctx context.Context, req gen.BlockAgentVersionRe
 	if err != nil {
 		return nil, err
 	}
-	return gen.BlockAgentVersion200JSONResponse(agentVersionDTO(*v)), nil
+	dto, err := agentVersionDTO(*v)
+	if err != nil {
+		return nil, err
+	}
+	return gen.BlockAgentVersion200JSONResponse(dto), nil
 }
 
 // ListRuntimes 返回 Runtime 版本。
@@ -202,16 +254,74 @@ func (a *API) changeRuntime(ctx context.Context, ref, op, reason string, force .
 }
 
 func agentDTO(a sqlc.AgentDefinition) gen.AgentDefinition {
-	return gen.AgentDefinition{
-		Id: a.ID, Key: a.Key, DisplayName: a.DisplayName, T3Provider: a.T3Provider, Executable: a.Executable,
-		EnvRequirements: a.EnvRequirements, AuthMethods: a.AuthMethods, EnabledByDefault: a.EnabledByDefault,
+	out := gen.AgentDefinition{
+		Id: a.ID, Key: a.Key, Kind: gen.AgentDefinitionKind(a.Kind), DisplayName: a.DisplayName, T3Provider: a.T3Provider,
+		Executable: a.Executable, EnvRequirements: a.EnvRequirements, AuthMethods: a.AuthMethods, EnabledByDefault: a.EnabledByDefault,
+	}
+	// acp 列由迁移预置，解析失败时不输出（只影响展示），不让整个目录接口失败。
+	if spec, err := service.ACPSpecOf(a); err == nil && spec != nil {
+		out.Acp = &gen.AgentACPSpec{
+			RegistryId: spec.RegistryID, NpmPackage: optionalString(spec.NPMPackage), Args: append([]string{}, spec.Args...),
+			AuthMethodId: spec.AuthMethodID, ModelProviderType: spec.ModelProviderType, Wrapper: spec.Wrapper,
+		}
+	}
+	return out
+}
+
+func tenantAgentDTO(v service.TenantAgentView) gen.TenantAgent {
+	return gen.TenantAgent{
+		AgentKey: v.Agent.Key, Kind: gen.TenantAgentKind(v.Agent.Kind), DisplayName: v.Agent.DisplayName, Enabled: v.Enabled,
+		PinnedVersion: optionalString(v.PinnedVersion), EffectiveVersion: optionalString(v.EffectiveVersion),
+		RequiredProviderType: optionalString(v.RequiredProviderType), ProviderAvailable: v.ProviderAvailable,
+		UpdatedAt: timePtr(v.UpdatedAt),
 	}
 }
 
-func agentVersionDTO(v service.AgentVersionView) gen.AgentVersion {
+func optionalString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func packagesFromDTO(in *gen.AgentPackages) domain.AgentPackages {
+	if in == nil {
+		return domain.AgentPackages{}
+	}
+	out := domain.AgentPackages{NPM: deref(in.Npm), Integrity: deref(in.Integrity)}
+	if in.Binary != nil && len(*in.Binary) > 0 {
+		out.Binary = map[string]domain.BinaryPackage{}
+		for platform, b := range *in.Binary {
+			out.Binary[platform] = domain.BinaryPackage{URL: b.Url, SHA256: b.Sha256, Command: b.Command}
+		}
+	}
+	return out
+}
+
+func packagesDTO(p domain.AgentPackages) *gen.AgentPackages {
+	if p.Empty() {
+		return nil
+	}
+	out := &gen.AgentPackages{Npm: optionalString(p.NPM), Integrity: optionalString(p.Integrity)}
+	if len(p.Binary) > 0 {
+		bin := map[string]gen.AgentBinaryPackage{}
+		for platform, b := range p.Binary {
+			bin[platform] = gen.AgentBinaryPackage{Url: b.URL, Sha256: b.SHA256, Command: b.Command}
+		}
+		out.Binary = &bin
+	}
+	return out
+}
+
+func agentVersionDTO(v service.AgentVersionView) (gen.AgentVersion, error) {
+	pkgs, err := service.PackagesOf(v.AgentVersion)
+	if err != nil {
+		return gen.AgentVersion{}, err
+	}
 	out := gen.AgentVersion{
 		Id: v.ID, AgentKey: v.AgentKey, Version: v.Version, Status: gen.AgentVersionStatus(v.Status),
 		CompatibleRuntime: v.CompatibleRuntime, BlockedReason: v.BlockedReason, CreatedAt: v.CreatedAt.Time,
+		Packages: packagesDTO(pkgs),
 	}
 	if v.Channel.Valid {
 		ch := gen.AgentVersionChannel(v.Channel.String)
@@ -220,7 +330,7 @@ func agentVersionDTO(v service.AgentVersionView) gen.AgentVersion {
 	if v.ReleasedAt.Valid {
 		out.ReleasedAt = &v.ReleasedAt.Time
 	}
-	return out
+	return out, nil
 }
 
 func runtimeDTO(r service.RuntimeVersionView) (gen.RuntimeVersion, error) {

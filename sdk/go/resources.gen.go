@@ -266,6 +266,20 @@ func (r *AgentsResource) List(ctx context.Context, reqEditors ...gen.RequestEdit
 	return resp.JSON200, nil
 }
 
+// ListTenant 调用 listTenantAgents（GET /tenant-agents）。
+func (r *AgentsResource) ListTenant(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*struct {
+	Items []gen.TenantAgent `json:"items"`
+}, error) {
+	resp, err := r.c.raw.ListTenantAgentsWithResponse(ctx, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ListVersions 调用 listAgentVersions（GET /agents/{agent}/versions）。
 func (r *AgentsResource) ListVersions(ctx context.Context, agent string, reqEditors ...gen.RequestEditorFn) (*struct {
 	Items []gen.AgentVersion `json:"items"`
@@ -295,6 +309,18 @@ func (r *AgentsResource) PublishVersion(ctx context.Context, agent string, versi
 // Update 调用 updateAgent（PATCH /agents/{agent}）。
 func (r *AgentsResource) Update(ctx context.Context, agent string, body gen.UpdateAgentJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentDefinition, error) {
 	resp, err := r.c.raw.UpdateAgentWithResponse(ctx, agent, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateTenant 调用 updateTenantAgent（PATCH /tenant-agents/{agent}）。
+func (r *AgentsResource) UpdateTenant(ctx context.Context, agent string, body gen.UpdateTenantAgentJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgent, error) {
+	resp, err := r.c.raw.UpdateTenantAgentWithResponse(ctx, agent, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3213,6 +3239,7 @@ var operationTable = map[string]struct {
 	"listSkills":                    {"GET", "/skills", false},
 	"listTargetNodes":               {"GET", "/targets/{target}/nodes", false},
 	"listTargets":                   {"GET", "/targets", false},
+	"listTenantAgents":              {"GET", "/tenant-agents", false},
 	"listTenantDomains":             {"GET", "/tenant-domains", false},
 	"listTenantMembers":             {"GET", "/tenants/{tenant}/members", false},
 	"listTenants":                   {"GET", "/tenants", false},
@@ -3290,6 +3317,7 @@ var operationTable = map[string]struct {
 	"updateSystemSettings":          {"PUT", "/settings", true},
 	"updateTarget":                  {"PATCH", "/targets/{target}", true},
 	"updateTenant":                  {"PATCH", "/tenants/{tenant}", true},
+	"updateTenantAgent":             {"PATCH", "/tenant-agents/{agent}", true},
 	"updateTenantDomain":            {"PATCH", "/tenant-domains/{id}", true},
 	"updateTenantMember":            {"PATCH", "/tenants/{tenant}/members/{user}", true},
 	"upgradeInstance":               {"POST", "/instances/{instance}:upgrade", true},

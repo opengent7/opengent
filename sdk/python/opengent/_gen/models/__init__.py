@@ -4,8 +4,13 @@ from .accept_invitation_request import AcceptInvitationRequest
 from .accept_invitation_response import AcceptInvitationResponse
 from .add_project_member_request import AddProjectMemberRequest
 from .add_project_member_request_role import AddProjectMemberRequestRole
+from .agent_acp_spec import AgentACPSpec
+from .agent_binary_package import AgentBinaryPackage
 from .agent_definition import AgentDefinition
+from .agent_definition_kind import AgentDefinitionKind
 from .agent_kind import AgentKind
+from .agent_packages import AgentPackages
+from .agent_packages_binary import AgentPackagesBinary
 from .agent_plugin import AgentPlugin
 from .agent_plugin_agent import AgentPluginAgent
 from .agent_plugin_list import AgentPluginList
@@ -215,6 +220,7 @@ from .list_signup_requests_response_200 import ListSignupRequestsResponse200
 from .list_signup_requests_status import ListSignupRequestsStatus
 from .list_target_nodes_response_200 import ListTargetNodesResponse200
 from .list_targets_response_200 import ListTargetsResponse200
+from .list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from .list_tenant_domains_response_200 import ListTenantDomainsResponse200
 from .login_request import LoginRequest
 from .login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
@@ -398,6 +404,8 @@ from .target_status import TargetStatus
 from .target_type import TargetType
 from .target_visibility import TargetVisibility
 from .tenant import Tenant
+from .tenant_agent import TenantAgent
+from .tenant_agent_kind import TenantAgentKind
 from .tenant_default_locale import TenantDefaultLocale
 from .tenant_domain import TenantDomain
 from .tenant_domain_status import TenantDomainStatus
@@ -453,6 +461,7 @@ from .update_skill_request_status import UpdateSkillRequestStatus
 from .update_target_request import UpdateTargetRequest
 from .update_target_request_labels import UpdateTargetRequestLabels
 from .update_target_request_min_sandbox_level import UpdateTargetRequestMinSandboxLevel
+from .update_tenant_agent_request import UpdateTenantAgentRequest
 from .update_tenant_domain_body import UpdateTenantDomainBody
 from .upgrade_instance_request import UpgradeInstanceRequest
 from .upgrade_instance_response import UpgradeInstanceResponse
@@ -474,8 +483,13 @@ __all__ = (
     "AcceptInvitationResponse",
     "AddProjectMemberRequest",
     "AddProjectMemberRequestRole",
+    "AgentACPSpec",
+    "AgentBinaryPackage",
     "AgentDefinition",
+    "AgentDefinitionKind",
     "AgentKind",
+    "AgentPackages",
+    "AgentPackagesBinary",
     "AgentPlugin",
     "AgentPluginAgent",
     "AgentPluginList",
@@ -673,6 +687,7 @@ __all__ = (
     "ListSignupRequestsStatus",
     "ListTargetNodesResponse200",
     "ListTargetsResponse200",
+    "ListTenantAgentsResponse200",
     "ListTenantDomainsResponse200",
     "LoginRequest",
     "LoginRequestRefreshTokenDelivery",
@@ -852,6 +867,8 @@ __all__ = (
     "TargetType",
     "TargetVisibility",
     "Tenant",
+    "TenantAgent",
+    "TenantAgentKind",
     "TenantDefaultLocale",
     "TenantDomain",
     "TenantDomainStatus",
@@ -899,6 +916,7 @@ __all__ = (
     "UpdateTargetRequest",
     "UpdateTargetRequestLabels",
     "UpdateTargetRequestMinSandboxLevel",
+    "UpdateTenantAgentRequest",
     "UpdateTenantDomainBody",
     "UpgradeInstanceRequest",
     "UpgradeInstanceResponse",
