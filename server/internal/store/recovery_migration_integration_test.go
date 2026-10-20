@@ -43,14 +43,27 @@ func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Close()
-	tenant, _, owner := seed(t, app)
+	// 旧 schema 上的数据一律用该版本已有的列以 SQL 写入与读取：sqlc 查询跟随最新 schema（例如之后才加的 tenants.system、
+	// runtime_versions.features），在旧 schema 上会失败。
+	tenant, owner := ids.New(ids.Tenant), ids.New(ids.User)
 	project, runtime := ids.New(ids.Project), ids.New(ids.RuntimeVersion)
 	image := "registry.test/runtime@sha256:" + strings.Repeat("a", 64)
-	if err := app.WithScope(ctx, Scope{TenantID: tenant}, func(q *sqlc.Queries) error {
-		if _, err := q.CreateProject(ctx, sqlc.CreateProjectParams{ID: project, TenantID: tenant, Name: "recovery-migration", Slug: "recovery-migration"}); err != nil {
+	if err := app.WithScopeTx(ctx, Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO users (id, email, name) VALUES ($1, 'u@example.com', 'U')`, owner); err != nil {
 			return err
 		}
-		_, err := q.CreateRuntimeVersion(ctx, sqlc.CreateRuntimeVersionParams{ID: runtime, Version: "test", ImageRef: image, T3Version: "test", AgentConstraints: []byte("{}")})
+		if _, err := tx.Exec(ctx, `INSERT INTO runtime_versions (id, version, image_ref, t3_version, agent_constraints)
+			VALUES ($1, 'test', $2, 'test', '{}')`, runtime, image); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO tenants (id, name, slug, plan_id, default_locale, default_timezone)
+			VALUES ($1, 'recovery', 'recovery', 'pln_default', 'zh-CN', 'Asia/Shanghai')`, tenant); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'member')`, tenant, owner); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO projects (id, tenant_id, name, slug) VALUES ($1, $2, 'recovery-migration', 'recovery-migration')`, project, tenant)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -102,18 +115,16 @@ func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
 		tc := &cases[i]
 		tc.id = ids.New(ids.Instance)
 		tc.snapshots = [2]string{ids.New(ids.Snapshot), ids.New(ids.Snapshot)}
-		err := app.WithScopeTx(ctx, Scope{TenantID: tenant}, func(q *sqlc.Queries, tx pgx.Tx) error {
-			if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{ID: tc.id, TenantID: tenant, ProjectID: project, OwnerID: owner, Name: tc.name, InstanceClass: "standard-2c4g", CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30, RuntimeVersionID: runtime, Image: image, SandboxLevel: "standard"}); err != nil {
-				return err
-			}
-			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{TenantID: tenant, ID: tc.id, State: tc.state}); err != nil {
+		err := app.WithScopeTx(ctx, Scope{TenantID: tenant}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, instance_class,
+				cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
+				VALUES ($1, $2, $3, $4, $5, $6, 'standard-2c4g', 1000, $7, $8, $9, $10, 'standard')`,
+				tc.id, tenant, project, owner, tc.name, tc.state, int64(2<<30), int64(10<<30), runtime, image); err != nil {
 				return err
 			}
 			for _, snap := range tc.snapshots {
-				if _, err := q.CreateSnapshot(ctx, sqlc.CreateSnapshotParams{ID: snap, TenantID: tenant, ProjectID: project, InstanceID: tc.id, OwnerID: owner, Type: "pre_rebuild"}); err != nil {
-					return err
-				}
-				if _, err := q.CompleteSnapshot(ctx, sqlc.CompleteSnapshotParams{TenantID: tenant, ID: snap, SizeBytes: 100, Segments: 1}); err != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO snapshots (id, tenant_id, project_id, instance_id, owner_id, type, status, size_bytes, segments, completed_at)
+					VALUES ($1, $2, $3, $4, $5, 'pre_rebuild', 'available', 100, 1, now())`, snap, tenant, project, tc.id, owner); err != nil {
 					return err
 				}
 			}
@@ -140,8 +151,13 @@ func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
 	verify := func() {
 		t.Helper()
 		for _, tc := range cases {
-			if err := app.WithScope(ctx, Scope{TenantID: tenant}, func(q *sqlc.Queries) error {
-				got, err := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: tenant, InstanceID: tc.id})
+			if err := app.WithScopeTx(ctx, Scope{TenantID: tenant}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+				var got struct {
+					TenantID, ProjectID          string
+					SnapshotID, BackupSnapshotID pgtype.Text
+				}
+				err := tx.QueryRow(ctx, `SELECT tenant_id, project_id, snapshot_id, backup_snapshot_id FROM instance_recoveries
+					WHERE tenant_id = $1 AND instance_id = $2`, tenant, tc.id).Scan(&got.TenantID, &got.ProjectID, &got.SnapshotID, &got.BackupSnapshotID)
 				if tc.wantSource == -1 {
 					if !errors.Is(err, pgx.ErrNoRows) {
 						return fmt.Errorf("unexpected recovery marker: %+v (%v)", got, err)
