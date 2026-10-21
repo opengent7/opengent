@@ -1,0 +1,120 @@
+package wire
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+)
+
+func TestParseProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want Protocol
+		ok   bool
+	}{
+		{"anthropic", Anthropic, true},
+		{"chat", Chat, true},
+		{"responses", Responses, true},
+		{"gemini", "", false},
+		{"", "", false},
+		{"Anthropic", "", false},
+	} {
+		if got, ok := ParseProtocol(tc.in); got != tc.want || ok != tc.ok {
+			t.Errorf("ParseProtocol(%q) = %q, %v", tc.in, got, ok)
+		}
+	}
+}
+
+func TestReadSSE(t *testing.T) {
+	stream := ": keepalive\n\nevent: message_start\ndata: {\"a\":\ndata: 1}\n\ndata: [DONE]"
+	type ev struct{ name, data string }
+	var got []ev
+	alive := 0
+	err := ReadSSEAlive(strings.NewReader(stream), func(name, data string) error {
+		got = append(got, ev{name, data})
+		return nil
+	}, func() { alive++ })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ev{{"message_start", "{\"a\":\n1}"}, {"", "[DONE]"}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("events %+v", got)
+	}
+	if alive != 3 { // 一条注释 + 两个事件
+		t.Fatalf("alive %d", alive)
+	}
+	stop := errors.New("stop")
+	if err := ReadSSE(strings.NewReader("data: x\n\ndata: y\n\n"), func(string, string) error { return stop }); !errors.Is(err, stop) {
+		t.Fatalf("callback error %v", err)
+	}
+}
+
+type fakeClock struct{ now time.Time }
+
+func (c *fakeClock) Now() time.Time { return c.now }
+
+func TestSSEWriterUsesClock(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC)}
+	rec := httptest.NewRecorder()
+	s := NewSSEWriter(rec, clk)
+	if s.Quiet() != 1<<63-1 {
+		t.Fatal("unbegun stream should be quiet for ever")
+	}
+	s.Event("message_start", map[string]string{"type": "message_start"})
+	clk.now = clk.now.Add(3 * time.Second)
+	if s.Quiet() != 3*time.Second {
+		t.Fatalf("quiet %s", s.Quiet())
+	}
+	s.Comment("keepalive")
+	s.Event("", "[DONE]")
+	if q := s.Quiet(); q != 0 {
+		t.Fatalf("quiet after write %s", q)
+	}
+	want := "event: message_start\ndata: {\"type\":\"message_start\"}\n\n: keepalive\ndata: [DONE]\n\n"
+	if rec.Body.String() != want || rec.Header().Get("Content-Type") != "text/event-stream; charset=utf-8" || rec.Code != http.StatusOK {
+		t.Fatalf("stream %q headers %v", rec.Body.String(), rec.Header())
+	}
+}
+
+func TestWriteError(t *testing.T) {
+	for _, tc := range []struct {
+		proto  Protocol
+		status int
+		typ    string
+	}{
+		{Anthropic, http.StatusNotImplemented, "api_error"},
+		{Anthropic, http.StatusRequestEntityTooLarge, "request_too_large"},
+		{Chat, http.StatusForbidden, "permission_error"},
+		{Responses, http.StatusTooManyRequests, "rate_limit_error"},
+		{Chat, http.StatusRequestEntityTooLarge, "api_error"},
+	} {
+		rec := httptest.NewRecorder()
+		WriteError(rec, tc.proto, tc.status, errs.CodeUnavailable, "the model gateway is not implemented yet")
+		if rec.Code != tc.status || rec.Header().Get("Content-Type") != "application/json" {
+			t.Fatalf("%s %d: status %d", tc.proto, tc.status, rec.Code)
+		}
+		var v struct {
+			Type  string `json:"type"`
+			Error struct {
+				Type    string  `json:"type"`
+				Message string  `json:"message"`
+				Code    string  `json:"code"`
+				Param   *string `json:"param"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		if v.Error.Type != tc.typ || v.Error.Code != "UNAVAILABLE" || v.Error.Message != "the model gateway is not implemented yet" ||
+			(tc.proto == Anthropic) != (v.Type == "error") {
+			t.Fatalf("%s %d: body %s", tc.proto, tc.status, rec.Body.String())
+		}
+	}
+}

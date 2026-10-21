@@ -51,6 +51,7 @@ func (i *Identity) Placeholder() (string, error) {
 
 // modelProxy 是实例回环地址上的模型端点（D-057，M2 V3）：Agent 的 Base URL 指向 http://<回环>/p/<供应商>，Key 为占位值；
 // 校验占位值后以实例证书把请求转给 Gateway 的凭据代换端点（节点型目标经出站代理）。正文只流式转发，不记录。
+// 模型网关路径 `/m/{protocol}/…`（M6 L，D-077）同样转发，是否开启由 Gateway 的 model_gateway.enabled 决定（关闭时 404）。
 type modelProxy struct {
 	a  *Agent
 	mu sync.Mutex
@@ -97,7 +98,7 @@ func (a *Agent) substituteProviders(providers []adapter.ModelProvider) ([]adapte
 }
 
 func (m *modelProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !strings.HasPrefix(r.URL.Path, "/p/") {
+	if !strings.HasPrefix(r.URL.Path, "/p/") && !strings.HasPrefix(r.URL.Path, "/m/") {
 		http.NotFound(w, r)
 		return
 	}

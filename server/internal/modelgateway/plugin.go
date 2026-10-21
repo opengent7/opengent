@@ -1,0 +1,150 @@
+// Package modelgateway 是 Gateway 模型网关插件（M6 L，D-077）的契约 og-model-gateway-plugin-v1：自有内核（native，
+// Magpie fork 派生）与外部 connector（CLIProxyAPI / New API / Sub2API）实现同一组接口，Host（Gateway 代换监听上的
+// `/m/{protocol}/…`）负责鉴权、配置解析、路由预算与落账。本包只有新写的契约，不含 Magpie 代码；协议层在 wire，
+// D-076 元数据提取在 meter。设计见 docs/design/plan-model-gateway-plugins.md §6.1–6.3。
+package modelgateway
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+)
+
+// ContractVersion 是插件契约版本，写在插件 manifest 的 contract_version 中。
+const ContractVersion = "og-model-gateway-plugin-v1"
+
+// Kind 是插件种类。
+type Kind string
+
+const (
+	// KindNative 是随 Gateway 编译注册的自有内核。
+	KindNative Kind = "native"
+	// KindExternalConnector 是经受控 worker 接入的外部模型网关。
+	KindExternalConnector Kind = "external_connector"
+)
+
+// ConnectionMode 是插件与 Host 的连接方式。
+type ConnectionMode string
+
+// 插件与 Host 的连接方式：bundled 随 Gateway 编译，external_service 是独立部署的外部服务。
+const (
+	ConnectionBundled         ConnectionMode = "bundled"
+	ConnectionExternalService ConnectionMode = "external_service"
+)
+
+// Manifest 是插件的注册信息（plan §6.1）。有效能力 = 声明 ∩ 已验证版本能力 ∩ 租户配置权限，由 Host 计算。
+type Manifest struct {
+	PluginKey               string          `json:"plugin_key"`
+	Version                 string          `json:"version"`
+	Kind                    Kind            `json:"plugin_kind"`
+	ContractVersion         string          `json:"contract_version"`
+	SHA256                  string          `json:"sha256,omitempty"`
+	ConnectionMode          ConnectionMode  `json:"connection_mode"`
+	Capabilities            []string        `json:"capabilities"`
+	OptionalCapabilities    []string        `json:"optional_capabilities,omitempty"`
+	CredentialPurposes      []string        `json:"credential_purposes"`
+	SupportedProtocols      []wire.Protocol `json:"supported_protocols"`
+	BackendCompatibilityRef string          `json:"backend_compatibility_ref,omitempty"`
+}
+
+// Credential 是本次调用授权的上游凭据。Value 是明文，只在本次调用中使用；String / GoString / LogValue 都不输出它，
+// 防止经 fmt 或 slog 进入日志与错误。
+type Credential struct {
+	// Header 是写入凭据的请求头（x-api-key 或 Authorization）；Authorization 时 Value 前加 "Bearer "。
+	Header string
+	Value  string
+}
+
+const redacted = "[REDACTED]"
+
+// String 不输出凭据。
+
+func (Credential) String() string { return redacted }
+
+// GoString 让 %#v 也不输出凭据。
+func (Credential) GoString() string { return redacted }
+
+// LogValue 让 slog 只记录占位文字。
+func (Credential) LogValue() slog.Value { return slog.StringValue(redacted) }
+
+// MarshalJSON 让 JSON 序列化只输出占位文字。
+func (Credential) MarshalJSON() ([]byte, error) { return []byte(`"` + redacted + `"`), nil }
+
+// Upstream 是 Host 解析出的一个候选上游：地址、协议、上游模型名与本次授权的凭据。插件不自行查找配置与凭据。
+type Upstream struct {
+	BaseURL    *url.URL
+	Protocol   wire.Protocol
+	Model      string
+	Credential Credential
+}
+
+// CallRequest 是一次同协议调用。Body 已按 wire.ReadRequestBody 限制大小并解码；Meta 是 meter.ReadRequestMeta 的结果。
+type CallRequest struct {
+	Upstream Upstream
+	// Path 是 `/m/{protocol}/` 之后的路径（例如 v1/messages）；Query 原样转发。
+	Path   string
+	Query  string
+	Header http.Header
+	Body   []byte
+	Meta   meter.RequestMeta
+}
+
+// CallResult 是一次调用的终态元数据（不含正文）。
+type CallResult struct {
+	// StatusCode 是写给客户端的状态码。
+	StatusCode int
+	// Usage 只有 D-076 白名单内的值；Complete 为 false 表示流在最后一个事件之前结束（用量不完整）。
+	Usage    meter.Usage
+	Complete bool
+	// StreamFailed 表示流内出现了错误事件（只有标志）。
+	StreamFailed bool
+	// Wrote 表示已经向客户端写出了字节：此后 Host 不能再切换上游。
+	Wrote bool
+}
+
+// HealthStatus 是插件或上游的健康状态。
+type HealthStatus string
+
+// 健康状态取值。
+const (
+	HealthOK          HealthStatus = "ok"
+	HealthDegraded    HealthStatus = "degraded"
+	HealthUnavailable HealthStatus = "unavailable"
+)
+
+// Health 是一次健康检查的结果。
+type Health struct {
+	Status    HealthStatus
+	CheckedAt time.Time
+}
+
+// Plugin 是 og-model-gateway-plugin-v1 的数据通道（native 与 connector 共用）。所有方法都尊重 ctx 的取消与期限；
+// 返回的错误应为 *Error（或包装了 *Error），且不得包含请求 / 响应正文与凭据。
+type Plugin interface {
+	Manifest() Manifest
+	// ValidateConnection 校验上游地址与凭据可用（管理员保存配置时调用）。
+	ValidateConnection(ctx context.Context, up Upstream) error
+	// Health 检查上游的健康状态。
+	Health(ctx context.Context, up Upstream) (Health, error)
+	// Call 把请求同协议转发到上游，并把响应流式写给 w（SSE 逐块刷新）。客户端断开或 ctx 取消时尽快返回，并带回已经
+	// 看到的部分用量。
+	Call(ctx context.Context, req CallRequest, w http.ResponseWriter) (CallResult, error)
+}
+
+// UsageReport 是 Host 在一次调用结束后落账的用量（在请求级账本事件之外补充 Token 与模型）。
+type UsageReport struct {
+	RequestID      string
+	Protocol       wire.Protocol
+	RequestedModel string
+	Result         CallResult
+}
+
+// UsageSink 接收调用的用量（Host 侧实现，写入请求账本；阶段 1 第二个 PR 接入）。
+type UsageSink interface {
+	RecordUsage(ctx context.Context, report UsageReport) error
+}

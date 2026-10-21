@@ -35,6 +35,8 @@ const (
 	LLMPathModels          = "models"
 	LLMPathEmbeddings      = "embeddings"
 	LLMPathOther           = "other"
+	// LLMPathModelGateway 是模型网关路径（`/m/{protocol}/…`，D-077）的请求；阶段 1 骨架只记这一类。
+	LLMPathModelGateway = "model_gateway"
 )
 
 // 执行目标作用域（与 usage_records.target_scope 同义）：资源池实例为 platform。
@@ -53,7 +55,10 @@ var (
 	llmMethods = []string{
 		http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions,
 	}
-	llmPaths = []string{LLMPathMessages, LLMPathChatCompletions, LLMPathResponses, LLMPathModels, LLMPathEmbeddings, LLMPathOther}
+	llmPaths = []string{
+		LLMPathMessages, LLMPathChatCompletions, LLMPathResponses, LLMPathModels, LLMPathEmbeddings, LLMPathOther,
+		LLMPathModelGateway,
+	}
 )
 
 // ErrInvalidLLMRequest 表示模型请求事件的取值不合法。

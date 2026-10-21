@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
 )
@@ -71,6 +73,9 @@ type ModelRequestEvent struct {
 // CredentialResolver 按实例证书与路径中的供应商找到代换目标（service 层实现）。
 type CredentialResolver interface {
 	ResolveCredential(ctx context.Context, instanceID, certSerial, providerID string) (Upstream, error)
+	// ResolveCaller 只做第一段校验（模型网关 `/m/` 用）：证书是实例当前的证书、实例占用计算资源；返回请求归属（不含供应商与
+	// Key）。不满足时返回 ErrCredentialDenied，实例存在时仍带归属。
+	ResolveCaller(ctx context.Context, instanceID, certSerial string) (Upstream, error)
 }
 
 // InstanceCertRenewer 在续期证书签发前登记新序列号：oldSerial 必须仍是实例的当前证书。
@@ -88,6 +93,9 @@ type RateLimiter interface {
 //   - `/p/{provider}/{path...}`：按证书中的实例与路径中的供应商找到真实 Key，剥离实例发来的占位凭据，写入真实认证头，
 //     转发到供应商地址。请求与响应正文只流式转发（SSE 立即刷新、WebSocket 升级直通），不记录、不保存、不解析；日志只有
 //     实例、供应商、状态码、耗时与字节数。响应结束后向 Usage 写一条同样只有元数据的模型请求事件（M6 L 阶段 0）。
+//   - `/m/{protocol}/{path...}`：模型网关插件（M6 L，D-077）。ModelGateway 为 nil（默认，配置 model_gateway.enabled
+//     关闭）时一律 404，与没有这条路径时相同；开启时以同一实例证书鉴权、按实例限流并写请求账本（路径类别 model_gateway），
+//     目前只返回按协议格式的 501（尚未实现）。不读取请求正文。
 //   - `POST /v1/certificate`：节点型目标的实例没有隧道，经这里续期实例证书（请求体为 CSR 的 DER）。
 //
 // 每次请求都重新校验实例与供应商，供应商变更、解绑与实例停止立即生效；真实 Key 不在请求之外缓存。
@@ -106,6 +114,14 @@ type CredentialProxy struct {
 	UsageTimeout time.Duration
 	// Clock 是事件时间的来源；为 nil 时用系统时钟。
 	Clock clock.Clock
+	// ModelGateway 不为 nil 时启用 `/m/` 路径（配置 model_gateway.enabled）。
+	ModelGateway *ModelGateway
+}
+
+// ModelGateway 是模型网关路径的设置（来自 config.ModelGateway）。
+type ModelGateway struct {
+	// Limits 是请求体大小与读取时限（阶段 1 第二个 PR 读取请求体时使用）。
+	Limits wire.Limits
 }
 
 // 代换端点剥离的认证头：实例发来的只是占位凭据。
@@ -130,21 +146,21 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.renew(w, r, instanceID, serial)
 		return
 	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/m/"); ok && p.ModelGateway != nil {
+		p.serveModelGateway(w, r, instanceID, serial, rest)
+		return
+	}
 	providerID, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/p/"), "/")
 	if !strings.HasPrefix(r.URL.Path, "/p/") || providerID == "" {
 		http.NotFound(w, r)
 		return
 	}
-	if p.Limiter != nil {
-		if allowed, retry := p.Limiter.Allow(instanceID); !allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
-			http.Error(w, "too many model requests from this instance", http.StatusTooManyRequests)
-			return
-		}
+	if !p.allow(w, instanceID, "") {
+		return
 	}
 	start := time.Now()
 	up, err := p.Resolver.ResolveCredential(r.Context(), instanceID, serial, providerID)
-	rec := modelRequest{proxy: p, r: r, up: up, instanceID: instanceID, rest: rest, start: start}
+	rec := modelRequest{proxy: p, r: r, up: up, instanceID: instanceID, path: domain.LLMProtocolPath(rest), start: start}
 	if errors.Is(err, ErrCredentialDenied) {
 		p.Logger.WarnContext(r.Context(), "credential substitution denied", "instance_id", instanceID, "provider_id", providerID)
 		http.Error(w, "credential substitution denied", http.StatusForbidden)
@@ -209,14 +225,68 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rp.ServeHTTP(cw, r)
 }
 
+// allow 按实例限流；超出时写 429（proto 为空时是纯文本，否则按协议格式）并返回 false。
+func (p *CredentialProxy) allow(w http.ResponseWriter, instanceID string, proto wire.Protocol) bool {
+	if p.Limiter == nil {
+		return true
+	}
+	allowed, retry := p.Limiter.Allow(instanceID)
+	if allowed {
+		return true
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+	const msg = "too many model requests from this instance"
+	if proto == "" {
+		http.Error(w, msg, http.StatusTooManyRequests)
+	} else {
+		wire.WriteError(w, proto, http.StatusTooManyRequests, errs.CodeRateLimited, msg)
+	}
+	return false
+}
+
+// serveModelGateway 处理 `/m/{protocol}/…`（阶段 1 骨架）：协议段必须是已开放的协议（否则 404）；鉴权与 `/p/` 的第一段
+// 相同（实例当前证书、实例占用计算资源），拒绝时 403；通过后暂时返回 501。错误都按协议格式写出，文案是固定的；不读取
+// 请求正文。每个有归属的请求写一条账本事件（路径类别 model_gateway）。
+func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Request, instanceID, serial, rest string) {
+	seg, _, _ := strings.Cut(rest, "/")
+	proto, ok := wire.ParseProtocol(seg)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !p.allow(w, instanceID, proto) {
+		return
+	}
+	start := time.Now()
+	up, err := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
+	rec := modelRequest{proxy: p, r: r, up: up, instanceID: instanceID, path: domain.LLMPathModelGateway, start: start}
+	status, outcome, errorClass := http.StatusNotImplemented, domain.LLMStatusFailed, domain.LLMErrorInternal
+	switch {
+	case errors.Is(err, ErrCredentialDenied):
+		status, outcome, errorClass = http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied
+		wire.WriteError(w, proto, status, errs.CodePermissionDenied, "model gateway access denied")
+	case err != nil:
+		p.Logger.ErrorContext(r.Context(), "resolve model gateway caller", "instance_id", instanceID, "error", err)
+		status = http.StatusServiceUnavailable
+		wire.WriteError(w, proto, status, errs.CodeUnavailable, "model gateway unavailable")
+	default:
+		wire.WriteError(w, proto, status, errs.CodeUnavailable, "the model gateway is not implemented yet")
+	}
+	rec.record(status, outcome, errorClass, 0, 0)
+	p.Logger.InfoContext(r.Context(), "model gateway request",
+		"instance_id", instanceID, "tenant_id", up.TenantID, "protocol", string(proto), "method", r.Method,
+		"status", status, "outcome", outcome, "duration_ms", time.Since(start).Milliseconds())
+}
+
 // modelRequest 收集一次代换请求写账本所需的信息。
 type modelRequest struct {
 	proxy      *CredentialProxy
 	r          *http.Request
 	up         Upstream
 	instanceID string
-	rest       string
-	start      time.Time
+	// path 是账本的协议路径类别（domain.LLMPath*）。
+	path  string
+	start time.Time
 }
 
 // record 在响应结束后写一条模型请求事件：使用脱离请求取消、带超时的 ctx（客户端断开后仍能写入）；失败只记 Warn，
@@ -243,7 +313,7 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 	e := ModelRequestEvent{
 		RequestID: ids.New(ids.ModelRequest), TenantID: m.up.TenantID, ProjectID: m.up.ProjectID, UserID: m.up.UserID,
 		InstanceID: m.instanceID, TargetScope: scope, ProviderID: m.up.ProviderID,
-		Status: outcome, ErrorClass: errorClass, Method: domain.LLMMethod(m.r.Method), ProtocolPath: domain.LLMProtocolPath(m.rest),
+		Status: outcome, ErrorClass: errorClass, Method: domain.LLMMethod(m.r.Method), ProtocolPath: m.path,
 		StatusCode: int32(statusCode), //nolint:gosec // HTTP 状态码在 int32 范围内
 		LatencyMS:  time.Since(m.start).Milliseconds(), BytesIn: bytesIn, BytesOut: bytesOut,
 		ClientAborted: outcome == domain.LLMStatusAborted, OccurredAt: now.UTC(),

@@ -75,6 +75,7 @@ func TestValidateLLMRequest(t *testing.T) {
 		{"valid", ok, true},
 		{"denied", in{LLMStatusDenied, LLMErrorDenied, "POST", LLMPathOther, LLMTargetPlatform, 403}, true},
 		{"other method", in{LLMStatusFailed, LLMErrorUpstreamHTTP, "other", LLMPathOther, LLMTargetTenant, 500}, true},
+		{"model gateway skeleton", in{LLMStatusFailed, LLMErrorInternal, "POST", LLMPathModelGateway, LLMTargetTenant, 501}, true},
 		{"unknown status", in{"done", LLMErrorNone, "POST", LLMPathMessages, LLMTargetTenant, 200}, false},
 		{"unknown error class", in{LLMStatusFailed, "boom", "POST", LLMPathMessages, LLMTargetTenant, 500}, false},
 		{"succeeded with error", in{LLMStatusSucceeded, LLMErrorUpstreamHTTP, "POST", LLMPathMessages, LLMTargetTenant, 200}, false},

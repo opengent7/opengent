@@ -123,6 +123,25 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 	if s := <-got; s.path != "/p/mdp_anthropic/v1/messages" || s.auth != "" || s.apiKey != "" || s.client != instanceID || s.body != `{"stream":true}` {
 		t.Fatalf("credential endpoint saw %+v", s)
 	}
+	// 模型网关路径（M6 L）同样转发，路径不变；其他路径 404。
+	req, _ = http.NewRequest(http.MethodPost, local+"/m/anthropic/v1/messages", strings.NewReader(`{"stream":true}`))
+	req.Header.Set("X-Api-Key", ph)
+	if resp, err = http.DefaultClient.Do(req); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if s := <-got; resp.StatusCode != http.StatusOK || s.path != "/m/anthropic/v1/messages" || s.apiKey != "" || s.client != instanceID {
+		t.Fatalf("model gateway path: %d, credential endpoint saw %+v", resp.StatusCode, s)
+	}
+	req, _ = http.NewRequest(http.MethodGet, local+"/x/anything", nil)
+	req.Header.Set("X-Api-Key", ph)
+	if resp, err = http.DefaultClient.Do(req); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown loopback path: %d", resp.StatusCode)
+	}
 	// x-api-key 形式的占位值同样接受；错误或缺失的占位值被拒绝。
 	for header, want := range map[string]int{"X-Api-Key " + ph: http.StatusOK, "Authorization Bearer og-ph-wrong": http.StatusUnauthorized, "": http.StatusUnauthorized} {
 		req, _ := http.NewRequest(http.MethodGet, local+"/p/mdp_openai/models", nil)

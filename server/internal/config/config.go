@@ -379,6 +379,19 @@ type Gateway struct {
 	Secrets Secrets `koanf:"secrets"`
 	// ObjectStore 与控制面相同：启用时桌面端更新源从 platform/downloads/desktop/ 读取（M2 S5），本地目录作为回退。
 	ObjectStore ObjectStore `koanf:"objectstore"`
+	// ModelGateway 是挂在模型凭据代换端点上的模型网关插件（M6 L，D-077）。
+	ModelGateway ModelGateway `koanf:"model_gateway"`
+}
+
+// ModelGateway 是模型网关插件的部署开关与请求上限（D-077）。
+type ModelGateway struct {
+	// Enabled 打开代换端点上的 `/m/{protocol}/…` 路径（OPENGENT_MODEL_GATEWAY__ENABLED），默认关闭；关闭时 `/m/` 一律
+	// 404，与未引入模型网关时相同。需要 tunnel.credential_listen_addr。
+	Enabled bool `koanf:"enabled"`
+	// MaxRequestBytes 是单个请求体（解压后）的上限，默认 128 MiB。
+	MaxRequestBytes int64 `koanf:"max_request_bytes"`
+	// RequestReadTimeout 是读取请求体的空闲时限（每收到字节即顺延），默认 60 秒。
+	RequestReadTimeout time.Duration `koanf:"request_read_timeout"`
 }
 
 // Cache 是缓存配置（AGENTS.md §3.4）。
@@ -423,22 +436,25 @@ type GatewayHTTP struct {
 }
 
 var gatewayDefaults = map[string]any{
-	"mode":                         ModeProduction,
-	"database.max_conns":           10,
-	"database.app_role":            "opengent_app",
-	"log.level":                    "info",
-	"log.format":                   "json",
-	"http.env_domain":              defaultEnvDomain,
-	"http.public_scheme":           defaultEnvScheme,
-	"http.shutdown_timeout":        "20s",
-	"tunnel.hub_listen_addr":       ":8444",
-	"tunnel.control_listen_addr":   "127.0.0.1:8445",
-	"tunnel.server_name":           "localhost",
-	"tunnel.node_cert_ttl":         "720h",
-	"objectstore.secure":           true,
-	"objectstore.region":           "us-east-1",
-	"objectstore.addressing_style": AddressingAuto,
-	"objectstore.presign_ttl":      "15m",
+	"mode":                               ModeProduction,
+	"database.max_conns":                 10,
+	"database.app_role":                  "opengent_app",
+	"log.level":                          "info",
+	"log.format":                         "json",
+	"http.env_domain":                    defaultEnvDomain,
+	"http.public_scheme":                 defaultEnvScheme,
+	"http.shutdown_timeout":              "20s",
+	"tunnel.hub_listen_addr":             ":8444",
+	"tunnel.control_listen_addr":         "127.0.0.1:8445",
+	"tunnel.server_name":                 "localhost",
+	"tunnel.node_cert_ttl":               "720h",
+	"objectstore.secure":                 true,
+	"objectstore.region":                 "us-east-1",
+	"objectstore.addressing_style":       AddressingAuto,
+	"objectstore.presign_ttl":            "15m",
+	"model_gateway.enabled":              false,
+	"model_gateway.max_request_bytes":    128 << 20,
+	"model_gateway.request_read_timeout": "60s",
 }
 
 // LoadGateway 读取 Gateway 配置。
@@ -508,6 +524,14 @@ func (c *Gateway) Validate() error {
 	}
 	if c.Tunnel.ControlListenAddr != "" && c.Tunnel.HubListenAddr == "" {
 		errs = append(errs, errors.New("tunnel.control_listen_addr requires tunnel.hub_listen_addr"))
+	}
+	if c.ModelGateway.Enabled {
+		if c.Tunnel.CredentialListenAddr == "" {
+			errs = append(errs, errors.New("model_gateway.enabled requires tunnel.credential_listen_addr"))
+		}
+		if c.ModelGateway.MaxRequestBytes <= 0 || c.ModelGateway.RequestReadTimeout <= 0 {
+			errs = append(errs, errors.New("model_gateway.max_request_bytes and model_gateway.request_read_timeout must be positive"))
+		}
 	}
 	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
 		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
