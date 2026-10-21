@@ -1,0 +1,167 @@
+package handler
+
+import (
+	"context"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/service"
+)
+
+// ModelRouteGroupService 是模型网关路由组接口依赖的用例（M6 L 阶段 1）。
+type ModelRouteGroupService interface {
+	List(ctx context.Context, pageSize int, pageToken string) (*service.Page[*service.RouteGroup], error)
+	Get(ctx context.Context, id string) (*service.RouteGroup, error)
+	Create(ctx context.Context, in service.RouteGroupInput) (*service.RouteGroup, error)
+	Update(ctx context.Context, id string, in service.RouteGroupInput) (*service.RouteGroup, error)
+	Delete(ctx context.Context, id string) error
+	Publish(ctx context.Context, id string, expectedVersion int64) (*service.RouteGroup, *service.RouteRevision, error)
+	ListRevisions(ctx context.Context, id string, pageSize int, pageToken string) (*service.Page[*service.RouteRevision], error)
+	GetRevision(ctx context.Context, id, revisionID string) (*service.RouteRevision, error)
+}
+
+func routeMembersIn(in *[]gen.ModelRouteMemberInput) *[]domain.RouteMember {
+	if in == nil {
+		return nil
+	}
+	out := make([]domain.RouteMember, 0, len(*in))
+	for _, m := range *in {
+		out = append(out, domain.RouteMember{
+			ProviderID: m.ProviderId, BackendModel: m.BackendModel, BackendRouteRef: deref(m.BackendRouteRef),
+			Protocol: string(m.Protocol), Weight: deref(m.Weight),
+		})
+	}
+	return &out
+}
+
+// ListModelRouteGroups 返回路由组。
+func (a *API) ListModelRouteGroups(ctx context.Context, req gen.ListModelRouteGroupsRequestObject) (gen.ListModelRouteGroupsResponseObject, error) {
+	page, err := a.ModelRouteGroups.List(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListModelRouteGroups200JSONResponse{Items: make([]gen.ModelRouteGroup, 0, len(page.Items)), NextPageToken: pageToken(&page.NextPageToken)}
+	for _, g := range page.Items {
+		out.Items = append(out.Items, routeGroupDTO(g))
+	}
+	return out, nil
+}
+
+// CreateModelRouteGroup 新建路由组草稿。
+func (a *API) CreateModelRouteGroup(ctx context.Context, req gen.CreateModelRouteGroupRequestObject) (gen.CreateModelRouteGroupResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	g, err := a.ModelRouteGroups.Create(ctx, service.RouteGroupInput{
+		Name: &b.Name, ModelSlug: &b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy),
+		Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateModelRouteGroup201JSONResponse(routeGroupDTO(g)), nil
+}
+
+// GetModelRouteGroup 返回路由组。
+func (a *API) GetModelRouteGroup(ctx context.Context, req gen.GetModelRouteGroupRequestObject) (gen.GetModelRouteGroupResponseObject, error) {
+	g, err := a.ModelRouteGroups.Get(ctx, req.RouteGroup)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelRouteGroup200JSONResponse(routeGroupDTO(g)), nil
+}
+
+// UpdateModelRouteGroup 修改路由组草稿或状态。
+func (a *API) UpdateModelRouteGroup(ctx context.Context, req gen.UpdateModelRouteGroupRequestObject) (gen.UpdateModelRouteGroupResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	g, err := a.ModelRouteGroups.Update(ctx, req.RouteGroup, service.RouteGroupInput{
+		Name: b.Name, ModelSlug: b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy), Status: strPtr(b.Status),
+		Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds, ExpectedVersion: b.ExpectedVersion,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateModelRouteGroup200JSONResponse(routeGroupDTO(g)), nil
+}
+
+// DeleteModelRouteGroup 删除路由组。
+func (a *API) DeleteModelRouteGroup(ctx context.Context, req gen.DeleteModelRouteGroupRequestObject) (gen.DeleteModelRouteGroupResponseObject, error) {
+	if err := a.ModelRouteGroups.Delete(ctx, req.RouteGroup); err != nil {
+		return nil, err
+	}
+	return gen.DeleteModelRouteGroup204Response{}, nil
+}
+
+// PublishModelRouteGroup 发布路由组草稿。
+func (a *API) PublishModelRouteGroup(ctx context.Context, req gen.PublishModelRouteGroupRequestObject) (gen.PublishModelRouteGroupResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	g, r, err := a.ModelRouteGroups.Publish(ctx, req.RouteGroup, req.Body.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	return gen.PublishModelRouteGroup200JSONResponse{RouteGroup: routeGroupDTO(g), Revision: routeRevisionDTO(r)}, nil
+}
+
+// ListModelRouteGroupRevisions 返回路由组的发布版本。
+func (a *API) ListModelRouteGroupRevisions(ctx context.Context, req gen.ListModelRouteGroupRevisionsRequestObject) (gen.ListModelRouteGroupRevisionsResponseObject, error) {
+	page, err := a.ModelRouteGroups.ListRevisions(ctx, req.RouteGroup, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListModelRouteGroupRevisions200JSONResponse{Items: make([]gen.ModelRouteRevision, 0, len(page.Items)), NextPageToken: pageToken(&page.NextPageToken)}
+	for _, r := range page.Items {
+		out.Items = append(out.Items, routeRevisionDTO(r))
+	}
+	return out, nil
+}
+
+// GetModelRouteGroupRevision 返回路由组的一个发布版本。
+func (a *API) GetModelRouteGroupRevision(ctx context.Context, req gen.GetModelRouteGroupRevisionRequestObject) (gen.GetModelRouteGroupRevisionResponseObject, error) {
+	r, err := a.ModelRouteGroups.GetRevision(ctx, req.RouteGroup, req.Revision)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelRouteGroupRevision200JSONResponse(routeRevisionDTO(r)), nil
+}
+
+func routeMembersDTO(in []domain.RouteMember) []gen.ModelRouteMember {
+	out := make([]gen.ModelRouteMember, 0, len(in))
+	for _, m := range in {
+		gm := gen.ModelRouteMember{
+			ProviderId: m.ProviderID, BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef,
+			Protocol: gen.ModelRouteMemberProtocol(m.Protocol), Priority: m.Priority, Weight: m.Weight,
+		}
+		if m.PluginKey != "" {
+			k := m.PluginKey
+			gm.PluginKey = &k
+		}
+		out = append(out, gm)
+	}
+	return out
+}
+
+func routeGroupDTO(g *service.RouteGroup) gen.ModelRouteGroup {
+	out := gen.ModelRouteGroup{
+		Id: g.ID, Name: g.Name, ModelSlug: g.ModelSlug, Description: g.Description, Strategy: gen.ModelRouteGroupStrategy(g.Strategy),
+		Status: gen.ModelRouteGroupStatus(g.Status), DraftVersion: g.DraftVersion, Members: routeMembersDTO(g.Members),
+		AllowedProjectIds: nonNil(g.AllowedProjectIds), CreatedAt: g.CreatedAt.Time.UTC(), UpdatedAt: g.UpdatedAt.Time.UTC(),
+	}
+	if g.PublishedRevisionID.Valid {
+		id, at := g.PublishedRevisionID.String, g.PublishedAt.Time.UTC()
+		out.PublishedRevisionId, out.PublishedAt = &id, &at
+	}
+	return out
+}
+
+func routeRevisionDTO(r *service.RouteRevision) gen.ModelRouteRevision {
+	return gen.ModelRouteRevision{
+		Id: r.ID, RouteGroupId: r.RouteGroupID, RevisionNo: r.RevisionNo, Strategy: gen.ModelRouteRevisionStrategy(r.Strategy),
+		Members: routeMembersDTO(r.Members), PublishedBy: r.PublishedBy.String, PublishedAt: r.PublishedAt.Time.UTC(),
+	}
+}

@@ -1,8 +1,8 @@
 # OpenGent 自有模型网关与外部插件设计及实施计划
 
 > 状态：进行中
-> 最后核对：2026-10-21（阶段 1 native / translate PR：§6.3.2 的 native 与 translate 行已迁入；此前同日 D-078：跨协议转换纳入阶段 1；CLIProxyAPI 锁定 v8.0.36、Sub2API 锁定 0.2.16；fork `opengent7/magpie` 已建立）。此前 2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
-> 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts
+> 最后核对：2026-10-21（阶段 1 数据模型与管理接口：迁移 `20261021180000_model_gateway.sql`、§5 / §8 / §9 的实施说明；同日阶段 1 native / translate PR：§6.3.2 的 native 与 translate 行已迁入；此前同日 D-078：跨协议转换纳入阶段 1；CLIProxyAPI 锁定 v8.0.36、Sub2API 锁定 0.2.16；fork `opengent7/magpie` 已建立）。此前 2026-10-21（阶段 0 PR 3：Magpie 依赖拆分 POC、上游 HEAD 与外部镜像 digest，§2.1、§6.3、§9、§11 已更新；同日 §11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
+> 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts、server/internal/store/migrations/20261021180000_model_gateway.sql、server/internal/store/queries/model_gateway.sql、server/internal/store/queries/model_route_group.sql、server/internal/domain/model_gateway.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go
 
 ## 1. 目标与结论
 
@@ -211,7 +211,15 @@ Responses 的 continuation ID、缓存会话等可能绑定后端甚至账户；
 
 ## 5. 领域与数据设计
 
-表名为建议名，最终以迁移 SQL 和 OpenAPI 为准。所有租户表带 `tenant_id`、时间列、索引和 FORCE RLS；所有写操作和凭据使用写入审计。
+表名为建议名，最终以迁移 SQL 和 OpenAPI 为准。
+
+> 2026-10-21 实施（阶段 1 第 2–3 步，迁移 `20261021180000_model_gateway.sql`）：已建 `model_gateway_providers`（`mgw_`）、`model_gateway_accounts`（`mga_`）、`model_catalog_entries`（`mce_`）、`model_route_groups`（`mrg_`）、`model_route_members`（`mrm_`）、`model_route_revisions`（`mrr_`），均 ENABLE + FORCE RLS，子表以 `(tenant_id, …)` 复合外键引用父表；发布版本撤销应用角色的 UPDATE。与本节的差异：
+> - 插件目录 `model_gateway_plugins` / `tenant_model_gateway_plugins` 与签名验证未建，连接表以 `plugin_key`（CHECK：`opengent`、`cliproxyapi`、`new-api`、`sub2api`）代替 `plugin_id`，引入插件目录时按 `plugin_key` 关联；`plugin_version` 先为空。
+> - Secret 用途落为 `secrets.purpose`（`general` / `upstream_credential` / `backend_inference` / `backend_management`，非 `general` 只能是租户级 `api_key`），由模型网关接口自动创建与删除；`/secrets`、模型供应商 `secret_id`、实例绑定与 Skill / MCP / 插件都不能看到或引用。
+> - 路由组的项目绑定先用 `allowed_project_ids`（空为全部项目），`model_route_bindings` 的成员级绑定推迟；成员的 `constraints` 列已建、接口暂不暴露；`price_snapshot` 留给阶段 3。
+> - 草稿版本号 `draft_version` 每次修改与发布时递增，发布与修改按 `expected_version` 校验（409）；发布校验成员的连接存在且启用、项目范围覆盖路由组、目录条目启用且支持协议（`INVALID_STATE`）。被草稿或当前发布版本引用的连接 / 目录条目不能删除，连接不能修改上游 / 推理地址与外部范围（需新建连接）；已发布的路由组要先停用再删除。
+> - 账户本阶段只开放自有供应商的 `api_key`；OAuth / 设备码（第 4 步）与外部账户投影（阶段 2）沿用同一张表。
+> - 第 2 步中 `runtimeagent.Expand` 按 T3 Provider 实例展开、`domain/secret.go` 绑定校验与 `Expand` 合并的模型变量保护不属于数据模型，留给后续 PR。所有租户表带 `tenant_id`、时间列、索引和 FORCE RLS；所有写操作和凭据使用写入审计。
 
 表中出现的 `mgp_`、`mgw_`、`mga_`、`mrg_`、`mrr_`、`mvk_` 等新 ID 前缀必须先登记到 `server/internal/pkg/ids`（2026-10-20 核对：均未登记，且与已有前缀不冲突；现有模型供应商为 `mdp_`、MCP Server 为 `mcp_`），再同步 OpenAPI schema、SDK 生成代码和迁移；不得只在文档中发明前缀。迁移文件按 goose 时间戳命名（`YYYYMMDDHHMMSS_描述.sql`），与 RLS 策略同一迁移创建。
 
@@ -490,6 +498,8 @@ P0 自动更正只覆盖仍保有原始关联与去重记录的 30 天窗口；�
 
 先改 `server/api/openapi.yaml`，再运行 `make gen` 更新服务端和 SDK；不在 handler 中手写未登记路由。
 
+> 2026-10-21 实施（tag `model-gateway`、`model-route-groups`，均为租户管理员）：`listModelGatewayProviders` / `createModelGatewayProvider` / `getModelGatewayProvider` / `updateModelGatewayProvider` / `deleteModelGatewayProvider`（`/model-gateway/providers[/{provider}]`）；账户 `listModelGatewayAccounts` / `createModelGatewayAccount` / `getModelGatewayAccount` / `updateModelGatewayAccount` / `deleteModelGatewayAccount`（`…/{provider}/accounts[/{account}]`，`api_key` 只写，返回 `credential_last4`）；模型目录 `listModelCatalogEntries` / `createModelCatalogEntry` / `getModelCatalogEntry` / `updateModelCatalogEntry` / `deleteModelCatalogEntry`（`…/{provider}/models[/{model}]`）；路由组 `listModelRouteGroups` / `createModelRouteGroup` / `getModelRouteGroup` / `updateModelRouteGroup` / `deleteModelRouteGroup`、`publishModelRouteGroup`（`:publish`，同步 200，返回路由组与新版本）、`listModelRouteGroupRevisions` / `getModelRouteGroupRevision`。列表均游标分页。`:capabilities`、`:authorize`、`:test`、插件启停与 LLM 用量接口未实现。
+
 已有接口（2026-10-20）：`/model-providers` 与 `/model-providers/{provider}`（`listModelProviders`、`createModelProvider`、`getModelProvider`、`updateModelProvider`、`deleteModelProvider`，含 `credential_mode`、`secret_id`、`allowed_project_ids`），资源用量 `/usage/report`、`/usage/report/export`、`/usage/daily`。这些保持不变；新接口用新 tag（`model-gateway`、`model-route-groups`、`llm-usage`），已发布的 `operationId` 不改名。LLM 用量接口沿用资源用量的形态（同样的筛选参数、`group_by`、CSV 导出），建议 `getLlmUsageReport`（`/usage/llm/report`）、`exportLlmUsageReport`、`getDailyLlmUsage`，与下表的 `/usage/llm` 指同一组接口。
 
 建议资源命名如下，最终以 API 评审为准：
@@ -582,8 +592,8 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
 ### 阶段 1：基于 Magpie fork 的自有 Gateway
 
 1. 迁入并改造 §6.3 的 Magpie 核心与关联测试，放在 `server/internal/modelgateway/`，由 `server/cmd/gateway` 的代换监听器挂载（独立进程见 §11）；从依赖图剥离桌面 GUI、本机管理/配置和 JSONL 账本路径。
-2. 建立 native 一方插件注册及平台目录、签名/摘要验证；新增自有供应商/账户与外部连接/model catalog/route group/revision 的迁移、sqlc 查询、RLS 和领域校验；调用方身份沿用实例证书（`CredentialService` 的两段查询），虚拟 Key 的 locator 留到 P1；沿用 Secret Box 并补凭据用途限制。放开 `model_providers` 之外的多连接：网关表本身允许同类型多条，`runtimeagent.Expand` 改为按 T3 Provider 实例展开而非按类型去重；同时在 `domain/secret.go` 的绑定校验与 `Expand` 合并两处保护模型地址 / 认证变量（§3.2）。
-3. 增加 `ModelGatewayManage`、`RouteGroupManage`、`ModelUsageRead` 等 authz 动作，并覆盖成员 403、跨租户 404、项目越权 404。
+2. （2026-10-21 数据模型、sqlc、RLS、领域校验与管理接口已完成，见 §5、§8 的实施说明；插件目录 / 签名验证与 `runtimeagent.Expand`、`domain/secret.go` 的模型变量保护待做）建立 native 一方插件注册及平台目录、签名/摘要验证；新增自有供应商/账户与外部连接/model catalog/route group/revision 的迁移、sqlc 查询、RLS 和领域校验；调用方身份沿用实例证书（`CredentialService` 的两段查询），虚拟 Key 的 locator 留到 P1；沿用 Secret Box 并补凭据用途限制。放开 `model_providers` 之外的多连接：网关表本身允许同类型多条，`runtimeagent.Expand` 改为按 T3 Provider 实例展开而非按类型去重；同时在 `domain/secret.go` 的绑定校验与 `Expand` 合并两处保护模型地址 / 认证变量（§3.2）。
+3. （2026-10-21 已完成：三个动作只授予租户管理员，§11 确认前项目管理员与审计员 403；`ModelUsageRead` 待阶段 3 接口使用；项目级用量动作未加）增加 `ModelGatewayManage`、`RouteGroupManage`、`ModelUsageRead` 等 authz 动作，并覆盖成员 403、跨租户 404、项目越权 404。
 4. 将自有 Provider 的配置、API Key、OAuth/device-code、refresh/额度查询接入控制面和 Secret；替换全局账户池/缓存，验证租户隔离。外部账户管理留在阶段 2，不能用外部接口代替自有管理实现。
 5. 复用并改造协议入口、流式与路由，实现实例证书身份校验（复用现有按实例限流）、`order` + 有界 failover 和调用前持久 attempt；至少打通自有 API Key Provider 与选定企业订阅。建立自有镜像与平台部署配置。
 

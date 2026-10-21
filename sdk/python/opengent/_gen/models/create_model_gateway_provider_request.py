@@ -1,0 +1,215 @@
+from collections.abc import Mapping
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    BinaryIO,
+    Generator,
+    Optional,
+    TextIO,
+    TypeVar,
+    Union,
+    cast,
+)
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..models.create_model_gateway_provider_request_plugin_key import (
+    CreateModelGatewayProviderRequestPluginKey,
+)
+from ..models.create_model_gateway_provider_request_status import (
+    CreateModelGatewayProviderRequestStatus,
+)
+from ..models.create_model_gateway_provider_request_upstream_provider import (
+    CreateModelGatewayProviderRequestUpstreamProvider,
+)
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="CreateModelGatewayProviderRequest")
+
+
+
+@_attrs_define
+class CreateModelGatewayProviderRequest:
+    """ 
+        Attributes:
+            plugin_key (CreateModelGatewayProviderRequestPluginKey):
+            name (str):
+            upstream_provider (Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider]): 自有类型必填
+            upstream_base_url (Union[Unset, str]):
+            backend_version (Union[Unset, str]):
+            inference_base_url (Union[Unset, str]): 外部连接必填
+            inference_api_key (Union[Unset, str]): 外部连接必填；只写不读
+            management_base_url (Union[Unset, str]):
+            management_api_key (Union[Unset, str]): 与 `management_base_url` 同时提供；只写不读，与推理凭据分开保存
+            external_scope_ref (Union[Unset, str]):
+            status (Union[Unset, CreateModelGatewayProviderRequestStatus]):
+            allowed_project_ids (Union[Unset, list[str]]):
+     """
+
+    plugin_key: CreateModelGatewayProviderRequestPluginKey
+    name: str
+    upstream_provider: Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider] = UNSET
+    upstream_base_url: Union[Unset, str] = UNSET
+    backend_version: Union[Unset, str] = UNSET
+    inference_base_url: Union[Unset, str] = UNSET
+    inference_api_key: Union[Unset, str] = UNSET
+    management_base_url: Union[Unset, str] = UNSET
+    management_api_key: Union[Unset, str] = UNSET
+    external_scope_ref: Union[Unset, str] = UNSET
+    status: Union[Unset, CreateModelGatewayProviderRequestStatus] = UNSET
+    allowed_project_ids: Union[Unset, list[str]] = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+
+
+
+
+    def to_dict(self) -> dict[str, Any]:
+        plugin_key = self.plugin_key.value
+
+        name = self.name
+
+        upstream_provider: Union[Unset, str] = UNSET
+        if not isinstance(self.upstream_provider, Unset):
+            upstream_provider = self.upstream_provider.value
+
+
+        upstream_base_url = self.upstream_base_url
+
+        backend_version = self.backend_version
+
+        inference_base_url = self.inference_base_url
+
+        inference_api_key = self.inference_api_key
+
+        management_base_url = self.management_base_url
+
+        management_api_key = self.management_api_key
+
+        external_scope_ref = self.external_scope_ref
+
+        status: Union[Unset, str] = UNSET
+        if not isinstance(self.status, Unset):
+            status = self.status.value
+
+
+        allowed_project_ids: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.allowed_project_ids, Unset):
+            allowed_project_ids = self.allowed_project_ids
+
+
+
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update({
+            "plugin_key": plugin_key,
+            "name": name,
+        })
+        if upstream_provider is not UNSET:
+            field_dict["upstream_provider"] = upstream_provider
+        if upstream_base_url is not UNSET:
+            field_dict["upstream_base_url"] = upstream_base_url
+        if backend_version is not UNSET:
+            field_dict["backend_version"] = backend_version
+        if inference_base_url is not UNSET:
+            field_dict["inference_base_url"] = inference_base_url
+        if inference_api_key is not UNSET:
+            field_dict["inference_api_key"] = inference_api_key
+        if management_base_url is not UNSET:
+            field_dict["management_base_url"] = management_base_url
+        if management_api_key is not UNSET:
+            field_dict["management_api_key"] = management_api_key
+        if external_scope_ref is not UNSET:
+            field_dict["external_scope_ref"] = external_scope_ref
+        if status is not UNSET:
+            field_dict["status"] = status
+        if allowed_project_ids is not UNSET:
+            field_dict["allowed_project_ids"] = allowed_project_ids
+
+        return field_dict
+
+
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        plugin_key = CreateModelGatewayProviderRequestPluginKey(d.pop("plugin_key"))
+
+
+
+
+        name = d.pop("name")
+
+        _upstream_provider = d.pop("upstream_provider", UNSET)
+        upstream_provider: Union[Unset, CreateModelGatewayProviderRequestUpstreamProvider]
+        if isinstance(_upstream_provider,  Unset):
+            upstream_provider = UNSET
+        else:
+            upstream_provider = CreateModelGatewayProviderRequestUpstreamProvider(_upstream_provider)
+
+
+
+
+        upstream_base_url = d.pop("upstream_base_url", UNSET)
+
+        backend_version = d.pop("backend_version", UNSET)
+
+        inference_base_url = d.pop("inference_base_url", UNSET)
+
+        inference_api_key = d.pop("inference_api_key", UNSET)
+
+        management_base_url = d.pop("management_base_url", UNSET)
+
+        management_api_key = d.pop("management_api_key", UNSET)
+
+        external_scope_ref = d.pop("external_scope_ref", UNSET)
+
+        _status = d.pop("status", UNSET)
+        status: Union[Unset, CreateModelGatewayProviderRequestStatus]
+        if isinstance(_status,  Unset):
+            status = UNSET
+        else:
+            status = CreateModelGatewayProviderRequestStatus(_status)
+
+
+
+
+        allowed_project_ids = cast(list[str], d.pop("allowed_project_ids", UNSET))
+
+
+        create_model_gateway_provider_request = cls(
+            plugin_key=plugin_key,
+            name=name,
+            upstream_provider=upstream_provider,
+            upstream_base_url=upstream_base_url,
+            backend_version=backend_version,
+            inference_base_url=inference_base_url,
+            inference_api_key=inference_api_key,
+            management_base_url=management_base_url,
+            management_api_key=management_api_key,
+            external_scope_ref=external_scope_ref,
+            status=status,
+            allowed_project_ids=allowed_project_ids,
+        )
+
+
+        create_model_gateway_provider_request.additional_properties = d
+        return create_model_gateway_provider_request
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

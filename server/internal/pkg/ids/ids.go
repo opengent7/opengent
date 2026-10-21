@@ -86,6 +86,14 @@ const (
 	ConnectAssertion Kind = "asr"
 	// PoolGrant 是平台资源池机器的分配（M6 R）。
 	PoolGrant Kind = "pgr"
+	// 模型网关（M6 L 阶段 1，plan-model-gateway-plugins.md §5）：自有供应商配置或外部连接、账户、模型目录条目、
+	// 路由组、路由组成员与路由组发布版本。插件目录的 mgp_ 与虚拟 Key 的 mvk_ 在引入对应表时再登记。
+	ModelGatewayProvider Kind = "mgw"
+	ModelGatewayAccount  Kind = "mga"
+	ModelCatalogEntry    Kind = "mce"
+	ModelRouteGroup      Kind = "mrg"
+	ModelRouteMember     Kind = "mrm"
+	ModelRouteRevision   Kind = "mrr"
 )
 
 // PoolTenant 是平台资源池的保留系统租户（M6 R）：资源池机器记在它名下，它不能有成员与项目。
@@ -99,6 +107,8 @@ var prefixes = map[Kind]bool{
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, ModelRequest: true, LLMUsageHourly: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
+	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
+	ModelRouteRevision: true,
 }
 
 // New 生成指定类型的新 ID。ULID 部分为小写，便于在子域名中使用。

@@ -59,8 +59,12 @@ func TestCanTenantMatrix(t *testing.T) {
 		InstanceClassManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		ModelProviderManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
 		AgentManage:           {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
-		TenantChangeStatus:    {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
-		TenantSetPlan:         {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
+		// 模型网关（plan-model-gateway-plugins.md §5.5）：§11 确认前只开放租户管理员；审计员不能管理凭据，也暂不读 LLM 用量。
+		ModelGatewayManage: {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		RouteGroupManage:   {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		ModelUsageRead:     {"super_admin": allow, "tenant_admin": allow, "member": forbid, "auditor": forbid, "outsider": notFound},
+		TenantChangeStatus: {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
+		TenantSetPlan:      {"super_admin": allow, "tenant_admin": forbid, "member": forbid, "auditor": forbid, "outsider": notFound},
 	}
 	for action, row := range want {
 		for name, exp := range row {

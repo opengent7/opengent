@@ -15,7 +15,8 @@ SELECT * FROM secrets WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 -- name: ListTenantSecrets :many
 -- 租户内全部租户级与项目级密钥，以及调用者本人的成员级密钥（租户管理员视图；可见性过滤在 service 层）。
 SELECT * FROM secrets
-WHERE tenant_id = sqlc.arg('tenant_id') AND (scope <> 'user' OR owner_id = sqlc.arg('user_id'))
+-- 模型网关用途的密钥（purpose <> 'general'）只经模型网关接口维护，不出现在这里。
+WHERE tenant_id = sqlc.arg('tenant_id') AND purpose = 'general' AND (scope <> 'user' OR owner_id = sqlc.arg('user_id'))
 ORDER BY scope, project_id, name, id;
 
 -- name: UpdateSecret :one

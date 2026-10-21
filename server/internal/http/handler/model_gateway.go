@@ -1,0 +1,278 @@
+package handler
+
+import (
+	"context"
+
+	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// ModelGatewayService 是模型网关供应商配置、外部连接、账户与模型目录接口依赖的用例（M6 L 阶段 1）。
+type ModelGatewayService interface {
+	ListProviders(ctx context.Context, pageSize int, pageToken string) (*service.Page[*service.GatewayProvider], error)
+	GetProvider(ctx context.Context, id string) (*service.GatewayProvider, error)
+	CreateProvider(ctx context.Context, in service.GatewayProviderInput) (*service.GatewayProvider, error)
+	UpdateProvider(ctx context.Context, id string, in service.GatewayProviderInput) (*service.GatewayProvider, error)
+	DeleteProvider(ctx context.Context, id string) error
+	ListAccounts(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[*service.GatewayAccount], error)
+	GetAccount(ctx context.Context, providerID, id string) (*service.GatewayAccount, error)
+	CreateAccount(ctx context.Context, providerID string, in service.GatewayAccountInput) (*service.GatewayAccount, error)
+	UpdateAccount(ctx context.Context, providerID, id string, in service.GatewayAccountInput) (*service.GatewayAccount, error)
+	DeleteAccount(ctx context.Context, providerID, id string) error
+	ListCatalogEntries(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[sqlc.ModelCatalogEntry], error)
+	GetCatalogEntry(ctx context.Context, providerID, id string) (sqlc.ModelCatalogEntry, error)
+	CreateCatalogEntry(ctx context.Context, providerID string, in service.CatalogEntryInput) (sqlc.ModelCatalogEntry, error)
+	UpdateCatalogEntry(ctx context.Context, providerID, id string, in service.CatalogEntryInput) (sqlc.ModelCatalogEntry, error)
+	DeleteCatalogEntry(ctx context.Context, providerID, id string) error
+}
+
+func strs[T ~string](in []T) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		out = append(out, string(v))
+	}
+	return out
+}
+
+func typed[T ~string](in []string) []T {
+	out := make([]T, 0, len(in))
+	for _, v := range in {
+		out = append(out, T(v))
+	}
+	return out
+}
+
+func pageToken(p *string) *string {
+	if p == nil || *p == "" {
+		return nil
+	}
+	return p
+}
+
+// ListModelGatewayProviders 返回供应商配置与外部连接。
+func (a *API) ListModelGatewayProviders(ctx context.Context, req gen.ListModelGatewayProvidersRequestObject) (gen.ListModelGatewayProvidersResponseObject, error) {
+	page, err := a.ModelGateway.ListProviders(ctx, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListModelGatewayProviders200JSONResponse{Items: make([]gen.ModelGatewayProvider, 0, len(page.Items)), NextPageToken: pageToken(&page.NextPageToken)}
+	for _, p := range page.Items {
+		out.Items = append(out.Items, gatewayProviderDTO(p))
+	}
+	return out, nil
+}
+
+// CreateModelGatewayProvider 新建供应商配置或外部连接。
+func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateModelGatewayProviderRequestObject) (gen.CreateModelGatewayProviderResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	p, err := a.ModelGateway.CreateProvider(ctx, service.GatewayProviderInput{
+		PluginKey: string(b.PluginKey), UpstreamProvider: deref(strPtr(b.UpstreamProvider)), Name: &b.Name,
+		UpstreamBaseURL: b.UpstreamBaseUrl, BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
+		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
+		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateModelGatewayProvider201JSONResponse(gatewayProviderDTO(p)), nil
+}
+
+// GetModelGatewayProvider 返回供应商配置或外部连接。
+func (a *API) GetModelGatewayProvider(ctx context.Context, req gen.GetModelGatewayProviderRequestObject) (gen.GetModelGatewayProviderResponseObject, error) {
+	p, err := a.ModelGateway.GetProvider(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelGatewayProvider200JSONResponse(gatewayProviderDTO(p)), nil
+}
+
+// UpdateModelGatewayProvider 修改供应商配置或外部连接。
+func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateModelGatewayProviderRequestObject) (gen.UpdateModelGatewayProviderResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	p, err := a.ModelGateway.UpdateProvider(ctx, req.Provider, service.GatewayProviderInput{
+		Name: b.Name, UpstreamBaseURL: b.UpstreamBaseUrl, BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
+		InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
+		ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateModelGatewayProvider200JSONResponse(gatewayProviderDTO(p)), nil
+}
+
+// DeleteModelGatewayProvider 删除供应商配置或外部连接。
+func (a *API) DeleteModelGatewayProvider(ctx context.Context, req gen.DeleteModelGatewayProviderRequestObject) (gen.DeleteModelGatewayProviderResponseObject, error) {
+	if err := a.ModelGateway.DeleteProvider(ctx, req.Provider); err != nil {
+		return nil, err
+	}
+	return gen.DeleteModelGatewayProvider204Response{}, nil
+}
+
+// ListModelGatewayAccounts 返回账户。
+func (a *API) ListModelGatewayAccounts(ctx context.Context, req gen.ListModelGatewayAccountsRequestObject) (gen.ListModelGatewayAccountsResponseObject, error) {
+	page, err := a.ModelGateway.ListAccounts(ctx, req.Provider, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListModelGatewayAccounts200JSONResponse{Items: make([]gen.ModelGatewayAccount, 0, len(page.Items)), NextPageToken: pageToken(&page.NextPageToken)}
+	for _, v := range page.Items {
+		out.Items = append(out.Items, gatewayAccountDTO(v))
+	}
+	return out, nil
+}
+
+// CreateModelGatewayAccount 新建账户。
+func (a *API) CreateModelGatewayAccount(ctx context.Context, req gen.CreateModelGatewayAccountRequestObject) (gen.CreateModelGatewayAccountResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	v, err := a.ModelGateway.CreateAccount(ctx, req.Provider, service.GatewayAccountInput{
+		AuthKind: string(b.AuthKind), AccountLabel: &b.AccountLabel, APIKey: &b.ApiKey, Status: strPtr(b.Status),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateModelGatewayAccount201JSONResponse(gatewayAccountDTO(v)), nil
+}
+
+// GetModelGatewayAccount 返回账户。
+func (a *API) GetModelGatewayAccount(ctx context.Context, req gen.GetModelGatewayAccountRequestObject) (gen.GetModelGatewayAccountResponseObject, error) {
+	v, err := a.ModelGateway.GetAccount(ctx, req.Provider, req.Account)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelGatewayAccount200JSONResponse(gatewayAccountDTO(v)), nil
+}
+
+// UpdateModelGatewayAccount 修改账户。
+func (a *API) UpdateModelGatewayAccount(ctx context.Context, req gen.UpdateModelGatewayAccountRequestObject) (gen.UpdateModelGatewayAccountResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	v, err := a.ModelGateway.UpdateAccount(ctx, req.Provider, req.Account, service.GatewayAccountInput{
+		AccountLabel: b.AccountLabel, APIKey: b.ApiKey, Status: strPtr(b.Status),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateModelGatewayAccount200JSONResponse(gatewayAccountDTO(v)), nil
+}
+
+// DeleteModelGatewayAccount 删除账户。
+func (a *API) DeleteModelGatewayAccount(ctx context.Context, req gen.DeleteModelGatewayAccountRequestObject) (gen.DeleteModelGatewayAccountResponseObject, error) {
+	if err := a.ModelGateway.DeleteAccount(ctx, req.Provider, req.Account); err != nil {
+		return nil, err
+	}
+	return gen.DeleteModelGatewayAccount204Response{}, nil
+}
+
+// ListModelCatalogEntries 返回模型目录。
+func (a *API) ListModelCatalogEntries(ctx context.Context, req gen.ListModelCatalogEntriesRequestObject) (gen.ListModelCatalogEntriesResponseObject, error) {
+	page, err := a.ModelGateway.ListCatalogEntries(ctx, req.Provider, deref(req.Params.PageSize), deref(req.Params.PageToken))
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListModelCatalogEntries200JSONResponse{Items: make([]gen.ModelCatalogEntry, 0, len(page.Items)), NextPageToken: pageToken(&page.NextPageToken)}
+	for _, e := range page.Items {
+		out.Items = append(out.Items, catalogEntryDTO(e))
+	}
+	return out, nil
+}
+
+// CreateModelCatalogEntry 发布后端模型到模型目录。
+func (a *API) CreateModelCatalogEntry(ctx context.Context, req gen.CreateModelCatalogEntryRequestObject) (gen.CreateModelCatalogEntryResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	protocols := strs(b.Protocols)
+	e, err := a.ModelGateway.CreateCatalogEntry(ctx, req.Provider, service.CatalogEntryInput{
+		BackendModel: b.BackendModel, BackendRouteRef: deref(b.BackendRouteRef), ModelSlug: &b.ModelSlug, DisplayName: b.DisplayName,
+		Protocols: &protocols, ContextTokens: b.ContextTokens, Enabled: b.Enabled,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateModelCatalogEntry201JSONResponse(catalogEntryDTO(e)), nil
+}
+
+// GetModelCatalogEntry 返回模型目录条目。
+func (a *API) GetModelCatalogEntry(ctx context.Context, req gen.GetModelCatalogEntryRequestObject) (gen.GetModelCatalogEntryResponseObject, error) {
+	e, err := a.ModelGateway.GetCatalogEntry(ctx, req.Provider, req.Model)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelCatalogEntry200JSONResponse(catalogEntryDTO(e)), nil
+}
+
+// UpdateModelCatalogEntry 修改模型目录条目。
+func (a *API) UpdateModelCatalogEntry(ctx context.Context, req gen.UpdateModelCatalogEntryRequestObject) (gen.UpdateModelCatalogEntryResponseObject, error) {
+	if req.Body == nil {
+		return nil, errInvalidBody
+	}
+	b := req.Body
+	in := service.CatalogEntryInput{ModelSlug: b.ModelSlug, DisplayName: b.DisplayName, ContextTokens: b.ContextTokens, Enabled: b.Enabled}
+	if b.Protocols != nil {
+		p := strs(*b.Protocols)
+		in.Protocols = &p
+	}
+	e, err := a.ModelGateway.UpdateCatalogEntry(ctx, req.Provider, req.Model, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateModelCatalogEntry200JSONResponse(catalogEntryDTO(e)), nil
+}
+
+// DeleteModelCatalogEntry 删除模型目录条目。
+func (a *API) DeleteModelCatalogEntry(ctx context.Context, req gen.DeleteModelCatalogEntryRequestObject) (gen.DeleteModelCatalogEntryResponseObject, error) {
+	if err := a.ModelGateway.DeleteCatalogEntry(ctx, req.Provider, req.Model); err != nil {
+		return nil, err
+	}
+	return gen.DeleteModelCatalogEntry204Response{}, nil
+}
+
+func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
+	return gen.ModelGatewayProvider{
+		Id: p.ID, PluginKey: gen.ModelGatewayProviderPluginKey(p.PluginKey), ProviderKind: gen.ModelGatewayProviderProviderKind(p.ProviderKind),
+		PluginVersion: p.PluginVersion, Name: p.Name, UpstreamProvider: gen.ModelGatewayProviderUpstreamProvider(p.UpstreamProvider),
+		UpstreamBaseUrl: p.UpstreamBaseUrl, BackendVersion: p.BackendVersion, InferenceBaseUrl: p.InferenceBaseUrl,
+		InferenceKeyLast4: p.InferenceKeyLast4, ManagementBaseUrl: p.ManagementBaseUrl, ManagementKeyLast4: p.ManagementKeyLast4,
+		ExternalScopeRef: p.ExternalScopeRef, Status: gen.ModelGatewayProviderStatus(p.Status),
+		AllowedProjectIds: nonNil(p.AllowedProjectIds), CreatedAt: p.CreatedAt.Time.UTC(), UpdatedAt: p.UpdatedAt.Time.UTC(),
+	}
+}
+
+func gatewayAccountDTO(v *service.GatewayAccount) gen.ModelGatewayAccount {
+	out := gen.ModelGatewayAccount{
+		Id: v.ID, ProviderId: v.ProviderID, AccountLabel: v.AccountLabel, AuthKind: gen.ModelGatewayAccountAuthKind(v.AuthKind),
+		Status: gen.ModelGatewayAccountStatus(v.Status), CredentialLast4: v.CredentialLast4, ExternalAccountRef: v.ExternalAccountRef,
+		CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
+	}
+	if v.ObservedAt.Valid {
+		t := v.ObservedAt.Time.UTC()
+		out.ObservedAt = &t
+	}
+	return out
+}
+
+func catalogEntryDTO(e sqlc.ModelCatalogEntry) gen.ModelCatalogEntry {
+	out := gen.ModelCatalogEntry{
+		Id: e.ID, ProviderId: e.ProviderID, BackendModel: e.BackendModel, BackendRouteRef: e.BackendRouteRef, ModelSlug: e.ModelSlug,
+		DisplayName: e.DisplayName, Protocols: typed[gen.ModelCatalogEntryProtocols](e.Protocols),
+		Source: gen.ModelCatalogEntrySource(e.Source), Enabled: e.Enabled, CreatedAt: e.CreatedAt.Time.UTC(), UpdatedAt: e.UpdatedAt.Time.UTC(),
+	}
+	if e.ContextTokens.Valid {
+		n := int64(e.ContextTokens.Int32)
+		out.ContextTokens = &n
+	}
+	return out
+}

@@ -1,0 +1,858 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/secret"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// ModelGatewayService 管理模型网关的自有供应商配置、外部连接、账户与模型目录（M6 L 阶段 1，plan-model-gateway-plugins.md
+// §5.1、§8）。凭据保存为模型网关用途的租户级 api_key 密钥（信封加密，只写不读），接口只返回末 4 位；本服务不接入请求路由。
+type ModelGatewayService struct {
+	store Store
+	audit *audit.Recorder
+	box   *secret.Box
+}
+
+// NewModelGatewayService 创建 ModelGatewayService。
+func NewModelGatewayService(s Store, rec *audit.Recorder, box *secret.Box) *ModelGatewayService {
+	return &ModelGatewayService{store: s, audit: rec, box: box}
+}
+
+// Page 是一页结果。
+type Page[T any] struct {
+	Items         []T
+	NextPageToken string
+}
+
+// GatewayProvider 是供应商配置或外部连接（不含凭据，只有末 4 位）。
+type GatewayProvider struct {
+	sqlc.ModelGatewayProvider
+	InferenceKeyLast4, ManagementKeyLast4 string
+}
+
+// GatewayAccount 是账户（不含凭据，只有末 4 位）。
+type GatewayAccount struct {
+	sqlc.ModelGatewayAccount
+	CredentialLast4 string
+}
+
+// gatewayFieldErr 把领域校验错误映射为 INVALID_ARGUMENT（带字段）。
+func gatewayFieldErr(err error) error {
+	var fe *domain.GatewayFieldError
+	if errors.As(err, &fe) {
+		return invalidArgument(fe.Field, err)
+	}
+	return err
+}
+
+// withGatewayAction 校验租户级动作后在租户作用域的事务中执行 fn。
+func withGatewayAction(ctx context.Context, st Store, action authz.TenantAction, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	if err := authz.CanTenant(p, action); err != nil {
+		return err
+	}
+	return st.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		return fn(q, sc.TenantID, p.UserID)
+	})
+}
+
+func (s *ModelGatewayService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
+	if err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, fn); err != nil {
+		return fmt.Errorf("model gateway: %w", err)
+	}
+	return nil
+}
+
+// paginate 截取一页并生成下一页的 page_token（rows 多取一条用于判断是否还有下一页）。
+func paginate[T any](rows []T, size int, key func(T) (time.Time, string)) ([]T, string) {
+	if len(rows) <= size {
+		return rows, ""
+	}
+	rows = rows[:size]
+	at, id := key(rows[size-1])
+	return rows, pagination.Encode(pagination.Cursor{CreatedAt: at.Format(time.RFC3339Nano), ID: id})
+}
+
+// gatewaySecretName 是模型网关自动创建的密钥名称（密钥接口看不到，名称只用于排障）。
+func gatewaySecretName(ownerID, purpose string) string { return ownerID + "." + purpose }
+
+// newGatewaySecret 加密并写入模型网关用途的密钥，并写审计（参数不含明文）。
+func (s *ModelGatewayService) newGatewaySecret(ctx context.Context, q *sqlc.Queries, tenantID, userID, ownerID, purpose, value string) (string, error) {
+	id := ids.New(ids.Secret)
+	enc, err := sealSecret(s.box, tenantID, id, value)
+	if err != nil {
+		return "", err
+	}
+	if _, err := q.CreateModelGatewaySecret(ctx, sqlc.CreateModelGatewaySecretParams{
+		ID: id, TenantID: tenantID, Name: gatewaySecretName(ownerID, purpose), Description: "managed by the model gateway",
+		ValueEnc: enc, Last4: secret.Last4(value), CreatedBy: pgtype.Text{String: userID, Valid: userID != ""}, Purpose: purpose,
+	}); err != nil {
+		return "", err
+	}
+	return id, s.audit.Record(ctx, q, audit.Entry{
+		Action: "createSecret", ResourceType: "secret", ResourceID: id,
+		Params: map[string]any{"scope": domain.SecretScopeTenant, "type": domain.SecretTypeAPIKey, "purpose": purpose, "owner_id": ownerID},
+	})
+}
+
+// rotateGatewaySecret 轮换模型网关用途的密钥。
+func (s *ModelGatewayService) rotateGatewaySecret(ctx context.Context, q *sqlc.Queries, tenantID, secretID, purpose, value string) error {
+	enc, err := sealSecret(s.box, tenantID, secretID, value)
+	if err != nil {
+		return err
+	}
+	if _, err := q.RotateModelGatewaySecret(ctx, sqlc.RotateModelGatewaySecretParams{
+		TenantID: tenantID, ID: secretID, Purpose: purpose, ValueEnc: enc, Last4: secret.Last4(value),
+	}); err != nil {
+		return fmt.Errorf("rotate secret %s: %w", secretID, err)
+	}
+	return s.audit.Record(ctx, q, audit.Entry{
+		Action: "updateSecret", ResourceType: "secret", ResourceID: secretID,
+		Params: map[string]any{"purpose": purpose, "value_rotated": true},
+	})
+}
+
+// deleteGatewaySecrets 删除不再被引用的模型网关密钥。
+func (s *ModelGatewayService) deleteGatewaySecrets(ctx context.Context, q *sqlc.Queries, tenantID string, secretIDs ...string) error {
+	for _, id := range secretIDs {
+		if id == "" {
+			continue
+		}
+		if _, err := q.DeleteModelGatewaySecret(ctx, sqlc.DeleteModelGatewaySecretParams{TenantID: tenantID, ID: id}); err != nil {
+			return fmt.Errorf("delete secret %s: %w", id, err)
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{Action: "deleteSecret", ResourceType: "secret", ResourceID: id}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func secretLast4(ctx context.Context, q *sqlc.Queries, tenantID string, id pgtype.Text) (string, error) {
+	if !id.Valid {
+		return "", nil
+	}
+	l4, err := q.GetModelGatewaySecretLast4(ctx, sqlc.GetModelGatewaySecretLast4Params{TenantID: tenantID, ID: id.String})
+	if err != nil {
+		return "", fmt.Errorf("load secret %s: %w", id.String, err)
+	}
+	return l4, nil
+}
+
+func gatewayProviderView(ctx context.Context, q *sqlc.Queries, p sqlc.ModelGatewayProvider) (*GatewayProvider, error) {
+	v := &GatewayProvider{ModelGatewayProvider: p}
+	var err error
+	if v.InferenceKeyLast4, err = secretLast4(ctx, q, p.TenantID, p.InferenceSecretID); err != nil {
+		return nil, err
+	}
+	if v.ManagementKeyLast4, err = secretLast4(ctx, q, p.TenantID, p.ManagementSecretID); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func loadGatewayProvider(ctx context.Context, q *sqlc.Queries, tenantID, id string, forUpdate bool) (sqlc.ModelGatewayProvider, error) {
+	var p sqlc.ModelGatewayProvider
+	var err error
+	if forUpdate {
+		p, err = q.GetModelGatewayProviderForUpdate(ctx, sqlc.GetModelGatewayProviderForUpdateParams{TenantID: tenantID, ID: id})
+	} else {
+		p, err = q.GetModelGatewayProvider(ctx, sqlc.GetModelGatewayProviderParams{TenantID: tenantID, ID: id})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, errs.NotFound("model gateway provider")
+	}
+	return p, err
+}
+
+// GatewayProviderInput 是新建或修改供应商配置 / 外部连接的参数；修改时 nil 表示不修改。PluginKey 与 UpstreamProvider
+// 只在新建时使用。InferenceAPIKey / ManagementAPIKey 提供即写入或轮换；修改时把 ManagementBaseURL 设为空串即移除管理连接。
+type GatewayProviderInput struct {
+	PluginKey, UpstreamProvider string
+	Name                        *string
+	UpstreamBaseURL             *string
+	BackendVersion              *string
+	InferenceBaseURL            *string
+	InferenceAPIKey             *string
+	ManagementBaseURL           *string
+	ManagementAPIKey            *string
+	ExternalScopeRef            *string
+	Status                      *string
+	AllowedProjectIDs           *[]string
+}
+
+func validKeys(in GatewayProviderInput) error {
+	for field, k := range map[string]*string{"inference_api_key": in.InferenceAPIKey, "management_api_key": in.ManagementAPIKey} {
+		if k != nil {
+			if err := domain.ValidateAPIKey(*k); err != nil {
+				return invalidArgument(field, err)
+			}
+		}
+	}
+	if in.Status != nil {
+		if err := domain.ValidateGatewayStatus(*in.Status); err != nil {
+			return gatewayFieldErr(err)
+		}
+	}
+	return nil
+}
+
+func assign(dst *string, src *string) {
+	if src != nil {
+		*dst = *src
+	}
+}
+
+// ListProviders 返回租户的供应商配置与外部连接。
+func (s *ModelGatewayService) ListProviders(ctx context.Context, pageSize int, pageToken string) (*Page[*GatewayProvider], error) {
+	at, after, size, err := pageArgs(pageToken, pageSize)
+	if err != nil {
+		return nil, err
+	}
+	out := &Page[*GatewayProvider]{}
+	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		rows, err := q.ListModelGatewayProviders(ctx, sqlc.ListModelGatewayProvidersParams{
+			TenantID: tenantID, AfterCreatedAt: at, AfterID: after, PageLimit: int32(size + 1), //nolint:gosec // bounded by pagination.MaxPageSize
+		})
+		if err != nil {
+			return err
+		}
+		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ModelGatewayProvider) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+		out.Items = make([]*GatewayProvider, 0, len(rows))
+		for _, r := range rows {
+			v, err := gatewayProviderView(ctx, q, r)
+			if err != nil {
+				return err
+			}
+			out.Items = append(out.Items, v)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// GetProvider 返回供应商配置或外部连接。
+func (s *ModelGatewayService) GetProvider(ctx context.Context, id string) (*GatewayProvider, error) {
+	var out *GatewayProvider
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
+		if err != nil {
+			return err
+		}
+		out, err = gatewayProviderView(ctx, q, p)
+		return err
+	})
+	return out, err
+}
+
+// CreateProvider 新建供应商配置或外部连接（租户管理员）。同一插件 / 上游类型可以有多条，名称在租户内唯一。
+func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProviderInput) (*GatewayProvider, error) {
+	if err := validKeys(in); err != nil {
+		return nil, err
+	}
+	spec := domain.GatewayProviderSpec{
+		PluginKey: in.PluginKey, UpstreamProvider: in.UpstreamProvider,
+		HasInferenceKey: in.InferenceAPIKey != nil, HasManagementKey: in.ManagementAPIKey != nil,
+	}
+	assign(&spec.Name, in.Name)
+	assign(&spec.UpstreamBaseURL, in.UpstreamBaseURL)
+	assign(&spec.BackendVersion, in.BackendVersion)
+	assign(&spec.InferenceBaseURL, in.InferenceBaseURL)
+	assign(&spec.ManagementBaseURL, in.ManagementBaseURL)
+	assign(&spec.ExternalScopeRef, in.ExternalScopeRef)
+	spec, kind, err := spec.Normalize()
+	if err != nil {
+		return nil, gatewayFieldErr(err)
+	}
+	status := domain.GatewayStatusActive
+	assign(&status, in.Status)
+	var out *GatewayProvider
+	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+		allowed := []string{}
+		if in.AllowedProjectIDs != nil {
+			if allowed, err = checkAllowedProjects(ctx, q, tenantID, *in.AllowedProjectIDs); err != nil {
+				return err
+			}
+		}
+		id := ids.New(ids.ModelGatewayProvider)
+		var inferenceSecret, managementSecret pgtype.Text
+		if in.InferenceAPIKey != nil {
+			sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeBackendInference, *in.InferenceAPIKey)
+			if err != nil {
+				return err
+			}
+			inferenceSecret = text(sid)
+		}
+		if in.ManagementAPIKey != nil {
+			sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeBackendManagement, *in.ManagementAPIKey)
+			if err != nil {
+				return err
+			}
+			managementSecret = text(sid)
+		}
+		p, err := q.CreateModelGatewayProvider(ctx, sqlc.CreateModelGatewayProviderParams{
+			ID: id, TenantID: tenantID, PluginKey: spec.PluginKey, ProviderKind: kind, Name: spec.Name,
+			UpstreamProvider: spec.UpstreamProvider, UpstreamBaseUrl: spec.UpstreamBaseURL, BackendVersion: spec.BackendVersion,
+			InferenceBaseUrl: spec.InferenceBaseURL, InferenceSecretID: inferenceSecret, ManagementBaseUrl: spec.ManagementBaseURL,
+			ManagementSecretID: managementSecret, ExternalScopeRef: spec.ExternalScopeRef, Status: status,
+			AllowedProjectIds: allowed, CreatedBy: text(userID),
+		})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "a model gateway provider with this name already exists").WithDetails(map[string]any{"field": "name"})
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "createModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id,
+			Params: map[string]any{
+				"plugin_key": spec.PluginKey, "provider_kind": kind, "name": spec.Name, "upstream_provider": spec.UpstreamProvider,
+				"upstream_base_url": spec.UpstreamBaseURL, "inference_base_url": spec.InferenceBaseURL,
+				"management_base_url": spec.ManagementBaseURL, "external_scope_ref": spec.ExternalScopeRef, "status": status,
+				"allowed_project_ids": allowed, "inference_key_set": inferenceSecret.Valid, "management_key_set": managementSecret.Valid,
+			},
+		}); err != nil {
+			return err
+		}
+		out, err = gatewayProviderView(ctx, q, p)
+		return err
+	})
+	return out, err
+}
+
+// UpdateProvider 修改供应商配置或外部连接（租户管理员）。插件与上游类型不能原地切换；被路由组草稿或当前发布版本引用时，
+// 不能修改上游 / 推理地址与外部范围（不能用原 ID 静默指向另一个后端，§5.2），应新建连接再调整路由组。
+func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in GatewayProviderInput) (*GatewayProvider, error) {
+	if err := validKeys(in); err != nil {
+		return nil, err
+	}
+	var out *GatewayProvider
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+		cur, err := loadGatewayProvider(ctx, q, tenantID, id, true)
+		if err != nil {
+			return err
+		}
+		removeManagement := in.ManagementBaseURL != nil && *in.ManagementBaseURL == "" && in.ManagementAPIKey == nil
+		spec := domain.GatewayProviderSpec{
+			PluginKey: cur.PluginKey, Name: cur.Name, UpstreamProvider: cur.UpstreamProvider, UpstreamBaseURL: cur.UpstreamBaseUrl,
+			BackendVersion: cur.BackendVersion, ExternalScopeRef: cur.ExternalScopeRef, InferenceBaseURL: cur.InferenceBaseUrl,
+			ManagementBaseURL: cur.ManagementBaseUrl, HasInferenceKey: cur.InferenceSecretID.Valid || in.InferenceAPIKey != nil,
+			HasManagementKey: (cur.ManagementSecretID.Valid && !removeManagement) || in.ManagementAPIKey != nil,
+		}
+		assign(&spec.Name, in.Name)
+		assign(&spec.UpstreamBaseURL, in.UpstreamBaseURL)
+		assign(&spec.BackendVersion, in.BackendVersion)
+		assign(&spec.InferenceBaseURL, in.InferenceBaseURL)
+		assign(&spec.ManagementBaseURL, in.ManagementBaseURL)
+		assign(&spec.ExternalScopeRef, in.ExternalScopeRef)
+		spec, _, err = spec.Normalize()
+		if err != nil {
+			return gatewayFieldErr(err)
+		}
+		if spec.UpstreamBaseURL != cur.UpstreamBaseUrl || spec.InferenceBaseURL != cur.InferenceBaseUrl || spec.ExternalScopeRef != cur.ExternalScopeRef {
+			inUse, err := q.ModelGatewayProviderInUse(ctx, sqlc.ModelGatewayProviderInUseParams{TenantID: tenantID, ProviderID: id})
+			if err != nil {
+				return err
+			}
+			if inUse {
+				return errs.New(errs.CodeConflict, "the provider is used by a route group; create a new provider to point to another backend").
+					WithDetails(map[string]any{"field": "inference_base_url"})
+			}
+		}
+		allowed := cur.AllowedProjectIds
+		if in.AllowedProjectIDs != nil {
+			if allowed, err = checkAllowedProjects(ctx, q, tenantID, *in.AllowedProjectIDs); err != nil {
+				return err
+			}
+		}
+		status := cur.Status
+		assign(&status, in.Status)
+		changed := map[string]any{}
+		for k, v := range map[string][2]string{
+			"name": {cur.Name, spec.Name}, "upstream_base_url": {cur.UpstreamBaseUrl, spec.UpstreamBaseURL},
+			"backend_version": {cur.BackendVersion, spec.BackendVersion}, "inference_base_url": {cur.InferenceBaseUrl, spec.InferenceBaseURL},
+			"management_base_url": {cur.ManagementBaseUrl, spec.ManagementBaseURL}, "external_scope_ref": {cur.ExternalScopeRef, spec.ExternalScopeRef},
+			"status": {cur.Status, status},
+		} {
+			if v[0] != v[1] {
+				changed[k] = v[1]
+			}
+		}
+		if !slices.Equal(allowed, cur.AllowedProjectIds) {
+			changed["allowed_project_ids"] = allowed
+		}
+		inferenceSecret, managementSecret := cur.InferenceSecretID, cur.ManagementSecretID
+		var orphan string
+		if in.InferenceAPIKey != nil {
+			if err := s.rotateGatewaySecret(ctx, q, tenantID, inferenceSecret.String, domain.SecretPurposeBackendInference, *in.InferenceAPIKey); err != nil {
+				return err
+			}
+			changed["inference_key_rotated"] = true
+		}
+		switch {
+		case in.ManagementAPIKey != nil && managementSecret.Valid:
+			if err := s.rotateGatewaySecret(ctx, q, tenantID, managementSecret.String, domain.SecretPurposeBackendManagement, *in.ManagementAPIKey); err != nil {
+				return err
+			}
+			changed["management_key_rotated"] = true
+		case in.ManagementAPIKey != nil:
+			sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeBackendManagement, *in.ManagementAPIKey)
+			if err != nil {
+				return err
+			}
+			managementSecret, changed["management_key_set"] = text(sid), true
+		case removeManagement && managementSecret.Valid:
+			orphan, managementSecret, changed["management_key_removed"] = managementSecret.String, pgtype.Text{}, true
+		}
+		p, err := q.UpdateModelGatewayProvider(ctx, sqlc.UpdateModelGatewayProviderParams{
+			TenantID: tenantID, ID: id, Name: spec.Name, UpstreamBaseUrl: spec.UpstreamBaseURL, BackendVersion: spec.BackendVersion,
+			InferenceBaseUrl: spec.InferenceBaseURL, InferenceSecretID: inferenceSecret, ManagementBaseUrl: spec.ManagementBaseURL,
+			ManagementSecretID: managementSecret, ExternalScopeRef: spec.ExternalScopeRef, Status: status, AllowedProjectIds: allowed,
+		})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "a model gateway provider with this name already exists").WithDetails(map[string]any{"field": "name"})
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.deleteGatewaySecrets(ctx, q, tenantID, orphan); err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "updateModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: changed,
+		}); err != nil {
+			return err
+		}
+		out, err = gatewayProviderView(ctx, q, p)
+		return err
+	})
+	return out, err
+}
+
+// DeleteProvider 删除供应商配置或外部连接及其账户、模型目录与凭据；被路由组草稿或当前发布版本引用时返回 CONFLICT。
+func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string) error {
+	return s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		cur, err := loadGatewayProvider(ctx, q, tenantID, id, true)
+		if err != nil {
+			return err
+		}
+		inUse, err := q.ModelGatewayProviderInUse(ctx, sqlc.ModelGatewayProviderInUseParams{TenantID: tenantID, ProviderID: id})
+		if err != nil {
+			return err
+		}
+		if inUse {
+			return errs.New(errs.CodeConflict, "the provider is used by a route group")
+		}
+		secrets, err := q.ListModelGatewayAccountSecretIDs(ctx, sqlc.ListModelGatewayAccountSecretIDsParams{TenantID: tenantID, ProviderID: id})
+		if err != nil {
+			return err
+		}
+		secrets = append(secrets, cur.InferenceSecretID.String, cur.ManagementSecretID.String)
+		if _, err := q.DeleteModelGatewayProvider(ctx, sqlc.DeleteModelGatewayProviderParams{TenantID: tenantID, ID: id}); err != nil {
+			return err
+		}
+		if err := s.deleteGatewaySecrets(ctx, q, tenantID, secrets...); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "deleteModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id,
+			Params: map[string]any{"plugin_key": cur.PluginKey, "name": cur.Name},
+		})
+	})
+}
+
+// GatewayAccountInput 是新建或修改账户的参数；修改时 nil 表示不修改。AuthKind 只在新建时使用。
+type GatewayAccountInput struct {
+	AuthKind     string
+	AccountLabel *string
+	APIKey       *string
+	Status       *string
+}
+
+func loadGatewayAccount(ctx context.Context, q *sqlc.Queries, tenantID, providerID, id string) (*GatewayAccount, error) {
+	r, err := q.GetModelGatewayAccount(ctx, sqlc.GetModelGatewayAccountParams{TenantID: tenantID, ProviderID: providerID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errs.NotFound("model gateway account")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &GatewayAccount{ModelGatewayAccount: r.ModelGatewayAccount, CredentialLast4: r.CredentialLast4}, nil
+}
+
+// ListAccounts 返回供应商配置的账户。
+func (s *ModelGatewayService) ListAccounts(ctx context.Context, providerID string, pageSize int, pageToken string) (*Page[*GatewayAccount], error) {
+	at, after, size, err := pageArgs(pageToken, pageSize)
+	if err != nil {
+		return nil, err
+	}
+	out := &Page[*GatewayAccount]{}
+	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		if _, err := loadGatewayProvider(ctx, q, tenantID, providerID, false); err != nil {
+			return err
+		}
+		rows, err := q.ListModelGatewayAccounts(ctx, sqlc.ListModelGatewayAccountsParams{
+			TenantID: tenantID, ProviderID: providerID, AfterCreatedAt: at, AfterID: after, PageLimit: int32(size + 1), //nolint:gosec // bounded
+		})
+		if err != nil {
+			return err
+		}
+		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ListModelGatewayAccountsRow) (time.Time, string) {
+			return r.ModelGatewayAccount.CreatedAt.Time, r.ModelGatewayAccount.ID
+		})
+		out.Items = make([]*GatewayAccount, 0, len(rows))
+		for _, r := range rows {
+			out.Items = append(out.Items, &GatewayAccount{ModelGatewayAccount: r.ModelGatewayAccount, CredentialLast4: r.CredentialLast4})
+		}
+		return nil
+	})
+	return out, err
+}
+
+// GetAccount 返回账户。
+func (s *ModelGatewayService) GetAccount(ctx context.Context, providerID, id string) (*GatewayAccount, error) {
+	var out *GatewayAccount
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		var err error
+		out, err = loadGatewayAccount(ctx, q, tenantID, providerID, id)
+		return err
+	})
+	return out, err
+}
+
+// CreateAccount 为自有供应商配置新建账户（本阶段只有 API Key 账户）；API Key 保存为 upstream_credential 密钥。
+func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID string, in GatewayAccountInput) (*GatewayAccount, error) {
+	if in.AccountLabel == nil || in.APIKey == nil {
+		return nil, invalidArgument("api_key", errors.New("account_label and api_key are required"))
+	}
+	label, err := domain.NormalizeAccountLabel(*in.AccountLabel)
+	if err != nil {
+		return nil, gatewayFieldErr(err)
+	}
+	if err := domain.ValidateAPIKey(*in.APIKey); err != nil {
+		return nil, invalidArgument("api_key", err)
+	}
+	status := domain.AccountStatusActive
+	if in.Status != nil {
+		if err := domain.ValidateAccountStatus(*in.Status); err != nil {
+			return nil, gatewayFieldErr(err)
+		}
+		status = *in.Status
+	}
+	var out *GatewayAccount
+	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, true)
+		if err != nil {
+			return err
+		}
+		if err := domain.ValidateNewAccount(p.ProviderKind, in.AuthKind); err != nil {
+			return gatewayFieldErr(err)
+		}
+		id := ids.New(ids.ModelGatewayAccount)
+		sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeUpstreamCredential, *in.APIKey)
+		if err != nil {
+			return err
+		}
+		a, err := q.CreateModelGatewayAccount(ctx, sqlc.CreateModelGatewayAccountParams{
+			ID: id, TenantID: tenantID, ProviderID: providerID, SecretID: text(sid), AccountLabel: label, AuthKind: in.AuthKind,
+			Status: status, CreatedBy: text(userID),
+		})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "an account with this label already exists").WithDetails(map[string]any{"field": "account_label"})
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "createModelGatewayAccount", ResourceType: "model_gateway_account", ResourceID: id,
+			Params: map[string]any{"provider_id": providerID, "account_label": label, "auth_kind": in.AuthKind, "status": status},
+		}); err != nil {
+			return err
+		}
+		out = &GatewayAccount{ModelGatewayAccount: a, CredentialLast4: secret.Last4(*in.APIKey)}
+		return nil
+	})
+	return out, err
+}
+
+// UpdateAccount 修改账户名称、状态或轮换 API Key。
+func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id string, in GatewayAccountInput) (*GatewayAccount, error) {
+	arg := sqlc.UpdateModelGatewayAccountParams{TenantID: "", ProviderID: providerID, ID: id}
+	changed := map[string]any{}
+	if in.AccountLabel != nil {
+		label, err := domain.NormalizeAccountLabel(*in.AccountLabel)
+		if err != nil {
+			return nil, gatewayFieldErr(err)
+		}
+		arg.AccountLabel, changed["account_label"] = text(label), label
+	}
+	if in.Status != nil {
+		if err := domain.ValidateAccountStatus(*in.Status); err != nil {
+			return nil, gatewayFieldErr(err)
+		}
+		arg.Status, changed["status"] = text(*in.Status), *in.Status
+	}
+	if in.APIKey != nil {
+		if err := domain.ValidateAPIKey(*in.APIKey); err != nil {
+			return nil, invalidArgument("api_key", err)
+		}
+	}
+	var out *GatewayAccount
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		cur, err := loadGatewayAccount(ctx, q, tenantID, providerID, id)
+		if err != nil {
+			return err
+		}
+		if in.APIKey != nil {
+			if !cur.SecretID.Valid {
+				return invalidArgument("api_key", errors.New("this account has no OpenGent-managed credential"))
+			}
+			if err := s.rotateGatewaySecret(ctx, q, tenantID, cur.SecretID.String, domain.SecretPurposeUpstreamCredential, *in.APIKey); err != nil {
+				return err
+			}
+			changed["value_rotated"] = true
+		}
+		arg.TenantID = tenantID
+		if _, err := q.UpdateModelGatewayAccount(ctx, arg); isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "an account with this label already exists").WithDetails(map[string]any{"field": "account_label"})
+		} else if err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "updateModelGatewayAccount", ResourceType: "model_gateway_account", ResourceID: id, Params: changed,
+		}); err != nil {
+			return err
+		}
+		out, err = loadGatewayAccount(ctx, q, tenantID, providerID, id)
+		return err
+	})
+	return out, err
+}
+
+// DeleteAccount 删除账户与其凭据。
+func (s *ModelGatewayService) DeleteAccount(ctx context.Context, providerID, id string) error {
+	return s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		cur, err := loadGatewayAccount(ctx, q, tenantID, providerID, id)
+		if err != nil {
+			return err
+		}
+		if _, err := q.DeleteModelGatewayAccount(ctx, sqlc.DeleteModelGatewayAccountParams{TenantID: tenantID, ProviderID: providerID, ID: id}); err != nil {
+			return err
+		}
+		if err := s.deleteGatewaySecrets(ctx, q, tenantID, cur.SecretID.String); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "deleteModelGatewayAccount", ResourceType: "model_gateway_account", ResourceID: id,
+			Params: map[string]any{"provider_id": providerID, "account_label": cur.AccountLabel},
+		})
+	})
+}
+
+// CatalogEntryInput 是新建或修改模型目录条目的参数；修改时 nil 表示不修改。BackendModel 与 BackendRouteRef 只在新建时使用。
+// ContextTokens 为 0 表示未知。
+type CatalogEntryInput struct {
+	BackendModel, BackendRouteRef string
+	ModelSlug, DisplayName        *string
+	Protocols                     *[]string
+	ContextTokens                 *int64
+	Enabled                       *bool
+}
+
+func loadCatalogEntry(ctx context.Context, q *sqlc.Queries, tenantID, providerID, id string) (sqlc.ModelCatalogEntry, error) {
+	e, err := q.GetModelCatalogEntry(ctx, sqlc.GetModelCatalogEntryParams{TenantID: tenantID, ProviderID: providerID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return e, errs.NotFound("model catalog entry")
+	}
+	return e, err
+}
+
+func contextTokens(n int64) pgtype.Int4 {
+	return pgtype.Int4{Int32: int32(n), Valid: n > 0} //nolint:gosec // bounded by domain.MaxContextTokens
+}
+
+// ListCatalogEntries 返回供应商配置的模型目录。
+func (s *ModelGatewayService) ListCatalogEntries(ctx context.Context, providerID string, pageSize int, pageToken string) (*Page[sqlc.ModelCatalogEntry], error) {
+	at, after, size, err := pageArgs(pageToken, pageSize)
+	if err != nil {
+		return nil, err
+	}
+	out := &Page[sqlc.ModelCatalogEntry]{}
+	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		if _, err := loadGatewayProvider(ctx, q, tenantID, providerID, false); err != nil {
+			return err
+		}
+		rows, err := q.ListModelCatalogEntries(ctx, sqlc.ListModelCatalogEntriesParams{
+			TenantID: tenantID, ProviderID: providerID, AfterCreatedAt: at, AfterID: after, PageLimit: int32(size + 1), //nolint:gosec // bounded
+		})
+		if err != nil {
+			return err
+		}
+		out.Items, out.NextPageToken = paginate(rows, size, func(r sqlc.ModelCatalogEntry) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+		return nil
+	})
+	return out, err
+}
+
+// GetCatalogEntry 返回模型目录条目。
+func (s *ModelGatewayService) GetCatalogEntry(ctx context.Context, providerID, id string) (sqlc.ModelCatalogEntry, error) {
+	var out sqlc.ModelCatalogEntry
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		var err error
+		out, err = loadCatalogEntry(ctx, q, tenantID, providerID, id)
+		return err
+	})
+	return out, err
+}
+
+// CreateCatalogEntry 发布一个后端模型到模型目录（管理员手动登记；发现结果在后续 PR 中经管理员确认后写入）。
+func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID string, in CatalogEntryInput) (sqlc.ModelCatalogEntry, error) {
+	spec := domain.CatalogEntrySpec{BackendModel: in.BackendModel, BackendRouteRef: in.BackendRouteRef}
+	assign(&spec.ModelSlug, in.ModelSlug)
+	assign(&spec.DisplayName, in.DisplayName)
+	if in.Protocols != nil {
+		spec.Protocols = *in.Protocols
+	}
+	if in.ContextTokens != nil {
+		spec.ContextTokens = *in.ContextTokens
+	}
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	var out sqlc.ModelCatalogEntry
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
+		if err != nil {
+			return err
+		}
+		if spec, err = spec.Normalize(p.ProviderKind); err != nil {
+			return gatewayFieldErr(err)
+		}
+		out, err = q.CreateModelCatalogEntry(ctx, sqlc.CreateModelCatalogEntryParams{
+			ID: ids.New(ids.ModelCatalogEntry), TenantID: tenantID, ProviderID: providerID, BackendModel: spec.BackendModel,
+			BackendRouteRef: spec.BackendRouteRef, ModelSlug: spec.ModelSlug, DisplayName: spec.DisplayName, Protocols: spec.Protocols,
+			ContextTokens: contextTokens(spec.ContextTokens), Source: "manual", Enabled: enabled, CreatedBy: text(userID),
+		})
+		if isUniqueViolation(err) {
+			return errs.New(errs.CodeConflict, "this backend model is already in the catalog").WithDetails(map[string]any{"field": "backend_model"})
+		}
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "createModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: out.ID,
+			Params: map[string]any{
+				"provider_id": providerID, "backend_model": spec.BackendModel, "backend_route_ref": spec.BackendRouteRef,
+				"model_slug": spec.ModelSlug, "protocols": spec.Protocols, "enabled": enabled,
+			},
+		})
+	})
+	return out, err
+}
+
+// UpdateCatalogEntry 修改模型目录条目。后端模型与后端路由是条目的身份，不能修改。
+func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID, id string, in CatalogEntryInput) (sqlc.ModelCatalogEntry, error) {
+	var out sqlc.ModelCatalogEntry
+	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
+		if err != nil {
+			return err
+		}
+		cur, err := loadCatalogEntry(ctx, q, tenantID, providerID, id)
+		if err != nil {
+			return err
+		}
+		spec := domain.CatalogEntrySpec{
+			BackendModel: cur.BackendModel, BackendRouteRef: cur.BackendRouteRef, ModelSlug: cur.ModelSlug,
+			DisplayName: cur.DisplayName, Protocols: cur.Protocols, ContextTokens: int64(cur.ContextTokens.Int32),
+		}
+		assign(&spec.ModelSlug, in.ModelSlug)
+		assign(&spec.DisplayName, in.DisplayName)
+		changed := map[string]any{}
+		if in.Protocols != nil {
+			spec.Protocols = *in.Protocols
+		}
+		if in.ContextTokens != nil {
+			spec.ContextTokens = *in.ContextTokens
+		}
+		if spec, err = spec.Normalize(p.ProviderKind); err != nil {
+			return gatewayFieldErr(err)
+		}
+		enabled := cur.Enabled
+		if in.Enabled != nil {
+			enabled = *in.Enabled
+		}
+		if spec.ModelSlug != cur.ModelSlug {
+			changed["model_slug"] = spec.ModelSlug
+		}
+		if spec.DisplayName != cur.DisplayName {
+			changed["display_name"] = spec.DisplayName
+		}
+		if !slices.Equal(spec.Protocols, cur.Protocols) {
+			changed["protocols"] = spec.Protocols
+		}
+		if spec.ContextTokens != int64(cur.ContextTokens.Int32) {
+			changed["context_tokens"] = spec.ContextTokens
+		}
+		if enabled != cur.Enabled {
+			changed["enabled"] = enabled
+		}
+		out, err = q.UpdateModelCatalogEntry(ctx, sqlc.UpdateModelCatalogEntryParams{
+			TenantID: tenantID, ProviderID: providerID, ID: id, ModelSlug: spec.ModelSlug, DisplayName: spec.DisplayName,
+			Protocols: spec.Protocols, ContextTokens: contextTokens(spec.ContextTokens), Enabled: enabled,
+		})
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "updateModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: id, Params: changed,
+		})
+	})
+	return out, err
+}
+
+// DeleteCatalogEntry 删除模型目录条目；被路由组草稿或当前发布版本引用时返回 CONFLICT。
+func (s *ModelGatewayService) DeleteCatalogEntry(ctx context.Context, providerID, id string) error {
+	return s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		cur, err := loadCatalogEntry(ctx, q, tenantID, providerID, id)
+		if err != nil {
+			return err
+		}
+		inUse, err := q.ModelCatalogEntryInUse(ctx, sqlc.ModelCatalogEntryInUseParams{
+			TenantID: tenantID, ProviderID: providerID, BackendModel: cur.BackendModel, BackendRouteRef: cur.BackendRouteRef,
+		})
+		if err != nil {
+			return err
+		}
+		if inUse {
+			return errs.New(errs.CodeConflict, "the catalog entry is used by a route group")
+		}
+		if _, err := q.DeleteModelCatalogEntry(ctx, sqlc.DeleteModelCatalogEntryParams{TenantID: tenantID, ProviderID: providerID, ID: id}); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "deleteModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: id,
+			Params: map[string]any{"provider_id": providerID, "backend_model": cur.BackendModel, "model_slug": cur.ModelSlug},
+		})
+	})
+}

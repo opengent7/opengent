@@ -38,7 +38,11 @@ from ._gen.models.create_instance_request import CreateInstanceRequest
 from ._gen.models.create_instance_share_request import CreateInstanceShareRequest
 from ._gen.models.create_mcp_connection_request import CreateMcpConnectionRequest
 from ._gen.models.create_mcp_server_request import CreateMcpServerRequest
+from ._gen.models.create_model_catalog_entry_request import CreateModelCatalogEntryRequest
+from ._gen.models.create_model_gateway_account_request import CreateModelGatewayAccountRequest
+from ._gen.models.create_model_gateway_provider_request import CreateModelGatewayProviderRequest
 from ._gen.models.create_model_provider_request import CreateModelProviderRequest
+from ._gen.models.create_model_route_group_request import CreateModelRouteGroupRequest
 from ._gen.models.create_pool_grant_request import CreatePoolGrantRequest
 from ._gen.models.create_project_request import CreateProjectRequest
 from ._gen.models.create_runtime_request import CreateRuntimeRequest
@@ -130,8 +134,18 @@ from ._gen.models.mcp_server import McpServer
 from ._gen.models.mcp_server_list import McpServerList
 from ._gen.models.me import Me
 from ._gen.models.member_quota import MemberQuota
+from ._gen.models.model_catalog_entry import ModelCatalogEntry
+from ._gen.models.model_catalog_entry_list import ModelCatalogEntryList
+from ._gen.models.model_gateway_account import ModelGatewayAccount
+from ._gen.models.model_gateway_account_list import ModelGatewayAccountList
+from ._gen.models.model_gateway_provider import ModelGatewayProvider
+from ._gen.models.model_gateway_provider_list import ModelGatewayProviderList
 from ._gen.models.model_provider import ModelProvider
 from ._gen.models.model_provider_list import ModelProviderList
+from ._gen.models.model_route_group import ModelRouteGroup
+from ._gen.models.model_route_group_list import ModelRouteGroupList
+from ._gen.models.model_route_revision import ModelRouteRevision
+from ._gen.models.model_route_revision_list import ModelRouteRevisionList
 from ._gen.models.native_authorization import NativeAuthorization
 from ._gen.models.native_authorization_request import NativeAuthorizationRequest
 from ._gen.models.native_token_request import NativeTokenRequest
@@ -156,6 +170,8 @@ from ._gen.models.project_update import ProjectUpdate
 from ._gen.models.promote_runtime_rollout_request import PromoteRuntimeRolloutRequest
 from ._gen.models.public_branding import PublicBranding
 from ._gen.models.publish_agent_version_request import PublishAgentVersionRequest
+from ._gen.models.publish_model_route_group_request import PublishModelRouteGroupRequest
+from ._gen.models.publish_model_route_group_response import PublishModelRouteGroupResponse
 from ._gen.models.quota_limits import QuotaLimits
 from ._gen.models.rebuild_instance_request import RebuildInstanceRequest
 from ._gen.models.refresh_request import RefreshRequest
@@ -217,7 +233,11 @@ from ._gen.models.update_instance_request import UpdateInstanceRequest
 from ._gen.models.update_mcp_server_request import UpdateMcpServerRequest
 from ._gen.models.update_me_request import UpdateMeRequest
 from ._gen.models.update_member_request import UpdateMemberRequest
+from ._gen.models.update_model_catalog_entry_request import UpdateModelCatalogEntryRequest
+from ._gen.models.update_model_gateway_account_request import UpdateModelGatewayAccountRequest
+from ._gen.models.update_model_gateway_provider_request import UpdateModelGatewayProviderRequest
 from ._gen.models.update_model_provider_request import UpdateModelProviderRequest
+from ._gen.models.update_model_route_group_request import UpdateModelRouteGroupRequest
 from ._gen.models.update_project_member_request import UpdateProjectMemberRequest
 from ._gen.models.update_secret_request import UpdateSecretRequest
 from ._gen.models.update_service_account_request import UpdateServiceAccountRequest
@@ -715,6 +735,66 @@ from ._gen.api.members.update_tenant_member import (
     sync_detailed as _update_tenant_member_sync,
     asyncio_detailed as _update_tenant_member_async,
 )
+from ._gen.api.model_gateway.create_model_catalog_entry import (
+    sync_detailed as _create_model_catalog_entry_sync,
+    asyncio_detailed as _create_model_catalog_entry_async,
+)
+from ._gen.api.model_gateway.create_model_gateway_account import (
+    sync_detailed as _create_model_gateway_account_sync,
+    asyncio_detailed as _create_model_gateway_account_async,
+)
+from ._gen.api.model_gateway.create_model_gateway_provider import (
+    sync_detailed as _create_model_gateway_provider_sync,
+    asyncio_detailed as _create_model_gateway_provider_async,
+)
+from ._gen.api.model_gateway.delete_model_catalog_entry import (
+    sync_detailed as _delete_model_catalog_entry_sync,
+    asyncio_detailed as _delete_model_catalog_entry_async,
+)
+from ._gen.api.model_gateway.delete_model_gateway_account import (
+    sync_detailed as _delete_model_gateway_account_sync,
+    asyncio_detailed as _delete_model_gateway_account_async,
+)
+from ._gen.api.model_gateway.delete_model_gateway_provider import (
+    sync_detailed as _delete_model_gateway_provider_sync,
+    asyncio_detailed as _delete_model_gateway_provider_async,
+)
+from ._gen.api.model_gateway.get_model_catalog_entry import (
+    sync_detailed as _get_model_catalog_entry_sync,
+    asyncio_detailed as _get_model_catalog_entry_async,
+)
+from ._gen.api.model_gateway.get_model_gateway_account import (
+    sync_detailed as _get_model_gateway_account_sync,
+    asyncio_detailed as _get_model_gateway_account_async,
+)
+from ._gen.api.model_gateway.get_model_gateway_provider import (
+    sync_detailed as _get_model_gateway_provider_sync,
+    asyncio_detailed as _get_model_gateway_provider_async,
+)
+from ._gen.api.model_gateway.list_model_catalog_entries import (
+    sync_detailed as _list_model_catalog_entries_sync,
+    asyncio_detailed as _list_model_catalog_entries_async,
+)
+from ._gen.api.model_gateway.list_model_gateway_accounts import (
+    sync_detailed as _list_model_gateway_accounts_sync,
+    asyncio_detailed as _list_model_gateway_accounts_async,
+)
+from ._gen.api.model_gateway.list_model_gateway_providers import (
+    sync_detailed as _list_model_gateway_providers_sync,
+    asyncio_detailed as _list_model_gateway_providers_async,
+)
+from ._gen.api.model_gateway.update_model_catalog_entry import (
+    sync_detailed as _update_model_catalog_entry_sync,
+    asyncio_detailed as _update_model_catalog_entry_async,
+)
+from ._gen.api.model_gateway.update_model_gateway_account import (
+    sync_detailed as _update_model_gateway_account_sync,
+    asyncio_detailed as _update_model_gateway_account_async,
+)
+from ._gen.api.model_gateway.update_model_gateway_provider import (
+    sync_detailed as _update_model_gateway_provider_sync,
+    asyncio_detailed as _update_model_gateway_provider_async,
+)
 from ._gen.api.model_providers.create_model_provider import (
     sync_detailed as _create_model_provider_sync,
     asyncio_detailed as _create_model_provider_async,
@@ -734,6 +814,38 @@ from ._gen.api.model_providers.list_model_providers import (
 from ._gen.api.model_providers.update_model_provider import (
     sync_detailed as _update_model_provider_sync,
     asyncio_detailed as _update_model_provider_async,
+)
+from ._gen.api.model_route_groups.create_model_route_group import (
+    sync_detailed as _create_model_route_group_sync,
+    asyncio_detailed as _create_model_route_group_async,
+)
+from ._gen.api.model_route_groups.delete_model_route_group import (
+    sync_detailed as _delete_model_route_group_sync,
+    asyncio_detailed as _delete_model_route_group_async,
+)
+from ._gen.api.model_route_groups.get_model_route_group import (
+    sync_detailed as _get_model_route_group_sync,
+    asyncio_detailed as _get_model_route_group_async,
+)
+from ._gen.api.model_route_groups.get_model_route_group_revision import (
+    sync_detailed as _get_model_route_group_revision_sync,
+    asyncio_detailed as _get_model_route_group_revision_async,
+)
+from ._gen.api.model_route_groups.list_model_route_group_revisions import (
+    sync_detailed as _list_model_route_group_revisions_sync,
+    asyncio_detailed as _list_model_route_group_revisions_async,
+)
+from ._gen.api.model_route_groups.list_model_route_groups import (
+    sync_detailed as _list_model_route_groups_sync,
+    asyncio_detailed as _list_model_route_groups_async,
+)
+from ._gen.api.model_route_groups.publish_model_route_group import (
+    sync_detailed as _publish_model_route_group_sync,
+    asyncio_detailed as _publish_model_route_group_async,
+)
+from ._gen.api.model_route_groups.update_model_route_group import (
+    sync_detailed as _update_model_route_group_sync,
+    asyncio_detailed as _update_model_route_group_async,
 )
 from ._gen.api.plans.list_plans import sync_detailed as _list_plans_sync, asyncio_detailed as _list_plans_async
 from ._gen.api.platform.approve_signup_request import (
@@ -1150,7 +1262,9 @@ class _Resources:
         self.mcp_servers = McpServersResource(self)  # type: ignore[arg-type]
         self.me = MeResource(self)  # type: ignore[arg-type]
         self.members = MembersResource(self)  # type: ignore[arg-type]
+        self.model_gateway = ModelGatewayResource(self)  # type: ignore[arg-type]
         self.model_providers = ModelProvidersResource(self)  # type: ignore[arg-type]
+        self.model_route_groups = ModelRouteGroupsResource(self)  # type: ignore[arg-type]
         self.plans = PlansResource(self)  # type: ignore[arg-type]
         self.platform = PlatformResource(self)  # type: ignore[arg-type]
         self.pool_grants = PoolGrantsResource(self)  # type: ignore[arg-type]
@@ -2479,6 +2593,208 @@ class MembersResource:
         )  # type: ignore[return-value]
 
 
+class ModelGatewayResource:
+    """modelGateway 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def create_account(
+        self, provider: str, *, body: CreateModelGatewayAccountRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayAccount:
+        """createModelGatewayAccount（POST /model-gateway/providers/{provider}/accounts）。"""
+        return _ok(
+            _create_model_gateway_account_sync(
+                provider,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def create_model_catalog_entry(
+        self, provider: str, *, body: CreateModelCatalogEntryRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelCatalogEntry:
+        """createModelCatalogEntry（POST /model-gateway/providers/{provider}/models）。"""
+        return _ok(
+            _create_model_catalog_entry_sync(
+                provider,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def create_provider(
+        self, *, body: CreateModelGatewayProviderRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayProvider:
+        """createModelGatewayProvider（POST /model-gateway/providers）。"""
+        return _ok(
+            _create_model_gateway_provider_sync(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def delete_account(self, provider: str, account: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteModelGatewayAccount（DELETE /model-gateway/providers/{provider}/accounts/{account}）。"""
+        return _ok(
+            _delete_model_gateway_account_sync(
+                provider,
+                account,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def delete_model_catalog_entry(
+        self, provider: str, model: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> None:
+        """deleteModelCatalogEntry（DELETE /model-gateway/providers/{provider}/models/{model}）。"""
+        return _ok(
+            _delete_model_catalog_entry_sync(
+                provider,
+                model,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def delete_provider(self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteModelGatewayProvider（DELETE /model-gateway/providers/{provider}）。"""
+        return _ok(
+            _delete_model_gateway_provider_sync(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def get_account(self, provider: str, account: str) -> ModelGatewayAccount:
+        """getModelGatewayAccount（GET /model-gateway/providers/{provider}/accounts/{account}）。"""
+        return _ok(
+            _get_model_gateway_account_sync(
+                provider, account, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def get_model_catalog_entry(self, provider: str, model: str) -> ModelCatalogEntry:
+        """getModelCatalogEntry（GET /model-gateway/providers/{provider}/models/{model}）。"""
+        return _ok(
+            _get_model_catalog_entry_sync(
+                provider, model, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def get_provider(self, provider: str) -> ModelGatewayProvider:
+        """getModelGatewayProvider（GET /model-gateway/providers/{provider}）。"""
+        return _ok(
+            _get_model_gateway_provider_sync(provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    def list_accounts(
+        self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelGatewayAccountList:
+        """listModelGatewayAccounts（GET /model-gateway/providers/{provider}/accounts）。"""
+        return _ok(
+            _list_model_gateway_accounts_sync(
+                provider,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_model_catalog_entries(
+        self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelCatalogEntryList:
+        """listModelCatalogEntries（GET /model-gateway/providers/{provider}/models）。"""
+        return _ok(
+            _list_model_catalog_entries_sync(
+                provider,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_providers(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelGatewayProviderList:
+        """listModelGatewayProviders（GET /model-gateway/providers）。"""
+        return _ok(
+            _list_model_gateway_providers_sync(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_account(
+        self,
+        provider: str,
+        account: str,
+        *,
+        body: UpdateModelGatewayAccountRequest,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> ModelGatewayAccount:
+        """updateModelGatewayAccount（PATCH /model-gateway/providers/{provider}/accounts/{account}）。"""
+        return _ok(
+            _update_model_gateway_account_sync(
+                provider,
+                account,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_model_catalog_entry(
+        self,
+        provider: str,
+        model: str,
+        *,
+        body: UpdateModelCatalogEntryRequest,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> ModelCatalogEntry:
+        """updateModelCatalogEntry（PATCH /model-gateway/providers/{provider}/models/{model}）。"""
+        return _ok(
+            _update_model_catalog_entry_sync(
+                provider,
+                model,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update_provider(
+        self, provider: str, *, body: UpdateModelGatewayProviderRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayProvider:
+        """updateModelGatewayProvider（PATCH /model-gateway/providers/{provider}）。"""
+        return _ok(
+            _update_model_gateway_provider_sync(
+                provider,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
 class ModelProvidersResource:
     """modelProviders 命名空间。"""
 
@@ -2522,6 +2838,104 @@ class ModelProvidersResource:
         return _ok(
             _update_model_provider_sync(
                 provider,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
+class ModelRouteGroupsResource:
+    """modelRouteGroups 命名空间。"""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def create(
+        self, *, body: CreateModelRouteGroupRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelRouteGroup:
+        """createModelRouteGroup（POST /model-route-groups）。"""
+        return _ok(
+            _create_model_route_group_sync(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def delete(self, route_group: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteModelRouteGroup（DELETE /model-route-groups/{route_group}）。"""
+        return _ok(
+            _delete_model_route_group_sync(
+                route_group,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def get(self, route_group: str) -> ModelRouteGroup:
+        """getModelRouteGroup（GET /model-route-groups/{route_group}）。"""
+        return _ok(
+            _get_model_route_group_sync(route_group, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value())
+        )  # type: ignore[return-value]
+
+    def get_revision(self, route_group: str, revision: str) -> ModelRouteRevision:
+        """getModelRouteGroupRevision（GET /model-route-groups/{route_group}/revisions/{revision}）。"""
+        return _ok(
+            _get_model_route_group_revision_sync(
+                route_group, revision, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    def list(self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET) -> ModelRouteGroupList:
+        """listModelRouteGroups（GET /model-route-groups）。"""
+        return _ok(
+            _list_model_route_groups_sync(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def list_revisions(
+        self, route_group: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelRouteRevisionList:
+        """listModelRouteGroupRevisions（GET /model-route-groups/{route_group}/revisions）。"""
+        return _ok(
+            _list_model_route_group_revisions_sync(
+                route_group,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def publish(
+        self, route_group: str, *, body: PublishModelRouteGroupRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> PublishModelRouteGroupResponse:
+        """publishModelRouteGroup（POST /model-route-groups/{route_group}:publish）。"""
+        return _ok(
+            _publish_model_route_group_sync(
+                route_group,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    def update(
+        self, route_group: str, *, body: UpdateModelRouteGroupRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelRouteGroup:
+        """updateModelRouteGroup（PATCH /model-route-groups/{route_group}）。"""
+        return _ok(
+            _update_model_route_group_sync(
+                route_group,
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
@@ -3503,7 +3917,9 @@ class _AsyncResources:
         self.mcp_servers = AsyncMcpServersResource(self)  # type: ignore[arg-type]
         self.me = AsyncMeResource(self)  # type: ignore[arg-type]
         self.members = AsyncMembersResource(self)  # type: ignore[arg-type]
+        self.model_gateway = AsyncModelGatewayResource(self)  # type: ignore[arg-type]
         self.model_providers = AsyncModelProvidersResource(self)  # type: ignore[arg-type]
+        self.model_route_groups = AsyncModelRouteGroupsResource(self)  # type: ignore[arg-type]
         self.plans = AsyncPlansResource(self)  # type: ignore[arg-type]
         self.platform = AsyncPlatformResource(self)  # type: ignore[arg-type]
         self.pool_grants = AsyncPoolGrantsResource(self)  # type: ignore[arg-type]
@@ -4898,6 +5314,210 @@ class AsyncMembersResource:
         )  # type: ignore[return-value]
 
 
+class AsyncModelGatewayResource:
+    """modelGateway 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def create_account(
+        self, provider: str, *, body: CreateModelGatewayAccountRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayAccount:
+        """createModelGatewayAccount（POST /model-gateway/providers/{provider}/accounts）。"""
+        return _ok(
+            await _create_model_gateway_account_async(
+                provider,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def create_model_catalog_entry(
+        self, provider: str, *, body: CreateModelCatalogEntryRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelCatalogEntry:
+        """createModelCatalogEntry（POST /model-gateway/providers/{provider}/models）。"""
+        return _ok(
+            await _create_model_catalog_entry_async(
+                provider,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def create_provider(
+        self, *, body: CreateModelGatewayProviderRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayProvider:
+        """createModelGatewayProvider（POST /model-gateway/providers）。"""
+        return _ok(
+            await _create_model_gateway_provider_async(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def delete_account(self, provider: str, account: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteModelGatewayAccount（DELETE /model-gateway/providers/{provider}/accounts/{account}）。"""
+        return _ok(
+            await _delete_model_gateway_account_async(
+                provider,
+                account,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def delete_model_catalog_entry(
+        self, provider: str, model: str, *, idempotency_key: Union[Unset, str] = UNSET
+    ) -> None:
+        """deleteModelCatalogEntry（DELETE /model-gateway/providers/{provider}/models/{model}）。"""
+        return _ok(
+            await _delete_model_catalog_entry_async(
+                provider,
+                model,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def delete_provider(self, provider: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteModelGatewayProvider（DELETE /model-gateway/providers/{provider}）。"""
+        return _ok(
+            await _delete_model_gateway_provider_async(
+                provider,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def get_account(self, provider: str, account: str) -> ModelGatewayAccount:
+        """getModelGatewayAccount（GET /model-gateway/providers/{provider}/accounts/{account}）。"""
+        return _ok(
+            await _get_model_gateway_account_async(
+                provider, account, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def get_model_catalog_entry(self, provider: str, model: str) -> ModelCatalogEntry:
+        """getModelCatalogEntry（GET /model-gateway/providers/{provider}/models/{model}）。"""
+        return _ok(
+            await _get_model_catalog_entry_async(
+                provider, model, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def get_provider(self, provider: str) -> ModelGatewayProvider:
+        """getModelGatewayProvider（GET /model-gateway/providers/{provider}）。"""
+        return _ok(
+            await _get_model_gateway_provider_async(
+                provider, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def list_accounts(
+        self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelGatewayAccountList:
+        """listModelGatewayAccounts（GET /model-gateway/providers/{provider}/accounts）。"""
+        return _ok(
+            await _list_model_gateway_accounts_async(
+                provider,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def list_model_catalog_entries(
+        self, provider: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelCatalogEntryList:
+        """listModelCatalogEntries（GET /model-gateway/providers/{provider}/models）。"""
+        return _ok(
+            await _list_model_catalog_entries_async(
+                provider,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def list_providers(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelGatewayProviderList:
+        """listModelGatewayProviders（GET /model-gateway/providers）。"""
+        return _ok(
+            await _list_model_gateway_providers_async(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update_account(
+        self,
+        provider: str,
+        account: str,
+        *,
+        body: UpdateModelGatewayAccountRequest,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> ModelGatewayAccount:
+        """updateModelGatewayAccount（PATCH /model-gateway/providers/{provider}/accounts/{account}）。"""
+        return _ok(
+            await _update_model_gateway_account_async(
+                provider,
+                account,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update_model_catalog_entry(
+        self,
+        provider: str,
+        model: str,
+        *,
+        body: UpdateModelCatalogEntryRequest,
+        idempotency_key: Union[Unset, str] = UNSET,
+    ) -> ModelCatalogEntry:
+        """updateModelCatalogEntry（PATCH /model-gateway/providers/{provider}/models/{model}）。"""
+        return _ok(
+            await _update_model_catalog_entry_async(
+                provider,
+                model,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update_provider(
+        self, provider: str, *, body: UpdateModelGatewayProviderRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelGatewayProvider:
+        """updateModelGatewayProvider（PATCH /model-gateway/providers/{provider}）。"""
+        return _ok(
+            await _update_model_gateway_provider_async(
+                provider,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
 class AsyncModelProvidersResource:
     """modelProviders 命名空间。"""
 
@@ -4945,6 +5565,108 @@ class AsyncModelProvidersResource:
         return _ok(
             await _update_model_provider_async(
                 provider,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+
+class AsyncModelRouteGroupsResource:
+    """modelRouteGroups 命名空间。"""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def create(
+        self, *, body: CreateModelRouteGroupRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelRouteGroup:
+        """createModelRouteGroup（POST /model-route-groups）。"""
+        return _ok(
+            await _create_model_route_group_async(
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def delete(self, route_group: str, *, idempotency_key: Union[Unset, str] = UNSET) -> None:
+        """deleteModelRouteGroup（DELETE /model-route-groups/{route_group}）。"""
+        return _ok(
+            await _delete_model_route_group_async(
+                route_group,
+                client=self._c._raw,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def get(self, route_group: str) -> ModelRouteGroup:
+        """getModelRouteGroup（GET /model-route-groups/{route_group}）。"""
+        return _ok(
+            await _get_model_route_group_async(
+                route_group, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def get_revision(self, route_group: str, revision: str) -> ModelRouteRevision:
+        """getModelRouteGroupRevision（GET /model-route-groups/{route_group}/revisions/{revision}）。"""
+        return _ok(
+            await _get_model_route_group_revision_async(
+                route_group, revision, client=self._c._raw, x_open_gent_tenant=self._c._tenant_value()
+            )
+        )  # type: ignore[return-value]
+
+    async def list(
+        self, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelRouteGroupList:
+        """listModelRouteGroups（GET /model-route-groups）。"""
+        return _ok(
+            await _list_model_route_groups_async(
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def list_revisions(
+        self, route_group: str, *, page_size: Union[Unset, int] = 50, page_token: Union[Unset, str] = UNSET
+    ) -> ModelRouteRevisionList:
+        """listModelRouteGroupRevisions（GET /model-route-groups/{route_group}/revisions）。"""
+        return _ok(
+            await _list_model_route_group_revisions_async(
+                route_group,
+                client=self._c._raw,
+                page_size=page_size,
+                page_token=page_token,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def publish(
+        self, route_group: str, *, body: PublishModelRouteGroupRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> PublishModelRouteGroupResponse:
+        """publishModelRouteGroup（POST /model-route-groups/{route_group}:publish）。"""
+        return _ok(
+            await _publish_model_route_group_async(
+                route_group,
+                client=self._c._raw,
+                body=body,
+                idempotency_key=idempotency_key,
+                x_open_gent_tenant=self._c._tenant_value(),
+            )
+        )  # type: ignore[return-value]
+
+    async def update(
+        self, route_group: str, *, body: UpdateModelRouteGroupRequest, idempotency_key: Union[Unset, str] = UNSET
+    ) -> ModelRouteGroup:
+        """updateModelRouteGroup（PATCH /model-route-groups/{route_group}）。"""
+        return _ok(
+            await _update_model_route_group_async(
+                route_group,
                 client=self._c._raw,
                 body=body,
                 idempotency_key=idempotency_key,
@@ -6149,6 +6871,29 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelProvider": ("GET", "/model-providers/{provider}"),
     "updateModelProvider": ("PATCH", "/model-providers/{provider}"),
     "deleteModelProvider": ("DELETE", "/model-providers/{provider}"),
+    "listModelGatewayProviders": ("GET", "/model-gateway/providers"),
+    "createModelGatewayProvider": ("POST", "/model-gateway/providers"),
+    "getModelGatewayProvider": ("GET", "/model-gateway/providers/{provider}"),
+    "updateModelGatewayProvider": ("PATCH", "/model-gateway/providers/{provider}"),
+    "deleteModelGatewayProvider": ("DELETE", "/model-gateway/providers/{provider}"),
+    "listModelGatewayAccounts": ("GET", "/model-gateway/providers/{provider}/accounts"),
+    "createModelGatewayAccount": ("POST", "/model-gateway/providers/{provider}/accounts"),
+    "getModelGatewayAccount": ("GET", "/model-gateway/providers/{provider}/accounts/{account}"),
+    "updateModelGatewayAccount": ("PATCH", "/model-gateway/providers/{provider}/accounts/{account}"),
+    "deleteModelGatewayAccount": ("DELETE", "/model-gateway/providers/{provider}/accounts/{account}"),
+    "listModelCatalogEntries": ("GET", "/model-gateway/providers/{provider}/models"),
+    "createModelCatalogEntry": ("POST", "/model-gateway/providers/{provider}/models"),
+    "getModelCatalogEntry": ("GET", "/model-gateway/providers/{provider}/models/{model}"),
+    "updateModelCatalogEntry": ("PATCH", "/model-gateway/providers/{provider}/models/{model}"),
+    "deleteModelCatalogEntry": ("DELETE", "/model-gateway/providers/{provider}/models/{model}"),
+    "listModelRouteGroups": ("GET", "/model-route-groups"),
+    "createModelRouteGroup": ("POST", "/model-route-groups"),
+    "getModelRouteGroup": ("GET", "/model-route-groups/{route_group}"),
+    "updateModelRouteGroup": ("PATCH", "/model-route-groups/{route_group}"),
+    "deleteModelRouteGroup": ("DELETE", "/model-route-groups/{route_group}"),
+    "publishModelRouteGroup": ("POST", "/model-route-groups/{route_group}:publish"),
+    "listModelRouteGroupRevisions": ("GET", "/model-route-groups/{route_group}/revisions"),
+    "getModelRouteGroupRevision": ("GET", "/model-route-groups/{route_group}/revisions/{revision}"),
     "listSecrets": ("GET", "/secrets"),
     "createSecret": ("POST", "/secrets"),
     "getSecret": ("GET", "/secrets/{secret}"),

@@ -549,6 +549,126 @@ func (e CreateMcpServerRequestScope) Valid() bool {
 	}
 }
 
+// Defines values for CreateModelCatalogEntryRequestProtocols.
+const (
+	CreateModelCatalogEntryRequestProtocolsAnthropic CreateModelCatalogEntryRequestProtocols = "anthropic"
+	CreateModelCatalogEntryRequestProtocolsChat      CreateModelCatalogEntryRequestProtocols = "chat"
+	CreateModelCatalogEntryRequestProtocolsResponses CreateModelCatalogEntryRequestProtocols = "responses"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelCatalogEntryRequestProtocols enum.
+func (e CreateModelCatalogEntryRequestProtocols) Valid() bool {
+	switch e {
+	case CreateModelCatalogEntryRequestProtocolsAnthropic:
+		return true
+	case CreateModelCatalogEntryRequestProtocolsChat:
+		return true
+	case CreateModelCatalogEntryRequestProtocolsResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateModelGatewayAccountRequestAuthKind.
+const (
+	CreateModelGatewayAccountRequestAuthKindApiKey CreateModelGatewayAccountRequestAuthKind = "api_key"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayAccountRequestAuthKind enum.
+func (e CreateModelGatewayAccountRequestAuthKind) Valid() bool {
+	switch e {
+	case CreateModelGatewayAccountRequestAuthKindApiKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateModelGatewayAccountRequestStatus.
+const (
+	CreateModelGatewayAccountRequestStatusActive   CreateModelGatewayAccountRequestStatus = "active"
+	CreateModelGatewayAccountRequestStatusDisabled CreateModelGatewayAccountRequestStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayAccountRequestStatus enum.
+func (e CreateModelGatewayAccountRequestStatus) Valid() bool {
+	switch e {
+	case CreateModelGatewayAccountRequestStatusActive:
+		return true
+	case CreateModelGatewayAccountRequestStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateModelGatewayProviderRequestPluginKey.
+const (
+	CreateModelGatewayProviderRequestPluginKeyCliproxyapi CreateModelGatewayProviderRequestPluginKey = "cliproxyapi"
+	CreateModelGatewayProviderRequestPluginKeyNewApi      CreateModelGatewayProviderRequestPluginKey = "new-api"
+	CreateModelGatewayProviderRequestPluginKeyOpengent    CreateModelGatewayProviderRequestPluginKey = "opengent"
+	CreateModelGatewayProviderRequestPluginKeySub2api     CreateModelGatewayProviderRequestPluginKey = "sub2api"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestPluginKey enum.
+func (e CreateModelGatewayProviderRequestPluginKey) Valid() bool {
+	switch e {
+	case CreateModelGatewayProviderRequestPluginKeyCliproxyapi:
+		return true
+	case CreateModelGatewayProviderRequestPluginKeyNewApi:
+		return true
+	case CreateModelGatewayProviderRequestPluginKeyOpengent:
+		return true
+	case CreateModelGatewayProviderRequestPluginKeySub2api:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateModelGatewayProviderRequestStatus.
+const (
+	CreateModelGatewayProviderRequestStatusActive   CreateModelGatewayProviderRequestStatus = "active"
+	CreateModelGatewayProviderRequestStatusDisabled CreateModelGatewayProviderRequestStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestStatus enum.
+func (e CreateModelGatewayProviderRequestStatus) Valid() bool {
+	switch e {
+	case CreateModelGatewayProviderRequestStatusActive:
+		return true
+	case CreateModelGatewayProviderRequestStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateModelGatewayProviderRequestUpstreamProvider.
+const (
+	CreateModelGatewayProviderRequestUpstreamProviderAnthropic        CreateModelGatewayProviderRequestUpstreamProvider = "anthropic"
+	CreateModelGatewayProviderRequestUpstreamProviderGemini           CreateModelGatewayProviderRequestUpstreamProvider = "gemini"
+	CreateModelGatewayProviderRequestUpstreamProviderOpenai           CreateModelGatewayProviderRequestUpstreamProvider = "openai"
+	CreateModelGatewayProviderRequestUpstreamProviderOpenaiCompatible CreateModelGatewayProviderRequestUpstreamProvider = "openai_compatible"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestUpstreamProvider enum.
+func (e CreateModelGatewayProviderRequestUpstreamProvider) Valid() bool {
+	switch e {
+	case CreateModelGatewayProviderRequestUpstreamProviderAnthropic:
+		return true
+	case CreateModelGatewayProviderRequestUpstreamProviderGemini:
+		return true
+	case CreateModelGatewayProviderRequestUpstreamProviderOpenai:
+		return true
+	case CreateModelGatewayProviderRequestUpstreamProviderOpenaiCompatible:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateModelProviderRequestCredentialMode.
 const (
 	CreateModelProviderRequestCredentialModeDirect     CreateModelProviderRequestCredentialMode = "direct"
@@ -579,6 +699,21 @@ func (e CreateModelProviderRequestType) Valid() bool {
 	case CreateModelProviderRequestTypeAnthropic:
 		return true
 	case CreateModelProviderRequestTypeOpenai:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateModelRouteGroupRequestStrategy.
+const (
+	CreateModelRouteGroupRequestStrategyOrder CreateModelRouteGroupRequestStrategy = "order"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelRouteGroupRequestStrategy enum.
+func (e CreateModelRouteGroupRequestStrategy) Valid() bool {
+	switch e {
+	case CreateModelRouteGroupRequestStrategyOrder:
 		return true
 	default:
 		return false
@@ -1443,6 +1578,180 @@ func (e McpStdioInstallType) Valid() bool {
 	}
 }
 
+// Defines values for ModelCatalogEntryProtocols.
+const (
+	ModelCatalogEntryProtocolsAnthropic ModelCatalogEntryProtocols = "anthropic"
+	ModelCatalogEntryProtocolsChat      ModelCatalogEntryProtocols = "chat"
+	ModelCatalogEntryProtocolsResponses ModelCatalogEntryProtocols = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelCatalogEntryProtocols enum.
+func (e ModelCatalogEntryProtocols) Valid() bool {
+	switch e {
+	case ModelCatalogEntryProtocolsAnthropic:
+		return true
+	case ModelCatalogEntryProtocolsChat:
+		return true
+	case ModelCatalogEntryProtocolsResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelCatalogEntrySource.
+const (
+	ModelCatalogEntrySourceDiscovered ModelCatalogEntrySource = "discovered"
+	ModelCatalogEntrySourceManual     ModelCatalogEntrySource = "manual"
+)
+
+// Valid indicates whether the value is a known member of the ModelCatalogEntrySource enum.
+func (e ModelCatalogEntrySource) Valid() bool {
+	switch e {
+	case ModelCatalogEntrySourceDiscovered:
+		return true
+	case ModelCatalogEntrySourceManual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayAccountAuthKind.
+const (
+	ModelGatewayAccountAuthKindApiKey            ModelGatewayAccountAuthKind = "api_key"
+	ModelGatewayAccountAuthKindDeviceCode        ModelGatewayAccountAuthKind = "device_code"
+	ModelGatewayAccountAuthKindOauthSubscription ModelGatewayAccountAuthKind = "oauth_subscription"
+	ModelGatewayAccountAuthKindServiceToken      ModelGatewayAccountAuthKind = "service_token"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayAccountAuthKind enum.
+func (e ModelGatewayAccountAuthKind) Valid() bool {
+	switch e {
+	case ModelGatewayAccountAuthKindApiKey:
+		return true
+	case ModelGatewayAccountAuthKindDeviceCode:
+		return true
+	case ModelGatewayAccountAuthKindOauthSubscription:
+		return true
+	case ModelGatewayAccountAuthKindServiceToken:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayAccountStatus.
+const (
+	ModelGatewayAccountStatusActive               ModelGatewayAccountStatus = "active"
+	ModelGatewayAccountStatusDisabled             ModelGatewayAccountStatus = "disabled"
+	ModelGatewayAccountStatusError                ModelGatewayAccountStatus = "error"
+	ModelGatewayAccountStatusPendingAuthorization ModelGatewayAccountStatus = "pending_authorization"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayAccountStatus enum.
+func (e ModelGatewayAccountStatus) Valid() bool {
+	switch e {
+	case ModelGatewayAccountStatusActive:
+		return true
+	case ModelGatewayAccountStatusDisabled:
+		return true
+	case ModelGatewayAccountStatusError:
+		return true
+	case ModelGatewayAccountStatusPendingAuthorization:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderPluginKey.
+const (
+	ModelGatewayProviderPluginKeyCliproxyapi ModelGatewayProviderPluginKey = "cliproxyapi"
+	ModelGatewayProviderPluginKeyNewApi      ModelGatewayProviderPluginKey = "new-api"
+	ModelGatewayProviderPluginKeyOpengent    ModelGatewayProviderPluginKey = "opengent"
+	ModelGatewayProviderPluginKeySub2api     ModelGatewayProviderPluginKey = "sub2api"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderPluginKey enum.
+func (e ModelGatewayProviderPluginKey) Valid() bool {
+	switch e {
+	case ModelGatewayProviderPluginKeyCliproxyapi:
+		return true
+	case ModelGatewayProviderPluginKeyNewApi:
+		return true
+	case ModelGatewayProviderPluginKeyOpengent:
+		return true
+	case ModelGatewayProviderPluginKeySub2api:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderProviderKind.
+const (
+	ExternalConnector ModelGatewayProviderProviderKind = "external_connector"
+	Native            ModelGatewayProviderProviderKind = "native"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderProviderKind enum.
+func (e ModelGatewayProviderProviderKind) Valid() bool {
+	switch e {
+	case ExternalConnector:
+		return true
+	case Native:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderStatus.
+const (
+	ModelGatewayProviderStatusActive   ModelGatewayProviderStatus = "active"
+	ModelGatewayProviderStatusDisabled ModelGatewayProviderStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderStatus enum.
+func (e ModelGatewayProviderStatus) Valid() bool {
+	switch e {
+	case ModelGatewayProviderStatusActive:
+		return true
+	case ModelGatewayProviderStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderUpstreamProvider.
+const (
+	ModelGatewayProviderUpstreamProviderAnthropic        ModelGatewayProviderUpstreamProvider = "anthropic"
+	ModelGatewayProviderUpstreamProviderEmpty            ModelGatewayProviderUpstreamProvider = ""
+	ModelGatewayProviderUpstreamProviderGemini           ModelGatewayProviderUpstreamProvider = "gemini"
+	ModelGatewayProviderUpstreamProviderOpenai           ModelGatewayProviderUpstreamProvider = "openai"
+	ModelGatewayProviderUpstreamProviderOpenaiCompatible ModelGatewayProviderUpstreamProvider = "openai_compatible"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderUpstreamProvider enum.
+func (e ModelGatewayProviderUpstreamProvider) Valid() bool {
+	switch e {
+	case ModelGatewayProviderUpstreamProviderAnthropic:
+		return true
+	case ModelGatewayProviderUpstreamProviderEmpty:
+		return true
+	case ModelGatewayProviderUpstreamProviderGemini:
+		return true
+	case ModelGatewayProviderUpstreamProviderOpenai:
+		return true
+	case ModelGatewayProviderUpstreamProviderOpenaiCompatible:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelProviderCredentialMode.
 const (
 	ModelProviderCredentialModeDirect     ModelProviderCredentialMode = "direct"
@@ -1473,6 +1782,99 @@ func (e ModelProviderType) Valid() bool {
 	case ModelProviderTypeAnthropic:
 		return true
 	case ModelProviderTypeOpenai:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteGroupStatus.
+const (
+	ModelRouteGroupStatusDisabled  ModelRouteGroupStatus = "disabled"
+	ModelRouteGroupStatusDraft     ModelRouteGroupStatus = "draft"
+	ModelRouteGroupStatusPublished ModelRouteGroupStatus = "published"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteGroupStatus enum.
+func (e ModelRouteGroupStatus) Valid() bool {
+	switch e {
+	case ModelRouteGroupStatusDisabled:
+		return true
+	case ModelRouteGroupStatusDraft:
+		return true
+	case ModelRouteGroupStatusPublished:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteGroupStrategy.
+const (
+	ModelRouteGroupStrategyOrder ModelRouteGroupStrategy = "order"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteGroupStrategy enum.
+func (e ModelRouteGroupStrategy) Valid() bool {
+	switch e {
+	case ModelRouteGroupStrategyOrder:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteMemberProtocol.
+const (
+	ModelRouteMemberProtocolAnthropic ModelRouteMemberProtocol = "anthropic"
+	ModelRouteMemberProtocolChat      ModelRouteMemberProtocol = "chat"
+	ModelRouteMemberProtocolResponses ModelRouteMemberProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteMemberProtocol enum.
+func (e ModelRouteMemberProtocol) Valid() bool {
+	switch e {
+	case ModelRouteMemberProtocolAnthropic:
+		return true
+	case ModelRouteMemberProtocolChat:
+		return true
+	case ModelRouteMemberProtocolResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteMemberInputProtocol.
+const (
+	ModelRouteMemberInputProtocolAnthropic ModelRouteMemberInputProtocol = "anthropic"
+	ModelRouteMemberInputProtocolChat      ModelRouteMemberInputProtocol = "chat"
+	ModelRouteMemberInputProtocolResponses ModelRouteMemberInputProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteMemberInputProtocol enum.
+func (e ModelRouteMemberInputProtocol) Valid() bool {
+	switch e {
+	case ModelRouteMemberInputProtocolAnthropic:
+		return true
+	case ModelRouteMemberInputProtocolChat:
+		return true
+	case ModelRouteMemberInputProtocolResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteRevisionStrategy.
+const (
+	ModelRouteRevisionStrategyOrder ModelRouteRevisionStrategy = "order"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteRevisionStrategy enum.
+func (e ModelRouteRevisionStrategy) Valid() bool {
+	switch e {
+	case ModelRouteRevisionStrategyOrder:
 		return true
 	default:
 		return false
@@ -3036,6 +3438,63 @@ func (e UpdateMemberRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelCatalogEntryRequestProtocols.
+const (
+	UpdateModelCatalogEntryRequestProtocolsAnthropic UpdateModelCatalogEntryRequestProtocols = "anthropic"
+	UpdateModelCatalogEntryRequestProtocolsChat      UpdateModelCatalogEntryRequestProtocols = "chat"
+	UpdateModelCatalogEntryRequestProtocolsResponses UpdateModelCatalogEntryRequestProtocols = "responses"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelCatalogEntryRequestProtocols enum.
+func (e UpdateModelCatalogEntryRequestProtocols) Valid() bool {
+	switch e {
+	case UpdateModelCatalogEntryRequestProtocolsAnthropic:
+		return true
+	case UpdateModelCatalogEntryRequestProtocolsChat:
+		return true
+	case UpdateModelCatalogEntryRequestProtocolsResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateModelGatewayAccountRequestStatus.
+const (
+	UpdateModelGatewayAccountRequestStatusActive   UpdateModelGatewayAccountRequestStatus = "active"
+	UpdateModelGatewayAccountRequestStatusDisabled UpdateModelGatewayAccountRequestStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayAccountRequestStatus enum.
+func (e UpdateModelGatewayAccountRequestStatus) Valid() bool {
+	switch e {
+	case UpdateModelGatewayAccountRequestStatusActive:
+		return true
+	case UpdateModelGatewayAccountRequestStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateModelGatewayProviderRequestStatus.
+const (
+	UpdateModelGatewayProviderRequestStatusActive   UpdateModelGatewayProviderRequestStatus = "active"
+	UpdateModelGatewayProviderRequestStatusDisabled UpdateModelGatewayProviderRequestStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestStatus enum.
+func (e UpdateModelGatewayProviderRequestStatus) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestStatusActive:
+		return true
+	case UpdateModelGatewayProviderRequestStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelProviderRequestCredentialMode.
 const (
 	UpdateModelProviderRequestCredentialModeDirect     UpdateModelProviderRequestCredentialMode = "direct"
@@ -3048,6 +3507,42 @@ func (e UpdateModelProviderRequestCredentialMode) Valid() bool {
 	case UpdateModelProviderRequestCredentialModeDirect:
 		return true
 	case UpdateModelProviderRequestCredentialModeSubstitute:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateModelRouteGroupRequestStatus.
+const (
+	UpdateModelRouteGroupRequestStatusDisabled  UpdateModelRouteGroupRequestStatus = "disabled"
+	UpdateModelRouteGroupRequestStatusDraft     UpdateModelRouteGroupRequestStatus = "draft"
+	UpdateModelRouteGroupRequestStatusPublished UpdateModelRouteGroupRequestStatus = "published"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelRouteGroupRequestStatus enum.
+func (e UpdateModelRouteGroupRequestStatus) Valid() bool {
+	switch e {
+	case UpdateModelRouteGroupRequestStatusDisabled:
+		return true
+	case UpdateModelRouteGroupRequestStatusDraft:
+		return true
+	case UpdateModelRouteGroupRequestStatusPublished:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateModelRouteGroupRequestStrategy.
+const (
+	UpdateModelRouteGroupRequestStrategyOrder UpdateModelRouteGroupRequestStrategy = "order"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelRouteGroupRequestStrategy enum.
+func (e UpdateModelRouteGroupRequestStrategy) Valid() bool {
+	switch e {
+	case UpdateModelRouteGroupRequestStrategyOrder:
 		return true
 	default:
 		return false
@@ -4220,6 +4715,71 @@ type CreateMcpServerRequestKind string
 // CreateMcpServerRequestScope defines model for CreateMcpServerRequest.Scope.
 type CreateMcpServerRequestScope string
 
+// CreateModelCatalogEntryRequest defines model for CreateModelCatalogEntryRequest.
+type CreateModelCatalogEntryRequest struct {
+	BackendModel    string                                    `json:"backend_model"`
+	BackendRouteRef *string                                   `json:"backend_route_ref,omitempty"`
+	ContextTokens   *int64                                    `json:"context_tokens,omitempty"`
+	DisplayName     *string                                   `json:"display_name,omitempty"`
+	Enabled         *bool                                     `json:"enabled,omitempty"`
+	ModelSlug       string                                    `json:"model_slug"`
+	Protocols       []CreateModelCatalogEntryRequestProtocols `json:"protocols"`
+}
+
+// CreateModelCatalogEntryRequestProtocols defines model for CreateModelCatalogEntryRequest.Protocols.
+type CreateModelCatalogEntryRequestProtocols string
+
+// CreateModelGatewayAccountRequest defines model for CreateModelGatewayAccountRequest.
+type CreateModelGatewayAccountRequest struct {
+	AccountLabel string `json:"account_label"`
+
+	// ApiKey 上游 API Key；只写不读
+	ApiKey string `json:"api_key"`
+
+	// AuthKind 本阶段只支持 `api_key`
+	AuthKind CreateModelGatewayAccountRequestAuthKind `json:"auth_kind"`
+	Status   *CreateModelGatewayAccountRequestStatus  `json:"status,omitempty"`
+}
+
+// CreateModelGatewayAccountRequestAuthKind 本阶段只支持 `api_key`
+type CreateModelGatewayAccountRequestAuthKind string
+
+// CreateModelGatewayAccountRequestStatus defines model for CreateModelGatewayAccountRequest.Status.
+type CreateModelGatewayAccountRequestStatus string
+
+// CreateModelGatewayProviderRequest defines model for CreateModelGatewayProviderRequest.
+type CreateModelGatewayProviderRequest struct {
+	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+	BackendVersion    *string   `json:"backend_version,omitempty"`
+	ExternalScopeRef  *string   `json:"external_scope_ref,omitempty"`
+
+	// InferenceApiKey 外部连接必填；只写不读
+	InferenceApiKey *string `json:"inference_api_key,omitempty"`
+
+	// InferenceBaseUrl 外部连接必填
+	InferenceBaseUrl *string `json:"inference_base_url,omitempty"`
+
+	// ManagementApiKey 与 `management_base_url` 同时提供；只写不读，与推理凭据分开保存
+	ManagementApiKey  *string                                    `json:"management_api_key,omitempty"`
+	ManagementBaseUrl *string                                    `json:"management_base_url,omitempty"`
+	Name              string                                     `json:"name"`
+	PluginKey         CreateModelGatewayProviderRequestPluginKey `json:"plugin_key"`
+	Status            *CreateModelGatewayProviderRequestStatus   `json:"status,omitempty"`
+	UpstreamBaseUrl   *string                                    `json:"upstream_base_url,omitempty"`
+
+	// UpstreamProvider 自有类型必填
+	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
+}
+
+// CreateModelGatewayProviderRequestPluginKey defines model for CreateModelGatewayProviderRequest.PluginKey.
+type CreateModelGatewayProviderRequestPluginKey string
+
+// CreateModelGatewayProviderRequestStatus defines model for CreateModelGatewayProviderRequest.Status.
+type CreateModelGatewayProviderRequestStatus string
+
+// CreateModelGatewayProviderRequestUpstreamProvider 自有类型必填
+type CreateModelGatewayProviderRequestUpstreamProvider string
+
 // CreateModelProviderRequest `api_key` 与 `secret_id` 二选一：提供 `api_key` 时自动创建租户级 `api_key` 密钥并引用它
 type CreateModelProviderRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
@@ -4243,6 +4803,19 @@ type CreateModelProviderRequestCredentialMode string
 
 // CreateModelProviderRequestType defines model for CreateModelProviderRequest.Type.
 type CreateModelProviderRequestType string
+
+// CreateModelRouteGroupRequest defines model for CreateModelRouteGroupRequest.
+type CreateModelRouteGroupRequest struct {
+	AllowedProjectIds *[]string                             `json:"allowed_project_ids,omitempty"`
+	Description       *string                               `json:"description,omitempty"`
+	Members           *[]ModelRouteMemberInput              `json:"members,omitempty"`
+	ModelSlug         string                                `json:"model_slug"`
+	Name              string                                `json:"name"`
+	Strategy          *CreateModelRouteGroupRequestStrategy `json:"strategy,omitempty"`
+}
+
+// CreateModelRouteGroupRequestStrategy defines model for CreateModelRouteGroupRequest.Strategy.
+type CreateModelRouteGroupRequestStrategy string
 
 // CreatePoolGrantRequest defines model for CreatePoolGrantRequest.
 type CreatePoolGrantRequest struct {
@@ -5179,6 +5752,131 @@ type MemberQuota struct {
 	Usage    QuotaUsage  `json:"usage"`
 }
 
+// ModelCatalogEntry defines model for ModelCatalogEntry.
+type ModelCatalogEntry struct {
+	// BackendModel 后端（上游或外部平台）的模型名
+	BackendModel string `json:"backend_model"`
+
+	// BackendRouteRef 外部平台的分组 / 通道引用；自有类型为空
+	BackendRouteRef string `json:"backend_route_ref"`
+
+	// ContextTokens 上下文长度；省略表示未知
+	ContextTokens *int64    `json:"context_tokens,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	DisplayName   string    `json:"display_name"`
+	Enabled       bool      `json:"enabled"`
+	Id            string    `json:"id"`
+
+	// ModelSlug 对外模型名
+	ModelSlug  string                       `json:"model_slug"`
+	Protocols  []ModelCatalogEntryProtocols `json:"protocols"`
+	ProviderId string                       `json:"provider_id"`
+	Source     ModelCatalogEntrySource      `json:"source"`
+	UpdatedAt  time.Time                    `json:"updated_at"`
+}
+
+// ModelCatalogEntryProtocols defines model for ModelCatalogEntry.Protocols.
+type ModelCatalogEntryProtocols string
+
+// ModelCatalogEntrySource defines model for ModelCatalogEntry.Source.
+type ModelCatalogEntrySource string
+
+// ModelCatalogEntryList defines model for ModelCatalogEntryList.
+type ModelCatalogEntryList struct {
+	Items         []ModelCatalogEntry `json:"items"`
+	NextPageToken *string             `json:"next_page_token,omitempty"`
+}
+
+// ModelGatewayAccount defines model for ModelGatewayAccount.
+type ModelGatewayAccount struct {
+	AccountLabel string                      `json:"account_label"`
+	AuthKind     ModelGatewayAccountAuthKind `json:"auth_kind"`
+	CreatedAt    time.Time                   `json:"created_at"`
+
+	// CredentialLast4 OpenGent 保存的凭据的末 4 位；外部账户投影为空
+	CredentialLast4 string `json:"credential_last4"`
+
+	// ExternalAccountRef 外部平台的账户引用（外部连接的账户投影）
+	ExternalAccountRef string `json:"external_account_ref"`
+	Id                 string `json:"id"`
+
+	// ObservedAt 最近一次从后端观测到账户状态的时间
+	ObservedAt *time.Time                `json:"observed_at,omitempty"`
+	ProviderId string                    `json:"provider_id"`
+	Status     ModelGatewayAccountStatus `json:"status"`
+	UpdatedAt  time.Time                 `json:"updated_at"`
+}
+
+// ModelGatewayAccountAuthKind defines model for ModelGatewayAccount.AuthKind.
+type ModelGatewayAccountAuthKind string
+
+// ModelGatewayAccountStatus defines model for ModelGatewayAccount.Status.
+type ModelGatewayAccountStatus string
+
+// ModelGatewayAccountList defines model for ModelGatewayAccountList.
+type ModelGatewayAccountList struct {
+	Items         []ModelGatewayAccount `json:"items"`
+	NextPageToken *string               `json:"next_page_token,omitempty"`
+}
+
+// ModelGatewayProvider 模型网关的自有供应商配置或外部模型网关连接（plan-model-gateway-plugins.md §5.1）。凭据只返回末 4 位。
+type ModelGatewayProvider struct {
+	// AllowedProjectIds 可用的项目；空表示全部项目
+	AllowedProjectIds []string `json:"allowed_project_ids"`
+
+	// BackendVersion 外部后端版本
+	BackendVersion string    `json:"backend_version"`
+	CreatedAt      time.Time `json:"created_at"`
+
+	// ExternalScopeRef 外部平台的隔离范围引用（例如专用分组）
+	ExternalScopeRef string `json:"external_scope_ref"`
+	Id               string `json:"id"`
+
+	// InferenceBaseUrl 外部连接的推理地址
+	InferenceBaseUrl string `json:"inference_base_url"`
+
+	// InferenceKeyLast4 外部连接推理凭据的末 4 位；自有类型为空
+	InferenceKeyLast4 string `json:"inference_key_last4"`
+
+	// ManagementBaseUrl 外部连接的管理地址；为空表示没有管理连接
+	ManagementBaseUrl  string `json:"management_base_url"`
+	ManagementKeyLast4 string `json:"management_key_last4"`
+	Name               string `json:"name"`
+
+	// PluginKey `opengent` 为自有内核（一方插件），其余为外部 connector
+	PluginKey ModelGatewayProviderPluginKey `json:"plugin_key"`
+
+	// PluginVersion 插件版本；插件目录接入前为空
+	PluginVersion string                           `json:"plugin_version"`
+	ProviderKind  ModelGatewayProviderProviderKind `json:"provider_kind"`
+	Status        ModelGatewayProviderStatus       `json:"status"`
+	UpdatedAt     time.Time                        `json:"updated_at"`
+
+	// UpstreamBaseUrl 自有类型的上游地址；为空表示官方地址
+	UpstreamBaseUrl string `json:"upstream_base_url"`
+
+	// UpstreamProvider 自有类型的上游供应商；外部连接为空
+	UpstreamProvider ModelGatewayProviderUpstreamProvider `json:"upstream_provider"`
+}
+
+// ModelGatewayProviderPluginKey `opengent` 为自有内核（一方插件），其余为外部 connector
+type ModelGatewayProviderPluginKey string
+
+// ModelGatewayProviderProviderKind defines model for ModelGatewayProvider.ProviderKind.
+type ModelGatewayProviderProviderKind string
+
+// ModelGatewayProviderStatus defines model for ModelGatewayProvider.Status.
+type ModelGatewayProviderStatus string
+
+// ModelGatewayProviderUpstreamProvider 自有类型的上游供应商；外部连接为空
+type ModelGatewayProviderUpstreamProvider string
+
+// ModelGatewayProviderList defines model for ModelGatewayProviderList.
+type ModelGatewayProviderList struct {
+	Items         []ModelGatewayProvider `json:"items"`
+	NextPageToken *string                `json:"next_page_token,omitempty"`
+}
+
 // ModelProvider defines model for ModelProvider.
 type ModelProvider struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
@@ -5212,6 +5910,98 @@ type ModelProviderType string
 // ModelProviderList defines model for ModelProviderList.
 type ModelProviderList struct {
 	Items []ModelProvider `json:"items"`
+}
+
+// ModelRouteGroup defines model for ModelRouteGroup.
+type ModelRouteGroup struct {
+	// AllowedProjectIds 可用的项目；空表示全部项目
+	AllowedProjectIds []string  `json:"allowed_project_ids"`
+	CreatedAt         time.Time `json:"created_at"`
+	Description       string    `json:"description"`
+
+	// DraftVersion 草稿版本，每次修改与发布时递增；修改与发布时作为 `expected_version`
+	DraftVersion int64  `json:"draft_version"`
+	Id           string `json:"id"`
+
+	// Members 草稿成员（按优先级排序）；请求路由只读取发布版本
+	Members []ModelRouteMember `json:"members"`
+
+	// ModelSlug 对外模型名，在租户内唯一
+	ModelSlug   string     `json:"model_slug"`
+	Name        string     `json:"name"`
+	PublishedAt *time.Time `json:"published_at,omitempty"`
+
+	// PublishedRevisionId 当前发布版本；从未发布时省略
+	PublishedRevisionId *string                 `json:"published_revision_id,omitempty"`
+	Status              ModelRouteGroupStatus   `json:"status"`
+	Strategy            ModelRouteGroupStrategy `json:"strategy"`
+	UpdatedAt           time.Time               `json:"updated_at"`
+}
+
+// ModelRouteGroupStatus defines model for ModelRouteGroup.Status.
+type ModelRouteGroupStatus string
+
+// ModelRouteGroupStrategy defines model for ModelRouteGroup.Strategy.
+type ModelRouteGroupStrategy string
+
+// ModelRouteGroupList defines model for ModelRouteGroupList.
+type ModelRouteGroupList struct {
+	Items         []ModelRouteGroup `json:"items"`
+	NextPageToken *string           `json:"next_page_token,omitempty"`
+}
+
+// ModelRouteMember defines model for ModelRouteMember.
+type ModelRouteMember struct {
+	BackendModel    string `json:"backend_model"`
+	BackendRouteRef string `json:"backend_route_ref"`
+
+	// PluginKey 发布版本中记录的插件；草稿成员省略
+	PluginKey *string `json:"plugin_key,omitempty"`
+
+	// Priority 从 0 开始，越小越先尝试（成员列表中的顺序）
+	Priority   int32                    `json:"priority"`
+	Protocol   ModelRouteMemberProtocol `json:"protocol"`
+	ProviderId string                   `json:"provider_id"`
+	Weight     int32                    `json:"weight"`
+}
+
+// ModelRouteMemberProtocol defines model for ModelRouteMember.Protocol.
+type ModelRouteMemberProtocol string
+
+// ModelRouteMemberInput defines model for ModelRouteMemberInput.
+type ModelRouteMemberInput struct {
+	BackendModel    string                        `json:"backend_model"`
+	BackendRouteRef *string                       `json:"backend_route_ref,omitempty"`
+	Protocol        ModelRouteMemberInputProtocol `json:"protocol"`
+	ProviderId      string                        `json:"provider_id"`
+
+	// Weight 缺省为 1；`order` 策略下只作为提示
+	Weight *int32 `json:"weight,omitempty"`
+}
+
+// ModelRouteMemberInputProtocol defines model for ModelRouteMemberInput.Protocol.
+type ModelRouteMemberInputProtocol string
+
+// ModelRouteRevision 路由组的不可变发布版本（完整的策略与成员快照，不含凭据）
+type ModelRouteRevision struct {
+	Id          string             `json:"id"`
+	Members     []ModelRouteMember `json:"members"`
+	PublishedAt time.Time          `json:"published_at"`
+
+	// PublishedBy 发布者；用户已删除时为空
+	PublishedBy  string                     `json:"published_by"`
+	RevisionNo   int32                      `json:"revision_no"`
+	RouteGroupId string                     `json:"route_group_id"`
+	Strategy     ModelRouteRevisionStrategy `json:"strategy"`
+}
+
+// ModelRouteRevisionStrategy defines model for ModelRouteRevision.Strategy.
+type ModelRouteRevisionStrategy string
+
+// ModelRouteRevisionList defines model for ModelRouteRevisionList.
+type ModelRouteRevisionList struct {
+	Items         []ModelRouteRevision `json:"items"`
+	NextPageToken *string              `json:"next_page_token,omitempty"`
 }
 
 // NativeAuthorization defines model for NativeAuthorization.
@@ -5611,6 +6401,19 @@ type PublishAgentVersionRequest struct {
 
 // PublishAgentVersionRequestChannel defines model for PublishAgentVersionRequest.Channel.
 type PublishAgentVersionRequestChannel string
+
+// PublishModelRouteGroupRequest defines model for PublishModelRouteGroupRequest.
+type PublishModelRouteGroupRequest struct {
+	// ExpectedVersion 发布所基于的 `draft_version`
+	ExpectedVersion int64 `json:"expected_version"`
+}
+
+// PublishModelRouteGroupResponse defines model for PublishModelRouteGroupResponse.
+type PublishModelRouteGroupResponse struct {
+	// Revision 路由组的不可变发布版本（完整的策略与成员快照，不含凭据）
+	Revision   ModelRouteRevision `json:"revision"`
+	RouteGroup ModelRouteGroup    `json:"route_group"`
+}
 
 // QuotaLimits 一级配额；省略的项不限制（在成员配额中表示沿用默认值）
 type QuotaLimits struct {
@@ -6709,6 +7512,49 @@ type UpdateMemberRequestRole string
 // UpdateMemberRequestStatus defines model for UpdateMemberRequest.Status.
 type UpdateMemberRequestStatus string
 
+// UpdateModelCatalogEntryRequest defines model for UpdateModelCatalogEntryRequest.
+type UpdateModelCatalogEntryRequest struct {
+	ContextTokens *int64                                     `json:"context_tokens,omitempty"`
+	DisplayName   *string                                    `json:"display_name,omitempty"`
+	Enabled       *bool                                      `json:"enabled,omitempty"`
+	ModelSlug     *string                                    `json:"model_slug,omitempty"`
+	Protocols     *[]UpdateModelCatalogEntryRequestProtocols `json:"protocols,omitempty"`
+}
+
+// UpdateModelCatalogEntryRequestProtocols defines model for UpdateModelCatalogEntryRequest.Protocols.
+type UpdateModelCatalogEntryRequestProtocols string
+
+// UpdateModelGatewayAccountRequest defines model for UpdateModelGatewayAccountRequest.
+type UpdateModelGatewayAccountRequest struct {
+	AccountLabel *string `json:"account_label,omitempty"`
+
+	// ApiKey 轮换上游 API Key
+	ApiKey *string                                 `json:"api_key,omitempty"`
+	Status *UpdateModelGatewayAccountRequestStatus `json:"status,omitempty"`
+}
+
+// UpdateModelGatewayAccountRequestStatus defines model for UpdateModelGatewayAccountRequest.Status.
+type UpdateModelGatewayAccountRequestStatus string
+
+// UpdateModelGatewayProviderRequest defines model for UpdateModelGatewayProviderRequest.
+type UpdateModelGatewayProviderRequest struct {
+	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+	BackendVersion    *string   `json:"backend_version,omitempty"`
+	ExternalScopeRef  *string   `json:"external_scope_ref,omitempty"`
+	InferenceApiKey   *string   `json:"inference_api_key,omitempty"`
+	InferenceBaseUrl  *string   `json:"inference_base_url,omitempty"`
+	ManagementApiKey  *string   `json:"management_api_key,omitempty"`
+
+	// ManagementBaseUrl 设为空串（且不提供 `management_api_key`）即移除管理连接
+	ManagementBaseUrl *string                                  `json:"management_base_url,omitempty"`
+	Name              *string                                  `json:"name,omitempty"`
+	Status            *UpdateModelGatewayProviderRequestStatus `json:"status,omitempty"`
+	UpstreamBaseUrl   *string                                  `json:"upstream_base_url,omitempty"`
+}
+
+// UpdateModelGatewayProviderRequestStatus defines model for UpdateModelGatewayProviderRequest.Status.
+type UpdateModelGatewayProviderRequestStatus string
+
 // UpdateModelProviderRequest `api_key` 轮换当前引用的密钥；`secret_id` 改为引用另一个租户级 `api_key` 密钥
 type UpdateModelProviderRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
@@ -6726,6 +7572,26 @@ type UpdateModelProviderRequest struct {
 // UpdateModelProviderRequestCredentialMode 凭据使用方式（需求文档 §6.5，D-057）：`substitute`（默认）实例内只有占位凭据，模型请求经 Gateway 的凭据代换端点写入
 // 真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
 type UpdateModelProviderRequestCredentialMode string
+
+// UpdateModelRouteGroupRequest defines model for UpdateModelRouteGroupRequest.
+type UpdateModelRouteGroupRequest struct {
+	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+	Description       *string   `json:"description,omitempty"`
+
+	// ExpectedVersion 提供时要求等于当前 `draft_version`
+	ExpectedVersion *int64                                `json:"expected_version,omitempty"`
+	Members         *[]ModelRouteMemberInput              `json:"members,omitempty"`
+	ModelSlug       *string                               `json:"model_slug,omitempty"`
+	Name            *string                               `json:"name,omitempty"`
+	Status          *UpdateModelRouteGroupRequestStatus   `json:"status,omitempty"`
+	Strategy        *UpdateModelRouteGroupRequestStrategy `json:"strategy,omitempty"`
+}
+
+// UpdateModelRouteGroupRequestStatus defines model for UpdateModelRouteGroupRequest.Status.
+type UpdateModelRouteGroupRequestStatus string
+
+// UpdateModelRouteGroupRequestStrategy defines model for UpdateModelRouteGroupRequest.Strategy.
+type UpdateModelRouteGroupRequestStrategy string
 
 // UpdateProjectMemberRequest defines model for UpdateProjectMemberRequest.
 type UpdateProjectMemberRequest struct {
@@ -6895,6 +7761,12 @@ type IdempotencyKey = string
 
 // InstancePath defines model for InstancePath.
 type InstancePath = string
+
+// ModelGatewayProviderPath defines model for ModelGatewayProviderPath.
+type ModelGatewayProviderPath = string
+
+// ModelRouteGroupPath defines model for ModelRouteGroupPath.
+type ModelRouteGroupPath = string
 
 // PageSize defines model for PageSize.
 type PageSize = int
@@ -7835,6 +8707,138 @@ type RevokeMySessionParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// ListModelGatewayProvidersParams defines parameters for ListModelGatewayProviders.
+type ListModelGatewayProvidersParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateModelGatewayProviderParams defines parameters for CreateModelGatewayProvider.
+type CreateModelGatewayProviderParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteModelGatewayProviderParams defines parameters for DeleteModelGatewayProvider.
+type DeleteModelGatewayProviderParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelGatewayProviderParams defines parameters for GetModelGatewayProvider.
+type GetModelGatewayProviderParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateModelGatewayProviderParams defines parameters for UpdateModelGatewayProvider.
+type UpdateModelGatewayProviderParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListModelGatewayAccountsParams defines parameters for ListModelGatewayAccounts.
+type ListModelGatewayAccountsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateModelGatewayAccountParams defines parameters for CreateModelGatewayAccount.
+type CreateModelGatewayAccountParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteModelGatewayAccountParams defines parameters for DeleteModelGatewayAccount.
+type DeleteModelGatewayAccountParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelGatewayAccountParams defines parameters for GetModelGatewayAccount.
+type GetModelGatewayAccountParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateModelGatewayAccountParams defines parameters for UpdateModelGatewayAccount.
+type UpdateModelGatewayAccountParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListModelCatalogEntriesParams defines parameters for ListModelCatalogEntries.
+type ListModelCatalogEntriesParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateModelCatalogEntryParams defines parameters for CreateModelCatalogEntry.
+type CreateModelCatalogEntryParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteModelCatalogEntryParams defines parameters for DeleteModelCatalogEntry.
+type DeleteModelCatalogEntryParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelCatalogEntryParams defines parameters for GetModelCatalogEntry.
+type GetModelCatalogEntryParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateModelCatalogEntryParams defines parameters for UpdateModelCatalogEntry.
+type UpdateModelCatalogEntryParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListModelProvidersParams defines parameters for ListModelProviders.
 type ListModelProvidersParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -7867,6 +8871,76 @@ type GetModelProviderParams struct {
 
 // UpdateModelProviderParams defines parameters for UpdateModelProvider.
 type UpdateModelProviderParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListModelRouteGroupsParams defines parameters for ListModelRouteGroups.
+type ListModelRouteGroupsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateModelRouteGroupParams defines parameters for CreateModelRouteGroup.
+type CreateModelRouteGroupParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteModelRouteGroupParams defines parameters for DeleteModelRouteGroup.
+type DeleteModelRouteGroupParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelRouteGroupParams defines parameters for GetModelRouteGroup.
+type GetModelRouteGroupParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateModelRouteGroupParams defines parameters for UpdateModelRouteGroup.
+type UpdateModelRouteGroupParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListModelRouteGroupRevisionsParams defines parameters for ListModelRouteGroupRevisions.
+type ListModelRouteGroupRevisionsParams struct {
+	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelRouteGroupRevisionParams defines parameters for GetModelRouteGroupRevision.
+type GetModelRouteGroupRevisionParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// PublishModelRouteGroupParams defines parameters for PublishModelRouteGroup.
+type PublishModelRouteGroupParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -8941,11 +10015,38 @@ type CreateMyAPITokenJSONRequestBody = CreateApiTokenRequest
 // ChangeMyPasswordJSONRequestBody defines body for ChangeMyPassword for application/json ContentType.
 type ChangeMyPasswordJSONRequestBody = ChangePasswordRequest
 
+// CreateModelGatewayProviderJSONRequestBody defines body for CreateModelGatewayProvider for application/json ContentType.
+type CreateModelGatewayProviderJSONRequestBody = CreateModelGatewayProviderRequest
+
+// UpdateModelGatewayProviderJSONRequestBody defines body for UpdateModelGatewayProvider for application/json ContentType.
+type UpdateModelGatewayProviderJSONRequestBody = UpdateModelGatewayProviderRequest
+
+// CreateModelGatewayAccountJSONRequestBody defines body for CreateModelGatewayAccount for application/json ContentType.
+type CreateModelGatewayAccountJSONRequestBody = CreateModelGatewayAccountRequest
+
+// UpdateModelGatewayAccountJSONRequestBody defines body for UpdateModelGatewayAccount for application/json ContentType.
+type UpdateModelGatewayAccountJSONRequestBody = UpdateModelGatewayAccountRequest
+
+// CreateModelCatalogEntryJSONRequestBody defines body for CreateModelCatalogEntry for application/json ContentType.
+type CreateModelCatalogEntryJSONRequestBody = CreateModelCatalogEntryRequest
+
+// UpdateModelCatalogEntryJSONRequestBody defines body for UpdateModelCatalogEntry for application/json ContentType.
+type UpdateModelCatalogEntryJSONRequestBody = UpdateModelCatalogEntryRequest
+
 // CreateModelProviderJSONRequestBody defines body for CreateModelProvider for application/json ContentType.
 type CreateModelProviderJSONRequestBody = CreateModelProviderRequest
 
 // UpdateModelProviderJSONRequestBody defines body for UpdateModelProvider for application/json ContentType.
 type UpdateModelProviderJSONRequestBody = UpdateModelProviderRequest
+
+// CreateModelRouteGroupJSONRequestBody defines body for CreateModelRouteGroup for application/json ContentType.
+type CreateModelRouteGroupJSONRequestBody = CreateModelRouteGroupRequest
+
+// UpdateModelRouteGroupJSONRequestBody defines body for UpdateModelRouteGroup for application/json ContentType.
+type UpdateModelRouteGroupJSONRequestBody = UpdateModelRouteGroupRequest
+
+// PublishModelRouteGroupJSONRequestBody defines body for PublishModelRouteGroup for application/json ContentType.
+type PublishModelRouteGroupJSONRequestBody = PublishModelRouteGroupRequest
 
 // UpdatePlanJSONRequestBody defines body for UpdatePlan for application/json ContentType.
 type UpdatePlanJSONRequestBody = PlanUpdate
@@ -10894,6 +11995,203 @@ type ClientInterface interface {
 	// Corresponds with DELETE /me/sessions/{session} (the `RevokeMySession` operationId).
 	RevokeMySession(ctx context.Context, session string, params *RevokeMySessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListModelGatewayProviders 模型网关供应商配置与外部连接列表
+	//
+	// 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
+	// Sub2API）；同一类型可以有多条。凭据只返回末 4 位。本阶段只是数据与管理接口，不接入请求路由（plan-model-gateway-plugins.md §5.1、§8）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`（page_token）。
+	//
+	// Corresponds with GET /model-gateway/providers (the `ListModelGatewayProviders` operationId).
+	ListModelGatewayProviders(ctx context.Context, params *ListModelGatewayProvidersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateModelGatewayProviderWithBody 新建模型网关供应商配置或外部连接
+	//
+	// 租户管理员。`plugin_key` 决定种类且创建后不能修改：`opengent` 为自有供应商配置（`native`），需要 `upstream_provider`，
+	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
+	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
+	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
+	// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
+	// `UNAVAILABLE`（未配置密钥主密钥）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-gateway/providers (the `CreateModelGatewayProvider` operationId).
+	CreateModelGatewayProviderWithBody(ctx context.Context, params *CreateModelGatewayProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateModelGatewayProvider 新建模型网关供应商配置或外部连接
+	//
+	// 租户管理员。`plugin_key` 决定种类且创建后不能修改：`opengent` 为自有供应商配置（`native`），需要 `upstream_provider`，
+	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
+	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
+	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
+	// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
+	// `UNAVAILABLE`（未配置密钥主密钥）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-gateway/providers (the `CreateModelGatewayProvider` operationId).
+	CreateModelGatewayProvider(ctx context.Context, params *CreateModelGatewayProviderParams, body CreateModelGatewayProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteModelGatewayProvider 删除模型网关供应商配置或外部连接
+	//
+	// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Corresponds with DELETE /model-gateway/providers/{provider} (the `DeleteModelGatewayProvider` operationId).
+	DeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *DeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelGatewayProvider 模型网关供应商配置或外部连接详情
+	//
+	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。.
+	//
+	// Corresponds with GET /model-gateway/providers/{provider} (the `GetModelGatewayProvider` operationId).
+	GetModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelGatewayProviderWithBody 修改模型网关供应商配置或外部连接
+	//
+	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
+	// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider} (the `UpdateModelGatewayProvider` operationId).
+	UpdateModelGatewayProviderWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *UpdateModelGatewayProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelGatewayProvider 修改模型网关供应商配置或外部连接
+	//
+	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
+	// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider} (the `UpdateModelGatewayProvider` operationId).
+	UpdateModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *UpdateModelGatewayProviderParams, body UpdateModelGatewayProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListModelGatewayAccounts 供应商配置的账户列表
+	//
+	// 租户管理员。凭据只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/accounts (the `ListModelGatewayAccounts` operationId).
+	ListModelGatewayAccounts(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayAccountsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateModelGatewayAccountWithBody 新建账户
+	//
+	// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
+	// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}/accounts (the `CreateModelGatewayAccount` operationId).
+	CreateModelGatewayAccountWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelGatewayAccountParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateModelGatewayAccount 新建账户
+	//
+	// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
+	// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}/accounts (the `CreateModelGatewayAccount` operationId).
+	CreateModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelGatewayAccountParams, body CreateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteModelGatewayAccount 删除账户
+	//
+	// 租户管理员。同时删除其凭据。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with DELETE /model-gateway/providers/{provider}/accounts/{account} (the `DeleteModelGatewayAccount` operationId).
+	DeleteModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, account string, params *DeleteModelGatewayAccountParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelGatewayAccount 账户详情
+	//
+	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/accounts/{account} (the `GetModelGatewayAccount` operationId).
+	GetModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, account string, params *GetModelGatewayAccountParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelGatewayAccountWithBody 修改账户
+	//
+	// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
+	UpdateModelGatewayAccountWithBody(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelGatewayAccount 修改账户
+	//
+	// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
+	UpdateModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, body UpdateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListModelCatalogEntries 供应商配置的模型目录
+	//
+	// 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/models (the `ListModelCatalogEntries` operationId).
+	ListModelCatalogEntries(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelCatalogEntriesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateModelCatalogEntryWithBody 发布后端模型到模型目录
+	//
+	// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
+	// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}/models (the `CreateModelCatalogEntry` operationId).
+	CreateModelCatalogEntryWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelCatalogEntryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateModelCatalogEntry 发布后端模型到模型目录
+	//
+	// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
+	// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}/models (the `CreateModelCatalogEntry` operationId).
+	CreateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelCatalogEntryParams, body CreateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteModelCatalogEntry 删除模型目录条目
+	//
+	// 租户管理员。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Corresponds with DELETE /model-gateway/providers/{provider}/models/{model} (the `DeleteModelCatalogEntry` operationId).
+	DeleteModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *DeleteModelCatalogEntryParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelCatalogEntry 模型目录条目详情
+	//
+	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/models/{model} (the `GetModelCatalogEntry` operationId).
+	GetModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *GetModelCatalogEntryParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelCatalogEntryWithBody 修改模型目录条目
+	//
+	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
+	UpdateModelCatalogEntryWithBody(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelCatalogEntry 修改模型目录条目
+	//
+	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
+	UpdateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListModelProviders 模型供应商列表
 	//
 	// 租户管理员。API Key 只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。.
@@ -10960,6 +12258,110 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /model-providers/{provider} (the `UpdateModelProvider` operationId).
 	UpdateModelProvider(ctx context.Context, provider string, params *UpdateModelProviderParams, body UpdateModelProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListModelRouteGroups 路由组列表
+	//
+	// 租户管理员（`model_route_group.manage`；项目管理员只读已发布路由组待确认，§5.5）。返回草稿成员与发布指针。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+	//
+	// Corresponds with GET /model-route-groups (the `ListModelRouteGroups` operationId).
+	ListModelRouteGroups(ctx context.Context, params *ListModelRouteGroupsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateModelRouteGroupWithBody 新建路由组草稿
+	//
+	// 租户管理员。`name` 与 `model_slug` 在租户内唯一。`members` 的顺序即优先级（`order` 策略按顺序尝试，最多 20 个）；成员引用的
+	// 连接必须属于本租户，`(backend_model, backend_route_ref)` 必须在该连接的模型目录中且支持所选协议。草稿不参与请求路由，发布后生效。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称或模型名已存在）。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-route-groups (the `CreateModelRouteGroup` operationId).
+	CreateModelRouteGroupWithBody(ctx context.Context, params *CreateModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateModelRouteGroup 新建路由组草稿
+	//
+	// 租户管理员。`name` 与 `model_slug` 在租户内唯一。`members` 的顺序即优先级（`order` 策略按顺序尝试，最多 20 个）；成员引用的
+	// 连接必须属于本租户，`(backend_model, backend_route_ref)` 必须在该连接的模型目录中且支持所选协议。草稿不参与请求路由，发布后生效。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称或模型名已存在）。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-route-groups (the `CreateModelRouteGroup` operationId).
+	CreateModelRouteGroup(ctx context.Context, params *CreateModelRouteGroupParams, body CreateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteModelRouteGroup 删除路由组
+	//
+	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	//
+	// Corresponds with DELETE /model-route-groups/{route_group} (the `DeleteModelRouteGroup` operationId).
+	DeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelRouteGroup 路由组详情
+	//
+	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。.
+	//
+	// Corresponds with GET /model-route-groups/{route_group} (the `GetModelRouteGroup` operationId).
+	GetModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *GetModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelRouteGroupWithBody 修改路由组草稿或状态
+	//
+	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
+	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
+	UpdateModelRouteGroupWithBody(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateModelRouteGroup 修改路由组草稿或状态
+	//
+	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
+	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
+	UpdateModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, body UpdateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListModelRouteGroupRevisions 路由组的发布版本
+	//
+	// 租户管理员。按版本号从新到旧；版本内容不可修改。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	//
+	// Corresponds with GET /model-route-groups/{route_group}/revisions (the `ListModelRouteGroupRevisions` operationId).
+	ListModelRouteGroupRevisions(ctx context.Context, routeGroup ModelRouteGroupPath, params *ListModelRouteGroupRevisionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModelRouteGroupRevision 路由组发布版本详情
+	//
+	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Corresponds with GET /model-route-groups/{route_group}/revisions/{revision} (the `GetModelRouteGroupRevision` operationId).
+	GetModelRouteGroupRevision(ctx context.Context, routeGroup ModelRouteGroupPath, revision string, params *GetModelRouteGroupRevisionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PublishModelRouteGroupWithBody 发布路由组
+	//
+	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
+	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
+	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
+	PublishModelRouteGroupWithBody(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PublishModelRouteGroup 发布路由组
+	//
+	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
+	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
+	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
+	PublishModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, body PublishModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetOperation 操作进度
 	//
@@ -15983,6 +17385,413 @@ func (c *Client) RevokeMySession(ctx context.Context, session string, params *Re
 	return c.Client.Do(req)
 }
 
+// ListModelGatewayProviders 模型网关供应商配置与外部连接列表
+//
+// 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
+// Sub2API）；同一类型可以有多条。凭据只返回末 4 位。本阶段只是数据与管理接口，不接入请求路由（plan-model-gateway-plugins.md §5.1、§8）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`（page_token）。
+//
+// Corresponds with GET /model-gateway/providers (the `ListModelGatewayProviders` operationId).
+func (c *Client) ListModelGatewayProviders(ctx context.Context, params *ListModelGatewayProvidersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelGatewayProvidersRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateModelGatewayProviderWithBody 新建模型网关供应商配置或外部连接
+//
+// 租户管理员。`plugin_key` 决定种类且创建后不能修改：`opengent` 为自有供应商配置（`native`），需要 `upstream_provider`，
+// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
+// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
+// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
+// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
+// `UNAVAILABLE`（未配置密钥主密钥）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/providers (the `CreateModelGatewayProvider` operationId).
+func (c *Client) CreateModelGatewayProviderWithBody(ctx context.Context, params *CreateModelGatewayProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateModelGatewayProviderRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateModelGatewayProvider 新建模型网关供应商配置或外部连接
+//
+// 租户管理员。`plugin_key` 决定种类且创建后不能修改：`opengent` 为自有供应商配置（`native`），需要 `upstream_provider`，
+// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
+// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
+// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
+// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
+// `UNAVAILABLE`（未配置密钥主密钥）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/providers (the `CreateModelGatewayProvider` operationId).
+func (c *Client) CreateModelGatewayProvider(ctx context.Context, params *CreateModelGatewayProviderParams, body CreateModelGatewayProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateModelGatewayProviderRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteModelGatewayProvider 删除模型网关供应商配置或外部连接
+//
+// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Corresponds with DELETE /model-gateway/providers/{provider} (the `DeleteModelGatewayProvider` operationId).
+func (c *Client) DeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *DeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteModelGatewayProviderRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelGatewayProvider 模型网关供应商配置或外部连接详情
+//
+// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。.
+//
+// Corresponds with GET /model-gateway/providers/{provider} (the `GetModelGatewayProvider` operationId).
+func (c *Client) GetModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayProviderRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelGatewayProviderWithBody 修改模型网关供应商配置或外部连接
+//
+// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
+// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /model-gateway/providers/{provider} (the `UpdateModelGatewayProvider` operationId).
+func (c *Client) UpdateModelGatewayProviderWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *UpdateModelGatewayProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelGatewayProviderRequestWithBody(c.Server, provider, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelGatewayProvider 修改模型网关供应商配置或外部连接
+//
+// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
+// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /model-gateway/providers/{provider} (the `UpdateModelGatewayProvider` operationId).
+func (c *Client) UpdateModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *UpdateModelGatewayProviderParams, body UpdateModelGatewayProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelGatewayProviderRequest(c.Server, provider, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModelGatewayAccounts 供应商配置的账户列表
+//
+// 租户管理员。凭据只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Corresponds with GET /model-gateway/providers/{provider}/accounts (the `ListModelGatewayAccounts` operationId).
+func (c *Client) ListModelGatewayAccounts(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayAccountsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelGatewayAccountsRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateModelGatewayAccountWithBody 新建账户
+//
+// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
+// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/providers/{provider}/accounts (the `CreateModelGatewayAccount` operationId).
+func (c *Client) CreateModelGatewayAccountWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelGatewayAccountParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateModelGatewayAccountRequestWithBody(c.Server, provider, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateModelGatewayAccount 新建账户
+//
+// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
+// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/providers/{provider}/accounts (the `CreateModelGatewayAccount` operationId).
+func (c *Client) CreateModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelGatewayAccountParams, body CreateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateModelGatewayAccountRequest(c.Server, provider, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteModelGatewayAccount 删除账户
+//
+// 租户管理员。同时删除其凭据。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with DELETE /model-gateway/providers/{provider}/accounts/{account} (the `DeleteModelGatewayAccount` operationId).
+func (c *Client) DeleteModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, account string, params *DeleteModelGatewayAccountParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteModelGatewayAccountRequest(c.Server, provider, account, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelGatewayAccount 账户详情
+//
+// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with GET /model-gateway/providers/{provider}/accounts/{account} (the `GetModelGatewayAccount` operationId).
+func (c *Client) GetModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, account string, params *GetModelGatewayAccountParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelGatewayAccountRequest(c.Server, provider, account, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelGatewayAccountWithBody 修改账户
+//
+// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
+func (c *Client) UpdateModelGatewayAccountWithBody(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelGatewayAccountRequestWithBody(c.Server, provider, account, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelGatewayAccount 修改账户
+//
+// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
+func (c *Client) UpdateModelGatewayAccount(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, body UpdateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelGatewayAccountRequest(c.Server, provider, account, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModelCatalogEntries 供应商配置的模型目录
+//
+// 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Corresponds with GET /model-gateway/providers/{provider}/models (the `ListModelCatalogEntries` operationId).
+func (c *Client) ListModelCatalogEntries(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelCatalogEntriesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelCatalogEntriesRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateModelCatalogEntryWithBody 发布后端模型到模型目录
+//
+// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
+// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/providers/{provider}/models (the `CreateModelCatalogEntry` operationId).
+func (c *Client) CreateModelCatalogEntryWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelCatalogEntryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateModelCatalogEntryRequestWithBody(c.Server, provider, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateModelCatalogEntry 发布后端模型到模型目录
+//
+// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
+// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/providers/{provider}/models (the `CreateModelCatalogEntry` operationId).
+func (c *Client) CreateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelCatalogEntryParams, body CreateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateModelCatalogEntryRequest(c.Server, provider, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteModelCatalogEntry 删除模型目录条目
+//
+// 租户管理员。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Corresponds with DELETE /model-gateway/providers/{provider}/models/{model} (the `DeleteModelCatalogEntry` operationId).
+func (c *Client) DeleteModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *DeleteModelCatalogEntryParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteModelCatalogEntryRequest(c.Server, provider, model, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelCatalogEntry 模型目录条目详情
+//
+// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with GET /model-gateway/providers/{provider}/models/{model} (the `GetModelCatalogEntry` operationId).
+func (c *Client) GetModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *GetModelCatalogEntryParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelCatalogEntryRequest(c.Server, provider, model, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelCatalogEntryWithBody 修改模型目录条目
+//
+// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
+func (c *Client) UpdateModelCatalogEntryWithBody(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelCatalogEntryRequestWithBody(c.Server, provider, model, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelCatalogEntry 修改模型目录条目
+//
+// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
+func (c *Client) UpdateModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelCatalogEntryRequest(c.Server, provider, model, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListModelProviders 模型供应商列表
 //
 // 租户管理员。API Key 只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。.
@@ -16110,6 +17919,220 @@ func (c *Client) UpdateModelProviderWithBody(ctx context.Context, provider strin
 // Corresponds with PATCH /model-providers/{provider} (the `UpdateModelProvider` operationId).
 func (c *Client) UpdateModelProvider(ctx context.Context, provider string, params *UpdateModelProviderParams, body UpdateModelProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateModelProviderRequest(c.Server, provider, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModelRouteGroups 路由组列表
+//
+// 租户管理员（`model_route_group.manage`；项目管理员只读已发布路由组待确认，§5.5）。返回草稿成员与发布指针。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /model-route-groups (the `ListModelRouteGroups` operationId).
+func (c *Client) ListModelRouteGroups(ctx context.Context, params *ListModelRouteGroupsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelRouteGroupsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateModelRouteGroupWithBody 新建路由组草稿
+//
+// 租户管理员。`name` 与 `model_slug` 在租户内唯一。`members` 的顺序即优先级（`order` 策略按顺序尝试，最多 20 个）；成员引用的
+// 连接必须属于本租户，`(backend_model, backend_route_ref)` 必须在该连接的模型目录中且支持所选协议。草稿不参与请求路由，发布后生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称或模型名已存在）。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-route-groups (the `CreateModelRouteGroup` operationId).
+func (c *Client) CreateModelRouteGroupWithBody(ctx context.Context, params *CreateModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateModelRouteGroupRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateModelRouteGroup 新建路由组草稿
+//
+// 租户管理员。`name` 与 `model_slug` 在租户内唯一。`members` 的顺序即优先级（`order` 策略按顺序尝试，最多 20 个）；成员引用的
+// 连接必须属于本租户，`(backend_model, backend_route_ref)` 必须在该连接的模型目录中且支持所选协议。草稿不参与请求路由，发布后生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称或模型名已存在）。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-route-groups (the `CreateModelRouteGroup` operationId).
+func (c *Client) CreateModelRouteGroup(ctx context.Context, params *CreateModelRouteGroupParams, body CreateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateModelRouteGroupRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteModelRouteGroup 删除路由组
+//
+// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+//
+// Corresponds with DELETE /model-route-groups/{route_group} (the `DeleteModelRouteGroup` operationId).
+func (c *Client) DeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteModelRouteGroupRequest(c.Server, routeGroup, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelRouteGroup 路由组详情
+//
+// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。.
+//
+// Corresponds with GET /model-route-groups/{route_group} (the `GetModelRouteGroup` operationId).
+func (c *Client) GetModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *GetModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelRouteGroupRequest(c.Server, routeGroup, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelRouteGroupWithBody 修改路由组草稿或状态
+//
+// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
+// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
+func (c *Client) UpdateModelRouteGroupWithBody(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelRouteGroupRequestWithBody(c.Server, routeGroup, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateModelRouteGroup 修改路由组草稿或状态
+//
+// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
+// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
+func (c *Client) UpdateModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, body UpdateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateModelRouteGroupRequest(c.Server, routeGroup, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModelRouteGroupRevisions 路由组的发布版本
+//
+// 租户管理员。按版本号从新到旧；版本内容不可修改。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Corresponds with GET /model-route-groups/{route_group}/revisions (the `ListModelRouteGroupRevisions` operationId).
+func (c *Client) ListModelRouteGroupRevisions(ctx context.Context, routeGroup ModelRouteGroupPath, params *ListModelRouteGroupRevisionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelRouteGroupRevisionsRequest(c.Server, routeGroup, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModelRouteGroupRevision 路由组发布版本详情
+//
+// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Corresponds with GET /model-route-groups/{route_group}/revisions/{revision} (the `GetModelRouteGroupRevision` operationId).
+func (c *Client) GetModelRouteGroupRevision(ctx context.Context, routeGroup ModelRouteGroupPath, revision string, params *GetModelRouteGroupRevisionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModelRouteGroupRevisionRequest(c.Server, routeGroup, revision, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PublishModelRouteGroupWithBody 发布路由组
+//
+// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
+// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
+// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
+func (c *Client) PublishModelRouteGroupWithBody(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPublishModelRouteGroupRequestWithBody(c.Server, routeGroup, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PublishModelRouteGroup 发布路由组
+//
+// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
+// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
+// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
+func (c *Client) PublishModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, body PublishModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPublishModelRouteGroupRequest(c.Server, routeGroup, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -26765,6 +28788,1033 @@ func NewRevokeMySessionRequest(server string, session string, params *RevokeMySe
 	return req, nil
 }
 
+// NewListModelGatewayProvidersRequest constructs an http.Request for the ListModelGatewayProviders method
+func NewListModelGatewayProvidersRequest(server string, params *ListModelGatewayProvidersParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateModelGatewayProviderRequest calls the generic CreateModelGatewayProvider builder with application/json body
+func NewCreateModelGatewayProviderRequest(server string, params *CreateModelGatewayProviderParams, body CreateModelGatewayProviderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateModelGatewayProviderRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateModelGatewayProviderRequestWithBody constructs an http.Request for the CreateModelGatewayProvider method, with any body, and a specified content type
+func NewCreateModelGatewayProviderRequestWithBody(server string, params *CreateModelGatewayProviderParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteModelGatewayProviderRequest constructs an http.Request for the DeleteModelGatewayProvider method
+func NewDeleteModelGatewayProviderRequest(server string, provider ModelGatewayProviderPath, params *DeleteModelGatewayProviderParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetModelGatewayProviderRequest constructs an http.Request for the GetModelGatewayProvider method
+func NewGetModelGatewayProviderRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateModelGatewayProviderRequest calls the generic UpdateModelGatewayProvider builder with application/json body
+func NewUpdateModelGatewayProviderRequest(server string, provider ModelGatewayProviderPath, params *UpdateModelGatewayProviderParams, body UpdateModelGatewayProviderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateModelGatewayProviderRequestWithBody(server, provider, params, "application/json", bodyReader)
+}
+
+// NewUpdateModelGatewayProviderRequestWithBody constructs an http.Request for the UpdateModelGatewayProvider method, with any body, and a specified content type
+func NewUpdateModelGatewayProviderRequestWithBody(server string, provider ModelGatewayProviderPath, params *UpdateModelGatewayProviderParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListModelGatewayAccountsRequest constructs an http.Request for the ListModelGatewayAccounts method
+func NewListModelGatewayAccountsRequest(server string, provider ModelGatewayProviderPath, params *ListModelGatewayAccountsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/accounts", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateModelGatewayAccountRequest calls the generic CreateModelGatewayAccount builder with application/json body
+func NewCreateModelGatewayAccountRequest(server string, provider ModelGatewayProviderPath, params *CreateModelGatewayAccountParams, body CreateModelGatewayAccountJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateModelGatewayAccountRequestWithBody(server, provider, params, "application/json", bodyReader)
+}
+
+// NewCreateModelGatewayAccountRequestWithBody constructs an http.Request for the CreateModelGatewayAccount method, with any body, and a specified content type
+func NewCreateModelGatewayAccountRequestWithBody(server string, provider ModelGatewayProviderPath, params *CreateModelGatewayAccountParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/accounts", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteModelGatewayAccountRequest constructs an http.Request for the DeleteModelGatewayAccount method
+func NewDeleteModelGatewayAccountRequest(server string, provider ModelGatewayProviderPath, account string, params *DeleteModelGatewayAccountParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "account", account, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/accounts/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetModelGatewayAccountRequest constructs an http.Request for the GetModelGatewayAccount method
+func NewGetModelGatewayAccountRequest(server string, provider ModelGatewayProviderPath, account string, params *GetModelGatewayAccountParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "account", account, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/accounts/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateModelGatewayAccountRequest calls the generic UpdateModelGatewayAccount builder with application/json body
+func NewUpdateModelGatewayAccountRequest(server string, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, body UpdateModelGatewayAccountJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateModelGatewayAccountRequestWithBody(server, provider, account, params, "application/json", bodyReader)
+}
+
+// NewUpdateModelGatewayAccountRequestWithBody constructs an http.Request for the UpdateModelGatewayAccount method, with any body, and a specified content type
+func NewUpdateModelGatewayAccountRequestWithBody(server string, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "account", account, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/accounts/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListModelCatalogEntriesRequest constructs an http.Request for the ListModelCatalogEntries method
+func NewListModelCatalogEntriesRequest(server string, provider ModelGatewayProviderPath, params *ListModelCatalogEntriesParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/models", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateModelCatalogEntryRequest calls the generic CreateModelCatalogEntry builder with application/json body
+func NewCreateModelCatalogEntryRequest(server string, provider ModelGatewayProviderPath, params *CreateModelCatalogEntryParams, body CreateModelCatalogEntryJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateModelCatalogEntryRequestWithBody(server, provider, params, "application/json", bodyReader)
+}
+
+// NewCreateModelCatalogEntryRequestWithBody constructs an http.Request for the CreateModelCatalogEntry method, with any body, and a specified content type
+func NewCreateModelCatalogEntryRequestWithBody(server string, provider ModelGatewayProviderPath, params *CreateModelCatalogEntryParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/models", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteModelCatalogEntryRequest constructs an http.Request for the DeleteModelCatalogEntry method
+func NewDeleteModelCatalogEntryRequest(server string, provider ModelGatewayProviderPath, model string, params *DeleteModelCatalogEntryParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "model", model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/models/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetModelCatalogEntryRequest constructs an http.Request for the GetModelCatalogEntry method
+func NewGetModelCatalogEntryRequest(server string, provider ModelGatewayProviderPath, model string, params *GetModelCatalogEntryParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "model", model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/models/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateModelCatalogEntryRequest calls the generic UpdateModelCatalogEntry builder with application/json body
+func NewUpdateModelCatalogEntryRequest(server string, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateModelCatalogEntryRequestWithBody(server, provider, model, params, "application/json", bodyReader)
+}
+
+// NewUpdateModelCatalogEntryRequestWithBody constructs an http.Request for the UpdateModelCatalogEntry method, with any body, and a specified content type
+func NewUpdateModelCatalogEntryRequestWithBody(server string, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "model", model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/models/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewListModelProvidersRequest constructs an http.Request for the ListModelProviders method
 func NewListModelProvidersRequest(server string, params *ListModelProvidersParams) (*http.Request, error) {
 	var err error
@@ -27012,6 +30062,536 @@ func NewUpdateModelProviderRequestWithBody(server string, provider string, param
 	}
 
 	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListModelRouteGroupsRequest constructs an http.Request for the ListModelRouteGroups method
+func NewListModelRouteGroupsRequest(server string, params *ListModelRouteGroupsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateModelRouteGroupRequest calls the generic CreateModelRouteGroup builder with application/json body
+func NewCreateModelRouteGroupRequest(server string, params *CreateModelRouteGroupParams, body CreateModelRouteGroupJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateModelRouteGroupRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateModelRouteGroupRequestWithBody constructs an http.Request for the CreateModelRouteGroup method, with any body, and a specified content type
+func NewCreateModelRouteGroupRequestWithBody(server string, params *CreateModelRouteGroupParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteModelRouteGroupRequest constructs an http.Request for the DeleteModelRouteGroup method
+func NewDeleteModelRouteGroupRequest(server string, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_group", routeGroup, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetModelRouteGroupRequest constructs an http.Request for the GetModelRouteGroup method
+func NewGetModelRouteGroupRequest(server string, routeGroup ModelRouteGroupPath, params *GetModelRouteGroupParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_group", routeGroup, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateModelRouteGroupRequest calls the generic UpdateModelRouteGroup builder with application/json body
+func NewUpdateModelRouteGroupRequest(server string, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, body UpdateModelRouteGroupJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateModelRouteGroupRequestWithBody(server, routeGroup, params, "application/json", bodyReader)
+}
+
+// NewUpdateModelRouteGroupRequestWithBody constructs an http.Request for the UpdateModelRouteGroup method, with any body, and a specified content type
+func NewUpdateModelRouteGroupRequestWithBody(server string, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_group", routeGroup, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListModelRouteGroupRevisionsRequest constructs an http.Request for the ListModelRouteGroupRevisions method
+func NewListModelRouteGroupRevisionsRequest(server string, routeGroup ModelRouteGroupPath, params *ListModelRouteGroupRevisionsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_group", routeGroup, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups/%s/revisions", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetModelRouteGroupRevisionRequest constructs an http.Request for the GetModelRouteGroupRevision method
+func NewGetModelRouteGroupRevisionRequest(server string, routeGroup ModelRouteGroupPath, revision string, params *GetModelRouteGroupRevisionParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_group", routeGroup, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "revision", revision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups/%s/revisions/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewPublishModelRouteGroupRequest calls the generic PublishModelRouteGroup builder with application/json body
+func NewPublishModelRouteGroupRequest(server string, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, body PublishModelRouteGroupJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPublishModelRouteGroupRequestWithBody(server, routeGroup, params, "application/json", bodyReader)
+}
+
+// NewPublishModelRouteGroupRequestWithBody constructs an http.Request for the PublishModelRouteGroup method, with any body, and a specified content type
+func NewPublishModelRouteGroupRequestWithBody(server string, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_group", routeGroup, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups/%s:publish", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -36317,6 +39897,221 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /me/sessions/{session} (the `RevokeMySession` operationId).
 	RevokeMySessionWithResponse(ctx context.Context, session string, params *RevokeMySessionParams, reqEditors ...RequestEditorFn) (*RevokeMySessionResp, error)
 
+	// ListModelGatewayProvidersWithResponse 模型网关供应商配置与外部连接列表
+	//
+	// 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
+	// Sub2API）；同一类型可以有多条。凭据只返回末 4 位。本阶段只是数据与管理接口，不接入请求路由（plan-model-gateway-plugins.md §5.1、§8）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`（page_token）。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers (the `ListModelGatewayProviders` operationId).
+	ListModelGatewayProvidersWithResponse(ctx context.Context, params *ListModelGatewayProvidersParams, reqEditors ...RequestEditorFn) (*ListModelGatewayProvidersResp, error)
+
+	// CreateModelGatewayProviderWithBodyWithResponse 新建模型网关供应商配置或外部连接
+	//
+	// 租户管理员。`plugin_key` 决定种类且创建后不能修改：`opengent` 为自有供应商配置（`native`），需要 `upstream_provider`，
+	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
+	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
+	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
+	// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
+	// `UNAVAILABLE`（未配置密钥主密钥）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers (the `CreateModelGatewayProvider` operationId).
+	CreateModelGatewayProviderWithBodyWithResponse(ctx context.Context, params *CreateModelGatewayProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelGatewayProviderResp, error)
+
+	// CreateModelGatewayProviderWithResponse 新建模型网关供应商配置或外部连接
+	//
+	// 租户管理员。`plugin_key` 决定种类且创建后不能修改：`opengent` 为自有供应商配置（`native`），需要 `upstream_provider`，
+	// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
+	// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
+	// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
+	// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
+	// `UNAVAILABLE`（未配置密钥主密钥）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers (the `CreateModelGatewayProvider` operationId).
+	CreateModelGatewayProviderWithResponse(ctx context.Context, params *CreateModelGatewayProviderParams, body CreateModelGatewayProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateModelGatewayProviderResp, error)
+
+	// DeleteModelGatewayProviderWithResponse 删除模型网关供应商配置或外部连接
+	//
+	// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /model-gateway/providers/{provider} (the `DeleteModelGatewayProvider` operationId).
+	DeleteModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *DeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*DeleteModelGatewayProviderResp, error)
+
+	// GetModelGatewayProviderWithResponse 模型网关供应商配置或外部连接详情
+	//
+	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider} (the `GetModelGatewayProvider` operationId).
+	GetModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderResp, error)
+
+	// UpdateModelGatewayProviderWithBodyWithResponse 修改模型网关供应商配置或外部连接
+	//
+	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
+	// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider} (the `UpdateModelGatewayProvider` operationId).
+	UpdateModelGatewayProviderWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *UpdateModelGatewayProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelGatewayProviderResp, error)
+
+	// UpdateModelGatewayProviderWithResponse 修改模型网关供应商配置或外部连接
+	//
+	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
+	// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider} (the `UpdateModelGatewayProvider` operationId).
+	UpdateModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *UpdateModelGatewayProviderParams, body UpdateModelGatewayProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayProviderResp, error)
+
+	// ListModelGatewayAccountsWithResponse 供应商配置的账户列表
+	//
+	// 租户管理员。凭据只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/accounts (the `ListModelGatewayAccounts` operationId).
+	ListModelGatewayAccountsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayAccountsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayAccountsResp, error)
+
+	// CreateModelGatewayAccountWithBodyWithResponse 新建账户
+	//
+	// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
+	// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}/accounts (the `CreateModelGatewayAccount` operationId).
+	CreateModelGatewayAccountWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelGatewayAccountParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelGatewayAccountResp, error)
+
+	// CreateModelGatewayAccountWithResponse 新建账户
+	//
+	// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
+	// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}/accounts (the `CreateModelGatewayAccount` operationId).
+	CreateModelGatewayAccountWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelGatewayAccountParams, body CreateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateModelGatewayAccountResp, error)
+
+	// DeleteModelGatewayAccountWithResponse 删除账户
+	//
+	// 租户管理员。同时删除其凭据。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /model-gateway/providers/{provider}/accounts/{account} (the `DeleteModelGatewayAccount` operationId).
+	DeleteModelGatewayAccountWithResponse(ctx context.Context, provider ModelGatewayProviderPath, account string, params *DeleteModelGatewayAccountParams, reqEditors ...RequestEditorFn) (*DeleteModelGatewayAccountResp, error)
+
+	// GetModelGatewayAccountWithResponse 账户详情
+	//
+	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/accounts/{account} (the `GetModelGatewayAccount` operationId).
+	GetModelGatewayAccountWithResponse(ctx context.Context, provider ModelGatewayProviderPath, account string, params *GetModelGatewayAccountParams, reqEditors ...RequestEditorFn) (*GetModelGatewayAccountResp, error)
+
+	// UpdateModelGatewayAccountWithBodyWithResponse 修改账户
+	//
+	// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
+	UpdateModelGatewayAccountWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelGatewayAccountResp, error)
+
+	// UpdateModelGatewayAccountWithResponse 修改账户
+	//
+	// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
+	UpdateModelGatewayAccountWithResponse(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, body UpdateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayAccountResp, error)
+
+	// ListModelCatalogEntriesWithResponse 供应商配置的模型目录
+	//
+	// 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/models (the `ListModelCatalogEntries` operationId).
+	ListModelCatalogEntriesWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelCatalogEntriesParams, reqEditors ...RequestEditorFn) (*ListModelCatalogEntriesResp, error)
+
+	// CreateModelCatalogEntryWithBodyWithResponse 发布后端模型到模型目录
+	//
+	// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
+	// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}/models (the `CreateModelCatalogEntry` operationId).
+	CreateModelCatalogEntryWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelCatalogEntryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelCatalogEntryResp, error)
+
+	// CreateModelCatalogEntryWithResponse 发布后端模型到模型目录
+	//
+	// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
+	// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/providers/{provider}/models (the `CreateModelCatalogEntry` operationId).
+	CreateModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelCatalogEntryParams, body CreateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateModelCatalogEntryResp, error)
+
+	// DeleteModelCatalogEntryWithResponse 删除模型目录条目
+	//
+	// 租户管理员。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /model-gateway/providers/{provider}/models/{model} (the `DeleteModelCatalogEntry` operationId).
+	DeleteModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *DeleteModelCatalogEntryParams, reqEditors ...RequestEditorFn) (*DeleteModelCatalogEntryResp, error)
+
+	// GetModelCatalogEntryWithResponse 模型目录条目详情
+	//
+	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-gateway/providers/{provider}/models/{model} (the `GetModelCatalogEntry` operationId).
+	GetModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *GetModelCatalogEntryParams, reqEditors ...RequestEditorFn) (*GetModelCatalogEntryResp, error)
+
+	// UpdateModelCatalogEntryWithBodyWithResponse 修改模型目录条目
+	//
+	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
+	UpdateModelCatalogEntryWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelCatalogEntryResp, error)
+
+	// UpdateModelCatalogEntryWithResponse 修改模型目录条目
+	//
+	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
+	UpdateModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelCatalogEntryResp, error)
+
 	// ListModelProvidersWithResponse 模型供应商列表
 	//
 	// 租户管理员。API Key 只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。.
@@ -36389,6 +40184,120 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /model-providers/{provider} (the `UpdateModelProvider` operationId).
 	UpdateModelProviderWithResponse(ctx context.Context, provider string, params *UpdateModelProviderParams, body UpdateModelProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelProviderResp, error)
+
+	// ListModelRouteGroupsWithResponse 路由组列表
+	//
+	// 租户管理员（`model_route_group.manage`；项目管理员只读已发布路由组待确认，§5.5）。返回草稿成员与发布指针。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-route-groups (the `ListModelRouteGroups` operationId).
+	ListModelRouteGroupsWithResponse(ctx context.Context, params *ListModelRouteGroupsParams, reqEditors ...RequestEditorFn) (*ListModelRouteGroupsResp, error)
+
+	// CreateModelRouteGroupWithBodyWithResponse 新建路由组草稿
+	//
+	// 租户管理员。`name` 与 `model_slug` 在租户内唯一。`members` 的顺序即优先级（`order` 策略按顺序尝试，最多 20 个）；成员引用的
+	// 连接必须属于本租户，`(backend_model, backend_route_ref)` 必须在该连接的模型目录中且支持所选协议。草稿不参与请求路由，发布后生效。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称或模型名已存在）。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-route-groups (the `CreateModelRouteGroup` operationId).
+	CreateModelRouteGroupWithBodyWithResponse(ctx context.Context, params *CreateModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelRouteGroupResp, error)
+
+	// CreateModelRouteGroupWithResponse 新建路由组草稿
+	//
+	// 租户管理员。`name` 与 `model_slug` 在租户内唯一。`members` 的顺序即优先级（`order` 策略按顺序尝试，最多 20 个）；成员引用的
+	// 连接必须属于本租户，`(backend_model, backend_route_ref)` 必须在该连接的模型目录中且支持所选协议。草稿不参与请求路由，发布后生效。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称或模型名已存在）。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-route-groups (the `CreateModelRouteGroup` operationId).
+	CreateModelRouteGroupWithResponse(ctx context.Context, params *CreateModelRouteGroupParams, body CreateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateModelRouteGroupResp, error)
+
+	// DeleteModelRouteGroupWithResponse 删除路由组
+	//
+	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /model-route-groups/{route_group} (the `DeleteModelRouteGroup` operationId).
+	DeleteModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*DeleteModelRouteGroupResp, error)
+
+	// GetModelRouteGroupWithResponse 路由组详情
+	//
+	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-route-groups/{route_group} (the `GetModelRouteGroup` operationId).
+	GetModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *GetModelRouteGroupParams, reqEditors ...RequestEditorFn) (*GetModelRouteGroupResp, error)
+
+	// UpdateModelRouteGroupWithBodyWithResponse 修改路由组草稿或状态
+	//
+	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
+	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
+	UpdateModelRouteGroupWithBodyWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelRouteGroupResp, error)
+
+	// UpdateModelRouteGroupWithResponse 修改路由组草稿或状态
+	//
+	// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
+	// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
+	// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
+	UpdateModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, body UpdateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelRouteGroupResp, error)
+
+	// ListModelRouteGroupRevisionsWithResponse 路由组的发布版本
+	//
+	// 租户管理员。按版本号从新到旧；版本内容不可修改。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-route-groups/{route_group}/revisions (the `ListModelRouteGroupRevisions` operationId).
+	ListModelRouteGroupRevisionsWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *ListModelRouteGroupRevisionsParams, reqEditors ...RequestEditorFn) (*ListModelRouteGroupRevisionsResp, error)
+
+	// GetModelRouteGroupRevisionWithResponse 路由组发布版本详情
+	//
+	// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /model-route-groups/{route_group}/revisions/{revision} (the `GetModelRouteGroupRevision` operationId).
+	GetModelRouteGroupRevisionWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, revision string, params *GetModelRouteGroupRevisionParams, reqEditors ...RequestEditorFn) (*GetModelRouteGroupRevisionResp, error)
+
+	// PublishModelRouteGroupWithBodyWithResponse 发布路由组
+	//
+	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
+	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
+	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
+	PublishModelRouteGroupWithBodyWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PublishModelRouteGroupResp, error)
+
+	// PublishModelRouteGroupWithResponse 发布路由组
+	//
+	// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
+	// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
+	// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
+	PublishModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, body PublishModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*PublishModelRouteGroupResp, error)
 
 	// GetOperationWithResponse 操作进度
 	//
@@ -46239,6 +50148,1055 @@ func (r RevokeMySessionResp) ContentType() string {
 	return ""
 }
 
+type ListModelGatewayProvidersResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayProviderList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelGatewayProvidersResp) GetJSON200() *ModelGatewayProviderList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListModelGatewayProvidersResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelGatewayProvidersResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelGatewayProvidersResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListModelGatewayProvidersResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelGatewayProvidersResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelGatewayProvidersResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelGatewayProvidersResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelGatewayProvidersResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateModelGatewayProviderResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ModelGatewayProvider
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateModelGatewayProviderResp) GetJSON201() *ModelGatewayProvider {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateModelGatewayProviderResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateModelGatewayProviderResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateModelGatewayProviderResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateModelGatewayProviderResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateModelGatewayProviderResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CreateModelGatewayProviderResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateModelGatewayProviderResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateModelGatewayProviderResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateModelGatewayProviderResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateModelGatewayProviderResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteModelGatewayProviderResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteModelGatewayProviderResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteModelGatewayProviderResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteModelGatewayProviderResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteModelGatewayProviderResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteModelGatewayProviderResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteModelGatewayProviderResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteModelGatewayProviderResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteModelGatewayProviderResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelGatewayProviderResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayProvider
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayProviderResp) GetJSON200() *ModelGatewayProvider {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayProviderResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayProviderResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayProviderResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayProviderResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayProviderResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayProviderResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayProviderResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateModelGatewayProviderResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayProvider
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateModelGatewayProviderResp) GetJSON200() *ModelGatewayProvider {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateModelGatewayProviderResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateModelGatewayProviderResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateModelGatewayProviderResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateModelGatewayProviderResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateModelGatewayProviderResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r UpdateModelGatewayProviderResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateModelGatewayProviderResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateModelGatewayProviderResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateModelGatewayProviderResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateModelGatewayProviderResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListModelGatewayAccountsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayAccountList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelGatewayAccountsResp) GetJSON200() *ModelGatewayAccountList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListModelGatewayAccountsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelGatewayAccountsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelGatewayAccountsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListModelGatewayAccountsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelGatewayAccountsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelGatewayAccountsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelGatewayAccountsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelGatewayAccountsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateModelGatewayAccountResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ModelGatewayAccount
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateModelGatewayAccountResp) GetJSON201() *ModelGatewayAccount {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateModelGatewayAccountResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateModelGatewayAccountResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateModelGatewayAccountResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateModelGatewayAccountResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateModelGatewayAccountResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CreateModelGatewayAccountResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateModelGatewayAccountResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateModelGatewayAccountResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateModelGatewayAccountResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateModelGatewayAccountResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteModelGatewayAccountResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteModelGatewayAccountResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteModelGatewayAccountResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteModelGatewayAccountResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteModelGatewayAccountResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteModelGatewayAccountResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteModelGatewayAccountResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteModelGatewayAccountResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelGatewayAccountResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayAccount
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelGatewayAccountResp) GetJSON200() *ModelGatewayAccount {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelGatewayAccountResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelGatewayAccountResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelGatewayAccountResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelGatewayAccountResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelGatewayAccountResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelGatewayAccountResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelGatewayAccountResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateModelGatewayAccountResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayAccount
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateModelGatewayAccountResp) GetJSON200() *ModelGatewayAccount {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateModelGatewayAccountResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateModelGatewayAccountResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateModelGatewayAccountResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateModelGatewayAccountResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateModelGatewayAccountResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r UpdateModelGatewayAccountResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateModelGatewayAccountResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateModelGatewayAccountResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateModelGatewayAccountResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateModelGatewayAccountResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListModelCatalogEntriesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelCatalogEntryList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelCatalogEntriesResp) GetJSON200() *ModelCatalogEntryList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListModelCatalogEntriesResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelCatalogEntriesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelCatalogEntriesResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListModelCatalogEntriesResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelCatalogEntriesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelCatalogEntriesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelCatalogEntriesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelCatalogEntriesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateModelCatalogEntryResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ModelCatalogEntry
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateModelCatalogEntryResp) GetJSON201() *ModelCatalogEntry {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateModelCatalogEntryResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateModelCatalogEntryResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateModelCatalogEntryResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateModelCatalogEntryResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateModelCatalogEntryResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateModelCatalogEntryResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateModelCatalogEntryResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateModelCatalogEntryResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateModelCatalogEntryResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteModelCatalogEntryResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteModelCatalogEntryResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteModelCatalogEntryResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteModelCatalogEntryResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteModelCatalogEntryResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteModelCatalogEntryResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteModelCatalogEntryResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteModelCatalogEntryResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteModelCatalogEntryResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelCatalogEntryResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelCatalogEntry
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelCatalogEntryResp) GetJSON200() *ModelCatalogEntry {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelCatalogEntryResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelCatalogEntryResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelCatalogEntryResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelCatalogEntryResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelCatalogEntryResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelCatalogEntryResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelCatalogEntryResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateModelCatalogEntryResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelCatalogEntry
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateModelCatalogEntryResp) GetJSON200() *ModelCatalogEntry {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateModelCatalogEntryResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateModelCatalogEntryResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateModelCatalogEntryResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateModelCatalogEntryResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateModelCatalogEntryResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateModelCatalogEntryResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateModelCatalogEntryResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateModelCatalogEntryResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListModelProvidersResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -46585,6 +51543,558 @@ func (r UpdateModelProviderResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateModelProviderResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListModelRouteGroupsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelRouteGroupList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelRouteGroupsResp) GetJSON200() *ModelRouteGroupList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListModelRouteGroupsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelRouteGroupsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelRouteGroupsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListModelRouteGroupsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelRouteGroupsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelRouteGroupsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelRouteGroupsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelRouteGroupsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateModelRouteGroupResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ModelRouteGroup
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateModelRouteGroupResp) GetJSON201() *ModelRouteGroup {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateModelRouteGroupResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateModelRouteGroupResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateModelRouteGroupResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateModelRouteGroupResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateModelRouteGroupResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateModelRouteGroupResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateModelRouteGroupResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateModelRouteGroupResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateModelRouteGroupResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteModelRouteGroupResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DeleteModelRouteGroupResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DeleteModelRouteGroupResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DeleteModelRouteGroupResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeleteModelRouteGroupResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteModelRouteGroupResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteModelRouteGroupResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteModelRouteGroupResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteModelRouteGroupResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelRouteGroupResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelRouteGroup
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelRouteGroupResp) GetJSON200() *ModelRouteGroup {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelRouteGroupResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelRouteGroupResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelRouteGroupResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelRouteGroupResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelRouteGroupResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelRouteGroupResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelRouteGroupResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateModelRouteGroupResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelRouteGroup
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateModelRouteGroupResp) GetJSON200() *ModelRouteGroup {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateModelRouteGroupResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateModelRouteGroupResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateModelRouteGroupResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateModelRouteGroupResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateModelRouteGroupResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateModelRouteGroupResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateModelRouteGroupResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateModelRouteGroupResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateModelRouteGroupResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListModelRouteGroupRevisionsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelRouteRevisionList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelRouteGroupRevisionsResp) GetJSON200() *ModelRouteRevisionList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListModelRouteGroupRevisionsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelRouteGroupRevisionsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelRouteGroupRevisionsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListModelRouteGroupRevisionsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelRouteGroupRevisionsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelRouteGroupRevisionsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelRouteGroupRevisionsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelRouteGroupRevisionsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModelRouteGroupRevisionResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelRouteRevision
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModelRouteGroupRevisionResp) GetJSON200() *ModelRouteRevision {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetModelRouteGroupRevisionResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetModelRouteGroupRevisionResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetModelRouteGroupRevisionResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModelRouteGroupRevisionResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModelRouteGroupRevisionResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModelRouteGroupRevisionResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModelRouteGroupRevisionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PublishModelRouteGroupResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PublishModelRouteGroupResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PublishModelRouteGroupResp) GetJSON200() *PublishModelRouteGroupResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PublishModelRouteGroupResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PublishModelRouteGroupResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PublishModelRouteGroupResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PublishModelRouteGroupResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PublishModelRouteGroupResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r PublishModelRouteGroupResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PublishModelRouteGroupResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PublishModelRouteGroupResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PublishModelRouteGroupResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -58073,6 +63583,347 @@ func (c *ClientWithResponses) RevokeMySessionWithResponse(ctx context.Context, s
 	return ParseRevokeMySessionResp(rsp)
 }
 
+// ListModelGatewayProvidersWithResponse 模型网关供应商配置与外部连接列表
+//
+// 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
+// Sub2API）；同一类型可以有多条。凭据只返回末 4 位。本阶段只是数据与管理接口，不接入请求路由（plan-model-gateway-plugins.md §5.1、§8）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`（page_token）。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers (the `ListModelGatewayProviders` operationId).
+func (c *ClientWithResponses) ListModelGatewayProvidersWithResponse(ctx context.Context, params *ListModelGatewayProvidersParams, reqEditors ...RequestEditorFn) (*ListModelGatewayProvidersResp, error) {
+	rsp, err := c.ListModelGatewayProviders(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelGatewayProvidersResp(rsp)
+}
+
+// CreateModelGatewayProviderWithBodyWithResponse 新建模型网关供应商配置或外部连接
+//
+// 租户管理员。`plugin_key` 决定种类且创建后不能修改：`opengent` 为自有供应商配置（`native`），需要 `upstream_provider`，
+// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
+// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
+// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
+// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
+// `UNAVAILABLE`（未配置密钥主密钥）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers (the `CreateModelGatewayProvider` operationId).
+func (c *ClientWithResponses) CreateModelGatewayProviderWithBodyWithResponse(ctx context.Context, params *CreateModelGatewayProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelGatewayProviderResp, error) {
+	rsp, err := c.CreateModelGatewayProviderWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateModelGatewayProviderResp(rsp)
+}
+
+// CreateModelGatewayProviderWithResponse 新建模型网关供应商配置或外部连接
+//
+// 租户管理员。`plugin_key` 决定种类且创建后不能修改：`opengent` 为自有供应商配置（`native`），需要 `upstream_provider`，
+// 可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
+// （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
+// `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
+// 地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
+// `UNAVAILABLE`（未配置密钥主密钥）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers (the `CreateModelGatewayProvider` operationId).
+func (c *ClientWithResponses) CreateModelGatewayProviderWithResponse(ctx context.Context, params *CreateModelGatewayProviderParams, body CreateModelGatewayProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateModelGatewayProviderResp, error) {
+	rsp, err := c.CreateModelGatewayProvider(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateModelGatewayProviderResp(rsp)
+}
+
+// DeleteModelGatewayProviderWithResponse 删除模型网关供应商配置或外部连接
+//
+// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /model-gateway/providers/{provider} (the `DeleteModelGatewayProvider` operationId).
+func (c *ClientWithResponses) DeleteModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *DeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*DeleteModelGatewayProviderResp, error) {
+	rsp, err := c.DeleteModelGatewayProvider(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteModelGatewayProviderResp(rsp)
+}
+
+// GetModelGatewayProviderWithResponse 模型网关供应商配置或外部连接详情
+//
+// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider} (the `GetModelGatewayProvider` operationId).
+func (c *ClientWithResponses) GetModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderResp, error) {
+	rsp, err := c.GetModelGatewayProvider(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayProviderResp(rsp)
+}
+
+// UpdateModelGatewayProviderWithBodyWithResponse 修改模型网关供应商配置或外部连接
+//
+// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
+// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /model-gateway/providers/{provider} (the `UpdateModelGatewayProvider` operationId).
+func (c *ClientWithResponses) UpdateModelGatewayProviderWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *UpdateModelGatewayProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelGatewayProviderResp, error) {
+	rsp, err := c.UpdateModelGatewayProviderWithBody(ctx, provider, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelGatewayProviderResp(rsp)
+}
+
+// UpdateModelGatewayProviderWithResponse 修改模型网关供应商配置或外部连接
+//
+// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
+// 指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /model-gateway/providers/{provider} (the `UpdateModelGatewayProvider` operationId).
+func (c *ClientWithResponses) UpdateModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *UpdateModelGatewayProviderParams, body UpdateModelGatewayProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayProviderResp, error) {
+	rsp, err := c.UpdateModelGatewayProvider(ctx, provider, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelGatewayProviderResp(rsp)
+}
+
+// ListModelGatewayAccountsWithResponse 供应商配置的账户列表
+//
+// 租户管理员。凭据只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/accounts (the `ListModelGatewayAccounts` operationId).
+func (c *ClientWithResponses) ListModelGatewayAccountsWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelGatewayAccountsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayAccountsResp, error) {
+	rsp, err := c.ListModelGatewayAccounts(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelGatewayAccountsResp(rsp)
+}
+
+// CreateModelGatewayAccountWithBodyWithResponse 新建账户
+//
+// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
+// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}/accounts (the `CreateModelGatewayAccount` operationId).
+func (c *ClientWithResponses) CreateModelGatewayAccountWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelGatewayAccountParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelGatewayAccountResp, error) {
+	rsp, err := c.CreateModelGatewayAccountWithBody(ctx, provider, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateModelGatewayAccountResp(rsp)
+}
+
+// CreateModelGatewayAccountWithResponse 新建账户
+//
+// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
+// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}/accounts (the `CreateModelGatewayAccount` operationId).
+func (c *ClientWithResponses) CreateModelGatewayAccountWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelGatewayAccountParams, body CreateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateModelGatewayAccountResp, error) {
+	rsp, err := c.CreateModelGatewayAccount(ctx, provider, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateModelGatewayAccountResp(rsp)
+}
+
+// DeleteModelGatewayAccountWithResponse 删除账户
+//
+// 租户管理员。同时删除其凭据。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /model-gateway/providers/{provider}/accounts/{account} (the `DeleteModelGatewayAccount` operationId).
+func (c *ClientWithResponses) DeleteModelGatewayAccountWithResponse(ctx context.Context, provider ModelGatewayProviderPath, account string, params *DeleteModelGatewayAccountParams, reqEditors ...RequestEditorFn) (*DeleteModelGatewayAccountResp, error) {
+	rsp, err := c.DeleteModelGatewayAccount(ctx, provider, account, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteModelGatewayAccountResp(rsp)
+}
+
+// GetModelGatewayAccountWithResponse 账户详情
+//
+// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/accounts/{account} (the `GetModelGatewayAccount` operationId).
+func (c *ClientWithResponses) GetModelGatewayAccountWithResponse(ctx context.Context, provider ModelGatewayProviderPath, account string, params *GetModelGatewayAccountParams, reqEditors ...RequestEditorFn) (*GetModelGatewayAccountResp, error) {
+	rsp, err := c.GetModelGatewayAccount(ctx, provider, account, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelGatewayAccountResp(rsp)
+}
+
+// UpdateModelGatewayAccountWithBodyWithResponse 修改账户
+//
+// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
+func (c *ClientWithResponses) UpdateModelGatewayAccountWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelGatewayAccountResp, error) {
+	rsp, err := c.UpdateModelGatewayAccountWithBody(ctx, provider, account, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelGatewayAccountResp(rsp)
+}
+
+// UpdateModelGatewayAccountWithResponse 修改账户
+//
+// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /model-gateway/providers/{provider}/accounts/{account} (the `UpdateModelGatewayAccount` operationId).
+func (c *ClientWithResponses) UpdateModelGatewayAccountWithResponse(ctx context.Context, provider ModelGatewayProviderPath, account string, params *UpdateModelGatewayAccountParams, body UpdateModelGatewayAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayAccountResp, error) {
+	rsp, err := c.UpdateModelGatewayAccount(ctx, provider, account, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelGatewayAccountResp(rsp)
+}
+
+// ListModelCatalogEntriesWithResponse 供应商配置的模型目录
+//
+// 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/models (the `ListModelCatalogEntries` operationId).
+func (c *ClientWithResponses) ListModelCatalogEntriesWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *ListModelCatalogEntriesParams, reqEditors ...RequestEditorFn) (*ListModelCatalogEntriesResp, error) {
+	rsp, err := c.ListModelCatalogEntries(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelCatalogEntriesResp(rsp)
+}
+
+// CreateModelCatalogEntryWithBodyWithResponse 发布后端模型到模型目录
+//
+// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
+// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}/models (the `CreateModelCatalogEntry` operationId).
+func (c *ClientWithResponses) CreateModelCatalogEntryWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelCatalogEntryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelCatalogEntryResp, error) {
+	rsp, err := c.CreateModelCatalogEntryWithBody(ctx, provider, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateModelCatalogEntryResp(rsp)
+}
+
+// CreateModelCatalogEntryWithResponse 发布后端模型到模型目录
+//
+// 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
+// `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/providers/{provider}/models (the `CreateModelCatalogEntry` operationId).
+func (c *ClientWithResponses) CreateModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *CreateModelCatalogEntryParams, body CreateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateModelCatalogEntryResp, error) {
+	rsp, err := c.CreateModelCatalogEntry(ctx, provider, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateModelCatalogEntryResp(rsp)
+}
+
+// DeleteModelCatalogEntryWithResponse 删除模型目录条目
+//
+// 租户管理员。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /model-gateway/providers/{provider}/models/{model} (the `DeleteModelCatalogEntry` operationId).
+func (c *ClientWithResponses) DeleteModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *DeleteModelCatalogEntryParams, reqEditors ...RequestEditorFn) (*DeleteModelCatalogEntryResp, error) {
+	rsp, err := c.DeleteModelCatalogEntry(ctx, provider, model, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteModelCatalogEntryResp(rsp)
+}
+
+// GetModelCatalogEntryWithResponse 模型目录条目详情
+//
+// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/models/{model} (the `GetModelCatalogEntry` operationId).
+func (c *ClientWithResponses) GetModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *GetModelCatalogEntryParams, reqEditors ...RequestEditorFn) (*GetModelCatalogEntryResp, error) {
+	rsp, err := c.GetModelCatalogEntry(ctx, provider, model, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelCatalogEntryResp(rsp)
+}
+
+// UpdateModelCatalogEntryWithBodyWithResponse 修改模型目录条目
+//
+// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
+func (c *ClientWithResponses) UpdateModelCatalogEntryWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelCatalogEntryResp, error) {
+	rsp, err := c.UpdateModelCatalogEntryWithBody(ctx, provider, model, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelCatalogEntryResp(rsp)
+}
+
+// UpdateModelCatalogEntryWithResponse 修改模型目录条目
+//
+// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /model-gateway/providers/{provider}/models/{model} (the `UpdateModelCatalogEntry` operationId).
+func (c *ClientWithResponses) UpdateModelCatalogEntryWithResponse(ctx context.Context, provider ModelGatewayProviderPath, model string, params *UpdateModelCatalogEntryParams, body UpdateModelCatalogEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelCatalogEntryResp, error) {
+	rsp, err := c.UpdateModelCatalogEntry(ctx, provider, model, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelCatalogEntryResp(rsp)
+}
+
 // ListModelProvidersWithResponse 模型供应商列表
 //
 // 租户管理员。API Key 只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。.
@@ -58186,6 +64037,186 @@ func (c *ClientWithResponses) UpdateModelProviderWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseUpdateModelProviderResp(rsp)
+}
+
+// ListModelRouteGroupsWithResponse 路由组列表
+//
+// 租户管理员（`model_route_group.manage`；项目管理员只读已发布路由组待确认，§5.5）。返回草稿成员与发布指针。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-route-groups (the `ListModelRouteGroups` operationId).
+func (c *ClientWithResponses) ListModelRouteGroupsWithResponse(ctx context.Context, params *ListModelRouteGroupsParams, reqEditors ...RequestEditorFn) (*ListModelRouteGroupsResp, error) {
+	rsp, err := c.ListModelRouteGroups(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelRouteGroupsResp(rsp)
+}
+
+// CreateModelRouteGroupWithBodyWithResponse 新建路由组草稿
+//
+// 租户管理员。`name` 与 `model_slug` 在租户内唯一。`members` 的顺序即优先级（`order` 策略按顺序尝试，最多 20 个）；成员引用的
+// 连接必须属于本租户，`(backend_model, backend_route_ref)` 必须在该连接的模型目录中且支持所选协议。草稿不参与请求路由，发布后生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称或模型名已存在）。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-route-groups (the `CreateModelRouteGroup` operationId).
+func (c *ClientWithResponses) CreateModelRouteGroupWithBodyWithResponse(ctx context.Context, params *CreateModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelRouteGroupResp, error) {
+	rsp, err := c.CreateModelRouteGroupWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateModelRouteGroupResp(rsp)
+}
+
+// CreateModelRouteGroupWithResponse 新建路由组草稿
+//
+// 租户管理员。`name` 与 `model_slug` 在租户内唯一。`members` 的顺序即优先级（`order` 策略按顺序尝试，最多 20 个）；成员引用的
+// 连接必须属于本租户，`(backend_model, backend_route_ref)` 必须在该连接的模型目录中且支持所选协议。草稿不参与请求路由，发布后生效。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称或模型名已存在）。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-route-groups (the `CreateModelRouteGroup` operationId).
+func (c *ClientWithResponses) CreateModelRouteGroupWithResponse(ctx context.Context, params *CreateModelRouteGroupParams, body CreateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateModelRouteGroupResp, error) {
+	rsp, err := c.CreateModelRouteGroup(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateModelRouteGroupResp(rsp)
+}
+
+// DeleteModelRouteGroupWithResponse 删除路由组
+//
+// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /model-route-groups/{route_group} (the `DeleteModelRouteGroup` operationId).
+func (c *ClientWithResponses) DeleteModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*DeleteModelRouteGroupResp, error) {
+	rsp, err := c.DeleteModelRouteGroup(ctx, routeGroup, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteModelRouteGroupResp(rsp)
+}
+
+// GetModelRouteGroupWithResponse 路由组详情
+//
+// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-route-groups/{route_group} (the `GetModelRouteGroup` operationId).
+func (c *ClientWithResponses) GetModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *GetModelRouteGroupParams, reqEditors ...RequestEditorFn) (*GetModelRouteGroupResp, error) {
+	rsp, err := c.GetModelRouteGroup(ctx, routeGroup, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelRouteGroupResp(rsp)
+}
+
+// UpdateModelRouteGroupWithBodyWithResponse 修改路由组草稿或状态
+//
+// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
+// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
+func (c *ClientWithResponses) UpdateModelRouteGroupWithBodyWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelRouteGroupResp, error) {
+	rsp, err := c.UpdateModelRouteGroupWithBody(ctx, routeGroup, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelRouteGroupResp(rsp)
+}
+
+// UpdateModelRouteGroupWithResponse 修改路由组草稿或状态
+//
+// 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
+// `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
+// （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /model-route-groups/{route_group} (the `UpdateModelRouteGroup` operationId).
+func (c *ClientWithResponses) UpdateModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *UpdateModelRouteGroupParams, body UpdateModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelRouteGroupResp, error) {
+	rsp, err := c.UpdateModelRouteGroup(ctx, routeGroup, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateModelRouteGroupResp(rsp)
+}
+
+// ListModelRouteGroupRevisionsWithResponse 路由组的发布版本
+//
+// 租户管理员。按版本号从新到旧；版本内容不可修改。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-route-groups/{route_group}/revisions (the `ListModelRouteGroupRevisions` operationId).
+func (c *ClientWithResponses) ListModelRouteGroupRevisionsWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *ListModelRouteGroupRevisionsParams, reqEditors ...RequestEditorFn) (*ListModelRouteGroupRevisionsResp, error) {
+	rsp, err := c.ListModelRouteGroupRevisions(ctx, routeGroup, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelRouteGroupRevisionsResp(rsp)
+}
+
+// GetModelRouteGroupRevisionWithResponse 路由组发布版本详情
+//
+// 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-route-groups/{route_group}/revisions/{revision} (the `GetModelRouteGroupRevision` operationId).
+func (c *ClientWithResponses) GetModelRouteGroupRevisionWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, revision string, params *GetModelRouteGroupRevisionParams, reqEditors ...RequestEditorFn) (*GetModelRouteGroupRevisionResp, error) {
+	rsp, err := c.GetModelRouteGroupRevision(ctx, routeGroup, revision, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModelRouteGroupRevisionResp(rsp)
+}
+
+// PublishModelRouteGroupWithBodyWithResponse 发布路由组
+//
+// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
+// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
+// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
+func (c *ClientWithResponses) PublishModelRouteGroupWithBodyWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PublishModelRouteGroupResp, error) {
+	rsp, err := c.PublishModelRouteGroupWithBody(ctx, routeGroup, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePublishModelRouteGroupResp(rsp)
+}
+
+// PublishModelRouteGroupWithResponse 发布路由组
+//
+// 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
+// 项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
+// 生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-route-groups/{route_group}:publish (the `PublishModelRouteGroup` operationId).
+func (c *ClientWithResponses) PublishModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *PublishModelRouteGroupParams, body PublishModelRouteGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*PublishModelRouteGroupResp, error) {
+	rsp, err := c.PublishModelRouteGroup(ctx, routeGroup, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePublishModelRouteGroupResp(rsp)
 }
 
 // GetOperationWithResponse 操作进度
@@ -67319,6 +73350,839 @@ func ParseRevokeMySessionResp(rsp *http.Response) (*RevokeMySessionResp, error) 
 	return response, nil
 }
 
+// ParseListModelGatewayProvidersResp parses an HTTP response from a ListModelGatewayProvidersWithResponse call
+func ParseListModelGatewayProvidersResp(rsp *http.Response) (*ListModelGatewayProvidersResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelGatewayProvidersResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayProviderList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateModelGatewayProviderResp parses an HTTP response from a CreateModelGatewayProviderWithResponse call
+func ParseCreateModelGatewayProviderResp(rsp *http.Response) (*CreateModelGatewayProviderResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateModelGatewayProviderResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ModelGatewayProvider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteModelGatewayProviderResp parses an HTTP response from a DeleteModelGatewayProviderWithResponse call
+func ParseDeleteModelGatewayProviderResp(rsp *http.Response) (*DeleteModelGatewayProviderResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteModelGatewayProviderResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelGatewayProviderResp parses an HTTP response from a GetModelGatewayProviderWithResponse call
+func ParseGetModelGatewayProviderResp(rsp *http.Response) (*GetModelGatewayProviderResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayProviderResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayProvider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateModelGatewayProviderResp parses an HTTP response from a UpdateModelGatewayProviderWithResponse call
+func ParseUpdateModelGatewayProviderResp(rsp *http.Response) (*UpdateModelGatewayProviderResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateModelGatewayProviderResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayProvider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModelGatewayAccountsResp parses an HTTP response from a ListModelGatewayAccountsWithResponse call
+func ParseListModelGatewayAccountsResp(rsp *http.Response) (*ListModelGatewayAccountsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelGatewayAccountsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayAccountList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateModelGatewayAccountResp parses an HTTP response from a CreateModelGatewayAccountWithResponse call
+func ParseCreateModelGatewayAccountResp(rsp *http.Response) (*CreateModelGatewayAccountResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateModelGatewayAccountResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ModelGatewayAccount
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteModelGatewayAccountResp parses an HTTP response from a DeleteModelGatewayAccountWithResponse call
+func ParseDeleteModelGatewayAccountResp(rsp *http.Response) (*DeleteModelGatewayAccountResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteModelGatewayAccountResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelGatewayAccountResp parses an HTTP response from a GetModelGatewayAccountWithResponse call
+func ParseGetModelGatewayAccountResp(rsp *http.Response) (*GetModelGatewayAccountResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelGatewayAccountResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayAccount
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateModelGatewayAccountResp parses an HTTP response from a UpdateModelGatewayAccountWithResponse call
+func ParseUpdateModelGatewayAccountResp(rsp *http.Response) (*UpdateModelGatewayAccountResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateModelGatewayAccountResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayAccount
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModelCatalogEntriesResp parses an HTTP response from a ListModelCatalogEntriesWithResponse call
+func ParseListModelCatalogEntriesResp(rsp *http.Response) (*ListModelCatalogEntriesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelCatalogEntriesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelCatalogEntryList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateModelCatalogEntryResp parses an HTTP response from a CreateModelCatalogEntryWithResponse call
+func ParseCreateModelCatalogEntryResp(rsp *http.Response) (*CreateModelCatalogEntryResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateModelCatalogEntryResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ModelCatalogEntry
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteModelCatalogEntryResp parses an HTTP response from a DeleteModelCatalogEntryWithResponse call
+func ParseDeleteModelCatalogEntryResp(rsp *http.Response) (*DeleteModelCatalogEntryResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteModelCatalogEntryResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelCatalogEntryResp parses an HTTP response from a GetModelCatalogEntryWithResponse call
+func ParseGetModelCatalogEntryResp(rsp *http.Response) (*GetModelCatalogEntryResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelCatalogEntryResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelCatalogEntry
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateModelCatalogEntryResp parses an HTTP response from a UpdateModelCatalogEntryWithResponse call
+func ParseUpdateModelCatalogEntryResp(rsp *http.Response) (*UpdateModelCatalogEntryResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateModelCatalogEntryResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelCatalogEntry
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListModelProvidersResp parses an HTTP response from a ListModelProvidersWithResponse call
 func ParseListModelProvidersResp(rsp *http.Response) (*ListModelProvidersResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -67593,6 +74457,441 @@ func ParseUpdateModelProviderResp(rsp *http.Response) (*UpdateModelProviderResp,
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModelRouteGroupsResp parses an HTTP response from a ListModelRouteGroupsWithResponse call
+func ParseListModelRouteGroupsResp(rsp *http.Response) (*ListModelRouteGroupsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelRouteGroupsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelRouteGroupList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateModelRouteGroupResp parses an HTTP response from a CreateModelRouteGroupWithResponse call
+func ParseCreateModelRouteGroupResp(rsp *http.Response) (*CreateModelRouteGroupResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateModelRouteGroupResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ModelRouteGroup
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteModelRouteGroupResp parses an HTTP response from a DeleteModelRouteGroupWithResponse call
+func ParseDeleteModelRouteGroupResp(rsp *http.Response) (*DeleteModelRouteGroupResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteModelRouteGroupResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelRouteGroupResp parses an HTTP response from a GetModelRouteGroupWithResponse call
+func ParseGetModelRouteGroupResp(rsp *http.Response) (*GetModelRouteGroupResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelRouteGroupResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelRouteGroup
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateModelRouteGroupResp parses an HTTP response from a UpdateModelRouteGroupWithResponse call
+func ParseUpdateModelRouteGroupResp(rsp *http.Response) (*UpdateModelRouteGroupResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateModelRouteGroupResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelRouteGroup
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModelRouteGroupRevisionsResp parses an HTTP response from a ListModelRouteGroupRevisionsWithResponse call
+func ParseListModelRouteGroupRevisionsResp(rsp *http.Response) (*ListModelRouteGroupRevisionsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelRouteGroupRevisionsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelRouteRevisionList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModelRouteGroupRevisionResp parses an HTTP response from a GetModelRouteGroupRevisionWithResponse call
+func ParseGetModelRouteGroupRevisionResp(rsp *http.Response) (*GetModelRouteGroupRevisionResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModelRouteGroupRevisionResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelRouteRevision
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePublishModelRouteGroupResp parses an HTTP response from a PublishModelRouteGroupWithResponse call
+func ParsePublishModelRouteGroupResp(rsp *http.Response) (*PublishModelRouteGroupResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PublishModelRouteGroupResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PublishModelRouteGroupResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 

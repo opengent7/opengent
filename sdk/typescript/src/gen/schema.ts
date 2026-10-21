@@ -3584,6 +3584,356 @@ export interface paths {
     patch: operations["updateModelProvider"];
     trace?: never;
   };
+  "/model-gateway/providers": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 模型网关供应商配置与外部连接列表
+     * @description 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
+     *     Sub2API）；同一类型可以有多条。凭据只返回末 4 位。本阶段只是数据与管理接口，不接入请求路由（plan-model-gateway-plugins.md §5.1、§8）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`（page_token）。
+     */
+    get: operations["listModelGatewayProviders"];
+    put?: never;
+    /**
+     * 新建模型网关供应商配置或外部连接
+     * @description 租户管理员。`plugin_key` 决定种类且创建后不能修改：`opengent` 为自有供应商配置（`native`），需要 `upstream_provider`，
+     *     可选 `upstream_base_url`（`openai_compatible` 必填），上游凭据在账户中维护；`cliproxyapi`、`new-api`、`sub2api` 为外部连接
+     *     （`external_connector`），需要 `inference_base_url` 与 `inference_api_key`，管理连接 `management_base_url` 与
+     *     `management_api_key` 同时提供或同时省略，推理与管理凭据分开保存。凭据只写不读（信封加密），不能被密钥接口、实例绑定或模型供应商选中。
+     *     地址不能指向回环、链路本地或云元数据地址。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、
+     *     `UNAVAILABLE`（未配置密钥主密钥）。
+     */
+    post: operations["createModelGatewayProvider"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 模型网关供应商配置或外部连接详情
+     * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+     */
+    get: operations["getModelGatewayProvider"];
+    put?: never;
+    post?: never;
+    /**
+     * 删除模型网关供应商配置或外部连接
+     * @description 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+     */
+    delete: operations["deleteModelGatewayProvider"];
+    options?: never;
+    head?: never;
+    /**
+     * 修改模型网关供应商配置或外部连接
+     * @description 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+     *     （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据。
+     *     被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
+     *     指向另一个后端），应新建连接。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+     */
+    patch: operations["updateModelGatewayProvider"];
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}/accounts": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 供应商配置的账户列表
+     * @description 租户管理员。凭据只返回末 4 位。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listModelGatewayAccounts"];
+    put?: never;
+    /**
+     * 新建账户
+     * @description 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
+     *     同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
+     */
+    post: operations["createModelGatewayAccount"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}/accounts/{account}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+        account: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 账户详情
+     * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["getModelGatewayAccount"];
+    put?: never;
+    post?: never;
+    /**
+     * 删除账户
+     * @description 租户管理员。同时删除其凭据。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    delete: operations["deleteModelGatewayAccount"];
+    options?: never;
+    head?: never;
+    /**
+     * 修改账户
+     * @description 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+     */
+    patch: operations["updateModelGatewayAccount"];
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}/models": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 供应商配置的模型目录
+     * @description 租户管理员。列出管理员发布到模型目录的后端模型（自动发现在后续 PR）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listModelCatalogEntries"];
+    put?: never;
+    /**
+     * 发布后端模型到模型目录
+     * @description 租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
+     *     `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
+     */
+    post: operations["createModelCatalogEntry"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/providers/{provider}/models/{model}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+        /** @description 模型目录条目 ID */
+        model: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 模型目录条目详情
+     * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["getModelCatalogEntry"];
+    put?: never;
+    post?: never;
+    /**
+     * 删除模型目录条目
+     * @description 租户管理员。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。
+     */
+    delete: operations["deleteModelCatalogEntry"];
+    options?: never;
+    head?: never;
+    /**
+     * 修改模型目录条目
+     * @description 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    patch: operations["updateModelCatalogEntry"];
+    trace?: never;
+  };
+  "/model-route-groups": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 路由组列表
+     * @description 租户管理员（`model_route_group.manage`；项目管理员只读已发布路由组待确认，§5.5）。返回草稿成员与发布指针。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_ARGUMENT`。
+     */
+    get: operations["listModelRouteGroups"];
+    put?: never;
+    /**
+     * 新建路由组草稿
+     * @description 租户管理员。`name` 与 `model_slug` 在租户内唯一。`members` 的顺序即优先级（`order` 策略按顺序尝试，最多 20 个）；成员引用的
+     *     连接必须属于本租户，`(backend_model, backend_route_ref)` 必须在该连接的模型目录中且支持所选协议。草稿不参与请求路由，发布后生效。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`（名称或模型名已存在）。
+     */
+    post: operations["createModelRouteGroup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-route-groups/{route_group}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 路由组详情
+     * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（不存在或属于其他租户）。
+     */
+    get: operations["getModelRouteGroup"];
+    put?: never;
+    post?: never;
+    /**
+     * 删除路由组
+     * @description 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`。
+     */
+    delete: operations["deleteModelRouteGroup"];
+    options?: never;
+    head?: never;
+    /**
+     * 修改路由组草稿或状态
+     * @description 租户管理员。省略的字段不修改；提供 `members` 时整体替换草稿成员。每次修改递增 `draft_version`；提供 `expected_version` 时要求等于当前
+     *     `draft_version`，否则 `CONFLICT`。草稿修改不影响当前发布版本，需再次发布。`status`：`disabled` 停用；`published` / `draft` 重新启用
+     *     （有发布版本时为 `published`，否则为 `draft`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
+     */
+    patch: operations["updateModelRouteGroup"];
+    trace?: never;
+  };
+  "/model-route-groups/{route_group}:publish": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 发布路由组
+     * @description 租户管理员。校验 `expected_version` 等于当前 `draft_version`（否则 `CONFLICT`，并发发布只有一个成功）；校验每个成员的连接存在且启用、
+     *     项目范围覆盖路由组的项目范围、模型目录条目启用且支持所选协议（否则 `INVALID_STATE`，`details.member_index` 指出成员）；然后在同一事务内
+     *     生成不可变的发布版本（完整的策略与成员快照，不含凭据）并切换发布指针。已停用的路由组要先启用。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+     */
+    post: operations["publishModelRouteGroup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-route-groups/{route_group}/revisions": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 路由组的发布版本
+     * @description 租户管理员。按版本号从新到旧；版本内容不可修改。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    get: operations["listModelRouteGroupRevisions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-route-groups/{route_group}/revisions/{revision}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+        revision: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 路由组发布版本详情
+     * @description 租户管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     */
+    get: operations["getModelRouteGroupRevision"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/secrets": {
     parameters: {
       query?: never;
@@ -7120,6 +7470,292 @@ export interface components {
     ModelProviderList: {
       items: components["schemas"]["ModelProvider"][];
     };
+    /** @description 模型网关的自有供应商配置或外部模型网关连接（plan-model-gateway-plugins.md §5.1）。凭据只返回末 4 位。 */
+    ModelGatewayProvider: {
+      id: string;
+      /**
+       * @description `opengent` 为自有内核（一方插件），其余为外部 connector
+       * @enum {string}
+       */
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      /** @enum {string} */
+      provider_kind: "native" | "external_connector";
+      /** @description 插件版本；插件目录接入前为空 */
+      plugin_version: string;
+      name: string;
+      /**
+       * @description 自有类型的上游供应商；外部连接为空
+       * @enum {string}
+       */
+      upstream_provider: "" | "anthropic" | "openai" | "gemini" | "openai_compatible";
+      /** @description 自有类型的上游地址；为空表示官方地址 */
+      upstream_base_url: string;
+      /** @description 外部后端版本 */
+      backend_version: string;
+      /** @description 外部连接的推理地址 */
+      inference_base_url: string;
+      /** @description 外部连接推理凭据的末 4 位；自有类型为空 */
+      inference_key_last4: string;
+      /** @description 外部连接的管理地址；为空表示没有管理连接 */
+      management_base_url: string;
+      management_key_last4: string;
+      /** @description 外部平台的隔离范围引用（例如专用分组） */
+      external_scope_ref: string;
+      /** @enum {string} */
+      status: "active" | "disabled";
+      /** @description 可用的项目；空表示全部项目 */
+      allowed_project_ids: string[];
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    ModelGatewayProviderList: {
+      items: components["schemas"]["ModelGatewayProvider"][];
+      next_page_token?: string;
+    };
+    CreateModelGatewayProviderRequest: {
+      /** @enum {string} */
+      plugin_key: "opengent" | "cliproxyapi" | "new-api" | "sub2api";
+      name: string;
+      /**
+       * @description 自有类型必填
+       * @enum {string}
+       */
+      upstream_provider?: "anthropic" | "openai" | "gemini" | "openai_compatible";
+      upstream_base_url?: string;
+      backend_version?: string;
+      /** @description 外部连接必填 */
+      inference_base_url?: string;
+      /** @description 外部连接必填；只写不读 */
+      inference_api_key?: string;
+      management_base_url?: string;
+      /** @description 与 `management_base_url` 同时提供；只写不读，与推理凭据分开保存 */
+      management_api_key?: string;
+      external_scope_ref?: string;
+      /** @enum {string} */
+      status?: "active" | "disabled";
+      allowed_project_ids?: string[];
+    };
+    UpdateModelGatewayProviderRequest: {
+      name?: string;
+      upstream_base_url?: string;
+      backend_version?: string;
+      inference_base_url?: string;
+      inference_api_key?: string;
+      /** @description 设为空串（且不提供 `management_api_key`）即移除管理连接 */
+      management_base_url?: string;
+      management_api_key?: string;
+      external_scope_ref?: string;
+      /** @enum {string} */
+      status?: "active" | "disabled";
+      allowed_project_ids?: string[];
+    };
+    ModelGatewayAccount: {
+      id: string;
+      provider_id: string;
+      account_label: string;
+      /** @enum {string} */
+      auth_kind: "api_key" | "oauth_subscription" | "device_code" | "service_token";
+      /** @enum {string} */
+      status: "active" | "disabled" | "pending_authorization" | "error";
+      /** @description OpenGent 保存的凭据的末 4 位；外部账户投影为空 */
+      credential_last4: string;
+      /** @description 外部平台的账户引用（外部连接的账户投影） */
+      external_account_ref: string;
+      /**
+       * Format: date-time
+       * @description 最近一次从后端观测到账户状态的时间
+       */
+      observed_at?: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    ModelGatewayAccountList: {
+      items: components["schemas"]["ModelGatewayAccount"][];
+      next_page_token?: string;
+    };
+    CreateModelGatewayAccountRequest: {
+      account_label: string;
+      /**
+       * @description 本阶段只支持 `api_key`
+       * @enum {string}
+       */
+      auth_kind: "api_key";
+      /** @description 上游 API Key；只写不读 */
+      api_key: string;
+      /** @enum {string} */
+      status?: "active" | "disabled";
+    };
+    UpdateModelGatewayAccountRequest: {
+      account_label?: string;
+      /** @description 轮换上游 API Key */
+      api_key?: string;
+      /** @enum {string} */
+      status?: "active" | "disabled";
+    };
+    ModelCatalogEntry: {
+      id: string;
+      provider_id: string;
+      /** @description 后端（上游或外部平台）的模型名 */
+      backend_model: string;
+      /** @description 外部平台的分组 / 通道引用；自有类型为空 */
+      backend_route_ref: string;
+      /** @description 对外模型名 */
+      model_slug: string;
+      display_name: string;
+      protocols: ("anthropic" | "chat" | "responses")[];
+      /**
+       * Format: int64
+       * @description 上下文长度；省略表示未知
+       */
+      context_tokens?: number;
+      /** @enum {string} */
+      source: "manual" | "discovered";
+      enabled: boolean;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    ModelCatalogEntryList: {
+      items: components["schemas"]["ModelCatalogEntry"][];
+      next_page_token?: string;
+    };
+    CreateModelCatalogEntryRequest: {
+      backend_model: string;
+      backend_route_ref?: string;
+      model_slug: string;
+      display_name?: string;
+      protocols: ("anthropic" | "chat" | "responses")[];
+      /** Format: int64 */
+      context_tokens?: number;
+      enabled?: boolean;
+    };
+    UpdateModelCatalogEntryRequest: {
+      model_slug?: string;
+      display_name?: string;
+      protocols?: ("anthropic" | "chat" | "responses")[];
+      /** Format: int64 */
+      context_tokens?: number;
+      enabled?: boolean;
+    };
+    ModelRouteMember: {
+      provider_id: string;
+      /** @description 发布版本中记录的插件；草稿成员省略 */
+      plugin_key?: string;
+      backend_model: string;
+      backend_route_ref: string;
+      /** @enum {string} */
+      protocol: "anthropic" | "chat" | "responses";
+      /**
+       * Format: int32
+       * @description 从 0 开始，越小越先尝试（成员列表中的顺序）
+       */
+      priority: number;
+      /** Format: int32 */
+      weight: number;
+    };
+    ModelRouteMemberInput: {
+      provider_id: string;
+      backend_model: string;
+      backend_route_ref?: string;
+      /** @enum {string} */
+      protocol: "anthropic" | "chat" | "responses";
+      /**
+       * Format: int32
+       * @description 缺省为 1；`order` 策略下只作为提示
+       */
+      weight?: number;
+    };
+    ModelRouteGroup: {
+      id: string;
+      name: string;
+      /** @description 对外模型名，在租户内唯一 */
+      model_slug: string;
+      description: string;
+      /** @enum {string} */
+      strategy: "order";
+      /** @enum {string} */
+      status: "draft" | "published" | "disabled";
+      /**
+       * Format: int64
+       * @description 草稿版本，每次修改与发布时递增；修改与发布时作为 `expected_version`
+       */
+      draft_version: number;
+      /** @description 草稿成员（按优先级排序）；请求路由只读取发布版本 */
+      members: components["schemas"]["ModelRouteMember"][];
+      /** @description 可用的项目；空表示全部项目 */
+      allowed_project_ids: string[];
+      /** @description 当前发布版本；从未发布时省略 */
+      published_revision_id?: string;
+      /** Format: date-time */
+      published_at?: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    ModelRouteGroupList: {
+      items: components["schemas"]["ModelRouteGroup"][];
+      next_page_token?: string;
+    };
+    CreateModelRouteGroupRequest: {
+      name: string;
+      model_slug: string;
+      description?: string;
+      /** @enum {string} */
+      strategy?: "order";
+      members?: components["schemas"]["ModelRouteMemberInput"][];
+      allowed_project_ids?: string[];
+    };
+    UpdateModelRouteGroupRequest: {
+      name?: string;
+      model_slug?: string;
+      description?: string;
+      /** @enum {string} */
+      strategy?: "order";
+      /** @enum {string} */
+      status?: "draft" | "published" | "disabled";
+      members?: components["schemas"]["ModelRouteMemberInput"][];
+      allowed_project_ids?: string[];
+      /**
+       * Format: int64
+       * @description 提供时要求等于当前 `draft_version`
+       */
+      expected_version?: number;
+    };
+    PublishModelRouteGroupRequest: {
+      /**
+       * Format: int64
+       * @description 发布所基于的 `draft_version`
+       */
+      expected_version: number;
+    };
+    PublishModelRouteGroupResponse: {
+      route_group: components["schemas"]["ModelRouteGroup"];
+      revision: components["schemas"]["ModelRouteRevision"];
+    };
+    /** @description 路由组的不可变发布版本（完整的策略与成员快照，不含凭据） */
+    ModelRouteRevision: {
+      id: string;
+      route_group_id: string;
+      /** Format: int32 */
+      revision_no: number;
+      /** @enum {string} */
+      strategy: "order";
+      members: components["schemas"]["ModelRouteMember"][];
+      /** @description 发布者；用户已删除时为空 */
+      published_by: string;
+      /** Format: date-time */
+      published_at: string;
+    };
+    ModelRouteRevisionList: {
+      items: components["schemas"]["ModelRouteRevision"][];
+      next_page_token?: string;
+    };
     /** @description `api_key` 与 `secret_id` 二选一：提供 `api_key` 时自动创建租户级 `api_key` 密钥并引用它 */
     CreateModelProviderRequest: {
       /** @enum {string} */
@@ -7683,6 +8319,9 @@ export interface components {
     PageSize: number;
     /** @description 上一页响应中的 `next_page_token` */
     PageToken: string;
+    /** @description 供应商配置或外部连接 ID */
+    ModelGatewayProviderPath: string;
+    ModelRouteGroupPath: string;
     InstancePath: string;
     /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
     IdempotencyKey: string;
@@ -15085,6 +15724,1240 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
       503: components["responses"]["Error"];
+    };
+  };
+  listModelGatewayProviders: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 供应商配置与外部连接 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "plugin_key": "opengent",
+           *           "provider_kind": "native",
+           *           "plugin_version": "",
+           *           "name": "Anthropic 企业账号",
+           *           "upstream_provider": "anthropic",
+           *           "upstream_base_url": "",
+           *           "backend_version": "",
+           *           "inference_base_url": "",
+           *           "inference_key_last4": "",
+           *           "management_base_url": "",
+           *           "management_key_last4": "",
+           *           "external_scope_ref": "",
+           *           "status": "active",
+           *           "allowed_project_ids": [],
+           *           "created_at": "2026-10-21T08:00:00Z",
+           *           "updated_at": "2026-10-21T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayProviderList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createModelGatewayProvider: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "plugin_key": "cliproxyapi",
+         *       "name": "CLIProxy 研发",
+         *       "inference_base_url": "https://cpa.example.com",
+         *       "inference_api_key": "cpa-inference-key",
+         *       "allowed_project_ids": []
+         *     }
+         */
+        "application/json": components["schemas"]["CreateModelGatewayProviderRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *       "plugin_key": "cliproxyapi",
+           *       "provider_kind": "external_connector",
+           *       "plugin_version": "",
+           *       "name": "CLIProxy 研发",
+           *       "upstream_provider": "",
+           *       "upstream_base_url": "",
+           *       "backend_version": "",
+           *       "inference_base_url": "https://cpa.example.com",
+           *       "inference_key_last4": "e-key",
+           *       "management_base_url": "",
+           *       "management_key_last4": "",
+           *       "external_scope_ref": "",
+           *       "status": "active",
+           *       "allowed_project_ids": [],
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayProvider"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayProvider: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 供应商配置或外部连接 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "plugin_key": "opengent",
+           *       "provider_kind": "native",
+           *       "plugin_version": "",
+           *       "name": "Anthropic 企业账号",
+           *       "upstream_provider": "anthropic",
+           *       "upstream_base_url": "",
+           *       "backend_version": "",
+           *       "inference_base_url": "",
+           *       "inference_key_last4": "",
+           *       "management_base_url": "",
+           *       "management_key_last4": "",
+           *       "external_scope_ref": "",
+           *       "status": "active",
+           *       "allowed_project_ids": [],
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayProvider"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  deleteModelGatewayProvider: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已删除 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  updateModelGatewayProvider: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "inference_api_key": "cpa-rotated-key",
+         *       "status": "disabled"
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateModelGatewayProviderRequest"];
+      };
+    };
+    responses: {
+      /** @description 供应商配置或外部连接 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *       "plugin_key": "cliproxyapi",
+           *       "provider_kind": "external_connector",
+           *       "plugin_version": "",
+           *       "name": "CLIProxy 研发",
+           *       "upstream_provider": "",
+           *       "upstream_base_url": "",
+           *       "backend_version": "",
+           *       "inference_base_url": "https://cpa.example.com",
+           *       "inference_key_last4": "-key",
+           *       "management_base_url": "",
+           *       "management_key_last4": "",
+           *       "external_scope_ref": "",
+           *       "status": "disabled",
+           *       "allowed_project_ids": [],
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T09:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayProvider"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  listModelGatewayAccounts: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 账户 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mga_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "account_label": "研发主 Key",
+           *           "auth_kind": "api_key",
+           *           "status": "active",
+           *           "credential_last4": "x9Qz",
+           *           "external_account_ref": "",
+           *           "created_at": "2026-10-21T08:00:00Z",
+           *           "updated_at": "2026-10-21T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayAccountList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createModelGatewayAccount: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "account_label": "研发主 Key",
+         *       "auth_kind": "api_key",
+         *       "api_key": "sk-ant-example"
+         *     }
+         */
+        "application/json": components["schemas"]["CreateModelGatewayAccountRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mga_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "account_label": "研发主 Key",
+           *       "auth_kind": "api_key",
+           *       "status": "active",
+           *       "credential_last4": "mple",
+           *       "external_account_ref": "",
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayAccount"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayAccount: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+        account: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 账户 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mga_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "account_label": "研发主 Key",
+           *       "auth_kind": "api_key",
+           *       "status": "active",
+           *       "credential_last4": "x9Qz",
+           *       "external_account_ref": "",
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayAccount"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  deleteModelGatewayAccount: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+        account: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已删除 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateModelGatewayAccount: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+        account: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "api_key": "sk-ant-rotated"
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateModelGatewayAccountRequest"];
+      };
+    };
+    responses: {
+      /** @description 账户 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mga_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "account_label": "研发主 Key",
+           *       "auth_kind": "api_key",
+           *       "status": "active",
+           *       "credential_last4": "ated",
+           *       "external_account_ref": "",
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T09:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayAccount"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  listModelCatalogEntries: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 模型目录条目 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mce_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "backend_model": "claude-sonnet-5",
+           *           "backend_route_ref": "",
+           *           "model_slug": "claude-sonnet",
+           *           "display_name": "Claude Sonnet",
+           *           "protocols": [
+           *             "anthropic"
+           *           ],
+           *           "context_tokens": 200000,
+           *           "source": "manual",
+           *           "enabled": true,
+           *           "created_at": "2026-10-21T08:00:00Z",
+           *           "updated_at": "2026-10-21T08:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelCatalogEntryList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createModelCatalogEntry: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "backend_model": "claude-sonnet-5",
+         *       "model_slug": "claude-sonnet",
+         *       "display_name": "Claude Sonnet",
+         *       "protocols": [
+         *         "anthropic"
+         *       ],
+         *       "context_tokens": 200000
+         *     }
+         */
+        "application/json": components["schemas"]["CreateModelCatalogEntryRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mce_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "backend_model": "claude-sonnet-5",
+           *       "backend_route_ref": "",
+           *       "model_slug": "claude-sonnet",
+           *       "display_name": "Claude Sonnet",
+           *       "protocols": [
+           *         "anthropic"
+           *       ],
+           *       "context_tokens": 200000,
+           *       "source": "manual",
+           *       "enabled": true,
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelCatalogEntry"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  getModelCatalogEntry: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+        /** @description 模型目录条目 ID */
+        model: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 模型目录条目 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mce_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "backend_model": "claude-sonnet-5",
+           *       "backend_route_ref": "",
+           *       "model_slug": "claude-sonnet",
+           *       "display_name": "Claude Sonnet",
+           *       "protocols": [
+           *         "anthropic"
+           *       ],
+           *       "source": "manual",
+           *       "enabled": true,
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelCatalogEntry"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  deleteModelCatalogEntry: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+        /** @description 模型目录条目 ID */
+        model: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已删除 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  updateModelCatalogEntry: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+        /** @description 模型目录条目 ID */
+        model: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "enabled": false
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateModelCatalogEntryRequest"];
+      };
+    };
+    responses: {
+      /** @description 模型目录条目 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mce_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "backend_model": "claude-sonnet-5",
+           *       "backend_route_ref": "",
+           *       "model_slug": "claude-sonnet",
+           *       "display_name": "Claude Sonnet",
+           *       "protocols": [
+           *         "anthropic"
+           *       ],
+           *       "source": "manual",
+           *       "enabled": false,
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T09:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelCatalogEntry"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listModelRouteGroups: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 路由组 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "name": "Claude 主路由",
+           *           "model_slug": "claude-sonnet",
+           *           "description": "",
+           *           "strategy": "order",
+           *           "status": "published",
+           *           "draft_version": 3,
+           *           "members": [
+           *             {
+           *               "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *               "backend_model": "claude-sonnet-5",
+           *               "backend_route_ref": "",
+           *               "protocol": "anthropic",
+           *               "priority": 0,
+           *               "weight": 1
+           *             }
+           *           ],
+           *           "allowed_project_ids": [],
+           *           "published_revision_id": "mrr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "published_at": "2026-10-21T09:00:00Z",
+           *           "created_at": "2026-10-21T08:00:00Z",
+           *           "updated_at": "2026-10-21T09:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelRouteGroupList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createModelRouteGroup: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "name": "Claude 主路由",
+         *       "model_slug": "claude-sonnet",
+         *       "members": [
+         *         {
+         *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+         *           "backend_model": "claude-sonnet-5",
+         *           "protocol": "anthropic"
+         *         },
+         *         {
+         *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+         *           "backend_model": "claude-sonnet-5",
+         *           "protocol": "anthropic"
+         *         }
+         *       ]
+         *     }
+         */
+        "application/json": components["schemas"]["CreateModelRouteGroupRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "name": "Claude 主路由",
+           *       "model_slug": "claude-sonnet",
+           *       "description": "",
+           *       "strategy": "order",
+           *       "status": "draft",
+           *       "draft_version": 1,
+           *       "members": [
+           *         {
+           *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "backend_model": "claude-sonnet-5",
+           *           "backend_route_ref": "",
+           *           "protocol": "anthropic",
+           *           "priority": 0,
+           *           "weight": 1
+           *         }
+           *       ],
+           *       "allowed_project_ids": [],
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelRouteGroup"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  getModelRouteGroup: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 路由组 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "name": "Claude 主路由",
+           *       "model_slug": "claude-sonnet",
+           *       "description": "",
+           *       "strategy": "order",
+           *       "status": "draft",
+           *       "draft_version": 1,
+           *       "members": [],
+           *       "allowed_project_ids": [],
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelRouteGroup"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  deleteModelRouteGroup: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已删除 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  updateModelRouteGroup: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "expected_version": 1,
+         *       "members": [
+         *         {
+         *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+         *           "backend_model": "claude-sonnet-5",
+         *           "protocol": "anthropic"
+         *         }
+         *       ]
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateModelRouteGroupRequest"];
+      };
+    };
+    responses: {
+      /** @description 路由组 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "name": "Claude 主路由",
+           *       "model_slug": "claude-sonnet",
+           *       "description": "",
+           *       "strategy": "order",
+           *       "status": "draft",
+           *       "draft_version": 2,
+           *       "members": [
+           *         {
+           *           "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *           "backend_model": "claude-sonnet-5",
+           *           "backend_route_ref": "",
+           *           "protocol": "anthropic",
+           *           "priority": 0,
+           *           "weight": 1
+           *         }
+           *       ],
+           *       "allowed_project_ids": [],
+           *       "created_at": "2026-10-21T08:00:00Z",
+           *       "updated_at": "2026-10-21T08:30:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelRouteGroup"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  publishModelRouteGroup: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "expected_version": 2
+         *     }
+         */
+        "application/json": components["schemas"]["PublishModelRouteGroupRequest"];
+      };
+    };
+    responses: {
+      /** @description 发布后的路由组与新版本 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "route_group": {
+           *         "id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "name": "Claude 主路由",
+           *         "model_slug": "claude-sonnet",
+           *         "description": "",
+           *         "strategy": "order",
+           *         "status": "published",
+           *         "draft_version": 3,
+           *         "members": [
+           *           {
+           *             "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *             "backend_model": "claude-sonnet-5",
+           *             "backend_route_ref": "",
+           *             "protocol": "anthropic",
+           *             "priority": 0,
+           *             "weight": 1
+           *           }
+           *         ],
+           *         "allowed_project_ids": [],
+           *         "published_revision_id": "mrr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "published_at": "2026-10-21T09:00:00Z",
+           *         "created_at": "2026-10-21T08:00:00Z",
+           *         "updated_at": "2026-10-21T09:00:00Z"
+           *       },
+           *       "revision": {
+           *         "id": "mrr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "route_group_id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "revision_no": 1,
+           *         "strategy": "order",
+           *         "members": [
+           *           {
+           *             "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *             "plugin_key": "opengent",
+           *             "backend_model": "claude-sonnet-5",
+           *             "backend_route_ref": "",
+           *             "protocol": "anthropic",
+           *             "priority": 0,
+           *             "weight": 1
+           *           }
+           *         ],
+           *         "published_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *         "published_at": "2026-10-21T09:00:00Z"
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["PublishModelRouteGroupResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listModelRouteGroupRevisions: {
+    parameters: {
+      query?: {
+        page_size?: components["parameters"]["PageSize"];
+        /** @description 上一页响应中的 `next_page_token` */
+        page_token?: components["parameters"]["PageToken"];
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 发布版本 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "mrr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "route_group_id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "revision_no": 1,
+           *           "strategy": "order",
+           *           "members": [
+           *             {
+           *               "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *               "plugin_key": "opengent",
+           *               "backend_model": "claude-sonnet-5",
+           *               "backend_route_ref": "",
+           *               "protocol": "anthropic",
+           *               "priority": 0,
+           *               "weight": 1
+           *             }
+           *           ],
+           *           "published_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "published_at": "2026-10-21T09:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelRouteRevisionList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getModelRouteGroupRevision: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+        revision: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 发布版本 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mrr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "route_group_id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "revision_no": 1,
+           *       "strategy": "order",
+           *       "members": [],
+           *       "published_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "published_at": "2026-10-21T09:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelRouteRevision"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   listSecrets: {

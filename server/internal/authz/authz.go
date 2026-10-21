@@ -85,6 +85,12 @@ const (
 	ServiceAccountManage TenantAction = "service_account.manage"
 	// AgentManage 查看与修改租户的 Agent 启用与固定版本（需求文档 §9.5"租户默认"，M6 A1）。
 	AgentManage TenantAction = "agent.manage"
+	// ModelGatewayManage 维护模型网关的自有供应商配置、外部连接、账户与模型目录（plan-model-gateway-plugins.md §5.5）。
+	ModelGatewayManage TenantAction = "model_gateway.manage"
+	// RouteGroupManage 维护与发布模型网关路由组（§5.5）。项目管理员只读已发布路由组待 §11 确认，确认前只开放租户管理员。
+	RouteGroupManage TenantAction = "model_route_group.manage"
+	// ModelUsageRead 查看租户的 LLM 用量与成本（§5.5，阶段 3 的看板接口使用）。项目级与成员本人范围待 §11 确认。
+	ModelUsageRead TenantAction = "model_usage.read"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -116,6 +122,9 @@ var tenantRules = map[TenantAction]map[string]bool{
 	UsageRead:             {TenantAdmin: true},
 	ServiceAccountManage:  {TenantAdmin: true},
 	AgentManage:           {TenantAdmin: true},
+	ModelGatewayManage:    {TenantAdmin: true},
+	RouteGroupManage:      {TenantAdmin: true},
+	ModelUsageRead:        {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。

@@ -565,6 +565,62 @@ type Membership struct {
 	QuotaOverrides []byte
 }
 
+type ModelCatalogEntry struct {
+	ID              string
+	TenantID        string
+	ProviderID      string
+	BackendModel    string
+	BackendRouteRef string
+	ModelSlug       string
+	DisplayName     string
+	Protocols       []string
+	ContextTokens   pgtype.Int4
+	PriceSnapshot   []byte
+	Source          string
+	Enabled         bool
+	CreatedBy       pgtype.Text
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
+type ModelGatewayAccount struct {
+	ID                 string
+	TenantID           string
+	ProviderID         string
+	SecretID           pgtype.Text
+	ExternalAccountRef string
+	AccountLabel       string
+	AuthKind           string
+	Status             string
+	ObservedAt         pgtype.Timestamptz
+	QuotaSnapshot      []byte
+	CreatedBy          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+type ModelGatewayProvider struct {
+	ID                 string
+	TenantID           string
+	PluginKey          string
+	PluginVersion      string
+	ProviderKind       string
+	Name               string
+	UpstreamProvider   string
+	UpstreamBaseUrl    string
+	BackendVersion     string
+	InferenceBaseUrl   string
+	InferenceSecretID  pgtype.Text
+	ManagementBaseUrl  string
+	ManagementSecretID pgtype.Text
+	ExternalScopeRef   string
+	Status             string
+	AllowedProjectIds  []string
+	CreatedBy          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
 type ModelProvider struct {
 	ID                string
 	TenantID          string
@@ -580,6 +636,51 @@ type ModelProvider struct {
 	SecretID          pgtype.Text
 	AllowedProjectIds []string
 	CredentialMode    string
+}
+
+type ModelRouteGroup struct {
+	ID                  string
+	TenantID            string
+	Name                string
+	ModelSlug           string
+	Description         string
+	Strategy            string
+	Status              string
+	DraftVersion        int64
+	PublishedRevisionID pgtype.Text
+	PublishedAt         pgtype.Timestamptz
+	AllowedProjectIds   []string
+	CreatedBy           pgtype.Text
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
+type ModelRouteMember struct {
+	ID              string
+	TenantID        string
+	RouteGroupID    string
+	ProviderID      string
+	BackendModel    string
+	BackendRouteRef string
+	Protocol        string
+	Priority        int32
+	Weight          int32
+	Constraints     []byte
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
+type ModelRouteRevision struct {
+	ID               string
+	TenantID         string
+	RouteGroupID     string
+	RevisionNo       int32
+	StrategySnapshot []byte
+	MembersSnapshot  []byte
+	PublishedBy      pgtype.Text
+	PublishedAt      pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type NativeAuthCode struct {
@@ -870,6 +971,7 @@ type Secret struct {
 	CreatedBy         pgtype.Text
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+	Purpose           string
 }
 
 type ServiceAccount struct {

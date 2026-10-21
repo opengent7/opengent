@@ -27,7 +27,9 @@ type resources struct {
 	McpServers        *McpServersResource
 	Me                *MeResource
 	Members           *MembersResource
+	ModelGateway      *ModelGatewayResource
 	ModelProviders    *ModelProvidersResource
+	ModelRouteGroups  *ModelRouteGroupsResource
 	Plans             *PlansResource
 	Platform          *PlatformResource
 	PoolGrants        *PoolGrantsResource
@@ -63,7 +65,9 @@ func newResources(c *Client) resources {
 		McpServers:        &McpServersResource{c: c},
 		Me:                &MeResource{c: c},
 		Members:           &MembersResource{c: c},
+		ModelGateway:      &ModelGatewayResource{c: c},
 		ModelProviders:    &ModelProvidersResource{c: c},
+		ModelRouteGroups:  &ModelRouteGroupsResource{c: c},
 		Plans:             &PlansResource{c: c},
 		Platform:          &PlatformResource{c: c},
 		PoolGrants:        &PoolGrantsResource{c: c},
@@ -1658,6 +1662,180 @@ func (r *MembersResource) UpdateTenant(ctx context.Context, tenant gen.TenantPat
 	return resp.JSON200, nil
 }
 
+// ModelGatewayResource 是 ModelGateway 命名空间的接口。
+type ModelGatewayResource struct{ c *Client }
+
+// CreateAccount 调用 createModelGatewayAccount（POST /model-gateway/providers/{provider}/accounts）。
+func (r *ModelGatewayResource) CreateAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.CreateModelGatewayAccountJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
+	resp, err := r.c.raw.CreateModelGatewayAccountWithResponse(ctx, provider, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// CreateModelCatalogEntry 调用 createModelCatalogEntry（POST /model-gateway/providers/{provider}/models）。
+func (r *ModelGatewayResource) CreateModelCatalogEntry(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.CreateModelCatalogEntryJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelCatalogEntry, error) {
+	resp, err := r.c.raw.CreateModelCatalogEntryWithResponse(ctx, provider, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// CreateProvider 调用 createModelGatewayProvider（POST /model-gateway/providers）。
+func (r *ModelGatewayResource) CreateProvider(ctx context.Context, body gen.CreateModelGatewayProviderJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
+	resp, err := r.c.raw.CreateModelGatewayProviderWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// DeleteAccount 调用 deleteModelGatewayAccount（DELETE /model-gateway/providers/{provider}/accounts/{account}）。
+func (r *ModelGatewayResource) DeleteAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, account string, reqEditors ...gen.RequestEditorFn) error {
+	resp, err := r.c.raw.DeleteModelGatewayAccountWithResponse(ctx, provider, account, nil, reqEditors...)
+	if err != nil {
+		return err
+	}
+	return checkResponse(resp.HTTPResponse, resp.Body)
+}
+
+// DeleteModelCatalogEntry 调用 deleteModelCatalogEntry（DELETE /model-gateway/providers/{provider}/models/{model}）。
+func (r *ModelGatewayResource) DeleteModelCatalogEntry(ctx context.Context, provider gen.ModelGatewayProviderPath, model string, reqEditors ...gen.RequestEditorFn) error {
+	resp, err := r.c.raw.DeleteModelCatalogEntryWithResponse(ctx, provider, model, nil, reqEditors...)
+	if err != nil {
+		return err
+	}
+	return checkResponse(resp.HTTPResponse, resp.Body)
+}
+
+// DeleteProvider 调用 deleteModelGatewayProvider（DELETE /model-gateway/providers/{provider}）。
+func (r *ModelGatewayResource) DeleteProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) error {
+	resp, err := r.c.raw.DeleteModelGatewayProviderWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return err
+	}
+	return checkResponse(resp.HTTPResponse, resp.Body)
+}
+
+// GetAccount 调用 getModelGatewayAccount（GET /model-gateway/providers/{provider}/accounts/{account}）。
+func (r *ModelGatewayResource) GetAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, account string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
+	resp, err := r.c.raw.GetModelGatewayAccountWithResponse(ctx, provider, account, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetModelCatalogEntry 调用 getModelCatalogEntry（GET /model-gateway/providers/{provider}/models/{model}）。
+func (r *ModelGatewayResource) GetModelCatalogEntry(ctx context.Context, provider gen.ModelGatewayProviderPath, model string, reqEditors ...gen.RequestEditorFn) (*gen.ModelCatalogEntry, error) {
+	resp, err := r.c.raw.GetModelCatalogEntryWithResponse(ctx, provider, model, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetProvider 调用 getModelGatewayProvider（GET /model-gateway/providers/{provider}）。
+func (r *ModelGatewayResource) GetProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
+	resp, err := r.c.raw.GetModelGatewayProviderWithResponse(ctx, provider, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListAccounts 调用 listModelGatewayAccounts（GET /model-gateway/providers/{provider}/accounts）。
+func (r *ModelGatewayResource) ListAccounts(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.ListModelGatewayAccountsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccountList, error) {
+	resp, err := r.c.raw.ListModelGatewayAccountsWithResponse(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListModelCatalogEntries 调用 listModelCatalogEntries（GET /model-gateway/providers/{provider}/models）。
+func (r *ModelGatewayResource) ListModelCatalogEntries(ctx context.Context, provider gen.ModelGatewayProviderPath, params *gen.ListModelCatalogEntriesParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelCatalogEntryList, error) {
+	resp, err := r.c.raw.ListModelCatalogEntriesWithResponse(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListProviders 调用 listModelGatewayProviders（GET /model-gateway/providers）。
+func (r *ModelGatewayResource) ListProviders(ctx context.Context, params *gen.ListModelGatewayProvidersParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderList, error) {
+	resp, err := r.c.raw.ListModelGatewayProvidersWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateAccount 调用 updateModelGatewayAccount（PATCH /model-gateway/providers/{provider}/accounts/{account}）。
+func (r *ModelGatewayResource) UpdateAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, account string, body gen.UpdateModelGatewayAccountJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
+	resp, err := r.c.raw.UpdateModelGatewayAccountWithResponse(ctx, provider, account, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateModelCatalogEntry 调用 updateModelCatalogEntry（PATCH /model-gateway/providers/{provider}/models/{model}）。
+func (r *ModelGatewayResource) UpdateModelCatalogEntry(ctx context.Context, provider gen.ModelGatewayProviderPath, model string, body gen.UpdateModelCatalogEntryJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelCatalogEntry, error) {
+	resp, err := r.c.raw.UpdateModelCatalogEntryWithResponse(ctx, provider, model, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateProvider 调用 updateModelGatewayProvider（PATCH /model-gateway/providers/{provider}）。
+func (r *ModelGatewayResource) UpdateProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.UpdateModelGatewayProviderJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
+	resp, err := r.c.raw.UpdateModelGatewayProviderWithResponse(ctx, provider, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
 // ModelProvidersResource 是 ModelProviders 命名空间的接口。
 type ModelProvidersResource struct{ c *Client }
 
@@ -1709,6 +1887,102 @@ func (r *ModelProvidersResource) List(ctx context.Context, reqEditors ...gen.Req
 // Update 调用 updateModelProvider（PATCH /model-providers/{provider}）。
 func (r *ModelProvidersResource) Update(ctx context.Context, provider string, body gen.UpdateModelProviderJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelProvider, error) {
 	resp, err := r.c.raw.UpdateModelProviderWithResponse(ctx, provider, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ModelRouteGroupsResource 是 ModelRouteGroups 命名空间的接口。
+type ModelRouteGroupsResource struct{ c *Client }
+
+// Create 调用 createModelRouteGroup（POST /model-route-groups）。
+func (r *ModelRouteGroupsResource) Create(ctx context.Context, body gen.CreateModelRouteGroupJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroup, error) {
+	resp, err := r.c.raw.CreateModelRouteGroupWithResponse(ctx, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON201, nil
+}
+
+// Delete 调用 deleteModelRouteGroup（DELETE /model-route-groups/{route_group}）。
+func (r *ModelRouteGroupsResource) Delete(ctx context.Context, routeGroup gen.ModelRouteGroupPath, reqEditors ...gen.RequestEditorFn) error {
+	resp, err := r.c.raw.DeleteModelRouteGroupWithResponse(ctx, routeGroup, nil, reqEditors...)
+	if err != nil {
+		return err
+	}
+	return checkResponse(resp.HTTPResponse, resp.Body)
+}
+
+// Get 调用 getModelRouteGroup（GET /model-route-groups/{route_group}）。
+func (r *ModelRouteGroupsResource) Get(ctx context.Context, routeGroup gen.ModelRouteGroupPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroup, error) {
+	resp, err := r.c.raw.GetModelRouteGroupWithResponse(ctx, routeGroup, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetRevision 调用 getModelRouteGroupRevision（GET /model-route-groups/{route_group}/revisions/{revision}）。
+func (r *ModelRouteGroupsResource) GetRevision(ctx context.Context, routeGroup gen.ModelRouteGroupPath, revision string, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteRevision, error) {
+	resp, err := r.c.raw.GetModelRouteGroupRevisionWithResponse(ctx, routeGroup, revision, nil, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// List 调用 listModelRouteGroups（GET /model-route-groups）。
+func (r *ModelRouteGroupsResource) List(ctx context.Context, params *gen.ListModelRouteGroupsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroupList, error) {
+	resp, err := r.c.raw.ListModelRouteGroupsWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// ListRevisions 调用 listModelRouteGroupRevisions（GET /model-route-groups/{route_group}/revisions）。
+func (r *ModelRouteGroupsResource) ListRevisions(ctx context.Context, routeGroup gen.ModelRouteGroupPath, params *gen.ListModelRouteGroupRevisionsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteRevisionList, error) {
+	resp, err := r.c.raw.ListModelRouteGroupRevisionsWithResponse(ctx, routeGroup, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// Publish 调用 publishModelRouteGroup（POST /model-route-groups/{route_group}:publish）。
+func (r *ModelRouteGroupsResource) Publish(ctx context.Context, routeGroup gen.ModelRouteGroupPath, body gen.PublishModelRouteGroupJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.PublishModelRouteGroupResponse, error) {
+	resp, err := r.c.raw.PublishModelRouteGroupWithResponse(ctx, routeGroup, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// Update 调用 updateModelRouteGroup（PATCH /model-route-groups/{route_group}）。
+func (r *ModelRouteGroupsResource) Update(ctx context.Context, routeGroup gen.ModelRouteGroupPath, body gen.UpdateModelRouteGroupJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroup, error) {
+	resp, err := r.c.raw.UpdateModelRouteGroupWithResponse(ctx, routeGroup, nil, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3110,7 +3384,11 @@ var operationTable = map[string]struct {
 	"createInstanceShare":           {"POST", "/instances/{instance}/shares", true},
 	"createMcpConnection":           {"POST", "/instances/{instance}:mcp-connection", false},
 	"createMcpServer":               {"POST", "/mcp-servers", true},
+	"createModelCatalogEntry":       {"POST", "/model-gateway/providers/{provider}/models", true},
+	"createModelGatewayAccount":     {"POST", "/model-gateway/providers/{provider}/accounts", true},
+	"createModelGatewayProvider":    {"POST", "/model-gateway/providers", true},
 	"createModelProvider":           {"POST", "/model-providers", true},
+	"createModelRouteGroup":         {"POST", "/model-route-groups", true},
 	"createMyAPIToken":              {"POST", "/me/api-tokens", false},
 	"createNativeAuthorization":     {"POST", "/auth/native/authorizations", false},
 	"createPlatformBrandAsset":      {"POST", "/platform/brand-assets", true},
@@ -3136,7 +3414,11 @@ var operationTable = map[string]struct {
 	"deleteInstanceSnapshot":        {"DELETE", "/instances/{instance}/snapshots/{snapshot}", true},
 	"deleteLifecyclePolicy":         {"DELETE", "/lifecycle-policies/{level}/{scope_id}", true},
 	"deleteMcpServer":               {"DELETE", "/mcp-servers/{mcp_server}", true},
+	"deleteModelCatalogEntry":       {"DELETE", "/model-gateway/providers/{provider}/models/{model}", true},
+	"deleteModelGatewayAccount":     {"DELETE", "/model-gateway/providers/{provider}/accounts/{account}", true},
+	"deleteModelGatewayProvider":    {"DELETE", "/model-gateway/providers/{provider}", true},
 	"deleteModelProvider":           {"DELETE", "/model-providers/{provider}", true},
+	"deleteModelRouteGroup":         {"DELETE", "/model-route-groups/{route_group}", true},
 	"deletePoolGrant":               {"DELETE", "/pool-grants/{pool_grant}", true},
 	"deleteProject":                 {"DELETE", "/projects/{project}", true},
 	"deleteSecret":                  {"DELETE", "/secrets/{secret}", true},
@@ -3170,7 +3452,12 @@ var operationTable = map[string]struct {
 	"getMcpServerEgress":            {"GET", "/mcp-servers/{mcp_server}/egress", false},
 	"getMe":                         {"GET", "/me", false},
 	"getMemberQuota":                {"GET", "/tenants/{tenant}/members/{user}/quota", false},
+	"getModelCatalogEntry":          {"GET", "/model-gateway/providers/{provider}/models/{model}", false},
+	"getModelGatewayAccount":        {"GET", "/model-gateway/providers/{provider}/accounts/{account}", false},
+	"getModelGatewayProvider":       {"GET", "/model-gateway/providers/{provider}", false},
 	"getModelProvider":              {"GET", "/model-providers/{provider}", false},
+	"getModelRouteGroup":            {"GET", "/model-route-groups/{route_group}", false},
+	"getModelRouteGroupRevision":    {"GET", "/model-route-groups/{route_group}/revisions/{revision}", false},
 	"getOIDCVerificationInfo":       {"POST", "/auth/oidc:verification-info", false},
 	"getOperation":                  {"GET", "/operations/{operation}", false},
 	"getProject":                    {"GET", "/projects/{project}", false},
@@ -3216,7 +3503,12 @@ var operationTable = map[string]struct {
 	"listInvitations":               {"GET", "/tenants/{tenant}/invitations", false},
 	"listLifecyclePolicies":         {"GET", "/lifecycle-policies", false},
 	"listMcpServers":                {"GET", "/mcp-servers", false},
+	"listModelCatalogEntries":       {"GET", "/model-gateway/providers/{provider}/models", false},
+	"listModelGatewayAccounts":      {"GET", "/model-gateway/providers/{provider}/accounts", false},
+	"listModelGatewayProviders":     {"GET", "/model-gateway/providers", false},
 	"listModelProviders":            {"GET", "/model-providers", false},
+	"listModelRouteGroupRevisions":  {"GET", "/model-route-groups/{route_group}/revisions", false},
+	"listModelRouteGroups":          {"GET", "/model-route-groups", false},
 	"listMyAPITokens":               {"GET", "/me/api-tokens", false},
 	"listMyNotifications":           {"GET", "/me/notifications", false},
 	"listMySessions":                {"GET", "/me/sessions", false},
@@ -3255,6 +3547,7 @@ var operationTable = map[string]struct {
 	"previewInvitation":             {"POST", "/invitations:preview", false},
 	"promoteRuntimeRollout":         {"POST", "/runtime-rollouts/{rollout}:promote", true},
 	"publishAgentVersion":           {"POST", "/agents/{agent}/versions/{version}:publish", true},
+	"publishModelRouteGroup":        {"POST", "/model-route-groups/{route_group}:publish", true},
 	"publishRuntime":                {"POST", "/runtimes/{runtime_version}:publish", true},
 	"putTenantSSO":                  {"PUT", "/tenants/{tenant}/sso", true},
 	"rebuildInstance":               {"POST", "/instances/{instance}:rebuild", true},
@@ -3307,7 +3600,11 @@ var operationTable = map[string]struct {
 	"updateInstanceClass":           {"PUT", "/instance-classes/{class}", true},
 	"updateMcpServer":               {"PATCH", "/mcp-servers/{mcp_server}", true},
 	"updateMe":                      {"PATCH", "/me", true},
+	"updateModelCatalogEntry":       {"PATCH", "/model-gateway/providers/{provider}/models/{model}", true},
+	"updateModelGatewayAccount":     {"PATCH", "/model-gateway/providers/{provider}/accounts/{account}", true},
+	"updateModelGatewayProvider":    {"PATCH", "/model-gateway/providers/{provider}", true},
 	"updateModelProvider":           {"PATCH", "/model-providers/{provider}", true},
+	"updateModelRouteGroup":         {"PATCH", "/model-route-groups/{route_group}", true},
 	"updatePlan":                    {"PATCH", "/plans/{plan}", true},
 	"updateProject":                 {"PATCH", "/projects/{project}", true},
 	"updateProjectMember":           {"PATCH", "/projects/{project}/members/{user}", true},
