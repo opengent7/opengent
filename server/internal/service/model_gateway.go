@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -718,6 +719,22 @@ type CatalogEntryInput struct {
 	Protocols                     *[]string
 	ContextTokens                 *int64
 	Enabled                       *bool
+	// Price 是每百万 Token 的价格（整体替换）；ClearPrice 删除价格。两者不能同时提供。
+	Price      *domain.ModelPrice
+	ClearPrice bool
+}
+
+// catalogPrice 校验并编码目录条目的价格；price 为 nil 时为空（没有价格）。
+func catalogPrice(price *domain.ModelPrice) (*domain.ModelPrice, []byte, error) {
+	if price == nil {
+		return nil, nil, nil
+	}
+	p, err := price.Normalize()
+	if err != nil {
+		return nil, nil, gatewayFieldErr(err)
+	}
+	raw, err := json.Marshal(p)
+	return &p, raw, err
 }
 
 func loadCatalogEntry(ctx context.Context, q *sqlc.Queries, tenantID, providerID, id string) (sqlc.ModelCatalogEntry, error) {
@@ -781,8 +798,12 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}
+	price, priceRaw, err := catalogPrice(in.Price)
+	if err != nil {
+		return sqlc.ModelCatalogEntry{}, err
+	}
 	var out sqlc.ModelCatalogEntry
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
 		if err != nil {
 			return err
@@ -794,6 +815,7 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 			ID: ids.New(ids.ModelCatalogEntry), TenantID: tenantID, ProviderID: providerID, BackendModel: spec.BackendModel,
 			BackendRouteRef: spec.BackendRouteRef, ModelSlug: spec.ModelSlug, DisplayName: spec.DisplayName, Protocols: spec.Protocols,
 			ContextTokens: contextTokens(spec.ContextTokens), Source: "manual", Enabled: enabled, CreatedBy: text(userID),
+			PriceSnapshot: priceRaw,
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "this backend model is already in the catalog").WithDetails(map[string]any{"field": "backend_model"})
@@ -805,7 +827,7 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 			Action: "createModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: out.ID,
 			Params: map[string]any{
 				"provider_id": providerID, "backend_model": spec.BackendModel, "backend_route_ref": spec.BackendRouteRef,
-				"model_slug": spec.ModelSlug, "protocols": spec.Protocols, "enabled": enabled,
+				"model_slug": spec.ModelSlug, "protocols": spec.Protocols, "enabled": enabled, "price": price,
 			},
 		})
 	})
@@ -814,8 +836,15 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 
 // UpdateCatalogEntry 修改模型目录条目。后端模型与后端路由是条目的身份，不能修改。
 func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID, id string, in CatalogEntryInput) (sqlc.ModelCatalogEntry, error) {
+	if in.ClearPrice && in.Price != nil {
+		return sqlc.ModelCatalogEntry{}, invalidArgument("clear_price", errors.New("clear_price cannot be combined with price"))
+	}
+	price, priceRaw, err := catalogPrice(in.Price)
+	if err != nil {
+		return sqlc.ModelCatalogEntry{}, err
+	}
 	var out sqlc.ModelCatalogEntry
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
 		if err != nil {
 			return err
@@ -859,9 +888,24 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 		if enabled != cur.Enabled {
 			changed["enabled"] = enabled
 		}
+		// 价格只影响之后的请求：已记录的用量事件保存了当时的价格快照。
+		snapshot := cur.PriceSnapshot
+		switch {
+		case in.ClearPrice:
+			if len(snapshot) > 0 {
+				changed["price"] = nil
+			}
+			snapshot = nil
+		case price != nil:
+			if old, ok := decodePrice(cur.PriceSnapshot); !ok || old != *price {
+				changed["price"] = price
+			}
+			snapshot = priceRaw
+		}
 		out, err = q.UpdateModelCatalogEntry(ctx, sqlc.UpdateModelCatalogEntryParams{
 			TenantID: tenantID, ProviderID: providerID, ID: id, ModelSlug: spec.ModelSlug, DisplayName: spec.DisplayName,
 			Protocols: spec.Protocols, ContextTokens: contextTokens(spec.ContextTokens), Enabled: enabled,
+			PriceSnapshot: snapshot,
 		})
 		if err != nil {
 			return err

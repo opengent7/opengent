@@ -110,7 +110,8 @@ func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.A
 			client := wire.Protocol(proto)
 			if !slices.ContainsFunc(g.members, func(m domain.RouteMember) bool {
 				up := wire.Protocol(m.Protocol)
-				return usable[m.ProviderID] && catalogServes(entries, m) && (up == client || translate.Supported(client, up))
+				_, servedByCatalog := catalogServes(entries, m)
+				return usable[m.ProviderID] && servedByCatalog && (up == client || translate.Supported(client, up))
 			}) {
 				continue
 			}

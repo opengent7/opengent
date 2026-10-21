@@ -370,6 +370,11 @@ export const operations = {
       operationId: "setLifecyclePolicy",
     },
   },
+  llmUsage: {
+    getMy: { method: "get", path: "/me/llm-usage", operationId: "getMyLlmUsage" },
+    getOverview: { method: "get", path: "/usage/llm", operationId: "getLlmUsageOverview" },
+    getReport: { method: "get", path: "/usage/llm/report", operationId: "getLlmUsageReport" },
+  },
   mcpServers: {
     allowEgress: {
       method: "post",

@@ -82,6 +82,8 @@ tags:
     description: 受控访问（Break-glass）
   - name: pool-grants
     description: 平台资源池分配（超级管理员）
+  - name: llm-usage
+    description: LLM 用量与估算费用（模型请求账本，M6 L 阶段 3）
 paths:
   /healthz:
     get:
@@ -677,6 +679,51 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /me/llm-usage:
+    get:
+      operationId: getMyLlmUsage
+      tags: [llm-usage]
+      summary: 我的 LLM 用量
+      description: |
+        调用者本人在当前租户的 LLM 请求（经自己的实例）：合计与按天的请求数、失败数、Token 与平均耗时，不含费用（§11 第 5 项）。
+        任何租户成员都可以查看；可按自己所属的项目筛选。
+        错误码：`NOT_FOUND`（租户或项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/LlmUsageFrom"
+        - $ref: "#/components/parameters/LlmUsageTo"
+        - $ref: "#/components/parameters/LlmUsageTz"
+        - $ref: "#/components/parameters/LlmUsageProject"
+      responses:
+        "200":
+          description: 本人的用量
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LlmUsageOverview"
+              example:
+                from: "2026-10-16"
+                to: "2026-10-22"
+                tz: Asia/Shanghai
+                cost_visible: false
+                totals:
+                  request_count: 12
+                  failed_count: 1
+                  denied_count: 0
+                  aborted_count: 0
+                  usage_reported_count: 11
+                  input_tokens: 21000
+                  output_tokens: 4800
+                  cache_read_tokens: 90000
+                  cache_write_tokens: 1200
+                  avg_latency_ms: 2050
+                daily: []
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
   /me/api-tokens:
     get:
       operationId: listMyAPITokens
@@ -7282,6 +7329,7 @@ paths:
       description: |
         租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
         `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}` 一致）。
+        `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -7373,7 +7421,7 @@ paths:
       operationId: updateModelCatalogEntry
       tags: [model-gateway]
       summary: 修改模型目录条目
-      description: 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      description: 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -9789,6 +9837,160 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /usage/llm:
+    get:
+      operationId: getLlmUsageOverview
+      tags: [llm-usage]
+      summary: LLM 用量总览
+      description: |
+        当前租户一段日期内的 LLM 请求总览：合计与按天（按 `tz` 划分，没有请求的日期为 0）的请求数、失败 / 拒绝 / 中止数、
+        Token 与平均耗时（M6 L 阶段 3，plan-model-gateway-plugins.md §5.4、§11 第 5、7 项）。数据来自按小时汇总的账本，
+        最近一小时可能尚未汇总。范围：租户管理员与审计员（只读）看全租户；项目管理员只看所管理的项目；其他成员 403（用
+        `getMyLlmUsage` 看自己的用量）。估算费用（`cost`、`total_cost`）只返回给租户管理员与超级管理员，是按模型目录价格的
+        内部估算，不是供应商账单、不能用于结算；不同币种分列不相加；没有估算费用的请求计入 `unpriced_request_count`（不是 0）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/LlmUsageFrom"
+        - $ref: "#/components/parameters/LlmUsageTo"
+        - $ref: "#/components/parameters/LlmUsageTz"
+        - $ref: "#/components/parameters/LlmUsageProject"
+      responses:
+        "200":
+          description: 总览
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LlmUsageOverview"
+              example:
+                from: "2026-10-01"
+                to: "2026-10-22"
+                tz: Asia/Shanghai
+                cost_visible: true
+                totals:
+                  request_count: 120
+                  failed_count: 3
+                  denied_count: 1
+                  aborted_count: 0
+                  usage_reported_count: 116
+                  input_tokens: 210000
+                  output_tokens: 48000
+                  cache_read_tokens: 900000
+                  cache_write_tokens: 12000
+                  avg_latency_ms: 2140.5
+                total_cost:
+                  estimated: [{ currency: USD, amount: "1.6155", request_count: 116 }]
+                  unpriced_request_count: 4
+                daily: []
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /usage/llm/report:
+    get:
+      operationId: getLlmUsageReport
+      tags: [llm-usage]
+      summary: LLM 用量报表
+      description: |
+        按成员、项目、供应商（模型网关连接或单连接模型供应商）、模型（请求的模型名）、路由组或日期汇总一段日期内的 LLM 请求，
+        按请求数降序（日期升序）。没有供应商 / 模型 / 路由组的请求（例如未路由的拒绝、代换路径没有路由组）的 `key` 为空字符串。
+        不含账户维度，不返回外部账户标识。范围与费用可见性同 `getLlmUsageOverview`。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/LlmUsageGroupBy"
+        - $ref: "#/components/parameters/LlmUsageFrom"
+        - $ref: "#/components/parameters/LlmUsageTo"
+        - $ref: "#/components/parameters/LlmUsageTz"
+        - $ref: "#/components/parameters/LlmUsageProject"
+      responses:
+        "200":
+          description: 报表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LlmUsageReport"
+              example:
+                group_by: member
+                from: "2026-10-01"
+                to: "2026-10-22"
+                tz: UTC
+                cost_visible: false
+                items:
+                  - key: usr_01JABCDEF
+                    label: Alice <alice@example.com>
+                    metrics:
+                      request_count: 80
+                      failed_count: 2
+                      denied_count: 0
+                      aborted_count: 0
+                      usage_reported_count: 78
+                      input_tokens: 150000
+                      output_tokens: 30000
+                      cache_read_tokens: 600000
+                      cache_write_tokens: 8000
+                      avg_latency_ms: 1980
+                totals:
+                  request_count: 80
+                  failed_count: 2
+                  denied_count: 0
+                  aborted_count: 0
+                  usage_reported_count: 78
+                  input_tokens: 150000
+                  output_tokens: 30000
+                  cache_read_tokens: 600000
+                  cache_write_tokens: 8000
+                  avg_latency_ms: 1980
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /usage/llm/report/export:
+    get:
+      operationId: exportLlmUsageReport
+      tags: [llm-usage]
+      summary: 导出 LLM 用量报表（CSV）
+      description: |
+        与 `getLlmUsageReport` 相同的参数与权限，返回 UTF-8 CSV（第一行是表头）。不导出账户维度与外部账户标识；能看费用时每个
+        出现的币种一列 `estimated_cost_<币种>`，另有 `unpriced_request_count`。导出写审计（`exportLlmUsageReport`）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（项目）、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/TenantHeader"
+        - $ref: "#/components/parameters/LlmUsageGroupBy"
+        - $ref: "#/components/parameters/LlmUsageFrom"
+        - $ref: "#/components/parameters/LlmUsageTo"
+        - $ref: "#/components/parameters/LlmUsageTz"
+        - $ref: "#/components/parameters/LlmUsageProject"
+      responses:
+        "200":
+          description: CSV
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+              example: |
+                project,label,request_count,failed_count,denied_count,aborted_count,usage_reported_count,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,avg_latency_ms,estimated_cost_USD,unpriced_request_count
+                prj_01JABCDEF,web,80,2,0,0,78,150000,30000,600000,8000,1980.0,0.93,2
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
   /usage/daily:
     get:
       operationId: getDailyUsage
@@ -11103,6 +11305,45 @@ components:
       schema:
         type: string
         example: sa_01j9z3k6x8q2w5e7r9t1y3u5i7
+    LlmUsageGroupBy:
+      name: group_by
+      in: query
+      required: true
+      schema:
+        type: string
+        enum: [member, project, provider, model, route_group, day]
+        description: "`provider` 为模型网关连接或单连接模型供应商；`model` 为请求的模型名；`day` 按 `tz` 划分日期"
+    LlmUsageFrom:
+      name: from
+      in: query
+      required: false
+      description: 起始日期（含，按 `tz` 划分），默认结束日期前 29 天
+      schema:
+        type: string
+        format: date
+    LlmUsageTo:
+      name: to
+      in: query
+      required: false
+      description: 结束日期（含），默认今天；范围最长 366 天
+      schema:
+        type: string
+        format: date
+    LlmUsageTz:
+      name: tz
+      in: query
+      required: false
+      description: IANA 时区名，默认 UTC
+      schema:
+        type: string
+        maxLength: 64
+        example: Asia/Shanghai
+    LlmUsageProject:
+      name: project_id
+      in: query
+      required: false
+      schema:
+        type: string
     TenantHeader:
       name: X-OpenGent-Tenant
       in: header
@@ -14712,6 +14953,167 @@ components:
           type: number
           format: double
           description: 对象存储中快照的占用（GiB × 小时，按实例去重后的实际字节）
+    ModelPrice:
+      type: object
+      description: |
+        模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
+        互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
+      required: [currency, input_per_mtok, output_per_mtok]
+      properties:
+        currency:
+          type: string
+          description: ISO 4217 币种代码，默认 USD
+          pattern: "^[A-Za-z]{3}$"
+          example: USD
+        input_per_mtok:
+          type: string
+          pattern: "^[0-9]{1,7}(\\.[0-9]{1,10})?$"
+          example: "3"
+        output_per_mtok:
+          type: string
+          pattern: "^[0-9]{1,7}(\\.[0-9]{1,10})?$"
+          example: "15"
+        cache_read_per_mtok:
+          type: string
+          pattern: "^[0-9]{1,7}(\\.[0-9]{1,10})?$"
+          example: "0.3"
+        cache_write_per_mtok:
+          type: string
+          pattern: "^[0-9]{1,7}(\\.[0-9]{1,10})?$"
+          example: "3.75"
+    LlmUsageMetrics:
+      type: object
+      description: 一组 LLM 请求的合计。Token 只来自报告了用量的请求（`usage_reported_count` 条），其余请求的 Token 未知（不是 0）。
+      required: [request_count, failed_count, denied_count, aborted_count, usage_reported_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, avg_latency_ms]
+      properties:
+        request_count:
+          type: integer
+          format: int64
+          description: 业务请求数（按请求终态计，失败切换不重复计数）
+        failed_count:
+          type: integer
+          format: int64
+        denied_count:
+          type: integer
+          format: int64
+        aborted_count:
+          type: integer
+          format: int64
+        usage_reported_count:
+          type: integer
+          format: int64
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+        cache_read_tokens:
+          type: integer
+          format: int64
+        cache_write_tokens:
+          type: integer
+          format: int64
+        avg_latency_ms:
+          type: number
+          format: double
+    LlmCostTotal:
+      type: object
+      required: [currency, amount, request_count]
+      properties:
+        currency:
+          type: string
+        amount:
+          type: string
+          description: 估算金额（十进制字符串，最多 12 位小数）
+        request_count:
+          type: integer
+          format: int64
+          description: 有估算费用的请求数
+    LlmUsageCost:
+      type: object
+      description: 内部估算费用（只对租户管理员与超级管理员返回，不用于结算）：按币种分列，不同币种不相加。
+      required: [estimated, unpriced_request_count]
+      properties:
+        estimated:
+          type: array
+          items:
+            $ref: "#/components/schemas/LlmCostTotal"
+        unpriced_request_count:
+          type: integer
+          format: int64
+          description: 没有估算费用的请求（没有价格、没有报告用量、缺少缓存价格或代换路径），费用未知
+    LlmUsageReportRow:
+      type: object
+      required: [key, label, metrics]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        metrics:
+          $ref: "#/components/schemas/LlmUsageMetrics"
+        cost:
+          $ref: "#/components/schemas/LlmUsageCost"
+    LlmUsageReport:
+      type: object
+      required: [group_by, from, to, tz, cost_visible, items, totals]
+      properties:
+        group_by:
+          type: string
+          enum: [member, project, provider, model, route_group, day]
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        tz:
+          type: string
+        cost_visible:
+          type: boolean
+          description: 是否返回了估算费用
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LlmUsageReportRow"
+        totals:
+          $ref: "#/components/schemas/LlmUsageMetrics"
+        total_cost:
+          $ref: "#/components/schemas/LlmUsageCost"
+    LlmUsageDay:
+      type: object
+      required: [date, metrics]
+      properties:
+        date:
+          type: string
+          format: date
+        metrics:
+          $ref: "#/components/schemas/LlmUsageMetrics"
+        cost:
+          $ref: "#/components/schemas/LlmUsageCost"
+    LlmUsageOverview:
+      type: object
+      required: [from, to, tz, cost_visible, totals, daily]
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        tz:
+          type: string
+        cost_visible:
+          type: boolean
+        totals:
+          $ref: "#/components/schemas/LlmUsageMetrics"
+        total_cost:
+          $ref: "#/components/schemas/LlmUsageCost"
+        daily:
+          type: array
+          items:
+            $ref: "#/components/schemas/LlmUsageDay"
     UsageReportRow:
       type: object
       required: [key, label, metrics]
@@ -15251,6 +15653,8 @@ components:
           type: integer
           format: int64
           description: 上下文长度；省略表示未知
+        price:
+          $ref: "#/components/schemas/ModelPrice"
         source:
           type: string
           enum: [manual, discovered]
@@ -15302,6 +15706,8 @@ components:
           maximum: 100000000
         enabled:
           type: boolean
+        price:
+          $ref: "#/components/schemas/ModelPrice"
     UpdateModelCatalogEntryRequest:
       type: object
       properties:
@@ -15325,6 +15731,11 @@ components:
           maximum: 100000000
         enabled:
           type: boolean
+        price:
+          $ref: "#/components/schemas/ModelPrice"
+        clear_price:
+          type: boolean
+          description: 为 true 时删除价格（之后的请求不计价）；不能与 `price` 同时提供
     ModelRouteMember:
       type: object
       required: [provider_id, backend_model, backend_route_ref, protocol, priority, weight]

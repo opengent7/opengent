@@ -91,8 +91,8 @@ FROM model_gateway_providers
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('provider_ids')::text[]);
 
 -- name: ListModelRouteCatalogEntries :many
--- 路由成员引用的启用的目录条目（停用的条目不再参与路由）。
-SELECT provider_id, backend_model, backend_route_ref, protocols
+-- 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 是请求时的价格，写入用量事件估算费用。
+SELECT id, provider_id, backend_model, backend_route_ref, protocols, price_snapshot
 FROM model_catalog_entries
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[]) AND enabled;
 

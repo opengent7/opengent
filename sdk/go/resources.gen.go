@@ -24,6 +24,7 @@ type resources struct {
 	Instances         *InstancesResource
 	Invitations       *InvitationsResource
 	LifecyclePolicies *LifecyclePoliciesResource
+	LlmUsage          *LlmUsageResource
 	McpServers        *McpServersResource
 	Me                *MeResource
 	Members           *MembersResource
@@ -62,6 +63,7 @@ func newResources(c *Client) resources {
 		Instances:         &InstancesResource{c: c},
 		Invitations:       &InvitationsResource{c: c},
 		LifecyclePolicies: &LifecyclePoliciesResource{c: c},
+		LlmUsage:          &LlmUsageResource{c: c},
 		McpServers:        &McpServersResource{c: c},
 		Me:                &MeResource{c: c},
 		Members:           &MembersResource{c: c},
@@ -1374,6 +1376,45 @@ func (r *LifecyclePoliciesResource) List(ctx context.Context, params *gen.ListLi
 // Set 调用 setLifecyclePolicy（PUT /lifecycle-policies/{level}/{scope_id}）。
 func (r *LifecyclePoliciesResource) Set(ctx context.Context, level gen.LifecyclePolicyLevel, scopeId string, body gen.SetLifecyclePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.LifecyclePolicy, error) {
 	resp, err := r.c.raw.SetLifecyclePolicyWithResponse(ctx, level, scopeId, nil, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// LlmUsageResource 是 LlmUsage 命名空间的接口。
+type LlmUsageResource struct{ c *Client }
+
+// GetMy 调用 getMyLlmUsage（GET /me/llm-usage）。
+func (r *LlmUsageResource) GetMy(ctx context.Context, params *gen.GetMyLlmUsageParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageOverview, error) {
+	resp, err := r.c.raw.GetMyLlmUsageWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetOverview 调用 getLlmUsageOverview（GET /usage/llm）。
+func (r *LlmUsageResource) GetOverview(ctx context.Context, params *gen.GetLlmUsageOverviewParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageOverview, error) {
+	resp, err := r.c.raw.GetLlmUsageOverviewWithResponse(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	return resp.JSON200, nil
+}
+
+// GetReport 调用 getLlmUsageReport（GET /usage/llm/report）。
+func (r *LlmUsageResource) GetReport(ctx context.Context, params *gen.GetLlmUsageReportParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageReport, error) {
+	resp, err := r.c.raw.GetLlmUsageReportWithResponse(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3434,6 +3475,7 @@ var operationTable = map[string]struct {
 	"drainNode":                     {"POST", "/targets/{target}/nodes/{node}:drain", true},
 	"enterTenantView":               {"POST", "/tenants/{tenant}:enter-view", true},
 	"exchangeNativeAuthorization":   {"POST", "/auth/native/token", false},
+	"exportLlmUsageReport":          {"GET", "/usage/llm/report/export", false},
 	"exportTenantData":              {"GET", "/tenants/{tenant}/export", false},
 	"exportUsageReport":             {"GET", "/usage/report/export", false},
 	"getAgent":                      {"GET", "/agents/{agent}", false},
@@ -3448,6 +3490,8 @@ var operationTable = map[string]struct {
 	"getInstance":                   {"GET", "/instances/{instance}", false},
 	"getInstanceSnapshot":           {"GET", "/instances/{instance}/snapshots/{snapshot}", false},
 	"getLifecyclePolicy":            {"GET", "/lifecycle-policies/{level}/{scope_id}", false},
+	"getLlmUsageOverview":           {"GET", "/usage/llm", false},
+	"getLlmUsageReport":             {"GET", "/usage/llm/report", false},
 	"getMcpServer":                  {"GET", "/mcp-servers/{mcp_server}", false},
 	"getMcpServerEgress":            {"GET", "/mcp-servers/{mcp_server}/egress", false},
 	"getMe":                         {"GET", "/me", false},
@@ -3458,6 +3502,7 @@ var operationTable = map[string]struct {
 	"getModelProvider":              {"GET", "/model-providers/{provider}", false},
 	"getModelRouteGroup":            {"GET", "/model-route-groups/{route_group}", false},
 	"getModelRouteGroupRevision":    {"GET", "/model-route-groups/{route_group}/revisions/{revision}", false},
+	"getMyLlmUsage":                 {"GET", "/me/llm-usage", false},
 	"getOIDCVerificationInfo":       {"POST", "/auth/oidc:verification-info", false},
 	"getOperation":                  {"GET", "/operations/{operation}", false},
 	"getProject":                    {"GET", "/projects/{project}", false},

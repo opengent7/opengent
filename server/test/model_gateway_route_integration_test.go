@@ -85,9 +85,18 @@ func TestModelGatewayRouting(t *testing.T) {
 		expect(t, r, http.StatusCreated, "")
 		accounts = append(accounts, r.str("id"))
 	}
-	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+providerID+"/models", map[string]any{
+	// 目录条目带价格（阶段 3）：每个请求按请求时的价格快照估算费用。
+	r = c.do(http.MethodPost, "/model-gateway/providers/"+providerID+"/models", map[string]any{
 		"backend_model": "claude-backend-5", "model_slug": "claude-slug", "protocols": []string{"anthropic"},
-	}, bearer(w.adminA), h), http.StatusCreated, "")
+		"price": map[string]any{
+			"currency": "usd", "input_per_mtok": "3", "output_per_mtok": "15", "cache_read_per_mtok": "0.30", "cache_write_per_mtok": "3.75",
+		},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	entryID := r.str("id")
+	if p, _ := r.body["price"].(map[string]any); p["currency"] != "USD" || p["cache_read_per_mtok"] != "0.3" {
+		t.Fatalf("catalog price: %v", r.body)
+	}
 	r = c.do(http.MethodPost, "/model-route-groups", map[string]any{
 		"name": "claude", "model_slug": "claude-slug", "allowed_project_ids": []string{w.p1},
 		"members": []any{map[string]any{"provider_id": providerID, "backend_model": "claude-backend-5", "protocol": "anthropic"}},
@@ -305,6 +314,34 @@ func TestModelGatewayRouting(t *testing.T) {
 	}
 	if hourly != "4|4|4812|348|16384|2048" {
 		t.Fatalf("hourly tokens %s", hourly)
+	}
+	// 费用：1203×3 + 87×15 + 4096×0.3 + 512×3.75 = 8062.8 / 1e6 = 0.0080628 美元 / 请求；被拒绝的请求（没有路由组）不计费。
+	var costs []string
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT concat_ws('|', coalesce(cost_status, '-'), coalesce(cost_amount::text, '-'),
+			coalesce(cost_currency, '-'), coalesce(cost_source, '-'), coalesce(price_snapshot->>'catalog_entry_id', '-'),
+			coalesce(price_snapshot->>'input_per_mtok', '-')) FROM llm_usage_events WHERE tenant_id = $1 AND instance_id = $2
+			ORDER BY occurred_at, event_id`, w.tenantA, inst)
+		if err != nil {
+			return err
+		}
+		costs, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	priced := "estimated|0.0080628|USD|catalog_estimate|" + entryID + "|3"
+	if strings.Join(costs, "\n") != strings.Join([]string{priced, priced, priced, priced, "-|-|-|-|-|-"}, "\n") {
+		t.Fatalf("event costs:\n%s", strings.Join(costs, "\n"))
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT concat_ws('|', sum(cost_amount), min(cost_currency), min(cost_status), min(route_group_id))
+			FROM llm_usage_hourly WHERE tenant_id = $1 AND instance_id = $2 AND provider_id = $3`, w.tenantA, inst, providerID).Scan(&hourly)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if hourly != "0.0322512|USD|estimated|"+groupID {
+		t.Fatalf("hourly cost %s", hourly)
 	}
 
 	// 正文与 Key 不进入日志、账本与错误；答复内容只到达客户端。

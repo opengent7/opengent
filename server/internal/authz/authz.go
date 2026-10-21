@@ -89,8 +89,11 @@ const (
 	ModelGatewayManage TenantAction = "model_gateway.manage"
 	// RouteGroupManage 维护与发布模型网关路由组（§5.5）。项目管理员只读已发布路由组待 §11 确认，确认前只开放租户管理员。
 	RouteGroupManage TenantAction = "model_route_group.manage"
-	// ModelUsageRead 查看租户的 LLM 用量与成本（§5.5，阶段 3 的看板接口使用）。项目级与成员本人范围待 §11 确认。
+	// ModelUsageRead 查看全租户的 LLM 用量聚合（plan-model-gateway-plugins.md §5.5、§11 第 5 项）：租户管理员与审计员（只读）。
+	// 项目管理员按 ProjectReadModelUsage 看所管理项目的聚合；成员只经 /me 看自己的用量。都不含费用（ModelUsageCostRead）。
 	ModelUsageRead TenantAction = "model_usage.read"
+	// ModelUsageCostRead 查看 LLM 用量的估算费用（§11 第 7 项：内部估算，只对租户管理员与超级管理员可见）。
+	ModelUsageCostRead TenantAction = "model_usage.cost_read"
 	// 以下只允许超级管理员（需求文档 §6.8.2、§6.8.4）。
 	TenantChangeStatus TenantAction = "tenant.change_status"
 	TenantSetPlan      TenantAction = "tenant.set_plan"
@@ -124,7 +127,8 @@ var tenantRules = map[TenantAction]map[string]bool{
 	AgentManage:           {TenantAdmin: true},
 	ModelGatewayManage:    {TenantAdmin: true},
 	RouteGroupManage:      {TenantAdmin: true},
-	ModelUsageRead:        {TenantAdmin: true},
+	ModelUsageRead:        {TenantAdmin: true, Auditor: true},
+	ModelUsageCostRead:    {TenantAdmin: true},
 }
 
 // CanTenant 判定租户级动作。
@@ -160,6 +164,8 @@ const (
 	ProjectManageSecrets ProjectAction = "project.manage_secrets"
 	// ProjectManageCapabilities 维护项目自用的 Skill / MCP 与本项目的下发方式（需求文档 §9.8）。
 	ProjectManageCapabilities ProjectAction = "project.manage_capabilities"
+	// ProjectReadModelUsage 查看本项目的 LLM 用量聚合（不含费用，§11 第 5 项）。
+	ProjectReadModelUsage ProjectAction = "project.read_model_usage"
 )
 
 // 项目动作所需的项目角色；租户管理员不受此表限制（除 tenantAdminOnly 外都允许）。
@@ -172,6 +178,7 @@ var projectRules = map[ProjectAction]map[string]bool{
 	ProjectCreateInstance:     {ProjectAdmin: true, ProjectMember: true},
 	ProjectManageSecrets:      {ProjectAdmin: true},
 	ProjectManageCapabilities: {ProjectAdmin: true},
+	ProjectReadModelUsage:     {ProjectAdmin: true},
 }
 
 // CanProject 判定项目级动作。projectRole 为调用者在该项目中的角色，不是项目成员时为空。

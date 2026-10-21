@@ -118,6 +118,7 @@ def sync_detailed(
      租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
     `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}`
     一致）。
+    `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 
     Args:
@@ -163,6 +164,7 @@ def sync(
      租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
     `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}`
     一致）。
+    `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 
     Args:
@@ -203,6 +205,7 @@ async def asyncio_detailed(
      租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
     `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}`
     一致）。
+    `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 
     Args:
@@ -248,6 +251,7 @@ async def asyncio(
      租户管理员。`(backend_model, backend_route_ref)` 在连接内唯一；`backend_route_ref` 是外部平台的分组 / 通道引用，自有供应商不使用。
     `model_slug` 是对外模型名，不同连接可以发布同一个 slug。`protocols` 取 `anthropic`、`chat`、`responses`（与 `/m/{protocol}`
     一致）。
+    `price` 是每百万 Token 的价格（M6 L 阶段 3），模型网关按请求时的价格估算内部成本并随用量事件保存；省略时该模型的请求不计价。
     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（已在目录中）。
 
     Args:

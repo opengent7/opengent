@@ -393,7 +393,7 @@ func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRoute
 }
 
 const listModelRouteCatalogEntries = `-- name: ListModelRouteCatalogEntries :many
-SELECT provider_id, backend_model, backend_route_ref, protocols
+SELECT id, provider_id, backend_model, backend_route_ref, protocols, price_snapshot
 FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = ANY($2::text[]) AND enabled
 `
@@ -404,13 +404,15 @@ type ListModelRouteCatalogEntriesParams struct {
 }
 
 type ListModelRouteCatalogEntriesRow struct {
+	ID              string
 	ProviderID      string
 	BackendModel    string
 	BackendRouteRef string
 	Protocols       []string
+	PriceSnapshot   []byte
 }
 
-// 路由成员引用的启用的目录条目（停用的条目不再参与路由）。
+// 路由成员引用的启用的目录条目（停用的条目不再参与路由）；price_snapshot 是请求时的价格，写入用量事件估算费用。
 func (q *Queries) ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error) {
 	rows, err := q.db.Query(ctx, listModelRouteCatalogEntries, arg.TenantID, arg.ProviderIds)
 	if err != nil {
@@ -421,10 +423,12 @@ func (q *Queries) ListModelRouteCatalogEntries(ctx context.Context, arg ListMode
 	for rows.Next() {
 		var i ListModelRouteCatalogEntriesRow
 		if err := rows.Scan(
+			&i.ID,
 			&i.ProviderID,
 			&i.BackendModel,
 			&i.BackendRouteRef,
 			&i.Protocols,
+			&i.PriceSnapshot,
 		); err != nil {
 			return nil, err
 		}

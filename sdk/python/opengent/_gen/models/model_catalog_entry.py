@@ -1,15 +1,15 @@
 import datetime
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    Union,
-    cast,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
@@ -19,6 +19,13 @@ from dateutil.parser import isoparse
 from ..models.model_catalog_entry_protocols_item import ModelCatalogEntryProtocolsItem
 from ..models.model_catalog_entry_source import ModelCatalogEntrySource
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.model_price import ModelPrice
+
+
+
+
 
 T = TypeVar("T", bound="ModelCatalogEntry")
 
@@ -40,6 +47,8 @@ class ModelCatalogEntry:
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
             context_tokens (Union[Unset, int]): 上下文长度；省略表示未知
+            price (Union[Unset, ModelPrice]): 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
+                互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
      """
 
     id: str
@@ -54,6 +63,7 @@ class ModelCatalogEntry:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     context_tokens: Union[Unset, int] = UNSET
+    price: Union[Unset, 'ModelPrice'] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -61,6 +71,7 @@ class ModelCatalogEntry:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_price import ModelPrice
         id = self.id
 
         provider_id = self.provider_id
@@ -90,6 +101,10 @@ class ModelCatalogEntry:
 
         context_tokens = self.context_tokens
 
+        price: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.price, Unset):
+            price = self.price.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -108,6 +123,8 @@ class ModelCatalogEntry:
         })
         if context_tokens is not UNSET:
             field_dict["context_tokens"] = context_tokens
+        if price is not UNSET:
+            field_dict["price"] = price
 
         return field_dict
 
@@ -115,6 +132,7 @@ class ModelCatalogEntry:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_price import ModelPrice
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -157,6 +175,16 @@ class ModelCatalogEntry:
 
         context_tokens = d.pop("context_tokens", UNSET)
 
+        _price = d.pop("price", UNSET)
+        price: Union[Unset, ModelPrice]
+        if isinstance(_price,  Unset):
+            price = UNSET
+        else:
+            price = ModelPrice.from_dict(_price)
+
+
+
+
         model_catalog_entry = cls(
             id=id,
             provider_id=provider_id,
@@ -170,6 +198,7 @@ class ModelCatalogEntry:
             created_at=created_at,
             updated_at=updated_at,
             context_tokens=context_tokens,
+            price=price,
         )
 
 

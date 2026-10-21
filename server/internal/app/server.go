@@ -481,8 +481,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	usage.SetAudit(rec)
 	// 资源用量与模型请求账本共用同一个 River 周期任务（M6 L 阶段 0）；模型账本的汇总先把陈旧的 dispatching 尝试标为
 	// unknown（M6 L 阶段 1，启动时执行一次，之后每 10 分钟）。
-	lc.Controller.SetUsageRoller(usageRollers{usage, service.NewLLMUsageService(db, logger.With("component", "llm-usage"))})
+	llmUsage := service.NewLLMUsageService(db, logger.With("component", "llm-usage"))
+	llmUsage.SetAudit(rec)
+	lc.Controller.SetUsageRoller(usageRollers{usage, llmUsage})
 	api.Usage = usage
+	api.LLMUsage = llmUsage
 	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)
 	idle := service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle"))
 	idle.SetScheduledWaker(instances) // M6 J：T3 定时任务到期前唤醒休眠的实例

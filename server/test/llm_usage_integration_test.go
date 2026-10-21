@@ -245,7 +245,7 @@ func TestLLMUsagePruneBoundaries(t *testing.T) {
 	}
 	if err := db.WithScope(ctx, store.Scope{TenantID: a}, func(q *sqlc.Queries) error {
 		for _, p := range []time.Time{hourlyCutoff.Add(-time.Hour), hourlyCutoff, hourlyCutoff.Add(time.Hour)} {
-			if err := q.UpsertModelUsageHourly(ctx, sqlc.UpsertModelUsageHourlyParams{
+			if err := q.InsertModelUsageHourly(ctx, sqlc.InsertModelUsageHourlyParams{
 				ID: ids.New(ids.LLMUsageHourly), TenantID: a, UserID: "usr_llm", ProjectID: "prj_llm", InstanceID: "ins_llm",
 				TargetScope: "tenant", PeriodStart: pgtype.Timestamptz{Time: p, Valid: true}, RequestCount: 1,
 			}); err != nil {

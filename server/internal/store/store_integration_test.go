@@ -469,7 +469,7 @@ func TestRLSLLMUsage(t *testing.T) {
 	}
 	upsertHourly := func(scope Scope, tenantID string) error {
 		return s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-			return q.UpsertModelUsageHourly(ctx, sqlc.UpsertModelUsageHourlyParams{
+			return q.InsertModelUsageHourly(ctx, sqlc.InsertModelUsageHourlyParams{
 				ID: ids.New(ids.LLMUsageHourly), TenantID: tenantID, UserID: user, ProjectID: "prj_x", InstanceID: "ins_x",
 				TargetScope: "tenant", PeriodStart: tsz(at), RequestCount: 1,
 			})

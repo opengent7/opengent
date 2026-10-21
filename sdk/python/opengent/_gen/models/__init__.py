@@ -171,9 +171,11 @@ from .error_body import ErrorBody
 from .error_body_error import ErrorBodyError
 from .error_body_error_details import ErrorBodyErrorDetails
 from .error_code import ErrorCode
+from .export_llm_usage_report_group_by import ExportLlmUsageReportGroupBy
 from .export_usage_report_group_by import ExportUsageReportGroupBy
 from .gateway_ticket import GatewayTicket
 from .get_health_response_200 import GetHealthResponse200
+from .get_llm_usage_report_group_by import GetLlmUsageReportGroupBy
 from .get_signup_options_response_200 import GetSignupOptionsResponse200
 from .get_signup_options_response_200_mode import GetSignupOptionsResponse200Mode
 from .get_target_k8s_rbac_response_200 import GetTargetK8SRbacResponse200
@@ -247,6 +249,14 @@ from .list_target_nodes_response_200 import ListTargetNodesResponse200
 from .list_targets_response_200 import ListTargetsResponse200
 from .list_tenant_agents_response_200 import ListTenantAgentsResponse200
 from .list_tenant_domains_response_200 import ListTenantDomainsResponse200
+from .llm_cost_total import LlmCostTotal
+from .llm_usage_cost import LlmUsageCost
+from .llm_usage_day import LlmUsageDay
+from .llm_usage_metrics import LlmUsageMetrics
+from .llm_usage_overview import LlmUsageOverview
+from .llm_usage_report import LlmUsageReport
+from .llm_usage_report_group_by import LlmUsageReportGroupBy
+from .llm_usage_report_row import LlmUsageReportRow
 from .login_request import LoginRequest
 from .login_request_refresh_token_delivery import LoginRequestRefreshTokenDelivery
 from .maintenance_window import MaintenanceWindow
@@ -281,6 +291,7 @@ from .model_gateway_provider_status import ModelGatewayProviderStatus
 from .model_gateway_provider_upstream_provider import (
     ModelGatewayProviderUpstreamProvider,
 )
+from .model_price import ModelPrice
 from .model_provider import ModelProvider
 from .model_provider_credential_mode import ModelProviderCredentialMode
 from .model_provider_list import ModelProviderList
@@ -698,9 +709,11 @@ __all__ = (
     "ErrorBodyError",
     "ErrorBodyErrorDetails",
     "ErrorCode",
+    "ExportLlmUsageReportGroupBy",
     "ExportUsageReportGroupBy",
     "GatewayTicket",
     "GetHealthResponse200",
+    "GetLlmUsageReportGroupBy",
     "GetSignupOptionsResponse200",
     "GetSignupOptionsResponse200Mode",
     "GetTargetK8SRbacResponse200",
@@ -772,6 +785,14 @@ __all__ = (
     "ListTargetsResponse200",
     "ListTenantAgentsResponse200",
     "ListTenantDomainsResponse200",
+    "LlmCostTotal",
+    "LlmUsageCost",
+    "LlmUsageDay",
+    "LlmUsageMetrics",
+    "LlmUsageOverview",
+    "LlmUsageReport",
+    "LlmUsageReportGroupBy",
+    "LlmUsageReportRow",
     "LoginRequest",
     "LoginRequestRefreshTokenDelivery",
     "MaintenanceWindow",
@@ -804,6 +825,7 @@ __all__ = (
     "ModelGatewayProviderProviderKind",
     "ModelGatewayProviderStatus",
     "ModelGatewayProviderUpstreamProvider",
+    "ModelPrice",
     "ModelProvider",
     "ModelProviderCredentialMode",
     "ModelProviderList",
