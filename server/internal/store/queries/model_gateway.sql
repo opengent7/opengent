@@ -90,14 +90,17 @@ WHERE a.tenant_id = $1 AND a.provider_id = $2 AND a.id = $3;
 
 -- name: CreateModelGatewayAccount :one
 INSERT INTO model_gateway_accounts (id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind,
-                                    status, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                    status, created_by, max_concurrency, max_rpm)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING *;
 
 -- name: UpdateModelGatewayAccount :one
+-- set_limits 为真时整体替换两个调度限制（为空表示使用配置的默认值）。
 UPDATE model_gateway_accounts
 SET account_label = coalesce(sqlc.narg('account_label'), account_label),
     status = coalesce(sqlc.narg('status'), status),
+    max_concurrency = CASE WHEN sqlc.arg('set_limits')::boolean THEN sqlc.narg('max_concurrency')::integer ELSE max_concurrency END,
+    max_rpm = CASE WHEN sqlc.arg('set_limits')::boolean THEN sqlc.narg('max_rpm')::integer ELSE max_rpm END,
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = sqlc.arg('provider_id') AND id = sqlc.arg('id')
 RETURNING *;

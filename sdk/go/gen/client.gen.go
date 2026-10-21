@@ -707,13 +707,16 @@ func (e CreateModelProviderRequestType) Valid() bool {
 
 // Defines values for CreateModelRouteGroupRequestStrategy.
 const (
-	CreateModelRouteGroupRequestStrategyOrder CreateModelRouteGroupRequestStrategy = "order"
+	CreateModelRouteGroupRequestStrategyOrder    CreateModelRouteGroupRequestStrategy = "order"
+	CreateModelRouteGroupRequestStrategyWeighted CreateModelRouteGroupRequestStrategy = "weighted"
 )
 
 // Valid indicates whether the value is a known member of the CreateModelRouteGroupRequestStrategy enum.
 func (e CreateModelRouteGroupRequestStrategy) Valid() bool {
 	switch e {
 	case CreateModelRouteGroupRequestStrategyOrder:
+		return true
+	case CreateModelRouteGroupRequestStrategyWeighted:
 		return true
 	default:
 		return false
@@ -1811,13 +1814,16 @@ func (e ModelRouteGroupStatus) Valid() bool {
 
 // Defines values for ModelRouteGroupStrategy.
 const (
-	ModelRouteGroupStrategyOrder ModelRouteGroupStrategy = "order"
+	ModelRouteGroupStrategyOrder    ModelRouteGroupStrategy = "order"
+	ModelRouteGroupStrategyWeighted ModelRouteGroupStrategy = "weighted"
 )
 
 // Valid indicates whether the value is a known member of the ModelRouteGroupStrategy enum.
 func (e ModelRouteGroupStrategy) Valid() bool {
 	switch e {
 	case ModelRouteGroupStrategyOrder:
+		return true
+	case ModelRouteGroupStrategyWeighted:
 		return true
 	default:
 		return false
@@ -1868,13 +1874,16 @@ func (e ModelRouteMemberInputProtocol) Valid() bool {
 
 // Defines values for ModelRouteRevisionStrategy.
 const (
-	ModelRouteRevisionStrategyOrder ModelRouteRevisionStrategy = "order"
+	ModelRouteRevisionStrategyOrder    ModelRouteRevisionStrategy = "order"
+	ModelRouteRevisionStrategyWeighted ModelRouteRevisionStrategy = "weighted"
 )
 
 // Valid indicates whether the value is a known member of the ModelRouteRevisionStrategy enum.
 func (e ModelRouteRevisionStrategy) Valid() bool {
 	switch e {
 	case ModelRouteRevisionStrategyOrder:
+		return true
+	case ModelRouteRevisionStrategyWeighted:
 		return true
 	default:
 		return false
@@ -3536,13 +3545,16 @@ func (e UpdateModelRouteGroupRequestStatus) Valid() bool {
 
 // Defines values for UpdateModelRouteGroupRequestStrategy.
 const (
-	UpdateModelRouteGroupRequestStrategyOrder UpdateModelRouteGroupRequestStrategy = "order"
+	UpdateModelRouteGroupRequestStrategyOrder    UpdateModelRouteGroupRequestStrategy = "order"
+	UpdateModelRouteGroupRequestStrategyWeighted UpdateModelRouteGroupRequestStrategy = "weighted"
 )
 
 // Valid indicates whether the value is a known member of the UpdateModelRouteGroupRequestStrategy enum.
 func (e UpdateModelRouteGroupRequestStrategy) Valid() bool {
 	switch e {
 	case UpdateModelRouteGroupRequestStrategyOrder:
+		return true
+	case UpdateModelRouteGroupRequestStrategyWeighted:
 		return true
 	default:
 		return false
@@ -4738,7 +4750,11 @@ type CreateModelGatewayAccountRequest struct {
 
 	// AuthKind 本阶段只支持 `api_key`
 	AuthKind CreateModelGatewayAccountRequestAuthKind `json:"auth_kind"`
-	Status   *CreateModelGatewayAccountRequestStatus  `json:"status,omitempty"`
+
+	// Limits 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
+	// `model_gateway.account_max_concurrency` / `account_max_rpm` 的值；0 表示不限。
+	Limits *ModelGatewayAccountLimits              `json:"limits,omitempty"`
+	Status *CreateModelGatewayAccountRequestStatus `json:"status,omitempty"`
 }
 
 // CreateModelGatewayAccountRequestAuthKind 本阶段只支持 `api_key`
@@ -4806,15 +4822,17 @@ type CreateModelProviderRequestType string
 
 // CreateModelRouteGroupRequest defines model for CreateModelRouteGroupRequest.
 type CreateModelRouteGroupRequest struct {
-	AllowedProjectIds *[]string                             `json:"allowed_project_ids,omitempty"`
-	Description       *string                               `json:"description,omitempty"`
-	Members           *[]ModelRouteMemberInput              `json:"members,omitempty"`
-	ModelSlug         string                                `json:"model_slug"`
-	Name              string                                `json:"name"`
-	Strategy          *CreateModelRouteGroupRequestStrategy `json:"strategy,omitempty"`
+	AllowedProjectIds *[]string                `json:"allowed_project_ids,omitempty"`
+	Description       *string                  `json:"description,omitempty"`
+	Members           *[]ModelRouteMemberInput `json:"members,omitempty"`
+	ModelSlug         string                   `json:"model_slug"`
+	Name              string                   `json:"name"`
+
+	// Strategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
+	Strategy *CreateModelRouteGroupRequestStrategy `json:"strategy,omitempty"`
 }
 
-// CreateModelRouteGroupRequestStrategy defines model for CreateModelRouteGroupRequest.Strategy.
+// CreateModelRouteGroupRequestStrategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
 type CreateModelRouteGroupRequestStrategy string
 
 // CreatePoolGrantRequest defines model for CreatePoolGrantRequest.
@@ -5800,6 +5818,10 @@ type ModelGatewayAccount struct {
 	ExternalAccountRef string `json:"external_account_ref"`
 	Id                 string `json:"id"`
 
+	// Limits 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
+	// `model_gateway.account_max_concurrency` / `account_max_rpm` 的值；0 表示不限。
+	Limits ModelGatewayAccountLimits `json:"limits"`
+
 	// ObservedAt 最近一次从后端观测到账户状态的时间
 	ObservedAt *time.Time                `json:"observed_at,omitempty"`
 	ProviderId string                    `json:"provider_id"`
@@ -5812,6 +5834,16 @@ type ModelGatewayAccountAuthKind string
 
 // ModelGatewayAccountStatus defines model for ModelGatewayAccount.Status.
 type ModelGatewayAccountStatus string
+
+// ModelGatewayAccountLimits 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
+// `model_gateway.account_max_concurrency` / `account_max_rpm` 的值；0 表示不限。
+type ModelGatewayAccountLimits struct {
+	// MaxConcurrency 同时在上游的请求数上限；超出时排队，队列满或等待超时换下一个候选
+	MaxConcurrency *int32 `json:"max_concurrency,omitempty"`
+
+	// MaxRpm 任意 60 秒内发往上游的请求数上限；需要等待过久时换下一个候选
+	MaxRpm *int32 `json:"max_rpm,omitempty"`
+}
 
 // ModelGatewayAccountList defines model for ModelGatewayAccountList.
 type ModelGatewayAccountList struct {
@@ -5932,16 +5964,18 @@ type ModelRouteGroup struct {
 	PublishedAt *time.Time `json:"published_at,omitempty"`
 
 	// PublishedRevisionId 当前发布版本；从未发布时省略
-	PublishedRevisionId *string                 `json:"published_revision_id,omitempty"`
-	Status              ModelRouteGroupStatus   `json:"status"`
-	Strategy            ModelRouteGroupStrategy `json:"strategy"`
-	UpdatedAt           time.Time               `json:"updated_at"`
+	PublishedRevisionId *string               `json:"published_revision_id,omitempty"`
+	Status              ModelRouteGroupStatus `json:"status"`
+
+	// Strategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
+	Strategy  ModelRouteGroupStrategy `json:"strategy"`
+	UpdatedAt time.Time               `json:"updated_at"`
 }
 
 // ModelRouteGroupStatus defines model for ModelRouteGroup.Status.
 type ModelRouteGroupStatus string
 
-// ModelRouteGroupStrategy defines model for ModelRouteGroup.Strategy.
+// ModelRouteGroupStrategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
 type ModelRouteGroupStrategy string
 
 // ModelRouteGroupList defines model for ModelRouteGroupList.
@@ -5962,7 +5996,9 @@ type ModelRouteMember struct {
 	Priority   int32                    `json:"priority"`
 	Protocol   ModelRouteMemberProtocol `json:"protocol"`
 	ProviderId string                   `json:"provider_id"`
-	Weight     int32                    `json:"weight"`
+
+	// Weight 1–100；`weighted` 策略的权重
+	Weight int32 `json:"weight"`
 }
 
 // ModelRouteMemberProtocol defines model for ModelRouteMember.Protocol.
@@ -5975,7 +6011,7 @@ type ModelRouteMemberInput struct {
 	Protocol        ModelRouteMemberInputProtocol `json:"protocol"`
 	ProviderId      string                        `json:"provider_id"`
 
-	// Weight 缺省为 1；`order` 策略下只作为提示
+	// Weight 缺省为 1；`weighted` 策略按权重比例分配请求（成员下的每个账户都按成员权重计），`order` 策略下不使用
 	Weight *int32 `json:"weight,omitempty"`
 }
 
@@ -5989,13 +6025,15 @@ type ModelRouteRevision struct {
 	PublishedAt time.Time          `json:"published_at"`
 
 	// PublishedBy 发布者；用户已删除时为空
-	PublishedBy  string                     `json:"published_by"`
-	RevisionNo   int32                      `json:"revision_no"`
-	RouteGroupId string                     `json:"route_group_id"`
-	Strategy     ModelRouteRevisionStrategy `json:"strategy"`
+	PublishedBy  string `json:"published_by"`
+	RevisionNo   int32  `json:"revision_no"`
+	RouteGroupId string `json:"route_group_id"`
+
+	// Strategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
+	Strategy ModelRouteRevisionStrategy `json:"strategy"`
 }
 
-// ModelRouteRevisionStrategy defines model for ModelRouteRevision.Strategy.
+// ModelRouteRevisionStrategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
 type ModelRouteRevisionStrategy string
 
 // ModelRouteRevisionList defines model for ModelRouteRevisionList.
@@ -7535,7 +7573,10 @@ type UpdateModelGatewayAccountRequest struct {
 	AccountLabel *string `json:"account_label,omitempty"`
 
 	// ApiKey 轮换上游 API Key
-	ApiKey *string                                 `json:"api_key,omitempty"`
+	ApiKey *string `json:"api_key,omitempty"`
+
+	// Limits 提供时整体替换调度限制；其中省略的字段恢复为平台默认值（`{}` 表示全部使用默认值）
+	Limits *ModelGatewayAccountLimits              `json:"limits,omitempty"`
 	Status *UpdateModelGatewayAccountRequestStatus `json:"status,omitempty"`
 }
 
@@ -7585,18 +7626,20 @@ type UpdateModelRouteGroupRequest struct {
 	Description       *string   `json:"description,omitempty"`
 
 	// ExpectedVersion 提供时要求等于当前 `draft_version`
-	ExpectedVersion *int64                                `json:"expected_version,omitempty"`
-	Members         *[]ModelRouteMemberInput              `json:"members,omitempty"`
-	ModelSlug       *string                               `json:"model_slug,omitempty"`
-	Name            *string                               `json:"name,omitempty"`
-	Status          *UpdateModelRouteGroupRequestStatus   `json:"status,omitempty"`
-	Strategy        *UpdateModelRouteGroupRequestStrategy `json:"strategy,omitempty"`
+	ExpectedVersion *int64                              `json:"expected_version,omitempty"`
+	Members         *[]ModelRouteMemberInput            `json:"members,omitempty"`
+	ModelSlug       *string                             `json:"model_slug,omitempty"`
+	Name            *string                             `json:"name,omitempty"`
+	Status          *UpdateModelRouteGroupRequestStatus `json:"status,omitempty"`
+
+	// Strategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
+	Strategy *UpdateModelRouteGroupRequestStrategy `json:"strategy,omitempty"`
 }
 
 // UpdateModelRouteGroupRequestStatus defines model for UpdateModelRouteGroupRequest.Status.
 type UpdateModelRouteGroupRequestStatus string
 
-// UpdateModelRouteGroupRequestStrategy defines model for UpdateModelRouteGroupRequest.Strategy.
+// UpdateModelRouteGroupRequestStrategy `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
 type UpdateModelRouteGroupRequestStrategy string
 
 // UpdateProjectMemberRequest defines model for UpdateProjectMemberRequest.
@@ -12125,7 +12168,7 @@ type ClientInterface interface {
 
 	// UpdateModelGatewayAccountWithBody 修改账户
 	//
-	// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+	// 租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12134,7 +12177,7 @@ type ClientInterface interface {
 
 	// UpdateModelGatewayAccount 修改账户
 	//
-	// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+	// 租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -17639,7 +17682,7 @@ func (c *Client) GetModelGatewayAccount(ctx context.Context, provider ModelGatew
 
 // UpdateModelGatewayAccountWithBody 修改账户
 //
-// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+// 租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
 //
 // Takes any type of body and a specified content type.
 //
@@ -17658,7 +17701,7 @@ func (c *Client) UpdateModelGatewayAccountWithBody(ctx context.Context, provider
 
 // UpdateModelGatewayAccount 修改账户
 //
-// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+// 租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -40047,7 +40090,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelGatewayAccountWithBodyWithResponse 修改账户
 	//
-	// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+	// 租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -40056,7 +40099,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelGatewayAccountWithResponse 修改账户
 	//
-	// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+	// 租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -63809,7 +63852,7 @@ func (c *ClientWithResponses) GetModelGatewayAccountWithResponse(ctx context.Con
 
 // UpdateModelGatewayAccountWithBodyWithResponse 修改账户
 //
-// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+// 租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -63824,7 +63867,7 @@ func (c *ClientWithResponses) UpdateModelGatewayAccountWithBodyWithResponse(ctx 
 
 // UpdateModelGatewayAccountWithResponse 修改账户
 //
-// 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
+// 租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

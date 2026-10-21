@@ -37,6 +37,7 @@ const ACCOUNT: GatewayAccount = {
   status: "active",
   credential_last4: "1234",
   external_account_ref: "",
+  limits: {},
   created_at: "2026-10-21T08:00:00Z",
   updated_at: "2026-10-21T08:00:00Z",
 };
@@ -90,6 +91,7 @@ it("validates the account form and never shows the API key after saving", async 
         auth_kind: "api_key",
         api_key: "sk-ant-secret-1234",
         status: "active",
+        limits: {},
       },
     }),
   );
@@ -131,4 +133,62 @@ it("keeps external connection accounts read-only", async () => {
       .length,
   ).toBeGreaterThan(0);
   expect(screen.queryByRole("button", { name: "添加账户" })).not.toBeInTheDocument();
+});
+
+it("sets account limits, validates them and shows them in the list", async () => {
+  const user = userEvent.setup();
+  const { create } = setup();
+  await screen.findByText("还没有账户");
+  await user.click(screen.getAllByRole("button", { name: "添加账户" })[0]!);
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.type(dialog.getByLabelText("名称"), "主账号");
+  await user.type(dialog.getByLabelText("API Key"), "sk-ant-secret-1234");
+  await user.type(dialog.getByLabelText("同时请求数上限"), "1001");
+  await user.type(dialog.getByLabelText("每分钟请求数上限"), "-1");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  expect(await dialog.findByText("请输入 0–1000 的整数，或留空使用平台默认值。")).toBeVisible();
+  expect(dialog.getByText("请输入 0–10000 的整数，或留空使用平台默认值。")).toBeVisible();
+  expect(create).not.toHaveBeenCalled();
+
+  await user.clear(dialog.getByLabelText("同时请求数上限"));
+  await user.type(dialog.getByLabelText("同时请求数上限"), "4");
+  await user.clear(dialog.getByLabelText("每分钟请求数上限"));
+  await user.type(dialog.getByLabelText("每分钟请求数上限"), "0");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith({
+      path: { provider: NATIVE.id },
+      body: {
+        account_label: "主账号",
+        auth_kind: "api_key",
+        api_key: "sk-ant-secret-1234",
+        status: "active",
+        limits: { max_concurrency: 4, max_rpm: 0 },
+      },
+    }),
+  );
+});
+
+it("edits limits as a whole: an empty field goes back to the platform default", async () => {
+  const user = userEvent.setup();
+  const { update } = setup(NATIVE, [{ ...ACCOUNT, limits: { max_concurrency: 2, max_rpm: 0 } }]);
+  expect(await screen.findByText("并发 2 · 每分钟 不限")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "编辑" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByLabelText("同时请求数上限")).toHaveValue("2");
+  expect(dialog.getByLabelText("每分钟请求数上限")).toHaveValue("0");
+  await user.clear(dialog.getByLabelText("同时请求数上限"));
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      path: { provider: NATIVE.id, account: ACCOUNT.id },
+      body: { account_label: "主账号", status: "active", limits: { max_rpm: 0 } },
+    }),
+  );
+});
+
+it("shows default limits when the account sets none", async () => {
+  setup(NATIVE, [ACCOUNT]);
+  const row = (await screen.findByText("主账号")).closest("tr")!;
+  expect(within(row).getByText("默认")).toBeVisible();
 });

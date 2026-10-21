@@ -55,9 +55,11 @@ const (
 	GatewayProtocolResponses = "responses"
 )
 
-// 路由组策略与状态（§5.2）：P0 只有 order（按 priority 依次尝试，受限 failover）。
+// 路由组策略与状态（§5.2）：order 按 priority 依次尝试（受限 failover）；weighted 按成员权重平滑加权轮转，失败时按
+// priority 切换到其他候选。
 const (
-	RouteStrategyOrder = "order"
+	RouteStrategyOrder    = "order"
+	RouteStrategyWeighted = "weighted"
 
 	RouteGroupDraft     = "draft"
 	RouteGroupPublished = "published"
@@ -65,8 +67,8 @@ const (
 
 	// MaxRouteMembers 是一个路由组最多的成员数。
 	MaxRouteMembers = 20
-	// MaxRouteWeight 是成员权重的上限（order 策略下只作为同优先级之后的提示，P1 的策略使用）。
-	MaxRouteWeight = 1000
+	// MaxRouteWeight 是成员权重的上限（weighted 策略使用；order 策略下不使用）。
+	MaxRouteWeight = 100
 )
 
 // 模型网关用途的密钥（§5.1）：保存为租户级 api_key 密钥，以 purpose 区分，不能被模型供应商、实例绑定、Skill / MCP / 插件选中。
@@ -411,10 +413,44 @@ func NormalizeRouteMembers(members []RouteMember) ([]RouteMember, error) {
 
 // ValidateRouteStrategy 校验策略；P1 再增加 smart、rotate、usage、pace。
 func ValidateRouteStrategy(s string) error {
-	if s != RouteStrategyOrder {
-		return gatewayErr("strategy", "must be order")
+	if s != RouteStrategyOrder && s != RouteStrategyWeighted {
+		return gatewayErr("strategy", "must be order or weighted")
 	}
 	return nil
+}
+
+// 账户调度限制的上限（与配置 model_gateway.account_max_concurrency / account_max_rpm 的取值范围一致）。
+const (
+	MaxAccountConcurrency = 1000
+	MaxAccountRPM         = 10000
+)
+
+// AccountLimits 是账户的调度限制：nil 表示使用配置的默认值，0 表示不限。
+type AccountLimits struct {
+	MaxConcurrency, MaxRPM *int32
+}
+
+// Validate 校验账户的调度限制：同时请求数 0–1000、每分钟请求数 0–10000。
+func (l AccountLimits) Validate() error {
+	if v := l.MaxConcurrency; v != nil && (*v < 0 || *v > MaxAccountConcurrency) {
+		return gatewayErr("limits.max_concurrency", fmt.Sprintf("must be between 0 and %d", MaxAccountConcurrency))
+	}
+	if v := l.MaxRPM; v != nil && (*v < 0 || *v > MaxAccountRPM) {
+		return gatewayErr("limits.max_rpm", fmt.Sprintf("must be between 0 and %d", MaxAccountRPM))
+	}
+	return nil
+}
+
+// Effective 返回生效的限制：未设置的字段取 defaults。
+func (l AccountLimits) Effective(defConcurrency, defRPM int) (concurrency, rpm int) {
+	concurrency, rpm = defConcurrency, defRPM
+	if l.MaxConcurrency != nil {
+		concurrency = int(*l.MaxConcurrency)
+	}
+	if l.MaxRPM != nil {
+		rpm = int(*l.MaxRPM)
+	}
+	return concurrency, rpm
 }
 
 // RouteGroupStatusChange 计算管理员修改路由组状态后的状态：可以停用任意路由组；启用时有发布版本的回到 published，
@@ -469,17 +505,23 @@ func (p PublishProblem) Error() string {
 // Unwrap 使 errors.Is(err, ErrRouteGroupNotPublishable) 成立。
 func (p PublishProblem) Unwrap() error { return ErrRouteGroupNotPublishable }
 
-// ValidatePublish 校验草稿能否发布（§5.2"只引用同租户、启用且项目可见的连接"）：路由组未停用、至少一个成员；每个成员的
-// 连接存在且启用，项目范围覆盖路由组的项目范围；模型目录中有启用的对应条目且支持该协议。
-func ValidatePublish(status string, groupAllowed []string, cands []PublishCandidate) error {
+// ValidatePublish 校验草稿能否发布（§5.2"只引用同租户、启用且项目可见的连接"）：路由组未停用、策略可用、至少一个成员；
+// 每个成员的连接存在且启用，项目范围覆盖路由组的项目范围；模型目录中有启用的对应条目且支持该协议；weighted 策略的成员
+// 权重在 1–MaxRouteWeight 之内（快照中的权重直接决定分配比例）。
+func ValidatePublish(status, strategy string, groupAllowed []string, cands []PublishCandidate) error {
 	if status == RouteGroupDisabled {
 		return fmt.Errorf("%w: the route group is disabled", ErrRouteGroupNotPublishable)
+	}
+	if ValidateRouteStrategy(strategy) != nil {
+		return fmt.Errorf("%w: strategy %q is not available", ErrRouteGroupNotPublishable, strategy)
 	}
 	if len(cands) == 0 {
 		return fmt.Errorf("%w: at least one member is required", ErrRouteGroupNotPublishable)
 	}
 	for i, c := range cands {
 		switch {
+		case strategy == RouteStrategyWeighted && (c.Member.Weight < 1 || c.Member.Weight > MaxRouteWeight):
+			return PublishProblem{i, fmt.Sprintf("has weight %d; weighted routing needs 1-%d", c.Member.Weight, MaxRouteWeight)}
 		case !c.ProviderFound:
 			return PublishProblem{i, "references a provider that no longer exists"}
 		case c.ProviderStatus != GatewayStatusActive:

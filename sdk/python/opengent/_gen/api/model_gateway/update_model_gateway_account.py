@@ -126,8 +126,8 @@ def sync_detailed(
 ) -> Response[Union[ErrorBody, ModelGatewayAccount]]:
     """ 修改账户
 
-     租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`
-    INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+     租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_
+    DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -172,8 +172,8 @@ def sync(
 ) -> Optional[Union[ErrorBody, ModelGatewayAccount]]:
     """ 修改账户
 
-     租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`
-    INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+     租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_
+    DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -213,8 +213,8 @@ async def asyncio_detailed(
 ) -> Response[Union[ErrorBody, ModelGatewayAccount]]:
     """ 修改账户
 
-     租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`
-    INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+     租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_
+    DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.
@@ -259,8 +259,8 @@ async def asyncio(
 ) -> Optional[Union[ErrorBody, ModelGatewayAccount]]:
     """ 修改账户
 
-     租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`
-    INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+     租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_
+    DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
 
     Args:
         provider (str):  Example: mgw_01j9z3k6x8q2w5e7r9t1y3u5i7.

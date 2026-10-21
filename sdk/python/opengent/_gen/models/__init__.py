@@ -270,6 +270,7 @@ from .model_catalog_entry_protocols_item import ModelCatalogEntryProtocolsItem
 from .model_catalog_entry_source import ModelCatalogEntrySource
 from .model_gateway_account import ModelGatewayAccount
 from .model_gateway_account_auth_kind import ModelGatewayAccountAuthKind
+from .model_gateway_account_limits import ModelGatewayAccountLimits
 from .model_gateway_account_list import ModelGatewayAccountList
 from .model_gateway_account_status import ModelGatewayAccountStatus
 from .model_gateway_provider import ModelGatewayProvider
@@ -794,6 +795,7 @@ __all__ = (
     "ModelCatalogEntrySource",
     "ModelGatewayAccount",
     "ModelGatewayAccountAuthKind",
+    "ModelGatewayAccountLimits",
     "ModelGatewayAccountList",
     "ModelGatewayAccountStatus",
     "ModelGatewayProvider",

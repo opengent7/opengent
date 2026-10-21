@@ -122,6 +122,36 @@ func TestModelGatewayProvidersAndAccounts(t *testing.T) {
 	if r.str("credential_last4") != "4444" {
 		t.Fatalf("rotate: %v", r.body)
 	}
+	// 账户调度限制：省略为配置默认值（limits 为空对象），0 为不限；PATCH 的 limits 整体替换，超出范围 400。
+	if lim, ok := r.body["limits"].(map[string]any); !ok || len(lim) != 0 {
+		t.Fatalf("default limits: %v", r.body)
+	}
+	for _, bad := range []map[string]any{{"max_concurrency": 1001}, {"max_rpm": 10001}, {"max_concurrency": -1}} {
+		expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+nativeID+"/accounts/"+acctID, map[string]any{"limits": bad}, bearer(w.adminA), h),
+			http.StatusBadRequest, "INVALID_ARGUMENT")
+	}
+	r = c.do(http.MethodPatch, "/model-gateway/providers/"+nativeID+"/accounts/"+acctID,
+		map[string]any{"limits": map[string]any{"max_concurrency": 2, "max_rpm": 0}}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if lim := r.body["limits"].(map[string]any); lim["max_concurrency"] != float64(2) || lim["max_rpm"] != float64(0) {
+		t.Fatalf("set limits: %v", r.body)
+	}
+	r = c.do(http.MethodPatch, "/model-gateway/providers/"+nativeID+"/accounts/"+acctID, map[string]any{"status": "active"}, bearer(w.adminA), h)
+	if lim := r.body["limits"].(map[string]any); lim["max_concurrency"] != float64(2) {
+		t.Fatalf("a patch without limits must keep them: %v", r.body)
+	}
+	r = c.do(http.MethodPatch, "/model-gateway/providers/"+nativeID+"/accounts/"+acctID, map[string]any{"limits": map[string]any{"max_rpm": 30}}, bearer(w.adminA), h)
+	if lim := r.body["limits"].(map[string]any); len(lim) != 1 || lim["max_rpm"] != float64(30) {
+		t.Fatalf("limits are replaced as a whole: %v", r.body)
+	}
+	r = c.do(http.MethodPost, "/model-gateway/providers/"+nativeID+"/accounts", map[string]any{
+		"account_label": "limited", "auth_kind": "api_key", "api_key": "sk-limited-0000", "limits": map[string]any{"max_concurrency": 5},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	if lim := r.body["limits"].(map[string]any); len(lim) != 1 || lim["max_concurrency"] != float64(5) {
+		t.Fatalf("create with limits: %v", r.body)
+	}
+	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+nativeID+"/accounts/"+r.str("id"), nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	// 账户只能经所属连接访问。
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+extID+"/accounts/"+acctID, nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 
@@ -182,7 +212,8 @@ func TestModelGatewayProvidersAndAccounts(t *testing.T) {
 		"createModelGatewayProvider": extID, "updateModelGatewayProvider": extID, "createModelGatewayAccount": acctID,
 		"updateModelGatewayAccount": acctID,
 	} {
-		if auditCount(t, action, id, "success") != 1 {
+		// 账户被修改了多次（轮换、限额）：每次一条。
+		if want := map[bool]int{true: 4, false: 1}[action == "updateModelGatewayAccount"]; auditCount(t, action, id, "success") != want {
 			t.Fatalf("%s must be audited", action)
 		}
 	}
@@ -297,6 +328,40 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	}
 	// pA 只在旧版本中引用：现在可以删除。
 	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pA, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+
+	// weighted 策略：权重 1–100，发布版本记录策略与权重；不认识的策略 400。
+	wm := func(p string, weight int) map[string]any { m := member(p); m["weight"] = weight; return m }
+	expect(t, c.do(http.MethodPost, "/model-route-groups", map[string]any{"name": "w", "model_slug": "w", "strategy": "smart"}, bearer(w.adminA), h),
+		http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/model-route-groups", map[string]any{
+		"name": "w", "model_slug": "w", "strategy": "weighted", "members": []any{wm(pB, 101)},
+	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+	pC := mk("tertiary")
+	r = c.do(http.MethodPost, "/model-route-groups", map[string]any{
+		"name": "w", "model_slug": "w", "strategy": "weighted", "members": []any{wm(pB, 3), wm(pC, 1)},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	wid := r.str("id")
+	if r.str("strategy") != "weighted" {
+		t.Fatalf("weighted group: %v", r.body)
+	}
+	r = c.do(http.MethodPost, "/model-route-groups/"+wid+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	wrev := r.body["revision"].(map[string]any)
+	if ms := wrev["members"].([]any); wrev["strategy"] != "weighted" || len(ms) != 2 ||
+		ms[0].(map[string]any)["weight"] != float64(3) || ms[1].(map[string]any)["weight"] != float64(1) {
+		t.Fatalf("weighted revision: %v", wrev)
+	}
+	// 改回 order 需要再次发布；当前发布版本仍是 weighted。
+	r = c.do(http.MethodPatch, "/model-route-groups/"+wid, map[string]any{"strategy": "order"}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if r.str("strategy") != "order" {
+		t.Fatalf("switch strategy: %v", r.body)
+	}
+	r = c.do(http.MethodGet, "/model-route-groups/"+wid+"/revisions/"+wrev["id"].(string), nil, bearer(w.adminA), h)
+	if r.str("strategy") != "weighted" {
+		t.Fatalf("the published revision keeps its strategy: %v", r.body)
+	}
 
 	// 跨租户。
 	rb := c.do(http.MethodPost, "/model-route-groups", map[string]any{"name": "b", "model_slug": "b"}, bearer(w.super), tenantHeader(w.slugB))

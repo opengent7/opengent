@@ -28,7 +28,7 @@ class ModelRouteMemberInput:
             backend_model (str):
             protocol (ModelRouteMemberInputProtocol):
             backend_route_ref (Union[Unset, str]):
-            weight (Union[Unset, int]): 缺省为 1；`order` 策略下只作为提示
+            weight (Union[Unset, int]): 缺省为 1；`weighted` 策略按权重比例分配请求（成员下的每个账户都按成员权重计），`order` 策略下不使用
      """
 
     provider_id: str

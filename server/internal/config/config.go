@@ -403,9 +403,10 @@ type ModelGateway struct {
 	RequestReadTimeout time.Duration `koanf:"request_read_timeout"`
 	// MaxAttempts 是一次请求在首字节之前最多尝试的上游（账户）次数，默认 3。
 	MaxAttempts int `koanf:"max_attempts"`
-	// AccountMaxConcurrency 是每个账户同时在上游的请求数上限，默认 0（不限）；超出时排队，满了换下一个候选。
+	// AccountMaxConcurrency 是每个账户同时在上游的请求数上限的默认值，默认 0（不限）；超出时排队，满了换下一个候选。
+	// 账户设置了 max_concurrency / max_rpm（model_gateway_accounts）时以账户为准。
 	AccountMaxConcurrency int `koanf:"account_max_concurrency"`
-	// AccountMaxRPM 是每个账户每分钟发往上游的请求数上限，默认 0（不限）。
+	// AccountMaxRPM 是每个账户每分钟发往上游的请求数上限的默认值，默认 0（不限）。
 	AccountMaxRPM int `koanf:"account_max_rpm"`
 	// AffinityTTL 是会话粘连（同一会话固定到上次回答的账户，只在内存中保存会话键的哈希，D-078）的有效期，默认 1 小时。
 	AffinityTTL time.Duration `koanf:"affinity_ttl"`

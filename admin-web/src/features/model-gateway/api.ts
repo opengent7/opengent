@@ -11,12 +11,27 @@ export type RouteGroup = components["schemas"]["ModelRouteGroup"];
 export type RouteMember = components["schemas"]["ModelRouteMember"];
 export type RouteMemberInput = components["schemas"]["ModelRouteMemberInput"];
 export type RouteRevision = components["schemas"]["ModelRouteRevision"];
+export type GatewayAccountLimits = components["schemas"]["ModelGatewayAccountLimits"];
+export type RouteStrategy = RouteGroup["strategy"];
 export type PluginKey = GatewayProvider["plugin_key"];
 export type Protocol = CatalogEntry["protocols"][number];
 
 export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
 export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;
 export const PROTOCOLS = ["anthropic", "chat", "responses"] as const;
+export const ROUTE_STRATEGIES = ["order", "weighted"] as const satisfies readonly RouteStrategy[];
+
+/** 与服务端 domain.MaxRouteWeight 一致：成员权重为 1–100 的整数。 */
+export const MAX_ROUTE_WEIGHT = 100;
+/** 与服务端 domain.MaxAccountConcurrency / MaxAccountRPM 一致。 */
+export const MAX_ACCOUNT_CONCURRENCY = 1000;
+export const MAX_ACCOUNT_RPM = 10000;
+
+/** 成员权重是否有效（weighted 策略发布前要求）。 */
+export function validWeight(w: number | undefined): boolean {
+  const v = w ?? 1;
+  return Number.isInteger(v) && v >= 1 && v <= MAX_ROUTE_WEIGHT;
+}
 
 /** 与服务端 domain.NormalizeModelSlug 一致：字母或数字开头，1–128 个字母、数字或 . _ : / @ + -。 */
 export const MODEL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;

@@ -7071,6 +7071,7 @@ paths:
                     status: active
                     credential_last4: x9Qz
                     external_account_ref: ""
+                    limits: {}
                     created_at: "2026-10-21T08:00:00Z"
                     updated_at: "2026-10-21T08:00:00Z"
         "400":
@@ -7116,6 +7117,7 @@ paths:
                 status: active
                 credential_last4: mple
                 external_account_ref: ""
+                limits: {}
                 created_at: "2026-10-21T08:00:00Z"
                 updated_at: "2026-10-21T08:00:00Z"
         "400":
@@ -7161,6 +7163,7 @@ paths:
                 status: active
                 credential_last4: x9Qz
                 external_account_ref: ""
+                limits: {}
                 created_at: "2026-10-21T08:00:00Z"
                 updated_at: "2026-10-21T08:00:00Z"
         "401":
@@ -7173,7 +7176,7 @@ paths:
       operationId: updateModelGatewayAccount
       tags: [model-gateway]
       summary: 修改账户
-      description: 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+      description: 租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -7199,6 +7202,7 @@ paths:
                 status: active
                 credential_last4: ated
                 external_account_ref: ""
+                limits: {}
                 created_at: "2026-10-21T08:00:00Z"
                 updated_at: "2026-10-21T09:00:00Z"
         "400":
@@ -15122,7 +15126,7 @@ components:
             type: string
     ModelGatewayAccount:
       type: object
-      required: [id, provider_id, account_label, auth_kind, status, credential_last4, external_account_ref, created_at, updated_at]
+      required: [id, provider_id, account_label, auth_kind, status, credential_last4, external_account_ref, limits, created_at, updated_at]
       properties:
         id:
           type: string
@@ -15146,12 +15150,32 @@ components:
           type: string
           format: date-time
           description: 最近一次从后端观测到账户状态的时间
+        limits:
+          $ref: "#/components/schemas/ModelGatewayAccountLimits"
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
+    ModelGatewayAccountLimits:
+      type: object
+      description: |
+        账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
+        `model_gateway.account_max_concurrency` / `account_max_rpm` 的值；0 表示不限。
+      properties:
+        max_concurrency:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1000
+          description: 同时在上游的请求数上限；超出时排队，队列满或等待超时换下一个候选
+        max_rpm:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 10000
+          description: 任意 60 秒内发往上游的请求数上限；需要等待过久时换下一个候选
     ModelGatewayAccountList:
       type: object
       required: [items]
@@ -15180,6 +15204,8 @@ components:
         status:
           type: string
           enum: [active, disabled]
+        limits:
+          $ref: "#/components/schemas/ModelGatewayAccountLimits"
     UpdateModelGatewayAccountRequest:
       type: object
       properties:
@@ -15193,6 +15219,10 @@ components:
         status:
           type: string
           enum: [active, disabled]
+        limits:
+          allOf:
+            - $ref: "#/components/schemas/ModelGatewayAccountLimits"
+          description: 提供时整体替换调度限制；其中省略的字段恢复为平台默认值（`{}` 表示全部使用默认值）
     ModelCatalogEntry:
       type: object
       required: [id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, source, enabled, created_at, updated_at]
@@ -15318,6 +15348,7 @@ components:
         weight:
           type: integer
           format: int32
+          description: 1–100；`weighted` 策略的权重
     ModelRouteMemberInput:
       type: object
       required: [provider_id, backend_model, protocol]
@@ -15337,8 +15368,8 @@ components:
           type: integer
           format: int32
           minimum: 1
-          maximum: 1000
-          description: 缺省为 1；`order` 策略下只作为提示
+          maximum: 100
+          description: 缺省为 1；`weighted` 策略按权重比例分配请求（成员下的每个账户都按成员权重计），`order` 策略下不使用
     ModelRouteGroup:
       type: object
       required: [id, name, model_slug, description, strategy, status, draft_version, members, allowed_project_ids, created_at, updated_at]
@@ -15354,7 +15385,8 @@ components:
           type: string
         strategy:
           type: string
-          enum: [order]
+          enum: [order, weighted]
+          description: "`order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选"
         status:
           type: string
           enum: [draft, published, disabled]
@@ -15409,7 +15441,8 @@ components:
           maxLength: 1000
         strategy:
           type: string
-          enum: [order]
+          enum: [order, weighted]
+          description: "`order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选"
         members:
           type: array
           maxItems: 20
@@ -15434,7 +15467,8 @@ components:
           maxLength: 1000
         strategy:
           type: string
-          enum: [order]
+          enum: [order, weighted]
+          description: "`order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选"
         status:
           type: string
           enum: [draft, published, disabled]
@@ -15482,7 +15516,8 @@ components:
           format: int32
         strategy:
           type: string
-          enum: [order]
+          enum: [order, weighted]
+          description: "`order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选"
         members:
           type: array
           items:

@@ -29,7 +29,7 @@ class ModelRouteMember:
             backend_route_ref (str):
             protocol (ModelRouteMemberProtocol):
             priority (int): 从 0 开始，越小越先尝试（成员列表中的顺序）
-            weight (int):
+            weight (int): 1–100；`weighted` 策略的权重
             plugin_key (Union[Unset, str]): 发布版本中记录的插件；草稿成员省略
      """
 

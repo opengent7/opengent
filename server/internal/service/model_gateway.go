@@ -480,12 +480,38 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string) err
 	})
 }
 
-// GatewayAccountInput 是新建或修改账户的参数；修改时 nil 表示不修改。AuthKind 只在新建时使用。
+// GatewayAccountInput 是新建或修改账户的参数；修改时 nil 表示不修改。AuthKind 只在新建时使用。Limits 不为 nil 时整体替换
+// 调度限制（其中为 nil 的字段使用配置的默认值）。
 type GatewayAccountInput struct {
 	AuthKind     string
 	AccountLabel *string
 	APIKey       *string
 	Status       *string
+	Limits       *domain.AccountLimits
+}
+
+// Limits 返回账户的调度限制（nil 表示使用配置的默认值）。
+func (a *GatewayAccount) Limits() domain.AccountLimits {
+	return domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)}
+}
+
+func int4Ptr(v pgtype.Int4) *int32 {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Int32
+}
+
+func int4Of(v *int32) pgtype.Int4 {
+	if v == nil {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: *v, Valid: true}
+}
+
+// accountLimitsParam 是审计参数中的调度限制（未设置的字段为 nil，表示默认值）。
+func accountLimitsParam(l domain.AccountLimits) map[string]any {
+	return map[string]any{"max_concurrency": l.MaxConcurrency, "max_rpm": l.MaxRPM}
 }
 
 func loadGatewayAccount(ctx context.Context, q *sqlc.Queries, tenantID, providerID, id string) (*GatewayAccount, error) {
@@ -558,6 +584,13 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		}
 		status = *in.Status
 	}
+	var limits domain.AccountLimits
+	if in.Limits != nil {
+		if err := in.Limits.Validate(); err != nil {
+			return nil, gatewayFieldErr(err)
+		}
+		limits = *in.Limits
+	}
 	var out *GatewayAccount
 	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, true)
@@ -574,7 +607,7 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		}
 		a, err := q.CreateModelGatewayAccount(ctx, sqlc.CreateModelGatewayAccountParams{
 			ID: id, TenantID: tenantID, ProviderID: providerID, SecretID: text(sid), AccountLabel: label, AuthKind: in.AuthKind,
-			Status: status, CreatedBy: text(userID),
+			Status: status, CreatedBy: text(userID), MaxConcurrency: int4Of(limits.MaxConcurrency), MaxRpm: int4Of(limits.MaxRPM),
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "an account with this label already exists").WithDetails(map[string]any{"field": "account_label"})
@@ -584,7 +617,9 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createModelGatewayAccount", ResourceType: "model_gateway_account", ResourceID: id,
-			Params: map[string]any{"provider_id": providerID, "account_label": label, "auth_kind": in.AuthKind, "status": status},
+			Params: map[string]any{
+				"provider_id": providerID, "account_label": label, "auth_kind": in.AuthKind, "status": status, "limits": accountLimitsParam(limits),
+			},
 		}); err != nil {
 			return err
 		}
@@ -615,6 +650,13 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 		if err := domain.ValidateAPIKey(*in.APIKey); err != nil {
 			return nil, invalidArgument("api_key", err)
 		}
+	}
+	if in.Limits != nil {
+		if err := in.Limits.Validate(); err != nil {
+			return nil, gatewayFieldErr(err)
+		}
+		arg.SetLimits, arg.MaxConcurrency, arg.MaxRpm = true, int4Of(in.Limits.MaxConcurrency), int4Of(in.Limits.MaxRPM)
+		changed["limits"] = accountLimitsParam(*in.Limits)
 	}
 	var out *GatewayAccount
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {

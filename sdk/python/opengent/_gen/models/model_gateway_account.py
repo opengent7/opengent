@@ -1,15 +1,15 @@
 import datetime
 from collections.abc import Mapping
 from typing import (
-    TYPE_CHECKING,
-    Any,
-    BinaryIO,
-    Generator,
-    Optional,
-    TextIO,
-    TypeVar,
-    Union,
-    cast,
+  TYPE_CHECKING,
+  Any,
+  BinaryIO,
+  Generator,
+  Optional,
+  TextIO,
+  TypeVar,
+  Union,
+  cast,
 )
 
 from attrs import define as _attrs_define
@@ -19,6 +19,13 @@ from dateutil.parser import isoparse
 from ..models.model_gateway_account_auth_kind import ModelGatewayAccountAuthKind
 from ..models.model_gateway_account_status import ModelGatewayAccountStatus
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+  from ..models.model_gateway_account_limits import ModelGatewayAccountLimits
+
+
+
+
 
 T = TypeVar("T", bound="ModelGatewayAccount")
 
@@ -35,6 +42,8 @@ class ModelGatewayAccount:
             status (ModelGatewayAccountStatus):
             credential_last4 (str): OpenGent 保存的凭据的末 4 位；外部账户投影为空
             external_account_ref (str): 外部平台的账户引用（外部连接的账户投影）
+            limits (ModelGatewayAccountLimits): 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
+                `model_gateway.account_max_concurrency` / `account_max_rpm` 的值；0 表示不限。
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
             observed_at (Union[Unset, datetime.datetime]): 最近一次从后端观测到账户状态的时间
@@ -47,6 +56,7 @@ class ModelGatewayAccount:
     status: ModelGatewayAccountStatus
     credential_last4: str
     external_account_ref: str
+    limits: 'ModelGatewayAccountLimits'
     created_at: datetime.datetime
     updated_at: datetime.datetime
     observed_at: Union[Unset, datetime.datetime] = UNSET
@@ -57,6 +67,7 @@ class ModelGatewayAccount:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.model_gateway_account_limits import ModelGatewayAccountLimits
         id = self.id
 
         provider_id = self.provider_id
@@ -70,6 +81,8 @@ class ModelGatewayAccount:
         credential_last4 = self.credential_last4
 
         external_account_ref = self.external_account_ref
+
+        limits = self.limits.to_dict()
 
         created_at = self.created_at.isoformat()
 
@@ -90,6 +103,7 @@ class ModelGatewayAccount:
             "status": status,
             "credential_last4": credential_last4,
             "external_account_ref": external_account_ref,
+            "limits": limits,
             "created_at": created_at,
             "updated_at": updated_at,
         })
@@ -102,6 +116,7 @@ class ModelGatewayAccount:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.model_gateway_account_limits import ModelGatewayAccountLimits
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -122,6 +137,11 @@ class ModelGatewayAccount:
         credential_last4 = d.pop("credential_last4")
 
         external_account_ref = d.pop("external_account_ref")
+
+        limits = ModelGatewayAccountLimits.from_dict(d.pop("limits"))
+
+
+
 
         created_at = isoparse(d.pop("created_at"))
 
@@ -151,6 +171,7 @@ class ModelGatewayAccount:
             status=status,
             credential_last4=credential_last4,
             external_account_ref=external_account_ref,
+            limits=limits,
             created_at=created_at,
             updated_at=updated_at,
             observed_at=observed_at,

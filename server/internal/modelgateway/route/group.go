@@ -25,6 +25,8 @@ type Member struct {
 	Accounts []string
 	// Limits 是每个账户的调度限制。
 	Limits Limits
+	// AccountLimits 是个别账户的调度限制（账户 ID → 限制），覆盖 Limits；不在其中的账户用 Limits。
+	AccountLimits map[string]Limits
 }
 
 // Candidates 按 priority 把成员展开为候选（每个账户一个）；usable 为 nil 或返回 true 的成员才展开（Host 用它排除客户端协议
@@ -42,9 +44,13 @@ func Candidates(members []Member, usable func(Member) bool) []Candidate {
 			continue
 		}
 		for rank, acct := range m.Accounts {
+			lim := m.Limits
+			if l, ok := m.AccountLimits[acct]; ok {
+				lim = l
+			}
 			out = append(out, Candidate{
 				Member: i, ProviderID: m.ProviderID, AccountID: acct, PluginKey: m.PluginKey, Protocol: m.Protocol,
-				BackendModel: m.BackendModel, Priority: m.Priority, Weight: m.Weight, Rank: rank, Limits: m.Limits,
+				BackendModel: m.BackendModel, Priority: m.Priority, Weight: m.Weight, Rank: rank, Limits: lim,
 			})
 		}
 	}

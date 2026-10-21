@@ -28,14 +28,18 @@ import {
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   modelGatewayKeys,
+  ROUTE_STRATEGIES,
   type RouteGroup,
   routeGroupQuery,
   type RouteMemberInput,
+  type RouteStrategy,
   routeRevisionQuery,
   sameMembers,
   toMemberInput,
+  validWeight,
 } from "~/features/model-gateway/api";
 import { gatewayErrorMessage, isVersionConflict } from "~/features/model-gateway/errors";
 import { MemberDialog } from "~/features/model-gateway/components/MemberDialog";
@@ -95,16 +99,18 @@ function RouteGroupDetail({ tenant, routeGroupId, tab, onTabChange }: RouteGroup
   return <RouteGroupView tenant={tenant} group={query.data} tab={tab} onTabChange={onTabChange} />;
 }
 
-type Draft = { version: number; members: RouteMemberInput[] };
+type DraftContent = { members: RouteMemberInput[]; strategy: RouteStrategy };
+type Draft = DraftContent & { version: number };
 type RouteGroupViewProps = GroupProps & Pick<RouteGroupDetailPageProps, "tab" | "onTabChange">;
 
 function RouteGroupView({ tenant, group: g, tab, onTabChange }: RouteGroupViewProps) {
   const { t } = useTranslation("modelGateway");
   // 本地草稿记录它所基于的 draft_version；服务端版本变化后（保存成功或并发修改）自动丢弃，显示服务端的最新成员。
   const [draft, setDraft] = useState<Draft | null>(null);
-  const members =
-    draft && draft.version === g.draft_version ? draft.members : g.members.map(toMemberInput);
-  const dirty = !sameMembers(members, g.members);
+  const current = draft && draft.version === g.draft_version ? draft : null;
+  const members = current ? current.members : g.members.map(toMemberInput);
+  const strategy = current ? current.strategy : g.strategy;
+  const dirty = !sameMembers(members, g.members) || strategy !== g.strategy;
   return (
     <>
       <RouteGroupHeader tenant={tenant} group={g} dirty={dirty} />
@@ -121,8 +127,9 @@ function RouteGroupView({ tenant, group: g, tab, onTabChange }: RouteGroupViewPr
             tenant={tenant}
             group={g}
             members={members}
+            strategy={strategy}
             dirty={dirty}
-            onChange={(next) => setDraft(next && { version: g.draft_version, members: next })}
+            onChange={(next) => setDraft(next && { ...next, version: g.draft_version })}
           />
         </TabsContent>
         <TabsContent value="projects" className="pt-4">
@@ -154,7 +161,8 @@ function RouteGroupHeader({ tenant, group: g, dirty }: GroupProps & { dirty: boo
   });
   const unpublished =
     !g.published_revision_id ||
-    (published.data !== undefined && !sameMembers(g.members, published.data.members));
+    (published.data !== undefined &&
+      (!sameMembers(g.members, published.data.members) || g.strategy !== published.data.strategy));
   const disabled = g.status === "disabled";
   const detailKeys = [
     modelGatewayKeys.routeGroup(tenant, g.id),
@@ -209,6 +217,8 @@ function RouteGroupHeader({ tenant, group: g, dirty }: GroupProps & { dirty: boo
         </div>
         <p className="text-sm text-muted-foreground">
           <span className="font-mono text-foreground">{g.model_slug}</span>
+          {" · "}
+          {t(`modelGateway:strategies.${g.strategy}`)}
           {" · "}
           <span className="tabular-nums">
             {t("modelGateway:routeGroups.version", { n: g.draft_version })}
@@ -317,18 +327,31 @@ function RouteGroupHeader({ tenant, group: g, dirty }: GroupProps & { dirty: boo
 
 type MembersEditorProps = GroupProps & {
   members: RouteMemberInput[];
+  strategy: RouteStrategy;
   dirty: boolean;
-  /** 修改本地草稿；null 表示放弃修改。 */
-  onChange: (members: RouteMemberInput[] | null) => void;
+  /** 修改本地草稿（成员与策略）；null 表示放弃修改。 */
+  onChange: (draft: DraftContent | null) => void;
 };
 
-/** 草稿成员编辑：添加、移除与上下移动只改本地草稿，"保存草稿"时整体提交（带 expected_version）。 */
-function MembersEditor({ tenant, group: g, members, dirty, onChange }: MembersEditorProps) {
+/**
+ * 草稿编辑：策略、权重、添加、移除与上下移动只改本地草稿，"保存草稿"时整体提交（带 expected_version；策略只在修改时
+ * 提交）。
+ */
+function MembersEditor({
+  tenant,
+  group: g,
+  members,
+  strategy,
+  dirty,
+  onChange,
+}: MembersEditorProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const edit = onChange;
+  const edit = (next: RouteMemberInput[]) => onChange({ members: next, strategy });
+  const weighted = strategy === "weighted";
+  const weightsValid = !weighted || members.every((m) => validWeight(m.weight));
   const move = (from: number, to: number) => {
     const next = [...members];
     const [m] = next.splice(from, 1);
@@ -339,7 +362,11 @@ function MembersEditor({ tenant, group: g, members, dirty, onChange }: MembersEd
     mutationFn: () =>
       api.modelRouteGroups.update({
         path: { route_group: g.id },
-        body: { members, expected_version: g.draft_version },
+        body: {
+          members,
+          expected_version: g.draft_version,
+          ...(strategy !== g.strategy ? { strategy } : {}),
+        },
       }),
     invalidate: [modelGatewayKeys.routeGroup(tenant, g.id), modelGatewayKeys.routeGroups(tenant)],
     success: t("modelGateway:members.saved"),
@@ -349,7 +376,21 @@ function MembersEditor({ tenant, group: g, members, dirty, onChange }: MembersEd
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">{t("modelGateway:members.help")}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <OptionSelect
+            label={t("modelGateway:routeGroups.fields.strategy")}
+            value={strategy}
+            className="w-36"
+            options={ROUTE_STRATEGIES.map((s) => ({
+              value: s,
+              label: t(`modelGateway:strategies.${s}`),
+            }))}
+            onChange={(s) => onChange({ members, strategy: s as RouteStrategy })}
+          />
+          <p className="text-sm text-muted-foreground">
+            {weighted ? t("modelGateway:members.helpWeighted") : t("modelGateway:members.help")}
+          </p>
+        </div>
         <div className="flex gap-2">
           {dirty ? (
             <Button variant="ghost" size="sm" onClick={() => onChange(null)}>
@@ -367,7 +408,7 @@ function MembersEditor({ tenant, group: g, members, dirty, onChange }: MembersEd
           </Button>
           <Button
             size="sm"
-            disabled={!dirty || save.isPending}
+            disabled={!dirty || !weightsValid || save.isPending}
             onClick={() => {
               setError(null);
               save.mutate(undefined, {
@@ -393,6 +434,11 @@ function MembersEditor({ tenant, group: g, members, dirty, onChange }: MembersEd
       {dirty ? (
         <p className="text-sm text-muted-foreground">{t("modelGateway:members.unsaved")}</p>
       ) : null}
+      {weightsValid ? null : (
+        <p role="alert" className="text-sm text-destructive">
+          {t("modelGateway:validation.weight")}
+        </p>
+      )}
       {members.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
@@ -413,6 +459,10 @@ function MembersEditor({ tenant, group: g, members, dirty, onChange }: MembersEd
         <RouteMemberTable
           tenant={tenant}
           members={members}
+          strategy={strategy}
+          onWeightChange={(i, weight) =>
+            edit(members.map((m, j) => (j === i ? { ...m, weight } : m)))
+          }
           actions={(i) => (
             <div className="flex justify-end gap-1">
               <Button

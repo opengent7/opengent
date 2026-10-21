@@ -68,6 +68,24 @@ func TestCandidatesExpandInPriorityOrder(t *testing.T) {
 	}
 }
 
+func TestCandidatesUseAccountLimits(t *testing.T) {
+	members := testMembers()
+	for i := range members {
+		members[i].Limits = Limits{MaxConcurrency: 4, MaxRPM: 60}
+	}
+	members[1].AccountLimits = map[string]Limits{"a2": {MaxConcurrency: 1, MaxRPM: 0}}
+	got := map[string]Limits{}
+	for _, c := range Candidates(members, nil) {
+		got[c.AccountID] = c.Limits
+	}
+	want := map[string]Limits{"a1": {4, 60}, "a2": {1, 0}, "b1": {4, 60}}
+	for acct, l := range want {
+		if got[acct] != l {
+			t.Errorf("%s: limits %+v, want %+v", acct, got[acct], l)
+		}
+	}
+}
+
 func TestOrderStrategies(t *testing.T) {
 	cases := []struct {
 		name     string
