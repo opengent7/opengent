@@ -231,6 +231,14 @@ func TestGatewayModelGatewaySwitch(t *testing.T) {
 	if err != nil || !cfg.ModelGateway.Enabled || cfg.ModelGateway.MaxRequestBytes != 1<<20 {
 		t.Fatalf("enabled: %+v, %v", cfg.ModelGateway, err)
 	}
+	if cfg.ModelGateway.MaxAttempts != 3 || cfg.ModelGateway.AffinityTTL != time.Hour || cfg.ModelGateway.AccountMaxConcurrency != 0 {
+		t.Fatalf("routing defaults: %+v", cfg.ModelGateway)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__MAX_ATTEMPTS", "0")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "model_gateway.max_attempts") {
+		t.Fatalf("zero attempts: %v", err)
+	}
+	t.Setenv("OPENGENT_MODEL_GATEWAY__MAX_ATTEMPTS", "2")
 	t.Setenv("OPENGENT_MODEL_GATEWAY__REQUEST_READ_TIMEOUT", "0s")
 	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "model_gateway.max_request_bytes") {
 		t.Fatalf("zero read timeout: %v", err)

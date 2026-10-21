@@ -331,15 +331,15 @@ func TestCredentialSubstitution(t *testing.T) {
 		t.Fatalf("ledger columns that could carry content: %v %v", leaky, err)
 	}
 
-	// 模型网关路径（M6 L 阶段 1 骨架，D-077）：同一实例证书鉴权，通过后暂时 501，未开放的协议 404（不记账）；账本路径类别
-	// 为 model_gateway，没有供应商。
-	if s := callPath(identity, "/m/anthropic/v1/messages"); s != http.StatusNotImplemented {
+	// 模型网关路径（M6 L，D-077）：同一实例证书鉴权；请求的模型不是已发布的路由组时 404，未开放的协议 404（不记账）；账本
+	// 路径类别为 model_gateway，没有供应商（路由与调用见 model_gateway_route_integration_test.go）。
+	if s := callPath(identity, "/m/anthropic/v1/messages"); s != http.StatusNotFound {
 		t.Fatalf("model gateway: %d", s)
 	}
 	if s := callPath(identity, "/m/gemini/v1/models"); s != http.StatusNotFound {
 		t.Fatalf("model gateway with an unknown protocol: %d", s)
 	}
-	wantLedger = append(wantLedger, "failed|internal|501|-|"+memberID+"|"+w.p1+"|tenant|model_gateway|POST|unknown")
+	wantLedger = append(wantLedger, "denied|denied|404|-|"+memberID+"|"+w.p1+"|tenant|model_gateway|POST|unknown")
 	eventually(t, "model gateway event", func() bool { return len(ledger(inst)) == len(wantLedger) })
 	if got := ledger(inst); strings.Join(got, "\n") != strings.Join(wantLedger, "\n") {
 		t.Fatalf("ledger with the model gateway:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantLedger, "\n"))

@@ -21,6 +21,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native"
+	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -371,8 +374,9 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 	if err != nil {
 		return nil, nil, err
 	}
+	creds := service.NewCredentialService(db, box)
 	proxy := &gateway.CredentialProxy{
-		Resolver: service.NewCredentialService(db, box),
+		Resolver: creds,
 		Renewer:  service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger),
 		CA:       ca, CertTTL: cfg.Tunnel.NodeCertTTL,
 		Limiter:   ratelimit.NewMemory(credentialRateLimit, time.Minute, clk),
@@ -384,9 +388,19 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 	}
 	if cfg.ModelGateway.Enabled {
 		// 模型网关插件（M6 L，D-077）：打开 `/m/{protocol}/…`；关闭时这条路径 404。
-		proxy.ModelGateway = &gateway.ModelGateway{Limits: wire.Limits{
-			Body: cfg.ModelGateway.MaxRequestBytes, ReadTimeout: cfg.ModelGateway.RequestReadTimeout,
-		}}
+		// 路由状态（冷却、轮转、并发、每分钟请求数、会话粘连）按租户隔离，只在本进程内存中。上游请求不经实例出站代理：
+		// 地址只能是租户管理员配置的连接地址（保存时拒绝回环、链路本地与云元数据地址），不跟随重定向。
+		mg := cfg.ModelGateway
+		proxy.ModelGateway = &gateway.ModelGateway{
+			Limits: wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
+			Routes: creds,
+			Plugins: map[string]modelgateway.Plugin{
+				native.PluginKey: native.New(native.Options{Clock: clk, Logger: logger.With("component", "model-gateway")}),
+			},
+			Registry:      route.NewRegistry(route.Options{Clock: clk, StickyTTL: mg.AffinityTTL}),
+			MaxAttempts:   mg.MaxAttempts,
+			AccountLimits: route.Limits{MaxConcurrency: mg.AccountMaxConcurrency, MaxRPM: mg.AccountMaxRPM},
+		}
 		logger.Info("model gateway enabled on the credential proxy")
 	}
 	lis, err := net.Listen("tcp", cfg.Tunnel.CredentialListenAddr)

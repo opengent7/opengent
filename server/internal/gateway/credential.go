@@ -68,6 +68,21 @@ type ModelRequestEvent struct {
 	BytesOut      int64
 	ClientAborted bool
 	OccurredAt    time.Time
+
+	// 以下只由模型网关路径（`/m/`）填写，都是 D-076 白名单内的元数据：路由组与发布版本、最终尝试的连接账户、请求的模型 slug、
+	// 上游回答的模型与响应 ID、各项 Token。代换路径为空，UsageStatus 为空时按 unknown 记。
+	RouteGroupID     string
+	RevisionID       string
+	AccountID        string
+	RequestedModel   string
+	ServedModel      string
+	BackendRequestID string
+	// UsageStatus 取 domain.LLMUsage*；unknown 时 Token 列为空（不能当作 0）。
+	UsageStatus      string
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
 }
 
 // CredentialResolver 按实例证书与路径中的供应商找到代换目标（service 层实现）。
@@ -94,8 +109,8 @@ type RateLimiter interface {
 //     转发到供应商地址。请求与响应正文只流式转发（SSE 立即刷新、WebSocket 升级直通），不记录、不保存、不解析；日志只有
 //     实例、供应商、状态码、耗时与字节数。响应结束后向 Usage 写一条同样只有元数据的模型请求事件（M6 L 阶段 0）。
 //   - `/m/{protocol}/{path...}`：模型网关插件（M6 L，D-077）。ModelGateway 为 nil（默认，配置 model_gateway.enabled
-//     关闭）时一律 404，与没有这条路径时相同；开启时以同一实例证书鉴权、按实例限流并写请求账本（路径类别 model_gateway），
-//     目前只返回按协议格式的 501（尚未实现）。不读取请求正文。
+//     关闭）时一律 404，与没有这条路径时相同；开启时以同一实例证书鉴权、按实例限流，按请求体的 model 解析租户已发布的
+//     路由组，经路由选择账户并调用插件，写请求账本（路径类别 model_gateway，带路由、账户与 Token），见 modelgateway.go。
 //   - `POST /v1/certificate`：节点型目标的实例没有隧道，经这里续期实例证书（请求体为 CSR 的 DER）。
 //
 // 每次请求都重新校验实例与供应商，供应商变更、解绑与实例停止立即生效；真实 Key 不在请求之外缓存。
@@ -116,12 +131,6 @@ type CredentialProxy struct {
 	Clock clock.Clock
 	// ModelGateway 不为 nil 时启用 `/m/` 路径（配置 model_gateway.enabled）。
 	ModelGateway *ModelGateway
-}
-
-// ModelGateway 是模型网关路径的设置（来自 config.ModelGateway）。
-type ModelGateway struct {
-	// Limits 是请求体大小与读取时限（阶段 1 第二个 PR 读取请求体时使用）。
-	Limits wire.Limits
 }
 
 // 代换端点剥离的认证头：实例发来的只是占位凭据。
@@ -244,40 +253,6 @@ func (p *CredentialProxy) allow(w http.ResponseWriter, instanceID string, proto 
 	return false
 }
 
-// serveModelGateway 处理 `/m/{protocol}/…`（阶段 1 骨架）：协议段必须是已开放的协议（否则 404）；鉴权与 `/p/` 的第一段
-// 相同（实例当前证书、实例占用计算资源），拒绝时 403；通过后暂时返回 501。错误都按协议格式写出，文案是固定的；不读取
-// 请求正文。每个有归属的请求写一条账本事件（路径类别 model_gateway）。
-func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Request, instanceID, serial, rest string) {
-	seg, _, _ := strings.Cut(rest, "/")
-	proto, ok := wire.ParseProtocol(seg)
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	if !p.allow(w, instanceID, proto) {
-		return
-	}
-	start := time.Now()
-	up, err := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
-	rec := modelRequest{proxy: p, r: r, up: up, instanceID: instanceID, path: domain.LLMPathModelGateway, start: start}
-	status, outcome, errorClass := http.StatusNotImplemented, domain.LLMStatusFailed, domain.LLMErrorInternal
-	switch {
-	case errors.Is(err, ErrCredentialDenied):
-		status, outcome, errorClass = http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied
-		wire.WriteError(w, proto, status, errs.CodePermissionDenied, "model gateway access denied")
-	case err != nil:
-		p.Logger.ErrorContext(r.Context(), "resolve model gateway caller", "instance_id", instanceID, "error", err)
-		status = http.StatusServiceUnavailable
-		wire.WriteError(w, proto, status, errs.CodeUnavailable, "model gateway unavailable")
-	default:
-		wire.WriteError(w, proto, status, errs.CodeUnavailable, "the model gateway is not implemented yet")
-	}
-	rec.record(status, outcome, errorClass, 0, 0)
-	p.Logger.InfoContext(r.Context(), "model gateway request",
-		"instance_id", instanceID, "tenant_id", up.TenantID, "protocol", string(proto), "method", r.Method,
-		"status", status, "outcome", outcome, "duration_ms", time.Since(start).Milliseconds())
-}
-
 // modelRequest 收集一次代换请求写账本所需的信息。
 type modelRequest struct {
 	proxy      *CredentialProxy
@@ -287,6 +262,8 @@ type modelRequest struct {
 	// path 是账本的协议路径类别（domain.LLMPath*）。
 	path  string
 	start time.Time
+	// gateway 是模型网关路径补充的字段（路由、账户、模型与 Token）；代换路径为零值。
+	gateway ModelRequestEvent
 }
 
 // record 在响应结束后写一条模型请求事件：使用脱离请求取消、带超时的 ctx（客户端断开后仍能写入）；失败只记 Warn，
@@ -317,6 +294,14 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 		StatusCode: int32(statusCode), //nolint:gosec // HTTP 状态码在 int32 范围内
 		LatencyMS:  time.Since(m.start).Milliseconds(), BytesIn: bytesIn, BytesOut: bytesOut,
 		ClientAborted: outcome == domain.LLMStatusAborted, OccurredAt: now.UTC(),
+	}
+	g := m.gateway
+	e.RouteGroupID, e.RevisionID, e.AccountID = g.RouteGroupID, g.RevisionID, g.AccountID
+	e.RequestedModel, e.ServedModel, e.BackendRequestID = g.RequestedModel, g.ServedModel, g.BackendRequestID
+	e.UsageStatus, e.InputTokens, e.OutputTokens = g.UsageStatus, g.InputTokens, g.OutputTokens
+	e.CacheReadTokens, e.CacheWriteTokens = g.CacheReadTokens, g.CacheWriteTokens
+	if g.ProviderID != "" {
+		e.ProviderID = g.ProviderID
 	}
 	if err := p.Usage.RecordModelRequest(ctx, e); err != nil {
 		p.Logger.WarnContext(ctx, "record model request", "instance_id", m.instanceID, "request_id", e.RequestID, "error", err)

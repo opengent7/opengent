@@ -1,0 +1,166 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/route"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// 自有供应商未填写上游地址时使用的官方地址（模型网关的推理路径带 v1/，接在地址之后）。Gemini 的 OpenAI 兼容接口路径不同，
+// 未填写地址时不参与路由。
+var gatewayOfficialBaseURLs = map[string]string{
+	domain.UpstreamAnthropic: "https://api.anthropic.com",
+	domain.UpstreamOpenAI:    "https://api.openai.com",
+}
+
+var _ gateway.ModelRouteResolver = (*CredentialService)(nil)
+
+// ResolveModelRoute 实现 gateway.ModelRouteResolver（M6 L 阶段 1，plan §4.1 第 3–4 步）：在 caller 租户的作用域内按模型 slug
+// 读取已发布路由组的当前发布版本（不可变快照）；路由组不允许 caller 的项目时与不存在相同（ErrModelRouteNotFound）。成员按
+// 连接、目录条目与账户的当前状态过滤（每次请求查库，停用立即生效），不返回任何凭据。
+func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gateway.Upstream, model string) (gateway.ModelRoute, error) {
+	var out gateway.ModelRoute
+	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
+		return out, gateway.ErrModelRouteNotFound
+	}
+	err := s.store.WithScope(ctx, store.Scope{TenantID: caller.TenantID}, func(q *sqlc.Queries) error {
+		g, err := q.GetPublishedModelRoute(ctx, sqlc.GetPublishedModelRouteParams{TenantID: caller.TenantID, ModelSlug: model})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return gateway.ErrModelRouteNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if !domain.ProjectAllowed(g.AllowedProjectIds, caller.ProjectID) {
+			return gateway.ErrModelRouteNotFound
+		}
+		var strategy domain.RouteStrategySnapshot
+		var members []domain.RouteMember
+		if err := json.Unmarshal(g.StrategySnapshot, &strategy); err != nil {
+			return fmt.Errorf("decode strategy of revision %s: %w", g.RevisionID, err)
+		}
+		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
+			return fmt.Errorf("decode members of revision %s: %w", g.RevisionID, err)
+		}
+		out = gateway.ModelRoute{RouteGroupID: g.RouteGroupID, RevisionID: g.RevisionID, Strategy: strategy.Strategy, BaseURLs: map[string]*url.URL{}}
+		var providerIDs []string
+		for _, m := range members {
+			if !slices.Contains(providerIDs, m.ProviderID) {
+				providerIDs = append(providerIDs, m.ProviderID)
+			}
+		}
+		if len(providerIDs) == 0 {
+			return nil
+		}
+		tid, pids := caller.TenantID, providerIDs
+		providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tid, ProviderIds: pids})
+		if err != nil {
+			return err
+		}
+		entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tid, ProviderIds: pids})
+		if err != nil {
+			return err
+		}
+		accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tid, ProviderIds: pids})
+		if err != nil {
+			return err
+		}
+		usable := map[string]sqlc.ListModelRouteProvidersRow{}
+		for _, p := range providers {
+			if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, caller.ProjectID) {
+				continue
+			}
+			usable[p.ID] = p
+			if base, ok := gatewayBaseURL(p); ok {
+				out.BaseURLs[p.ID] = base
+			}
+		}
+		byProvider := map[string][]string{}
+		for _, a := range accounts {
+			byProvider[a.ProviderID] = append(byProvider[a.ProviderID], a.ID)
+		}
+		for _, m := range members {
+			p, ok := usable[m.ProviderID]
+			if !ok || !catalogServes(entries, m) {
+				continue
+			}
+			out.Members = append(out.Members, route.Member{
+				ProviderID: m.ProviderID, PluginKey: p.PluginKey, Protocol: wire.Protocol(m.Protocol), BackendModel: m.BackendModel,
+				Priority: m.Priority, Weight: m.Weight, Accounts: byProvider[m.ProviderID],
+			})
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, gateway.ErrModelRouteNotFound) {
+		return gateway.ModelRoute{}, fmt.Errorf("resolve model route: %w", err)
+	}
+	return out, err
+}
+
+// catalogServes says whether an enabled catalog entry of the member's connection publishes its backend
+// model on its protocol.
+func catalogServes(entries []sqlc.ListModelRouteCatalogEntriesRow, m domain.RouteMember) bool {
+	for _, e := range entries {
+		if e.ProviderID == m.ProviderID && e.BackendModel == m.BackendModel && e.BackendRouteRef == m.BackendRouteRef &&
+			slices.Contains(e.Protocols, m.Protocol) {
+			return true
+		}
+	}
+	return false
+}
+
+// gatewayBaseURL is a native connection's upstream base: its own address, else its vendor's official one.
+// External connections have none here (their connectors are not registered in phase 1).
+func gatewayBaseURL(p sqlc.ListModelRouteProvidersRow) (*url.URL, bool) {
+	if p.PluginKey != domain.GatewayPluginOpenGent {
+		return nil, false
+	}
+	raw := p.UpstreamBaseUrl
+	if raw == "" {
+		raw = gatewayOfficialBaseURLs[p.UpstreamProvider]
+	}
+	u, err := url.Parse(raw)
+	if raw == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return nil, false
+	}
+	return u, true
+}
+
+// ModelCredential 实现 gateway.ModelRouteResolver：在租户作用域内读取账户的上游凭据密文（账户与连接启用、密钥用途为
+// upstream_credential），以 Secret Box 按密钥的用途绑定解密。明文只返回给本次尝试，不缓存、不记录。
+func (s *CredentialService) ModelCredential(ctx context.Context, tenantID, providerID, accountID string) (modelgateway.Credential, error) {
+	var row sqlc.GetModelGatewayAccountCredentialRow
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		var err error
+		row, err = q.GetModelGatewayAccountCredential(ctx, sqlc.GetModelGatewayAccountCredentialParams{
+			TenantID: tenantID, ProviderID: providerID, AccountID: accountID,
+		})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return modelgateway.Credential{}, gateway.ErrCredentialDenied
+	}
+	if err != nil {
+		return modelgateway.Credential{}, fmt.Errorf("load credential of account %s: %w", accountID, err)
+	}
+	key, err := s.box.Open(row.ValueEnc, secretPurpose(tenantID, row.SecretID))
+	if err != nil {
+		return modelgateway.Credential{}, fmt.Errorf("decrypt credential of account %s: %w", accountID, err)
+	}
+	cred := modelgateway.Credential{Value: string(key)}
+	clear(key)
+	return cred, nil
+}

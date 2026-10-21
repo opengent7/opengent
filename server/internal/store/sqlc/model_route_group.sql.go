@@ -168,6 +168,34 @@ func (q *Queries) DeleteModelRouteMembers(ctx context.Context, arg DeleteModelRo
 	return err
 }
 
+const getModelGatewayAccountCredential = `-- name: GetModelGatewayAccountCredential :one
+SELECT s.id AS secret_id, s.value_enc
+FROM model_gateway_accounts a
+JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
+JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
+WHERE a.tenant_id = $1 AND a.provider_id = $2 AND a.id = $3
+  AND a.status = 'active' AND p.status = 'active' AND s.purpose = 'upstream_credential'
+`
+
+type GetModelGatewayAccountCredentialParams struct {
+	TenantID   string
+	ProviderID string
+	AccountID  string
+}
+
+type GetModelGatewayAccountCredentialRow struct {
+	SecretID string
+	ValueEnc []byte
+}
+
+// 一次尝试使用的账户凭据：账户与连接都启用，密钥用途是 upstream_credential（只在 Gateway 内存中解密）。
+func (q *Queries) GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error) {
+	row := q.db.QueryRow(ctx, getModelGatewayAccountCredential, arg.TenantID, arg.ProviderID, arg.AccountID)
+	var i GetModelGatewayAccountCredentialRow
+	err := row.Scan(&i.SecretID, &i.ValueEnc)
+	return i, err
+}
+
 const getModelRouteGroup = `-- name: GetModelRouteGroup :one
 SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at FROM model_route_groups WHERE tenant_id = $1 AND id = $2
 `
@@ -258,6 +286,123 @@ func (q *Queries) GetModelRouteRevision(ctx context.Context, arg GetModelRouteRe
 	return i, err
 }
 
+const getPublishedModelRoute = `-- name: GetPublishedModelRoute :one
+SELECT g.id AS route_group_id, g.allowed_project_ids, r.id AS revision_id, r.strategy_snapshot, r.members_snapshot
+FROM model_route_groups g
+JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
+WHERE g.tenant_id = $1 AND g.model_slug = $2 AND g.status = 'published'
+`
+
+type GetPublishedModelRouteParams struct {
+	TenantID  string
+	ModelSlug string
+}
+
+type GetPublishedModelRouteRow struct {
+	RouteGroupID      string
+	AllowedProjectIds []string
+	RevisionID        string
+	StrategySnapshot  []byte
+	MembersSnapshot   []byte
+}
+
+// 模型网关按请求的模型 slug 读取已发布路由组的当前发布版本（只读不可变快照，不读草稿）。
+func (q *Queries) GetPublishedModelRoute(ctx context.Context, arg GetPublishedModelRouteParams) (GetPublishedModelRouteRow, error) {
+	row := q.db.QueryRow(ctx, getPublishedModelRoute, arg.TenantID, arg.ModelSlug)
+	var i GetPublishedModelRouteRow
+	err := row.Scan(
+		&i.RouteGroupID,
+		&i.AllowedProjectIds,
+		&i.RevisionID,
+		&i.StrategySnapshot,
+		&i.MembersSnapshot,
+	)
+	return i, err
+}
+
+const listModelRouteAccounts = `-- name: ListModelRouteAccounts :many
+SELECT id, provider_id
+FROM model_gateway_accounts
+WHERE tenant_id = $1 AND provider_id = ANY($2::text[])
+  AND status = 'active' AND secret_id IS NOT NULL
+ORDER BY provider_id, created_at, id
+`
+
+type ListModelRouteAccountsParams struct {
+	TenantID    string
+	ProviderIds []string
+}
+
+type ListModelRouteAccountsRow struct {
+	ID         string
+	ProviderID string
+}
+
+// 路由成员连接下启用的、有上游凭据的账户，按连接中的创建顺序。
+func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRouteAccountsParams) ([]ListModelRouteAccountsRow, error) {
+	rows, err := q.db.Query(ctx, listModelRouteAccounts, arg.TenantID, arg.ProviderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelRouteAccountsRow{}
+	for rows.Next() {
+		var i ListModelRouteAccountsRow
+		if err := rows.Scan(&i.ID, &i.ProviderID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelRouteCatalogEntries = `-- name: ListModelRouteCatalogEntries :many
+SELECT provider_id, backend_model, backend_route_ref, protocols
+FROM model_catalog_entries
+WHERE tenant_id = $1 AND provider_id = ANY($2::text[]) AND enabled
+`
+
+type ListModelRouteCatalogEntriesParams struct {
+	TenantID    string
+	ProviderIds []string
+}
+
+type ListModelRouteCatalogEntriesRow struct {
+	ProviderID      string
+	BackendModel    string
+	BackendRouteRef string
+	Protocols       []string
+}
+
+// 路由成员引用的启用的目录条目（停用的条目不再参与路由）。
+func (q *Queries) ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error) {
+	rows, err := q.db.Query(ctx, listModelRouteCatalogEntries, arg.TenantID, arg.ProviderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelRouteCatalogEntriesRow{}
+	for rows.Next() {
+		var i ListModelRouteCatalogEntriesRow
+		if err := rows.Scan(
+			&i.ProviderID,
+			&i.BackendModel,
+			&i.BackendRouteRef,
+			&i.Protocols,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listModelRouteGroups = `-- name: ListModelRouteGroups :many
 
 SELECT id, tenant_id, name, model_slug, description, strategy, status, draft_version, published_revision_id, published_at, allowed_project_ids, created_by, created_at, updated_at FROM model_route_groups
@@ -346,6 +491,54 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 			&i.Constraints,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelRouteProviders = `-- name: ListModelRouteProviders :many
+SELECT id, plugin_key, upstream_provider, upstream_base_url, status, allowed_project_ids
+FROM model_gateway_providers
+WHERE tenant_id = $1 AND id = ANY($2::text[])
+`
+
+type ListModelRouteProvidersParams struct {
+	TenantID    string
+	ProviderIds []string
+}
+
+type ListModelRouteProvidersRow struct {
+	ID                string
+	PluginKey         string
+	UpstreamProvider  string
+	UpstreamBaseUrl   string
+	Status            string
+	AllowedProjectIds []string
+}
+
+// 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。
+func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRouteProvidersParams) ([]ListModelRouteProvidersRow, error) {
+	rows, err := q.db.Query(ctx, listModelRouteProviders, arg.TenantID, arg.ProviderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelRouteProvidersRow{}
+	for rows.Next() {
+		var i ListModelRouteProvidersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PluginKey,
+			&i.UpstreamProvider,
+			&i.UpstreamBaseUrl,
+			&i.Status,
+			&i.AllowedProjectIds,
 		); err != nil {
 			return nil, err
 		}

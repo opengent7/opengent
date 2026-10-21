@@ -21,7 +21,7 @@ const llmUsageRecompute = time.Hour
 
 // LLMUsageService 是模型请求账本（M6 L 阶段 0，plan-model-gateway-plugins.md §5.4）：Gateway 代换端点每个请求结束后
 // 写一条元数据事件，River 选主节点按小时汇总到 llm_usage_hourly。与资源用量（usage_events / usage_records）分开存放。
-// 事件只有归属、状态、耗时与字节数，不含正文与请求头值（D-057）。
+// 事件只有归属、状态、耗时与字节数，不含正文与请求头值（D-057）；模型网关路径另有路由、账户、模型与 Token（D-076 白名单）。
 type LLMUsageService struct {
 	store  Store
 	logger *slog.Logger
@@ -45,10 +45,24 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 	if e.LatencyMS < 0 || e.BytesIn < 0 || e.BytesOut < 0 || e.OccurredAt.IsZero() {
 		return domain.ErrInvalidLLMRequest
 	}
+	if err := domain.ValidateLLMUsage(e.UsageStatus, e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheWriteTokens); err != nil {
+		return err
+	}
+	usage := e.UsageStatus
+	if usage == "" {
+		usage = domain.LLMUsageUnknown
+	}
+	// unknown 时 Token 为空（不是 0）
+	tokens := func(n int64) pgtype.Int8 { return pgtype.Int8{Int64: n, Valid: usage != domain.LLMUsageUnknown} }
 	err := s.store.WithScope(ctx, store.Scope{TenantID: e.TenantID}, func(q *sqlc.Queries) error {
 		return q.InsertModelRequest(ctx, sqlc.InsertModelRequestParams{
 			RequestID: e.RequestID, TenantID: e.TenantID, ProjectID: e.ProjectID, UserID: e.UserID,
-			InstanceID: e.InstanceID, TargetScope: e.TargetScope, ProviderID: optText(e.ProviderID), Status: e.Status,
+			InstanceID: e.InstanceID, TargetScope: e.TargetScope, ProviderID: optText(e.ProviderID),
+			RouteGroupID: optText(e.RouteGroupID), RevisionID: optText(e.RevisionID), AccountID: optText(e.AccountID),
+			RequestedModel: optText(e.RequestedModel), ServedModel: optText(e.ServedModel),
+			BackendRequestID: optText(e.BackendRequestID), InputTokens: tokens(e.InputTokens),
+			OutputTokens: tokens(e.OutputTokens), CacheReadTokens: tokens(e.CacheReadTokens),
+			CacheWriteTokens: tokens(e.CacheWriteTokens), UsageStatus: usage, Status: e.Status,
 			ErrorClass: e.ErrorClass, Method: e.Method, ProtocolPath: e.ProtocolPath, StatusCode: e.StatusCode,
 			LatencyMs: e.LatencyMS, BytesIn: e.BytesIn, BytesOut: e.BytesOut, ClientAborted: e.ClientAborted,
 			OccurredAt: ts(e.OccurredAt.UTC()),
@@ -123,7 +137,9 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 				InstanceID: r.InstanceID, ProviderID: r.ProviderID, Model: r.Model, TargetScope: r.TargetScope,
 				PeriodStart: ts(start), RequestCount: r.RequestCount, FailedCount: r.FailedCount,
 				DeniedCount: r.DeniedCount, AbortedCount: r.AbortedCount, LatencyMs: r.LatencyMs,
-				BytesIn: r.BytesIn, BytesOut: r.BytesOut,
+				BytesIn: r.BytesIn, BytesOut: r.BytesOut, UsageReportedCount: r.UsageReportedCount,
+				InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CacheReadTokens: r.CacheReadTokens,
+				CacheWriteTokens: r.CacheWriteTokens,
 			}); err != nil {
 				return err
 			}

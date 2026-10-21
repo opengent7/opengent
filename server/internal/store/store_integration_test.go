@@ -462,7 +462,7 @@ func TestRLSLLMUsage(t *testing.T) {
 		return s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 			return q.InsertModelRequest(ctx, sqlc.InsertModelRequestParams{
 				RequestID: ids.New(ids.ModelRequest), TenantID: tenantID, ProjectID: "prj_x", UserID: user, InstanceID: "ins_x",
-				TargetScope: "tenant", Status: "succeeded", ErrorClass: "none", Method: "POST", ProtocolPath: "messages",
+				TargetScope: "tenant", UsageStatus: "unknown", Status: "succeeded", ErrorClass: "none", Method: "POST", ProtocolPath: "messages",
 				StatusCode: 200, OccurredAt: tsz(at.Add(time.Minute)),
 			})
 		})

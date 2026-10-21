@@ -392,6 +392,14 @@ type ModelGateway struct {
 	MaxRequestBytes int64 `koanf:"max_request_bytes"`
 	// RequestReadTimeout 是读取请求体的空闲时限（每收到字节即顺延），默认 60 秒。
 	RequestReadTimeout time.Duration `koanf:"request_read_timeout"`
+	// MaxAttempts 是一次请求在首字节之前最多尝试的上游（账户）次数，默认 3。
+	MaxAttempts int `koanf:"max_attempts"`
+	// AccountMaxConcurrency 是每个账户同时在上游的请求数上限，默认 0（不限）；超出时排队，满了换下一个候选。
+	AccountMaxConcurrency int `koanf:"account_max_concurrency"`
+	// AccountMaxRPM 是每个账户每分钟发往上游的请求数上限，默认 0（不限）。
+	AccountMaxRPM int `koanf:"account_max_rpm"`
+	// AffinityTTL 是会话粘连（同一会话固定到上次回答的账户，只在内存中保存会话键的哈希，D-078）的有效期，默认 1 小时。
+	AffinityTTL time.Duration `koanf:"affinity_ttl"`
 }
 
 // Cache 是缓存配置（AGENTS.md §3.4）。
@@ -436,25 +444,29 @@ type GatewayHTTP struct {
 }
 
 var gatewayDefaults = map[string]any{
-	"mode":                               ModeProduction,
-	"database.max_conns":                 10,
-	"database.app_role":                  "opengent_app",
-	"log.level":                          "info",
-	"log.format":                         "json",
-	"http.env_domain":                    defaultEnvDomain,
-	"http.public_scheme":                 defaultEnvScheme,
-	"http.shutdown_timeout":              "20s",
-	"tunnel.hub_listen_addr":             ":8444",
-	"tunnel.control_listen_addr":         "127.0.0.1:8445",
-	"tunnel.server_name":                 "localhost",
-	"tunnel.node_cert_ttl":               "720h",
-	"objectstore.secure":                 true,
-	"objectstore.region":                 "us-east-1",
-	"objectstore.addressing_style":       AddressingAuto,
-	"objectstore.presign_ttl":            "15m",
-	"model_gateway.enabled":              false,
-	"model_gateway.max_request_bytes":    128 << 20,
-	"model_gateway.request_read_timeout": "60s",
+	"mode":                                  ModeProduction,
+	"database.max_conns":                    10,
+	"database.app_role":                     "opengent_app",
+	"log.level":                             "info",
+	"log.format":                            "json",
+	"http.env_domain":                       defaultEnvDomain,
+	"http.public_scheme":                    defaultEnvScheme,
+	"http.shutdown_timeout":                 "20s",
+	"tunnel.hub_listen_addr":                ":8444",
+	"tunnel.control_listen_addr":            "127.0.0.1:8445",
+	"tunnel.server_name":                    "localhost",
+	"tunnel.node_cert_ttl":                  "720h",
+	"objectstore.secure":                    true,
+	"objectstore.region":                    "us-east-1",
+	"objectstore.addressing_style":          AddressingAuto,
+	"objectstore.presign_ttl":               "15m",
+	"model_gateway.enabled":                 false,
+	"model_gateway.max_request_bytes":       128 << 20,
+	"model_gateway.request_read_timeout":    "60s",
+	"model_gateway.max_attempts":            3,
+	"model_gateway.account_max_concurrency": 0,
+	"model_gateway.account_max_rpm":         0,
+	"model_gateway.affinity_ttl":            "1h",
 }
 
 // LoadGateway 读取 Gateway 配置。
@@ -531,6 +543,11 @@ func (c *Gateway) Validate() error {
 		}
 		if c.ModelGateway.MaxRequestBytes <= 0 || c.ModelGateway.RequestReadTimeout <= 0 {
 			errs = append(errs, errors.New("model_gateway.max_request_bytes and model_gateway.request_read_timeout must be positive"))
+		}
+		if c.ModelGateway.MaxAttempts < 1 || c.ModelGateway.MaxAttempts > 10 || c.ModelGateway.AffinityTTL <= 0 ||
+			c.ModelGateway.AccountMaxConcurrency < 0 || c.ModelGateway.AccountMaxConcurrency > 1000 ||
+			c.ModelGateway.AccountMaxRPM < 0 || c.ModelGateway.AccountMaxRPM > 10000 {
+			errs = append(errs, errors.New("model_gateway.max_attempts must be 1-10, affinity_ttl positive, account_max_concurrency 0-1000 and account_max_rpm 0-10000"))
 		}
 	}
 	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {

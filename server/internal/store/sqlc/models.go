@@ -516,24 +516,29 @@ type LlmUsageEvent struct {
 }
 
 type LlmUsageHourly struct {
-	ID           string
-	TenantID     string
-	UserID       string
-	ProjectID    string
-	InstanceID   string
-	ProviderID   pgtype.Text
-	Model        pgtype.Text
-	TargetScope  string
-	PeriodStart  pgtype.Timestamptz
-	RequestCount int64
-	FailedCount  int64
-	DeniedCount  int64
-	AbortedCount int64
-	LatencyMs    int64
-	BytesIn      int64
-	BytesOut     int64
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	ID                 string
+	TenantID           string
+	UserID             string
+	ProjectID          string
+	InstanceID         string
+	ProviderID         pgtype.Text
+	Model              pgtype.Text
+	TargetScope        string
+	PeriodStart        pgtype.Timestamptz
+	RequestCount       int64
+	FailedCount        int64
+	DeniedCount        int64
+	AbortedCount       int64
+	LatencyMs          int64
+	BytesIn            int64
+	BytesOut           int64
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	UsageReportedCount int64
+	InputTokens        int64
+	OutputTokens       int64
+	CacheReadTokens    int64
+	CacheWriteTokens   int64
 }
 
 type McpServer struct {

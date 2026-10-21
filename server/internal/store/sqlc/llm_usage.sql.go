@@ -14,38 +14,55 @@ import (
 const insertModelRequest = `-- name: InsertModelRequest :exec
 INSERT INTO llm_usage_events (
     event_id, event_kind, request_id, tenant_id, project_id, user_id, instance_id, caller_kind, target_scope,
-    provider_id, usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
+    provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+    usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
     bytes_in, bytes_out, client_aborted, occurred_at
 ) VALUES (
     $1, 'request_terminal', $1, $2, $3,
     $4, $5, 'instance', $6, $7,
-    'unknown', $8, $9, $10, $11,
+    $8, $9, $10, $11,
     $12, $13, $14, $15,
-    $16, $17
+    $16, $17,
+    $18, $19, $20, $21, $22,
+    $23, $24, $25, $26,
+    $27, $28
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING
 `
 
 type InsertModelRequestParams struct {
-	RequestID     string
-	TenantID      string
-	ProjectID     string
-	UserID        string
-	InstanceID    string
-	TargetScope   string
-	ProviderID    pgtype.Text
-	Status        string
-	ErrorClass    string
-	Method        string
-	ProtocolPath  string
-	StatusCode    int32
-	LatencyMs     int64
-	BytesIn       int64
-	BytesOut      int64
-	ClientAborted bool
-	OccurredAt    pgtype.Timestamptz
+	RequestID        string
+	TenantID         string
+	ProjectID        string
+	UserID           string
+	InstanceID       string
+	TargetScope      string
+	ProviderID       pgtype.Text
+	RouteGroupID     pgtype.Text
+	RevisionID       pgtype.Text
+	AccountID        pgtype.Text
+	RequestedModel   pgtype.Text
+	ServedModel      pgtype.Text
+	BackendRequestID pgtype.Text
+	InputTokens      pgtype.Int8
+	OutputTokens     pgtype.Int8
+	CacheReadTokens  pgtype.Int8
+	CacheWriteTokens pgtype.Int8
+	UsageStatus      string
+	Status           string
+	ErrorClass       string
+	Method           string
+	ProtocolPath     string
+	StatusCode       int32
+	LatencyMs        int64
+	BytesIn          int64
+	BytesOut         int64
+	ClientAborted    bool
+	OccurredAt       pgtype.Timestamptz
 }
 
-// 模型请求终态事件（M6 L 阶段 0）：代换路径只有元数据，Token / 费用为空、usage_status = unknown。
+// 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
+// M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
 // 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。
 func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) error {
 	_, err := q.db.Exec(ctx, insertModelRequest,
@@ -56,6 +73,17 @@ func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequest
 		arg.InstanceID,
 		arg.TargetScope,
 		arg.ProviderID,
+		arg.RouteGroupID,
+		arg.RevisionID,
+		arg.AccountID,
+		arg.RequestedModel,
+		arg.ServedModel,
+		arg.BackendRequestID,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CacheReadTokens,
+		arg.CacheWriteTokens,
+		arg.UsageStatus,
 		arg.Status,
 		arg.ErrorClass,
 		arg.Method,
@@ -147,7 +175,11 @@ SELECT user_id, project_id, instance_id, provider_id, requested_model AS model,
        count(*) FILTER (WHERE status = 'failed')::bigint AS failed_count,
        count(*) FILTER (WHERE status = 'denied')::bigint AS denied_count,
        count(*) FILTER (WHERE status = 'aborted')::bigint AS aborted_count,
-       sum(latency_ms)::bigint AS latency_ms, sum(bytes_in)::bigint AS bytes_in, sum(bytes_out)::bigint AS bytes_out
+       sum(latency_ms)::bigint AS latency_ms, sum(bytes_in)::bigint AS bytes_in, sum(bytes_out)::bigint AS bytes_out,
+       count(*) FILTER (WHERE usage_status <> 'unknown')::bigint AS usage_reported_count,
+       coalesce(sum(input_tokens), 0)::bigint AS input_tokens, coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
+       coalesce(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+       coalesce(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens
 FROM llm_usage_events
 WHERE tenant_id = $1 AND occurred_at >= $2 AND occurred_at < $3
 GROUP BY user_id, project_id, instance_id, provider_id, requested_model
@@ -160,19 +192,24 @@ type ModelUsageForPeriodParams struct {
 }
 
 type ModelUsageForPeriodRow struct {
-	UserID       string
-	ProjectID    string
-	InstanceID   string
-	ProviderID   pgtype.Text
-	Model        pgtype.Text
-	TargetScope  string
-	RequestCount int64
-	FailedCount  int64
-	DeniedCount  int64
-	AbortedCount int64
-	LatencyMs    int64
-	BytesIn      int64
-	BytesOut     int64
+	UserID             string
+	ProjectID          string
+	InstanceID         string
+	ProviderID         pgtype.Text
+	Model              pgtype.Text
+	TargetScope        string
+	RequestCount       int64
+	FailedCount        int64
+	DeniedCount        int64
+	AbortedCount       int64
+	LatencyMs          int64
+	BytesIn            int64
+	BytesOut           int64
+	UsageReportedCount int64
+	InputTokens        int64
+	OutputTokens       int64
+	CacheReadTokens    int64
+	CacheWriteTokens   int64
 }
 
 // 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。
@@ -199,6 +236,11 @@ func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeri
 			&i.LatencyMs,
 			&i.BytesIn,
 			&i.BytesOut,
+			&i.UsageReportedCount,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
 		); err != nil {
 			return nil, err
 		}
@@ -246,38 +288,48 @@ func (q *Queries) PruneModelUsageHourly(ctx context.Context, arg PruneModelUsage
 
 const upsertModelUsageHourly = `-- name: UpsertModelUsageHourly :exec
 INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, target_scope,
-    period_start, request_count, failed_count, denied_count, aborted_count, latency_ms, bytes_in, bytes_out)
+    period_start, request_count, failed_count, denied_count, aborted_count, latency_ms, bytes_in, bytes_out,
+    usage_reported_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
 VALUES ($1, $2, $3, $4, $5,
     $6, $7, $8, $9,
     $10, $11, $12, $13,
-    $14, $15, $16)
+    $14, $15, $16, $17,
+    $18, $19, $20, $21)
 ON CONFLICT (tenant_id, user_id, project_id, instance_id, provider_id, model, period_start) DO UPDATE SET
     target_scope = EXCLUDED.target_scope, request_count = EXCLUDED.request_count, failed_count = EXCLUDED.failed_count,
     denied_count = EXCLUDED.denied_count, aborted_count = EXCLUDED.aborted_count,
-    latency_ms = EXCLUDED.latency_ms, bytes_in = EXCLUDED.bytes_in, bytes_out = EXCLUDED.bytes_out, updated_at = now()
+    latency_ms = EXCLUDED.latency_ms, bytes_in = EXCLUDED.bytes_in, bytes_out = EXCLUDED.bytes_out,
+    usage_reported_count = EXCLUDED.usage_reported_count, input_tokens = EXCLUDED.input_tokens,
+    output_tokens = EXCLUDED.output_tokens, cache_read_tokens = EXCLUDED.cache_read_tokens,
+    cache_write_tokens = EXCLUDED.cache_write_tokens, updated_at = now()
 WHERE llm_usage_hourly.tenant_id = $2
 `
 
 type UpsertModelUsageHourlyParams struct {
-	ID           string
-	TenantID     string
-	UserID       string
-	ProjectID    string
-	InstanceID   string
-	ProviderID   pgtype.Text
-	Model        pgtype.Text
-	TargetScope  string
-	PeriodStart  pgtype.Timestamptz
-	RequestCount int64
-	FailedCount  int64
-	DeniedCount  int64
-	AbortedCount int64
-	LatencyMs    int64
-	BytesIn      int64
-	BytesOut     int64
+	ID                 string
+	TenantID           string
+	UserID             string
+	ProjectID          string
+	InstanceID         string
+	ProviderID         pgtype.Text
+	Model              pgtype.Text
+	TargetScope        string
+	PeriodStart        pgtype.Timestamptz
+	RequestCount       int64
+	FailedCount        int64
+	DeniedCount        int64
+	AbortedCount       int64
+	LatencyMs          int64
+	BytesIn            int64
+	BytesOut           int64
+	UsageReportedCount int64
+	InputTokens        int64
+	OutputTokens       int64
+	CacheReadTokens    int64
+	CacheWriteTokens   int64
 }
 
-// 汇总幂等：同一小时重算时覆盖为新的合计，不累加。
+// 汇总幂等：同一小时重算时覆盖为新的合计，不累加。Token 是报告了用量的请求之和（usage_reported_count 条）。
 func (q *Queries) UpsertModelUsageHourly(ctx context.Context, arg UpsertModelUsageHourlyParams) error {
 	_, err := q.db.Exec(ctx, upsertModelUsageHourly,
 		arg.ID,
@@ -296,6 +348,11 @@ func (q *Queries) UpsertModelUsageHourly(ctx context.Context, arg UpsertModelUsa
 		arg.LatencyMs,
 		arg.BytesIn,
 		arg.BytesOut,
+		arg.UsageReportedCount,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CacheReadTokens,
+		arg.CacheWriteTokens,
 	)
 	return err
 }
