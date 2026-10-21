@@ -92,3 +92,24 @@ func TestValidateLLMRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateLLMUsage(t *testing.T) {
+	cases := []struct {
+		status string
+		tokens []int64
+		ok     bool
+	}{
+		{"", []int64{0, 0}, true},
+		{LLMUsageUnknown, []int64{0}, true},
+		{LLMUsageUnknown, []int64{5}, false}, // unknown is written as NULL, never as a count
+		{LLMUsageComplete, []int64{1203, 87}, true},
+		{LLMUsagePartial, []int64{0, 3}, true},
+		{LLMUsageComplete, []int64{-1}, false},
+		{"reported", nil, false},
+	}
+	for _, tc := range cases {
+		if err := ValidateLLMUsage(tc.status, tc.tokens...); (err == nil) != tc.ok {
+			t.Fatalf("%q %v: %v", tc.status, tc.tokens, err)
+		}
+	}
+}

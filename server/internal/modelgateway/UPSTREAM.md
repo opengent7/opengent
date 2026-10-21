@@ -1,7 +1,7 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-10-21（阶段 1 native / translate PR；此前同日首个 PR：契约、wire、meter）
+> 最后核对：2026-10-21（阶段 1 route PR；此前同日 native / translate PR 与首个 PR：契约、wire、meter）
 > 关联代码：server/internal/modelgateway/
 
 `server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/design/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单见 D-076。
@@ -30,8 +30,18 @@
 | `translate/upstream_test.go` | `translate_stream_test.go`、`chat_tool_pairing_test.go`、`split_calls_test.go`、`anthropic_schema_test.go`、`stop_context_test.go`、`tool_strict_test.go`、`anthropic_ids_test.go`、`thinking_block_test.go`、`responses_allowed_tools_test.go` | 合并、改包名；去掉 Cursor / Devin / Code Assist 与网页搜索用例 |
 | `native/native.go` | `internal/gateway/gateway.go` 的 `passthrough` / `forwardOnce` / `forward`（同协议部分） | 重写：只设认证头、透传 `anthropic-version` / `anthropic-beta`、改写 `model`、流式复制并交给 `meter`；不转发客户端其他请求头；上游错误正文只在内存中按 `error.type` / `code` 分类，不回显 |
 | `native/auth.go` | `internal/provider/test.go` 的 `AuthHeaders`@`f8214ec9` | 只发一个认证头（管理员选择）；去掉 `RetryOneAuth` / `LearnAuthHeader`（按 401 正文学习并写回 `providers.json`）与 Vertex / Bedrock / Gemini / 订阅分支 |
+| `route/route.go` | 新写（包级说明汇总各上游文件） | `Registry` / `State`：上游的包级 `routed` / `wrr` / `sunk` / `sticks` / `restingUntil` 与 `Server.lanes` / `rpms` 改为按租户隔离、由 Host 注入的状态 |
+| `route/routing.go` | `internal/gateway/routing.go`（`restAfter` / `rateRest` / `served` / `clearRest`、Ordered 与 Weighted 分支）、`fallback.go`（`restLast` / `restOf` / `fallbackCooldown`） | 冷却只按插件错误类别与 `Retry-After`，去掉读错误正文的正则、订阅窗口与验证链接；凭据被拒冷却 30 分钟；只保留 order 与 weighted |
+| `route/weighted.go` | `internal/gateway/weighted.go` | 轮转按路由组版本；权重取成员 weight |
+| `route/sink.go` | `internal/gateway/sink.go` | 沉底限定在同一成员的账户之间；只在 order 中生效 |
+| `route/concurrency.go` | `internal/gateway/concurrency.go`（`lanes` / `take` / `free` / `laneMate`）、`internal/provider/concurrency.go`（上限常量） | 上限由 Host 注入；去掉本机 `/concurrency` 接口、按插件读取的上限与带账户名称的文案 |
+| `route/rpm.go` | `internal/gateway/rpm.go` | 时钟注入；去掉 `rpmTicket` / `rpmTransport` 与包级可调变量；错误不带账户 |
+| `route/fallback.go` | `internal/gateway/fallback.go` 的首字节之前切换与 `laneMate` 让位 | 重写为 `Dispatch`：尝试上限由 Host 给出，切换只看错误类别与是否已写出字节；去掉 fallback 模型、区域 / 形状回退与改写重发 |
+| `route/affinity.go` | `internal/gateway/affinity.go`（`affine`）、`gateway.go`（`sessionHeaders`） | 只在内存中、带过期时间与数量上限，键是 SHA-256 摘要；去掉 `affinity.json`、按轮次 / 缓存命中的保持模式与 `leastHeld` |
+| `route/group.go` | `internal/provider/group.go` 的成员展开 | 成员来自已发布版本，账户来自 `model_gateway_accounts`；不迁 `groupmatch.go` / `grouprule.go` |
+| `translate/session.go` | `internal/gateway/gateway.go` 的 `conversationID` | 只返回第一条用户消息的 SHA-256 摘要；解析失败返回空串，不对整个正文求哈希；去掉 Gemini |
 | `native/compat.go` | `internal/gateway/gateway.go` 的 `withFields` | 只做 §6.3.2 列出的 `model` 改写；新写 Chat 流式补 `stream_options.include_usage` |
 
-新写（不含上游代码）：根包 `plugin.go` / `errors.go`（`og-model-gateway-plugin-v1` 契约）、`meter/request.go`（`ReadRequestMeta`）、`native/errors.go`（上游错误分类与 `WriteError`）、`wire/wire_test.go`、`meter/meter_test.go`、`translate/translate_test.go`、`native/native_test.go`、`testdata/*.sse`（无真实凭据的夹具，白名单之外的内容带 `SECRET_` 标记）。
+新写（不含上游代码）：根包 `plugin.go` / `errors.go`（`og-model-gateway-plugin-v1` 契约）、`meter/request.go`（`ReadRequestMeta`）、`native/errors.go`（上游错误分类与 `WriteError`）、`wire/wire_test.go`、`meter/meter_test.go`、`translate/translate_test.go`、`native/native_test.go`、`route/route_test.go`、`translate/session_test.go`、`testdata/*.sse`（无真实凭据的夹具，白名单之外的内容带 `SECRET_` 标记）。
 
 迁入的每个文件头都注明上游路径与提交号。同步上游时按本表逐文件比对，不整包覆盖。

@@ -1,14 +1,20 @@
 -- name: InsertModelRequest :exec
--- 模型请求终态事件（M6 L 阶段 0）：代换路径只有元数据，Token / 费用为空、usage_status = unknown。
+-- 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
+-- M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
 -- 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。
 INSERT INTO llm_usage_events (
     event_id, event_kind, request_id, tenant_id, project_id, user_id, instance_id, caller_kind, target_scope,
-    provider_id, usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
+    provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+    usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
     bytes_in, bytes_out, client_aborted, occurred_at
 ) VALUES (
     sqlc.arg('request_id'), 'request_terminal', sqlc.arg('request_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'),
     sqlc.arg('user_id'), sqlc.arg('instance_id'), 'instance', sqlc.arg('target_scope'), sqlc.narg('provider_id'),
-    'unknown', sqlc.arg('status'), sqlc.arg('error_class'), sqlc.arg('method'), sqlc.arg('protocol_path'),
+    sqlc.narg('route_group_id'), sqlc.narg('revision_id'), sqlc.narg('account_id'), sqlc.narg('requested_model'),
+    sqlc.narg('served_model'), sqlc.narg('backend_request_id'), sqlc.narg('input_tokens'), sqlc.narg('output_tokens'),
+    sqlc.narg('cache_read_tokens'), sqlc.narg('cache_write_tokens'),
+    sqlc.arg('usage_status'), sqlc.arg('status'), sqlc.arg('error_class'), sqlc.arg('method'), sqlc.arg('protocol_path'),
     sqlc.arg('status_code'), sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'),
     sqlc.arg('client_aborted'), sqlc.arg('occurred_at')
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING;
@@ -31,23 +37,32 @@ SELECT user_id, project_id, instance_id, provider_id, requested_model AS model,
        count(*) FILTER (WHERE status = 'failed')::bigint AS failed_count,
        count(*) FILTER (WHERE status = 'denied')::bigint AS denied_count,
        count(*) FILTER (WHERE status = 'aborted')::bigint AS aborted_count,
-       sum(latency_ms)::bigint AS latency_ms, sum(bytes_in)::bigint AS bytes_in, sum(bytes_out)::bigint AS bytes_out
+       sum(latency_ms)::bigint AS latency_ms, sum(bytes_in)::bigint AS bytes_in, sum(bytes_out)::bigint AS bytes_out,
+       count(*) FILTER (WHERE usage_status <> 'unknown')::bigint AS usage_reported_count,
+       coalesce(sum(input_tokens), 0)::bigint AS input_tokens, coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
+       coalesce(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+       coalesce(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens
 FROM llm_usage_events
 WHERE tenant_id = $1 AND occurred_at >= sqlc.arg('period_start') AND occurred_at < sqlc.arg('period_end')
 GROUP BY user_id, project_id, instance_id, provider_id, requested_model;
 
 -- name: UpsertModelUsageHourly :exec
--- 汇总幂等：同一小时重算时覆盖为新的合计，不累加。
+-- 汇总幂等：同一小时重算时覆盖为新的合计，不累加。Token 是报告了用量的请求之和（usage_reported_count 条）。
 INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, target_scope,
-    period_start, request_count, failed_count, denied_count, aborted_count, latency_ms, bytes_in, bytes_out)
+    period_start, request_count, failed_count, denied_count, aborted_count, latency_ms, bytes_in, bytes_out,
+    usage_reported_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
 VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('user_id'), sqlc.arg('project_id'), sqlc.arg('instance_id'),
     sqlc.narg('provider_id'), sqlc.narg('model'), sqlc.arg('target_scope'), sqlc.arg('period_start'),
     sqlc.arg('request_count'), sqlc.arg('failed_count'), sqlc.arg('denied_count'), sqlc.arg('aborted_count'),
-    sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'))
+    sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'), sqlc.arg('usage_reported_count'),
+    sqlc.arg('input_tokens'), sqlc.arg('output_tokens'), sqlc.arg('cache_read_tokens'), sqlc.arg('cache_write_tokens'))
 ON CONFLICT (tenant_id, user_id, project_id, instance_id, provider_id, model, period_start) DO UPDATE SET
     target_scope = EXCLUDED.target_scope, request_count = EXCLUDED.request_count, failed_count = EXCLUDED.failed_count,
     denied_count = EXCLUDED.denied_count, aborted_count = EXCLUDED.aborted_count,
-    latency_ms = EXCLUDED.latency_ms, bytes_in = EXCLUDED.bytes_in, bytes_out = EXCLUDED.bytes_out, updated_at = now()
+    latency_ms = EXCLUDED.latency_ms, bytes_in = EXCLUDED.bytes_in, bytes_out = EXCLUDED.bytes_out,
+    usage_reported_count = EXCLUDED.usage_reported_count, input_tokens = EXCLUDED.input_tokens,
+    output_tokens = EXCLUDED.output_tokens, cache_read_tokens = EXCLUDED.cache_read_tokens,
+    cache_write_tokens = EXCLUDED.cache_write_tokens, updated_at = now()
 WHERE llm_usage_hourly.tenant_id = sqlc.arg('tenant_id');
 
 -- name: PruneModelUsageEvents :execrows

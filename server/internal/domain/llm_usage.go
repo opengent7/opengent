@@ -39,6 +39,14 @@ const (
 	LLMPathModelGateway = "model_gateway"
 )
 
+// 用量状态（usage_status）：complete 为上游报告了用量且回复完整结束；partial 为报告了部分用量但回复中途结束；unknown 为没有
+// 报告用量（代换路径不读正文，一律 unknown）。unknown 时 Token 列为空，不能当作 0。
+const (
+	LLMUsageUnknown  = "unknown"
+	LLMUsagePartial  = "partial"
+	LLMUsageComplete = "complete"
+)
+
 // 执行目标作用域（与 usage_records.target_scope 同义）：资源池实例为 platform。
 const (
 	LLMTargetTenant   = "tenant"
@@ -107,6 +115,27 @@ func LLMOutcome(status int, proxyFailed, streamBroken, clientGone bool) (outcome
 	default:
 		return LLMStatusSucceeded, LLMErrorNone
 	}
+}
+
+// ValidateLLMUsage 校验用量状态与 Token：unknown 时 Token 必须为 0（写入为空），其余状态 Token 不能为负。
+func ValidateLLMUsage(status string, tokens ...int64) error {
+	switch status {
+	case "", LLMUsageUnknown:
+		for _, n := range tokens {
+			if n != 0 {
+				return ErrInvalidLLMRequest
+			}
+		}
+	case LLMUsagePartial, LLMUsageComplete:
+		for _, n := range tokens {
+			if n < 0 {
+				return ErrInvalidLLMRequest
+			}
+		}
+	default:
+		return ErrInvalidLLMRequest
+	}
+	return nil
 }
 
 // ValidateLLMRequest 校验写入只追加账本的取值。

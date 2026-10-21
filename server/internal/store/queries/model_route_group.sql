@@ -76,3 +76,39 @@ ORDER BY revision_no DESC LIMIT sqlc.arg('page_limit');
 
 -- name: GetModelRouteRevision :one
 SELECT * FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2 AND id = $3;
+
+-- name: GetPublishedModelRoute :one
+-- 模型网关按请求的模型 slug 读取已发布路由组的当前发布版本（只读不可变快照，不读草稿）。
+SELECT g.id AS route_group_id, g.allowed_project_ids, r.id AS revision_id, r.strategy_snapshot, r.members_snapshot
+FROM model_route_groups g
+JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
+WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slug') AND g.status = 'published';
+
+-- name: ListModelRouteProviders :many
+-- 路由成员引用的连接的当前状态（每次请求查库：停用与项目范围的修改立即生效）。
+SELECT id, plugin_key, upstream_provider, upstream_base_url, status, allowed_project_ids
+FROM model_gateway_providers
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('provider_ids')::text[]);
+
+-- name: ListModelRouteCatalogEntries :many
+-- 路由成员引用的启用的目录条目（停用的条目不再参与路由）。
+SELECT provider_id, backend_model, backend_route_ref, protocols
+FROM model_catalog_entries
+WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[]) AND enabled;
+
+-- name: ListModelRouteAccounts :many
+-- 路由成员连接下启用的、有上游凭据的账户，按连接中的创建顺序。
+SELECT id, provider_id
+FROM model_gateway_accounts
+WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[])
+  AND status = 'active' AND secret_id IS NOT NULL
+ORDER BY provider_id, created_at, id;
+
+-- name: GetModelGatewayAccountCredential :one
+-- 一次尝试使用的账户凭据：账户与连接都启用，密钥用途是 upstream_credential（只在 Gateway 内存中解密）。
+SELECT s.id AS secret_id, s.value_enc
+FROM model_gateway_accounts a
+JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
+JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
+WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.provider_id = sqlc.arg('provider_id') AND a.id = sqlc.arg('account_id')
+  AND a.status = 'active' AND p.status = 'active' AND s.purpose = 'upstream_credential';

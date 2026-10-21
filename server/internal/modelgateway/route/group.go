@@ -1,0 +1,52 @@
+// 来源：yetone/magpie internal/provider/group.go 的成员展开（一个路由组的成员按顺序展开为"供应商 × Key / 账户"候选，
+// fallback.go 的 candidate 列表）@48e59c5b8908（MIT，见 ../LICENSE.magpie）。
+// OpenGent 改动：路由组 slug → 成员来自 OpenGent 已发布的不可变版本（members_snapshot，由 Host 经 service 读取），不维护
+// 第二套 group/* 配置，也不迁 groupmatch.go / grouprule.go 的模式匹配与规则（成员在发布时已经是确定的连接与后端模型）；
+// 账户来自 model_gateway_accounts（启用的、按创建顺序），不读 providers.json / logins.json。
+
+package route
+
+import (
+	"cmp"
+	"slices"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+)
+
+// Member 是已发布版本中的一个成员，带上它的连接当前可用的账户（Host 解析）。
+type Member struct {
+	ProviderID   string
+	PluginKey    string
+	Protocol     wire.Protocol
+	BackendModel string
+	Priority     int32
+	Weight       int32
+	// Accounts 是连接当前启用的账户 ID，按连接中的顺序。
+	Accounts []string
+	// Limits 是每个账户的调度限制。
+	Limits Limits
+}
+
+// Candidates 按 priority 把成员展开为候选（每个账户一个）；usable 为 nil 或返回 true 的成员才展开（Host 用它排除客户端协议
+// 无法转换到的上游协议、未注册插件的连接）。没有账户的成员不产生候选。
+func Candidates(members []Member, usable func(Member) bool) []Candidate {
+	idx := make([]int, len(members))
+	for i := range idx {
+		idx[i] = i
+	}
+	slices.SortStableFunc(idx, func(a, b int) int { return cmp.Compare(members[a].Priority, members[b].Priority) })
+	var out []Candidate
+	for _, i := range idx {
+		m := members[i]
+		if usable != nil && !usable(m) {
+			continue
+		}
+		for rank, acct := range m.Accounts {
+			out = append(out, Candidate{
+				Member: i, ProviderID: m.ProviderID, AccountID: acct, PluginKey: m.PluginKey, Protocol: m.Protocol,
+				BackendModel: m.BackendModel, Priority: m.Priority, Weight: m.Weight, Rank: rank, Limits: m.Limits,
+			})
+		}
+	}
+	return out
+}
