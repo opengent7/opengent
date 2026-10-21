@@ -1,0 +1,10 @@
+data: {"id":"chatcmpl-NAPIFAKE","object":"chat.completion.chunk","created":1761000000,"model":"{{MODEL}}","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-NAPIFAKE","object":"chat.completion.chunk","created":1761000000,"model":"{{MODEL}}","choices":[{"index":0,"delta":{"content":"SECRET_ANSWER_TEXT"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-NAPIFAKE","object":"chat.completion.chunk","created":1761000000,"model":"{{MODEL}}","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-NAPIFAKE","object":"chat.completion.chunk","created":1761000000,"model":"{{MODEL}}","choices":[],"usage":{"prompt_tokens":21,"completion_tokens":5,"total_tokens":26,"prompt_tokens_details":{"cached_tokens":7}}}
+
+data: [DONE]
+
