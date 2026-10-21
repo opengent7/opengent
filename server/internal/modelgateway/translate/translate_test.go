@@ -304,6 +304,59 @@ func TestStreamEndedShort(t *testing.T) {
 	}
 }
 
+// TestStreamTerminalByUpstreamProtocol: whether a translated stream ended whole is judged by the upstream's
+// protocol, for every client protocol. Anthropic without message_stop (even after message_delta's stop_reason)
+// and Responses without its response.* terminal event are cut short (ErrEndedShort); Chat without [DONE] has
+// ended at its finish_reason (Chat has nothing more to tell by, a known limit), and is cut short only before it.
+func TestStreamTerminalByUpstreamProtocol(t *testing.T) {
+	cut := func(up wire.Protocol, marker string) string {
+		reply := upstreamReplies[up]
+		i := strings.Index(reply, marker)
+		if i < 0 {
+			t.Fatalf("no %q in the %s reply", marker, up)
+		}
+		return reply[:i]
+	}
+	cases := []struct {
+		name  string
+		up    wire.Protocol
+		reply string
+		short bool
+	}{
+		{"anthropic whole", wire.Anthropic, upstreamReplies[wire.Anthropic], false},
+		{"anthropic without message_stop", wire.Anthropic, cut(wire.Anthropic, "event: message_stop"), true},
+		{"anthropic cut mid-answer", wire.Anthropic, cut(wire.Anthropic, "event: message_delta"), true},
+		{"responses whole", wire.Responses, upstreamReplies[wire.Responses], false},
+		{"responses without terminal", wire.Responses, cut(wire.Responses, "event: response.completed"), true},
+		{"chat whole", wire.Chat, upstreamReplies[wire.Chat], false},
+		{"chat without [DONE]", wire.Chat, cut(wire.Chat, "data: [DONE]"), false},
+		{"chat cut before finish_reason", wire.Chat, cut(wire.Chat, `data: {"id":"chatcmpl-up","model":"served-model","choices":[{"index":0,"delta":{},"finish_reason"`), true},
+	}
+	for _, tc := range cases {
+		for _, client := range wire.Protocols() {
+			if client == tc.up || !Supported(client, tc.up) {
+				continue
+			}
+			t.Run(tc.name+"/"+string(client), func(t *testing.T) {
+				r, _ := ParseRequest(client, []byte(clientRequests[client]))
+				rec := httptest.NewRecorder()
+				out, err := Stream(client, tc.up, r, strings.NewReader(tc.reply), rec, Options{})
+				if tc.short != errorsIs(err, ErrEndedShort) || !tc.short && err != nil || out.Ended == tc.short {
+					t.Fatalf("stream: %+v, %v", out, err)
+				}
+				if tc.short != strings.Contains(rec.Body.String(), failedText) {
+					t.Fatalf("client got %s", rec.Body.String())
+				}
+				body, out, err := Collect(client, tc.up, r, strings.NewReader(tc.reply), Options{})
+				if tc.short != errorsIs(err, ErrEndedShort) || !tc.short && err != nil || tc.short && body != nil {
+					t.Fatalf("collect: %+v, %v", out, err)
+				}
+				assertNoLeak(t, out, err)
+			})
+		}
+	}
+}
+
 // TestStreamKeepalive: the upstream's keepalives keep a quiet client alive in its own protocol.
 func TestStreamKeepalive(t *testing.T) {
 	r, _ := ParseRequest(wire.Anthropic, []byte(clientRequests[wire.Anthropic]))

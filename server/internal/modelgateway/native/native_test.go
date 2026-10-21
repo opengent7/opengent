@@ -620,3 +620,124 @@ func TestJoinUnderBaseWithV1(t *testing.T) {
 		t.Error("dot segments must be refused")
 	}
 }
+
+// cutBefore is reply up to (not including) the first line that starts with marker: a stream that ends there
+// cleanly, its connection closed as at a normal end.
+func cutBefore(t *testing.T, reply, marker string) string {
+	t.Helper()
+	i := strings.Index(reply, "\n"+marker)
+	if i < 0 {
+		t.Fatalf("no %q in reply", marker)
+	}
+	return reply[:i+1]
+}
+
+// TestStreamTerminalEvent: whether an upstream stream that ended cleanly was whole is judged by the upstream's
+// protocol, on the passthrough and the translated path alike. Anthropic without message_stop and Responses
+// without a response.completed / incomplete / failed were cut mid-answer: upstream_stream (written, so the Host
+// does not switch), the tokens read kept as partial (Complete false). An error event is a failure as before.
+// Chat has only [DONE] to tell (a known limit): a stream without it is a success that did not end whole. No
+// content reaches the result, the error or the logs.
+func TestStreamTerminalEvent(t *testing.T) {
+	anthropicReply := fixture(t, "anthropic_messages.sse")
+	chatReply := fixture(t, "openai_chat_completions.sse")
+	responsesErr := cutBefore(t, responsesSSE, "event: response.completed") +
+		"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_FAKE\",\"error\":{\"message\":\"SECRET_ERROR_TEXT\"}}}\n\n"
+	anthropicErr := cutBefore(t, anthropicReply, "event: message_delta") +
+		"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"SECRET_ERROR_TEXT\"}}\n\n"
+	chatErr := cutBefore(t, chatReply, `data: {"id":"chatcmpl-FAKEFIXTURE","object":"chat.completion.chunk","created":1761000000,"model":"gpt-5-2025-08-07","choices":[{"index":0,"delta":{},"finish_reas`) +
+		"data: {\"error\":{\"message\":\"SECRET_ERROR_TEXT\",\"type\":\"server_error\"}}\n\n"
+	type want struct {
+		class    modelgateway.ErrorClass
+		complete bool
+		failed   bool
+	}
+	ok := want{complete: true}
+	cut := want{class: modelgateway.ErrorUpstreamStream}
+	failed := want{class: modelgateway.ErrorUpstreamStream, failed: true}
+	cases := []struct {
+		name  string
+		up    wire.Protocol
+		reply string
+		// same is the outcome on the passthrough, other on the translated path (to otherClient)
+		same, other want
+		// input is the input tokens the reply reported before it ended (kept, partial or not)
+		input int
+	}{
+		{"anthropic whole", wire.Anthropic, anthropicReply, ok, ok, 1203},
+		{"anthropic without message_stop", wire.Anthropic, cutBefore(t, anthropicReply, "event: message_stop"), cut, cut, 1203},
+		{"anthropic cut mid-answer", wire.Anthropic, cutBefore(t, anthropicReply, "event: message_delta"), cut, cut, 1203},
+		{"anthropic error event", wire.Anthropic, anthropicErr, failed, failed, 1203},
+		{"responses whole", wire.Responses, responsesSSE, ok, ok, 40},
+		{"responses without terminal", wire.Responses, cutBefore(t, responsesSSE, "event: response.completed"), cut, cut, 0},
+		{"responses failed", wire.Responses, responsesErr, failed, failed, 0},
+		{"chat whole", wire.Chat, chatReply, ok, ok, 1024},
+		// Chat: no [DONE] is no sign of a cut; translated, the finish_reason ended the reply
+		{"chat without [DONE]", wire.Chat, cutBefore(t, chatReply, "data: [DONE]"), want{}, want{}, 1024},
+		{"chat error", wire.Chat, chatErr, failed, failed, 0},
+	}
+	otherClient := map[wire.Protocol]wire.Protocol{wire.Anthropic: wire.Chat, wire.Responses: wire.Anthropic, wire.Chat: wire.Responses}
+	for _, tc := range cases {
+		for _, client := range []wire.Protocol{tc.up, otherClient[tc.up]} {
+			t.Run(fmt.Sprintf("%s/%s", tc.name, client), func(t *testing.T) {
+				w := tc.same
+				if client != tc.up {
+					w = tc.other
+				}
+				srv, _ := fakeUpstream(t, 200, "text/event-stream", tc.reply, nil)
+				var logs bytes.Buffer
+				rec := httptest.NewRecorder()
+				res, err := call(context.Background(), t, newPlugin(&logs), modelgateway.CallRequest{
+					Upstream: upstream(t, srv, tc.up, ""), Protocol: client, Path: translate.Path(client),
+					Body: []byte(streamBody(client)),
+				}, rec)
+				// an error event's Complete is not asserted: StreamFailed already makes the ledger's usage partial
+				if modelgateway.Classify(err) != w.class || !w.failed && res.Complete != w.complete || res.StreamFailed != w.failed ||
+					!res.Wrote || res.Usage.Input != tc.input {
+					t.Fatalf("%+v %v, want %+v", res, err, w)
+				}
+				if w.class != "" && client != tc.up && strings.Contains(rec.Body.String(), secretMarker+"ERROR") {
+					t.Fatalf("translated error passed on: %s", rec.Body.String())
+				}
+				assertNoLeak(t, logs.String(), res, err)
+			})
+		}
+	}
+}
+
+// TestCollectTerminalEvent: a non-streaming client served from a stream (translated) gets nothing when the
+// upstream's stream ended without its terminal event; nothing written, so the Host may still switch.
+func TestCollectTerminalEvent(t *testing.T) {
+	anthropicReply := fixture(t, "anthropic_messages.sse")
+	for _, tc := range []struct {
+		up     wire.Protocol
+		client wire.Protocol
+		reply  string
+	}{
+		{wire.Anthropic, wire.Chat, cutBefore(t, anthropicReply, "event: message_stop")},
+		{wire.Responses, wire.Chat, cutBefore(t, responsesSSE, "event: response.completed")},
+	} {
+		srv, _ := fakeUpstream(t, 200, "text/event-stream", tc.reply, nil)
+		var logs bytes.Buffer
+		rec := httptest.NewRecorder()
+		res, err := call(context.Background(), t, newPlugin(&logs), modelgateway.CallRequest{
+			Upstream: upstream(t, srv, tc.up, ""), Protocol: tc.client, Path: translate.Path(tc.client),
+			Body: []byte(`{"model":"m","messages":[{"role":"user","content":"SECRET_PROMPT"}]}`),
+		}, rec)
+		if modelgateway.Classify(err) != modelgateway.ErrorUpstreamStream || res.Wrote || res.Complete || rec.Body.Len() != 0 {
+			t.Fatalf("%s<-%s: %+v %v %s", tc.client, tc.up, res, err, rec.Body.String())
+		}
+		assertNoLeak(t, logs.String(), res, err)
+	}
+}
+
+// streamBody is a streaming request of the client's protocol.
+func streamBody(client wire.Protocol) string {
+	switch client {
+	case wire.Responses:
+		return `{"model":"m","stream":true,"input":"SECRET_PROMPT"}`
+	case wire.Anthropic:
+		return `{"model":"m","max_tokens":5,"stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
+	}
+	return `{"model":"m","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
+}

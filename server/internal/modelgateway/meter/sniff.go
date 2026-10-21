@@ -235,6 +235,14 @@ func (s *Sniffer) Whole() bool {
 	return s.ended
 }
 
+// Truncated reports whether a stream of a protocol that always ends with a terminal event
+// (wire.Protocol.EndsWithEvent: Anthropic, Responses) reached its end without one — cut short
+// mid-answer though its connection closed cleanly. Chat streams are never Truncated (their [DONE]
+// is not reliable either way); neither is a plain JSON body. Call it once the body has ended.
+func (s *Sniffer) Truncated() bool {
+	return s.sse && s.proto.EndsWithEvent() && !s.Whole()
+}
+
 // Failed reports whether an explicit error event went by (only the flag:
 // the error's text and type are not read).
 func (s *Sniffer) Failed() bool {

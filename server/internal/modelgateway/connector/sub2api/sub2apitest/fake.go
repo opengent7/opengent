@@ -45,6 +45,9 @@ type Failure struct {
 	CutAfterFirstEvent bool
 	// DropAfterFirstEvent 表示写出第一个 SSE 事件后连接直接断开（分块传输没有结束块）。
 	DropAfterFirstEvent bool
+	// EndWithoutTerminal 表示上游在回答中途结束：写出终止事件（message_stop、response.completed、Chat 的 [DONE]）之前的
+	// 全部事件后正常结束——不追加错误、不断开连接（New API connector 真实冒烟中上游流中途断开时的形态）。
+	EndWithoutTerminal bool
 	// StallAfterFirstEvent 表示写出第一个 SSE 事件后停住，直到客户端断开（取消测试）。
 	StallAfterFirstEvent bool
 	// StallBeforeHeaders 表示不回任何字节，直到客户端断开（期限测试）。
@@ -326,6 +329,9 @@ func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model strin
 		if ev == "" {
 			continue
 		}
+		if failing && f.EndWithoutTerminal && terminal(ev) {
+			return
+		}
 		_, _ = io.WriteString(w, ev)
 		flush()
 		if i > 0 || !failing {
@@ -413,6 +419,12 @@ var whole = map[string]string{
 		`"usage":{"input_tokens":18,"output_tokens":4,"total_tokens":22}}`,
 	"messages": `{"id":"msg_S2AFAKE","type":"message","role":"assistant","model":"{{MODEL}}","content":[{"type":"text",` +
 		`"text":"SECRET_ANSWER_TEXT"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":19,"output_tokens":5}}`,
+}
+
+// terminal reports whether ev is the event that ends a fixture stream (EndWithoutTerminal leaves it out).
+func terminal(ev string) bool {
+	return strings.Contains(ev, "event: message_stop") || strings.Contains(ev, "event: response.completed") ||
+		strings.Contains(ev, "data: [DONE]")
 }
 
 func writeJSON(w http.ResponseWriter, status int, body string) {

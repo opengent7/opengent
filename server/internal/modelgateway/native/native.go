@@ -173,7 +173,9 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 		return out, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, ctx.Err())
 	case cerr != nil:
 		return out, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
-	case out.StreamFailed:
+	case out.StreamFailed, sniff.Truncated():
+		// an error event, or an Anthropic / Responses stream that closed before its terminal event: the
+		// answer was cut mid-way, a stream failure like a lost connection (the tokens read stay partial)
 		return out, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
 	}
 	return out, nil

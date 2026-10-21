@@ -207,3 +207,56 @@ func TestReadRequestMeta(t *testing.T) {
 		assertNoLeak(t, err.Error())
 	}
 }
+
+// TestSniffTruncated：流在 EOF 前是否收到终止事件按协议判断。Anthropic 缺 message_stop（即使 message_delta 已给出
+// stop_reason）、Responses 缺 response.completed / incomplete / failed 为截断，已读到的用量保留；错误事件结束流（不算截断，
+// 由 Failed 表示）。Chat 只有 [DONE]，从不判为截断；非流式正文也不判。
+func TestSniffTruncated(t *testing.T) {
+	const (
+		aStart = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}}\n\n"
+		aDelta = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"SECRET_ANSWER\"}}\n\n"
+		aStop  = "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":9}}\n\n"
+		aEnd   = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+		aErr   = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"SECRET_ERROR_TEXT\"}}\n\n"
+		rStart = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r\"}}\n\n"
+		rDelta = "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"SECRET_ANSWER\"}\n\n"
+		rDone  = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}}\n\n"
+		rInc   = "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"r\"}}\n\n"
+		cDelta = "data: {\"id\":\"c\",\"choices\":[{\"delta\":{\"content\":\"SECRET_ANSWER\"}}]}\n\n"
+		cStop  = "data: {\"id\":\"c\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}\n\n"
+		cDone  = "data: [DONE]\n\n"
+	)
+	cases := []struct {
+		name          string
+		proto         wire.Protocol
+		contentType   string
+		stream        string
+		truncated     bool
+		failed, whole bool
+		output        int
+	}{
+		{"anthropic whole", wire.Anthropic, "text/event-stream", aStart + aDelta + aStop + aEnd, false, false, true, 9},
+		{"anthropic without message_stop", wire.Anthropic, "text/event-stream", aStart + aDelta + aStop, true, false, false, 9},
+		{"anthropic cut mid-answer", wire.Anthropic, "text/event-stream", aStart + aDelta, true, false, false, 1},
+		{"anthropic error event", wire.Anthropic, "text/event-stream", aStart + aDelta + aErr, false, true, true, 1},
+		{"anthropic message_stop without newline", wire.Anthropic, "text/event-stream", aStart + aStop + strings.TrimSuffix(aEnd, "\n\n"), false, false, true, 9},
+		{"responses completed", wire.Responses, "text/event-stream", rStart + rDelta + rDone, false, false, true, 3},
+		{"responses incomplete", wire.Responses, "text/event-stream", rStart + rDelta + rInc, false, false, true, 0},
+		{"responses without terminal", wire.Responses, "text/event-stream", rStart + rDelta, true, false, false, 0},
+		{"chat whole", wire.Chat, "text/event-stream", cDelta + cStop + cDone, false, false, true, 2},
+		{"chat without [DONE]", wire.Chat, "text/event-stream", cDelta + cStop, false, false, false, 2},
+		{"chat cut mid-answer", wire.Chat, "text/event-stream", cDelta, false, false, false, 0},
+		{"anthropic JSON body", wire.Anthropic, "application/json", `{"id":"m","usage":{"input_tokens":1,"output_tokens":2}}`, false, false, false, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSniffer(tc.proto, tc.contentType)
+			write(s, []byte(tc.stream))
+			u := s.Usage()
+			if s.Truncated() != tc.truncated || s.Failed() != tc.failed || s.Whole() != tc.whole || u.Output != tc.output {
+				t.Fatalf("truncated %v failed %v whole %v usage %+v", s.Truncated(), s.Failed(), s.Whole(), u)
+			}
+			assertNoLeak(t, u, s.Truncated())
+		})
+	}
+}

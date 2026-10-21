@@ -157,6 +157,14 @@ func upstreamEnds(p wire.Protocol, data string) bool {
 	return false
 }
 
+// stopEnds says whether a stop reason decoded from the upstream's stream ends it. Only for Chat, whose stream
+// has no terminal event of its own beyond [DONE]: an Anthropic stop_reason comes in message_delta, before the
+// message_stop that ends the stream, and a Responses stream ends with its response.* event (upstreamEnds), so
+// a stream of theirs cut after the stop reason is still cut short (wire.Protocol.EndsWithEvent).
+func stopEnds(upstream wire.Protocol) bool {
+	return !upstream.EndsWithEvent()
+}
+
 // Stream translates an upstream SSE reply (protocol upstream) into a streaming reply to the client (protocol
 // client) on w. r is the client's request as ParseRequest gave it. A failed or cut reply ends with an error
 // event of the client's protocol carrying OpenGent's fixed text. The error is a read error of body (the
@@ -178,7 +186,7 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 	emit := func(ev Event) {
 		switch ev.Kind {
 		case KStop:
-			out.Ended = true
+			out.Ended = out.Ended || stopEnds(upstream)
 		case KError:
 			out.Ended, out.Failed = true, true
 		}
@@ -229,7 +237,7 @@ func Collect(client, upstream wire.Protocol, r *Request, body io.Reader, opt Opt
 		return dec(data, func(ev Event) {
 			switch ev.Kind {
 			case KStop:
-				out.Ended = true
+				out.Ended = out.Ended || stopEnds(upstream)
 			case KError:
 				out.Ended, out.Failed = true, true
 			}

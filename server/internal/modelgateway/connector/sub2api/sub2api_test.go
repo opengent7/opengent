@@ -292,6 +292,31 @@ func TestCallStreamFailures(t *testing.T) {
 	}
 }
 
+// TestCallStreamEndsWithoutTerminal 覆盖上游在回答中途正常结束、没有终止事件（不追加错误、不断开连接），同协议与跨协议，
+// 按上游协议判断：Anthropic 缺 message_stop、Responses 缺 response.completed 为流中断（upstream_stream，已写出，Host 不再
+// 切换；已读到的用量为 partial，Complete=false）；Chat 缺 [DONE] 保持现状（已知限制）：同协议直通是没有完整结束的成功回复，
+// 跨协议时 finish_reason 已结束回复。错误、结果与日志中都没有正文。
+func TestCallStreamEndsWithoutTerminal(t *testing.T) {
+	for _, client := range wire.Protocols() {
+		for _, upstream := range wire.Protocols() {
+			e := newEnv(t)
+			e.fake.Fail(backendModel, sub2apitest.Failure{EndWithoutTerminal: true})
+			_, res, err := e.call(context.Background(), t, client, upstream, true, inferenceKey)
+			want := modelgateway.ErrorClass("")
+			if upstream != wire.Chat {
+				want = modelgateway.ErrorUpstreamStream
+			}
+			if modelgateway.Classify(err) != want || !res.Wrote || (upstream != wire.Chat || client == upstream) && res.Complete {
+				t.Fatalf("%s<-%s: %+v %v", client, upstream, res, err)
+			}
+			if upstream == wire.Anthropic && res.Usage.Output == 0 {
+				t.Fatalf("%s<-%s: the tokens read were dropped: %+v", client, upstream, res.Usage)
+			}
+			e.assertNoLeak(t, res, err)
+		}
+	}
+}
+
 // TestCallCancelAndDeadline 覆盖客户端取消（流已开始，尽快返回 client_aborted）与期限（后端未回任何字节，upstream_unreachable，
 // Host 可以换下一个候选）。
 func TestCallCancelAndDeadline(t *testing.T) {
