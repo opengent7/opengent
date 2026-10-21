@@ -1,13 +1,13 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-10-21（阶段 1 首个 PR：契约、wire、meter）
+> 最后核对：2026-10-21（阶段 1 native / translate PR；此前同日首个 PR：契约、wire、meter）
 > 关联代码：server/internal/modelgateway/
 
-`server/internal/modelgateway` 中迁入的代码来自 [yetone/magpie](https://github.com/yetone/magpie)（MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/design/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单见 D-076。
+`server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/design/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单见 D-076。
 
 - 上游固定提交：`48e59c5b8908aac83ac9d3b52e40a6fabe272331`
-- fork：`opengent7/magpie` 尚未建立（需要组织管理员）；建立后在此补记 fork SHA。
+- fork：`opengent7/magpie`，以固定提交为基线；另取上游之后的一个提交 `f8214ec9722b4d4fe776f8105b7f4c696b7d6103`（第三方 Anthropic 端点只发一个认证头）中的认证头选择，见 `native/auth.go`。
 
 ## 迁入文件对照
 
@@ -21,7 +21,17 @@
 | `meter/usage.go` | `internal/gateway/ir.go`（`Usage`、`add`）、`anthropic.go`（`aUsage`、`aCacheCreation`）、`chat.go`（`cUsage`）、`responses.go`（`rUsage`）、`upstream.go`（`upstreamStop`） | `Usage` 删掉 `Upstream`、`RequestID`、`ErrType`；`upstreamStop` 不读 Responses 的 `status` / `incomplete_details`；去掉各协议的编码方法（`chat()`、`responses()`、`anthropic()`） |
 | `meter/sniff.go` | `internal/gateway/sniff.go` | 导出为 `Sniffer`（`Write` 满足 `io.Writer`）；删掉 `upstreamOf` 与 `provider.APIError` / `ErrorType`，错误事件只记失败标志；`error` 字段只判断是否存在；去掉 gemini 分支；超出上限的非流式正文释放已累积部分 |
 | `meter/sniff_test.go` | `internal/gateway/sniff_test.go` | 改包名与协议常量；去掉 gemini 用例 |
+| `translate/ir.go` | `internal/gateway/ir.go`、`format.go` | 中间表示只保留 Text / Image / File / ToolCall / ToolResult / Thinking；去掉 Gemini、网页搜索、图片输出、密封推理、safeguards、Grok、续写与客户端仿冒字段；`Usage` 只有 Token 计数（账本用量仍只来自 `meter`）；`KError` 不带上游文本与错误码；`decodeJSON` 换回 `encoding/json`；`Format` 去掉按上游错误学习 |
+| `translate/anthropic.go` | `internal/gateway/anthropic.go` | 只留 `parseAnthropic` / `buildAnthropic` / 解码器 / 编码器 / `renderAnthropic` / 工具调用 ID 编码；去掉直通正文改写、`redacted_thinking`、网页搜索、safeguards、fast 模式；解析错误为哨兵错误；流内错误写固定文案 |
+| `translate/chat.go` | `internal/gateway/chat.go`、`chattidy.go`（`partsText`、`noReasoning`） | 去掉 Gemini / MiniMax / Cursor / OpenRouter / Command Code 分支与 prefill；编码器时间改为注入的 `pkg/clock`；`reasoning_effort: none` 与工具 `strict` 照客户端转发；其余同上 |
+| `translate/responses.go` | `internal/gateway/responses.go`、`codex_backend.go`（`openaiItemPrefix`） | 保留 Codex 的命名空间 / custom / tool_search 工具映射与 `allowed_tools`；去掉 additional_tools、encrypted_content、无 call_id 通知、网页搜索、按主机的 service_tier、DeepSeek 推理回放 |
+| `translate/schema.go` | `internal/provider/grok.go`（`ObjectRoot` 等、`FlatName`）、`anthropic.go`（`objectSchema`、`newID`） | `newID` 改为 `crypto/rand`（不保留包级计数器与时钟） |
+| `translate/translate.go` | 新写；驱动参考 `continuation.go` 的 `streamTranslated` 与 `gateway.go` 的非流式翻译 | 上游一律流式；`Stream` / `Collect`；只迁"流在最后一个事件之前结束"的判断（`upstreamEnds` / `errEndedShort`），不迁续写、空回复重试、循环检测与文本工具调用 |
+| `translate/upstream_test.go` | `translate_stream_test.go`、`chat_tool_pairing_test.go`、`split_calls_test.go`、`anthropic_schema_test.go`、`stop_context_test.go`、`tool_strict_test.go`、`anthropic_ids_test.go`、`thinking_block_test.go`、`responses_allowed_tools_test.go` | 合并、改包名；去掉 Cursor / Devin / Code Assist 与网页搜索用例 |
+| `native/native.go` | `internal/gateway/gateway.go` 的 `passthrough` / `forwardOnce` / `forward`（同协议部分） | 重写：只设认证头、透传 `anthropic-version` / `anthropic-beta`、改写 `model`、流式复制并交给 `meter`；不转发客户端其他请求头；上游错误正文只在内存中按 `error.type` / `code` 分类，不回显 |
+| `native/auth.go` | `internal/provider/test.go` 的 `AuthHeaders`@`f8214ec9` | 只发一个认证头（管理员选择）；去掉 `RetryOneAuth` / `LearnAuthHeader`（按 401 正文学习并写回 `providers.json`）与 Vertex / Bedrock / Gemini / 订阅分支 |
+| `native/compat.go` | `internal/gateway/gateway.go` 的 `withFields` | 只做 §6.3.2 列出的 `model` 改写；新写 Chat 流式补 `stream_options.include_usage` |
 
-新写（不含上游代码）：根包 `plugin.go` / `errors.go`（`og-model-gateway-plugin-v1` 契约）、`meter/request.go`（`ReadRequestMeta`）、`wire/wire_test.go`、`meter/meter_test.go`、`testdata/*.sse`（无真实凭据的夹具，白名单之外的内容带 `SECRET_` 标记）。
+新写（不含上游代码）：根包 `plugin.go` / `errors.go`（`og-model-gateway-plugin-v1` 契约）、`meter/request.go`（`ReadRequestMeta`）、`native/errors.go`（上游错误分类与 `WriteError`）、`wire/wire_test.go`、`meter/meter_test.go`、`translate/translate_test.go`、`native/native_test.go`、`testdata/*.sse`（无真实凭据的夹具，白名单之外的内容带 `SECRET_` 标记）。
 
 迁入的每个文件头都注明上游路径与提交号。同步上游时按本表逐文件比对，不整包覆盖。

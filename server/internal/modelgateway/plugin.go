@@ -83,9 +83,14 @@ type Upstream struct {
 	Credential Credential
 }
 
-// CallRequest 是一次同协议调用。Body 已按 wire.ReadRequestBody 限制大小并解码；Meta 是 meter.ReadRequestMeta 的结果。
+// CallRequest 是一次调用。Body 已按 wire.ReadRequestBody 限制大小并解码；Meta 是 meter.ReadRequestMeta 的结果。
+// Protocol 是客户端协议（`/m/{protocol}/` 的协议段）；与 Upstream.Protocol 不同时由插件做协议转换（D-078）。
 type CallRequest struct {
 	Upstream Upstream
+	// Protocol 是客户端协议；为空时视为与 Upstream.Protocol 相同。
+	Protocol wire.Protocol
+	// Method 是 HTTP 方法；为空时为 POST。
+	Method string
 	// Path 是 `/m/{protocol}/` 之后的路径（例如 v1/messages）；Query 原样转发。
 	Path   string
 	Query  string
@@ -131,8 +136,9 @@ type Plugin interface {
 	ValidateConnection(ctx context.Context, up Upstream) error
 	// Health 检查上游的健康状态。
 	Health(ctx context.Context, up Upstream) (Health, error)
-	// Call 把请求同协议转发到上游，并把响应流式写给 w（SSE 逐块刷新）。客户端断开或 ctx 取消时尽快返回，并带回已经
-	// 看到的部分用量。
+	// Call 把请求转发到上游（客户端协议与上游协议不同时先做协议转换），并把响应流式写给 w（SSE 逐块刷新）。客户端
+	// 断开或 ctx 取消时尽快返回，并带回已经看到的部分用量。返回错误且 CallResult.Wrote 为 false 时插件没有写出任何
+	// 字节，由 Host 决定换上游重试或按客户端协议写出 OpenGent 的错误（上游错误正文不回显）。
 	Call(ctx context.Context, req CallRequest, w http.ResponseWriter) (CallResult, error)
 }
 

@@ -1,0 +1,403 @@
+// Package native 是模型网关的自有内核插件（plugin_key=opengent，plugin_kind=native，D-077）：按 Host 解析出的
+// Upstream（BaseURL、协议、上游模型、本次授权的凭据）发起上游请求。客户端协议与上游协议相同时同协议直通（只改写
+// model 与认证头），不同时经 modelgateway/translate 在内存中做协议转换（D-078）；流式与非流式都支持，用量由
+// modelgateway/meter 从上游原始字节提取（D-076 白名单）。
+//
+// 正文红线：请求与响应正文只在内存中读取与改写，不进入 CallResult、日志与错误；上游的错误正文只在内存中按错误类型
+// 分类，不回显给客户端（由 Host 用 WriteError 写 OpenGent 的固定文案）。
+//
+// 来源：同协议直通重写自 yetone/magpie internal/gateway/gateway.go 的 passthrough / forwardOnce / forward
+// @48e59c5b8908（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md），只保留设认证头、anthropic-version / anthropic-beta
+// 透传、按路由改写 model 与流式复制；认证头选择来自上游 f8214ec9（auth.go）。
+package native
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
+	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+)
+
+// PluginKey 是自有内核在插件注册中的稳定 key。
+const PluginKey = "opengent"
+
+// Version 是自有内核的派生版本（契约 og-model-gateway-plugin-v1）。
+const Version = "1.0.0-magpie.48e59c5b8908"
+
+// defaultAnthropicVersion 是客户端没有给出 anthropic-version 时发给 Anthropic 上游的版本。
+const defaultAnthropicVersion = "2023-06-01"
+
+// copyChunk 是流式复制的缓冲大小。
+const copyChunk = 32 << 10
+
+// Options 配置插件。
+type Options struct {
+	// Client 是访问上游的 HTTP 客户端（Host 注入，出站策略在其 Transport 上）；nil 时用不跟随重定向的默认客户端。
+	// 不设 Client.Timeout：流式回复可以很长，期限由调用方的 ctx 决定。
+	Client *http.Client
+	// Clock 用于 Retry-After、健康检查时间与转换后回复的时间；nil 时用系统时钟。
+	Clock clock.Clock
+	// Logger 只记录协议、状态码、错误分类与耗时；nil 时不记录。
+	Logger *slog.Logger
+	// ProbeTimeout 是 ValidateConnection / Health 的上限；0 时为 10 秒。
+	ProbeTimeout time.Duration
+}
+
+// Plugin 是自有内核。它不保存任何请求之间的状态（路由、账户与粘连状态由 Host 按租户持有）。
+type Plugin struct {
+	client *http.Client
+	clock  clock.Clock
+	logger *slog.Logger
+	probe  time.Duration
+}
+
+var _ modelgateway.Plugin = (*Plugin)(nil)
+
+// New 创建自有内核插件。
+func New(opt Options) *Plugin {
+	p := &Plugin{client: opt.Client, clock: opt.Clock, logger: opt.Logger, probe: opt.ProbeTimeout}
+	if p.client == nil {
+		p.client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	if p.clock == nil {
+		p.clock = clock.Real{}
+	}
+	if p.logger == nil {
+		p.logger = slog.New(slog.DiscardHandler)
+	}
+	if p.probe <= 0 {
+		p.probe = 10 * time.Second
+	}
+	return p
+}
+
+// Manifest 返回自有内核的注册信息（plan §6.1）。
+func (p *Plugin) Manifest() modelgateway.Manifest {
+	return modelgateway.Manifest{
+		PluginKey: PluginKey, Version: Version, Kind: modelgateway.KindNative,
+		ContractVersion: modelgateway.ContractVersion, ConnectionMode: modelgateway.ConnectionBundled,
+		Capabilities: []string{"inference", "health"}, CredentialPurposes: []string{"upstream_credential"},
+		SupportedProtocols: wire.Protocols(),
+	}
+}
+
+// Call 见 modelgateway.Plugin。
+func (p *Plugin) Call(ctx context.Context, req modelgateway.CallRequest, w http.ResponseWriter) (modelgateway.CallResult, error) {
+	start := p.clock.Now()
+	client := req.Protocol
+	if client == "" {
+		client = req.Upstream.Protocol
+	}
+	var (
+		res modelgateway.CallResult
+		err error
+	)
+	if client == req.Upstream.Protocol {
+		res, err = p.passthrough(ctx, req, w)
+	} else {
+		res, err = p.translated(ctx, client, req, w)
+	}
+	p.logger.DebugContext(ctx, "model gateway upstream call",
+		"protocol", string(client), "upstream_protocol", string(req.Upstream.Protocol), "status", res.StatusCode,
+		"error_class", string(modelgateway.Classify(err)), "wrote", res.Wrote,
+		"duration_ms", p.clock.Now().Sub(start).Milliseconds())
+	return res, err
+}
+
+// passthrough sends the client's request on the same protocol: the route's model, one credential header,
+// anthropic-version / anthropic-beta as the client sent them; the reply is copied to the client byte for byte
+// as it streams, its usage read on the way (meter).
+func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, w http.ResponseWriter) (modelgateway.CallResult, error) {
+	up := req.Upstream
+	method := req.Method
+	if method == "" {
+		method = http.MethodPost
+	}
+	var body []byte
+	if method != http.MethodGet && method != http.MethodHead {
+		body = compatBody(up.Protocol, req.Body, up.Model, req.Meta.Stream)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // whatever ends the call ends the upstream's request with it
+	res, err := p.send(ctx, method, up, req.Path, req.Query, req.Header, body, req.Meta.Stream)
+	if err != nil {
+		return modelgateway.CallResult{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode >= http.StatusBadRequest {
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, upstreamError(res, p.clock)
+	}
+	ct := res.Header.Get("Content-Type")
+	sse := strings.HasPrefix(ct, "text/event-stream")
+	h := w.Header()
+	if ct != "" {
+		h.Set("Content-Type", ct)
+	}
+	if sse {
+		h.Set("Cache-Control", "no-cache")
+		h.Set("X-Accel-Buffering", "no")
+	}
+	w.WriteHeader(res.StatusCode)
+	out := modelgateway.CallResult{StatusCode: res.StatusCode, Wrote: true}
+	sniff := meter.NewSniffer(up.Protocol, ct)
+	cerr := copyFlush(w, io.TeeReader(res.Body, sniff))
+	out.Usage = sniff.Usage()
+	out.StreamFailed = sniff.Failed()
+	out.Complete = cerr == nil && (!sse || sniff.Whole())
+	switch {
+	case cerr != nil && ctx.Err() != nil:
+		return out, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, ctx.Err())
+	case cerr != nil:
+		return out, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
+	case out.StreamFailed:
+		return out, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
+	}
+	return out, nil
+}
+
+// translated serves a client of protocol client from an upstream of another protocol: the request is parsed
+// and built again in memory (translate), the upstream always asked to stream, and its reply translated back
+// as a stream or collected whole for a non-streaming client.
+func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req modelgateway.CallRequest, w http.ResponseWriter) (modelgateway.CallResult, error) {
+	up := req.Upstream
+	if !translate.Supported(client, up.Protocol) || (req.Method != "" && req.Method != http.MethodPost) ||
+		strings.Trim(req.Path, "/") != translate.Path(client) {
+		// only the inference endpoint is translated (count_tokens, model lists… are not)
+		return modelgateway.CallResult{}, modelgateway.ErrUnsupported
+	}
+	ir, err := translate.ParseRequest(client, req.Body)
+	if err != nil {
+		return modelgateway.CallResult{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	stream := ir.Stream
+	ir.Stream = true // a whole reply is collected from the stream, one decoder for both
+	model := up.Model
+	if model == "" {
+		model = ir.Model
+	}
+	host := ""
+	if up.BaseURL != nil {
+		host = strings.ToLower(up.BaseURL.Hostname())
+	}
+	body, err := translate.BuildRequest(up.Protocol, ir, model, host)
+	if err != nil {
+		return modelgateway.CallResult{}, modelgateway.ErrUnsupported
+	}
+	ir.Stream = stream
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// the client's own anthropic-* headers are for its protocol, not the upstream's
+	res, err := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, body, true)
+	clear(body)
+	if err != nil {
+		return modelgateway.CallResult{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode >= http.StatusBadRequest {
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, upstreamError(res, p.clock)
+	}
+	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+		// the upstream ignored stream:true; nothing has been written, so the Host may try another
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxErrorBody))
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
+	}
+	sniff := meter.NewSniffer(up.Protocol, "text/event-stream")
+	rd := io.TeeReader(res.Body, sniff)
+	opt := translate.Options{Clock: p.clock}
+	out := modelgateway.CallResult{}
+	finish := func() {
+		out.Usage = sniff.Usage()
+		out.Complete = sniff.Whole() && !sniff.Failed()
+		out.StreamFailed = sniff.Failed()
+	}
+	if stream {
+		_, terr := translate.Stream(client, up.Protocol, ir, rd, w, opt)
+		out.StatusCode, out.Wrote = http.StatusOK, true
+		finish()
+		return out, p.streamError(ctx, terr)
+	}
+	reply, _, terr := translate.Collect(client, up.Protocol, ir, rd, opt)
+	finish()
+	if terr != nil {
+		out.StatusCode = http.StatusBadGateway
+		return out, p.streamError(ctx, terr)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(reply)
+	out.StatusCode, out.Wrote = http.StatusOK, true
+	return out, nil
+}
+
+// streamError is the class of a translated reply's failure: the client gone, or the upstream's stream failed
+// or cut short.
+func (p *Plugin) streamError(ctx context.Context, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return modelgateway.NewError(modelgateway.ErrorClientAborted, 0, ctx.Err())
+	}
+	return modelgateway.NewError(modelgateway.ErrorUpstreamStream, http.StatusOK, nil)
+}
+
+// send makes the upstream request: rest joined under the upstream's base, the one credential header, the
+// client's anthropic-version / anthropic-beta to an Anthropic upstream; no other client header goes on (its
+// placeholder credential, cookies and client fingerprints stay behind). Errors carry no address or body.
+func (p *Plugin) send(ctx context.Context, method string, up modelgateway.Upstream, rest, query string,
+	in http.Header, body []byte, stream bool,
+) (*http.Response, error) {
+	if _, ok := wire.ParseProtocol(string(up.Protocol)); !ok || up.BaseURL == nil {
+		return nil, modelgateway.ErrUnsupported
+	}
+	target, ok := joinUnder(up.BaseURL, rest, query)
+	if !ok {
+		return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	r, err := http.NewRequestWithContext(ctx, method, target.String(), rd)
+	if err != nil {
+		return nil, modelgateway.NewError(modelgateway.ErrorInternal, 0, nil)
+	}
+	if body != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if stream {
+		r.Header.Set("Accept", "text/event-stream")
+	} else {
+		r.Header.Set("Accept", "application/json")
+	}
+	r.Header.Set("User-Agent", "opengent-model-gateway/"+Version)
+	if up.Protocol == wire.Anthropic {
+		v := ""
+		if in != nil {
+			v = in.Get("anthropic-version")
+			if beta := in.Values("anthropic-beta"); len(beta) > 0 {
+				r.Header["Anthropic-Beta"] = append([]string(nil), beta...)
+			}
+		}
+		if v == "" {
+			v = defaultAnthropicVersion
+		}
+		r.Header.Set("anthropic-version", v)
+	}
+	if err := setAuth(r.Header, up); err != nil {
+		return nil, err
+	}
+	res, err := p.client.Do(r)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, modelgateway.NewError(modelgateway.ErrorClientAborted, 0, context.Canceled)
+		}
+		// not wrapped: a *url.Error names the upstream's address
+		return nil, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, 0, unreachable(err))
+	}
+	return res, nil
+}
+
+// unreachable keeps only whether err was a deadline, for errors.Is, without its text.
+func unreachable(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// joinUnder joins rest (a path relative to the base, without "." or ".." segments) and query under base.
+func joinUnder(base *url.URL, rest, query string) (*url.URL, bool) {
+	rest = strings.TrimPrefix(rest, "/")
+	for _, seg := range strings.Split(rest, "/") {
+		if seg == ".." || seg == "." {
+			return nil, false
+		}
+	}
+	if base.Scheme != "https" && base.Scheme != "http" || base.Host == "" {
+		return nil, false
+	}
+	u := *base
+	u.Path = strings.TrimSuffix(base.Path, "/") + "/" + rest
+	u.RawPath, u.RawQuery, u.Fragment, u.User = "", query, "", nil
+	return &u, true
+}
+
+// copyFlush copies the reply to the client, flushing each chunk as it comes so a stream reaches the client as
+// it streams. A write that fails (the client gone) ends it.
+func copyFlush(w http.ResponseWriter, r io.Reader) error {
+	rc := http.NewResponseController(w)
+	buf := make([]byte, copyChunk)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return werr
+			}
+			_ = rc.Flush()
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// ValidateConnection 用上游的模型列表（GET v1/models）校验地址与凭据。
+func (p *Plugin) ValidateConnection(ctx context.Context, up modelgateway.Upstream) error {
+	status, err := p.probeModels(ctx, up)
+	if err != nil {
+		return err
+	}
+	if class := modelgateway.ClassifyStatus(status); class != "" {
+		return modelgateway.NewError(class, status, nil)
+	}
+	return nil
+}
+
+// Health 用同样的探测判断上游健康：2xx 正常；凭据被拒、限流与其他 4xx 为降级；5xx 与不可达为不可用。
+func (p *Plugin) Health(ctx context.Context, up modelgateway.Upstream) (modelgateway.Health, error) {
+	status, err := p.probeModels(ctx, up)
+	h := modelgateway.Health{CheckedAt: p.clock.Now()}
+	switch {
+	case err != nil && modelgateway.Classify(err) == modelgateway.ErrorClientAborted:
+		return h, err
+	case err != nil:
+		h.Status = modelgateway.HealthUnavailable
+		if c := modelgateway.Classify(err); c == modelgateway.ErrorUnsupported || c == modelgateway.ErrorBadRequest {
+			return h, err
+		}
+	case status >= http.StatusInternalServerError:
+		h.Status = modelgateway.HealthUnavailable
+	case status >= http.StatusBadRequest:
+		h.Status = modelgateway.HealthDegraded
+	default:
+		h.Status = modelgateway.HealthOK
+	}
+	return h, nil
+}
+
+func (p *Plugin) probeModels(ctx context.Context, up modelgateway.Upstream) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.probe)
+	defer cancel()
+	res, err := p.send(ctx, http.MethodGet, up, "v1/models", "", nil, nil, false)
+	if err != nil {
+		return 0, err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxErrorBody))
+	_ = res.Body.Close()
+	return res.StatusCode, nil
+}
