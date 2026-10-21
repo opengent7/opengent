@@ -14,6 +14,10 @@
 #   E2E_RUNTIME_IMAGE=REF         使用已构建的 Runtime 镜像（例如 make runtime-image 的真实 T3 镜像）代替 T3 替身；
 #                                 此时跳过依赖替身的 verify，可运行 M3、E2E_ACCEPT 或 E2E_BENCH
 #   E2E_M5=1                      需要真实 E2E_RUNTIME_IMAGE：成员与受控访问的连接凭据在 T3 上兑换、受控访问只读与吊销断开（M5 B4 / R9）
+#   E2E_MODEL_GATEWAY=1           需要真实 E2E_RUNTIME_IMAGE 与 E2E_MODEL_PROVIDERS：部署开启 model_gateway.enabled，成员 Web 中先经凭据代换
+#                                 （/p/）完成一个真实回合，再由租户管理员用同一供应商配置建自有连接、API Key 账户、模型目录与路由组并发布、
+#                                 开启租户策略 instance_model_gateway，新实例的回合经模型网关（/m/）；随后在 PostgreSQL 中检查
+#                                 llm_usage_events 两条路径的记录，并确认提示词与回答的标记不出现在数据库与 server / gateway 日志中（M6 L）
 #   E2E_RUNTIME_FEATURES=LIST     登记 Runtime 时声明的能力（逗号分隔），例如 trusted_issuer（M5 R9）
 #   E2E_OGCTL=PATH                使用预先编译的 ogctl（主机上没有 Go 时）
 #   E2E_ACCEPT=1                  与 E2E_RUNTIME_IMAGE 一起使用：测试主机验收（M1b E2），在真实镜像的实例中检查出站
@@ -56,9 +60,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # M3 不允许静默退回 T3 替身或不带用户 Web 的 Gateway。
-if [ "${E2E_M3:-}" = 1 ]; then
+if [ "${E2E_MODEL_GATEWAY:-}" = 1 ] && [ -z "${E2E_MODEL_PROVIDERS:-}" ]; then
+  echo "E2E_MODEL_GATEWAY requires E2E_MODEL_PROVIDERS (a private JSON file with a real model provider)." >&2
+  exit 1
+fi
+if [ "${E2E_M3:-}" = 1 ] || [ "${E2E_MODEL_GATEWAY:-}" = 1 ]; then
   if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
-    echo "M3 requires E2E_RUNTIME_IMAGE: build a real T3 Runtime with make runtime-image first." >&2
+    echo "M3 and E2E_MODEL_GATEWAY require E2E_RUNTIME_IMAGE: build a real T3 Runtime with make runtime-image first." >&2
     exit 1
   fi
   export T3_ARTIFACT=${T3_ARTIFACT:-registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')}
@@ -235,6 +243,9 @@ cp deploy/compose/.env.example "$ENV_FILE"
     echo "OPENGENT_K8S_EGRESS_IMAGE=opengent-e2e/egress:$IMAGE_TAG"
   fi
   echo "GOPROXY=${GOPROXY:-https://proxy.golang.org,direct}"
+  if [ "${E2E_MODEL_GATEWAY:-}" = 1 ]; then
+    echo "OPENGENT_MODEL_GATEWAY__ENABLED=true"
+  fi
   if [ -n "${E2E_HTTP_PORT:-}" ]; then
     echo "OPENGENT_HTTP_PORT=$E2E_HTTP_PORT"
     echo "OPENGENT_ENV_PORT=$E2E_HTTP_PORT"
@@ -427,6 +438,62 @@ if [ "${E2E_M5:-}" = 1 ]; then
   echo "==> M5 break-glass and connect credentials against the real Runtime"
   case ",${E2E_RUNTIME_FEATURES:-}," in *,trusted_issuer,*) M5_ASSERT=--expect-assertion ;; *) M5_ASSERT= ;; esac
   "$WORK/ogctl" e2e-m1a m5 --state "$STATE" $M5_ASSERT
+fi
+
+# M6 L：/p/ 与 /m/ 各一个真实回合，然后检查请求账本（只输出计数与元数据，不输出正文或密钥）。
+if [ "${E2E_MODEL_GATEWAY:-}" = 1 ]; then
+  echo "==> M6 L: real agent turns through /p/ (substitution) and /m/ (model gateway)"
+  RESULT=$WORK/model-gateway.json
+  E2E_MODEL_GATEWAY=1 E2E_M3= E2E_BASE_URL="$OPENGENT_BASE_URL" E2E_STATE_FILE="$STATE" E2E_MODEL_GATEWAY_RESULT="$RESULT" \
+    pnpm -C admin-web e2e:live
+  echo "==> M6 L: request ledger (llm_usage_events)"
+  psql_e2e() { compose exec -T postgres psql -U opengent -d opengent -v ON_ERROR_STOP=1 -At "$@"; }
+  r() { jq -r "$1" "$RESULT"; }
+  vars=(-v "tenant=$(r .tenant)" -v "project=$(r .project)" -v "member=$(r .user)" -v "pi=$(r .p_instance)" -v "mi=$(r .m_instance)"
+    -v "rg=$(r .route_group)" -v "gp=$(r .gateway_provider)" -v "proto=$(r .protocol)")
+  # 行（不含 ID 以外的值）：路径、用量状态、结果、Token 是否填写、路由组是否为本次发布的、归属是否正确。
+  psql_e2e "${vars[@]}" <<'SQL'
+\pset footer off
+SELECT CASE WHEN instance_id = :'pi' THEN 'p' ELSE 'm' END AS turn, protocol_path, usage_status, status, status_code,
+       count(*) AS n, bool_and(input_tokens > 0 AND output_tokens > 0) AS tokens,
+       bool_and(route_group_id IS NOT DISTINCT FROM :'rg') AS rg_is_published,
+       bool_and(route_group_id IS NULL) AS rg_null,
+       bool_and(provider_id IS NOT DISTINCT FROM :'gp') AS gw_provider,
+       bool_and(tenant_id = :'tenant' AND project_id = :'project' AND user_id = :'member' AND target_scope = 'tenant'
+                AND caller_kind = 'instance') AS owner_ok,
+       string_agg(DISTINCT requested_model, ',') IS NOT NULL AS has_model
+  FROM llm_usage_events WHERE instance_id IN (:'pi', :'mi')
+ GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5;
+SQL
+  checks=$(psql_e2e "${vars[@]}" <<'SQL'
+SELECT
+  (SELECT count(*) FROM llm_usage_events WHERE instance_id = :'pi' AND protocol_path = :'proto' AND usage_status = 'unknown'
+      AND status = 'succeeded' AND route_group_id IS NULL AND input_tokens IS NULL
+      AND tenant_id = :'tenant' AND project_id = :'project' AND user_id = :'member' AND target_scope = 'tenant') > 0,
+  (SELECT count(*) FROM llm_usage_events WHERE instance_id = :'mi' AND protocol_path = 'model_gateway'
+      AND usage_status = 'complete' AND status = 'succeeded' AND route_group_id = :'rg' AND revision_id IS NOT NULL
+      AND provider_id = :'gp' AND account_id IS NOT NULL AND input_tokens > 0 AND output_tokens > 0
+      AND tenant_id = :'tenant' AND project_id = :'project' AND user_id = :'member' AND target_scope = 'tenant') > 0,
+  (SELECT count(*) FROM llm_usage_events WHERE instance_id = :'mi' AND protocol_path <> 'model_gateway') = 0;
+SQL
+)
+  echo "    /p/ row ok | /m/ row ok | no /p/ rows on the gateway instance: $checks"
+  [ "$checks" = "t|t|t" ] || { echo "ledger checks failed" >&2; exit 1; }
+  # 提示词与回答只在 Gateway 内存中：标记不出现在任何表（全库数据导出）与 server / gateway 日志中。
+  compose exec -T postgres pg_dump -U opengent -d opengent --data-only > "$WORK/db.sql"
+  compose exec -T postgres pg_dump -U opengent -d opengent --data-only -t 'llm_usage_*' > "$WORK/llm.sql"
+  compose logs --no-color server gateway > "$WORK/logs.txt" 2>&1
+  leaks=0
+  for tag in $(jq -r '(.p_tags + .m_tags)[]' "$RESULT"); do
+    half=${tag:0:$(( ${#tag} / 2 ))}; rest=${tag:$(( ${#tag} / 2 ))}
+    for f in llm.sql db.sql logs.txt; do
+      n=$(grep -c -F -e "$tag" -e "$half" -e "$rest" "$WORK/$f" || true)
+      leaks=$((leaks + n))
+    done
+  done
+  echo "    prompt / reply markers in llm_usage_* tables, the whole database dump and server / gateway logs: $leaks"
+  [ "$leaks" = 0 ] || { echo "prompt or reply text reached the database or logs" >&2; exit 1; }
+  rm -f "$WORK/db.sql" "$WORK/llm.sql" "$WORK/logs.txt"
 fi
 
 if [ "${E2E_M2:-}" = 1 ] && [ "$TARGET" = ssh ]; then

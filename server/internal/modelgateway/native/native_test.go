@@ -595,3 +595,28 @@ func TestCompatBody(t *testing.T) {
 		}
 	}
 }
+
+func TestJoinUnderBaseWithV1(t *testing.T) {
+	cases := []struct{ base, rest, query, want string }{
+		{"https://llm.example.com", "v1/responses", "", "https://llm.example.com/v1/responses"},
+		{"https://llm.example.com/", "/v1/messages", "", "https://llm.example.com/v1/messages"},
+		// a base configured like a model provider (with /v1) is not doubled
+		{"https://llm.example.com/v1", "v1/responses", "", "https://llm.example.com/v1/responses"},
+		{"https://llm.example.com/proxy/v1/", "v1/chat/completions", "a=1", "https://llm.example.com/proxy/v1/chat/completions?a=1"},
+		{"https://llm.example.com/v1", "v2/x", "", "https://llm.example.com/v1/v2/x"},
+		{"https://llm.example.com/apiv1", "v1/messages", "", "https://llm.example.com/apiv1/v1/messages"},
+	}
+	for _, tc := range cases {
+		base, err := url.Parse(tc.base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := joinUnder(base, tc.rest, tc.query)
+		if !ok || got.String() != tc.want {
+			t.Errorf("joinUnder(%q, %q) = %v, %v; want %q", tc.base, tc.rest, got, ok, tc.want)
+		}
+	}
+	if _, ok := joinUnder(&url.URL{Scheme: "https", Host: "h", Path: "/v1"}, "v1/../x", ""); ok {
+		t.Error("dot segments must be refused")
+	}
+}

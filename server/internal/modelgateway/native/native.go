@@ -318,6 +318,8 @@ func unreachable(err error) error {
 }
 
 // joinUnder joins rest (a path relative to the base, without "." or ".." segments) and query under base.
+// Inference paths carry their own v1/ (v1/messages, v1/responses…); a base that already ends in /v1 — the
+// form OpenAI-compatible endpoints and model providers are usually configured with — is not doubled.
 func joinUnder(base *url.URL, rest, query string) (*url.URL, bool) {
 	rest = strings.TrimPrefix(rest, "/")
 	for _, seg := range strings.Split(rest, "/") {
@@ -329,7 +331,11 @@ func joinUnder(base *url.URL, rest, query string) (*url.URL, bool) {
 		return nil, false
 	}
 	u := *base
-	u.Path = strings.TrimSuffix(base.Path, "/") + "/" + rest
+	prefix := strings.TrimSuffix(base.Path, "/")
+	if strings.HasSuffix(prefix, "/v1") && (rest == "v1" || strings.HasPrefix(rest, "v1/")) {
+		prefix = strings.TrimSuffix(prefix, "/v1")
+	}
+	u.Path = prefix + "/" + rest
 	u.RawPath, u.RawQuery, u.Fragment, u.User = "", query, "", nil
 	return &u, true
 }
