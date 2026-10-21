@@ -33,7 +33,9 @@
     "systemSettings": "系统设置",
     "serviceAccounts": "服务账号",
     "signupRequests": "注册申请",
-    "pool": "资源池"
+    "pool": "资源池",
+    "modelGateway": "模型网关",
+    "routeGroups": "模型路由组"
   },
   "descriptions": {
     "usage": "资源用量报表与 CSV 导出。",
@@ -48,7 +50,7 @@
     "instanceClasses": "成员创建实例时可选的规格。",
     "lifecycle": "空闲休眠、保持唤醒与删除宽限。",
     "quotas": "租户、项目与成员配额。",
-    "modelProviders": "模型供应商与租户级密钥。",
+    "modelProviders": "单连接（代换 / 直接注入）的模型供应商与租户级密钥。",
     "egress": "出站白名单、预设与项目申请。",
     "audit": "本租户的操作记录。",
     "settings": "基本信息、品牌、单点登录与安全策略。",
@@ -63,6 +65,8 @@
     "systemSettings": "域名、认证、邮件与平台品牌。",
     "serviceAccounts": "自动化身份、权限与 API 密钥。",
     "signupRequests": "审批已验证邮箱的新租户注册申请。",
-    "pool": "平台托管的 Docker / K8s 机器，分配给租户或套餐使用。"
+    "pool": "平台托管的 Docker / K8s 机器，分配给租户或套餐使用。",
+    "modelGateway": "自有供应商配置与外部模型网关连接、账户和模型目录。",
+    "routeGroups": "对外模型名、有序成员与发布版本。"
   }
 }

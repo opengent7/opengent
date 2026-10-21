@@ -111,6 +111,25 @@ export const STATUS_STYLES = {
     ready: { tone: "success", icon: CircleCheckIcon },
     failed: { tone: "error", icon: CircleXIcon },
   },
+  gatewayProvider: {
+    active: { tone: "success", icon: CircleCheckIcon },
+    disabled: { tone: "neutral", icon: CircleMinusIcon },
+  },
+  gatewayAccount: {
+    active: { tone: "success", icon: CircleCheckIcon },
+    disabled: { tone: "neutral", icon: CircleMinusIcon },
+    pending_authorization: { tone: "warning", icon: CircleDashedIcon },
+    error: { tone: "error", icon: CircleAlertIcon },
+  },
+  catalogEntry: {
+    enabled: { tone: "success", icon: CircleCheckIcon },
+    disabled: { tone: "neutral", icon: CircleMinusIcon },
+  },
+  routeGroup: {
+    draft: { tone: "info", icon: CircleDashedIcon },
+    published: { tone: "success", icon: CircleCheckIcon },
+    disabled: { tone: "neutral", icon: CirclePauseIcon },
+  },
   operation: {
     pending: { tone: "progress", icon: LoaderCircleIcon },
     running: { tone: "progress", icon: LoaderCircleIcon },

@@ -97,5 +97,24 @@
     "pass": "通过",
     "fail": "失败",
     "skip": "跳过"
+  },
+  "gatewayProvider": {
+    "active": "启用",
+    "disabled": "已停用"
+  },
+  "gatewayAccount": {
+    "active": "可用",
+    "disabled": "已停用",
+    "pending_authorization": "待授权",
+    "error": "异常"
+  },
+  "catalogEntry": {
+    "enabled": "已启用",
+    "disabled": "已停用"
+  },
+  "routeGroup": {
+    "draft": "草稿",
+    "published": "已发布",
+    "disabled": "已停用"
   }
 }

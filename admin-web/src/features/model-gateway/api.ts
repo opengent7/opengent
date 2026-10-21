@@ -1,0 +1,155 @@
+import { collect, type components } from "@opengent/sdk";
+import { queryOptions } from "@tanstack/react-query";
+
+import { api } from "~/api/client";
+import { tenantKeys } from "~/features/tenants/api";
+
+export type GatewayProvider = components["schemas"]["ModelGatewayProvider"];
+export type GatewayAccount = components["schemas"]["ModelGatewayAccount"];
+export type CatalogEntry = components["schemas"]["ModelCatalogEntry"];
+export type RouteGroup = components["schemas"]["ModelRouteGroup"];
+export type RouteMember = components["schemas"]["ModelRouteMember"];
+export type RouteMemberInput = components["schemas"]["ModelRouteMemberInput"];
+export type RouteRevision = components["schemas"]["ModelRouteRevision"];
+export type PluginKey = GatewayProvider["plugin_key"];
+export type Protocol = CatalogEntry["protocols"][number];
+
+export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "new-api", "sub2api"] as const;
+export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;
+export const PROTOCOLS = ["anthropic", "chat", "responses"] as const;
+
+/** 与服务端 domain.NormalizeModelSlug 一致：字母或数字开头，1–128 个字母、数字或 . _ : / @ + -。 */
+export const MODEL_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
+/** 与服务端一致：1–256 个非空白字符，不含引号与反斜杠。 */
+export const BACKEND_MODEL_RE = /^[^\s"\\]{1,256}$/;
+
+const PAGE_SIZE = 50;
+
+/**
+ * 模型网关（plan-model-gateway-plugins.md §8）的 query key。全部以租户开头（AGENTS.md §4.5）；详情、版本与子资源各自
+ * 独立前缀，写操作只失效受影响的 key。
+ */
+export const modelGatewayKeys = {
+  all: (tenant: string) => [...tenantKeys.all(tenant), "model-gateway"] as const,
+  providers: (tenant: string) => [...modelGatewayKeys.all(tenant), "providers"] as const,
+  provider: (tenant: string, id: string) =>
+    [...modelGatewayKeys.all(tenant), "provider", id] as const,
+  accounts: (tenant: string, provider: string) =>
+    [...modelGatewayKeys.all(tenant), "accounts", provider] as const,
+  models: (tenant: string, provider: string) =>
+    [...modelGatewayKeys.all(tenant), "models", provider] as const,
+  routeGroups: (tenant: string) => [...modelGatewayKeys.all(tenant), "route-groups"] as const,
+  routeGroup: (tenant: string, id: string) =>
+    [...modelGatewayKeys.all(tenant), "route-group", id] as const,
+  revisions: (tenant: string, id: string) =>
+    [...modelGatewayKeys.all(tenant), "revisions", id] as const,
+};
+
+export const gatewayProvidersPageQuery = (tenant: string, cursor?: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.providers(tenant), "page", cursor ?? ""],
+    queryFn: () =>
+      api.modelGateway.listProviders({ query: { page_size: PAGE_SIZE, page_token: cursor } }),
+  });
+
+/** 全部供应商配置与连接（路由组成员选择、名称显示）。 */
+export const allGatewayProvidersQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.providers(tenant), "all"],
+    queryFn: () =>
+      collect((page_token) =>
+        api.modelGateway.listProviders({ query: { page_size: 200, page_token } }),
+      ),
+  });
+
+export const gatewayProviderQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.provider(tenant, id),
+    queryFn: () => api.modelGateway.getProvider({ path: { provider: id } }),
+  });
+
+export const gatewayAccountsQuery = (tenant: string, provider: string, cursor?: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.accounts(tenant, provider), cursor ?? ""],
+    queryFn: () =>
+      api.modelGateway.listAccounts({
+        path: { provider },
+        query: { page_size: PAGE_SIZE, page_token: cursor },
+      }),
+  });
+
+export const catalogEntriesQuery = (tenant: string, provider: string, cursor?: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.models(tenant, provider), "page", cursor ?? ""],
+    queryFn: () =>
+      api.modelGateway.listModelCatalogEntries({
+        path: { provider },
+        query: { page_size: PAGE_SIZE, page_token: cursor },
+      }),
+  });
+
+/** 一个供应商配置的全部模型目录条目（路由组成员选择）。 */
+export const allCatalogEntriesQuery = (tenant: string, provider: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.models(tenant, provider), "all"],
+    queryFn: () =>
+      collect((page_token) =>
+        api.modelGateway.listModelCatalogEntries({
+          path: { provider },
+          query: { page_size: 200, page_token },
+        }),
+      ),
+  });
+
+export const routeGroupsPageQuery = (tenant: string, cursor?: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.routeGroups(tenant), cursor ?? ""],
+    queryFn: () =>
+      api.modelRouteGroups.list({ query: { page_size: PAGE_SIZE, page_token: cursor } }),
+  });
+
+export const routeGroupQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.routeGroup(tenant, id),
+    queryFn: () => api.modelRouteGroups.get({ path: { route_group: id } }),
+  });
+
+export const routeRevisionsQuery = (tenant: string, id: string, cursor?: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.revisions(tenant, id), "page", cursor ?? ""],
+    queryFn: () =>
+      api.modelRouteGroups.listRevisions({
+        path: { route_group: id },
+        query: { page_size: PAGE_SIZE, page_token: cursor },
+      }),
+  });
+
+export const routeRevisionQuery = (tenant: string, id: string, revision: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.revisions(tenant, id), "detail", revision],
+    queryFn: () => api.modelRouteGroups.getRevision({ path: { route_group: id, revision } }),
+    staleTime: Infinity, // 发布版本不可变。
+  });
+
+/** 草稿成员 → 修改请求的成员（顺序即优先级）。 */
+export function toMemberInput(m: RouteMember | RouteMemberInput): RouteMemberInput {
+  return {
+    provider_id: m.provider_id,
+    backend_model: m.backend_model,
+    backend_route_ref: m.backend_route_ref || undefined,
+    protocol: m.protocol,
+    weight: m.weight,
+  };
+}
+
+/** 两组成员是否相同（顺序敏感），用于判断草稿是否有未发布或未保存的修改。 */
+export function sameMembers(
+  a: readonly (RouteMember | RouteMemberInput)[],
+  b: readonly (RouteMember | RouteMemberInput)[],
+): boolean {
+  const key = (m: RouteMember | RouteMemberInput) =>
+    [m.provider_id, m.backend_model, m.backend_route_ref ?? "", m.protocol, m.weight ?? 1].join(
+      "\u0000",
+    );
+  return a.length === b.length && a.every((m, i) => key(m) === key(b[i]!));
+}

@@ -10,6 +10,8 @@ type Options<TVars, TResult> = {
   /** 成功后精确失效的 query key（AGENTS.md §4.6）。 */
   invalidate?: QueryKey[];
   onSuccess?: (result: TResult, vars: TVars) => unknown;
+  /** 失败提示文案；不传时按错误码使用通用文案。用于同一错误码在不同操作中含义不同的场景。 */
+  error?: (err: unknown) => string;
 };
 
 /** 写操作：成功后失效相关缓存并提示，失败时按错误码提示（附 request_id）。错误同时抛给调用方（对话框保持打开）。 */
@@ -35,7 +37,7 @@ export function useApiMutation<TVars = void, TResult = unknown>(opts: Options<TV
       const id = errorRequestId(err);
       toast.add({
         type: "error",
-        title: errorMessage(err),
+        title: opts.error ? opts.error(err) : errorMessage(err),
         description: id ? `request_id: ${id}` : undefined,
       });
     },

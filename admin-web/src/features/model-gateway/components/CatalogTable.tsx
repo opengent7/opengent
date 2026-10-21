@@ -1,0 +1,190 @@
+import { useQuery } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { BoxesIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { DataTable } from "~/components/DataTable";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import {
+  type CatalogEntry,
+  catalogEntriesQuery,
+  type GatewayProvider,
+  modelGatewayKeys,
+} from "~/features/model-gateway/api";
+import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
+import { formatNumber } from "~/lib/format";
+
+type CatalogTableProps = { tenant: string; provider: GatewayProvider };
+
+/** 供应商配置的模型目录：管理员发布的后端模型（对外模型名、协议、上下文长度）。 */
+export function CatalogTable({ tenant, provider }: CatalogTableProps) {
+  const { t, i18n } = useTranslation(["modelGateway", "common"]);
+  const [cursor, setCursor] = useState<string | undefined>();
+  const query = useQuery(catalogEntriesQuery(tenant, provider.id, cursor));
+  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const [editing, setEditing] = useState<CatalogEntry | "new" | null>(null);
+  const [deleting, setDeleting] = useState<CatalogEntry | null>(null);
+  const [deleteError, setDeleteError] = useState<unknown>(null);
+  const remove = useApiMutation({
+    mutationFn: (m: CatalogEntry) =>
+      api.modelGateway.deleteModelCatalogEntry({ path: { provider: provider.id, model: m.id } }),
+    invalidate: [modelGatewayKeys.models(tenant, provider.id)],
+    success: t("modelGateway:models.deleted"),
+    error: (err) => gatewayErrorMessage(err, "modelDelete"),
+  });
+  const columns: ColumnDef<CatalogEntry>[] = [
+    {
+      id: "slug",
+      header: t("modelGateway:models.fields.slug"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span className="font-mono font-medium">{row.original.model_slug}</span>
+          {row.original.display_name ? (
+            <span className="text-muted-foreground">{row.original.display_name}</span>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: "backend",
+      header: t("modelGateway:models.fields.backendModel"),
+      cell: ({ row }) => (
+        <div className="flex flex-col font-mono">
+          <span>{row.original.backend_model}</span>
+          {row.original.backend_route_ref ? (
+            <span className="text-muted-foreground">{row.original.backend_route_ref}</span>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: "protocols",
+      header: t("modelGateway:models.fields.protocols"),
+      cell: ({ row }) => (
+        <div className="flex flex-wrap gap-1">
+          {row.original.protocols.map((p) => (
+            <Badge key={p} variant="secondary">
+              {t(`modelGateway:protocols.${p}`)}
+            </Badge>
+          ))}
+        </div>
+      ),
+    },
+    {
+      id: "context",
+      header: t("modelGateway:models.fields.contextTokens"),
+      meta: { label: t("modelGateway:models.fields.contextTokens"), className: "text-right" },
+      cell: ({ row }) => (
+        <span className="tabular-nums">
+          {row.original.context_tokens
+            ? formatNumber(row.original.context_tokens, i18n.language)
+            : "—"}
+        </span>
+      ),
+    },
+    {
+      id: "source",
+      header: t("modelGateway:models.fields.source"),
+      meta: { label: t("modelGateway:models.fields.source") },
+      cell: ({ row }) => t(`modelGateway:sources.${row.original.source}`),
+    },
+    {
+      id: "enabled",
+      header: t("modelGateway:models.fields.status"),
+      cell: ({ row }) => (
+        <StatusBadge kind="catalogEntry" status={row.original.enabled ? "enabled" : "disabled"} />
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-32 text-right" },
+      cell: ({ row }) => (
+        <div className="flex justify-end gap-1">
+          <Button variant="ghost" size="sm" onClick={() => setEditing(row.original)}>
+            {t("common:actions.edit")}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setDeleteError(null);
+              setDeleting(row.original);
+            }}
+          >
+            {t("common:actions.delete")}
+          </Button>
+        </div>
+      ),
+    },
+  ];
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={query.data?.items}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(m) => m.id}
+        pagination={pagination}
+        toolbar={
+          <Button size="sm" onClick={() => setEditing("new")}>
+            <PlusIcon data-icon="inline-start" />
+            {t("modelGateway:models.create")}
+          </Button>
+        }
+        empty={{
+          icon: BoxesIcon,
+          title: t("modelGateway:models.empty"),
+          description: t("modelGateway:models.emptyDescription"),
+        }}
+      />
+      {editing ? (
+        <CatalogDialog
+          tenant={tenant}
+          provider={provider}
+          initial={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={t("modelGateway:models.deleteTitle")}
+        description={t("modelGateway:models.deleteDescription", {
+          name: deleting?.model_slug ?? "",
+        })}
+        error={
+          deleteError ? (
+            <ErrorAlert
+              error={deleteError}
+              message={gatewayErrorMessage(deleteError, "modelDelete")}
+            />
+          ) : null
+        }
+        confirmLabel={t("common:actions.delete")}
+        destructive
+        onConfirm={async () => {
+          if (!deleting) return;
+          setDeleteError(null);
+          try {
+            await remove.mutateAsync(deleting);
+          } catch (err) {
+            setDeleteError(err);
+            throw err;
+          }
+        }}
+      />
+    </>
+  );
+}

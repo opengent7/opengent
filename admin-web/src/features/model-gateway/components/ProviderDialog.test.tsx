@@ -1,0 +1,135 @@
+import { OpenGentApiError } from "@opengent/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { GatewayProvider } from "~/features/model-gateway/api";
+import { ProviderDialog } from "~/features/model-gateway/components/ProviderDialog";
+
+afterEach(() => vi.restoreAllMocks());
+
+const EXTERNAL: GatewayProvider = {
+  id: "mgw_ext",
+  plugin_key: "cliproxyapi",
+  provider_kind: "external_connector",
+  plugin_version: "",
+  name: "CLIProxy 研发",
+  upstream_provider: "",
+  upstream_base_url: "",
+  backend_version: "",
+  inference_base_url: "https://cpa.example.com",
+  inference_key_last4: "e-key",
+  management_base_url: "",
+  management_key_last4: "",
+  external_scope_ref: "",
+  status: "active",
+  allowed_project_ids: [],
+  created_at: "2026-10-21T08:00:00Z",
+  updated_at: "2026-10-21T08:00:00Z",
+};
+
+function setup(initial: GatewayProvider | null = null) {
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  const create = vi
+    .spyOn(api.modelGateway, "createProvider")
+    .mockImplementation(async ({ body }) => ({ ...EXTERNAL, ...body, id: "mgw_new" }) as never);
+  const update = vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue(EXTERNAL);
+  const onClose = vi.fn();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <ProviderDialog tenant="acme" initial={initial} onClose={onClose} />
+    </QueryClientProvider>,
+  );
+  return { create, update, onClose };
+}
+
+it("requires the inference URL and credential for an external connection", async () => {
+  const user = userEvent.setup();
+  const { create, onClose } = setup();
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "CLIProxyAPI" }));
+  await user.type(dialog.getByLabelText("名称"), "CLIProxy 研发");
+  await user.type(dialog.getByLabelText("管理地址"), "ftp://bad");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  expect(await dialog.findByText("请填写推理地址。")).toBeVisible();
+  expect(dialog.getByText("请填写推理凭据。")).toBeVisible();
+  expect(dialog.getByText("请输入以 http:// 或 https:// 开头的地址。")).toBeVisible();
+  expect(create).not.toHaveBeenCalled();
+
+  await user.clear(dialog.getByLabelText("管理地址"));
+  await user.type(dialog.getByLabelText("推理地址"), "https://cpa.example.com");
+  await user.type(dialog.getByLabelText("推理凭据"), "cpa-inference-key");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith({
+      body: {
+        plugin_key: "cliproxyapi",
+        name: "CLIProxy 研发",
+        status: "active",
+        allowed_project_ids: [],
+        inference_base_url: "https://cpa.example.com",
+        inference_api_key: "cpa-inference-key",
+        management_base_url: undefined,
+        management_api_key: undefined,
+        backend_version: undefined,
+        external_scope_ref: undefined,
+      },
+    }),
+  );
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+});
+
+it("does not send unchanged URLs or empty credentials when editing", async () => {
+  const user = userEvent.setup();
+  const { update } = setup(EXTERNAL);
+  const dialog = within(await screen.findByRole("dialog"));
+  const key = dialog.getByLabelText("推理凭据");
+  expect(key).toHaveValue("");
+  expect(key).toHaveAttribute("placeholder", "留空保持不变（末 4 位 e-key）");
+  expect(dialog.getByRole("combobox", { name: "类型" })).toHaveAttribute("data-disabled");
+
+  await user.clear(dialog.getByLabelText("名称"));
+  await user.type(dialog.getByLabelText("名称"), "CLIProxy 生产");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      path: { provider: EXTERNAL.id },
+      body: {
+        name: "CLIProxy 生产",
+        status: "active",
+        allowed_project_ids: [],
+        inference_base_url: undefined,
+        inference_api_key: undefined,
+        management_base_url: undefined,
+        management_api_key: undefined,
+        backend_version: undefined,
+        external_scope_ref: undefined,
+      },
+    }),
+  );
+});
+
+it("explains a referenced connection conflict by error code", async () => {
+  const user = userEvent.setup();
+  const { update, onClose } = setup(EXTERNAL);
+  update.mockRejectedValue(new OpenGentApiError(409, "CONFLICT", "conflict"));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.clear(dialog.getByLabelText("推理地址"));
+  await user.type(dialog.getByLabelText("推理地址"), "https://other.example.com");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  expect(
+    await dialog.findByText(
+      "名称已被占用；或该连接正被路由组引用，不能修改地址或隔离范围（请新建连接）。",
+    ),
+  ).toBeVisible();
+  expect(onClose).not.toHaveBeenCalled();
+});

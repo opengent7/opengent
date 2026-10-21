@@ -1,0 +1,445 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useState } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
+import { useTranslation } from "react-i18next";
+import { z } from "zod";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSeparator,
+  FieldSet,
+} from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
+import {
+  type GatewayProvider,
+  modelGatewayKeys,
+  PLUGIN_KEYS,
+  UPSTREAM_PROVIDERS,
+} from "~/features/model-gateway/api";
+import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
+import { useApiMutation } from "~/hooks/useApiMutation";
+
+type ProviderDialogProps = {
+  tenant: string;
+  initial: GatewayProvider | null;
+  onClose: () => void;
+  /** 保存成功后（新建时可跳转到详情继续添加账户与模型）。 */
+  onSaved?: (provider: GatewayProvider) => void;
+};
+
+const URL_RE = /^https?:\/\/\S+$/;
+
+/**
+ * 新建 / 修改自有供应商配置（plugin_key=opengent）或外部模型网关连接（CLIProxyAPI / New API / Sub2API）。种类与上游
+ * 供应商创建后不能修改。凭据只写不读：输入框不回显，修改时留空表示保持不变，保存后只显示末 4 位。
+ */
+export function ProviderDialog({ tenant, initial, onClose, onSaved }: ProviderDialogProps) {
+  const { t } = useTranslation(["modelGateway", "common"]);
+  const [error, setError] = useState<unknown>(null);
+  const editing = initial !== null;
+  const hadManagement = Boolean(initial?.management_base_url);
+  const url = (msg: string) =>
+    z
+      .string()
+      .trim()
+      .refine((v) => v === "" || URL_RE.test(v), msg);
+  const schema = z
+    .object({
+      plugin_key: z.enum(PLUGIN_KEYS),
+      name: z
+        .string()
+        .trim()
+        .min(1, t("modelGateway:validation.name"))
+        .max(100, t("modelGateway:validation.name")),
+      status: z.enum(["active", "disabled"]),
+      upstream_provider: z.enum(UPSTREAM_PROVIDERS).or(z.literal("")),
+      upstream_base_url: url(t("modelGateway:validation.url")),
+      inference_base_url: url(t("modelGateway:validation.url")),
+      inference_api_key: z.string().max(4096),
+      management_base_url: url(t("modelGateway:validation.url")),
+      management_api_key: z.string().max(4096),
+      backend_version: z.string().trim().max(64),
+      external_scope_ref: z.string().trim().max(256),
+      allowed_project_ids: z.array(z.string()).max(200),
+    })
+    .superRefine((v, ctx) => {
+      const issue = (path: string, message: string) =>
+        ctx.addIssue({ code: "custom", path: [path], message });
+      if (v.plugin_key === "opengent") {
+        if (v.upstream_provider === "") {
+          issue("upstream_provider", t("modelGateway:validation.upstreamProvider"));
+        }
+        if (v.upstream_provider === "openai_compatible" && v.upstream_base_url === "") {
+          issue("upstream_base_url", t("modelGateway:validation.compatibleUrl"));
+        }
+        return;
+      }
+      if (v.inference_base_url === "") {
+        issue("inference_base_url", t("modelGateway:validation.inferenceUrl"));
+      }
+      if (!editing && v.inference_api_key === "") {
+        issue("inference_api_key", t("modelGateway:validation.inferenceKey"));
+      }
+      if (v.management_api_key !== "" && v.management_base_url === "") {
+        issue("management_base_url", t("modelGateway:validation.managementUrl"));
+      }
+      if (v.management_base_url !== "" && v.management_api_key === "" && !hadManagement) {
+        issue("management_api_key", t("modelGateway:validation.managementKey"));
+      }
+    });
+  type Values = z.infer<typeof schema>;
+  const form = useForm<Values>({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      plugin_key: initial?.plugin_key ?? "opengent",
+      name: initial?.name ?? "",
+      status: initial?.status ?? "active",
+      upstream_provider: initial?.upstream_provider ?? "anthropic",
+      upstream_base_url: initial?.upstream_base_url ?? "",
+      inference_base_url: initial?.inference_base_url ?? "",
+      inference_api_key: "",
+      management_base_url: initial?.management_base_url ?? "",
+      management_api_key: "",
+      backend_version: initial?.backend_version ?? "",
+      external_scope_ref: initial?.external_scope_ref ?? "",
+      allowed_project_ids: initial?.allowed_project_ids ?? [],
+    },
+  });
+  const pluginKey = useWatch({ control: form.control, name: "plugin_key" });
+  const upstream = useWatch({ control: form.control, name: "upstream_provider" });
+  const native = pluginKey === "opengent";
+  const { errors } = form.formState;
+
+  const save = useApiMutation({
+    mutationFn: (v: Values) => {
+      if (initial) {
+        // 地址类字段只在变化时提交：被路由组引用的连接不能改指向（服务端返回 CONFLICT）。
+        type UrlField =
+          | "upstream_base_url"
+          | "inference_base_url"
+          | "management_base_url"
+          | "backend_version"
+          | "external_scope_ref";
+        const changed = (k: UrlField) => (v[k] !== initial[k] ? v[k] : undefined);
+        return api.modelGateway.updateProvider({
+          path: { provider: initial.id },
+          body: {
+            name: v.name,
+            status: v.status,
+            allowed_project_ids: v.allowed_project_ids,
+            ...(native
+              ? { upstream_base_url: changed("upstream_base_url") }
+              : {
+                  inference_base_url: changed("inference_base_url"),
+                  inference_api_key: v.inference_api_key || undefined,
+                  management_base_url:
+                    hadManagement && v.management_base_url === ""
+                      ? ""
+                      : changed("management_base_url"),
+                  management_api_key: v.management_api_key || undefined,
+                  backend_version: changed("backend_version"),
+                  external_scope_ref: changed("external_scope_ref"),
+                }),
+          },
+        });
+      }
+      return api.modelGateway.createProvider({
+        body: {
+          plugin_key: v.plugin_key,
+          name: v.name,
+          status: v.status,
+          allowed_project_ids: v.allowed_project_ids,
+          ...(native
+            ? {
+                upstream_provider: v.upstream_provider || undefined,
+                upstream_base_url: v.upstream_base_url || undefined,
+              }
+            : {
+                inference_base_url: v.inference_base_url,
+                inference_api_key: v.inference_api_key,
+                management_base_url: v.management_base_url || undefined,
+                management_api_key: v.management_api_key || undefined,
+                backend_version: v.backend_version || undefined,
+                external_scope_ref: v.external_scope_ref || undefined,
+              }),
+        },
+      });
+    },
+    invalidate: [
+      modelGatewayKeys.providers(tenant),
+      ...(initial ? [modelGatewayKeys.provider(tenant, initial.id)] : []),
+    ],
+    success: initial ? t("modelGateway:providers.updated") : t("modelGateway:providers.created"),
+    error: (err) => gatewayErrorMessage(err, "providerSave"),
+    onSuccess: (result) => {
+      onSaved?.(result);
+      onClose();
+    },
+  });
+
+  const keepHint = (last4: string) =>
+    last4 ? t("modelGateway:keepKey", { last4 }) : t("modelGateway:keyPlaceholder");
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !save.isPending && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            {initial
+              ? t("modelGateway:providers.edit", { name: initial.name })
+              : t("modelGateway:providers.create")}
+          </DialogTitle>
+          <DialogDescription>{t("modelGateway:providers.dialogDescription")}</DialogDescription>
+        </DialogHeader>
+        <form
+          noValidate
+          onSubmit={form.handleSubmit((v) => {
+            setError(null);
+            save.mutate(v, { onError: setError });
+          })}
+        >
+          <div className="max-h-[65vh] overflow-y-auto">
+            <FieldGroup>
+              {error ? (
+                <ErrorAlert error={error} message={gatewayErrorMessage(error, "providerSave")} />
+              ) : null}
+              <Field>
+                <FieldLabel>{t("modelGateway:providers.fields.plugin")}</FieldLabel>
+                <Controller
+                  control={form.control}
+                  name="plugin_key"
+                  render={({ field }) => (
+                    <OptionSelect
+                      label={t("modelGateway:providers.fields.plugin")}
+                      value={field.value}
+                      disabled={editing}
+                      options={PLUGIN_KEYS.map((k) => ({
+                        value: k,
+                        label: t(`modelGateway:plugins.${k}`),
+                      }))}
+                      onChange={(k) => field.onChange(k)}
+                    />
+                  )}
+                />
+                <FieldDescription>
+                  {t(
+                    native ? "modelGateway:pluginHelp.native" : "modelGateway:pluginHelp.external",
+                  )}
+                </FieldDescription>
+              </Field>
+              <Field data-invalid={Boolean(errors.name)}>
+                <FieldLabel htmlFor="mgw-name">
+                  {t("modelGateway:providers.fields.name")}
+                </FieldLabel>
+                <Input
+                  id="mgw-name"
+                  aria-invalid={Boolean(errors.name)}
+                  {...form.register("name")}
+                />
+                <FieldError errors={[errors.name]} />
+              </Field>
+              {native ? (
+                <>
+                  <Field data-invalid={Boolean(errors.upstream_provider)}>
+                    <FieldLabel>{t("modelGateway:providers.fields.upstream")}</FieldLabel>
+                    <Controller
+                      control={form.control}
+                      name="upstream_provider"
+                      render={({ field }) => (
+                        <OptionSelect
+                          label={t("modelGateway:providers.fields.upstream")}
+                          value={field.value || undefined}
+                          disabled={editing}
+                          options={UPSTREAM_PROVIDERS.map((k) => ({
+                            value: k,
+                            label: t(`modelGateway:upstreams.${k}`),
+                          }))}
+                          onChange={(k) => field.onChange(k)}
+                        />
+                      )}
+                    />
+                    <FieldError errors={[errors.upstream_provider]} />
+                  </Field>
+                  <Field data-invalid={Boolean(errors.upstream_base_url)}>
+                    <FieldLabel htmlFor="mgw-upstream-url">
+                      {t("modelGateway:providers.fields.upstreamUrl")}
+                    </FieldLabel>
+                    <Input
+                      id="mgw-upstream-url"
+                      className="font-mono"
+                      aria-invalid={Boolean(errors.upstream_base_url)}
+                      {...form.register("upstream_base_url")}
+                    />
+                    <FieldDescription>
+                      {upstream === "openai_compatible"
+                        ? t("modelGateway:providers.compatibleUrlHelp")
+                        : t("modelGateway:providers.upstreamUrlHelp")}
+                    </FieldDescription>
+                    <FieldError errors={[errors.upstream_base_url]} />
+                  </Field>
+                </>
+              ) : (
+                <>
+                  <Field data-invalid={Boolean(errors.inference_base_url)}>
+                    <FieldLabel htmlFor="mgw-inference-url">
+                      {t("modelGateway:providers.fields.inferenceUrl")}
+                    </FieldLabel>
+                    <Input
+                      id="mgw-inference-url"
+                      className="font-mono"
+                      placeholder="https://"
+                      aria-invalid={Boolean(errors.inference_base_url)}
+                      {...form.register("inference_base_url")}
+                    />
+                    <FieldError errors={[errors.inference_base_url]} />
+                  </Field>
+                  <Field data-invalid={Boolean(errors.inference_api_key)}>
+                    <FieldLabel htmlFor="mgw-inference-key">
+                      {t("modelGateway:providers.fields.inferenceKey")}
+                    </FieldLabel>
+                    <Input
+                      id="mgw-inference-key"
+                      type="password"
+                      autoComplete="off"
+                      placeholder={initial ? keepHint(initial.inference_key_last4) : undefined}
+                      aria-invalid={Boolean(errors.inference_api_key)}
+                      {...form.register("inference_api_key")}
+                    />
+                    <FieldDescription>{t("modelGateway:writeOnlyHelp")}</FieldDescription>
+                    <FieldError errors={[errors.inference_api_key]} />
+                  </Field>
+                  <FieldSeparator />
+                  <FieldSet>
+                    <FieldLegend variant="label">
+                      {t("modelGateway:providers.managementLegend")}
+                    </FieldLegend>
+                    <FieldDescription>
+                      {t("modelGateway:providers.managementHelp")}
+                    </FieldDescription>
+                    <Field data-invalid={Boolean(errors.management_base_url)}>
+                      <FieldLabel htmlFor="mgw-management-url">
+                        {t("modelGateway:providers.fields.managementUrl")}
+                      </FieldLabel>
+                      <Input
+                        id="mgw-management-url"
+                        className="font-mono"
+                        placeholder="https://"
+                        aria-invalid={Boolean(errors.management_base_url)}
+                        {...form.register("management_base_url")}
+                      />
+                      <FieldError errors={[errors.management_base_url]} />
+                    </Field>
+                    <Field data-invalid={Boolean(errors.management_api_key)}>
+                      <FieldLabel htmlFor="mgw-management-key">
+                        {t("modelGateway:providers.fields.managementKey")}
+                      </FieldLabel>
+                      <Input
+                        id="mgw-management-key"
+                        type="password"
+                        autoComplete="off"
+                        placeholder={
+                          initial && hadManagement
+                            ? keepHint(initial.management_key_last4)
+                            : undefined
+                        }
+                        aria-invalid={Boolean(errors.management_api_key)}
+                        {...form.register("management_api_key")}
+                      />
+                      <FieldError errors={[errors.management_api_key]} />
+                    </Field>
+                  </FieldSet>
+                  <Field data-invalid={Boolean(errors.external_scope_ref)}>
+                    <FieldLabel htmlFor="mgw-scope">
+                      {t("modelGateway:providers.fields.scopeRef")}
+                    </FieldLabel>
+                    <Input
+                      id="mgw-scope"
+                      className="font-mono"
+                      aria-invalid={Boolean(errors.external_scope_ref)}
+                      {...form.register("external_scope_ref")}
+                    />
+                    <FieldDescription>{t("modelGateway:providers.scopeRefHelp")}</FieldDescription>
+                    <FieldError errors={[errors.external_scope_ref]} />
+                  </Field>
+                  <Field data-invalid={Boolean(errors.backend_version)}>
+                    <FieldLabel htmlFor="mgw-backend-version">
+                      {t("modelGateway:providers.fields.backendVersion")}
+                    </FieldLabel>
+                    <Input
+                      id="mgw-backend-version"
+                      className="font-mono"
+                      aria-invalid={Boolean(errors.backend_version)}
+                      {...form.register("backend_version")}
+                    />
+                    <FieldError errors={[errors.backend_version]} />
+                  </Field>
+                </>
+              )}
+              <Field>
+                <FieldLabel>{t("modelGateway:providers.fields.projects")}</FieldLabel>
+                <Controller
+                  control={form.control}
+                  name="allowed_project_ids"
+                  render={({ field }) => (
+                    <ProjectScopePicker
+                      tenant={tenant}
+                      idPrefix="mgw-project"
+                      label={t("modelGateway:providers.fields.projects")}
+                      value={field.value}
+                      onChange={field.onChange}
+                    />
+                  )}
+                />
+              </Field>
+              <Field orientation="horizontal">
+                <Controller
+                  control={form.control}
+                  name="status"
+                  render={({ field }) => (
+                    <Switch
+                      id="mgw-status"
+                      checked={field.value === "active"}
+                      onCheckedChange={(c) => field.onChange(c ? "active" : "disabled")}
+                    />
+                  )}
+                />
+                <FieldLabel htmlFor="mgw-status">
+                  {t("modelGateway:providers.fields.enabled")}
+                </FieldLabel>
+              </Field>
+            </FieldGroup>
+          </div>
+          <DialogFooter className="mt-6">
+            <Button type="button" variant="ghost" disabled={save.isPending} onClick={onClose}>
+              {t("common:actions.cancel")}
+            </Button>
+            <Button type="submit" disabled={save.isPending}>
+              {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {t("common:actions.save")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

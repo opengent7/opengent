@@ -33,7 +33,9 @@
     "systemSettings": "System settings",
     "serviceAccounts": "Service accounts",
     "signupRequests": "Signup requests",
-    "pool": "Resource pool"
+    "pool": "Resource pool",
+    "modelGateway": "Model gateway",
+    "routeGroups": "Model route groups"
   },
   "descriptions": {
     "usage": "Resource usage reports and CSV export.",
@@ -48,7 +50,7 @@
     "instanceClasses": "Sizes members can choose for instances.",
     "lifecycle": "Idle hibernation, keep-awake and deletion grace.",
     "quotas": "Tenant, project and member quotas.",
-    "modelProviders": "Model providers and tenant secrets.",
+    "modelProviders": "Single-connection (substitution / direct) model providers and tenant secrets.",
     "egress": "Egress allowlist, presets and project requests.",
     "audit": "Activity in this tenant.",
     "settings": "Profile, branding, single sign-on and security policy.",
@@ -63,6 +65,8 @@
     "systemSettings": "Domains, authentication, email and platform branding.",
     "serviceAccounts": "Automation identities, permissions and API keys.",
     "signupRequests": "Review new tenant requests with verified email addresses.",
-    "pool": "Platform-hosted Docker / K8s machines, granted to tenants or plans."
+    "pool": "Platform-hosted Docker / K8s machines, granted to tenants or plans.",
+    "modelGateway": "Native provider configs, external gateway connections, accounts and the model catalog.",
+    "routeGroups": "Public model names, ordered members and published revisions."
   }
 }

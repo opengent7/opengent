@@ -1,0 +1,134 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { GatewayAccount, GatewayProvider } from "~/features/model-gateway/api";
+import { AccountsTable } from "~/features/model-gateway/components/AccountsTable";
+
+afterEach(() => vi.restoreAllMocks());
+
+const NATIVE: GatewayProvider = {
+  id: "mgw_native",
+  plugin_key: "opengent",
+  provider_kind: "native",
+  plugin_version: "",
+  name: "Anthropic 企业账号",
+  upstream_provider: "anthropic",
+  upstream_base_url: "",
+  backend_version: "",
+  inference_base_url: "",
+  inference_key_last4: "",
+  management_base_url: "",
+  management_key_last4: "",
+  external_scope_ref: "",
+  status: "active",
+  allowed_project_ids: [],
+  created_at: "2026-10-21T08:00:00Z",
+  updated_at: "2026-10-21T08:00:00Z",
+};
+
+const ACCOUNT: GatewayAccount = {
+  id: "mga_1",
+  provider_id: NATIVE.id,
+  account_label: "主账号",
+  auth_kind: "api_key",
+  status: "active",
+  credential_last4: "1234",
+  external_account_ref: "",
+  created_at: "2026-10-21T08:00:00Z",
+  updated_at: "2026-10-21T08:00:00Z",
+};
+
+function setup(provider: GatewayProvider = NATIVE, initial: GatewayAccount[] = []) {
+  let accounts = initial;
+  vi.spyOn(api.modelGateway, "listAccounts").mockImplementation(async () => ({
+    items: accounts,
+  }));
+  const create = vi.spyOn(api.modelGateway, "createAccount").mockImplementation(async () => {
+    accounts = [ACCOUNT];
+    return ACCOUNT;
+  });
+  const update = vi
+    .spyOn(api.modelGateway, "updateAccount")
+    .mockImplementation(async () => ({ ...ACCOUNT, credential_last4: "9999" }));
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <AccountsTable tenant="acme" provider={provider} />
+    </QueryClientProvider>,
+  );
+  return { create, update };
+}
+
+it("validates the account form and never shows the API key after saving", async () => {
+  const user = userEvent.setup();
+  const { create } = setup();
+  await screen.findByText("还没有账户");
+
+  await user.click(screen.getAllByRole("button", { name: "添加账户" })[0]!);
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  expect(await dialog.findByText("请输入账户名称（不超过 100 个字符）。")).toBeVisible();
+  expect(dialog.getByText("请输入 API Key。")).toBeVisible();
+  expect(create).not.toHaveBeenCalled();
+
+  await user.type(dialog.getByLabelText("名称"), "主账号");
+  const key = dialog.getByLabelText("API Key");
+  expect(key).toHaveAttribute("type", "password");
+  await user.type(key, "sk-ant-secret-1234");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith({
+      path: { provider: NATIVE.id },
+      body: {
+        account_label: "主账号",
+        auth_kind: "api_key",
+        api_key: "sk-ant-secret-1234",
+        status: "active",
+      },
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(await screen.findByText("••••1234")).toBeVisible();
+  expect(screen.queryByDisplayValue("sk-ant-secret-1234")).not.toBeInTheDocument();
+  expect(document.body.textContent).not.toContain("sk-ant-secret-1234");
+});
+
+it("rotates a key with a write-only input that starts empty", async () => {
+  const user = userEvent.setup();
+  const { update } = setup(NATIVE, [ACCOUNT]);
+  await user.click(await screen.findByRole("button", { name: "轮换 Key" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const key = dialog.getByLabelText("API Key");
+  expect(key).toHaveValue("");
+  expect(key).toHaveAttribute("placeholder", "当前末 4 位 1234，输入新的 Key 替换");
+  await user.type(key, "sk-new-9999");
+  await user.click(dialog.getByRole("button", { name: "轮换 Key" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      path: { provider: NATIVE.id, account: ACCOUNT.id },
+      body: { api_key: "sk-new-9999" },
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.queryByDisplayValue("sk-new-9999")).not.toBeInTheDocument();
+});
+
+it("keeps external connection accounts read-only", async () => {
+  setup({
+    ...NATIVE,
+    id: "mgw_ext",
+    plugin_key: "cliproxyapi",
+    provider_kind: "external_connector",
+  });
+  expect(
+    (await screen.findAllByText("外部连接的账户从外部平台同步，这里只读；请在外部平台中管理。"))
+      .length,
+  ).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: "添加账户" })).not.toBeInTheDocument();
+});

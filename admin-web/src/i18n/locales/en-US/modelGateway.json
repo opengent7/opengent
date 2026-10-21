@@ -1,0 +1,285 @@
+{
+  "gate": {
+    "title": "Tenant admins only",
+    "description": "Model gateway providers, accounts, the model catalog and route groups are available to tenant admins only."
+  },
+  "kinds": {
+    "native": "Native",
+    "external_connector": "External"
+  },
+  "plugins": {
+    "opengent": "OpenGent built-in",
+    "cliproxyapi": "CLIProxyAPI",
+    "new-api": "New API",
+    "sub2api": "Sub2API"
+  },
+  "pluginHelp": {
+    "native": "First-party: choose the upstream provider, then add upstream API keys under \"Accounts\" after saving. No extra deployment or management URL is needed.",
+    "external": "External service: enter the external platform's inference URL and credential; a management connection is optional. Accounts and groups are maintained on the external platform."
+  },
+  "upstreams": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "gemini": "Gemini",
+    "openai_compatible": "OpenAI compatible"
+  },
+  "protocols": {
+    "anthropic": "Anthropic Messages",
+    "chat": "Chat Completions",
+    "responses": "Responses"
+  },
+  "authKinds": {
+    "api_key": "API key",
+    "oauth_subscription": "OAuth subscription",
+    "device_code": "Device code",
+    "service_token": "Service token"
+  },
+  "sources": {
+    "manual": "Manual",
+    "discovered": "Discovered"
+  },
+  "strategies": {
+    "order": "In order"
+  },
+  "providerTabs": {
+    "accounts": "Accounts",
+    "models": "Model catalog"
+  },
+  "routeGroupTabs": {
+    "members": "Members",
+    "projects": "Projects",
+    "revisions": "Revisions"
+  },
+  "listSeparator": ", ",
+  "writeOnlyHelp": "Credentials are write-only: after saving only the last 4 characters are shown. You can replace them at any time.",
+  "keepKey": "Leave empty to keep (ends with {last4})",
+  "keyPlaceholder": "Leave empty to keep",
+  "currentKey": "Currently ends with {last4}; enter a new key to replace it",
+  "providers": {
+    "create": "Add provider or connection",
+    "edit": "Edit {name}",
+    "created": "Added",
+    "updated": "Saved",
+    "deleted": "Deleted",
+    "dialogDescription": "Native provider configs use the platform's built-in model gateway; external connections use an existing CLIProxyAPI, New API or Sub2API.",
+    "empty": "No provider configs or connections yet",
+    "emptyDescription": "Add a native provider config (OpenGent built-in) or an external gateway connection, then publish models in its catalog.",
+    "deleteTitle": "Delete provider config or connection",
+    "deleteDescription": "This deletes {name} with its accounts, model catalog and credentials. It cannot be deleted while route groups reference it.",
+    "officialUrl": "Official URL",
+    "hasManagement": "Management connection",
+    "noManagement": "No management connection",
+    "inAccounts": "Managed in accounts",
+    "upstreamUrlHelp": "Leave empty for the official URL. Loopback, link-local and cloud metadata addresses are not allowed.",
+    "compatibleUrlHelp": "An OpenAI-compatible upstream requires a URL.",
+    "managementLegend": "Management connection (optional)",
+    "managementHelp": "Used to sync accounts and models from the external platform. Provide the URL and credential together; it is stored separately from the inference credential. Clear the URL to remove it.",
+    "scopeRefHelp": "The isolation scope on the external platform reserved for this tenant (for example a dedicated group).",
+    "fields": {
+      "name": "Name",
+      "plugin": "Type",
+      "kind": "Source",
+      "endpoint": "Upstream / URL",
+      "credential": "Credential",
+      "projects": "Projects",
+      "status": "Status",
+      "enabled": "Enabled",
+      "upstream": "Upstream provider",
+      "upstreamUrl": "Upstream URL",
+      "inferenceUrl": "Inference URL",
+      "inferenceKey": "Inference credential",
+      "managementUrl": "Management URL",
+      "managementKey": "Management credential",
+      "scopeRef": "Isolation scope",
+      "backendVersion": "Backend version"
+    }
+  },
+  "accounts": {
+    "create": "Add account",
+    "edit": "Edit {name}",
+    "updated": "Saved",
+    "deleted": "Deleted",
+    "keySaved": "Saved; the credential ends with {last4}",
+    "rotate": "Rotate key",
+    "rotateTitle": "Rotate the API key of {name}",
+    "rotateDescription": "Enter a new upstream API key to replace the current credential. The old key is never shown and stops being used by the platform immediately.",
+    "dialogDescription": "Upstream API keys are write-only and stored as envelope-encrypted secrets that neither the secrets API nor instances can read.",
+    "empty": "No accounts yet",
+    "emptyDescription": "Add upstream API keys; requests routed to this provider config use these accounts.",
+    "externalNote": "Accounts of external connections are synced from the external platform and are read-only here; manage them there.",
+    "deleteTitle": "Delete account",
+    "deleteDescription": "This deletes the account {name} and its credential.",
+    "fields": {
+      "label": "Name",
+      "authKind": "Authentication",
+      "credential": "Credential",
+      "status": "Status",
+      "updatedAt": "Updated",
+      "apiKey": "API key",
+      "enabled": "Enabled"
+    }
+  },
+  "models": {
+    "create": "Add model",
+    "edit": "Edit {name}",
+    "created": "Added to the model catalog",
+    "updated": "Saved",
+    "deleted": "Deleted",
+    "dialogDescription": "Publish a backend model to the catalog; route groups can only select enabled catalog models.",
+    "empty": "The model catalog is empty",
+    "emptyDescription": "Add a backend model and set its public model name and supported protocols.",
+    "deleteTitle": "Delete model",
+    "deleteDescription": "This removes {name} from the model catalog. It cannot be deleted while route groups reference it.",
+    "backendHelp": "The model name on the upstream or external platform; cannot be changed later.",
+    "routeRefHelp": "The group or channel on the external platform; cannot be changed later. Leave empty for the default group.",
+    "contextHelp": "In tokens; leave empty if unknown.",
+    "fields": {
+      "slug": "Public model name",
+      "displayName": "Display name",
+      "backendModel": "Backend model",
+      "routeRef": "Backend group / channel",
+      "protocols": "Protocols",
+      "contextTokens": "Context length",
+      "source": "Source",
+      "status": "Status",
+      "enabled": "Enabled"
+    }
+  },
+  "routeGroups": {
+    "create": "New route group",
+    "edit": "Edit {name}",
+    "created": "Draft created",
+    "updated": "Saved",
+    "deleted": "Deleted",
+    "enable": "Enable",
+    "disable": "Disable",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "dialogDescription": "A route group maps a public model name to ordered backend members. It starts as a draft and takes effect after you add members and publish.",
+    "slugHelp": "The name members see when choosing a model; unique within the tenant.",
+    "empty": "No route groups yet",
+    "emptyDescription": "Create a route group to give a public model name ordered backend members.",
+    "deleteTitle": "Delete route group",
+    "deleteDescription": "This deletes {name} with its members and all revisions. A published route group must be disabled first.",
+    "neverPublished": "Not published",
+    "unpublishedChanges": "Unpublished changes",
+    "version": "v{n}",
+    "fields": {
+      "name": "Name",
+      "slug": "Public model name",
+      "description": "Description",
+      "status": "Status",
+      "members": "Members",
+      "draftVersion": "Draft version",
+      "publishedAt": "Published"
+    }
+  },
+  "members": {
+    "add": "Add member",
+    "addDescription": "Pick a connection, model and protocol from the model catalog. Save the draft afterwards.",
+    "save": "Save draft",
+    "saved": "Draft saved",
+    "discard": "Discard changes",
+    "unsaved": "You have unsaved changes. Save the draft before publishing.",
+    "help": "Tried in order: when a member is unavailable the next one is used. Changes only affect the draft until you publish.",
+    "empty": "No members yet",
+    "emptyDescription": "Add at least one member before publishing.",
+    "moveUp": "Move member {n} up",
+    "moveDown": "Move member {n} down",
+    "remove": "Remove member {n}",
+    "selectProvider": "Select a provider or connection",
+    "selectModel": "Select a model",
+    "noModels": "This connection has no enabled models in its catalog.",
+    "fields": {
+      "priority": "Order",
+      "provider": "Provider / connection",
+      "backendModel": "Backend model",
+      "protocol": "Protocol"
+    }
+  },
+  "projects": {
+    "title": "Projects",
+    "description": "Projects that may use this route group; all projects when unrestricted. Publishing checks that every member's connection covers these projects.",
+    "saved": "Projects saved"
+  },
+  "publish": {
+    "action": "Publish",
+    "title": "Publish {name}",
+    "description": "Draft v{version} ({count, plural, one {# member} other {# members}}) becomes a new immutable revision and is switched to immediately.",
+    "done": "Published revision #{n}",
+    "saveFirst": "Save the draft before publishing"
+  },
+  "revisions": {
+    "number": "#{n}",
+    "current": "Current",
+    "view": "View",
+    "deletedUser": "Deleted user",
+    "empty": "No revisions yet",
+    "emptyDescription": "Every publish keeps a complete snapshot here.",
+    "sheetTitle": "{name} · revision #{n}",
+    "sheetDescription": "Published {when} · strategy: {strategy}. Revisions are immutable.",
+    "fields": {
+      "revision": "Revision",
+      "members": "Members",
+      "publishedAt": "Published",
+      "publishedBy": "Published by"
+    }
+  },
+  "validation": {
+    "name": "Enter a name (up to 100 characters).",
+    "description": "The description can be up to 1000 characters.",
+    "url": "Enter a URL starting with http:// or https://.",
+    "upstreamProvider": "Select an upstream provider.",
+    "compatibleUrl": "An OpenAI-compatible upstream requires a URL.",
+    "inferenceUrl": "Enter the inference URL.",
+    "inferenceKey": "Enter the inference credential.",
+    "managementUrl": "A management credential needs a management URL.",
+    "managementKey": "A management URL needs a management credential.",
+    "accountLabel": "Enter an account name (up to 100 characters).",
+    "apiKey": "Enter an API key.",
+    "backendModel": "Enter a backend model name (no whitespace, quotes or backslashes; up to 256 characters).",
+    "modelSlug": "Public model names start with a letter or digit and contain only letters, digits and . _ : / @ + - (up to 128 characters).",
+    "protocols": "Select at least one protocol.",
+    "contextTokens": "Enter a whole number up to 100000000.",
+    "memberProvider": "Select a provider or connection.",
+    "memberModel": "Select a model.",
+    "memberProtocol": "Select a protocol.",
+    "memberDuplicate": "The same connection, model and protocol is already a member."
+  },
+  "errors": {
+    "providerSave": {
+      "CONFLICT": "The name is taken, or the connection is referenced by a route group and its URL or isolation scope cannot change (create a new connection instead).",
+      "INVALID_ARGUMENT": "Invalid input. Loopback, link-local and cloud metadata addresses are not allowed; provide the management URL and credential together.",
+      "UNAVAILABLE": "The platform has no secret master key configured, so credentials cannot be saved right now."
+    },
+    "providerDelete": {
+      "CONFLICT": "This connection is still referenced by a route group draft or its current revision. Remove those members from the route groups (and publish again) first."
+    },
+    "accountSave": {
+      "CONFLICT": "The account name is taken.",
+      "INVALID_ARGUMENT": "Invalid input. Accounts of external connections can only be synced from the external platform.",
+      "UNAVAILABLE": "The platform has no secret master key configured, so credentials cannot be saved right now."
+    },
+    "modelSave": {
+      "CONFLICT": "This backend model is already in the catalog."
+    },
+    "modelDelete": {
+      "CONFLICT": "This model is still referenced by a route group draft or its current revision. Remove it from the route groups first."
+    },
+    "routeGroupSave": {
+      "CONFLICT": "The name or public model name is taken, or another admin changed the draft. Refresh and try again."
+    },
+    "routeGroupDraft": {
+      "CONFLICT": "Another admin changed the draft; the latest version has been loaded. Review it and try again."
+    },
+    "routeGroupDelete": {
+      "INVALID_STATE": "Disable a published route group before deleting it."
+    },
+    "publish": {
+      "CONFLICT": "The draft changed after you opened it; the latest draft has been loaded. Review the members and publish again.",
+      "INVALID_STATE": "The draft cannot be published: member connections must exist and be enabled, their project scope must cover the route group's projects, and catalog entries must be enabled and support the chosen protocol. A disabled route group must be enabled first.",
+      "INVALID_STATE_MEMBER": "Member {n} cannot be published: its connection must exist and be enabled, its project scope must cover the route group's projects, and its catalog entry must be enabled and support the chosen protocol.",
+      "INVALID_ARGUMENT": "The draft is incomplete (for example it has no members) and cannot be published."
+    }
+  }
+}
