@@ -1,7 +1,7 @@
 # OpenGent 自有模型网关与外部插件设计及实施计划
 
 > 状态：进行中
-> 最后核对：2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
+> 最后核对：2026-10-21（§11 第 1–3 项已确认：D-076、D-077；网关以插件方式启用）。此前 2026-10-20（基线提交 70dd767；产品负责人 2026-10-20 确认方案后按当前代码核对：D-057/D-059 凭据代换、D-071 受信签发方、D-072 资源池只允许代换、用量 target_scope、API Token / 服务账号、t3code 平台模式现状；阶段 0 改为具体 PR 清单）
 > 关联代码：server/internal/gateway/credential.go、server/internal/service/credential.go、server/internal/service/model_provider.go、server/internal/domain/egress.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/adapter/、server/internal/app/gateway.go、server/internal/authz/authz.go、server/internal/store/migrations/00012_model_providers.sql、server/internal/store/migrations/20261018090000_model_provider_credential_mode.sql、server/internal/store/queries/model_providers.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/store/migrations/00027_usage.sql、server/api/openapi.yaml、admin-web/src/features/config/、admin-web/src/features/usage/、t3code/apps/server/src/opengent/、t3code/packages/contracts/src/environment.ts
 
 ## 1. 目标与结论
@@ -577,11 +577,11 @@ Admin Web 已有 `config/model-providers` 页面（`ProvidersPage.tsx`、`Provid
 
 ### 需要产品/架构评审确认
 
-以下每项给出推荐默认值；评审未改动时按默认值实施。第 1–3 项阻塞阶段 0 PR 1 的合并。
+以下每项给出推荐默认值；评审未改动时按默认值实施。第 1–3 项已由产品负责人 2026-10-21 确认（D-076、D-077），第 4–9 项按推荐默认值推进。
 
-1. **正文元数据红线（阻塞）**：AGENTS.md §3.6 与 D-057 第 5 条要求代换端点"不解析"正文，而按模型 slug 路由与 Token 计量必须在内存中读取请求的 `model` / `stream` 与响应的 `usage`。推荐默认：追加 D-076，只在模型网关路径（不含 `/p/` 代换路径）的内存中提取固定白名单字段，不保存、不记录其余内容，不做内容分析；白名单变更需要新决策。若不批准，网关只能按路径中的连接 ID 转发、不能按 slug 路由，Token 只能依赖外部服务的 usage API 对账。
-2. **实例内是否还需要虚拟 Key（阻塞）**：原方案（以及 D-057 第 7 条）设想"占位凭据换成虚拟 Key"。核对后发现实例证书已提供更强的实例级身份，占位凭据只在回环有效。推荐默认：实例流量继续用实例证书 + 占位凭据，不签发虚拟 Key；`model_virtual_keys` 与 `/me/model-keys` 推迟到 P1，只服务实例之外的调用方。
-3. **网关进程形态（阻塞）**：推荐默认：阶段 1 把 `server/internal/modelgateway` 挂在现有 `server/cmd/gateway` 的代换监听器上（复用 mTLS、`secrets.master_key` 与按实例限流），不新增 `server/cmd/model-gateway`；当共享执行隔离或资源用量需要时再拆独立进程（届时追加决策）。三个外部 connector 的 worker 进程仍按 §6.2 独立运行。
+1. **正文元数据红线（已确认，D-076）**：只在模型网关路径的内存中读取固定白名单字段，不保存、不记录其余内容，不做内容分析；`/p/` 代换路径不变。
+2. **实例内是否还需要虚拟 Key（已确认，D-077）**：不需要；实例流量继续用实例证书 + 占位凭据，虚拟 Key 推迟到 P1，只服务实例之外的调用方。
+3. **网关进程形态（已确认，D-077）**：`server/internal/modelgateway` 编入 `cmd/gateway`，挂在现有代换监听上（`/m/{协议}/…`），作为可选插件由部署配置与插件 manifest 启用，默认关闭；不新增 `cmd/model-gateway`。三个外部 connector 的 worker 进程仍按 §6.2 独立运行。
 4. **订阅 Provider 的首批名单**：推荐默认：首批只做 API Key 供应商（Anthropic、OpenAI 兼容），企业订阅（OAuth / 设备码）在阶段 1 后半按供应商条款逐个开放；授权地区与条款责任人由产品负责人指定。
 5. **成员能看到什么**：推荐默认：成员只看自己的请求数、Token 与失败数，不看费用；租户管理员能看到订阅账户的显示名，看不到外部账户标识；项目管理员看本项目聚合；审计员只读租户聚合。
 6. **`substitute` / `direct` 的去留**：推荐默认：两者都保留为"单连接"方式，不在首个网关版本强制迁移；新建订阅与第三方 Provider 只能用 `gateway`；`direct` 维持现有三重限制，是否下线到 P3 再评估。
