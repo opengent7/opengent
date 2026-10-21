@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,10 +26,11 @@ import (
 const testKey = "sk-real-secret-key-123456"
 
 type fakeResolver struct {
-	mu       sync.Mutex
-	upstream Upstream
-	deny     bool
-	calls    []string
+	mu           sync.Mutex
+	upstream     Upstream
+	deny         bool
+	denyProvider string
+	calls        []string
 }
 
 func (f *fakeResolver) ResolveCredential(_ context.Context, instanceID, serial, providerID string) (Upstream, error) {
@@ -36,7 +38,11 @@ func (f *fakeResolver) ResolveCredential(_ context.Context, instanceID, serial, 
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, instanceID+"|"+serial+"|"+providerID)
 	if f.deny {
-		return Upstream{}, ErrCredentialDenied
+		// 与 service 实现一致：拒绝时仍带归属（没有 Key 与地址）。
+		return Upstream{
+			TenantID: f.upstream.TenantID, ProjectID: f.upstream.ProjectID, UserID: f.upstream.UserID,
+			TargetScope: f.upstream.TargetScope, ProviderID: f.denyProvider,
+		}, ErrCredentialDenied
 	}
 	return f.upstream, nil
 }
@@ -109,8 +115,11 @@ func newCredEnv(t *testing.T, upstream *httptest.Server, bearer bool) *credEnv {
 	}
 	base, _ := url.Parse(upstream.URL + "/v1")
 	e := &credEnv{
-		ca:       ca,
-		resolver: &fakeResolver{upstream: Upstream{TenantID: "tnt_x", BaseURL: base, Bearer: bearer, Key: testKey}},
+		ca: ca,
+		resolver: &fakeResolver{upstream: Upstream{
+			TenantID: "tnt_x", ProjectID: "prj_x", UserID: "usr_x", TargetScope: "platform", ProviderID: "mdp_1",
+			BaseURL: base, Bearer: bearer, Key: testKey,
+		}},
 		renewer:  &fakeRenewer{},
 		logs:     &syncBuf{},
 		instance: ids.New(ids.Instance),
@@ -354,4 +363,173 @@ func TestCredentialProxyRenewsInstanceCertificates(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("renewal of a replaced certificate: %d", resp.StatusCode)
 	}
+}
+
+type fakeUsageSink struct {
+	events chan ModelRequestEvent
+	err    error
+}
+
+func (f *fakeUsageSink) RecordModelRequest(ctx context.Context, e ModelRequestEvent) error {
+	if ctx.Err() != nil {
+		return ctx.Err() // 记账的 ctx 必须脱离请求取消
+	}
+	f.events <- e
+	return f.err
+}
+
+// TestCredentialProxyRecordsModelRequests 覆盖模型请求账本（M6 L 阶段 0）：每个请求在响应结束后记一条只有元数据的事件，
+// 被拒绝的请求也记；事件中没有正文与请求头的值；写入失败不影响响应。
+func TestCredentialProxyRecordsModelRequests(t *testing.T) {
+	const prompt, answer, headerValue = "secret prompt", "secret answer", "custom-header-value"
+	type want struct {
+		code                 int32
+		status, errorClass   string
+		provider, path       string
+		bytesIn, minBytesOut int64
+		aborted              bool
+	}
+	cases := []struct {
+		name     string
+		upstream func(w http.ResponseWriter, r *http.Request)
+		closed   bool // 上游不可达
+		deny     bool
+		denyProv string
+		abort    bool // 客户端读到第一块后断开
+		sinkErr  error
+		path     string
+		want     want
+	}{
+		{
+			name:     "success",
+			upstream: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) },
+			path:     "/p/mdp_1/v1/messages",
+			want:     want{code: 200, status: "succeeded", errorClass: "none", provider: "mdp_1", path: "messages", bytesIn: int64(len(prompt)), minBytesOut: int64(len(answer))},
+		},
+		{
+			name:     "upstream 5xx",
+			upstream: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, answer, http.StatusServiceUnavailable) },
+			path:     "/p/mdp_1/chat/completions",
+			want:     want{code: 503, status: "failed", errorClass: "upstream_http", provider: "mdp_1", path: "chat_completions", bytesIn: int64(len(prompt)), minBytesOut: 1},
+		},
+		{
+			name:   "upstream unreachable",
+			closed: true,
+			path:   "/p/mdp_1/responses",
+			want:   want{code: 502, status: "failed", errorClass: "upstream_unreachable", provider: "mdp_1", path: "responses"},
+		},
+		{
+			name: "client abort",
+			upstream: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: first\n\n")
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			},
+			abort: true,
+			path:  "/p/mdp_1/v1/messages",
+			want:  want{code: 200, status: "aborted", errorClass: "client_aborted", provider: "mdp_1", path: "messages", bytesIn: int64(len(prompt)), minBytesOut: 1, aborted: true},
+		},
+		{
+			name: "denied without provider",
+			deny: true,
+			path: "/p/mdp_unknown/v1/messages",
+			want: want{code: 403, status: "denied", errorClass: "denied", path: "messages"},
+		},
+		{
+			name:     "denied for project",
+			deny:     true,
+			denyProv: "mdp_1",
+			path:     "/p/mdp_1/models",
+			want:     want{code: 403, status: "denied", errorClass: "denied", provider: "mdp_1", path: "models"},
+		},
+		{
+			name:     "sink error keeps the response",
+			upstream: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) },
+			sinkErr:  errors.New("database unavailable"),
+			path:     "/p/mdp_1/v1/messages",
+			want:     want{code: 200, status: "succeeded", errorClass: "none", provider: "mdp_1", path: "messages", bytesIn: int64(len(prompt)), minBytesOut: int64(len(answer))},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := tc.upstream
+			if handler == nil {
+				handler = func(http.ResponseWriter, *http.Request) { t.Error("upstream must not be called") }
+			}
+			upstream := httptest.NewTLSServer(http.HandlerFunc(handler))
+			defer upstream.Close()
+			e := newCredEnv(t, upstream, true)
+			if tc.closed {
+				upstream.Close()
+			}
+			e.resolver.deny, e.resolver.denyProvider = tc.deny, tc.denyProv
+			sink := &fakeUsageSink{events: make(chan ModelRequestEvent, 1), err: tc.sinkErr}
+			e.proxy.Usage = sink
+			e.proxy.Clock = clock.Real{}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, e.srv.URL+tc.path, strings.NewReader(prompt))
+			req.Header.Set("Authorization", "Bearer og-ph-placeholder")
+			req.Header.Set("X-Custom", headerValue)
+			resp, err := e.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if int32(resp.StatusCode) != tc.want.code { //nolint:gosec // HTTP 状态码
+				t.Fatalf("status %d, want %d", resp.StatusCode, tc.want.code)
+			}
+			if tc.abort {
+				line, _ := bufio.NewReader(resp.Body).ReadString('\n')
+				if line != "data: first\n" {
+					t.Fatalf("first chunk %q", line)
+				}
+				cancel()
+			} else if b, _ := io.ReadAll(resp.Body); tc.want.code == 200 && string(b) != answer {
+				t.Fatalf("response body %q", b)
+			}
+			_ = resp.Body.Close()
+
+			var ev ModelRequestEvent
+			select {
+			case ev = <-sink.events:
+			case <-time.After(5 * time.Second):
+				t.Fatal("no model request event")
+			}
+			w := tc.want
+			if ev.StatusCode != w.code || ev.Status != w.status || ev.ErrorClass != w.errorClass || ev.ProviderID != w.provider ||
+				ev.ProtocolPath != w.path || ev.Method != http.MethodPost || ev.ClientAborted != w.aborted ||
+				ev.BytesIn != w.bytesIn || ev.BytesOut < w.minBytesOut || ev.LatencyMS < 0 {
+				t.Fatalf("event %+v, want %+v", ev, w)
+			}
+			if ev.TenantID != "tnt_x" || ev.ProjectID != "prj_x" || ev.UserID != "usr_x" || ev.InstanceID != e.instance ||
+				ev.TargetScope != "platform" || !strings.HasPrefix(ev.RequestID, "lrq_") || ev.OccurredAt.IsZero() {
+				t.Fatalf("event attribution %+v", ev)
+			}
+			dump := fmt.Sprintf("%#v", ev)
+			for _, leaked := range []string{prompt, answer, headerValue, "og-ph-", testKey, "Bearer", tc.path} {
+				if strings.Contains(dump, leaked) {
+					t.Fatalf("event leaks %q: %s", leaked, dump)
+				}
+			}
+			if tc.sinkErr != nil {
+				eventually(t, func() bool { return strings.Contains(e.logs.String(), "record model request") })
+				if strings.Contains(e.logs.String(), prompt) || strings.Contains(e.logs.String(), testKey) {
+					t.Fatalf("logs leak content:\n%s", e.logs.String())
+				}
+			}
+		})
+	}
+}
+
+func eventually(t *testing.T, cond func() bool) {
+	t.Helper()
+	for range 100 {
+		if cond() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("condition not met")
 }

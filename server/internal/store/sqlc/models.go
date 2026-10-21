@@ -467,6 +467,75 @@ type LifecyclePolicy struct {
 	InstanceID      pgtype.Text
 }
 
+type LlmUsageEvent struct {
+	EventID               string
+	EventKind             string
+	RequestID             string
+	AttemptID             pgtype.Text
+	TenantID              string
+	ProjectID             string
+	UserID                string
+	InstanceID            string
+	CallerKind            string
+	TargetScope           string
+	VirtualKeyID          pgtype.Text
+	RouteID               pgtype.Text
+	RouteGroupID          pgtype.Text
+	RevisionID            pgtype.Text
+	ProviderID            pgtype.Text
+	BackendRequestID      pgtype.Text
+	AccountID             pgtype.Text
+	RequestedModel        pgtype.Text
+	ServedModel           pgtype.Text
+	InputTokens           pgtype.Int8
+	OutputTokens          pgtype.Int8
+	CacheReadTokens       pgtype.Int8
+	CacheWriteTokens      pgtype.Int8
+	UsageStatus           string
+	Status                string
+	ErrorClass            string
+	Method                string
+	ProtocolPath          string
+	StatusCode            int32
+	LatencyMs             int64
+	BytesIn               int64
+	BytesOut              int64
+	ClientAborted         bool
+	PriceSnapshot         []byte
+	CostAmount            pgtype.Numeric
+	CostCurrency          pgtype.Text
+	CostBasis             pgtype.Text
+	CostStatus            pgtype.Text
+	CostSource            pgtype.Text
+	RawAmount             pgtype.Numeric
+	RawUnit               pgtype.Text
+	ConversionRuleVersion pgtype.Text
+	OccurredAt            pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
+type LlmUsageHourly struct {
+	ID           string
+	TenantID     string
+	UserID       string
+	ProjectID    string
+	InstanceID   string
+	ProviderID   pgtype.Text
+	Model        pgtype.Text
+	TargetScope  string
+	PeriodStart  pgtype.Timestamptz
+	RequestCount int64
+	FailedCount  int64
+	DeniedCount  int64
+	AbortedCount int64
+	LatencyMs    int64
+	BytesIn      int64
+	BytesOut     int64
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type McpServer struct {
 	ID               string
 	TenantID         string

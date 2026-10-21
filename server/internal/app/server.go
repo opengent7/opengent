@@ -160,8 +160,9 @@ type Server struct {
 // eventPruneInterval 是清理过期事件的间隔。
 const eventPruneInterval = 10 * time.Minute
 
-// pruneEvents 定期删除超过保留期的实例事件与出站拦截记录，直到 ctx 结束。多副本同时执行也无害（删除是幂等的）。
+// pruneEvents 定期删除超过保留期的实例事件、用量（含模型请求账本）与出站拦截记录，直到 ctx 结束。多副本同时执行也无害（删除是幂等的）。
 func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
+	llmUsage := service.NewLLMUsageService(db, logger)
 	ticker := time.NewTicker(eventPruneInterval)
 	defer ticker.Stop()
 	for {
@@ -181,6 +182,11 @@ func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
 				logger.WarnContext(ctx, "prune usage", "error", err)
 			} else if n > 0 {
 				logger.DebugContext(ctx, "pruned usage", "count", n)
+			}
+			if n, err := llmUsage.PruneUsage(ctx, clock.Real{}.Now()); err != nil {
+				logger.WarnContext(ctx, "prune model usage", "error", err)
+			} else if n > 0 {
+				logger.DebugContext(ctx, "pruned model usage", "count", n)
 			}
 			if n, err := service.PruneEgressBlocks(ctx, db, clock.Real{}.Now()); err != nil {
 				logger.WarnContext(ctx, "prune egress blocks", "error", err)
@@ -471,7 +477,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	caps.SetEgress(egressSvc)
 	usage := service.NewUsageService(db, logger.With("component", "usage"))
 	usage.SetAudit(rec)
-	lc.Controller.SetUsageRoller(usage)
+	// 资源用量与模型请求账本共用同一个 River 周期任务（M6 L 阶段 0）。
+	lc.Controller.SetUsageRoller(usageRollers{usage, service.NewLLMUsageService(db, logger.With("component", "llm-usage"))})
 	api.Usage = usage
 	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)
 	idle := service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle"))
@@ -732,4 +739,17 @@ func idpEndpoints(c config.IDP) idp.Endpoints {
 		}
 	}
 	return ep
+}
+
+// usageRollers 让同一个 River 用量汇总任务依次汇总多个账本；一个失败不影响其他账本，错误合并返回（任务重试）。
+type usageRollers []lifecycle.UsageRoller
+
+func (rs usageRollers) RollupUsage(ctx context.Context, now time.Time) error {
+	var errs []error
+	for _, r := range rs {
+		if err := r.RollupUsage(ctx, now); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

@@ -37,12 +37,18 @@ func NewCredentialService(st Store, box *secret.Box) *CredentialService {
 
 var _ gateway.CredentialResolver = (*CredentialService)(nil)
 
-// ResolveCredential 实现 gateway.CredentialResolver。
+// ResolveCredential 实现 gateway.CredentialResolver。实例身份确定后，返回值即使在拒绝或出错时也带上请求归属（租户、
+// 项目、实例所有者、target_scope），供 Gateway 写模型请求账本；只有找到供应商时才带 ProviderID；Key 只在成功时填写。
 func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, certSerial, providerID string) (gateway.Upstream, error) {
 	var inst sqlc.GetInstanceCredentialIdentityRow
+	var onPool bool
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
-		inst, err = q.GetInstanceCredentialIdentity(ctx, instanceID)
+		if inst, err = q.GetInstanceCredentialIdentity(ctx, instanceID); err != nil || !inst.TargetID.Valid {
+			return err
+		}
+		// 资源池实例（M6 R）的用量按 platform 记，与 usage_records.target_scope 一致。
+		onPool, err = q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -51,9 +57,13 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 	if err != nil {
 		return gateway.Upstream{}, fmt.Errorf("load instance %s: %w", instanceID, err)
 	}
+	meta := gateway.Upstream{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: inst.OwnerID, TargetScope: domain.LLMTargetTenant}
+	if onPool {
+		meta.TargetScope = domain.LLMTargetPlatform
+	}
 	if inst.TunnelCertSerial == "" || inst.TunnelCertSerial != certSerial ||
 		!slices.Contains(domain.RunningStates(), inst.State) {
-		return gateway.Upstream{}, gateway.ErrCredentialDenied
+		return meta, gateway.ErrCredentialDenied
 	}
 	var p sqlc.GetModelProviderWithKeyRow
 	err = s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
@@ -62,13 +72,14 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return gateway.Upstream{}, gateway.ErrCredentialDenied
+		return meta, gateway.ErrCredentialDenied
 	}
 	if err != nil {
-		return gateway.Upstream{}, fmt.Errorf("load model provider %s: %w", providerID, err)
+		return meta, fmt.Errorf("load model provider %s: %w", providerID, err)
 	}
+	meta.ProviderID = p.ID
 	if !domain.ProjectAllowed(p.AllowedProjectIds, inst.ProjectID) || !domain.ProjectAllowed(p.KeyAllowedProjectIds, inst.ProjectID) {
-		return gateway.Upstream{}, gateway.ErrCredentialDenied
+		return meta, gateway.ErrCredentialDenied
 	}
 	keyEnc, purpose := p.KeyEnc, secretPurpose(p.TenantID, p.SecretID.String)
 	if !p.SecretID.Valid {
@@ -76,7 +87,7 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 	}
 	key, err := s.box.Open(keyEnc, purpose)
 	if err != nil {
-		return gateway.Upstream{}, fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
+		return meta, fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
 	}
 	raw := p.BaseUrl
 	if raw == "" {
@@ -84,9 +95,9 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 	}
 	base, err := url.Parse(raw)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
-		return gateway.Upstream{}, fmt.Errorf("model provider %s has an invalid base URL", p.ID)
+		return meta, fmt.Errorf("model provider %s has an invalid base URL", p.ID)
 	}
 	// 与直接注入时 Agent 的行为一致（claudecode 适配器）：Anthropic 官方地址用 x-api-key，兼容接口与 OpenAI 用 Bearer。
-	bearer := p.Type != domain.ModelProviderAnthropic || p.BaseUrl != ""
-	return gateway.Upstream{TenantID: inst.TenantID, BaseURL: base, Bearer: bearer, Key: string(key)}, nil
+	meta.BaseURL, meta.Bearer, meta.Key = base, p.Type != domain.ModelProviderAnthropic || p.BaseUrl != "", string(key)
+	return meta, nil
 }

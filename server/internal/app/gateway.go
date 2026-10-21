@@ -377,6 +377,9 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 		Limiter:   ratelimit.NewMemory(credentialRateLimit, time.Minute, clk),
 		Transport: http.DefaultTransport.(*http.Transport).Clone(),
 		Logger:    logger,
+		// 模型请求账本（M6 L 阶段 0）：每个请求结束后写一条元数据事件。
+		Usage: service.NewLLMUsageService(db, logger.With("component", "llm-usage")),
+		Clock: clk,
 	}
 	lis, err := net.Listen("tcp", cfg.Tunnel.CredentialListenAddr)
 	if err != nil {

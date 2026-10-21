@@ -12,6 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
 )
 
@@ -19,13 +22,50 @@ import (
 // 项目使用。代换端点对这些情形一律返回 403，不区分原因。
 var ErrCredentialDenied = errors.New("credential substitution denied")
 
-// Upstream 是一次代换的目标：供应商地址与真实认证。Key 是明文，只在本次请求中使用，不得记录。
+// Upstream 是一次代换的目标：供应商地址与真实认证，以及写模型请求账本用的归属。Key 是明文，只在本次请求中使用，不得记录。
+// 解析方拒绝或出错时仍可返回归属字段（Key 为空），这样被拒绝的请求也能记入账本。
 type Upstream struct {
-	TenantID string
-	BaseURL  *url.URL
+	TenantID  string
+	ProjectID string
+	// UserID 是实例所有者（D-066：实例不归属服务账号）。
+	UserID string
+	// TargetScope 为 tenant 或 platform（资源池实例）。
+	TargetScope string
+	// ProviderID 只有在找到供应商时才填写；路径中的 ID 不存在时为空。
+	ProviderID string
+	BaseURL    *url.URL
 	// Bearer 为 true 时写入 Authorization: Bearer，否则写入 x-api-key（Anthropic 官方地址）。
 	Bearer bool
 	Key    string
+}
+
+// UsageSink 接收模型请求的终态元数据（M6 L 阶段 0，service 层实现）。
+type UsageSink interface {
+	RecordModelRequest(ctx context.Context, event ModelRequestEvent) error
+}
+
+// ModelRequestEvent 是一次模型请求的终态元数据。只有归属、状态、耗时与字节数：不含请求 / 响应正文、任何请求头的值与
+// 完整路径（ProtocolPath 只是路径类别）。
+type ModelRequestEvent struct {
+	RequestID   string
+	TenantID    string
+	ProjectID   string
+	UserID      string
+	InstanceID  string
+	TargetScope string
+	ProviderID  string
+	// Status 与 ErrorClass 取 domain.LLMStatus* / domain.LLMError*。
+	Status       string
+	ErrorClass   string
+	Method       string
+	ProtocolPath string
+	// StatusCode 是写给实例的状态码。
+	StatusCode    int32
+	LatencyMS     int64
+	BytesIn       int64
+	BytesOut      int64
+	ClientAborted bool
+	OccurredAt    time.Time
 }
 
 // CredentialResolver 按实例证书与路径中的供应商找到代换目标（service 层实现）。
@@ -47,7 +87,7 @@ type RateLimiter interface {
 //
 //   - `/p/{provider}/{path...}`：按证书中的实例与路径中的供应商找到真实 Key，剥离实例发来的占位凭据，写入真实认证头，
 //     转发到供应商地址。请求与响应正文只流式转发（SSE 立即刷新、WebSocket 升级直通），不记录、不保存、不解析；日志只有
-//     实例、供应商、状态码、耗时与字节数。
+//     实例、供应商、状态码、耗时与字节数。响应结束后向 Usage 写一条同样只有元数据的模型请求事件（M6 L 阶段 0）。
 //   - `POST /v1/certificate`：节点型目标的实例没有隧道，经这里续期实例证书（请求体为 CSR 的 DER）。
 //
 // 每次请求都重新校验实例与供应商，供应商变更、解绑与实例停止立即生效；真实 Key 不在请求之外缓存。
@@ -60,6 +100,12 @@ type CredentialProxy struct {
 	Limiter   RateLimiter
 	Transport http.RoundTripper
 	Logger    *slog.Logger
+	// Usage 在每个请求结束后记录一条模型请求事件；为 nil 时不记录。写入失败只记日志，不影响响应。
+	Usage UsageSink
+	// UsageTimeout 是写一条事件的超时（默认 5 秒）。
+	UsageTimeout time.Duration
+	// Clock 是事件时间的来源；为 nil 时用系统时钟。
+	Clock clock.Clock
 }
 
 // 代换端点剥离的认证头：实例发来的只是占位凭据。
@@ -96,24 +142,29 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	start := time.Now()
 	up, err := p.Resolver.ResolveCredential(r.Context(), instanceID, serial, providerID)
+	rec := modelRequest{proxy: p, r: r, up: up, instanceID: instanceID, rest: rest, start: start}
 	if errors.Is(err, ErrCredentialDenied) {
 		p.Logger.WarnContext(r.Context(), "credential substitution denied", "instance_id", instanceID, "provider_id", providerID)
 		http.Error(w, "credential substitution denied", http.StatusForbidden)
+		rec.record(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, 0, 0)
 		return
 	}
 	if err != nil {
 		p.Logger.ErrorContext(r.Context(), "resolve credential", "instance_id", instanceID, "provider_id", providerID, "error", err)
 		http.Error(w, "credential substitution unavailable", http.StatusServiceUnavailable)
+		rec.record(http.StatusServiceUnavailable, domain.LLMStatusFailed, domain.LLMErrorInternal, 0, 0)
 		return
 	}
 	target, ok := joinUnder(up.BaseURL, rest)
 	if !ok {
 		http.Error(w, "invalid path", http.StatusBadRequest)
+		rec.record(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, 0, 0)
 		return
 	}
-	start := time.Now()
 	cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
+	proxyFailed := false
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL = target
@@ -132,6 +183,7 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		FlushInterval: -1,
 		Transport:     p.Transport,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			proxyFailed = true
 			// 错误中可能带目标地址，不含 Key；不把细节返回给实例。
 			p.Logger.WarnContext(r.Context(), "model provider unreachable", "instance_id", instanceID, "provider_id", providerID, "error", err)
 			w.WriteHeader(http.StatusBadGateway)
@@ -140,10 +192,65 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body := &countingReader{ReadCloser: r.Body}
 	r.Body = body
+	// 响应开始后上游或客户端中断时，ReverseProxy 以 http.ErrAbortHandler panic：先记账再继续 panic，让 net/http 断开连接。
+	defer func() {
+		v := recover()
+		clientGone := r.Context().Err() != nil
+		outcome, errorClass := domain.LLMOutcome(cw.status, proxyFailed, v != nil, clientGone)
+		rec.record(cw.status, outcome, errorClass, body.n, cw.n)
+		p.Logger.InfoContext(r.Context(), "model request",
+			"instance_id", instanceID, "tenant_id", up.TenantID, "provider_id", providerID, "method", r.Method,
+			"status", cw.status, "outcome", outcome, "duration_ms", time.Since(rec.start).Milliseconds(),
+			"bytes_in", body.n, "bytes_out", cw.n)
+		if v != nil {
+			panic(v)
+		}
+	}()
 	rp.ServeHTTP(cw, r)
-	p.Logger.InfoContext(r.Context(), "model request",
-		"instance_id", instanceID, "tenant_id", up.TenantID, "provider_id", providerID, "method", r.Method,
-		"status", cw.status, "duration_ms", time.Since(start).Milliseconds(), "bytes_in", body.n, "bytes_out", cw.n)
+}
+
+// modelRequest 收集一次代换请求写账本所需的信息。
+type modelRequest struct {
+	proxy      *CredentialProxy
+	r          *http.Request
+	up         Upstream
+	instanceID string
+	rest       string
+	start      time.Time
+}
+
+// record 在响应结束后写一条模型请求事件：使用脱离请求取消、带超时的 ctx（客户端断开后仍能写入）；失败只记 Warn，
+// 不影响已经发出的响应。没有归属（实例不存在等）时不记录。
+func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn, bytesOut int64) {
+	p := m.proxy
+	if p.Usage == nil || m.up.TenantID == "" || m.up.ProjectID == "" || m.up.UserID == "" {
+		return
+	}
+	timeout := p.UsageTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.r.Context()), timeout)
+	defer cancel()
+	now := time.Now()
+	if p.Clock != nil {
+		now = p.Clock.Now()
+	}
+	scope := m.up.TargetScope
+	if scope == "" {
+		scope = domain.LLMTargetTenant
+	}
+	e := ModelRequestEvent{
+		RequestID: ids.New(ids.ModelRequest), TenantID: m.up.TenantID, ProjectID: m.up.ProjectID, UserID: m.up.UserID,
+		InstanceID: m.instanceID, TargetScope: scope, ProviderID: m.up.ProviderID,
+		Status: outcome, ErrorClass: errorClass, Method: domain.LLMMethod(m.r.Method), ProtocolPath: domain.LLMProtocolPath(m.rest),
+		StatusCode: int32(statusCode), //nolint:gosec // HTTP 状态码在 int32 范围内
+		LatencyMS:  time.Since(m.start).Milliseconds(), BytesIn: bytesIn, BytesOut: bytesOut,
+		ClientAborted: outcome == domain.LLMStatusAborted, OccurredAt: now.UTC(),
+	}
+	if err := p.Usage.RecordModelRequest(ctx, e); err != nil {
+		p.Logger.WarnContext(ctx, "record model request", "instance_id", m.instanceID, "request_id", e.RequestID, "error", err)
+	}
 }
 
 // renew 续期实例证书：先登记新序列号（只有当前证书可以换新、实例未删除），成功后才交出新证书。
