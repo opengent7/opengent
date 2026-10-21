@@ -16,11 +16,60 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
 // ErrModelRouteNotFound 表示请求的模型不是租户已发布的路由组，或路由组不允许实例所在的项目使用。模型网关对这些情形一律
 // 返回 404，不区分原因（不泄露其他项目的路由组是否存在）。
 var ErrModelRouteNotFound = errors.New("model route not found")
+
+// errAttemptNotPersisted 表示调用上游之前没能写入尝试记录：此时不调用上游（"调用前持久"，plan §5.4），请求以 503 结束。
+var errAttemptNotPersisted = errors.New("model attempt not persisted")
+
+// AttemptRecorder 持久化模型网关的上游尝试（llm_attempts，service 层实现），在尝试所属租户的作用域内写入。
+type AttemptRecorder interface {
+	// StartAttempt 在调用上游之前写入一条 dispatching 记录；返回错误时 Host 不调用上游。
+	StartAttempt(ctx context.Context, a ModelAttempt) error
+	// FinishAttempt 把尝试改为终态（只改 dispatching / unknown 的记录）。最后一条尝试通常随请求终态事件一起提交
+	// （ModelRequestEvent.FinalAttempt），只有事件没有写入时才单独调用。
+	FinishAttempt(ctx context.Context, r ModelAttemptResult) error
+}
+
+// ModelAttempt 是一次上游尝试开始时的元数据：归属、路由组与版本、连接与账户、请求的模型 slug。不含正文、请求头与凭据。
+type ModelAttempt struct {
+	AttemptID string
+	RequestID string
+	// AttemptNo 是同一请求中真正发往上游的第几次尝试（从 1 开始）。
+	AttemptNo      int
+	TenantID       string
+	ProjectID      string
+	UserID         string
+	InstanceID     string
+	TargetScope    string
+	RouteGroupID   string
+	RevisionID     string
+	ProviderID     string
+	AccountID      string
+	RequestedModel string
+	StartedAt      time.Time
+}
+
+// ModelAttemptResult 是一次上游尝试的终态。
+type ModelAttemptResult struct {
+	TenantID  string
+	RequestID string
+	AttemptID string
+	// Status 为 succeeded / failed / aborted，ErrorClass 取 domain.LLMError*（与请求终态同一套分类）。
+	Status     string
+	ErrorClass string
+	// StatusCode 是上游的状态码（成功时为写给实例的状态码）；没有上游响应时为 0。
+	StatusCode int32
+	// Wrote 表示已经向实例写出了字节；FirstByteMS 是从发出到写出首字节的耗时（没有写出时为 0）。
+	Wrote       bool
+	FirstByteMS int64
+	LatencyMS   int64
+	FinishedAt  time.Time
+}
 
 // ModelGateway 是模型网关路径（`/m/{protocol}/…`，M6 L，D-077）的 Host：配置来自 config.ModelGateway，依赖由 app 注入。
 type ModelGateway struct {
@@ -37,6 +86,9 @@ type ModelGateway struct {
 	// AccountLimits 是账户的同时请求数与每分钟请求数上限的默认值（0 为不限）；账户自己设置了限制时以账户为准
 	// （ModelRoute.AccountLimits）。
 	AccountLimits route.Limits
+	// Attempts 持久化每次上游尝试（调用前写 dispatching，结束后写终态）；写入失败时拒绝调用上游并返回 503。为 nil 时不记录
+	// （只在测试中；应用组装时总是注入）。
+	Attempts AttemptRecorder
 }
 
 // ModelRouteResolver 为模型网关解析路由（service 层实现）。两个方法都在调用方的租户作用域内查询，每次请求都查库校验，
@@ -93,9 +145,12 @@ func (g *ModelGateway) attempts() int {
 //  2. 读取请求体（大小与读取时限受 Limits 约束），只经 meter.ReadRequestMeta 取 model 与 stream（D-076）。
 //  3. 按 model 解析租户已发布的路由组版本（不在允许的项目内同样 404），展开为"成员 × 账户"候选，排除客户端协议无法转换到的
 //     上游协议与未注册插件的连接；按租户路由状态排序（冷却、沉底、会话粘连）。
-//  4. 依次尝试：每次尝试前才解密该账户的上游凭据（只在内存中），调用插件；首字节之前的可切换失败按顺序有界切换
-//     （route.Dispatch）。全部失败时按客户端协议写 OpenGent 的固定错误（上游错误正文不回显）。
-//  5. 写一条请求账本事件：最终尝试的连接与账户、路由组与版本、请求与回答的模型、上游响应 ID 与 meter 提取的 Token。
+//  4. 依次尝试：每次尝试前才解密该账户的上游凭据（只在内存中），在租户作用域写入一条 dispatching 尝试记录（写不进去就
+//     不调用上游，请求以 503 结束），调用插件；首字节之前的可切换失败按顺序有界切换（route.Dispatch），每次切换是同一
+//     request_id 下的一条新尝试，上一条在下一条开始前写为终态。全部失败时按客户端协议写 OpenGent 的固定错误（上游错误正文
+//     不回显）。
+//  5. 写一条请求账本事件：最终尝试的连接与账户、路由组与版本、请求与回答的模型、上游响应 ID 与 meter 提取的 Token；最后
+//     一条尝试的终态与事件在同一事务提交。进程在此之前崩溃时尝试保持 dispatching，由周期任务标为 unknown。
 //
 // 正文只在本请求的内存中（用于协议转换与会话前缀哈希，D-078），不进入日志、事件与错误；上游 Key 只在 Gateway 内存中。
 func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Request, instanceID, serial, rest string) {
@@ -112,6 +167,7 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	start := time.Now()
 	caller, err := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
 	rec := modelRequest{proxy: p, r: r, up: caller, instanceID: instanceID, path: domain.LLMPathModelGateway, start: start}
+	rec.gateway.RequestID = ids.New(ids.ModelRequest)
 	cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
 	var (
 		status              int
@@ -120,7 +176,10 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		attempts            int
 	)
 	defer func() {
-		rec.record(status, outcome, errorClass, bytesIn, cw.n)
+		if !rec.record(status, outcome, errorClass, bytesIn, cw.n) && rec.gateway.FinalAttempt != nil {
+			// the terminal event was not written: still close the last attempt (left dispatching it would turn unknown)
+			g.finishAttempt(r.Context(), p, rec.gateway.FinalAttempt)
+		}
 		p.Logger.InfoContext(r.Context(), "model gateway request",
 			"instance_id", instanceID, "tenant_id", caller.TenantID, "protocol", string(proto), "method", r.Method,
 			"status", status, "outcome", outcome, "error_class", errorClass, "route_group_id", rec.gateway.RouteGroupID,
@@ -197,7 +256,13 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	}
 	ordered := state.Order(rt.Strategy, rt.RevisionID, cands, sticky)
 
-	var last modelgateway.CallResult
+	var (
+		last modelgateway.CallResult
+		// called 是真正发往上游的尝试数（有持久记录的尝试），lastCalled 是其中最后一个。
+		called       int
+		lastCalled   route.Candidate
+		notPersisted bool
+	)
 	out := state.Dispatch(r.Context(), ordered, g.attempts(), func(ctx context.Context, c route.Candidate) (bool, error) {
 		cred, err := g.Routes.ModelCredential(ctx, caller.TenantID, c.ProviderID, c.AccountID)
 		switch {
@@ -211,18 +276,52 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 			last = modelgateway.CallResult{}
 			return false, modelgateway.NewError(modelgateway.ErrorInternal, 0, nil)
 		}
+		// the previous attempt failed before its first byte: close it before the next one starts
+		if prev := rec.gateway.FinalAttempt; prev != nil {
+			g.finishAttempt(ctx, p, prev)
+			rec.gateway.FinalAttempt = nil
+		}
+		attempt := ModelAttempt{
+			AttemptID: ids.New(ids.LLMAttempt), RequestID: rec.gateway.RequestID, AttemptNo: called + 1,
+			TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, InstanceID: instanceID,
+			TargetScope: targetScope(caller), RouteGroupID: rt.RouteGroupID, RevisionID: rt.RevisionID,
+			ProviderID: c.ProviderID, AccountID: c.AccountID, RequestedModel: meta.Model, StartedAt: p.now().UTC(),
+		}
+		if err := g.startAttempt(ctx, p, attempt); err != nil {
+			last = modelgateway.CallResult{}
+			if ctx.Err() != nil {
+				return false, modelgateway.NewError(modelgateway.ErrorClientAborted, 0, ctx.Err())
+			}
+			p.Logger.ErrorContext(ctx, "persist model gateway attempt", "tenant_id", caller.TenantID,
+				"request_id", attempt.RequestID, "provider_id", c.ProviderID, "account_id", c.AccountID, "error", err)
+			notPersisted = true
+			return false, modelgateway.NewError(modelgateway.ErrorInternal, 0, errAttemptNotPersisted)
+		}
+		called, lastCalled = called+1, c
+		sent := time.Now()
 		res, err := g.Plugins[c.PluginKey].Call(ctx, modelgateway.CallRequest{
 			Upstream: modelgateway.Upstream{BaseURL: rt.BaseURLs[c.ProviderID], Protocol: c.Protocol, Model: c.BackendModel, Credential: cred},
 			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: body, Meta: meta,
 		}, cw)
 		last = res
+		if g.Attempts != nil {
+			rec.gateway.FinalAttempt = attemptResult(attempt, res, err, sent, cw.first, p.now())
+		}
 		return res.Wrote, err
 	})
-	attempts = out.Tried
-	if out.Tried > 0 {
+	attempts = called
+	switch {
+	case called > 0:
+		rec.gateway.ProviderID, rec.gateway.AccountID = lastCalled.ProviderID, lastCalled.AccountID
+	case out.Tried > 0 && !notPersisted:
+		// every candidate's credential was refused before any call
 		rec.gateway.ProviderID, rec.gateway.AccountID = out.Last.ProviderID, out.Last.AccountID
 	}
 	usageOf(&rec.gateway, last)
+	if notPersisted && errors.Is(out.Err, errAttemptNotPersisted) {
+		fail(http.StatusServiceUnavailable, domain.LLMStatusFailed, domain.LLMErrorInternal, errs.CodeUnavailable, "model gateway unavailable")
+		return
+	}
 	outcome, errorClass = llmOutcome(out.Err)
 	status = cw.status
 	if out.Err != nil && !out.Wrote {
@@ -232,6 +331,62 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	if out.Err == nil && sticky != "" {
 		state.Stick(sticky, out.Last)
 	}
+}
+
+// startAttempt 在调用上游之前写入尝试记录（带超时；客户端断开时随请求取消，此时不再调用上游）。Attempts 为 nil 时不记录。
+func (g *ModelGateway) startAttempt(ctx context.Context, p *CredentialProxy, a ModelAttempt) error {
+	if g.Attempts == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, p.usageTimeout())
+	defer cancel()
+	return g.Attempts.StartAttempt(ctx, a)
+}
+
+// finishAttempt 写入一条尝试的终态：脱离请求取消（客户端中止的尝试也要记为 aborted）；失败只记 Warn（记录保持
+// dispatching，由周期任务标为 unknown）。
+func (g *ModelGateway) finishAttempt(ctx context.Context, p *CredentialProxy, r *ModelAttemptResult) {
+	if g.Attempts == nil || r == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.usageTimeout())
+	defer cancel()
+	if err := g.Attempts.FinishAttempt(ctx, *r); err != nil {
+		p.Logger.WarnContext(ctx, "finish model gateway attempt", "tenant_id", r.TenantID, "request_id", r.RequestID,
+			"attempt_id", r.AttemptID, "error", err)
+	}
+}
+
+// attemptResult is the attempt's terminal state from the plugin's result: its outcome and error class as the
+// ledger's (llmOutcome), the upstream status code (the code written to the client on success), and the time
+// to the first byte written to the client when it wrote any.
+func attemptResult(a ModelAttempt, res modelgateway.CallResult, err error, sent, first, now time.Time) *ModelAttemptResult {
+	status, class := llmOutcome(err)
+	code := res.StatusCode
+	var e *modelgateway.Error
+	if errors.As(err, &e) && e.StatusCode != 0 {
+		code = e.StatusCode
+	}
+	if code < 100 || code > 599 {
+		code = 0
+	}
+	r := &ModelAttemptResult{
+		TenantID: a.TenantID, RequestID: a.RequestID, AttemptID: a.AttemptID, Status: status, ErrorClass: class,
+		StatusCode: int32(code), //nolint:gosec // HTTP 状态码在 int32 范围内
+		Wrote:      res.Wrote, LatencyMS: max(now.Sub(a.StartedAt).Milliseconds(), 0), FinishedAt: now.UTC(),
+	}
+	if res.Wrote && !first.IsZero() {
+		r.FirstByteMS = max(first.Sub(sent).Milliseconds(), 0)
+	}
+	return r
+}
+
+// targetScope is the caller's target scope as the ledger records it (tenant when unset).
+func targetScope(up Upstream) string {
+	if up.TargetScope == "" {
+		return domain.LLMTargetTenant
+	}
+	return up.TargetScope
 }
 
 // routeState 是租户的路由状态；没有注入 Registry 时每个请求用新的状态（只在测试中）。

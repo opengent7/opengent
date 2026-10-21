@@ -186,6 +186,8 @@ type Querier interface {
 	FailStaleSSHInstalls(ctx context.Context, before pgtype.Timestamptz) error
 	// 按 (连接, 后端模型, 后端路由) 查找目录条目（保存路由组成员与发布时校验）。
 	FindModelCatalogEntry(ctx context.Context, arg FindModelCatalogEntryParams) (ModelCatalogEntry, error)
+	// 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
+	FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptParams) (int64, error)
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
 	// 结束安装：不保留凭据时同时删除密文。
 	FinishSSHInstall(ctx context.Context, arg FinishSSHInstallParams) error
@@ -331,7 +333,7 @@ type Querier interface {
 	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
 	// 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
 	// M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
-	// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。
+	// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
 	InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) error
 	// 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
 	// pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
@@ -605,6 +607,8 @@ type Querier interface {
 	MarkInstanceSessionsForRevocation(ctx context.Context, arg MarkInstanceSessionsForRevocationParams) error
 	MarkInstanceTunnelTokenUsed(ctx context.Context, arg MarkInstanceTunnelTokenUsedParams) error
 	MarkInvitationAccepted(ctx context.Context, arg MarkInvitationAcceptedParams) error
+	// 崩溃恢复：开始早于 before 仍为 dispatching 的尝试无法确认结果，标为 unknown（待对账，不重放）。
+	MarkLLMAttemptsUnknown(ctx context.Context, arg MarkLLMAttemptsUnknownParams) (int64, error)
 	MarkNativeAuthCodeUsed(ctx context.Context, arg MarkNativeAuthCodeUsedParams) error
 	MarkNodeDisconnected(ctx context.Context, id string) error
 	// 当前连接没有防火墙健康快照时保持 fail-closed；重复心跳不制造无意义写入。
@@ -638,6 +642,7 @@ type Querier interface {
 	PruneExpiredOIDCStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	// 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
 	PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
+	PruneLLMAttempts(ctx context.Context, arg PruneLLMAttemptsParams) (int64, error)
 	PruneModelUsageEvents(ctx context.Context, arg PruneModelUsageEventsParams) (int64, error)
 	PruneModelUsageHourly(ctx context.Context, arg PruneModelUsageHourlyParams) (int64, error)
 	// 全平台过期清理，仅由平台作用域维护事务调用。
@@ -743,6 +748,8 @@ type Querier interface {
 	// 快照占用的存储（需求文档 §5.3.7"配额"，D-058）：租户、项目、成员（实例所有者）三级。v1 快照计密文大小，v2 快照计
 	// 去重后的 pack 大小（每个 pack 只计一次）与各自的索引大小。
 	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
+	// 调用上游之前写入的尝试记录（M6 L 阶段 1）：状态 dispatching，只有归属、路由与账户等元数据。
+	StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams) error
 	StartSSHInstall(ctx context.Context, arg StartSSHInstallParams) error
 	// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
 	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)

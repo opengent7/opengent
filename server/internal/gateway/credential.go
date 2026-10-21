@@ -83,6 +83,9 @@ type ModelRequestEvent struct {
 	OutputTokens     int64
 	CacheReadTokens  int64
 	CacheWriteTokens int64
+	// FinalAttempt 是模型网关最后一条尝试的结果（llm_attempts，不是 nil 时事件的 attempt_id 指向它）：与终态事件在同一事务
+	// 中提交（plan §5.4）。代换路径与没有调用过上游的请求为 nil。
+	FinalAttempt *ModelAttemptResult
 }
 
 // CredentialResolver 按实例证书与路径中的供应商找到代换目标（service 层实现）。
@@ -267,28 +270,25 @@ type modelRequest struct {
 }
 
 // record 在响应结束后写一条模型请求事件：使用脱离请求取消、带超时的 ctx（客户端断开后仍能写入）；失败只记 Warn，
-// 不影响已经发出的响应。没有归属（实例不存在等）时不记录。
-func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn, bytesOut int64) {
+// 不影响已经发出的响应。没有归属（实例不存在等）时不记录。返回事件是否写入（模型网关据此决定是否单独写最后一条尝试的终态）。
+func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn, bytesOut int64) bool {
 	p := m.proxy
 	if p.Usage == nil || m.up.TenantID == "" || m.up.ProjectID == "" || m.up.UserID == "" {
-		return
+		return false
 	}
-	timeout := p.UsageTimeout
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.r.Context()), timeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.r.Context()), p.usageTimeout())
 	defer cancel()
-	now := time.Now()
-	if p.Clock != nil {
-		now = p.Clock.Now()
-	}
+	now := p.now()
 	scope := m.up.TargetScope
 	if scope == "" {
 		scope = domain.LLMTargetTenant
 	}
+	requestID := m.gateway.RequestID
+	if requestID == "" {
+		requestID = ids.New(ids.ModelRequest)
+	}
 	e := ModelRequestEvent{
-		RequestID: ids.New(ids.ModelRequest), TenantID: m.up.TenantID, ProjectID: m.up.ProjectID, UserID: m.up.UserID,
+		RequestID: requestID, TenantID: m.up.TenantID, ProjectID: m.up.ProjectID, UserID: m.up.UserID,
 		InstanceID: m.instanceID, TargetScope: scope, ProviderID: m.up.ProviderID,
 		Status: outcome, ErrorClass: errorClass, Method: domain.LLMMethod(m.r.Method), ProtocolPath: m.path,
 		StatusCode: int32(statusCode), //nolint:gosec // HTTP 状态码在 int32 范围内
@@ -303,9 +303,26 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 	if g.ProviderID != "" {
 		e.ProviderID = g.ProviderID
 	}
+	e.FinalAttempt = g.FinalAttempt
 	if err := p.Usage.RecordModelRequest(ctx, e); err != nil {
 		p.Logger.WarnContext(ctx, "record model request", "instance_id", m.instanceID, "request_id", e.RequestID, "error", err)
+		return false
 	}
+	return true
+}
+
+func (p *CredentialProxy) usageTimeout() time.Duration {
+	if p.UsageTimeout <= 0 {
+		return 5 * time.Second
+	}
+	return p.UsageTimeout
+}
+
+func (p *CredentialProxy) now() time.Time {
+	if p.Clock != nil {
+		return p.Clock.Now()
+	}
+	return time.Now()
 }
 
 // renew 续期实例证书：先登记新序列号（只有当前证书可以换新、实例未删除），成功后才交出新证书。
@@ -349,19 +366,29 @@ func joinUnder(base *url.URL, rest string) (*url.URL, bool) {
 	return &u, true
 }
 
-// countingWriter 记录状态码与响应字节数；Unwrap 让 ReverseProxy 能刷新与升级（http.ResponseController）。
+// countingWriter 记录状态码、响应字节数与首次写出的时间；Unwrap 让 ReverseProxy 能刷新与升级（http.ResponseController）。
 type countingWriter struct {
 	http.ResponseWriter
 	status int
 	n      int64
+	// first 是第一次写出状态行或正文的时间（模型网关尝试的首字节耗时）。
+	first time.Time
 }
 
 func (c *countingWriter) WriteHeader(code int) {
+	c.mark()
 	c.status = code
 	c.ResponseWriter.WriteHeader(code)
 }
 
+func (c *countingWriter) mark() {
+	if c.first.IsZero() {
+		c.first = time.Now()
+	}
+}
+
 func (c *countingWriter) Write(b []byte) (int, error) {
+	c.mark()
 	n, err := c.ResponseWriter.Write(b)
 	c.n += int64(n)
 	return n, err

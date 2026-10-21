@@ -467,6 +467,33 @@ type LifecyclePolicy struct {
 	InstanceID      pgtype.Text
 }
 
+type LlmAttempt struct {
+	AttemptID      string
+	TenantID       string
+	RequestID      string
+	AttemptNo      int32
+	ProjectID      string
+	UserID         string
+	InstanceID     string
+	CallerKind     string
+	TargetScope    string
+	RouteGroupID   string
+	RevisionID     string
+	ProviderID     string
+	AccountID      string
+	RequestedModel string
+	Status         string
+	ErrorClass     pgtype.Text
+	StatusCode     pgtype.Int4
+	Wrote          bool
+	FirstByteMs    pgtype.Int8
+	LatencyMs      pgtype.Int8
+	StartedAt      pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type LlmUsageEvent struct {
 	EventID               string
 	EventKind             string

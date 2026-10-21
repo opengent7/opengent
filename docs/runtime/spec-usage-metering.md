@@ -1,8 +1,8 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-10-21（模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
-> 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/migrations/20261021150000_llm_usage_model_gateway_path.sql、server/internal/store/migrations/20261021200000_llm_usage_tokens.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go、server/internal/gateway/modelgateway.go
+> 最后核对：2026-10-21（模型网关调用前持久的尝试记录 `llm_attempts` 与崩溃后的 unknown 状态；此前同日：模型请求账本；模型网关路径的路由、账户与 Token 字段，小时汇总的 Token 合计）
+> 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/migrations/20261021150000_llm_usage_model_gateway_path.sql、server/internal/store/migrations/20261021200000_llm_usage_tokens.sql、server/internal/store/migrations/20261021220000_llm_attempts.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go、server/internal/gateway/modelgateway.go
 
 需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
 
@@ -69,11 +69,22 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | `status_code` | 写给实例的状态码 |
 | `method`、`protocol_path` | HTTP 方法（其他方法记 `other`）；路径类别 `messages` / `chat_completions` / `responses` / `models` / `embeddings` / `other`，模型网关路径（`/m/{protocol}/…`）为 `model_gateway`，不记完整路径 |
 | `latency_ms`、`bytes_in`、`bytes_out` | 从收到请求到响应结束的毫秒数；请求与响应正文的字节数（只计数，不读取内容） |
+| `attempt_id` | 只有模型网关路径：最后一条尝试（`llm_attempts`，见下文）；没有调用过上游时为空 |
 | `occurred_at` | 请求结束时间 |
 
-代换路径不读正文，因此 Token、费用、模型、路由与账户列为空，`usage_status = unknown`（不能当作 0）。模型网关路径填写路由、账户、模型与 Token（上表），费用列留给阶段 3；一个请求只有一条终态事件，失败切换中前面的尝试不单独记（尝试级事件与调用前持久的 attempt 记录尚未实现）。事件不含请求 / 响应正文、请求头的值与上游错误详情（D-057、D-076）。
+代换路径不读正文，因此 Token、费用、模型、路由与账户列为空，`usage_status = unknown`（不能当作 0）。模型网关路径填写路由、账户、模型与 Token（上表），费用列留给阶段 3；一个请求只有一条终态事件；每次上游尝试另记在 `llm_attempts`（下文），尝试级用量事件（`event_kind` 为尝试用量）尚未实现，失败尝试的 Token 不计入。事件不含请求 / 响应正文、请求头的值与上游错误详情（D-057、D-076）。
+
+**尝试记录 `llm_attempts`（保留 30 天，M6 L 阶段 1）。** 模型网关（`/m/`）每次调用上游之前，先在租户作用域写入一条尝试记录（`lat_`），写不进去就不调用上游，请求以 `503 UNAVAILABLE` 结束（终态事件 `failed` / `internal`，"调用前持久"，plan §5.4）。同一请求的每次失败切换是同一 `request_id` 下的一条新记录（`attempt_no` 从 1 递增；`(tenant_id, request_id, attempt_id)` 与 `(tenant_id, request_id, attempt_no)` 唯一）。账户凭据被拒等没有真正发出上游请求的候选不记。
+
+| 状态 | 含义与转换 |
+| --- | --- |
+| `dispatching` | 调用上游之前写入 |
+| `succeeded` / `failed` / `aborted` | 尝试结束：首字节之前失败、切换到下一个候选时，在下一条开始前写入；最后一条与请求终态事件在同一事务提交（事件没有写入时单独写）。`error_class` 与请求终态同一套分类（不含 `denied`），`status_code` 是上游状态码（成功时为写给实例的状态码，没有上游响应时为空），`wrote` 表示已向实例写出字节（此后不再切换），`first_byte_ms` 是从发出到写出首字节的耗时，`latency_ms` 是尝试耗时 |
+| `unknown` | 进程崩溃、或终态没有写入：开始早于 1 小时（`service.LLMAttemptUnknownAfter`）仍为 `dispatching` 的记录，由 `usage_rollup` 周期任务（控制面启动时执行一次，之后每 10 分钟）逐租户标为 `unknown`。结果无法确认、待对账，不自动重放，也不能当作未消费；之后若仍拿到结果（实为超过阈值的长请求），终态照常写入。已是终态的记录不再改写 |
+
+记录只有元数据：归属（租户、项目、成员、实例、`target_scope`）、路由组与发布版本、连接与账户、请求的模型 slug、状态、错误类别、状态码与耗时；不含正文、请求头值与凭据（D-076、D-078）。首字节之后不再写中间状态：进程在流式回答中途崩溃时记录保持 `dispatching`，随后变为 `unknown`。
 
 **小时汇总 `llm_usage_hourly`（保留 13 个月）。** 与资源用量共用 River 周期任务 `usage_rollup`，逐租户在租户作用域内汇总已结束的小时：从租户最近已汇总小时的前一小时开始重算（覆盖整点附近才提交的事件），首次从保留期起点开始；只重算有事件的小时，保留期起点所在、事件已部分清理的小时不再重算。按 `(tenant_id, user_id, project_id, instance_id, provider_id, model, period_start)` 幂等覆盖（空值视为相同）。`request_count` 是全部终态请求，`failed_count`、`denied_count`、`aborted_count` 分别计数、互不包含；`latency_ms`、`bytes_in`、`bytes_out` 为合计（平均耗时 = `latency_ms / request_count`）；`usage_reported_count` 是 `usage_status` 不为 `unknown` 的请求数，`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens` 是这些请求的 Token 合计（覆盖率 = `usage_reported_count / request_count`）；`target_scope` 取该小时最近一条事件的值。模型网关路径的 `provider_id` 是连接（`mgw_`）、`model` 是请求的模型 slug；路由组暂不是汇总维度（一个 slug 在租户内只对应一个路由组）。
 
-**清理与权限。** 控制面每 10 分钟逐租户删除早于 30 天的事件与早于 13 个月的小时汇总。两张表都开启 `FORCE` RLS（策略同 `usage_events`），写入、汇总与清理都在事件所属租户的作用域内执行，只有列出租户使用平台作用域；应用角色不能 `UPDATE` 事件。租户删除时级联删除。
+**清理与权限。** 控制面每 10 分钟逐租户删除早于 30 天的事件与尝试记录（尝试按 `started_at`）、早于 13 个月的小时汇总。三张表都开启 `FORCE` RLS（策略同 `usage_events`），写入、汇总、标记 `unknown` 与清理都在所属租户的作用域内执行，只有列出租户使用平台作用域；应用角色不能 `UPDATE` 事件（尝试记录需要改状态，可以 `UPDATE`）。租户删除时级联删除。
 

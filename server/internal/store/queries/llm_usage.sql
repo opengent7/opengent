@@ -1,15 +1,15 @@
 -- name: InsertModelRequest :exec
 -- 模型请求终态事件：代换路径（`/p/`）只有元数据，Token / 路由 / 账户为空、usage_status = unknown；模型网关路径（`/m/`，
 -- M6 L 阶段 1）另有路由组、发布版本、账户、请求与回答的模型、上游响应 ID 与 Token（D-076 白名单）。
--- 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。
+-- 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。attempt_id 是模型网关最后一条尝试（llm_attempts），代换路径为空。
 INSERT INTO llm_usage_events (
-    event_id, event_kind, request_id, tenant_id, project_id, user_id, instance_id, caller_kind, target_scope,
+    event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, target_scope,
     provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
     usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
     bytes_in, bytes_out, client_aborted, occurred_at
 ) VALUES (
-    sqlc.arg('request_id'), 'request_terminal', sqlc.arg('request_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'),
+    sqlc.arg('request_id'), 'request_terminal', sqlc.arg('request_id'), sqlc.narg('attempt_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'),
     sqlc.arg('user_id'), sqlc.arg('instance_id'), 'instance', sqlc.arg('target_scope'), sqlc.narg('provider_id'),
     sqlc.narg('route_group_id'), sqlc.narg('revision_id'), sqlc.narg('account_id'), sqlc.narg('requested_model'),
     sqlc.narg('served_model'), sqlc.narg('backend_request_id'), sqlc.narg('input_tokens'), sqlc.narg('output_tokens'),
@@ -70,6 +70,34 @@ DELETE FROM llm_usage_events WHERE tenant_id = $1 AND occurred_at < sqlc.arg('be
 
 -- name: PruneModelUsageHourly :execrows
 DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start < sqlc.arg('before');
+
+-- name: StartLLMAttempt :exec
+-- 调用上游之前写入的尝试记录（M6 L 阶段 1）：状态 dispatching，只有归属、路由与账户等元数据。
+INSERT INTO llm_attempts (
+    attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, target_scope,
+    route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at
+) VALUES (
+    sqlc.arg('attempt_id'), sqlc.arg('tenant_id'), sqlc.arg('request_id'), sqlc.arg('attempt_no'), sqlc.arg('project_id'),
+    sqlc.arg('user_id'), sqlc.arg('instance_id'), 'instance', sqlc.arg('target_scope'), sqlc.arg('route_group_id'),
+    sqlc.arg('revision_id'), sqlc.arg('provider_id'), sqlc.arg('account_id'), sqlc.arg('requested_model'), 'dispatching',
+    sqlc.arg('started_at')
+);
+
+-- name: FinishLLMAttempt :execrows
+-- 尝试结束：dispatching（或已被扫描标为 unknown、但进程其实还在并最终拿到了结果）改为终态。已是终态的不再改写。
+UPDATE llm_attempts SET status = sqlc.arg('status'), error_class = sqlc.arg('error_class'),
+    status_code = sqlc.narg('status_code'), wrote = sqlc.arg('wrote'), first_byte_ms = sqlc.narg('first_byte_ms'),
+    latency_ms = sqlc.arg('latency_ms'), finished_at = sqlc.arg('finished_at'), updated_at = now()
+WHERE tenant_id = $1 AND request_id = sqlc.arg('request_id') AND attempt_id = sqlc.arg('attempt_id')
+    AND status IN ('dispatching', 'unknown');
+
+-- name: MarkLLMAttemptsUnknown :execrows
+-- 崩溃恢复：开始早于 before 仍为 dispatching 的尝试无法确认结果，标为 unknown（待对账，不重放）。
+UPDATE llm_attempts SET status = 'unknown', updated_at = now()
+WHERE tenant_id = $1 AND status = 'dispatching' AND started_at < sqlc.arg('before');
+
+-- name: PruneLLMAttempts :execrows
+DELETE FROM llm_attempts WHERE tenant_id = $1 AND started_at < sqlc.arg('before');
 
 -- name: ListModelUsageTenants :many
 -- 汇总与清理任务逐租户执行（平台作用域只用于列出租户；账本查询都在租户作用域内）。

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -19,6 +20,11 @@ import (
 // llmUsageRecompute 是汇总时在最近已汇总小时之前额外重算的小时数：覆盖整点附近才提交的事件。
 const llmUsageRecompute = time.Hour
 
+// LLMAttemptUnknownAfter 是模型网关尝试保持 dispatching 多久之后被视为结果未知（进程崩溃、终态没有写入）：周期任务把
+// 开始早于 now - LLMAttemptUnknownAfter 仍为 dispatching 的尝试标为 unknown。要长于最长的正常请求（长时间的流式回答），
+// 否则仍在进行的尝试会先被标为 unknown（之后拿到结果时仍会改为终态）。
+const LLMAttemptUnknownAfter = time.Hour
+
 // LLMUsageService 是模型请求账本（M6 L 阶段 0，plan-model-gateway-plugins.md §5.4）：Gateway 代换端点每个请求结束后
 // 写一条元数据事件，River 选主节点按小时汇总到 llm_usage_hourly。与资源用量（usage_events / usage_records）分开存放。
 // 事件只有归属、状态、耗时与字节数，不含正文与请求头值（D-057）；模型网关路径另有路由、账户、模型与 Token（D-076 白名单）。
@@ -32,7 +38,92 @@ func NewLLMUsageService(s Store, logger *slog.Logger) *LLMUsageService {
 	return &LLMUsageService{store: s, logger: logger}
 }
 
-var _ gateway.UsageSink = (*LLMUsageService)(nil)
+var (
+	_ gateway.UsageSink       = (*LLMUsageService)(nil)
+	_ gateway.AttemptRecorder = (*LLMUsageService)(nil)
+)
+
+// StartAttempt 实现 gateway.AttemptRecorder：在尝试所属租户的作用域内写入一条 dispatching 记录（调用上游之前）。
+func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttempt) error {
+	if a.TenantID == "" || a.ProjectID == "" || a.UserID == "" || a.InstanceID == "" || a.RequestID == "" || a.AttemptID == "" ||
+		a.RouteGroupID == "" || a.RevisionID == "" || a.ProviderID == "" || a.AccountID == "" || a.RequestedModel == "" ||
+		a.AttemptNo < 1 || a.AttemptNo > math.MaxInt32 || a.StartedAt.IsZero() ||
+		(a.TargetScope != domain.LLMTargetTenant && a.TargetScope != domain.LLMTargetPlatform) {
+		return domain.ErrInvalidLLMRequest
+	}
+	err := s.store.WithScope(ctx, store.Scope{TenantID: a.TenantID}, func(q *sqlc.Queries) error {
+		return q.StartLLMAttempt(ctx, sqlc.StartLLMAttemptParams{
+			AttemptID: a.AttemptID, TenantID: a.TenantID, RequestID: a.RequestID, AttemptNo: int32(a.AttemptNo), //nolint:gosec // 上面已校验 1..MaxInt32
+			ProjectID: a.ProjectID, UserID: a.UserID, InstanceID: a.InstanceID, TargetScope: a.TargetScope,
+			RouteGroupID: a.RouteGroupID, RevisionID: a.RevisionID, ProviderID: a.ProviderID, AccountID: a.AccountID,
+			RequestedModel: a.RequestedModel, StartedAt: ts(a.StartedAt.UTC()),
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("start model attempt %s: %w", a.AttemptID, err)
+	}
+	return nil
+}
+
+// FinishAttempt 实现 gateway.AttemptRecorder：把尝试改为终态。已是终态（或已被清理）的尝试不改写，不报错。
+func (s *LLMUsageService) FinishAttempt(ctx context.Context, r gateway.ModelAttemptResult) error {
+	if err := validAttemptResult(r); err != nil {
+		return err
+	}
+	err := s.store.WithScope(ctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries) error {
+		return finishAttempt(ctx, q, r)
+	})
+	if err != nil {
+		return fmt.Errorf("finish model attempt %s: %w", r.AttemptID, err)
+	}
+	return nil
+}
+
+func validAttemptResult(r gateway.ModelAttemptResult) error {
+	if r.TenantID == "" || r.RequestID == "" || r.AttemptID == "" || r.FinishedAt.IsZero() {
+		return domain.ErrInvalidLLMRequest
+	}
+	return domain.ValidateLLMAttemptResult(r.Status, r.ErrorClass, r.StatusCode, r.LatencyMS, r.FirstByteMS)
+}
+
+func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptResult) error {
+	_, err := q.FinishLLMAttempt(ctx, sqlc.FinishLLMAttemptParams{
+		TenantID: r.TenantID, RequestID: r.RequestID, AttemptID: r.AttemptID, Status: r.Status,
+		ErrorClass: optText(r.ErrorClass), StatusCode: pgtype.Int4{Int32: r.StatusCode, Valid: r.StatusCode != 0},
+		Wrote: r.Wrote, FirstByteMs: pgtype.Int8{Int64: r.FirstByteMS, Valid: r.Wrote},
+		LatencyMs: pgtype.Int8{Int64: r.LatencyMS, Valid: true}, FinishedAt: ts(r.FinishedAt.UTC()),
+	})
+	return err
+}
+
+// MarkUnknownAttempts 把各租户开始早于 now - LLMAttemptUnknownAfter 仍为 dispatching 的尝试标为 unknown（崩溃恢复，
+// plan §5.4：无法确认结果的尝试待对账，不自动重放），返回标记的条数。由用量汇总的 River 周期任务执行（启动时也执行一次）。
+func (s *LLMUsageService) MarkUnknownAttempts(ctx context.Context, now time.Time) (int64, error) {
+	tenants, err := s.tenants(ctx)
+	if err != nil {
+		return 0, err
+	}
+	before := ts(now.UTC().Add(-LLMAttemptUnknownAfter))
+	var total int64
+	var errs []error
+	for _, tenantID := range tenants {
+		var n int64
+		err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+			var err error
+			n, err = q.MarkLLMAttemptsUnknown(ctx, sqlc.MarkLLMAttemptsUnknownParams{TenantID: tenantID, Before: before})
+			return err
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("mark model attempts unknown for tenant %s: %w", tenantID, err))
+			continue
+		}
+		if n > 0 {
+			s.logger.WarnContext(ctx, "model attempts left dispatching marked unknown", "tenant_id", tenantID, "count", n)
+		}
+		total += n
+	}
+	return total, errors.Join(errs...)
+}
 
 // RecordModelRequest 实现 gateway.UsageSink：在事件所属租户的作用域内追加一条终态事件。
 func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.ModelRequestEvent) error {
@@ -48,15 +139,31 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 	if err := domain.ValidateLLMUsage(e.UsageStatus, e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheWriteTokens); err != nil {
 		return err
 	}
+	attemptID := ""
+	if a := e.FinalAttempt; a != nil {
+		if a.TenantID != e.TenantID || a.RequestID != e.RequestID {
+			return domain.ErrInvalidLLMRequest
+		}
+		if err := validAttemptResult(*a); err != nil {
+			return err
+		}
+		attemptID = a.AttemptID
+	}
 	usage := e.UsageStatus
 	if usage == "" {
 		usage = domain.LLMUsageUnknown
 	}
 	// unknown 时 Token 为空（不是 0）
 	tokens := func(n int64) pgtype.Int8 { return pgtype.Int8{Int64: n, Valid: usage != domain.LLMUsageUnknown} }
+	// 最后一条尝试的终态与请求终态事件同一事务提交（plan §5.4）。
 	err := s.store.WithScope(ctx, store.Scope{TenantID: e.TenantID}, func(q *sqlc.Queries) error {
+		if e.FinalAttempt != nil {
+			if err := finishAttempt(ctx, q, *e.FinalAttempt); err != nil {
+				return err
+			}
+		}
 		return q.InsertModelRequest(ctx, sqlc.InsertModelRequestParams{
-			RequestID: e.RequestID, TenantID: e.TenantID, ProjectID: e.ProjectID, UserID: e.UserID,
+			RequestID: e.RequestID, AttemptID: optText(attemptID), TenantID: e.TenantID, ProjectID: e.ProjectID, UserID: e.UserID,
 			InstanceID: e.InstanceID, TargetScope: e.TargetScope, ProviderID: optText(e.ProviderID),
 			RouteGroupID: optText(e.RouteGroupID), RevisionID: optText(e.RevisionID), AccountID: optText(e.AccountID),
 			RequestedModel: optText(e.RequestedModel), ServedModel: optText(e.ServedModel),
@@ -76,15 +183,20 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 
 // RollupUsage 汇总各租户 now 之前的完整小时：从租户最近已汇总小时的前一小时开始重算（首次汇总从保留期起点开始），
 // 只处理有事件的小时。汇总是幂等的（同一小时重跑覆盖，不放大）。由 River 的选主节点周期执行。
+//
+// 汇总之前先把陈旧的 dispatching 尝试标为 unknown（MarkUnknownAttempts，同一个周期任务）。
 func (s *LLMUsageService) RollupUsage(ctx context.Context, now time.Time) error {
+	var errs []error
+	if _, err := s.MarkUnknownAttempts(ctx, now); err != nil {
+		errs = append(errs, err)
+	}
 	current := now.UTC().Truncate(time.Hour)
 	// 保留期起点向后取整：部分事件已被清理的小时不再重算，以免把历史合计改小。
 	floor := now.UTC().Add(-UsageEventRetention).Truncate(time.Hour).Add(time.Hour)
 	tenants, err := s.tenants(ctx)
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
-	var errs []error
 	for _, tenantID := range tenants {
 		if err := s.rollupTenant(ctx, tenantID, floor, current); err != nil {
 			errs = append(errs, fmt.Errorf("roll up model usage for tenant %s: %w", tenantID, err))
@@ -156,7 +268,7 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 	return n, nil
 }
 
-// PruneUsage 删除超过保留期的模型请求事件（30 天）与小时汇总（13 个月），返回删除的行数。
+// PruneUsage 删除超过保留期的模型请求事件与尝试记录（30 天）与小时汇总（13 个月），返回删除的行数。
 func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64, error) {
 	tenants, err := s.tenants(ctx)
 	if err != nil {
@@ -171,7 +283,11 @@ func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64,
 				return err
 			}
 			b, err := q.PruneModelUsageHourly(ctx, sqlc.PruneModelUsageHourlyParams{TenantID: tenantID, Before: ts(now.Add(-UsageRecordRetention))})
-			n = a + b
+			if err != nil {
+				return err
+			}
+			c, err := q.PruneLLMAttempts(ctx, sqlc.PruneLLMAttemptsParams{TenantID: tenantID, Before: ts(now.Add(-UsageEventRetention))})
+			n = a + b + c
 			return err
 		})
 		if err != nil {
