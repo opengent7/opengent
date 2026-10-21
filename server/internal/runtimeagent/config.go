@@ -130,6 +130,10 @@ func expandACPAgents(req ConfigRequest, sources modelSources, instances map[stri
 //
 // 绑定的 env 密钥最后注入：托管来源（代换或模型网关）写入的模型变量不能被覆盖（跳过并警告，密钥文件照常写入），直接注入的
 // 来源保留成员自带 Key 的语义（plan-model-gateway-plugins §3.2）。
+//
+// Codex（plan-model-gateway-plugins §7.1）：平台写入的 providerInstances.codex 固定 setupMode=existing（T3 走非 managed 分支），
+// T3 managed 分支的 ACCESS_TOKEN 与 T3CODE_CODEX_LAUNCH_ARGS 不进入 T3 进程环境。残留的 ChatGPT 凭据由 og-init 在启动 T3 前
+// 删除（oginit.ScrubSubscriptions）。
 func Expand(req ConfigRequest) (Expanded, error) {
 	out := Expanded{Env: maps.Clone(req.Env)}
 	if out.Env == nil {
@@ -144,13 +148,19 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	modelLists := map[string][]string{}
 	protected := map[string]bool{}
 	builtin := func(p adapter.ModelProvider, o adapter.Output, names []string) {
+		for _, k := range o.DropEnv {
+			if _, ok := out.Env[k]; ok {
+				delete(out.Env, k)
+				out.Warnings = append(out.Warnings, fmt.Sprintf("environment variable %s dropped: it is reserved by the platform %s configuration", k, o.T3Driver))
+			}
+			protected[k] = true
+		}
 		maps.Copy(out.Env, o.Env)
 		protectModelEnv(protected, p, o.Env, names)
 		out.Files = append(out.Files, o.Files...)
-		instances[o.T3Driver] = map[string]any{
-			"driver": o.T3Driver,
-			"config": map[string]any{"customModels": o.CustomModels},
-		}
+		config := map[string]any{"customModels": o.CustomModels}
+		maps.Copy(config, o.T3Config)
+		instances[o.T3Driver] = map[string]any{"driver": o.T3Driver, "config": config}
 		modelLists[o.T3Driver] = adapter.ModelSlugs(p.Models)
 	}
 	if p, ok := sources[adapter.GatewayAnthropic]; ok {

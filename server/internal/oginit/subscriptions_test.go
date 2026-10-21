@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -81,5 +82,85 @@ func TestScrubSubscriptions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestScrubCodexManagedState 覆盖 Codex managed → platform existing 的迁移（plan-model-gateway-plugins §7.1）：T3 自有的
+// ChatGPT 凭据（默认 codex 实例与设置中仍在的其他 codex 实例）、shadow home 中的 ChatGPT auth.json 被删除；会话、SQLite、
+// worktree、设置、CODEX_HOME 的配置与其他 T3 密钥保留；dry-run 只列出；重复应用为空操作。
+//
+//nolint:gosec // 测试用的假凭据路径与内容
+func TestScrubCodexManagedState(t *testing.T) {
+	home := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 与 T3 ProviderCredentialStore 的文件名一致：sha256("13:codex-chatgptcodex")。
+	const defaultCred = ".t3/userdata/secrets/provider-auth-1ae133fe3c42cd53ea78c5b72c17fdb6d15d8592a0da0e9c358abfc11ebf5da7.bin"
+	if got := t3CodexCredentialFile("codex"); got != defaultCred {
+		t.Fatalf("credential file %s", got)
+	}
+	personalCred := t3CodexCredentialFile("codex_personal")
+	files := map[string]string{
+		defaultCred:  `{"activeClientId":"c","sessions":[{"clientId":"c","accessToken":"FAKE"}]}`,
+		personalCred: `{"clientId":"c","accessToken":"FAKE"}`,
+		".t3/userdata/settings.json": `{"providerInstances":{"codex":{"driver":"codex","config":{"setupMode":"managed"}},` +
+			`"codex_personal":{"driver":"codex","config":{"setupMode":"managed","shadowHomePath":"x"}},"claudeAgent":{"driver":"claudeAgent"}}}`,
+		".t3/userdata/providers/codex/codex_personal/shadow/auth.json": `{"auth_mode":"chatgpt","tokens":{"access_token":"FAKE"}}`,
+		".t3/userdata/providers/codex/codex_apikey/shadow/auth.json":   `{"OPENAI_API_KEY":"sk-test","tokens":null}`,
+		".codex/auth.json": `{"auth_mode":"chatgpt","tokens":{"access_token":"FAKE"}}`,
+		".t3/userdata/secrets/provider-auth-0000.bin": "other driver",
+		".t3/userdata/secrets/server-signing-key.bin": "signing",
+		".t3/userdata/statev2.sqlite":                 "threads",
+		".codex/sessions/2026/10/22/rollout.jsonl":    "session",
+		".codex/config.toml":                          `model_provider = "opengent"`,
+		".codex/sqlite/state.db":                      "db",
+		".t3/worktrees/w1/README.md":                  "worktree",
+	}
+	for rel, content := range files {
+		write(rel, content)
+	}
+	want := []string{
+		".codex/auth.json", defaultCred, personalCred,
+		".t3/userdata/providers/codex/codex_personal/shadow/auth.json",
+	}
+	found, err := FindSubscriptions(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(found, want) {
+		t.Fatalf("found %v, want %v", found, want)
+	}
+	for _, rel := range want {
+		if _, err := os.Stat(filepath.Join(home, rel)); err != nil {
+			t.Fatalf("dry run removed %s", rel)
+		}
+	}
+	removed, err := ScrubSubscriptions(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(removed, want) {
+		t.Fatalf("removed %v, want %v", removed, want)
+	}
+	for rel := range files {
+		_, err := os.Stat(filepath.Join(home, rel))
+		gone := err != nil
+		if gone != slices.Contains(want, rel) {
+			t.Errorf("%s: removed=%v", rel, gone)
+		}
+	}
+	// 重复应用（重启、唤醒、再次下发配置）：没有残留。
+	for range 2 {
+		if again, err := ScrubSubscriptions(home); err != nil || len(again) != 0 {
+			t.Fatalf("repeated scrub: %v %v", again, err)
+		}
 	}
 }

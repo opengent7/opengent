@@ -51,7 +51,19 @@ func (q *Queries) CreateInstanceTunnelToken(ctx context.Context, arg CreateInsta
 }
 
 const getInstanceCredentialIdentity = `-- name: GetInstanceCredentialIdentity :one
-SELECT id, tenant_id, project_id, owner_id, target_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.target_id, i.state, i.tunnel_cert_serial,
+       t.status AS tenant_status,
+       p.status AS project_status,
+       coalesce(u.status, '')::text AS user_status,
+       coalesce(m.status, '')::text AS membership_status,
+       (pm.user_id IS NOT NULL)::boolean AS owner_in_project
+FROM agent_instances i
+JOIN tenants t ON t.id = i.tenant_id
+JOIN projects p ON p.tenant_id = i.tenant_id AND p.id = i.project_id
+LEFT JOIN users u ON u.id = i.owner_id
+LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
+LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
+WHERE i.id = $1
 `
 
 type GetInstanceCredentialIdentityRow struct {
@@ -62,9 +74,16 @@ type GetInstanceCredentialIdentityRow struct {
 	TargetID         pgtype.Text
 	State            string
 	TunnelCertSerial string
+	TenantStatus     string
+	ProjectStatus    string
+	UserStatus       string
+	MembershipStatus string
+	OwnerInProject   bool
 }
 
-// 凭据代换端点（D-057）：实例所在租户与项目、所有者与执行目标（模型请求账本的归属）、状态与当前证书序列号。
+// 凭据代换端点（D-057）与模型网关（M6 L）：实例所在租户与项目、所有者与执行目标（模型请求账本的归属）、状态与当前证书序列号，
+// 以及与 Gateway 实例访问（GetInstanceRoute）相同的访问条件：租户与项目状态、所有者的账号与租户成员状态、是否仍是项目成员。
+// 每次模型请求都查询，成员停用、移出项目与项目归档立即生效（不等实例停止完成）。
 func (q *Queries) GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error) {
 	row := q.db.QueryRow(ctx, getInstanceCredentialIdentity, id)
 	var i GetInstanceCredentialIdentityRow
@@ -76,6 +95,11 @@ func (q *Queries) GetInstanceCredentialIdentity(ctx context.Context, id string) 
 		&i.TargetID,
 		&i.State,
 		&i.TunnelCertSerial,
+		&i.TenantStatus,
+		&i.ProjectStatus,
+		&i.UserStatus,
+		&i.MembershipStatus,
+		&i.OwnerInProject,
 	)
 	return i, err
 }

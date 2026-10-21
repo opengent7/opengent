@@ -59,6 +59,10 @@ type Output struct {
 	T3Driver string
 	// CustomModels 写入 T3 设置，使模型选择器列出供应商提供的模型（需求文档 §6.5"模型列表"）。
 	CustomModels []map[string]string
+	// T3Config 是 providerInstances.<driver>.config 中除 customModels 之外由平台固定的字段（例如 Codex 的 setupMode）。
+	T3Config map[string]any
+	// DropEnv 是平台配置这个 Agent 时不能出现在 T3 进程环境中的变量：从下发的环境变量中移除，绑定的 env 密钥也不注入。
+	DropEnv []string
 }
 
 // CustomModels 把模型列表转换为 T3 settings.json 中 customModels 的条目。

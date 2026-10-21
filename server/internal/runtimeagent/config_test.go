@@ -2,6 +2,7 @@ package runtimeagent
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -394,5 +395,81 @@ func TestModelEnvNamesMatchAdapters(t *testing.T) {
 		if domain.ModelEnvType(n) != "openai" {
 			t.Fatalf("%s type %q", n, domain.ModelEnvType(n))
 		}
+	}
+}
+
+// TestExpandCodexSetupModeExisting 覆盖 Codex 平台绑定（plan-model-gateway-plugins §7.1）：平台写入的 providerInstances.codex
+// 固定 setupMode=existing（代换、模型网关与直接注入都一样），managed 分支的 ACCESS_TOKEN 与 T3CODE_CODEX_LAUNCH_ARGS 不进入
+// T3 进程环境（下发的变量移除、同名 env 密钥不注入），重复展开结果相同；没有 Codex 来源时不受影响。
+//
+//nolint:gosec // 测试用的假凭据
+func TestExpandCodexSetupModeExisting(t *testing.T) {
+	codexConfig := func(t *testing.T, ex Expanded) map[string]any {
+		t.Helper()
+		for _, f := range ex.Files {
+			if f.Path != T3SettingsPath {
+				continue
+			}
+			var settings struct {
+				ProviderInstances map[string]struct {
+					Config map[string]any `json:"config"`
+				} `json:"providerInstances"`
+			}
+			if err := json.Unmarshal([]byte(f.Content), &settings); err != nil {
+				t.Fatal(err)
+			}
+			if inst, ok := settings.ProviderInstances["codex"]; ok {
+				return inst.Config
+			}
+		}
+		return nil
+	}
+	sources := map[string]adapter.ModelProvider{
+		"gateway":    {Gateway: adapter.GatewayResponses, Type: "openai", BaseURL: "http://127.0.0.1:7447/m/responses/v1", APIKey: "og-ph-x", Models: []adapter.Model{{Slug: "gpt-route"}}},
+		"substitute": {ID: "mdp_o", Substitute: true, Type: "openai", BaseURL: "http://127.0.0.1:7447/p/mdp_o", APIKey: "og-ph-x", Models: []adapter.Model{{Slug: "gpt-x"}}},
+		"direct":     {Type: "openai", APIKey: "sk-direct", Models: []adapter.Model{{Slug: "gpt-x"}}},
+	}
+	for name, p := range sources {
+		t.Run(name, func(t *testing.T) {
+			req := ConfigRequest{
+				Env:            map[string]string{"ACCESS_TOKEN": "old-chatgpt-token", "T3CODE_CODEX_LAUNCH_ARGS": "-c model_provider=openai_token_sharing", "EXTRA": "1"},
+				ModelProviders: []adapter.ModelProvider{p},
+				Secrets:        []Secret{{FileName: "tok", EnvName: "ACCESS_TOKEN", Value: "member-token"}},
+			}
+			first, err := Expand(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := codexConfig(t, first)
+			if cfg["setupMode"] != "existing" || cfg["customModels"] == nil {
+				t.Fatalf("codex config: %v", cfg)
+			}
+			for _, k := range []string{"ACCESS_TOKEN", "T3CODE_CODEX_LAUNCH_ARGS"} {
+				if _, ok := first.Env[k]; ok {
+					t.Fatalf("%s must not reach the T3 environment: %v", k, first.Env)
+				}
+			}
+			if first.Env["EXTRA"] != "1" || len(first.Warnings) != 3 {
+				t.Fatalf("env %v warnings %v", first.Env, first.Warnings)
+			}
+			again, err := Expand(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(first, again) {
+				t.Fatal("repeated expansion must be identical")
+			}
+		})
+	}
+	// 没有 Codex 来源（只有 Anthropic）：不写 codex 实例，变量照常保留。
+	ex, err := Expand(ConfigRequest{
+		Env:            map[string]string{"ACCESS_TOKEN": "x"},
+		ModelProviders: []adapter.ModelProvider{{Type: "anthropic", APIKey: "k"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if codexConfig(t, ex) != nil || ex.Env["ACCESS_TOKEN"] != "x" {
+		t.Fatalf("without codex: %v", ex.Env)
 	}
 }

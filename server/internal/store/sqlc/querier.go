@@ -225,7 +225,9 @@ type Querier interface {
 	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
 	GetInstanceClass(ctx context.Context, arg GetInstanceClassParams) (InstanceClass, error)
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
-	// 凭据代换端点（D-057）：实例所在租户与项目、所有者与执行目标（模型请求账本的归属）、状态与当前证书序列号。
+	// 凭据代换端点（D-057）与模型网关（M6 L）：实例所在租户与项目、所有者与执行目标（模型请求账本的归属）、状态与当前证书序列号，
+	// 以及与 Gateway 实例访问（GetInstanceRoute）相同的访问条件：租户与项目状态、所有者的账号与租户成员状态、是否仍是项目成员。
+	// 每次模型请求都查询，成员停用、移出项目与项目归档立即生效（不等实例停止完成）。
 	GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error)
 	// 实例所在的节点（节点可能属于平台资源池，M6 R）。
 	GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error)

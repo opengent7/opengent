@@ -22,6 +22,7 @@ type fakeRuntime struct {
 	env     map[string]string
 	running bool
 	starts  int
+	stops   int
 }
 
 func (f *fakeRuntime) Start(env map[string]string) error {
@@ -32,7 +33,10 @@ func (f *fakeRuntime) Start(env map[string]string) error {
 
 func (f *fakeRuntime) Status() Status { return Status{RuntimeRunning: f.running} }
 
-func (f *fakeRuntime) Stop() { f.running = false }
+func (f *fakeRuntime) Stop() {
+	f.running = false
+	f.stops++
+}
 
 type fakeAgent struct {
 	files        []File
@@ -54,6 +58,10 @@ type fakeAgent struct {
 	packed   []byte
 	packErr  error
 	unpacked []byte
+	// subscriptions 是家目录中残留的订阅凭据文件；scrubCalls 记录 ScrubSubscriptions 的 dryRun 参数，scrubErr 让删除失败。
+	subscriptions []string
+	scrubCalls    []bool
+	scrubErr      error
 }
 
 func (f *fakeAgent) PackVolumes(_ context.Context, w io.Writer, _ int) error {
@@ -104,6 +112,18 @@ func (f *fakeAgent) RevokeSessions(_ context.Context, label string) (int, error)
 
 func (f *fakeAgent) NextScheduledRun(context.Context) (*time.Time, error) { return f.nextRun, nil }
 
+func (f *fakeAgent) ScrubSubscriptions(_ context.Context, dryRun bool) ([]string, error) {
+	f.scrubCalls = append(f.scrubCalls, dryRun)
+	if f.scrubErr != nil && !dryRun {
+		return nil, f.scrubErr
+	}
+	found := f.subscriptions
+	if !dryRun {
+		f.subscriptions = nil
+	}
+	return found, nil
+}
+
 func (f *fakeAgent) InstallACP(_ context.Context, in []ACPInstall, _ map[string]string) []ACPInstallResult {
 	out := make([]ACPInstallResult, 0, len(in))
 	for _, a := range in {
@@ -148,6 +168,38 @@ func TestValidateFiles(t *testing.T) {
 	}
 	if ValidateFiles([]File{{Path: "x", Mode: 0o4755}}) == nil {
 		t.Error("setuid mode must be rejected")
+	}
+}
+
+// TestStartRuntimeMigratesSubscriptionState 覆盖 start_runtime 的 managed 状态迁移（plan-model-gateway-plugins §7.1）：有残留
+// 的订阅凭据时先停止 T3 再删除、之后才写配置与启动；没有残留时不停止 T3（重复应用、重启与唤醒为空操作）；删除失败时
+// start_runtime 失败且 T3 不启动。
+func TestStartRuntimeMigratesSubscriptionState(t *testing.T) {
+	ctx := context.Background()
+	rt, ag := &fakeRuntime{running: true}, &fakeAgent{subscriptions: []string{".t3/userdata/secrets/provider-auth-x.bin"}}
+	s := &Server{Runtime: rt, Agent: ag, Logger: quiet}
+	if r := s.Handle(ctx, Request{Op: OpStartRuntime, Files: []File{{Path: ".codex/config.toml"}}}); !r.OK {
+		t.Fatalf("start: %+v", r)
+	}
+	if !slices.Equal(ag.scrubCalls, []bool{true, false}) || rt.stops != 1 || rt.starts != 1 || ag.fileWrites != 1 || len(ag.subscriptions) != 0 {
+		t.Fatalf("migration: scrub %v stops %d starts %d writes %d", ag.scrubCalls, rt.stops, rt.starts, ag.fileWrites)
+	}
+	for range 2 {
+		if r := s.Handle(ctx, Request{Op: OpStartRuntime}); !r.OK {
+			t.Fatalf("restart: %+v", r)
+		}
+	}
+	if rt.stops != 1 || rt.starts != 3 || len(ag.scrubCalls) != 4 {
+		t.Fatalf("repeated apply must not stop the runtime: stops %d starts %d scrub %v", rt.stops, rt.starts, ag.scrubCalls)
+	}
+
+	rt, ag = &fakeRuntime{running: true}, &fakeAgent{subscriptions: []string{".codex/auth.json"}, scrubErr: errors.New("permission denied")}
+	s = &Server{Runtime: rt, Agent: ag, Logger: quiet}
+	if r := s.Handle(ctx, Request{Op: OpStartRuntime}); r.OK || !strings.Contains(r.Error, "remove personal subscription credentials") {
+		t.Fatalf("failed migration: %+v", r)
+	}
+	if rt.running || rt.starts != 0 || ag.fileWrites != 0 {
+		t.Fatalf("the runtime must stay stopped: running %v starts %d writes %d", rt.running, rt.starts, ag.fileWrites)
 	}
 }
 

@@ -115,7 +115,7 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "scrub-subscriptions" {
 		// 以 agent 身份运行（由 og-init 启动），删除订阅凭据文件（R8）。
-		if err := oginit.ScrubSubscriptionsCommand(agentHome); err != nil {
+		if err := oginit.ScrubSubscriptionsCommand(agentHome, len(os.Args) > 2 && os.Args[2] == oginit.ScrubDryRunFlag); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
 		}
@@ -218,7 +218,7 @@ func scrubSubscriptions(ctx context.Context, agent *oginit.AgentExec, logger *sl
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
-		removed, err := agent.ScrubSubscriptions(ctx)
+		removed, err := agent.ScrubSubscriptions(ctx, false)
 		switch {
 		case err != nil && ctx.Err() == nil:
 			logger.Warn("subscription credential check failed", "error", err)

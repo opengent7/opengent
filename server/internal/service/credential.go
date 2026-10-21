@@ -23,7 +23,7 @@ var officialBaseURLs = map[string]string{
 }
 
 // CredentialService 为 Gateway 的模型凭据代换端点找到真实 Key（需求文档 §6.5；D-057，M2 V2）：实例证书必须是该实例
-// 当前的证书、实例占用计算资源（运行或启动中），供应商与其密钥都允许实例所在项目使用。每次请求都查库校验，供应商变更、
+// 当前的证书、实例占用计算资源（运行或启动中）、所有者仍能访问实例（callerAccessActive），供应商与其密钥都允许实例所在项目使用。每次请求都查库校验，供应商变更、
 // 解绑与实例停止立即生效；Key 在本次请求中解密，不缓存。
 type CredentialService struct {
 	store Store
@@ -81,7 +81,7 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 	return meta, nil
 }
 
-// ResolveCaller 实现 gateway.CredentialResolver：只做 ResolveCredential 的第一段（实例当前证书、实例占用计算资源），
+// ResolveCaller 实现 gateway.CredentialResolver：只做 ResolveCredential 的第一段（实例当前证书、实例占用计算资源、所有者访问），
 // 供模型网关路径（`/m/`）鉴权与写账本；不查供应商、不解密 Key。
 func (s *CredentialService) ResolveCaller(ctx context.Context, instanceID, certSerial string) (gateway.Upstream, error) {
 	meta, _, err := s.resolveCaller(ctx, instanceID, certSerial)
@@ -112,8 +112,16 @@ func (s *CredentialService) resolveCaller(ctx context.Context, instanceID, certS
 		meta.TargetScope = domain.LLMTargetPlatform
 	}
 	if inst.TunnelCertSerial == "" || inst.TunnelCertSerial != certSerial ||
-		!slices.Contains(domain.RunningStates(), inst.State) {
+		!slices.Contains(domain.RunningStates(), inst.State) || !callerAccessActive(inst) {
 		return meta, inst, gateway.ErrCredentialDenied
 	}
 	return meta, inst, nil
+}
+
+// callerAccessActive 报告实例所有者是否仍能使用平台模型：与 Gateway 访问实例的条件一致（InstanceAccessService.route）——租户
+// 未暂停、项目未归档、账号与租户成员关系未停用、仍是项目成员。成员停用与移出项目会请求停止其实例，但实例在 Stopping（排空）期间
+// 仍计入运行状态；这里每次请求都检查，撤销在请求停止的同一事务提交后立即生效，不等实例停止完成。
+func callerAccessActive(inst sqlc.GetInstanceCredentialIdentityRow) bool {
+	return inst.TenantStatus == "active" && inst.ProjectStatus == "active" && inst.UserStatus == "active" &&
+		inst.MembershipStatus == "active" && inst.OwnerInProject
 }
