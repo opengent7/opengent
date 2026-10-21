@@ -1,8 +1,8 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-20（M6 M：MCP 端点）
-> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/gateway/preview.go、server/internal/service/instance_preview.go、server/internal/runtimeagent/preview.go、server/internal/service/credential.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go、server/internal/gateway/mcp.go、server/internal/service/mcp_endpoint.go
+> 最后核对：2026-10-21（M6 L 阶段 0：代换端点的模型请求账本）
+> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/gateway/preview.go、server/internal/service/instance_preview.go、server/internal/runtimeagent/preview.go、server/internal/service/credential.go、server/internal/service/llm_usage.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go、server/internal/gateway/mcp.go、server/internal/service/mcp_endpoint.go
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
 
@@ -116,6 +116,7 @@ Gateway 在独立的端口（`tunnel.credential_listen_addr`，Helm / Compose �
 
 - `/p/{供应商 ID}/{路径}`：每次请求都查库校验：证书序列号必须是实例当前登记的序列号（`agent_instances.tunnel_cert_serial`，证书被取代后旧证书立即失效）、实例处于占用计算资源的状态、供应商属于实例所在租户且供应商与其密钥都允许实例所在项目使用；任何一项不满足返回 `403`（不区分原因）。通过后在本次请求中解密 Key（不缓存），剥离实例发来的 `Authorization`、`X-Api-Key`、`Api-Key` 与 `X-Forwarded-*`，写入真实认证头，转发到供应商地址（未填写时为官方地址）+ 路径，保留查询参数，路径中的 `.` / `..` 被拒绝。认证头按供应商决定，与直接注入时 Agent 的行为一致：Anthropic 官方地址用 `x-api-key`，Anthropic 兼容地址与 OpenAI 兼容接口用 `Authorization: Bearer`。
 - 转发：`httputil.ReverseProxy`，响应立即刷新（SSE 逐块到达），WebSocket 升级直通；按实例限流（每分钟 600 次，超出 `429`）。请求与响应正文不记录、不保存、不解析；日志只有实例、租户、供应商、方法、状态码、耗时与字节数。各副本无状态，独立工作。
+- 请求事件（M6 L 阶段 0，口径见 [spec-usage-metering.md](spec-usage-metering.md#模型请求)）：除日志外，每个请求在响应结束后（`ReverseProxy` 返回或中途中断的 panic 被拦下之后）写一条 `llm_usage_events`，字段只有请求 ID（`lrq_`）、租户、项目、成员（实例所有者）、实例、`target_scope`、供应商（找到供应商时）、方法、协议路径类别（`messages` / `chat_completions` / `responses` / `models` / `embeddings` / `other`，不记完整路径）、写给实例的状态码、终态与错误分类、耗时、请求 / 响应字节数、是否客户端中止。不含正文、任何请求头的值与上游错误详情。被拒绝的请求（`403`）也记一条 `status=denied`，供应商不存在时 `provider_id` 为空；实例不存在、证书不是实例证书与按实例限流的 `429` 不记（还没有归属）。写入使用脱离请求取消、5 秒超时的 ctx，失败只记 `Warn`，不影响已经发出的响应。
 - `POST /v1/certificate`：节点型与 K8s 实例没有隧道，Runtime Agent 在证书剩余有效期不足三分之一时以当前证书提交 CSR 续期；先登记新序列号（只有当前证书可以换新、实例不在删除流程），成功后才返回新证书。Runtime Agent 访问端点的客户端在证书变化后改用新的连接池（旧连接上的旧证书会被拒绝）。
 - Gateway 需要 `secrets.master_key`（与控制面相同）才能启用端点（D-059）。
 

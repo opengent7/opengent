@@ -450,3 +450,89 @@ func TestConcurrentMigrationsFromSeveralReplicas(t *testing.T) {
 	}
 	s.Close()
 }
+
+// 模型请求账本（M6 L 阶段 0）：llm_usage_events 与 llm_usage_hourly 开启 FORCE RLS，跨租户读写被拒绝；事件只追加。
+func TestRLSLLMUsage(t *testing.T) {
+	s, _ := startPostgres(t)
+	ctx := context.Background()
+	tenantA, tenantB, user := seed(t, s)
+	at := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	tsz := func(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
+	insertEvent := func(scope Scope, tenantID string) error {
+		return s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			return q.InsertModelRequest(ctx, sqlc.InsertModelRequestParams{
+				RequestID: ids.New(ids.ModelRequest), TenantID: tenantID, ProjectID: "prj_x", UserID: user, InstanceID: "ins_x",
+				TargetScope: "tenant", Status: "succeeded", ErrorClass: "none", Method: "POST", ProtocolPath: "messages",
+				StatusCode: 200, OccurredAt: tsz(at.Add(time.Minute)),
+			})
+		})
+	}
+	upsertHourly := func(scope Scope, tenantID string) error {
+		return s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			return q.UpsertModelUsageHourly(ctx, sqlc.UpsertModelUsageHourlyParams{
+				ID: ids.New(ids.LLMUsageHourly), TenantID: tenantID, UserID: user, ProjectID: "prj_x", InstanceID: "ins_x",
+				TargetScope: "tenant", PeriodStart: tsz(at), RequestCount: 1,
+			})
+		})
+	}
+	for name, write := range map[string]func(Scope, string) error{"llm_usage_events": insertEvent, "llm_usage_hourly": upsertHourly} {
+		if err := write(Scope{TenantID: tenantB}, tenantB); err != nil {
+			t.Fatalf("%s: own tenant write: %v", name, err)
+		}
+		if err := write(Scope{TenantID: tenantA}, tenantB); err == nil || !strings.Contains(err.Error(), "row-level security") {
+			t.Fatalf("%s: cross-tenant write must be rejected by RLS, got %v", name, err)
+		}
+		if err := write(Scope{}, tenantB); err == nil {
+			t.Fatalf("%s: a write without scope must be rejected", name)
+		}
+	}
+	read := func(scope Scope, tenantID string) (events int, hourly bool) {
+		if err := s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			rows, err := q.ModelUsageForPeriod(ctx, sqlc.ModelUsageForPeriodParams{TenantID: tenantID, PeriodStart: tsz(at), PeriodEnd: tsz(at.Add(time.Hour))})
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				events += int(r.RequestCount)
+			}
+			latest, err := q.LatestModelUsageHour(ctx, tenantID)
+			hourly = latest.Valid
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return events, hourly
+	}
+	if n, h := read(Scope{TenantID: tenantA}, tenantB); n != 0 || h {
+		t.Fatalf("tenant A reads tenant B's model usage: events=%d hourly=%v", n, h)
+	}
+	if n, h := read(Scope{TenantID: tenantB}, tenantB); n != 1 || !h {
+		t.Fatalf("tenant B must read its own model usage: events=%d hourly=%v", n, h)
+	}
+	prune := func(scope Scope, tenantID string) int64 {
+		var n int64
+		if err := s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			a, err := q.PruneModelUsageEvents(ctx, sqlc.PruneModelUsageEventsParams{TenantID: tenantID, Before: tsz(time.Now().Add(time.Hour))})
+			if err != nil {
+				return err
+			}
+			b, err := q.PruneModelUsageHourly(ctx, sqlc.PruneModelUsageHourlyParams{TenantID: tenantID, Before: tsz(time.Now().Add(time.Hour))})
+			n = a + b
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// 只追加：应用角色不能改写事件。
+	err := s.WithScopeTx(ctx, Scope{TenantID: tenantB}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE llm_usage_events SET status = 'failed' WHERE tenant_id = $1`, tenantB)
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("model request events must be append-only, got %v", err)
+	}
+	if prune(Scope{TenantID: tenantA}, tenantB) != 0 || prune(Scope{TenantID: tenantB}, tenantB) != 2 {
+		t.Fatal("only the owning tenant scope may prune its model usage")
+	}
+}

@@ -278,9 +278,51 @@ func TestCredentialSubstitution(t *testing.T) {
 	if s := call(identity, "mdp_01j9z3k6x8q2w5e7r9t1y3u5i7"); s != http.StatusForbidden {
 		t.Fatalf("unknown provider: %d", s)
 	}
-	_, other := newInstance(w.p2)
+	otherID, other := newInstance(w.p2)
 	if s := call(other, providerID); s != http.StatusForbidden {
 		t.Fatalf("provider not allowed in the project: %d", s)
+	}
+	// 模型请求账本（M6 L 阶段 0）：成功与拒绝都记一条事件，归属实例所有者、项目与 target_scope；未找到供应商时 provider_id 为空。
+	ledger := func(instanceID string) []string {
+		t.Helper()
+		var out []string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, `SELECT concat_ws('|', status, error_class, status_code, coalesce(provider_id, '-'), user_id,
+				project_id, target_scope, protocol_path, method, usage_status) FROM llm_usage_events
+				WHERE tenant_id = $1 AND instance_id = $2 ORDER BY occurred_at, event_id`, w.tenantA, instanceID)
+			if err != nil {
+				return err
+			}
+			out, err = pgx.CollectRows(rows, pgx.RowTo[string])
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	common := memberID + "|" + w.p1 + "|tenant|chat_completions|POST|unknown"
+	wantLedger := []string{"succeeded|none|200|" + providerID + "|" + common, "denied|denied|403|-|" + common}
+	eventually(t, "model request events", func() bool { return len(ledger(inst)) == len(wantLedger) })
+	if got := ledger(inst); strings.Join(got, "\n") != strings.Join(wantLedger, "\n") {
+		t.Fatalf("ledger:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(wantLedger, "\n"))
+	}
+	eventually(t, "denied event of another project", func() bool { return len(ledger(otherID)) == 1 })
+	if got := ledger(otherID)[0]; got != "denied|denied|403|"+providerID+"|"+memberID+"|"+w.p2+"|tenant|chat_completions|POST|unknown" {
+		t.Fatalf("denied event: %s", got)
+	}
+	// 账本没有正文、请求头或完整路径的列。
+	var leaky []string
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT column_name::text FROM information_schema.columns
+			WHERE table_name IN ('llm_usage_events', 'llm_usage_hourly')
+			  AND column_name ~ '(body|prompt|content|header|message|path$|url|key$)' AND column_name <> 'protocol_path'`)
+		if err != nil {
+			return err
+		}
+		leaky, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	}); err != nil || len(leaky) != 0 {
+		t.Fatalf("ledger columns that could carry content: %v %v", leaky, err)
 	}
 
 	// 续期：新证书可用，旧证书立即失效。

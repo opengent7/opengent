@@ -1,8 +1,8 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-10-20（快照存储计量、平台资源池维度）
-> 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go
+> 最后核对：2026-10-21（模型请求账本）
+> 关联代码：server/internal/store/migrations/00027_usage.sql、server/internal/store/migrations/20261020080000_snapshot_storage_usage.sql、server/internal/store/queries/usage.sql、server/internal/service/usage.go、server/internal/service/usage_report.go、server/internal/nodeagent/usage.go、server/internal/store/migrations/20261021120000_llm_usage.sql、server/internal/store/queries/llm_usage.sql、server/internal/service/llm_usage.go、server/internal/gateway/credential.go
 
 需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
 
@@ -50,3 +50,27 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 - **权限：** 租户管理员看全部；项目管理员只看所管理的项目，指定其他项目返回 `403`；其他角色 `403`。
 
 `GET /usage/report/export` 参数相同，返回 CSV：第一行是表头，指标单位与 JSON 一致；以 `= + - @` 等开头的显示名加 `'` 前缀，防止电子表格执行公式。导出写审计 `exportUsageReport`。
+
+## 模型请求
+
+模型请求账本（M6 L 阶段 0，方案见 [plan-model-gateway-plugins.md](../design/plan-model-gateway-plugins.md) §5.4）与上面的资源用量分开存放、分开汇总，不进入 `usage_records`、每日概览与报表（读取接口与看板在阶段 3）。
+
+**原始事件 `llm_usage_events`（保留 30 天，只追加）。** Gateway 模型凭据代换端点（`/p/`，见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)）每个请求结束后写一条终态事件（`event_kind = request_terminal`，`(tenant_id, request_id)` 唯一，重复写入忽略）：
+
+| 字段 | 口径 |
+| --- | --- |
+| `tenant_id`、`project_id`、`user_id`、`instance_id` | 实例所在租户与项目；`user_id` 是实例所有者（D-066）；`caller_kind = instance` |
+| `target_scope` | 实例所在机器属于平台资源池时为 `platform`，否则 `tenant`（同 `usage_records`） |
+| `provider_id` | 模型供应商；请求被拒绝且路径中的供应商不存在时为空 |
+| `status` / `error_class` | `succeeded`；`failed`（`upstream_http` 上游返回 ≥ 400、`upstream_unreachable` 没有拿到上游响应、`upstream_stream` 响应中途中断、`bad_request` 路径越界、`internal` 解析凭据出错）；`denied`（`403`）；`aborted`（`client_aborted`，客户端在响应结束前断开） |
+| `status_code` | 写给实例的状态码 |
+| `method`、`protocol_path` | HTTP 方法（其他方法记 `other`）；路径类别 `messages` / `chat_completions` / `responses` / `models` / `embeddings` / `other`，不记完整路径 |
+| `latency_ms`、`bytes_in`、`bytes_out` | 从收到请求到响应结束的毫秒数；请求与响应正文的字节数（只计数，不读取内容） |
+| `occurred_at` | 请求结束时间 |
+
+代换路径不读正文，因此 Token、费用、模型、路由与账户列为空，`usage_status = unknown`（不能当作 0）；这些列由阶段 1 的模型网关与阶段 3 的对账填写。事件不含请求 / 响应正文、请求头的值与上游错误详情（D-057）。
+
+**小时汇总 `llm_usage_hourly`（保留 13 个月）。** 与资源用量共用 River 周期任务 `usage_rollup`，逐租户在租户作用域内汇总已结束的小时：从租户最近已汇总小时的前一小时开始重算（覆盖整点附近才提交的事件），首次从保留期起点开始；只重算有事件的小时，保留期起点所在、事件已部分清理的小时不再重算。按 `(tenant_id, user_id, project_id, instance_id, provider_id, model, period_start)` 幂等覆盖（空值视为相同）。`request_count` 是全部终态请求，`failed_count`、`denied_count`、`aborted_count` 分别计数、互不包含；`latency_ms`、`bytes_in`、`bytes_out` 为合计（平均耗时 = `latency_ms / request_count`）；`target_scope` 取该小时最近一条事件的值。
+
+**清理与权限。** 控制面每 10 分钟逐租户删除早于 30 天的事件与早于 13 个月的小时汇总。两张表都开启 `FORCE` RLS（策略同 `usage_events`），写入、汇总与清理都在事件所属租户的作用域内执行，只有列出租户使用平台作用域；应用角色不能 `UPDATE` 事件。租户删除时级联删除。
+

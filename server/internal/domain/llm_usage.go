@@ -1,0 +1,117 @@
+package domain
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+)
+
+// 模型请求账本（M6 L 阶段 0）的终态。代换路径（`/p/`）不读取正文，Token 与费用留空（usage_status = unknown）。
+const (
+	LLMStatusSucceeded = "succeeded"
+	LLMStatusFailed    = "failed"
+	LLMStatusDenied    = "denied"
+	LLMStatusAborted   = "aborted"
+)
+
+// 模型请求的错误分类：只是协议层面的类别，不携带正文、请求头或上游错误详情。
+const (
+	LLMErrorNone                = "none"
+	LLMErrorDenied              = "denied"
+	LLMErrorBadRequest          = "bad_request"
+	LLMErrorUpstreamHTTP        = "upstream_http"
+	LLMErrorUpstreamUnreachable = "upstream_unreachable"
+	LLMErrorUpstreamStream      = "upstream_stream"
+	LLMErrorClientAborted       = "client_aborted"
+	LLMErrorInternal            = "internal"
+)
+
+// 模型请求的协议路径类别：只按路径归类，不记录完整路径（路径中可能带有资源 ID）。
+const (
+	LLMPathMessages        = "messages"
+	LLMPathChatCompletions = "chat_completions"
+	LLMPathResponses       = "responses"
+	LLMPathModels          = "models"
+	LLMPathEmbeddings      = "embeddings"
+	LLMPathOther           = "other"
+)
+
+// 执行目标作用域（与 usage_records.target_scope 同义）：资源池实例为 platform。
+const (
+	LLMTargetTenant   = "tenant"
+	LLMTargetPlatform = "platform"
+	llmMethodOther    = "other"
+)
+
+var (
+	llmStatuses     = []string{LLMStatusSucceeded, LLMStatusFailed, LLMStatusDenied, LLMStatusAborted}
+	llmErrorClasses = []string{
+		LLMErrorNone, LLMErrorDenied, LLMErrorBadRequest, LLMErrorUpstreamHTTP, LLMErrorUpstreamUnreachable,
+		LLMErrorUpstreamStream, LLMErrorClientAborted, LLMErrorInternal,
+	}
+	llmMethods = []string{
+		http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions,
+	}
+	llmPaths = []string{LLMPathMessages, LLMPathChatCompletions, LLMPathResponses, LLMPathModels, LLMPathEmbeddings, LLMPathOther}
+)
+
+// ErrInvalidLLMRequest 表示模型请求事件的取值不合法。
+var ErrInvalidLLMRequest = errors.New("invalid model request event")
+
+// LLMMethod 把 HTTP 方法归一为账本允许的取值，其余方法记为 other。
+func LLMMethod(method string) string {
+	if slices.Contains(llmMethods, method) {
+		return method
+	}
+	return llmMethodOther
+}
+
+// LLMProtocolPath 按供应商地址之后的路径归类（例如 `v1/messages`、`chat/completions`）。按最后的有意义片段匹配，
+// 避免路径中的资源 ID 影响归类。
+func LLMProtocolPath(rest string) string {
+	p := "/" + strings.Trim(rest, "/")
+	switch {
+	case strings.HasSuffix(p, "/chat/completions"):
+		return LLMPathChatCompletions
+	case strings.HasSuffix(p, "/messages"), strings.HasSuffix(p, "/messages/count_tokens"):
+		return LLMPathMessages
+	case strings.HasSuffix(p, "/responses"), strings.Contains(p, "/responses/"):
+		return LLMPathResponses
+	case strings.HasSuffix(p, "/embeddings"):
+		return LLMPathEmbeddings
+	case strings.HasSuffix(p, "/models"), strings.Contains(p, "/models/"):
+		return LLMPathModels
+	default:
+		return LLMPathOther
+	}
+}
+
+// LLMOutcome 按代换结果归类终态：clientGone 表示客户端在响应结束前断开；proxyFailed 表示没有拿到上游响应（不可达、
+// 超时）；streamBroken 表示响应已开始但中途中断；status 是写给实例的状态码。
+func LLMOutcome(status int, proxyFailed, streamBroken, clientGone bool) (outcome, errorClass string) {
+	switch {
+	case clientGone && (proxyFailed || streamBroken):
+		return LLMStatusAborted, LLMErrorClientAborted
+	case proxyFailed:
+		return LLMStatusFailed, LLMErrorUpstreamUnreachable
+	case streamBroken:
+		return LLMStatusFailed, LLMErrorUpstreamStream
+	case status >= http.StatusBadRequest:
+		return LLMStatusFailed, LLMErrorUpstreamHTTP
+	default:
+		return LLMStatusSucceeded, LLMErrorNone
+	}
+}
+
+// ValidateLLMRequest 校验写入只追加账本的取值。
+func ValidateLLMRequest(status, errorClass, method, protocolPath, targetScope string, statusCode int32) error {
+	switch {
+	case !slices.Contains(llmStatuses, status), !slices.Contains(llmErrorClasses, errorClass),
+		method != llmMethodOther && !slices.Contains(llmMethods, method), !slices.Contains(llmPaths, protocolPath),
+		targetScope != LLMTargetTenant && targetScope != LLMTargetPlatform, statusCode < 100 || statusCode > 599,
+		(status == LLMStatusSucceeded) != (errorClass == LLMErrorNone):
+		return ErrInvalidLLMRequest
+	}
+	return nil
+}

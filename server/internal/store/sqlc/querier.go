@@ -204,7 +204,7 @@ type Querier interface {
 	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
 	GetInstanceClass(ctx context.Context, arg GetInstanceClassParams) (InstanceClass, error)
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
-	// 凭据代换端点（D-057）：实例所在租户与项目、状态与当前证书序列号。
+	// 凭据代换端点（D-057）：实例所在租户与项目、所有者与执行目标（模型请求账本的归属）、状态与当前证书序列号。
 	GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error)
 	// 实例所在的节点（节点可能属于平台资源池，M6 R）。
 	GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error)
@@ -301,6 +301,9 @@ type Querier interface {
 	HasNodeFirewallAuditEvent(ctx context.Context, arg HasNodeFirewallAuditEventParams) (bool, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
+	// 模型请求终态事件（M6 L 阶段 0）：代换路径只有元数据，Token / 费用为空、usage_status = unknown。
+	// 同一请求的终态只记一次（(tenant_id, request_id) 唯一）。
+	InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) error
 	// 快照存储采样（平台作用域的系统任务）：每个实例在对象存储中的快照字节数。v1 快照按整体包计；v2 快照按索引计，
 	// pack 按实例去重计一次（多个快照共用同一个 pack）。待上传与正在删除的不计。
 	InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error)
@@ -323,6 +326,8 @@ type Querier interface {
 	LatestAvailableSnapshot(ctx context.Context, arg LatestAvailableSnapshotParams) (Snapshot, error)
 	// 同一实例最近一份可用的 v2 快照（增量快照以它的索引为基准）。
 	LatestAvailableSnapshotV2(ctx context.Context, arg LatestAvailableSnapshotV2Params) (Snapshot, error)
+	// 租户最近一个已汇总的小时；汇总从它的前一小时开始重算（覆盖整点附近晚到的事件）。
+	LatestModelUsageHour(ctx context.Context, tenantID string) (pgtype.Timestamptz, error)
 	// 同一目标同一主机最近记录的主机密钥指纹（重装时校验）。
 	LatestSSHInstallFingerprint(ctx context.Context, arg LatestSSHInstallFingerprintParams) (string, error)
 	// 每次登录（family）当前有效的那一行；created_at 取该次登录首行的创建时间。
@@ -414,6 +419,10 @@ type Querier interface {
 	ListModelProvidersUsingSecret(ctx context.Context, arg ListModelProvidersUsingSecretParams) ([]ModelProvider, error)
 	// 供应商与其引用的密钥（实例下发配置时解密使用）；p.api_key_enc 只供无 secret_id 的旧记录回退。
 	ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error)
+	// 有事件、需要（重新）汇总的完整小时。
+	ListModelUsagePeriods(ctx context.Context, arg ListModelUsagePeriodsParams) ([]pgtype.Timestamptz, error)
+	// 汇总与清理任务逐租户执行（平台作用域只用于列出租户；账本查询都在租户作用域内）。
+	ListModelUsageTenants(ctx context.Context) ([]string, error)
 	// 用户在租户内各项目中的角色（项目列表的 my_role）。
 	ListMyProjectRoles(ctx context.Context, arg ListMyProjectRolesParams) ([]ListMyProjectRolesRow, error)
 	// 节点上需要出站策略的实例（占用或即将占用计算资源的状态），生成该节点的策略文件（平台作用域的系统任务）。
@@ -557,6 +566,8 @@ type Querier interface {
 	MarkTenantDeleting(ctx context.Context, arg MarkTenantDeletingParams) (Tenant, error)
 	// 全量对账：放置在该节点上、但对账报告中没有的实例标记为 missing。
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
+	// 一小时内的请求按维度合计。target_scope 不是维度：同一实例取最近一条事件的值。
+	ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeriodParams) ([]ModelUsageForPeriodRow, error)
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
 	NextCapabilitySyncRevision(ctx context.Context) (int64, error)
 	NextSkillVersion(ctx context.Context, arg NextSkillVersionParams) (int32, error)
@@ -573,6 +584,8 @@ type Querier interface {
 	PruneExpiredOIDCStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	// 删除超过保留期的事件（平台作用域，跨租户的系统维护，不涉及业务数据）。
 	PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
+	PruneModelUsageEvents(ctx context.Context, arg PruneModelUsageEventsParams) (int64, error)
+	PruneModelUsageHourly(ctx context.Context, arg PruneModelUsageHourlyParams) (int64, error)
 	// 全平台过期清理，仅由平台作用域维护事务调用。
 	PruneOIDCVerifications(ctx context.Context, expiresAt pgtype.Timestamptz) error
 	// 删除超过保留期（30 天）的原始事件；仍在运行的区间保留（平台作用域的系统维护）。
@@ -721,6 +734,8 @@ type Querier interface {
 	UpsertCapabilityAssignment(ctx context.Context, arg UpsertCapabilityAssignmentParams) error
 	UpsertInstanceCapability(ctx context.Context, arg UpsertInstanceCapabilityParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
+	// 汇总幂等：同一小时重算时覆盖为新的合计，不累加。
+	UpsertModelUsageHourly(ctx context.Context, arg UpsertModelUsageHourlyParams) error
 	// 记录目标上模板的构建状态（M2 U7）。
 	UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error

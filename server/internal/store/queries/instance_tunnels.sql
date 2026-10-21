@@ -26,5 +26,5 @@ WHERE id = sqlc.arg('id') AND tunnel_cert_serial = sqlc.arg('old_serial') AND tu
   AND state <> ALL (sqlc.arg('closed_states')::text[]);
 
 -- name: GetInstanceCredentialIdentity :one
--- 凭据代换端点（D-057）：实例所在租户与项目、状态与当前证书序列号。
-SELECT id, tenant_id, project_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1;
+-- 凭据代换端点（D-057）：实例所在租户与项目、所有者与执行目标（模型请求账本的归属）、状态与当前证书序列号。
+SELECT id, tenant_id, project_id, owner_id, target_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1;
