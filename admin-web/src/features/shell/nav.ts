@@ -4,6 +4,7 @@ import {
   BotIcon,
   BotMessageSquareIcon,
   Building2Icon,
+  CableIcon,
   CpuIcon,
   FolderKanbanIcon,
   GaugeIcon,
@@ -12,6 +13,7 @@ import {
   type LucideIcon,
   NetworkIcon,
   PackageIcon,
+  RouteIcon,
   ScrollTextIcon,
   ServerCogIcon,
   ServerIcon,
@@ -43,6 +45,8 @@ export type TenantRoute =
   | "/t/$tenantSlug/config/lifecycle"
   | "/t/$tenantSlug/config/quotas"
   | "/t/$tenantSlug/config/model-providers"
+  | "/t/$tenantSlug/config/model-gateway"
+  | "/t/$tenantSlug/config/route-groups"
   | "/t/$tenantSlug/config/egress"
   | "/t/$tenantSlug/audit"
   | "/t/$tenantSlug/usage"
@@ -132,6 +136,18 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         to: "/t/$tenantSlug/config/model-providers",
         icon: KeyRoundIcon,
         action: "config.view",
+      },
+      {
+        key: "modelGateway",
+        to: "/t/$tenantSlug/config/model-gateway",
+        icon: CableIcon,
+        action: "model_gateway.manage",
+      },
+      {
+        key: "routeGroups",
+        to: "/t/$tenantSlug/config/route-groups",
+        icon: RouteIcon,
+        action: "model_gateway.manage",
       },
       {
         key: "egress",

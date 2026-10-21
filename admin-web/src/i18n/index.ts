@@ -20,6 +20,7 @@ import enDashboard from "./locales/en-US/dashboard.json";
 import enSettings from "./locales/en-US/settings.json";
 import enAudit from "./locales/en-US/audit.json";
 import enConfig from "./locales/en-US/config.json";
+import enModelGateway from "./locales/en-US/modelGateway.json";
 import enMachines from "./locales/en-US/machines.json";
 import enInstances from "./locales/en-US/instances.json";
 import enProjects from "./locales/en-US/projects.json";
@@ -38,6 +39,7 @@ import zhDashboard from "./locales/zh-CN/dashboard.json";
 import zhSettings from "./locales/zh-CN/settings.json";
 import zhAudit from "./locales/zh-CN/audit.json";
 import zhConfig from "./locales/zh-CN/config.json";
+import zhModelGateway from "./locales/zh-CN/modelGateway.json";
 import zhMachines from "./locales/zh-CN/machines.json";
 import zhInstances from "./locales/zh-CN/instances.json";
 import zhProjects from "./locales/zh-CN/projects.json";
@@ -68,6 +70,7 @@ export const resources = {
     settings: zhSettings,
     audit: zhAudit,
     config: zhConfig,
+    modelGateway: zhModelGateway,
     machines: zhMachines,
     instances: zhInstances,
     projects: zhProjects,
@@ -90,6 +93,7 @@ export const resources = {
     settings: enSettings,
     audit: enAudit,
     config: enConfig,
+    modelGateway: enModelGateway,
     machines: enMachines,
     instances: enInstances,
     projects: enProjects,

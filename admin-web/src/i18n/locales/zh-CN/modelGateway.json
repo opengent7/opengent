@@ -1,0 +1,285 @@
+{
+  "gate": {
+    "title": "仅租户管理员可用",
+    "description": "模型网关的供应商、账户、模型目录与路由组只对租户管理员开放。"
+  },
+  "kinds": {
+    "native": "自有",
+    "external_connector": "外部连接"
+  },
+  "plugins": {
+    "opengent": "OpenGent 内置",
+    "cliproxyapi": "CLIProxyAPI",
+    "new-api": "New API",
+    "sub2api": "Sub2API"
+  },
+  "pluginHelp": {
+    "native": "一方内置：选择上游供应商，上游 API Key 在保存后的\"账户\"中添加。不需要部署或填写额外的管理地址。",
+    "external": "外部服务：填写外部平台的推理地址与凭据；管理连接可选。外部平台的账户与分组在外部平台维护。"
+  },
+  "upstreams": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "gemini": "Gemini",
+    "openai_compatible": "OpenAI 兼容"
+  },
+  "protocols": {
+    "anthropic": "Anthropic Messages",
+    "chat": "Chat Completions",
+    "responses": "Responses"
+  },
+  "authKinds": {
+    "api_key": "API Key",
+    "oauth_subscription": "OAuth 订阅",
+    "device_code": "设备码",
+    "service_token": "服务令牌"
+  },
+  "sources": {
+    "manual": "手工添加",
+    "discovered": "自动发现"
+  },
+  "strategies": {
+    "order": "按顺序"
+  },
+  "providerTabs": {
+    "accounts": "账户",
+    "models": "模型目录"
+  },
+  "routeGroupTabs": {
+    "members": "成员",
+    "projects": "可用项目",
+    "revisions": "发布版本"
+  },
+  "listSeparator": "、",
+  "writeOnlyHelp": "凭据只写不读：保存后不再显示，只保留末 4 位，可以随时替换。",
+  "keepKey": "留空保持不变（末 4 位 {last4}）",
+  "keyPlaceholder": "留空保持不变",
+  "currentKey": "当前末 4 位 {last4}，输入新的 Key 替换",
+  "providers": {
+    "create": "添加供应商或连接",
+    "edit": "编辑 {name}",
+    "created": "已添加",
+    "updated": "已保存",
+    "deleted": "已删除",
+    "dialogDescription": "自有供应商配置使用平台内置的模型网关；外部连接对接已有的 CLIProxyAPI、New API 或 Sub2API。",
+    "empty": "还没有供应商配置或外部连接",
+    "emptyDescription": "添加自有供应商配置（OpenGent 内置）或外部模型网关连接，然后在模型目录中发布模型。",
+    "deleteTitle": "删除供应商配置或连接",
+    "deleteDescription": "将删除 {name} 及其账户、模型目录与凭据。仍被路由组引用时不能删除。",
+    "officialUrl": "官方地址",
+    "hasManagement": "有管理连接",
+    "noManagement": "没有管理连接",
+    "inAccounts": "在账户中维护",
+    "upstreamUrlHelp": "留空使用官方地址。地址不能指向回环、链路本地或云元数据地址。",
+    "compatibleUrlHelp": "OpenAI 兼容的上游必须填写地址。",
+    "managementLegend": "管理连接（可选）",
+    "managementHelp": "用于同步外部平台的账户与模型；地址与凭据同时填写，凭据与推理凭据分开保存。清空地址即移除管理连接。",
+    "scopeRefHelp": "外部平台中给本租户使用的隔离范围（例如专用分组）。",
+    "fields": {
+      "name": "名称",
+      "plugin": "类型",
+      "kind": "来源",
+      "endpoint": "上游 / 地址",
+      "credential": "凭据",
+      "projects": "可用项目",
+      "status": "状态",
+      "enabled": "启用",
+      "upstream": "上游供应商",
+      "upstreamUrl": "上游地址",
+      "inferenceUrl": "推理地址",
+      "inferenceKey": "推理凭据",
+      "managementUrl": "管理地址",
+      "managementKey": "管理凭据",
+      "scopeRef": "隔离范围",
+      "backendVersion": "后端版本"
+    }
+  },
+  "accounts": {
+    "create": "添加账户",
+    "edit": "编辑 {name}",
+    "updated": "已保存",
+    "deleted": "已删除",
+    "keySaved": "已保存，凭据末 4 位为 {last4}",
+    "rotate": "轮换 Key",
+    "rotateTitle": "轮换 {name} 的 API Key",
+    "rotateDescription": "输入新的上游 API Key 替换当前凭据。旧的 Key 不会显示，替换后立即失效于平台侧。",
+    "dialogDescription": "上游 API Key 只写不读，保存为信封加密的密钥，不能被密钥接口或实例读取。",
+    "empty": "还没有账户",
+    "emptyDescription": "添加上游 API Key 后，路由到该供应商配置的请求会使用这些账户。",
+    "externalNote": "外部连接的账户从外部平台同步，这里只读；请在外部平台中管理。",
+    "deleteTitle": "删除账户",
+    "deleteDescription": "将删除账户 {name} 及其凭据。",
+    "fields": {
+      "label": "名称",
+      "authKind": "认证方式",
+      "credential": "凭据",
+      "status": "状态",
+      "updatedAt": "更新时间",
+      "apiKey": "API Key",
+      "enabled": "启用"
+    }
+  },
+  "models": {
+    "create": "添加模型",
+    "edit": "编辑 {name}",
+    "created": "已添加到模型目录",
+    "updated": "已保存",
+    "deleted": "已删除",
+    "dialogDescription": "把后端模型发布到模型目录，路由组只能选择目录中已启用的模型。",
+    "empty": "模型目录为空",
+    "emptyDescription": "添加后端模型并设置对外模型名与支持的协议。",
+    "deleteTitle": "删除模型",
+    "deleteDescription": "将从模型目录中删除 {name}。仍被路由组引用时不能删除。",
+    "backendHelp": "上游或外部平台中的模型名，创建后不能修改。",
+    "routeRefHelp": "外部平台中的分组或通道，创建后不能修改；留空使用默认分组。",
+    "contextHelp": "单位为 Token；留空表示未知。",
+    "fields": {
+      "slug": "对外模型名",
+      "displayName": "显示名称",
+      "backendModel": "后端模型",
+      "routeRef": "后端分组 / 通道",
+      "protocols": "协议",
+      "contextTokens": "上下文长度",
+      "source": "来源",
+      "status": "状态",
+      "enabled": "启用"
+    }
+  },
+  "routeGroups": {
+    "create": "新建路由组",
+    "edit": "编辑 {name}",
+    "created": "已创建草稿",
+    "updated": "已保存",
+    "deleted": "已删除",
+    "enable": "启用",
+    "disable": "停用",
+    "enabled": "已启用",
+    "disabled": "已停用",
+    "dialogDescription": "路由组把一个对外模型名映射到有序的后端成员。新建后是草稿，添加成员并发布后才生效。",
+    "slugHelp": "成员选择模型时看到的名称，在租户内唯一。",
+    "empty": "还没有路由组",
+    "emptyDescription": "新建路由组，为对外模型名配置有序的后端成员。",
+    "deleteTitle": "删除路由组",
+    "deleteDescription": "将删除 {name} 及其成员与全部发布版本。已发布的路由组要先停用。",
+    "neverPublished": "未发布",
+    "unpublishedChanges": "有未发布的修改",
+    "version": "v{n}",
+    "fields": {
+      "name": "名称",
+      "slug": "对外模型名",
+      "description": "说明",
+      "status": "状态",
+      "members": "成员",
+      "draftVersion": "草稿版本",
+      "publishedAt": "发布时间"
+    }
+  },
+  "members": {
+    "add": "添加成员",
+    "addDescription": "从模型目录中选择连接、模型与协议。添加后需要保存草稿。",
+    "save": "保存草稿",
+    "saved": "草稿已保存",
+    "discard": "放弃修改",
+    "unsaved": "有未保存的修改。保存草稿后才能发布。",
+    "help": "按顺序尝试：前一个成员不可用时依次尝试下一个。修改只影响草稿，发布后才生效。",
+    "empty": "还没有成员",
+    "emptyDescription": "添加至少一个成员后才能发布。",
+    "moveUp": "上移第 {n} 个成员",
+    "moveDown": "下移第 {n} 个成员",
+    "remove": "移除第 {n} 个成员",
+    "selectProvider": "选择供应商或连接",
+    "selectModel": "选择模型",
+    "noModels": "该连接的模型目录中没有已启用的模型。",
+    "fields": {
+      "priority": "顺序",
+      "provider": "供应商 / 连接",
+      "backendModel": "后端模型",
+      "protocol": "协议"
+    }
+  },
+  "projects": {
+    "title": "可用项目",
+    "description": "可以使用这个路由组的项目；全部项目时不限制。发布时会校验每个成员的连接都覆盖这些项目。",
+    "saved": "可用项目已保存"
+  },
+  "publish": {
+    "action": "发布",
+    "title": "发布 {name}",
+    "description": "将草稿版本 v{version}（{count, plural, other {# 个成员}}）生成为新的不可变发布版本，并立即切换为当前版本。",
+    "done": "已发布版本 #{n}",
+    "saveFirst": "先保存草稿再发布"
+  },
+  "revisions": {
+    "number": "#{n}",
+    "current": "当前",
+    "view": "查看",
+    "deletedUser": "已删除的用户",
+    "empty": "还没有发布版本",
+    "emptyDescription": "发布草稿后，这里会保留每一次发布的完整快照。",
+    "sheetTitle": "{name} · 版本 #{n}",
+    "sheetDescription": "发布于 {when} · 策略：{strategy}。发布版本不可修改。",
+    "fields": {
+      "revision": "版本",
+      "members": "成员",
+      "publishedAt": "发布时间",
+      "publishedBy": "发布者"
+    }
+  },
+  "validation": {
+    "name": "请输入名称（不超过 100 个字符）。",
+    "description": "说明不能超过 1000 个字符。",
+    "url": "请输入以 http:// 或 https:// 开头的地址。",
+    "upstreamProvider": "请选择上游供应商。",
+    "compatibleUrl": "OpenAI 兼容的上游必须填写地址。",
+    "inferenceUrl": "请填写推理地址。",
+    "inferenceKey": "请填写推理凭据。",
+    "managementUrl": "填写管理凭据时也要填写管理地址。",
+    "managementKey": "填写管理地址时也要填写管理凭据。",
+    "accountLabel": "请输入账户名称（不超过 100 个字符）。",
+    "apiKey": "请输入 API Key。",
+    "backendModel": "请输入后端模型名（不含空白、引号与反斜杠，不超过 256 个字符）。",
+    "modelSlug": "对外模型名以字母或数字开头，只能包含字母、数字与 . _ : / @ + -，不超过 128 个字符。",
+    "protocols": "至少选择一个协议。",
+    "contextTokens": "请输入不超过 100000000 的整数。",
+    "memberProvider": "请选择供应商或连接。",
+    "memberModel": "请选择模型。",
+    "memberProtocol": "请选择协议。",
+    "memberDuplicate": "相同的连接、模型与协议已经在成员中。"
+  },
+  "errors": {
+    "providerSave": {
+      "CONFLICT": "名称已被占用；或该连接正被路由组引用，不能修改地址或隔离范围（请新建连接）。",
+      "INVALID_ARGUMENT": "输入不符合要求。地址不能指向回环、链路本地或云元数据地址；管理地址与管理凭据要同时提供。",
+      "UNAVAILABLE": "平台未配置密钥主密钥，暂时不能保存凭据。"
+    },
+    "providerDelete": {
+      "CONFLICT": "该连接仍被路由组的草稿或当前发布版本引用。请先在相关路由组中移除这些成员（并重新发布），再删除。"
+    },
+    "accountSave": {
+      "CONFLICT": "账户名称已被占用。",
+      "INVALID_ARGUMENT": "输入不符合要求。外部连接的账户只能从外部平台同步。",
+      "UNAVAILABLE": "平台未配置密钥主密钥，暂时不能保存凭据。"
+    },
+    "modelSave": {
+      "CONFLICT": "该后端模型已在模型目录中。"
+    },
+    "modelDelete": {
+      "CONFLICT": "该模型仍被路由组的草稿或当前发布版本引用，请先从路由组中移除。"
+    },
+    "routeGroupSave": {
+      "CONFLICT": "名称或对外模型名已被占用，或草稿已被其他管理员修改。请刷新后重试。"
+    },
+    "routeGroupDraft": {
+      "CONFLICT": "草稿已被其他管理员修改，已重新加载最新内容。请确认后重新操作。"
+    },
+    "routeGroupDelete": {
+      "INVALID_STATE": "已发布的路由组要先停用才能删除。"
+    },
+    "publish": {
+      "CONFLICT": "草稿在你打开后已被修改，已重新加载最新草稿。请确认成员后重新发布。",
+      "INVALID_STATE": "草稿不满足发布条件：成员的连接要存在且启用、项目范围要覆盖路由组的可用项目、模型目录条目要启用并支持所选协议；已停用的路由组要先启用。",
+      "INVALID_STATE_MEMBER": "第 {n} 个成员不满足发布条件：连接要存在且启用、项目范围要覆盖路由组的可用项目、模型目录条目要启用并支持所选协议。",
+      "INVALID_ARGUMENT": "草稿不完整（例如没有成员），不能发布。"
+    }
+  }
+}

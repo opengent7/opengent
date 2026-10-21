@@ -1,0 +1,175 @@
+import { useQuery } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
+import { KeyRoundIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { DataTable } from "~/components/DataTable";
+import { StatusBadge } from "~/components/StatusBadge";
+import { Button } from "~/components/ui/button";
+import {
+  type GatewayAccount,
+  gatewayAccountsQuery,
+  type GatewayProvider,
+  modelGatewayKeys,
+} from "~/features/model-gateway/api";
+import { AccountDialog } from "~/features/model-gateway/components/AccountDialog";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+
+type AccountsTableProps = { tenant: string; provider: GatewayProvider };
+
+/**
+ * 供应商配置的账户。自有类型在这里添加上游 API Key（只写不读，保存后只显示末 4 位，可轮换）；外部连接的账户由外部
+ * 平台同步，这里只读。
+ */
+export function AccountsTable({ tenant, provider }: AccountsTableProps) {
+  const { t } = useTranslation(["modelGateway", "common"]);
+  const { formatDateTime } = useTimeZoneFormats();
+  const native = provider.provider_kind === "native";
+  const [cursor, setCursor] = useState<string | undefined>();
+  const query = useQuery(gatewayAccountsQuery(tenant, provider.id, cursor));
+  const pagination = useCursorPage(cursor, setCursor, query.data?.next_page_token);
+  const [dialog, setDialog] = useState<
+    { mode: "create" } | { mode: "edit" | "rotate"; account: GatewayAccount } | null
+  >(null);
+  const [deleting, setDeleting] = useState<GatewayAccount | null>(null);
+  const remove = useApiMutation({
+    mutationFn: (a: GatewayAccount) =>
+      api.modelGateway.deleteAccount({ path: { provider: provider.id, account: a.id } }),
+    invalidate: [modelGatewayKeys.accounts(tenant, provider.id)],
+    success: t("modelGateway:accounts.deleted"),
+  });
+  const columns: ColumnDef<GatewayAccount>[] = [
+    {
+      id: "label",
+      header: t("modelGateway:accounts.fields.label"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span className="font-medium">{row.original.account_label}</span>
+          {row.original.external_account_ref ? (
+            <span className="font-mono text-muted-foreground">
+              {row.original.external_account_ref}
+            </span>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: "authKind",
+      header: t("modelGateway:accounts.fields.authKind"),
+      cell: ({ row }) => t(`modelGateway:authKinds.${row.original.auth_kind}`),
+    },
+    {
+      id: "credential",
+      header: t("modelGateway:accounts.fields.credential"),
+      cell: ({ row }) =>
+        row.original.credential_last4 ? (
+          <span className="font-mono text-muted-foreground">
+            ••••{row.original.credential_last4}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+    },
+    {
+      id: "status",
+      header: t("modelGateway:accounts.fields.status"),
+      cell: ({ row }) => <StatusBadge kind="gatewayAccount" status={row.original.status} />,
+    },
+    {
+      id: "updated",
+      header: t("modelGateway:accounts.fields.updatedAt"),
+      meta: { label: t("modelGateway:accounts.fields.updatedAt") },
+      cell: ({ row }) => (
+        <span className="text-muted-foreground tabular-nums">
+          {formatDateTime(row.original.updated_at)}
+        </span>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-48 text-right" },
+      cell: ({ row }) =>
+        native ? (
+          <div className="flex justify-end gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setDialog({ mode: "rotate", account: row.original })}
+            >
+              {t("modelGateway:accounts.rotate")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setDialog({ mode: "edit", account: row.original })}
+            >
+              {t("common:actions.edit")}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setDeleting(row.original)}>
+              {t("common:actions.delete")}
+            </Button>
+          </div>
+        ) : null,
+    },
+  ];
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={query.data?.items}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(a) => a.id}
+        pagination={pagination}
+        toolbar={
+          native ? (
+            <Button size="sm" onClick={() => setDialog({ mode: "create" })}>
+              <PlusIcon data-icon="inline-start" />
+              {t("modelGateway:accounts.create")}
+            </Button>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {t("modelGateway:accounts.externalNote")}
+            </p>
+          )
+        }
+        empty={{
+          icon: KeyRoundIcon,
+          title: t("modelGateway:accounts.empty"),
+          description: native
+            ? t("modelGateway:accounts.emptyDescription")
+            : t("modelGateway:accounts.externalNote"),
+        }}
+      />
+      {dialog ? (
+        <AccountDialog
+          tenant={tenant}
+          providerId={provider.id}
+          mode={dialog.mode}
+          account={dialog.mode === "create" ? null : dialog.account}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={t("modelGateway:accounts.deleteTitle")}
+        description={t("modelGateway:accounts.deleteDescription", {
+          name: deleting?.account_label ?? "",
+        })}
+        confirmLabel={t("common:actions.delete")}
+        destructive
+        onConfirm={async () => {
+          if (deleting) await remove.mutateAsync(deleting);
+        }}
+      />
+    </>
+  );
+}

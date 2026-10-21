@@ -97,5 +97,24 @@
     "pass": "Pass",
     "fail": "Fail",
     "skip": "Skipped"
+  },
+  "gatewayProvider": {
+    "active": "Active",
+    "disabled": "Disabled"
+  },
+  "gatewayAccount": {
+    "active": "Active",
+    "disabled": "Disabled",
+    "pending_authorization": "Pending authorization",
+    "error": "Error"
+  },
+  "catalogEntry": {
+    "enabled": "Enabled",
+    "disabled": "Disabled"
+  },
+  "routeGroup": {
+    "draft": "Draft",
+    "published": "Published",
+    "disabled": "Disabled"
   }
 }
