@@ -97,8 +97,8 @@ FROM model_catalog_entries
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[]) AND enabled;
 
 -- name: ListModelRouteAccounts :many
--- 路由成员连接下启用的、有上游凭据的账户，按连接中的创建顺序。
-SELECT id, provider_id
+-- 路由成员连接下启用的、有上游凭据的账户及其调度限制（为空时用配置的默认值），按连接中的创建顺序。
+SELECT id, provider_id, max_concurrency, max_rpm
 FROM model_gateway_accounts
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[])
   AND status = 'active' AND secret_id IS NOT NULL

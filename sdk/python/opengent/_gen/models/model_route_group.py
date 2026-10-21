@@ -39,7 +39,7 @@ class ModelRouteGroup:
             name (str):
             model_slug (str): 对外模型名，在租户内唯一
             description (str):
-            strategy (ModelRouteGroupStrategy):
+            strategy (ModelRouteGroupStrategy): `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
             status (ModelRouteGroupStatus):
             draft_version (int): 草稿版本，每次修改与发布时递增；修改与发布时作为 `expected_version`
             members (list['ModelRouteMember']): 草稿成员（按优先级排序）；请求路由只读取发布版本

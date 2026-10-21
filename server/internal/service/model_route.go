@@ -30,7 +30,7 @@ var _ gateway.ModelRouteResolver = (*CredentialService)(nil)
 
 // ResolveModelRoute 实现 gateway.ModelRouteResolver（M6 L 阶段 1，plan §4.1 第 3–4 步）：在 caller 租户的作用域内按模型 slug
 // 读取已发布路由组的当前发布版本（不可变快照）；路由组不允许 caller 的项目时与不存在相同（ErrModelRouteNotFound）。成员按
-// 连接、目录条目与账户的当前状态过滤（每次请求查库，停用立即生效），不返回任何凭据。
+// 连接、目录条目与账户的当前状态过滤（每次请求查库，停用立即生效），并带上账户设置的调度限制；不返回任何凭据。
 func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gateway.Upstream, model string) (gateway.ModelRoute, error) {
 	var out gateway.ModelRoute
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
@@ -55,7 +55,10 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
 			return fmt.Errorf("decode members of revision %s: %w", g.RevisionID, err)
 		}
-		out = gateway.ModelRoute{RouteGroupID: g.RouteGroupID, RevisionID: g.RevisionID, Strategy: strategy.Strategy, BaseURLs: map[string]*url.URL{}}
+		out = gateway.ModelRoute{
+			RouteGroupID: g.RouteGroupID, RevisionID: g.RevisionID, Strategy: strategy.Strategy, BaseURLs: map[string]*url.URL{},
+			AccountLimits: map[string]domain.AccountLimits{},
+		}
 		var providerIDs []string
 		for _, m := range members {
 			if !slices.Contains(providerIDs, m.ProviderID) {
@@ -91,6 +94,9 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		byProvider := map[string][]string{}
 		for _, a := range accounts {
 			byProvider[a.ProviderID] = append(byProvider[a.ProviderID], a.ID)
+			if a.MaxConcurrency.Valid || a.MaxRpm.Valid {
+				out.AccountLimits[a.ID] = domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)}
+			}
 		}
 		for _, m := range members {
 			p, ok := usable[m.ProviderID]

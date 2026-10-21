@@ -178,8 +178,49 @@ func TestNormalizeRouteMembers(t *testing.T) {
 			t.Errorf("%s: field %q (%v), want %q", name, got, err, c.field)
 		}
 	}
-	if ValidateRouteStrategy("order") != nil || ValidateRouteStrategy("smart") == nil {
-		t.Error("only the order strategy is available")
+	for strategy, ok := range map[string]bool{"order": true, "weighted": true, "smart": false, "": false, "WEIGHTED": false} {
+		if (ValidateRouteStrategy(strategy) == nil) != ok {
+			t.Errorf("strategy %q: want ok=%v", strategy, ok)
+		}
+	}
+	for w, ok := range map[int32]bool{0: true, 1: true, 50: true, MaxRouteWeight: true, MaxRouteWeight + 1: false, 1000: false, -1: false} {
+		_, err := NormalizeRouteMembers([]RouteMember{m("mgw_a", "m1", "chat", w)})
+		if (err == nil) != ok {
+			t.Errorf("weight %d: %v, want ok=%v", w, err, ok)
+		}
+	}
+}
+
+func TestAccountLimits(t *testing.T) {
+	n := func(v int32) *int32 { return &v }
+	cases := []struct {
+		name          string
+		in            AccountLimits
+		field         string
+		conc, rpm     int
+		defConc, defR int
+	}{
+		{"defaults", AccountLimits{}, "", 4, 60, 4, 60},
+		{"zero means unlimited", AccountLimits{MaxConcurrency: n(0), MaxRPM: n(0)}, "", 0, 0, 4, 60},
+		{"override one", AccountLimits{MaxRPM: n(10)}, "", 4, 10, 4, 60},
+		{"override both", AccountLimits{MaxConcurrency: n(2), MaxRPM: n(MaxAccountRPM)}, "", 2, MaxAccountRPM, 0, 0},
+		{"max concurrency", AccountLimits{MaxConcurrency: n(MaxAccountConcurrency)}, "", MaxAccountConcurrency, 0, 0, 0},
+		{"concurrency too big", AccountLimits{MaxConcurrency: n(MaxAccountConcurrency + 1)}, "limits.max_concurrency", 0, 0, 0, 0},
+		{"concurrency negative", AccountLimits{MaxConcurrency: n(-1)}, "limits.max_concurrency", 0, 0, 0, 0},
+		{"rpm too big", AccountLimits{MaxRPM: n(MaxAccountRPM + 1)}, "limits.max_rpm", 0, 0, 0, 0},
+		{"rpm negative", AccountLimits{MaxRPM: n(-5)}, "limits.max_rpm", 0, 0, 0, 0},
+	}
+	for _, c := range cases {
+		err := c.in.Validate()
+		if got := gatewayField(err); got != c.field {
+			t.Errorf("%s: field %q (%v), want %q", c.name, got, err, c.field)
+		}
+		if c.field != "" {
+			continue
+		}
+		if conc, rpm := c.in.Effective(c.defConc, c.defR); conc != c.conc || rpm != c.rpm {
+			t.Errorf("%s: effective %d/%d, want %d/%d", c.name, conc, rpm, c.conc, c.rpm)
+		}
 	}
 }
 
@@ -213,28 +254,40 @@ func TestValidatePublish(t *testing.T) {
 		EntryProtocols: []string{"anthropic", "chat"},
 	}
 	with := func(f func(*PublishCandidate)) PublishCandidate { c := ok; f(&c); return c }
+	weighted := func(w int32) PublishCandidate { return with(func(c *PublishCandidate) { c.Member.Weight = w }) }
 	cases := []struct {
-		name    string
-		status  string
-		allowed []string
-		cands   []PublishCandidate
-		index   int // -1：路由组级错误；-2：成功
+		name     string
+		status   string
+		allowed  []string
+		cands    []PublishCandidate
+		index    int // -1：路由组级错误；-2：成功
+		strategy string
 	}{
-		{"ok", RouteGroupDraft, nil, []PublishCandidate{ok}, -2},
-		{"republish", RouteGroupPublished, nil, []PublishCandidate{ok}, -2},
-		{"disabled group", RouteGroupDisabled, nil, []PublishCandidate{ok}, -1},
-		{"no members", RouteGroupDraft, nil, nil, -1},
-		{"provider gone", RouteGroupDraft, nil, []PublishCandidate{ok, with(func(c *PublishCandidate) { c.ProviderFound = false })}, 1},
-		{"provider disabled", RouteGroupDraft, nil, []PublishCandidate{with(func(c *PublishCandidate) { c.ProviderStatus = GatewayStatusDisabled })}, 0},
-		{"provider narrower than group", RouteGroupDraft, nil, []PublishCandidate{with(func(c *PublishCandidate) { c.ProviderAllowed = []string{"prj_1"} })}, 0},
-		{"provider covers group", RouteGroupDraft, []string{"prj_1"}, []PublishCandidate{with(func(c *PublishCandidate) { c.ProviderAllowed = []string{"prj_1", "prj_2"} })}, -2},
-		{"provider misses a project", RouteGroupDraft, []string{"prj_1", "prj_3"}, []PublishCandidate{with(func(c *PublishCandidate) { c.ProviderAllowed = []string{"prj_1"} })}, 0},
-		{"not in catalog", RouteGroupDraft, nil, []PublishCandidate{with(func(c *PublishCandidate) { c.EntryFound = false })}, 0},
-		{"catalog disabled", RouteGroupDraft, nil, []PublishCandidate{with(func(c *PublishCandidate) { c.EntryEnabled = false })}, 0},
-		{"protocol unsupported", RouteGroupDraft, nil, []PublishCandidate{with(func(c *PublishCandidate) { c.Member.Protocol = "responses" })}, 0},
+		{"ok", RouteGroupDraft, nil, []PublishCandidate{ok}, -2, ""},
+		{"republish", RouteGroupPublished, nil, []PublishCandidate{ok}, -2, ""},
+		{"disabled group", RouteGroupDisabled, nil, []PublishCandidate{ok}, -1, ""},
+		{"no members", RouteGroupDraft, nil, nil, -1, ""},
+		{"provider gone", RouteGroupDraft, nil, []PublishCandidate{ok, with(func(c *PublishCandidate) { c.ProviderFound = false })}, 1, ""},
+		{"provider disabled", RouteGroupDraft, nil, []PublishCandidate{with(func(c *PublishCandidate) { c.ProviderStatus = GatewayStatusDisabled })}, 0, ""},
+		{"provider narrower than group", RouteGroupDraft, nil, []PublishCandidate{with(func(c *PublishCandidate) { c.ProviderAllowed = []string{"prj_1"} })}, 0, ""},
+		{"provider covers group", RouteGroupDraft, []string{"prj_1"}, []PublishCandidate{with(func(c *PublishCandidate) { c.ProviderAllowed = []string{"prj_1", "prj_2"} })}, -2, ""},
+		{"provider misses a project", RouteGroupDraft, []string{"prj_1", "prj_3"}, []PublishCandidate{with(func(c *PublishCandidate) { c.ProviderAllowed = []string{"prj_1"} })}, 0, ""},
+		{"not in catalog", RouteGroupDraft, nil, []PublishCandidate{with(func(c *PublishCandidate) { c.EntryFound = false })}, 0, ""},
+		{"catalog disabled", RouteGroupDraft, nil, []PublishCandidate{with(func(c *PublishCandidate) { c.EntryEnabled = false })}, 0, ""},
+		{"protocol unsupported", RouteGroupDraft, nil, []PublishCandidate{with(func(c *PublishCandidate) { c.Member.Protocol = "responses" })}, 0, ""},
+		{"weighted", RouteGroupDraft, nil, []PublishCandidate{weighted(3), weighted(1)}, -2, RouteStrategyWeighted},
+		{"weighted max", RouteGroupPublished, nil, []PublishCandidate{weighted(MaxRouteWeight)}, -2, RouteStrategyWeighted},
+		{"weighted zero weight", RouteGroupDraft, nil, []PublishCandidate{weighted(2), weighted(0)}, 1, RouteStrategyWeighted},
+		{"weighted weight too big", RouteGroupDraft, nil, []PublishCandidate{weighted(MaxRouteWeight + 1)}, 0, RouteStrategyWeighted},
+		{"order ignores weights", RouteGroupDraft, nil, []PublishCandidate{weighted(0)}, -2, RouteStrategyOrder},
+		{"weighted no members", RouteGroupDraft, nil, nil, -1, RouteStrategyWeighted},
+		{"unknown strategy", RouteGroupDraft, nil, []PublishCandidate{ok}, -1, "smart"},
 	}
 	for _, c := range cases {
-		err := ValidatePublish(c.status, c.allowed, c.cands)
+		if c.strategy == "" {
+			c.strategy = RouteStrategyOrder
+		}
+		err := ValidatePublish(c.status, c.strategy, c.allowed, c.cands)
 		var p PublishProblem
 		switch {
 		case c.index == -2 && err != nil:

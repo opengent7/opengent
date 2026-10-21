@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -141,7 +142,7 @@ func TestModelGatewayRouting(t *testing.T) {
 	_, identityB := newInstance(w.tenantB, w.pB, mustUserID(t, c, w.memberB))
 
 	logs := &syncBuffer{}
-	serve := func(enabled bool) string {
+	serve := func(enabled bool, defaultRPM int) string {
 		t.Helper()
 		lis, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -150,9 +151,12 @@ func TestModelGatewayRouting(t *testing.T) {
 		addr := lis.Addr().String()
 		_ = lis.Close()
 		gcfg := &config.Gateway{
-			Tunnel:       config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
-			Secrets:      config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
-			ModelGateway: config.ModelGateway{Enabled: enabled, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour},
+			Tunnel:  config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
+			Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
+			ModelGateway: config.ModelGateway{
+				Enabled: enabled, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
+				AccountMaxRPM: defaultRPM,
+			},
 		}
 		logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		stop, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, logger)
@@ -169,7 +173,7 @@ func TestModelGatewayRouting(t *testing.T) {
 		})
 		return addr
 	}
-	addr := serve(true)
+	addr := serve(true, 0)
 	const anthropicBody = `{"model":"claude-slug","stream":true,"max_tokens":64,"system":"SECRET_SYSTEM",` +
 		`"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
 	const chatBody = `{"model":"claude-slug","stream":true,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
@@ -241,7 +245,7 @@ func TestModelGatewayRouting(t *testing.T) {
 	default:
 	}
 	// 6. 开关关闭：`/m/` 与未知路径一样 404，不鉴权、不记账。
-	off := serve(false)
+	off := serve(false, 0)
 	if s, raw := call(identity, off, "/m/anthropic/v1/messages", anthropicBody); s != http.StatusNotFound || raw != "404 page not found\n" {
 		t.Fatalf("disabled model gateway: %d %q", s, raw)
 	}
@@ -324,5 +328,117 @@ func TestModelGatewayRouting(t *testing.T) {
 	}
 	if !strings.Contains(replies[0], "SECRET_ANSWER_TEXT") {
 		t.Fatal("the reply must reach the instance")
+	}
+
+	// 以下两组用新的连接、账户与路由组（与上面的冷却、粘连互不影响）。
+	pointAt := func(id string) {
+		t.Helper()
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
+				w.tenantA, upstream.URL, id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newProvider := func(name string, models ...string) string {
+		t.Helper()
+		r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
+			"plugin_key": "opengent", "name": name, "upstream_provider": "anthropic", "upstream_base_url": "https://upstream.example.com",
+		}, bearer(w.adminA), h)
+		expect(t, r, http.StatusCreated, "")
+		id := r.str("id")
+		for _, m := range models {
+			expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+id+"/models", map[string]any{
+				"backend_model": m, "model_slug": m, "protocols": []string{"anthropic"},
+			}, bearer(w.adminA), h), http.StatusCreated, "")
+		}
+		return id
+	}
+	newAccount := func(providerID, label, key string, limits map[string]any) string {
+		t.Helper()
+		body := map[string]any{"account_label": label, "auth_kind": "api_key", "api_key": key}
+		if limits != nil {
+			body["limits"] = limits
+		}
+		r := c.do(http.MethodPost, "/model-gateway/providers/"+providerID+"/accounts", body, bearer(w.adminA), h)
+		expect(t, r, http.StatusCreated, "")
+		return r.str("id")
+	}
+	publish := func(body map[string]any) {
+		t.Helper()
+		r := c.do(http.MethodPost, "/model-route-groups", body, bearer(w.adminA), h)
+		expect(t, r, http.StatusCreated, "")
+		expect(t, c.do(http.MethodPost, "/model-route-groups/"+r.str("id")+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h),
+			http.StatusOK, "")
+	}
+	// 每个请求的首条用户消息不同，避免会话粘连影响分配。
+	prompt := func(slug string, i int) string {
+		return `{"model":"` + slug + `","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"SECRET_PROMPT ` + strconv.Itoa(i) + `"}]}`
+	}
+	for len(upSeen) > 0 {
+		<-upSeen
+	}
+
+	// 7. weighted 路由组：权重 3 与 1 的两个成员，8 个请求按 6 : 2 分配（平滑加权轮转）。
+	const keyW = "sk-ant-ROUTE-SECRET-WWWW"
+	wp := newProvider("weighted-route", "w-heavy", "w-light")
+	newAccount(wp, "w", keyW, nil)
+	pointAt(wp)
+	wmember := func(model string, weight int) map[string]any {
+		return map[string]any{"provider_id": wp, "backend_model": model, "protocol": "anthropic", "weight": weight}
+	}
+	publish(map[string]any{
+		"name": "weighted", "model_slug": "weighted-slug", "strategy": "weighted",
+		"members": []any{wmember("w-heavy", 3), wmember("w-light", 1)},
+	})
+	got := map[string]int{}
+	for i := range 8 {
+		expectCall(identity, "/m/anthropic/v1/messages", prompt("weighted-slug", i), http.StatusOK, "message_stop")
+		s := nextSeen()
+		if s.key != keyW {
+			t.Fatalf("weighted upstream saw %+v", s)
+		}
+		got[s.model]++
+	}
+	if got["w-heavy"] != 6 || got["w-light"] != 2 {
+		t.Fatalf("weighted distribution %v, want w-heavy 6 / w-light 2", got)
+	}
+
+	// 8. 账户限额：Gateway 配置的默认每分钟请求数为 1；第一个账户未设置（用默认值），第二个账户设置为 0（不限）。
+	//    第一个账户用满后请求换到第二个账户；把第一个账户改为 5 之后立即生效。
+	const (
+		keyL1 = "sk-ant-ROUTE-SECRET-LIM1"
+		keyL2 = "sk-ant-ROUTE-SECRET-LIM2"
+	)
+	lp2 := newProvider("limited-route", "l-model")
+	lim1 := newAccount(lp2, "default-limit", keyL1, nil)
+	newAccount(lp2, "unlimited", keyL2, map[string]any{"max_rpm": 0})
+	pointAt(lp2)
+	publish(map[string]any{
+		"name": "limited", "model_slug": "limited-slug",
+		"members": []any{map[string]any{"provider_id": lp2, "backend_model": "l-model", "protocol": "anthropic"}},
+	})
+	limited := serve(true, 1)
+	callLimited := func(i int, wantKey string) {
+		t.Helper()
+		if s, raw := call(identity, limited, "/m/anthropic/v1/messages", prompt("limited-slug", i)); s != http.StatusOK || !strings.Contains(raw, "message_stop") {
+			t.Fatalf("limited call %d: %d %s", i, s, raw)
+		}
+		if s := nextSeen(); s.key != wantKey {
+			t.Fatalf("limited call %d went to %s, want %s", i, s.key, wantKey)
+		}
+	}
+	callLimited(0, keyL1)
+	callLimited(1, keyL2) // keyL1 sent its 1 request this minute (config default)
+	callLimited(2, keyL2) // keyL2 is unlimited
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+lp2+"/accounts/"+lim1, map[string]any{"limits": map[string]any{"max_rpm": 5}},
+		bearer(w.adminA), h), http.StatusOK, "")
+	callLimited(3, keyL1)
+	callLimited(4, keyL1)
+	for _, leak := range []string{keyW, keyL1, keyL2, "SECRET_PROMPT"} {
+		if strings.Contains(logs.String(), leak) {
+			t.Fatalf("%q leaked into the logs", leak)
+		}
 	}
 }

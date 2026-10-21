@@ -22,7 +22,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// 路由策略（与 domain.RouteStrategy* 一致；weighted 在路由组接口开放前只供 route 内部与测试使用）。
+// 路由策略（与 domain.RouteStrategy* 一致）。
 const (
 	StrategyOrder    = "order"
 	StrategyWeighted = "weighted"

@@ -456,7 +456,7 @@ type Querier interface {
 	ListModelProvidersUsingSecret(ctx context.Context, arg ListModelProvidersUsingSecretParams) ([]ModelProvider, error)
 	// 供应商与其引用的密钥（实例下发配置时解密使用）；p.api_key_enc 只供无 secret_id 的旧记录回退。
 	ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error)
-	// 路由成员连接下启用的、有上游凭据的账户，按连接中的创建顺序。
+	// 路由成员连接下启用的、有上游凭据的账户及其调度限制（为空时用配置的默认值），按连接中的创建顺序。
 	ListModelRouteAccounts(ctx context.Context, arg ListModelRouteAccountsParams) ([]ListModelRouteAccountsRow, error)
 	// 路由成员引用的启用的目录条目（停用的条目不再参与路由）。
 	ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error)
@@ -766,6 +766,7 @@ type Querier interface {
 	UpdateMembership(ctx context.Context, arg UpdateMembershipParams) error
 	// 后端模型与后端路由是条目的身份，不可修改（需要指向别的后端时新建条目）。
 	UpdateModelCatalogEntry(ctx context.Context, arg UpdateModelCatalogEntryParams) (ModelCatalogEntry, error)
+	// set_limits 为真时整体替换两个调度限制（为空表示使用配置的默认值）。
 	UpdateModelGatewayAccount(ctx context.Context, arg UpdateModelGatewayAccountParams) (ModelGatewayAccount, error)
 	// 整体写入合并后的可变字段（service 先合并再校验字段组合）。plugin_key、provider_kind、upstream_provider 不可修改。
 	UpdateModelGatewayProvider(ctx context.Context, arg UpdateModelGatewayProviderParams) (ModelGatewayProvider, error)

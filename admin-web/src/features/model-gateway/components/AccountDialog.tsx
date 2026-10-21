@@ -19,22 +19,38 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
-import { type GatewayAccount, modelGatewayKeys } from "~/features/model-gateway/api";
+import {
+  type GatewayAccount,
+  type GatewayAccountLimits,
+  MAX_ACCOUNT_CONCURRENCY,
+  MAX_ACCOUNT_RPM,
+  modelGatewayKeys,
+} from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type AccountDialogProps = {
   tenant: string;
   providerId: string;
-  /** create：名称 + API Key；edit：名称与状态；rotate：只替换 API Key。 */
+  /** create：名称、API Key 与限额；edit：名称、状态与限额；rotate：只替换 API Key。 */
   mode: "create" | "edit" | "rotate";
   account: GatewayAccount | null;
   onClose: () => void;
 };
 
+/** 限额输入：留空表示平台默认值，否则为 0–max 的整数（0 为不限）。 */
+const limitField = (max: number, message: string) =>
+  z
+    .string()
+    .trim()
+    .refine((v) => v === "" || (/^\d+$/.test(v) && Number(v) <= max), message);
+
+const limitText = (v: number | undefined) => (v === undefined ? "" : String(v));
+const limitValue = (v: string) => (v.trim() === "" ? undefined : Number(v.trim()));
+
 /**
  * 自有供应商配置的 `api_key` 账户。API Key 只写不读：输入框为密码框、不回显，保存后对话框关闭、表单清空，列表只显示
- * 服务端返回的末 4 位（AGENTS.md §3.6）。
+ * 服务端返回的末 4 位（AGENTS.md §3.6）。新建与编辑时可以设置账户的调度限额（留空使用平台默认值，编辑时整体替换）。
  */
 export function AccountDialog({ tenant, providerId, mode, account, onClose }: AccountDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
@@ -57,6 +73,11 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
           .max(4096, t("modelGateway:validation.apiKey"))
       : z.string(),
     active: z.boolean(),
+    max_concurrency: limitField(
+      MAX_ACCOUNT_CONCURRENCY,
+      t("modelGateway:validation.maxConcurrency"),
+    ),
+    max_rpm: limitField(MAX_ACCOUNT_RPM, t("modelGateway:validation.maxRpm")),
   });
   type Values = z.infer<typeof schema>;
   const form = useForm<Values>({
@@ -65,12 +86,19 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
       account_label: account?.account_label ?? "",
       api_key: "",
       active: (account?.status ?? "active") !== "disabled",
+      max_concurrency: limitText(account?.limits.max_concurrency),
+      max_rpm: limitText(account?.limits.max_rpm),
     },
   });
   const { errors } = form.formState;
   const save = useApiMutation({
     mutationFn: (v: Values) => {
       const status = v.active ? ("active" as const) : ("disabled" as const);
+      const limits: GatewayAccountLimits = {};
+      const conc = limitValue(v.max_concurrency);
+      const rpm = limitValue(v.max_rpm);
+      if (conc !== undefined) limits.max_concurrency = conc;
+      if (rpm !== undefined) limits.max_rpm = rpm;
       if (mode === "create") {
         return api.modelGateway.createAccount({
           path: { provider: providerId },
@@ -79,6 +107,7 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
             auth_kind: "api_key",
             api_key: v.api_key,
             status,
+            limits,
           },
         });
       }
@@ -86,7 +115,9 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
       return api.modelGateway.updateAccount({
         path,
         body:
-          mode === "rotate" ? { api_key: v.api_key } : { account_label: v.account_label, status },
+          mode === "rotate"
+            ? { api_key: v.api_key }
+            : { account_label: v.account_label, status, limits },
       });
     },
     invalidate: [modelGatewayKeys.accounts(tenant, providerId)],
@@ -97,7 +128,13 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
     error: (err) => gatewayErrorMessage(err, "accountSave"),
     onSuccess: () => {
       // 不在内存中保留明文：清空表单再关闭。
-      form.reset({ account_label: "", api_key: "", active: true });
+      form.reset({
+        account_label: "",
+        api_key: "",
+        active: true,
+        max_concurrency: "",
+        max_rpm: "",
+      });
       onClose();
     },
   });
@@ -165,6 +202,41 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
                 <FieldDescription>{t("modelGateway:writeOnlyHelp")}</FieldDescription>
                 <FieldError errors={[errors.api_key]} />
               </Field>
+            ) : null}
+            {needsLabel ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field data-invalid={Boolean(errors.max_concurrency)}>
+                  <FieldLabel htmlFor="mga-concurrency">
+                    {t("modelGateway:accounts.fields.maxConcurrency")}
+                  </FieldLabel>
+                  <Input
+                    id="mga-concurrency"
+                    inputMode="numeric"
+                    className="tabular-nums"
+                    placeholder={t("modelGateway:accounts.limitDefault")}
+                    aria-invalid={Boolean(errors.max_concurrency)}
+                    {...form.register("max_concurrency")}
+                  />
+                  <FieldError errors={[errors.max_concurrency]} />
+                </Field>
+                <Field data-invalid={Boolean(errors.max_rpm)}>
+                  <FieldLabel htmlFor="mga-rpm">
+                    {t("modelGateway:accounts.fields.maxRpm")}
+                  </FieldLabel>
+                  <Input
+                    id="mga-rpm"
+                    inputMode="numeric"
+                    className="tabular-nums"
+                    placeholder={t("modelGateway:accounts.limitDefault")}
+                    aria-invalid={Boolean(errors.max_rpm)}
+                    {...form.register("max_rpm")}
+                  />
+                  <FieldError errors={[errors.max_rpm]} />
+                </Field>
+                <FieldDescription className="sm:col-span-2">
+                  {t("modelGateway:accounts.limitsHelp")}
+                </FieldDescription>
+              </div>
             ) : null}
             {needsLabel ? (
               <Field orientation="horizontal">

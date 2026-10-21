@@ -39,7 +39,8 @@
     "discovered": "Discovered"
   },
   "strategies": {
-    "order": "In order"
+    "order": "In order",
+    "weighted": "Weighted"
   },
   "providerTabs": {
     "accounts": "Accounts",
@@ -116,8 +117,15 @@
       "status": "Status",
       "updatedAt": "Updated",
       "apiKey": "API key",
-      "enabled": "Enabled"
-    }
+      "enabled": "Enabled",
+      "limits": "Limits",
+      "maxConcurrency": "Max concurrent requests",
+      "maxRpm": "Max requests per minute"
+    },
+    "limitsHelp": "Leave empty to use the platform default; 0 means unlimited. Requests queue when concurrency is full and move to other accounts when the per-minute limit is reached.",
+    "limitDefault": "Default",
+    "limitUnlimited": "Unlimited",
+    "limitsSummary": "Concurrency {concurrency} · {rpm} per minute"
   },
   "models": {
     "create": "Add model",
@@ -171,7 +179,8 @@
       "status": "Status",
       "members": "Members",
       "draftVersion": "Draft version",
-      "publishedAt": "Published"
+      "publishedAt": "Published",
+      "strategy": "Strategy"
     }
   },
   "members": {
@@ -194,8 +203,11 @@
       "priority": "Order",
       "provider": "Provider / connection",
       "backendModel": "Backend model",
-      "protocol": "Protocol"
-    }
+      "protocol": "Protocol",
+      "weight": "Weight"
+    },
+    "helpWeighted": "Requests are spread by weight: every account of a member takes part in a smooth weighted round robin with the member's weight; on failure the next members are tried in order. Changes only affect the draft until published.",
+    "weightLabel": "Weight of member {n}"
   },
   "projects": {
     "title": "Projects",
@@ -244,7 +256,10 @@
     "memberProvider": "Select a provider or connection.",
     "memberModel": "Select a model.",
     "memberProtocol": "Select a protocol.",
-    "memberDuplicate": "The same connection, model and protocol is already a member."
+    "memberDuplicate": "The same connection, model and protocol is already a member.",
+    "weight": "Weights must be whole numbers from 1 to 100.",
+    "maxConcurrency": "Enter a whole number from 0 to 1000, or leave it empty to use the platform default.",
+    "maxRpm": "Enter a whole number from 0 to 10000, or leave it empty to use the platform default."
   },
   "errors": {
     "providerSave": {

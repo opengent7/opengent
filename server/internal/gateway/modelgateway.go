@@ -34,7 +34,8 @@ type ModelGateway struct {
 	Registry *route.Registry
 	// MaxAttempts 是一次请求在首字节之前最多尝试的上游次数（≤ 0 时为 3）。
 	MaxAttempts int
-	// AccountLimits 是每个账户的同时请求数与每分钟请求数上限（0 为不限）。
+	// AccountLimits 是账户的同时请求数与每分钟请求数上限的默认值（0 为不限）；账户自己设置了限制时以账户为准
+	// （ModelRoute.AccountLimits）。
 	AccountLimits route.Limits
 }
 
@@ -57,6 +58,25 @@ type ModelRoute struct {
 	Members      []route.Member
 	// BaseURLs 是连接 ID → 上游地址（路径接在其后，例如 https://api.anthropic.com + v1/messages）。
 	BaseURLs map[string]*url.URL
+	// AccountLimits 是设置了调度限制的账户（账户 ID → 限制，字段为 nil 时用 ModelGateway.AccountLimits 的默认值）。
+	AccountLimits map[string]domain.AccountLimits
+}
+
+// memberLimits 把成员的账户限制解析为调度限制：默认值来自配置，账户设置的字段覆盖默认值。
+func (g *ModelGateway) memberLimits(m route.Member, overrides map[string]domain.AccountLimits) route.Member {
+	m.Limits = g.AccountLimits
+	for _, acct := range m.Accounts {
+		l, ok := overrides[acct]
+		if !ok {
+			continue
+		}
+		if m.AccountLimits == nil {
+			m.AccountLimits = map[string]route.Limits{}
+		}
+		conc, rpm := l.Effective(g.AccountLimits.MaxConcurrency, g.AccountLimits.MaxRPM)
+		m.AccountLimits[acct] = route.Limits{MaxConcurrency: conc, MaxRPM: rpm}
+	}
+	return m
 }
 
 func (g *ModelGateway) attempts() int {
@@ -159,8 +179,7 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 
 	members := make([]route.Member, len(rt.Members))
 	for i, m := range rt.Members {
-		m.Limits = g.AccountLimits
-		members[i] = m
+		members[i] = g.memberLimits(m, rt.AccountLimits)
 	}
 	cands := route.Candidates(members, func(m route.Member) bool {
 		_, plugged := g.Plugins[m.PluginKey]

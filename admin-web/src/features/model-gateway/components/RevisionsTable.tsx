@@ -149,7 +149,11 @@ function RevisionSheet({ tenant, group, revision, onClose }: RevisionSheetProps)
           ) : query.isError ? (
             <ErrorAlert error={query.error} />
           ) : (
-            <RouteMemberTable tenant={tenant} members={query.data.members} />
+            <RouteMemberTable
+              tenant={tenant}
+              members={query.data.members}
+              strategy={query.data.strategy}
+            />
           )}
         </div>
       </SheetContent>

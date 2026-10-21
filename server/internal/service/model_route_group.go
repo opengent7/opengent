@@ -427,7 +427,7 @@ func (s *ModelRouteGroupService) Publish(ctx context.Context, id string, expecte
 			m.PluginKey = p.PluginKey
 			snapshot = append(snapshot, m)
 		}
-		if err := domain.ValidatePublish(cur.Status, cur.AllowedProjectIds, cands); err != nil {
+		if err := domain.ValidatePublish(cur.Status, cur.Strategy, cur.AllowedProjectIds, cands); err != nil {
 			details := map[string]any{"status": cur.Status}
 			var problem domain.PublishProblem
 			if errors.As(err, &problem) {
@@ -466,7 +466,9 @@ func (s *ModelRouteGroupService) Publish(ctx context.Context, id string, expecte
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "publishModelRouteGroup", ResourceType: "model_route_group", ResourceID: id,
-			Params: map[string]any{"revision_id": r.ID, "revision_no": r.RevisionNo, "members": membersParam(snapshot)},
+			Params: map[string]any{
+				"revision_id": r.ID, "revision_no": r.RevisionNo, "strategy": cur.Strategy, "members": membersParam(snapshot),
+			},
 		}); err != nil {
 			return err
 		}

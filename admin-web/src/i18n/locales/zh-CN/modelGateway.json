@@ -39,7 +39,8 @@
     "discovered": "自动发现"
   },
   "strategies": {
-    "order": "按顺序"
+    "order": "按顺序",
+    "weighted": "按权重"
   },
   "providerTabs": {
     "accounts": "账户",
@@ -116,8 +117,15 @@
       "status": "状态",
       "updatedAt": "更新时间",
       "apiKey": "API Key",
-      "enabled": "启用"
-    }
+      "enabled": "启用",
+      "limits": "限额",
+      "maxConcurrency": "同时请求数上限",
+      "maxRpm": "每分钟请求数上限"
+    },
+    "limitsHelp": "留空使用平台默认值，0 表示不限。同时请求数用满时排队，每分钟请求数用满时换用其他账户。",
+    "limitDefault": "默认",
+    "limitUnlimited": "不限",
+    "limitsSummary": "并发 {concurrency} · 每分钟 {rpm}"
   },
   "models": {
     "create": "添加模型",
@@ -171,7 +179,8 @@
       "status": "状态",
       "members": "成员",
       "draftVersion": "草稿版本",
-      "publishedAt": "发布时间"
+      "publishedAt": "发布时间",
+      "strategy": "路由策略"
     }
   },
   "members": {
@@ -194,8 +203,11 @@
       "priority": "顺序",
       "provider": "供应商 / 连接",
       "backendModel": "后端模型",
-      "protocol": "协议"
-    }
+      "protocol": "协议",
+      "weight": "权重"
+    },
+    "helpWeighted": "按权重分配请求：每个成员的每个账户按成员权重参与平滑加权轮转，失败时按顺序换到其他成员。修改只影响草稿，发布后才生效。",
+    "weightLabel": "第 {n} 个成员的权重"
   },
   "projects": {
     "title": "可用项目",
@@ -244,7 +256,10 @@
     "memberProvider": "请选择供应商或连接。",
     "memberModel": "请选择模型。",
     "memberProtocol": "请选择协议。",
-    "memberDuplicate": "相同的连接、模型与协议已经在成员中。"
+    "memberDuplicate": "相同的连接、模型与协议已经在成员中。",
+    "weight": "权重为 1–100 的整数。",
+    "maxConcurrency": "请输入 0–1000 的整数，或留空使用平台默认值。",
+    "maxRpm": "请输入 0–10000 的整数，或留空使用平台默认值。"
   },
   "errors": {
     "providerSave": {

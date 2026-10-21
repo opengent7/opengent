@@ -71,9 +71,9 @@ func (q *Queries) CreateModelCatalogEntry(ctx context.Context, arg CreateModelCa
 
 const createModelGatewayAccount = `-- name: CreateModelGatewayAccount :one
 INSERT INTO model_gateway_accounts (id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind,
-                                    status, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind, status, observed_at, quota_snapshot, created_by, created_at, updated_at
+                                    status, created_by, max_concurrency, max_rpm)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind, status, observed_at, quota_snapshot, created_by, created_at, updated_at, max_concurrency, max_rpm
 `
 
 type CreateModelGatewayAccountParams struct {
@@ -86,6 +86,8 @@ type CreateModelGatewayAccountParams struct {
 	AuthKind           string
 	Status             string
 	CreatedBy          pgtype.Text
+	MaxConcurrency     pgtype.Int4
+	MaxRpm             pgtype.Int4
 }
 
 func (q *Queries) CreateModelGatewayAccount(ctx context.Context, arg CreateModelGatewayAccountParams) (ModelGatewayAccount, error) {
@@ -99,6 +101,8 @@ func (q *Queries) CreateModelGatewayAccount(ctx context.Context, arg CreateModel
 		arg.AuthKind,
 		arg.Status,
 		arg.CreatedBy,
+		arg.MaxConcurrency,
+		arg.MaxRpm,
 	)
 	var i ModelGatewayAccount
 	err := row.Scan(
@@ -115,6 +119,8 @@ func (q *Queries) CreateModelGatewayAccount(ctx context.Context, arg CreateModel
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MaxConcurrency,
+		&i.MaxRpm,
 	)
 	return i, err
 }
@@ -392,7 +398,7 @@ func (q *Queries) GetModelCatalogEntry(ctx context.Context, arg GetModelCatalogE
 }
 
 const getModelGatewayAccount = `-- name: GetModelGatewayAccount :one
-SELECT a.id, a.tenant_id, a.provider_id, a.secret_id, a.external_account_ref, a.account_label, a.auth_kind, a.status, a.observed_at, a.quota_snapshot, a.created_by, a.created_at, a.updated_at, coalesce(s.last4, '')::text AS credential_last4
+SELECT a.id, a.tenant_id, a.provider_id, a.secret_id, a.external_account_ref, a.account_label, a.auth_kind, a.status, a.observed_at, a.quota_snapshot, a.created_by, a.created_at, a.updated_at, a.max_concurrency, a.max_rpm, coalesce(s.last4, '')::text AS credential_last4
 FROM model_gateway_accounts a LEFT JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
 WHERE a.tenant_id = $1 AND a.provider_id = $2 AND a.id = $3
 `
@@ -425,6 +431,8 @@ func (q *Queries) GetModelGatewayAccount(ctx context.Context, arg GetModelGatewa
 		&i.ModelGatewayAccount.CreatedBy,
 		&i.ModelGatewayAccount.CreatedAt,
 		&i.ModelGatewayAccount.UpdatedAt,
+		&i.ModelGatewayAccount.MaxConcurrency,
+		&i.ModelGatewayAccount.MaxRpm,
 		&i.CredentialLast4,
 	)
 	return i, err
@@ -607,7 +615,7 @@ func (q *Queries) ListModelGatewayAccountSecretIDs(ctx context.Context, arg List
 }
 
 const listModelGatewayAccounts = `-- name: ListModelGatewayAccounts :many
-SELECT a.id, a.tenant_id, a.provider_id, a.secret_id, a.external_account_ref, a.account_label, a.auth_kind, a.status, a.observed_at, a.quota_snapshot, a.created_by, a.created_at, a.updated_at, coalesce(s.last4, '')::text AS credential_last4
+SELECT a.id, a.tenant_id, a.provider_id, a.secret_id, a.external_account_ref, a.account_label, a.auth_kind, a.status, a.observed_at, a.quota_snapshot, a.created_by, a.created_at, a.updated_at, a.max_concurrency, a.max_rpm, coalesce(s.last4, '')::text AS credential_last4
 FROM model_gateway_accounts a LEFT JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
 WHERE a.tenant_id = $1 AND a.provider_id = $2
   AND ($3::timestamptz IS NULL
@@ -657,6 +665,8 @@ func (q *Queries) ListModelGatewayAccounts(ctx context.Context, arg ListModelGat
 			&i.ModelGatewayAccount.CreatedBy,
 			&i.ModelGatewayAccount.CreatedAt,
 			&i.ModelGatewayAccount.UpdatedAt,
+			&i.ModelGatewayAccount.MaxConcurrency,
+			&i.ModelGatewayAccount.MaxRpm,
 			&i.CredentialLast4,
 		); err != nil {
 			return nil, err
@@ -895,23 +905,32 @@ const updateModelGatewayAccount = `-- name: UpdateModelGatewayAccount :one
 UPDATE model_gateway_accounts
 SET account_label = coalesce($1, account_label),
     status = coalesce($2, status),
+    max_concurrency = CASE WHEN $3::boolean THEN $4::integer ELSE max_concurrency END,
+    max_rpm = CASE WHEN $3::boolean THEN $5::integer ELSE max_rpm END,
     updated_at = now()
-WHERE tenant_id = $3 AND provider_id = $4 AND id = $5
-RETURNING id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind, status, observed_at, quota_snapshot, created_by, created_at, updated_at
+WHERE tenant_id = $6 AND provider_id = $7 AND id = $8
+RETURNING id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind, status, observed_at, quota_snapshot, created_by, created_at, updated_at, max_concurrency, max_rpm
 `
 
 type UpdateModelGatewayAccountParams struct {
-	AccountLabel pgtype.Text
-	Status       pgtype.Text
-	TenantID     string
-	ProviderID   string
-	ID           string
+	AccountLabel   pgtype.Text
+	Status         pgtype.Text
+	SetLimits      bool
+	MaxConcurrency pgtype.Int4
+	MaxRpm         pgtype.Int4
+	TenantID       string
+	ProviderID     string
+	ID             string
 }
 
+// set_limits 为真时整体替换两个调度限制（为空表示使用配置的默认值）。
 func (q *Queries) UpdateModelGatewayAccount(ctx context.Context, arg UpdateModelGatewayAccountParams) (ModelGatewayAccount, error) {
 	row := q.db.QueryRow(ctx, updateModelGatewayAccount,
 		arg.AccountLabel,
 		arg.Status,
+		arg.SetLimits,
+		arg.MaxConcurrency,
+		arg.MaxRpm,
 		arg.TenantID,
 		arg.ProviderID,
 		arg.ID,
@@ -931,6 +950,8 @@ func (q *Queries) UpdateModelGatewayAccount(ctx context.Context, arg UpdateModel
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MaxConcurrency,
+		&i.MaxRpm,
 	)
 	return i, err
 }

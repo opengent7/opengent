@@ -321,7 +321,7 @@ func (q *Queries) GetPublishedModelRoute(ctx context.Context, arg GetPublishedMo
 }
 
 const listModelRouteAccounts = `-- name: ListModelRouteAccounts :many
-SELECT id, provider_id
+SELECT id, provider_id, max_concurrency, max_rpm
 FROM model_gateway_accounts
 WHERE tenant_id = $1 AND provider_id = ANY($2::text[])
   AND status = 'active' AND secret_id IS NOT NULL
@@ -334,11 +334,13 @@ type ListModelRouteAccountsParams struct {
 }
 
 type ListModelRouteAccountsRow struct {
-	ID         string
-	ProviderID string
+	ID             string
+	ProviderID     string
+	MaxConcurrency pgtype.Int4
+	MaxRpm         pgtype.Int4
 }
 
-// 路由成员连接下启用的、有上游凭据的账户，按连接中的创建顺序。
+// 路由成员连接下启用的、有上游凭据的账户及其调度限制（为空时用配置的默认值），按连接中的创建顺序。
 func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRouteAccountsParams) ([]ListModelRouteAccountsRow, error) {
 	rows, err := q.db.Query(ctx, listModelRouteAccounts, arg.TenantID, arg.ProviderIds)
 	if err != nil {
@@ -348,7 +350,12 @@ func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRoute
 	items := []ListModelRouteAccountsRow{}
 	for rows.Next() {
 		var i ListModelRouteAccountsRow
-		if err := rows.Scan(&i.ID, &i.ProviderID); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProviderID,
+			&i.MaxConcurrency,
+			&i.MaxRpm,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

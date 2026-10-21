@@ -3717,7 +3717,7 @@ export interface paths {
     head?: never;
     /**
      * 修改账户
-     * @description 租户管理员。可以修改名称、状态（`active` / `disabled`）或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
+     * @description 租户管理员。可以修改名称、状态（`active` / `disabled`）、调度限制（`limits`，整体替换），或轮换 `api_key`（只能替换，不能读取）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`UNAVAILABLE`。
      */
     patch: operations["updateModelGatewayAccount"];
     trace?: never;
@@ -7577,10 +7577,27 @@ export interface components {
        * @description 最近一次从后端观测到账户状态的时间
        */
       observed_at?: string;
+      limits: components["schemas"]["ModelGatewayAccountLimits"];
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
       updated_at: string;
+    };
+    /**
+     * @description 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
+     *     `model_gateway.account_max_concurrency` / `account_max_rpm` 的值；0 表示不限。
+     */
+    ModelGatewayAccountLimits: {
+      /**
+       * Format: int32
+       * @description 同时在上游的请求数上限；超出时排队，队列满或等待超时换下一个候选
+       */
+      max_concurrency?: number;
+      /**
+       * Format: int32
+       * @description 任意 60 秒内发往上游的请求数上限；需要等待过久时换下一个候选
+       */
+      max_rpm?: number;
     };
     ModelGatewayAccountList: {
       items: components["schemas"]["ModelGatewayAccount"][];
@@ -7597,6 +7614,7 @@ export interface components {
       api_key: string;
       /** @enum {string} */
       status?: "active" | "disabled";
+      limits?: components["schemas"]["ModelGatewayAccountLimits"];
     };
     UpdateModelGatewayAccountRequest: {
       account_label?: string;
@@ -7604,6 +7622,8 @@ export interface components {
       api_key?: string;
       /** @enum {string} */
       status?: "active" | "disabled";
+      /** @description 提供时整体替换调度限制；其中省略的字段恢复为平台默认值（`{}` 表示全部使用默认值） */
+      limits?: components["schemas"]["ModelGatewayAccountLimits"];
     };
     ModelCatalogEntry: {
       id: string;
@@ -7664,7 +7684,10 @@ export interface components {
        * @description 从 0 开始，越小越先尝试（成员列表中的顺序）
        */
       priority: number;
-      /** Format: int32 */
+      /**
+       * Format: int32
+       * @description 1–100；`weighted` 策略的权重
+       */
       weight: number;
     };
     ModelRouteMemberInput: {
@@ -7675,7 +7698,7 @@ export interface components {
       protocol: "anthropic" | "chat" | "responses";
       /**
        * Format: int32
-       * @description 缺省为 1；`order` 策略下只作为提示
+       * @description 缺省为 1；`weighted` 策略按权重比例分配请求（成员下的每个账户都按成员权重计），`order` 策略下不使用
        */
       weight?: number;
     };
@@ -7685,8 +7708,11 @@ export interface components {
       /** @description 对外模型名，在租户内唯一 */
       model_slug: string;
       description: string;
-      /** @enum {string} */
-      strategy: "order";
+      /**
+       * @description `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
+       * @enum {string}
+       */
+      strategy: "order" | "weighted";
       /** @enum {string} */
       status: "draft" | "published" | "disabled";
       /**
@@ -7715,8 +7741,11 @@ export interface components {
       name: string;
       model_slug: string;
       description?: string;
-      /** @enum {string} */
-      strategy?: "order";
+      /**
+       * @description `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
+       * @enum {string}
+       */
+      strategy?: "order" | "weighted";
       members?: components["schemas"]["ModelRouteMemberInput"][];
       allowed_project_ids?: string[];
     };
@@ -7724,8 +7753,11 @@ export interface components {
       name?: string;
       model_slug?: string;
       description?: string;
-      /** @enum {string} */
-      strategy?: "order";
+      /**
+       * @description `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
+       * @enum {string}
+       */
+      strategy?: "order" | "weighted";
       /** @enum {string} */
       status?: "draft" | "published" | "disabled";
       members?: components["schemas"]["ModelRouteMemberInput"][];
@@ -7753,8 +7785,11 @@ export interface components {
       route_group_id: string;
       /** Format: int32 */
       revision_no: number;
-      /** @enum {string} */
-      strategy: "order";
+      /**
+       * @description `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
+       * @enum {string}
+       */
+      strategy: "order" | "weighted";
       members: components["schemas"]["ModelRouteMember"][];
       /** @description 发布者；用户已删除时为空 */
       published_by: string;
@@ -16037,6 +16072,7 @@ export interface operations {
            *           "status": "active",
            *           "credential_last4": "x9Qz",
            *           "external_account_ref": "",
+           *           "limits": {},
            *           "created_at": "2026-10-21T08:00:00Z",
            *           "updated_at": "2026-10-21T08:00:00Z"
            *         }
@@ -16095,6 +16131,7 @@ export interface operations {
            *       "status": "active",
            *       "credential_last4": "mple",
            *       "external_account_ref": "",
+           *       "limits": {},
            *       "created_at": "2026-10-21T08:00:00Z",
            *       "updated_at": "2026-10-21T08:00:00Z"
            *     }
@@ -16141,6 +16178,7 @@ export interface operations {
            *       "status": "active",
            *       "credential_last4": "x9Qz",
            *       "external_account_ref": "",
+           *       "limits": {},
            *       "created_at": "2026-10-21T08:00:00Z",
            *       "updated_at": "2026-10-21T08:00:00Z"
            *     }
@@ -16225,6 +16263,7 @@ export interface operations {
            *       "status": "active",
            *       "credential_last4": "ated",
            *       "external_account_ref": "",
+           *       "limits": {},
            *       "created_at": "2026-10-21T08:00:00Z",
            *       "updated_at": "2026-10-21T09:00:00Z"
            *     }

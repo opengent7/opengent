@@ -602,6 +602,8 @@ type ModelGatewayAccount struct {
 	CreatedBy          pgtype.Text
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	MaxConcurrency     pgtype.Int4
+	MaxRpm             pgtype.Int4
 }
 
 type ModelGatewayProvider struct {

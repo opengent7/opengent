@@ -76,6 +76,30 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
         ),
     },
     {
+      id: "limits",
+      header: t("modelGateway:accounts.fields.limits"),
+      meta: { label: t("modelGateway:accounts.fields.limits") },
+      cell: ({ row }) => {
+        const { max_concurrency: conc, max_rpm: rpm } = row.original.limits;
+        if (conc === undefined && rpm === undefined) {
+          return (
+            <span className="text-muted-foreground">{t("modelGateway:accounts.limitDefault")}</span>
+          );
+        }
+        const show = (v: number | undefined) =>
+          v === undefined
+            ? t("modelGateway:accounts.limitDefault")
+            : v === 0
+              ? t("modelGateway:accounts.limitUnlimited")
+              : String(v);
+        return (
+          <span className="tabular-nums">
+            {t("modelGateway:accounts.limitsSummary", { concurrency: show(conc), rpm: show(rpm) })}
+          </span>
+        );
+      },
+    },
+    {
       id: "status",
       header: t("modelGateway:accounts.fields.status"),
       cell: ({ row }) => <StatusBadge kind="gatewayAccount" status={row.original.status} />,

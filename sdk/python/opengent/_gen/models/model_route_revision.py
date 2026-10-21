@@ -37,7 +37,7 @@ class ModelRouteRevision:
             id (str):
             route_group_id (str):
             revision_no (int):
-            strategy (ModelRouteRevisionStrategy):
+            strategy (ModelRouteRevisionStrategy): `order` 按成员顺序依次尝试；`weighted` 按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
             members (list['ModelRouteMember']):
             published_by (str): 发布者；用户已删除时为空
             published_at (datetime.datetime):

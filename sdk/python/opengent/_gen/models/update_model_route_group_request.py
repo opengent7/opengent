@@ -40,7 +40,8 @@ class UpdateModelRouteGroupRequest:
             name (Union[Unset, str]):
             model_slug (Union[Unset, str]):
             description (Union[Unset, str]):
-            strategy (Union[Unset, UpdateModelRouteGroupRequestStrategy]):
+            strategy (Union[Unset, UpdateModelRouteGroupRequestStrategy]): `order` 按成员顺序依次尝试；`weighted`
+                按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
             status (Union[Unset, UpdateModelRouteGroupRequestStatus]):
             members (Union[Unset, list['ModelRouteMemberInput']]):
             allowed_project_ids (Union[Unset, list[str]]):

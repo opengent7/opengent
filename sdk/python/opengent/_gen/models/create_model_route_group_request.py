@@ -37,7 +37,8 @@ class CreateModelRouteGroupRequest:
             name (str):
             model_slug (str):
             description (Union[Unset, str]):
-            strategy (Union[Unset, CreateModelRouteGroupRequestStrategy]):
+            strategy (Union[Unset, CreateModelRouteGroupRequestStrategy]): `order` 按成员顺序依次尝试；`weighted`
+                按成员权重平滑加权轮转，失败时按成员顺序切换到其他候选
             members (Union[Unset, list['ModelRouteMemberInput']]):
             allowed_project_ids (Union[Unset, list[str]]):
      """

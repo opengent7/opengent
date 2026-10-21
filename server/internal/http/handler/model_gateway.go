@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -136,6 +137,7 @@ func (a *API) CreateModelGatewayAccount(ctx context.Context, req gen.CreateModel
 	b := req.Body
 	v, err := a.ModelGateway.CreateAccount(ctx, req.Provider, service.GatewayAccountInput{
 		AuthKind: string(b.AuthKind), AccountLabel: &b.AccountLabel, APIKey: &b.ApiKey, Status: strPtr(b.Status),
+		Limits: accountLimitsIn(b.Limits),
 	})
 	if err != nil {
 		return nil, err
@@ -159,7 +161,7 @@ func (a *API) UpdateModelGatewayAccount(ctx context.Context, req gen.UpdateModel
 	}
 	b := req.Body
 	v, err := a.ModelGateway.UpdateAccount(ctx, req.Provider, req.Account, service.GatewayAccountInput{
-		AccountLabel: b.AccountLabel, APIKey: b.ApiKey, Status: strPtr(b.Status),
+		AccountLabel: b.AccountLabel, APIKey: b.ApiKey, Status: strPtr(b.Status), Limits: accountLimitsIn(b.Limits),
 	})
 	if err != nil {
 		return nil, err
@@ -251,10 +253,19 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 	}
 }
 
+func accountLimitsIn(in *gen.ModelGatewayAccountLimits) *domain.AccountLimits {
+	if in == nil {
+		return nil
+	}
+	return &domain.AccountLimits{MaxConcurrency: in.MaxConcurrency, MaxRPM: in.MaxRpm}
+}
+
 func gatewayAccountDTO(v *service.GatewayAccount) gen.ModelGatewayAccount {
+	limits := v.Limits()
 	out := gen.ModelGatewayAccount{
 		Id: v.ID, ProviderId: v.ProviderID, AccountLabel: v.AccountLabel, AuthKind: gen.ModelGatewayAccountAuthKind(v.AuthKind),
 		Status: gen.ModelGatewayAccountStatus(v.Status), CredentialLast4: v.CredentialLast4, ExternalAccountRef: v.ExternalAccountRef,
+		Limits:    gen.ModelGatewayAccountLimits{MaxConcurrency: limits.MaxConcurrency, MaxRpm: limits.MaxRPM},
 		CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(),
 	}
 	if v.ObservedAt.Valid {
