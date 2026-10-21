@@ -20,8 +20,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/pki"
 )
 
-// ErrCredentialDenied 表示不能为该实例代换该供应商的凭据：证书已被取代、实例不在运行、供应商不存在或不允许实例所在
-// 项目使用。代换端点对这些情形一律返回 403，不区分原因。
+// ErrCredentialDenied 表示不能为该实例代换该供应商的凭据：证书已被取代、实例不在运行、所有者被停用或移出项目、项目归档、
+// 供应商不存在或不允许实例所在项目使用。代换端点对这些情形一律返回 403，不区分原因。
 var ErrCredentialDenied = errors.New("credential substitution denied")
 
 // Upstream 是一次代换的目标：供应商地址与真实认证，以及写模型请求账本用的归属。Key 是明文，只在本次请求中使用，不得记录。
@@ -93,8 +93,8 @@ type ModelRequestEvent struct {
 // CredentialResolver 按实例证书与路径中的供应商找到代换目标（service 层实现）。
 type CredentialResolver interface {
 	ResolveCredential(ctx context.Context, instanceID, certSerial, providerID string) (Upstream, error)
-	// ResolveCaller 只做第一段校验（模型网关 `/m/` 用）：证书是实例当前的证书、实例占用计算资源；返回请求归属（不含供应商与
-	// Key）。不满足时返回 ErrCredentialDenied，实例存在时仍带归属。
+	// ResolveCaller 只做第一段校验（模型网关 `/m/` 用）：证书是实例当前的证书、实例占用计算资源、所有者仍是租户内启用的成员与
+	// 项目成员（项目未归档）；返回请求归属（不含供应商与 Key）。不满足时返回 ErrCredentialDenied，实例存在时仍带归属。
 	ResolveCaller(ctx context.Context, instanceID, certSerial string) (Upstream, error)
 }
 

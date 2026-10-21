@@ -46,6 +46,8 @@ type Agent interface {
 	NextScheduledRun(ctx context.Context) (*time.Time, error)
 	// InstallACP 安装 ACP Agent 的固定制品（M6 A2）；单个 Agent 的失败只体现在结果中。
 	InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult
+	// ScrubSubscriptions 删除（dryRun 时只列出）家目录中的个人订阅凭据文件，返回相对路径（R8、plan-model-gateway-plugins §7.1）。
+	ScrubSubscriptions(ctx context.Context, dryRun bool) ([]string, error)
 }
 
 // PeerUID 返回 Unix 套接字对端进程的 uid（Linux 上为 SO_PEERCRED）。
@@ -195,6 +197,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if s.acceptCapabilityRevision(req.Capabilities) {
 			return Response{OK: true, Stale: true}
 		}
+		if err := s.migrateSubscriptionState(ctx); err != nil {
+			return fail(err)
+		}
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			return fail(err)
 		}
@@ -326,6 +331,29 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{OK: true, Status: &st}
 	}
 	return fail(errors.New("unknown operation"))
+}
+
+// migrateSubscriptionState 在写入平台配置、（重新）启动 T3 之前清除残留的个人订阅凭据（plan-model-gateway-plugins §7.1）：
+// 迁移前以 Codex setupMode=managed 登录的 ChatGPT 凭据（T3 自有的凭据存储与 shadow home）、Codex 的 ChatGPT auth.json 与其他
+// Agent 的订阅登录。有残留时先停止 T3（运行中的 managed 会话不能在删除之后重新写回凭据），再删除；删除失败时 T3 保持停止，
+// start_runtime 失败，控制面重试，平台 Provider 不会以旧的 managed 状态启动。没有残留时不停止 T3，重复应用、重启与唤醒
+// 都是空操作。只删除凭据文件，会话、Workspace 与 CODEX_HOME 中的其他数据保留。
+func (s *Server) migrateSubscriptionState(ctx context.Context) error {
+	found, err := s.Agent.ScrubSubscriptions(ctx, true)
+	if err != nil {
+		return fmt.Errorf("check personal subscription credentials: %w", err)
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	s.Runtime.Stop()
+	removed, err := s.Agent.ScrubSubscriptions(ctx, false)
+	if err != nil {
+		return fmt.Errorf("remove personal subscription credentials: %w", err)
+	}
+	// 只记录文件路径（不含内容）。
+	s.Logger.Warn("removed personal subscription credentials before starting the runtime", "files", removed)
+	return nil
 }
 
 // acceptCapabilityRevision 在完整应用前接受计划版本。返回 true 表示已有更新版本，调用方不得再修改实例状态。

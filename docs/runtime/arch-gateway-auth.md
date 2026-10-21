@@ -1,8 +1,8 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-10-22（模型网关流的终止事件判定：Anthropic / Responses 缺终止事件为流中断，Chat 维持 `[DONE]` 的已知限制；同日M6 L 阶段 2：New API connector（`new-api`）；同日M6 L 阶段 2 第 3 步：`sub2api` 连接参与 `/m/` 路由、Sub2API 的错误分类与槽位等待后的流内失败）。此前同日（M6 L 阶段 2 第 1 步：`/m/` 的外部 connector 与 CLIProxyAPI 连接参与路由、外部连接的推理凭据与关联头）。此前 2026-10-21（M6 L 阶段 1：模型网关调用前持久的尝试记录与崩溃后的 unknown 状态；模型网关路径 `/m/` 的路由、账户凭据、首字节前切换与会话粘连；实例经模型网关使用路由组与模型变量保护；`weighted` 策略与账户级限额）
-> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/gateway/credential.go、server/internal/modelgateway/、server/internal/config/config.go、server/internal/gateway/preview.go、server/internal/service/instance_preview.go、server/internal/runtimeagent/preview.go、server/internal/service/credential.go、server/internal/service/model_route.go、server/internal/gateway/modelgateway.go、server/internal/service/llm_usage.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/service/model_gateway_instance.go、server/internal/gateway/mcp.go、server/internal/service/mcp_endpoint.go、server/internal/modelgateway/connector/
+> 最后核对：2026-10-22（M6 L 阶段 4：`/p/` 与 `/m/` 每次请求校验实例所有者的账号、租户成员、项目成员与项目状态，撤销与生效时机；Codex `setupMode=existing`；同日模型网关流的终止事件判定：Anthropic / Responses 缺终止事件为流中断，Chat 维持 `[DONE]` 的已知限制；同日M6 L 阶段 2：New API connector（`new-api`）；同日M6 L 阶段 2 第 3 步：`sub2api` 连接参与 `/m/` 路由、Sub2API 的错误分类与槽位等待后的流内失败）。此前同日（M6 L 阶段 2 第 1 步：`/m/` 的外部 connector 与 CLIProxyAPI 连接参与路由、外部连接的推理凭据与关联头）。此前 2026-10-21（M6 L 阶段 1：模型网关调用前持久的尝试记录与崩溃后的 unknown 状态；模型网关路径 `/m/` 的路由、账户凭据、首字节前切换与会话粘连；实例经模型网关使用路由组与模型变量保护；`weighted` 策略与账户级限额）
+> 关联代码：server/internal/gateway/、server/internal/lifecycle/、server/internal/service/instance_access.go、server/internal/service/break_glass.go、server/internal/service/instance_connect.go、server/internal/service/trusted_issuer.go、server/internal/auth/assertion.go、server/internal/app/gateway.go、server/internal/store/queries/gateway_tickets.sql、server/internal/store/queries/instances.sql、server/internal/store/queries/instance_tunnels.sql、server/internal/gateway/credential.go、server/internal/modelgateway/、server/internal/config/config.go、server/internal/gateway/preview.go、server/internal/service/instance_preview.go、server/internal/runtimeagent/preview.go、server/internal/service/credential.go、server/internal/service/model_route.go、server/internal/gateway/modelgateway.go、server/internal/service/llm_usage.go、server/internal/runtimeagent/identity.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/config.go、server/internal/service/model_gateway_instance.go、server/internal/gateway/mcp.go、server/internal/service/mcp_endpoint.go、server/internal/modelgateway/connector/
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
 
@@ -114,11 +114,11 @@ Gateway 按 `Host` 分流：
 
 Gateway 在独立的端口（`tunnel.credential_listen_addr`，Helm / Compose 为 8446）提供 HTTPS 端点，mTLS 只接受平台 CA 签发的客户端证书，处理方再要求是实例证书（URI SAN `opengent://instance/<实例 ID>`）。实例经 `tunnel.credential_public_addr` 访问（控制面注入 `OPENGENT_CREDENTIAL_ENDPOINT`，并为所有实例隐式放行该地址）。
 
-- `/p/{供应商 ID}/{路径}`：每次请求都查库校验：证书序列号必须是实例当前登记的序列号（`agent_instances.tunnel_cert_serial`，证书被取代后旧证书立即失效）、实例处于占用计算资源的状态、供应商属于实例所在租户且供应商与其密钥都允许实例所在项目使用；任何一项不满足返回 `403`（不区分原因）。通过后在本次请求中解密 Key（不缓存），剥离实例发来的 `Authorization`、`X-Api-Key`、`Api-Key` 与 `X-Forwarded-*`，写入真实认证头，转发到供应商地址（未填写时为官方地址）+ 路径，保留查询参数，路径中的 `.` / `..` 被拒绝。认证头按供应商决定，与直接注入时 Agent 的行为一致：Anthropic 官方地址用 `x-api-key`，Anthropic 兼容地址与 OpenAI 兼容接口用 `Authorization: Bearer`。
+- `/p/{供应商 ID}/{路径}`：每次请求都查库校验：证书序列号必须是实例当前登记的序列号（`agent_instances.tunnel_cert_serial`，证书被取代后旧证书立即失效）、实例处于占用计算资源的状态、实例所有者仍能访问实例（与 Gateway 访问实例的条件相同：租户未暂停、项目未归档、账号与租户成员关系未停用、仍是项目成员，`GetInstanceCredentialIdentity`）、供应商属于实例所在租户且供应商与其密钥都允许实例所在项目使用；任何一项不满足返回 `403`（不区分原因）。通过后在本次请求中解密 Key（不缓存），剥离实例发来的 `Authorization`、`X-Api-Key`、`Api-Key` 与 `X-Forwarded-*`，写入真实认证头，转发到供应商地址（未填写时为官方地址）+ 路径，保留查询参数，路径中的 `.` / `..` 被拒绝。认证头按供应商决定，与直接注入时 Agent 的行为一致：Anthropic 官方地址用 `x-api-key`，Anthropic 兼容地址与 OpenAI 兼容接口用 `Authorization: Bearer`。
 - 转发：`httputil.ReverseProxy`，响应立即刷新（SSE 逐块到达），WebSocket 升级直通；按实例限流（每分钟 600 次，超出 `429`）。请求与响应正文不记录、不保存、不解析；日志只有实例、租户、供应商、方法、状态码、耗时与字节数。各副本无状态，独立工作。
 - 请求事件（M6 L 阶段 0，口径见 [spec-usage-metering.md](spec-usage-metering.md#模型请求)）：除日志外，每个请求在响应结束后（`ReverseProxy` 返回或中途中断的 panic 被拦下之后）写一条 `llm_usage_events`，字段只有请求 ID（`lrq_`）、租户、项目、成员（实例所有者）、实例、`target_scope`、供应商（找到供应商时）、方法、协议路径类别（`messages` / `chat_completions` / `responses` / `models` / `embeddings` / `other`，不记完整路径）、写给实例的状态码、终态与错误分类、耗时、请求 / 响应字节数、是否客户端中止。不含正文、任何请求头的值与上游错误详情。被拒绝的请求（`403`）也记一条 `status=denied`，供应商不存在时 `provider_id` 为空；实例不存在、证书不是实例证书与按实例限流的 `429` 不记（还没有归属）。写入使用脱离请求取消、5 秒超时的 ctx，失败只记 `Warn`，不影响已经发出的响应。
 - `/m/{protocol}/{路径}`：模型网关插件（M6 L，D-077）的路径，与 `/p/` 共用监听、mTLS 与按实例限流（两者合计每分钟 600 次）。由 Gateway 配置 `model_gateway.enabled`（环境变量 `OPENGENT_MODEL_GATEWAY__ENABLED`）开关，**默认关闭**：关闭时 `/m/` 下的任何路径都返回与未知路径相同的 `404`，不鉴权、不记账；开启时要求 `tunnel.credential_listen_addr`。`protocol` 为 `anthropic`（Anthropic Messages）、`chat`（OpenAI Chat Completions）或 `responses`（OpenAI Responses），其他取值 `404`；`{路径}` 是协议的推理路径（`v1/messages`、`v1/chat/completions`、`v1/responses`）。开启后每个请求（`gateway/modelgateway.go`）：
-  1. 鉴权是 `/p/` 的第一段：证书序列号是实例当前的序列号、实例占用计算资源，不满足 `403`。客户端不能经请求头或正文指定租户、项目或路由版本。
+  1. 鉴权是 `/p/` 的第一段：证书序列号是实例当前的序列号、实例占用计算资源、实例所有者仍能访问实例，不满足 `403`。客户端不能经请求头或正文指定租户、项目或路由版本。
   2. 读取请求体（上限 `model_gateway.max_request_bytes`，默认 128 MiB，解压后计；读取空闲时限 `model_gateway.request_read_timeout`，默认 60 秒；超限 `413`），只经 `modelgateway/meter.ReadRequestMeta` 取 `model` 与 `stream`；不是 JSON 对象或没有 `model` 时 `400`。
   3. 在实例所在租户的作用域内按 `model` 读取 `model_slug` 相同、状态为 `published` 的路由组及其当前发布版本（不可变快照，不读草稿）；路由组的 `allowed_project_ids` 不含实例所在项目时与不存在相同，都返回 `404 NOT_FOUND`（其他租户的路由组也一样看不到）。成员按连接、目录条目与账户的当前状态过滤（每次请求查库）：连接启用且允许该项目、目录条目启用且支持成员协议、账户启用且有上游凭据；客户端协议与成员协议不同时必须能转换（`translate.Supported`）；连接的 `plugin_key` 必须有已注册的插件（自有内核 `opengent` 与外部 connector `cliproxyapi`、`sub2api`；`new-api` 的连接尚无 connector，不参与路由）。外部连接的凭据在连接上：成员展开为一个不带账户的候选，外部后端的账户池在后端内部调度，地址取连接的推理地址（`inference_base_url`），管理地址从不用于推理。没有可用候选时 `503 UNAVAILABLE`。自有连接未填上游地址时用官方地址（Anthropic `https://api.anthropic.com`、OpenAI `https://api.openai.com`，推理路径带 `v1/`）；上游地址以 `/v1` 结尾时（模型供应商常用的写法）不再重复 `v1/`。
   4. 路由（`modelgateway/route`，状态按租户隔离、只在本进程内存中）：成员 × 账户展开为候选，`order` 策略按 priority、同一成员内按账户创建顺序；`weighted` 策略按发布版本中的成员权重（1–100）做平滑加权轮转（成员下的每个账户都按成员权重计，权重 3 与 1 的两个成员按 3 : 1 分配），本次选中的候选排在最前，其余按 priority 作为切换顺序，冷却中的候选不参与轮转，会话粘连保持时按实际回答的候选计数；轮转状态按发布版本分开，换版本重新开始；被限流（429）过的账户沉到同一成员的末尾；失败后冷却的账户排到最后（可切换失败一分钟起指数退避，最长 10 分钟；限流按 `Retry-After`，没有时一分钟起加倍，最长 30 分钟；凭据被拒冷却 30 分钟）。会话粘连：有多个候选时按会话请求头（`x-claude-code-session-id` 等）或会话前缀（第一条用户消息）的哈希，把同一会话在 `model_gateway.affinity_ttl`（默认 1 小时）内固定到上次回答的账户（账户冷却时不保持）；只保存 SHA-256 摘要，不落盘、不进日志（D-078）。每个账户的同时请求数与每分钟请求数上限取账户的 `max_concurrency` / `max_rpm`（管理接口的 `limits`，每次请求随路由读取，修改立即生效），账户未设置的字段用 `model_gateway.account_max_concurrency` / `account_max_rpm`（默认 0，不限）；0 表示不限。满了先让位给后面马上可发的候选；同时请求数满时排队（每账户最多 64 个，最长 30 秒），每分钟请求数需要等待超过 30 秒时直接换下一个候选。
@@ -129,11 +129,30 @@ Gateway 在独立的端口（`tunnel.credential_listen_addr`，Helm / Compose �
 - `POST /v1/certificate`：节点型与 K8s 实例没有隧道，Runtime Agent 在证书剩余有效期不足三分之一时以当前证书提交 CSR 续期；先登记新序列号（只有当前证书可以换新、实例不在删除流程），成功后才返回新证书。Runtime Agent 访问端点的客户端在证书变化后改用新的连接池（旧连接上的旧证书会被拒绝）。
 - Gateway 需要 `secrets.master_key`（与控制面相同）才能启用端点（D-059）。
 
+### 撤销与生效时机
+
+`/p/` 与 `/m/` 不缓存鉴权与路由结果，下表的变更在提交后的下一个请求生效（集成测试 `TestModelGatewayRevocation`、`TestCredentialSubstitution`）。已经开始的流式响应不被中途切断，持续到上游结束或客户端断开。
+
+| 变更 | `/m/` | `/p/` |
+| --- | --- | --- |
+| 实例停止（`stopped`）、休眠（`hibernated`）、删除（`delete_pending` 及之后） | `403` | `403` |
+| 实例排空中（`stopping`、`hibernating` 等仍占用计算资源的状态） | 仍可调用（让在途回合结束） | 同左 |
+| 唤醒（`waking` / `running`） | 当前证书恢复可用 | 同左 |
+| 证书取代（续期或重新兑换） | 旧证书 `403` | 同左 |
+| 成员账号停用、租户成员停用、移出项目、项目归档、租户暂停 | `403`（不等实例停止完成） | 同左 |
+| 路由组停用、项目移出路由组的 `allowed_project_ids` | `404`（与不存在的模型相同） | 不受影响 |
+| 连接 / 目录条目 / 账户停用或移出项目 | 不再参与路由（没有候选时 `503`） | 不受影响 |
+| 模型供应商或其密钥移出项目、删除 | 不受影响 | `403` |
+| Gateway 代换监听不可用（断线） | 连接失败（Runtime Agent 回 `502`），不回退到其他凭据 | 同左 |
+
+需要重启（或休眠后唤醒）才生效的是实例配置：模型列表（T3 `customModels`）、协议走网关还是模型供应商、Codex `config.toml` 中的托管供应商、绑定的密钥（见 [arch-platform.md](arch-platform.md#模型供应商与模型网关)）。
+
 实例侧（M2 V3）：
 
 - Runtime Agent 在回环地址（`OPENGENT_MODEL_ADDR`，默认 `127.0.0.1:7447`）提供明文 HTTP 模型端点 `/p/{供应商 ID}/…`（以及同样转发、由 Gateway 决定是否开启的 `/m/{protocol}/…`，其他路径 `404`）。占位凭据 `og-ph-…` 每次容器启动生成一次，保存在实例证书目录（Runtime Agent 重启后沿用，T3 进程环境中的值不变）。请求必须以 `Authorization: Bearer <占位值>` 或 `X-Api-Key: <占位值>` 携带占位凭据，否则 `401`；通过后去掉占位凭据，以实例证书经 mTLS 转给代换端点（节点型目标经 `OPENGENT_EGRESS_PROXY` 的 CONNECT），流式转发。
 - 代换方式的供应商下发时只带 ID 与模型列表（`substitute: true`，没有 Key）；Runtime Agent 把地址改为本地端点、Key 改为占位值后交给适配器（Claude Code：`ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`；Codex：`config.toml` 的 base_url + `OPENAI_API_KEY`），并把回环地址加入 `NO_PROXY`，Agent 自行设置的代理不会截走本地端点的请求。
 - 模型网关条目（M6 L）：下发时只有协议与模型列表（`gateway: anthropic | responses | chat`，没有 ID 与 Key）；Runtime Agent 把地址改为本地端点的 `/m/anthropic`（Claude Code 自己接 `/v1/messages`）、`/m/responses/v1`（Codex，`wire_api=responses`）或 `/m/chat/v1`（Qwen Code 等 OpenAI 兼容的 ACP Agent），Key 改为占位值，再交给同样的适配器。调用方身份仍是实例证书，实例内不签发虚拟 Key（D-077）。`GET /v1/status` 的 `model_gateway: true` 表示 Runtime Agent 能处理这类条目（配置了代换端点）；旧版不报告，控制面不下发。何时下发与优先级见 [arch-platform.md](arch-platform.md#模型供应商与模型网关)。
+- Codex 走 T3 的非 managed 分支（M6 L 阶段 4）：平台写入 `setupMode=existing`，`ACCESS_TOKEN` 与 `T3CODE_CODEX_LAUNCH_ARGS` 不进入 T3 进程环境，残留的 ChatGPT 凭据在 T3 启动前由 og-init 删除（见 arch-platform.md）；Codex 因此经 `config.toml` 的托管供应商访问本地模型端点，不使用官方 Token Sharing 地址。
 - 托管的模型变量不能被覆盖（M6 L）：代换或模型网关条目写入的模型变量（Claude Code 的 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`；Codex 的 `OPENAI_API_KEY`、`OPENAI_BASE_URL`；Qwen Code 的变量带保留前缀 `OPENGENT_`）由 `runtimeagent.Expand` 保护：绑定的同名 `env` 密钥不注入（密钥文件照常写入，Runtime Agent 日志给出不含值的警告）。直接注入的供应商不托管，成员仍可用自己的 `env` 密钥覆盖（自带 Key）。绑定时的校验见 arch-platform.md。
 - 控制面在下发配置前读取 Runtime Agent 的 `GET /v1/status`：`credential_proxy=ready`（已有实例证书且配置了代换端点）时不带 Key 下发、也不记录 `useModelProviderKeys`；`pending`（证书尚未兑换完成）时稍后重试，超过就绪时限按启动失败处理；字段为空（平台未配置代换端点，或旧版 Runtime 没有这项能力）时照旧直接注入。
 - 下发规则（M2 V4，`domain.ModelProviderDelivery`）：供应商的 `credential_mode` 为 `substitute`（默认）或 `direct`；"允许直接注入"= 租户安全策略 `allow_direct_model_keys` 且实例所在目标能做用户隔离（`Capabilities.UserIsolation`）。直接注入方式的供应商在允许直接注入时直接注入（管理员的显式选择），否则代换；代换方式的供应商在实例能代换时代换，否则在允许直接注入时退回直接注入（旧版 Runtime、平台未配置代换端点）。两者都不满足时不下发该供应商，真实 Key 不进入实例。租户关闭"允许直接注入"前不能存在直接注入方式的供应商。

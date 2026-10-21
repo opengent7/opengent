@@ -49,6 +49,10 @@ type directCapabilityAgent struct {
 	plan      capsync.Plan
 }
 
+func (*directCapabilityAgent) ScrubSubscriptions(context.Context, bool) ([]string, error) {
+	return nil, nil
+}
+
 func (a *directCapabilityAgent) SignalProviderReload(context.Context, int64) error {
 	a.reloads++
 	return a.reloadErr
