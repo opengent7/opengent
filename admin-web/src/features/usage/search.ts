@@ -11,7 +11,19 @@ export const GROUP_BY = [
   "target_scope",
 ] as const;
 
+export const USAGE_VIEWS = ["resources", "llm"] as const;
+export const LLM_GROUP_BY = [
+  "member",
+  "project",
+  "provider",
+  "model",
+  "route_group",
+  "day",
+] as const;
+
 export const usageSearch = z.object({
+  view: z.enum(USAGE_VIEWS).catch("resources").default("resources"),
+  llm_group_by: z.enum(LLM_GROUP_BY).catch("member").default("member"),
   group_by: z.enum(GROUP_BY).catch("project").default("project"),
   from: z.string().optional().catch(undefined),
   to: z.string().optional().catch(undefined),
@@ -20,7 +32,16 @@ export const usageSearch = z.object({
 });
 
 export type UsageSearch = z.infer<typeof usageSearch>;
-export type UsageFilters = UsageSearch & { from: string; to: string; tz: string };
+export type UsageView = (typeof USAGE_VIEWS)[number];
+export type LlmUsageGroupBy = (typeof LLM_GROUP_BY)[number];
+/** 资源用量报表的请求参数（不含页面状态 view / llm_group_by）。 */
+export type UsageFilters = Omit<UsageSearch, "view" | "llm_group_by"> & {
+  from: string;
+  to: string;
+  tz: string;
+};
+/** 模型用量接口共用的参数（`from`、`to`、`tz`、`project_id`）。 */
+export type LlmUsageFilters = { from: string; to: string; tz: string; project_id?: string };
 
 /** 最近 30 个自然日（含今天），日历运算避免夏令时和浏览器时区影响。 */
 export function defaultUsageRange(timeZone: string, now = new Date()) {

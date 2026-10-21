@@ -151,7 +151,16 @@
       "source": "Source",
       "status": "Status",
       "enabled": "Enabled"
-    }
+    },
+    "priceLegend": "Price (per million tokens)",
+    "priceHelp": "Used to estimate internal model usage cost. It is not a provider bill and is not for settlement. Changes only affect later requests; without a price, requests to this model are unpriced.",
+    "setPrice": "Set price",
+    "currency": "Currency",
+    "priceInput": "Input",
+    "priceOutput": "Output",
+    "priceCacheRead": "Cache read",
+    "priceCacheWrite": "Cache write",
+    "cachePriceHelp": "Cache prices are optional; when empty, requests with those cache tokens are unpriced rather than estimated from the input price."
   },
   "routeGroups": {
     "create": "New route group",
@@ -259,7 +268,10 @@
     "memberDuplicate": "The same connection, model and protocol is already a member.",
     "weight": "Weights must be whole numbers from 1 to 100.",
     "maxConcurrency": "Enter a whole number from 0 to 1000, or leave it empty to use the platform default.",
-    "maxRpm": "Enter a whole number from 0 to 10000, or leave it empty to use the platform default."
+    "maxRpm": "Enter a whole number from 0 to 10000, or leave it empty to use the platform default.",
+    "currency": "Enter a 3-letter ISO 4217 currency code, such as USD.",
+    "priceRequired": "Required when setting a price.",
+    "price": "Enter a non-negative number up to 1000000 with at most 10 decimal places."
   },
   "errors": {
     "providerSave": {

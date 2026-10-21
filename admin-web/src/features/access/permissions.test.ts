@@ -47,6 +47,7 @@ const ALL: Action[] = [
   "config.view",
   "model_gateway.manage",
   "usage.view",
+  "resource_usage.view",
   "audit.view",
   "settings.view",
 ];
@@ -69,13 +70,13 @@ const cases: { name: string; access: TenantAccess | null; visible: Action[]; man
     {
       name: "project admin",
       access: tenantAccess(me({ role: "member" }), tenant, projects),
-      visible: ["projects.view", "usage.view"],
+      visible: ["projects.view", "usage.view", "resource_usage.view"],
       manages: ["prj_1"],
     },
     {
       name: "auditor",
       access: tenantAccess(me({ role: "auditor" }), tenant, []),
-      visible: ["audit.view"],
+      visible: ["usage.view", "audit.view"],
       manages: [],
     },
     {
@@ -110,6 +111,13 @@ describe("can", () => {
     expect(can(a, "usage.view", { projectId: "prj_1" })).toBe(true);
     expect(can(a, "usage.view", { projectId: "prj_2" })).toBe(false);
     expect(can(a, "usage.view", { projectId: "prj_other_tenant" })).toBe(false);
+    expect(can(a, "resource_usage.view", { projectId: "prj_2" })).toBe(false);
+  });
+
+  it("lets an auditor read model usage but not resource usage", () => {
+    const a = tenantAccess(me({ role: "auditor" }), tenant, [])!;
+    expect(can(a, "usage.view")).toBe(true);
+    expect(can(a, "resource_usage.view")).toBe(false);
   });
 });
 

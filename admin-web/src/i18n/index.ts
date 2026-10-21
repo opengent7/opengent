@@ -1,6 +1,8 @@
 import i18n from "i18next";
 import enUsage from "./locales/en-US/usage.json";
+import enLlmUsage from "./locales/en-US/llmUsage.json";
 import zhUsage from "./locales/zh-CN/usage.json";
+import zhLlmUsage from "./locales/zh-CN/llmUsage.json";
 import ICU from "i18next-icu";
 import { initReactI18next } from "react-i18next";
 
@@ -56,6 +58,7 @@ export const LOCALE_STORAGE_KEY = "opengent:locale";
 export const resources = {
   "zh-CN": {
     usage: zhUsage,
+    llmUsage: zhLlmUsage,
     common: zhCommon,
     breakGlass: zhBreakGlass,
     auth: zhAuth,
@@ -79,6 +82,7 @@ export const resources = {
   },
   "en-US": {
     usage: enUsage,
+    llmUsage: enLlmUsage,
     common: enCommon,
     breakGlass: enBreakGlass,
     auth: enAuth,
@@ -170,6 +174,7 @@ export function initI18n(locale: Locale = detectLocale()) {
       defaultNS: "common",
       ns: [
         "usage",
+        "llmUsage",
         "common",
         "breakGlass",
         "auth",

@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ChartNoAxesCombinedIcon, DownloadIcon } from "lucide-react";
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
@@ -12,7 +12,7 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel, FieldTitle } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import { type TenantAccess, isTenantAdmin } from "~/features/access/permissions";
+import { can, type TenantAccess, isTenantAdmin } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { exportUsageReport, usageReportQuery } from "~/features/usage/api";
@@ -24,6 +24,8 @@ import {
   type UsageSearch,
   validUsageRange,
 } from "~/features/usage/search";
+import { LlmUsagePage } from "~/features/usage/components/LlmUsagePage";
+import { UsageTabs } from "~/features/usage/components/UsageTabs";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
@@ -37,14 +39,36 @@ type UsagePageProps = {
 const ALL = "__all__";
 const METRICS = ["running", "vcpu", "memory", "storage", "snapshots", "wakes"] as const;
 
-/** 用量报表的筛选、合计与 CSV 导出共享同一份 URL 参数。 */
+/**
+ * 用量页：资源用量与模型用量两个标签，`view` 保存在 URL。审计员只能看模型用量（没有资源用量权限），此时不显示标签。
+ */
 export function UsagePage({ access, search, onSearch }: UsagePageProps) {
+  const resources = can(access, "resource_usage.view");
+  const view = resources ? search.view : "llm";
+  const tabs = resources ? (
+    <UsageTabs view={view} onChange={(next) => onSearch({ ...search, view: next })} />
+  ) : null;
+  return view === "llm" ? (
+    <LlmUsagePage access={access} search={search} onSearch={onSearch} tabs={tabs} />
+  ) : (
+    <ResourceUsagePage access={access} search={search} onSearch={onSearch} tabs={tabs} />
+  );
+}
+
+/** 资源用量报表的筛选、合计与 CSV 导出共享同一份 URL 参数。 */
+function ResourceUsagePage({
+  access,
+  search,
+  onSearch,
+  tabs,
+}: UsagePageProps & { tabs: ReactNode }) {
   const { t } = useTranslation("usage");
   const { timeZone } = useTimeZoneFormats();
   const tz = search.tz ?? timeZone;
   const defaults = defaultUsageRange(tz);
   const filters: UsageFilters = {
-    ...search,
+    group_by: search.group_by,
+    project_id: search.project_id,
     from: search.from ?? defaults.from,
     to: search.to ?? defaults.to,
     tz,
@@ -57,7 +81,7 @@ export function UsagePage({ access, search, onSearch }: UsagePageProps) {
     }
   }, [search, from, to, tz, onSearch]);
 
-  const set = (patch: Partial<UsageSearch>) => onSearch({ ...filters, ...patch });
+  const set = (patch: Partial<UsageSearch>) => onSearch({ ...search, ...filters, ...patch });
   const valid = validUsageRange(from, to);
   const projects = useQuery(tenantProjectsQuery(access.tenant.slug));
   const visibleProjects = (projects.data ?? []).filter(
@@ -105,6 +129,7 @@ export function UsagePage({ access, search, onSearch }: UsagePageProps) {
           </Button>
         }
       />
+      {tabs}
       <FieldGroup className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Field>
           <FieldTitle>{t("filters.groupBy")}</FieldTitle>

@@ -1,6 +1,11 @@
 {
   "title": "用量",
   "description": "按项目、成员、实例、机器、实例规格或机器归属查看资源用量。",
+  "tabs": {
+    "label": "用量类型",
+    "resources": "资源用量",
+    "llm": "模型用量"
+  },
   "filters": {
     "groupBy": "分组方式",
     "from": "开始日期",

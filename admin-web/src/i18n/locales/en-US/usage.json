@@ -1,6 +1,11 @@
 {
   "title": "Usage",
   "description": "View resource usage by project, member, instance, machine, instance class, or machine ownership.",
+  "tabs": {
+    "label": "Usage type",
+    "resources": "Resource usage",
+    "llm": "Model usage"
+  },
   "filters": {
     "groupBy": "Group by",
     "from": "From date",

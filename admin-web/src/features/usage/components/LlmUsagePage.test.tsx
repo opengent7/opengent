@@ -1,0 +1,246 @@
+import type { components } from "@opengent/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { TenantAccess } from "~/features/access/permissions";
+import { UsagePage } from "~/features/usage/components/UsagePage";
+import { type UsageSearch, usageSearch } from "~/features/usage/search";
+
+const exportMock = vi.hoisted(() => vi.fn());
+vi.mock("~/features/usage/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/features/usage/api")>()),
+  exportLlmUsageReport: exportMock,
+}));
+
+type Overview = components["schemas"]["LlmUsageOverview"];
+type Report = components["schemas"]["LlmUsageReport"];
+type Metrics = components["schemas"]["LlmUsageMetrics"];
+
+beforeAll(() => {
+  // Recharts 的 ResponsiveContainer 依赖 ResizeObserver，jsdom 没有。
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  exportMock.mockReset();
+});
+
+const tenant = { id: "tnt_1", slug: "acme", name: "Acme", status: "active" as const };
+const ROLES: Record<string, TenantAccess> = {
+  tenantAdmin: {
+    tenant,
+    isSuperAdmin: false,
+    tenantRole: "tenant_admin",
+    viaPlatform: false,
+    managedProjectIds: [],
+  },
+  superAdmin: {
+    tenant,
+    isSuperAdmin: true,
+    tenantRole: null,
+    viaPlatform: true,
+    managedProjectIds: [],
+  },
+  auditor: {
+    tenant,
+    isSuperAdmin: false,
+    tenantRole: "auditor",
+    viaPlatform: false,
+    managedProjectIds: [],
+  },
+  projectAdmin: {
+    tenant,
+    isSuperAdmin: false,
+    tenantRole: "member",
+    viaPlatform: false,
+    managedProjectIds: ["prj_1"],
+  },
+};
+
+const metrics = (requests: number, tokens: number): Metrics => ({
+  request_count: requests,
+  failed_count: 1,
+  denied_count: 0,
+  aborted_count: 0,
+  usage_reported_count: requests,
+  input_tokens: tokens,
+  output_tokens: 0,
+  cache_read_tokens: 0,
+  cache_write_tokens: 0,
+  avg_latency_ms: 120,
+});
+
+const COST = {
+  estimated: [
+    { currency: "USD", amount: "12.5", request_count: 30 },
+    { currency: "EUR", amount: "3.25", request_count: 8 },
+  ],
+  unpriced_request_count: 4,
+};
+
+function overview(costVisible: boolean): Overview {
+  return {
+    from: "2026-10-01",
+    to: "2026-10-02",
+    tz: "Asia/Shanghai",
+    cost_visible: costVisible,
+    totals: metrics(42, 12345),
+    ...(costVisible ? { total_cost: COST } : {}),
+    daily: [
+      { date: "2026-10-01", metrics: metrics(20, 6000) },
+      { date: "2026-10-02", metrics: metrics(22, 6345) },
+    ],
+  };
+}
+
+function report(costVisible: boolean): Report {
+  return {
+    group_by: "member",
+    from: "2026-10-01",
+    to: "2026-10-02",
+    tz: "Asia/Shanghai",
+    cost_visible: costVisible,
+    items: [
+      {
+        key: "usr_1",
+        label: "Alice",
+        metrics: metrics(42, 12345),
+        ...(costVisible ? { cost: COST } : {}),
+      },
+    ],
+    totals: metrics(42, 12345),
+    ...(costVisible ? { total_cost: COST } : {}),
+  };
+}
+
+const SEARCH: UsageSearch = usageSearch.parse({
+  view: "llm",
+  from: "2026-10-01",
+  to: "2026-10-02",
+  tz: "Asia/Shanghai",
+});
+
+function setup(access: TenantAccess, costVisible: boolean, search: UsageSearch = SEARCH) {
+  vi.spyOn(api.projects, "list").mockResolvedValue({
+    items: [
+      { id: "prj_1", name: "Alpha" },
+      { id: "prj_2", name: "Beta" },
+    ],
+  } as never);
+  const getOverview = vi
+    .spyOn(api.llmUsage, "getOverview")
+    .mockResolvedValue(overview(costVisible) as never);
+  const getReport = vi
+    .spyOn(api.llmUsage, "getReport")
+    .mockResolvedValue(report(costVisible) as never);
+  const onSearch = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <UsagePage access={access} search={search} onSearch={onSearch} />
+    </QueryClientProvider>,
+  );
+  return { getOverview, getReport, onSearch };
+}
+
+it.each(["tenantAdmin", "superAdmin"])(
+  "shows estimated cost per currency to %s without summing currencies",
+  async (role) => {
+    setup(ROLES[role]!, true);
+    const totals = within(await screen.findByRole("region", { name: "模型用量合计" }));
+    expect(await totals.findByText("估算费用（USD）")).toBeVisible();
+    expect(totals.getByText("估算费用（EUR）")).toBeVisible();
+    expect(totals.getByText("US$12.50")).toBeVisible();
+    expect(totals.getByText("€3.25")).toBeVisible();
+    expect(totals.getAllByText("内部估算")).toHaveLength(2);
+    expect(totals.getByText("未计价请求")).toBeVisible();
+    expect(screen.getByText(/内部估算，不用于结算/)).toBeVisible();
+    // 表格每个币种一列。
+    expect(await screen.findByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "估算费用（EUR）" })).toBeVisible();
+    expect(screen.getByRole("tablist", { name: "用量类型" })).toBeVisible();
+  },
+);
+
+it.each(["auditor", "projectAdmin"])("hides cost from %s", async (role) => {
+  setup(ROLES[role]!, false);
+  const totals = within(await screen.findByRole("region", { name: "模型用量合计" }));
+  expect(await totals.findByText("42")).toBeVisible();
+  expect(totals.getByText("12,345")).toBeVisible();
+  expect(screen.queryByText(/估算费用（/)).toBeNull();
+  expect(screen.queryByText("内部估算")).toBeNull();
+  expect(screen.queryByText("未计价请求")).toBeNull();
+  expect(await screen.findByText("Alice")).toBeVisible();
+});
+
+it("shows only model usage to an auditor, without the resource tab", async () => {
+  // 即使 URL 是资源用量，审计员也只能看到模型用量。
+  const { getOverview } = setup(ROLES.auditor!, false, { ...SEARCH, view: "resources" });
+  expect(await screen.findByRole("heading", { name: "模型用量" })).toBeVisible();
+  expect(screen.queryByRole("tablist")).toBeNull();
+  await waitFor(() => expect(getOverview).toHaveBeenCalled());
+});
+
+it("syncs filters to the URL and exports with the current filters", async () => {
+  const user = userEvent.setup();
+  const { getOverview, getReport, onSearch } = setup(ROLES.tenantAdmin!, true, {
+    ...SEARCH,
+    project_id: "prj_1",
+    llm_group_by: "model",
+  });
+  await waitFor(() =>
+    expect(getReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: {
+          from: "2026-10-01",
+          to: "2026-10-02",
+          tz: "Asia/Shanghai",
+          project_id: "prj_1",
+          group_by: "model",
+        },
+        headers: { "X-OpenGent-Tenant": "tnt_1" },
+      }),
+    ),
+  );
+  expect(getOverview).toHaveBeenCalledWith(
+    expect.objectContaining({
+      query: { from: "2026-10-01", to: "2026-10-02", tz: "Asia/Shanghai", project_id: "prj_1" },
+    }),
+  );
+
+  // 受控的日期输入由 URL 回写，直接触发 change。
+  fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-09-15" } });
+  expect(onSearch).toHaveBeenLastCalledWith(
+    expect.objectContaining({ view: "llm", from: "2026-09-15", llm_group_by: "model" }),
+  );
+
+  await user.click(screen.getByRole("combobox", { name: "分组方式" }));
+  await user.click(await screen.findByRole("option", { name: "路由组" }));
+  expect(onSearch).toHaveBeenLastCalledWith(
+    expect.objectContaining({ llm_group_by: "route_group", project_id: "prj_1" }),
+  );
+
+  exportMock.mockResolvedValue(undefined);
+  await user.click(screen.getByRole("button", { name: "导出 CSV" }));
+  await waitFor(() =>
+    expect(exportMock).toHaveBeenCalledWith(
+      "tnt_1",
+      { from: "2026-10-01", to: "2026-10-02", tz: "Asia/Shanghai", project_id: "prj_1" },
+      "model",
+    ),
+  );
+});
+
+it("switches between resource and model usage through the URL", async () => {
+  const user = userEvent.setup();
+  const { onSearch } = setup(ROLES.tenantAdmin!, true);
+  await user.click(await screen.findByRole("tab", { name: "资源用量" }));
+  expect(onSearch).toHaveBeenLastCalledWith(expect.objectContaining({ view: "resources" }));
+});
